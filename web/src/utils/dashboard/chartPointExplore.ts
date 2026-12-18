@@ -22,6 +22,7 @@ import {
 } from "@/utils/dashboard/sqlProcessData";
 import type { I18nText } from "@/types/i18n";
 import { drawnQueryIndex } from "@/utils/dashboard/chartTypeGroups";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
 /** One `field = value` condition; a null value matches rows where the field is empty. */
 export interface FieldFilter {
@@ -445,13 +446,11 @@ export const pointGroupScope = (
   return { filters, unfiltered };
 };
 
-const escSql = (value: string | number): string => String(value).replace(/'/g, "''");
-
 /** One condition as SQL: IS NULL for NULL, unquoted for numbers, an escaped literal otherwise. */
 export const fieldPredicate = ({ field, value }: FieldFilter): string => {
   if (value === null || value === undefined) return `${field} IS NULL`;
   if (typeof value === "number") return `${field} = ${value}`;
-  return `${field} = '${escSql(value)}'`;
+  return `${field} = '${escapeSqlLiteral(value)}'`;
 };
 
 /** The panel WHERE AND every condition, or "" when there is neither. */

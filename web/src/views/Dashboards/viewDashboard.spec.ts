@@ -2029,6 +2029,60 @@ describe("ViewDashboard", () => {
         wrapper.find('[data-test="view-dashboard-scheduled-reports"]').attributes("disabled"),
       ).toBe("true");
     });
+
+    describe("export before the dashboard has loaded", () => {
+      const disabledOf = (dataTest: string) =>
+        wrapper.find(`[data-test="${dataTest}"]`).attributes("disabled");
+      const exportDisabled = () => disabledOf("export-dashboard");
+      const loaded = {
+        dashboardId: "test-dashboard-1",
+        title: "Test Dashboard",
+        variables: { list: [] },
+        tabs: [{ tabId: "tab-1", name: "Tab 1", panels: [] }],
+      };
+
+      it("keeps Export and its shortcut idle until the dashboard loads", async () => {
+        let finishLoad!: (dashboard: typeof loaded) => void;
+        vi.mocked(getDashboard).mockImplementationOnce(
+          () => new Promise((resolve) => (finishLoad = resolve)),
+        );
+        const download = vi
+          .spyOn(HTMLAnchorElement.prototype, "click")
+          .mockImplementation(() => {});
+        wrapper = mountToolbar();
+        await flushPromises();
+
+        expect(exportDisabled()).toBe("true");
+        await wrapper.vm.exportDashboard();
+        expect(download).not.toHaveBeenCalled();
+
+        finishLoad(loaded);
+        await flushPromises();
+        expect(exportDisabled()).toBe("false");
+        await wrapper.vm.exportDashboard();
+        expect(download).toHaveBeenCalledTimes(1);
+      });
+
+      it("disables Export, Settings and Edit JSON while the next dashboard in the URL loads", async () => {
+        const readers = ["export-dashboard", "dashboard-setting-btn", "dashboard-json-edit-btn"];
+        mockReactiveRoute.value = true;
+        onTestFinished(() => {
+          mockReactiveRoute.value = false;
+        });
+        wrapper = mountToolbar();
+        await flushPromises();
+        expect(readers.map(disabledOf)).toEqual(["false", "false", "false"]);
+
+        const loadOnce = vi.mocked(getDashboard).getMockImplementation()!;
+        onTestFinished(() => {
+          vi.mocked(getDashboard).mockImplementation(loadOnce);
+        });
+        vi.mocked(getDashboard).mockImplementation(() => new Promise(() => {}));
+        mockMountedRoute.value!.query.dashboard = "test-dashboard-2";
+        await flushPromises();
+        expect(readers.map(disabledOf)).toEqual(["true", "true", "true"]);
+      });
+    });
   });
 
   describe("header actions by page width", () => {

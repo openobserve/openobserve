@@ -498,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="addDashboardRef"
         @close="showAddDashboardDialog = false"
         @updated="updateDashboardList"
-        :activeFolderId="listFolderId ?? undefined"
+        :activeFolderId="newDashboardFolderId"
       />
     </ODialog>
 
@@ -848,6 +848,11 @@ export default defineComponent({
     );
     // Null on the public view, which lists no dashboards folder.
     const listFolderId = computed(() => (showPublicLinks.value ? null : activeFolderId.value));
+    // Until the landing folder is decided, a new dashboard goes to the folder in the URL.
+    const newDashboardFolderId = computed(() => {
+      if (activeFolderId.value !== null) return listFolderId.value ?? undefined;
+      return typeof route.query.folder === "string" ? route.query.folder : undefined;
+    });
     const publicLinksTableRef = ref<{ refreshLinks: () => Promise<unknown> } | null>(null);
     // A pushed entry here would bring Back to the disabled public id, which bounces forward again.
     let replaceFolderRoute = false;
@@ -1301,7 +1306,7 @@ export default defineComponent({
         path: "/dashboards/import",
         query: {
           org_identifier: store.state.selectedOrganization.identifier,
-          folder: listFolderId.value || "default",
+          folder: newDashboardFolderId.value ?? "default",
         },
       });
     };
@@ -2205,6 +2210,7 @@ export default defineComponent({
       publicLinksEnabled,
       showPublicLinks,
       listFolderId,
+      newDashboardFolderId,
       publicLinksTableRef,
     };
   },

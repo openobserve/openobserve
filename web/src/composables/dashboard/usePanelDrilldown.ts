@@ -19,13 +19,16 @@ import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import { streamTypeFeature } from "@/utils/featureGate";
 import { getAllDashboardsByFolderId, getDashboard, getFoldersList } from "@/utils/commons";
-import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
   formatDateVariable,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
+  type VariablePlaceholder,
 } from "@/utils/dashboard/variables/variablesUtils";
 import searchService from "@/services/search";
 import { isCrossLinkingEnabledForStream, supportsResultSchema } from "@/utils/crossLinking";
@@ -297,7 +300,7 @@ export function usePanelDrilldown({
         let value = obj[key];
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       }
     }
 
@@ -319,7 +322,7 @@ export function usePanelDrilldown({
         }
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       },
     );
   };
@@ -504,7 +507,7 @@ export function usePanelDrilldown({
     if (value === NULL_BREAKDOWN_VALUE) return `${column} IS NULL`;
     if (value === "")
       return nullIsBlank ? `(${column} = '' OR ${column} IS NULL)` : `${column} = ''`;
-    return `${column} = '${escapeSingleQuotes(String(value))}'`;
+    return `${column} = '${escapeSqlLiteral(String(value))}'`;
   };
 
   const columnRefName = (ref: SqlColumnRef | undefined): string | undefined =>
@@ -659,20 +662,21 @@ export function usePanelDrilldown({
       if (!variablesByName.has(variable.name)) variablesByName.set(variable.name, variable);
     });
 
-    return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format }) => {
+    const resolve = ({ name, format, sides }: VariablePlaceholder) => {
       const variable = variablesByName.get(name);
-      const escape = (value: any) => escapeSingleQuotes(String(value));
 
       if (!Array.isArray(variable.value)) {
         const dateText = formatDateVariable(variable, format);
         return dateText !== undefined
-          ? escape(dateText)
+          ? escapeSqlLiteral(String(dateText), sides)
           : variable.value === null
             ? ""
-            : `${escape(variable.value)}`;
+            : escapeSqlLiteral(String(variable.value), sides);
       }
 
-      const singleQuoted = variable.value.map((value: any) => `'${escape(value)}'`).join(",");
+      const singleQuoted = variable.value
+        .map((value: any) => `'${escapeSqlLiteral(String(value))}'`)
+        .join(",");
       switch (format) {
         case "csv":
           return variable.value.join(",");
@@ -685,7 +689,10 @@ export function usePanelDrilldown({
         default:
           return queryType === "sql" ? singleQuoted : variable.value.join("|");
       }
-    });
+    };
+    return queryType === "promql"
+      ? replaceVariablePlaceholders(query, variablesByName.keys(), resolve)
+      : replaceSqlVariablePlaceholders(query, variablesByName.keys(), resolve);
   };
 
   const constructLogsUrl = (

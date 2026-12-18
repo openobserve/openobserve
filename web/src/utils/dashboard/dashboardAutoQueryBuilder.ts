@@ -1,4 +1,5 @@
 import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
+import { escapeSqlLiteral, sqlStringExpr } from "@/utils/queryUtils";
 import functionValidation from "@/components/dashboards/addPanel/dynamicFunction/functionValidation.json";
 import { DEFAULT_CAST_TARGET_TYPE, isCastTargetType } from "@/utils/dashboard/castSuggestion";
 import { DISTRIBUTION_ROW_LIMIT, isRawValueChart } from "@/utils/dashboard/chartTypeGroups";
@@ -674,15 +675,17 @@ const formatValue = (
   if (value?.length > 1 && value.startsWith("'") && value.endsWith("'")) {
     tempValue = value.substring(1, value.length - 1);
   }
-  // escape any single quotes in the value
-  tempValue = escapeSingleQuotes(String(tempValue));
+  tempValue = String(tempValue);
   // Quote string values, leave numeric values unquoted
   if (columnType === "Utf8") {
-    tempValue = `'${tempValue}'`;
+    tempValue = `'${escapeSqlLiteral(tempValue)}'`;
   } else if (columnType === undefined) {
     // Schema not loaded — infer from value: quote unless it's purely numeric
     const isNumeric = tempValue !== "" && !isNaN(Number(tempValue));
-    tempValue = isNumeric ? `${tempValue}` : `'${tempValue}'`;
+    tempValue = isNumeric ? `${tempValue}` : `'${escapeSqlLiteral(tempValue)}'`;
+  } else {
+    // Written without quotes, the value is no string literal, so only its quotes are doubled.
+    tempValue = escapeSingleQuotes(tempValue);
   }
 
   return tempValue;
@@ -708,7 +711,7 @@ const formatINValue = (value: any) => {
   } else {
     return splitQuotedString(value ?? "")
       ?.map((it: any) => {
-        return `'${escapeSingleQuotes(it)}'`;
+        return `'${escapeSqlLiteral(it)}'`;
       })
       .join(", ");
   }
@@ -831,13 +834,13 @@ export const buildCondition = (condition: any, dashboardPanelData: any) => {
           }`;
           break;
         case "Not Contains":
-          selectFilter += `NOT LIKE '%${escapeSingleQuotes(condition.value)}%'`;
+          selectFilter += `NOT LIKE ${sqlStringExpr(`%${condition.value}%`)}`;
           break;
         case "Starts With":
-          selectFilter += `LIKE '${escapeSingleQuotes(condition.value)}%'`;
+          selectFilter += `LIKE ${sqlStringExpr(`${condition.value}%`)}`;
           break;
         case "Ends With":
-          selectFilter += `LIKE '%${escapeSingleQuotes(condition.value)}'`;
+          selectFilter += `LIKE ${sqlStringExpr(`%${condition.value}`)}`;
           break;
         default:
           selectFilter += `${condition.operator} ${formatValue(

@@ -180,11 +180,12 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODate from "@/lib/forms/Date/ODate.vue";
 import { isInvalidDate } from "@/utils/date";
 import { addLabelGroupToSQlQuery, addLabelsToSQlQuery } from "@/utils/query/sqlUtils";
-import { b64EncodeUnicode, escapeSingleQuotes, generateTraceContext } from "@/utils/zincutils";
+import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { escapeSqlLiteral, escapeSqlLiteralList } from "@/utils/queryUtils";
 import { buildVariablesDependencyGraph } from "@/utils/dashboard/variables/variablesDependencyUtils";
 import {
   normalizeVariableSyntax,
-  replaceVariablePlaceholders,
+  replaceSqlVariablePlaceholders,
   formatDateVariable,
 } from "@/utils/dashboard/variables/variablesUtils";
 import {
@@ -2330,7 +2331,7 @@ export default defineComponent({
       let dummyQuery: string;
 
       if (searchText) {
-        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSingleQuotes(searchText.trim())}')`;
+        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSqlLiteral(searchText.trim())}')`;
       } else {
         dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}"`;
       }
@@ -2389,25 +2390,25 @@ export default defineComponent({
       // Normalize spaces inside variable syntax before replacement
       queryContext = normalizeVariableSyntax(queryContext);
 
-      queryContext = replaceVariablePlaceholders(
+      queryContext = replaceSqlVariablePlaceholders(
         queryContext,
         variablesByName.keys(),
-        ({ name, quoted, format }) => {
+        ({ name, quoted, format, sides }) => {
           const variable = variablesByName.get(name);
           // an unloaded variable keeps its placeholder rather than resolving as a shorter name
           if (!variable.isVariablePartialLoaded) return undefined;
 
           const resolved = resolveQueryVariableValue(variable);
           if (Array.isArray(resolved)) {
-            const values = resolved.map((value: string) => escapeSingleQuotes(value));
+            const values = resolved.map((value: string) => String(value ?? ""));
             // '$name' already supplies the outer quotes: '$name' -> 'a', 'b'
             return quoted
-              ? values.join("', '")
-              : values.map((value: any) => `'${value}'`).join(", ");
+              ? escapeSqlLiteralList(values, sides)
+              : values.map((value) => `'${escapeSqlLiteral(value)}'`).join(", ");
           }
           if (resolved === null || resolved === undefined) return undefined;
           // a date variable passes its effective format, like a scalar value
-          return `${escapeSingleQuotes(formatDateVariable(variable, format) ?? resolved)}`;
+          return escapeSqlLiteral(String(formatDateVariable(variable, format) ?? resolved), sides);
         },
       );
 
