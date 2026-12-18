@@ -346,6 +346,7 @@ pub async fn process_tick_at(now: i64) -> Result<(), anyhow::Error> {
     // Another node now writes the windows, so this disk's state is stale from here on.
     if *claim.borrow() {
         super::snapshot::forget(|_| false);
+        FAILURES.lock().expect("service signals failures").clear();
     }
     let unlock = dist_lock::unlock(&lock).await;
     result?;
@@ -696,11 +697,11 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     for org in &known {
         plans.push(plan_for(org, planned, horizon, interval).await?);
     }
-    let plans = due_plans(
-        &mut FAILURES.lock().expect("service signals failures"),
-        plans,
-        now_micros(),
-    );
+    let plans = {
+        let mut failures = FAILURES.lock().expect("service signals failures");
+        failures.retain(|org, _| known.contains(org));
+        due_plans(&mut failures, plans, now_micros())
+    };
     let behind = now - horizon;
     let sources = &sources;
     let results = run_plans(
