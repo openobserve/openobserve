@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Algo salió mal",
       "description": "No hemos podido cargar estos datos. Por lo general, es temporal; inténtelo de nuevo en un momento.",
+      "reloadPage": "Parte de esta página no se descargó. Recarga la página para intentarlo de nuevo.",
       "action": "Reintentar",
       "actionDesc": "Intente cargar los datos de nuevo"
     },

@@ -207,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode">
+        <template v-if="!store.state.kioskMode && !focusMode && assistantReady">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
@@ -232,7 +232,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :links="navLinks"
       :flat="store.state.solutionMode === 'security'"
     />
-    <VersionCompareDrawerHost />
+    <VersionCompareDrawerHost v-if="versionCompareMounted" />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -303,7 +303,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin } from "@/composables/assistant/pure";
+import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -710,6 +710,34 @@ export default defineComponent({
 
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
+
+    // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
+    const assistantReady = ref(false);
+    const assistantRuntime = runtimeHandle();
+    watch(
+      () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
+      (open) => {
+        if (open) assistantReady.value = true;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      const load = () => (assistantReady.value = true);
+      if (typeof window.requestIdleCallback === "function")
+        window.requestIdleCallback(load, { timeout: 3000 });
+      else setTimeout(load, 1500);
+    });
+
+    // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
+    const versionCompareMounted = ref(false);
+    watch(
+      () => route.query.cmp,
+      (cmp) => {
+        if (cmp) versionCompareMounted.value = true;
+      },
+      { immediate: true },
+    );
+
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
@@ -1920,6 +1948,8 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      assistantReady,
+      versionCompareMounted,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,

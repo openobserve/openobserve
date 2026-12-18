@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Une erreur s'est produite",
       "description": "Nous n'avons pas pu charger ces données. C'est généralement temporaire. Réessayez dans un instant.",
+      "reloadPage": "Une partie de cette page n'a pas été téléchargée. Rechargez la page pour réessayer.",
       "action": "Réessayer",
       "actionDesc": "Recharger les données"
     },

@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Bir şeyler ters gitti",
       "description": "Bu verileri yükleyemedik. Genellikle geçicidir - bir an içinde bir kez daha deneyin.",
+      "reloadPage": "Bu sayfanın bir kısmı indirilemedi. Tekrar denemek için sayfayı yeniden yükleyin.",
       "action": "Tekrar dene",
       "actionDesc": "Verileri tekrar yüklemeyi deneyin"
     },

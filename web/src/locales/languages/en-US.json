@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "Part of this page did not download. Reload the page to try again.",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },

@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Đã xảy ra lỗi",
       "description": "Chúng tôi không thể tải dữ liệu này. Thường là tạm thời — hãy thử lại sau một lát.",
+      "reloadPage": "Một phần của trang này không tải xuống được. Hãy tải lại trang để thử lại.",
       "action": "Thử lại",
       "actionDesc": "Thử tải lại dữ liệu"
     },
