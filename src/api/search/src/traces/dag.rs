@@ -119,20 +119,19 @@ pub async fn get_trace_dag(
         }
     }
 
-    let (http_span, internal_trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/{trace_id}/dag",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let internal_trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), internal_trace_id)
+        Span::none()
     };
+    // A caller's trace id header names the search, so its cancel reaches it with tracing on too.
+    let internal_trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", internal_trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = super::check_stream_permissions(&org_id, &stream_name, user_id).await {
