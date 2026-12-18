@@ -863,12 +863,14 @@ fn autoresolve_context(
     context
 }
 
-/// Where the turn looks for evidence: back from the alert's fire time, else from the run's start.
+/// Where the turn looks for evidence: back from the alert's fire time, or a case's newest firing
+/// for a person's run on one, else from the run's start.
 fn turn_window(run: &RunRow) -> Value {
     let context = run.trigger_context.as_deref().map(json_or_text);
     let alert = context
         .as_ref()
         .filter(|_| run.trigger_kind == TriggerKind::Alert.as_str());
+    let person = run.trigger_kind == TriggerKind::Person.as_str();
     let look_back = match alert {
         Some(c) => {
             let period = c["condition"]["period_minutes"].as_i64().unwrap_or(0);
@@ -877,7 +879,9 @@ fn turn_window(run: &RunRow) -> Value {
         }
         None => RUN_LOOK_BACK_MINUTES,
     };
-    let fired = alert
+    let fired = context
+        .as_ref()
+        .filter(|_| alert.is_some() || person)
         .and_then(|c| c["fired_at_us"].as_i64())
         .filter(|at| *at > 0);
     let (anchor, anchor_us) = match fired {
@@ -1647,12 +1651,13 @@ mod tests {
         let (started, fired) = (9_000_000, Some(7_000));
         type Case = (&'static str, TriggerKind, Option<Value>, Option<i64>, i64);
         #[rustfmt::skip]
-        let cases: [Case; 6] = [
+        let cases: [Case; 7] = [
             ("short period", A, alert(5, fired), fired, 15),
             ("twice the period", A, alert(30, fired), fired, 60),
             ("long period", A, alert(90, fired), fired, 120),
             ("missing fired_at", A, alert(10, None), None, 20),
             ("person run", Person, None, None, 30),
+            ("person run on a case", Person, Some(json!({"fired_at_us": 7_000})), fired, 30),
             ("incident run", Incident, Some(json!({"subject_type": "incident"})), None, 30),
         ];
         let db = memory_db().await;

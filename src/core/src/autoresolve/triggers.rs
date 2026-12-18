@@ -23,18 +23,23 @@ use config::meta::{
     autoresolve::{ApprovalChannel, TriggerKind},
 };
 use infra::table::{
-    autoresolve as table,
+    alert_incidents, autoresolve as table,
     autoresolve_runs::{self, NewRun},
-    entity::{autoresolve::Model as AutoResolveRow, autoresolve_runs::Model as RunRow},
+    entity::{
+        alert_incidents::Model as CaseRow, autoresolve::Model as AutoResolveRow,
+        autoresolve_runs::Model as RunRow,
+    },
 };
-use sea_orm::DatabaseConnection;
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::OnceCell;
 
 use super::{
-    AutoResolveError, LiveTurns, analysis_wait, autoresolve_on, incident_refusal, launch_row,
-    record_run_with, require_connections, saved_connections, start_run_for,
+    AutoResolveError, LiveTurns, analysis_wait, autoresolve_on, incident, incident_refusal,
+    launch_row, record_run_with, require_connections, saved_connections, siem_followup,
+    standing::{FreshAllowlists, StandingFacts},
+    start_run_for,
 };
 
 /// The requester of a run no person started.
@@ -524,16 +529,48 @@ pub(crate) async fn incident_context(
     org: &str,
     incident_id: &str,
 ) -> Result<Value, AutoResolveError> {
-    let incident = infra::table::alert_incidents::get_rw(org, incident_id)
+    let incident = alert_incidents::get_rw(org, incident_id)
         .await?
         .ok_or(AutoResolveError::IncidentNotFound)?;
-    Ok(json!({
+    Ok(subject_context(&incident))
+}
+
+/// A person's run on the incident: the case its escalation opened it from, else itself, with the
+/// context, scoped on a security case as a detection's run there is.
+pub(crate) async fn person_scope(
+    org: &str,
+    incident_id: &str,
+) -> Result<(String, Value), AutoResolveError> {
+    let allowlists = FreshAllowlists::read(org).await?;
+    let db = infra::db::get_orm_client_rw().await;
+    person_scope_with(db, &allowlists, org, incident_id).await
+}
+
+pub(crate) async fn person_scope_with<C: ConnectionTrait>(
+    conn: &C,
+    allowlists: &dyn StandingFacts,
+    org: &str,
+    incident_id: &str,
+) -> Result<(String, Value), AutoResolveError> {
+    let home = incident::home_of(conn, org, incident_id).await?;
+    let case = alert_incidents::get_with(conn, org, &home)
+        .await?
+        .ok_or(AutoResolveError::IncidentNotFound)?;
+    let mut context = subject_context(&case);
+    if case.security_case {
+        siem_followup::scope_to_case(conn, allowlists, &case, &mut context).await?;
+    }
+    Ok((home, context))
+}
+
+fn subject_context(incident: &CaseRow) -> Value {
+    json!({
         "subject_type": "incident",
-        "subject_id": incident_id,
-        "incident_id": incident_id,
+        "subject_id": incident.id,
+        "incident_id": incident.id,
         "title": incident.title,
         "severity": incident.severity,
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -1061,6 +1098,70 @@ mod tests {
             ]);
             assert_eq!(got, want, "{name}");
             assert_eq!(c["fired_at_us"], FIRST, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_person_run_on_a_case_acts_on_its_entities_and_newest_firing() {
+        use config::meta::alerts::incidents::IncidentEvent;
+        use infra::table::{entity::alert_incidents as cases_table, incident_events};
+        use o2_enterprise::enterprise::security::cases::ENTITIES_KEY;
+        use sea_orm::{ActiveModelTrait, IntoActiveModel, Set, TransactionTrait};
+
+        use crate::autoresolve::test_support::{Facts, open_case};
+
+        let db = memory_db().await;
+        open_case(&db, "case1", 40, "203.0.113.5").await;
+        let listed = json!([{"kind": "ip", "value": "203.0.113.9"},
+            {"kind": "ip", "value": "203.0.113.7"}]);
+        let mut case = cases_table::Entity::find_by_id("case1")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        let mut values = case.group_values.take().unwrap();
+        values[ENTITIES_KEY] = listed.to_string().into();
+        case.group_values = Set(values);
+        case.last_alert_at = Set(70);
+        case.update(&db).await.unwrap();
+        // An incident the case's escalation opened files the run on the case.
+        open_case(&db, "opened", 50, "203.0.113.1").await;
+        let txn = db.begin().await.unwrap();
+        incident_events::edit_in(&txn, ORG, "opened", |events| {
+            events.push(IncidentEvent::escalated_from("case1", true));
+            Some(())
+        })
+        .await
+        .unwrap();
+        txn.commit().await.unwrap();
+        open_case(&db, "plain", 60, "203.0.113.2").await;
+        let mut plain = cases_table::Entity::find_by_id("plain")
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_active_model();
+        plain.security_case = Set(false);
+        plain.update(&db).await.unwrap();
+        let allowlists = Facts {
+            listed: vec![("203.0.113.7", "Scanners")],
+            ..Default::default()
+        };
+        let ip = |v: &str| json!({"kind": "ip", "value": v});
+        let entities = json!([ip("203.0.113.5"), ip("203.0.113.9")]);
+        let rows = [
+            ("case1", "case1", entities.clone(), json!(70)),
+            ("opened", "case1", entities, json!(70)),
+            ("plain", "plain", Value::Null, Value::Null),
+        ];
+        for (incident_id, home, entities, fired) in rows {
+            let (got, context) = person_scope_with(&db, &allowlists, ORG, incident_id)
+                .await
+                .unwrap();
+            assert_eq!((got.as_str(), &context["subject_id"]), (home, &json!(home)));
+            assert_eq!(context["candidate_entities"], entities, "{incident_id}");
+            assert_eq!(context["fired_at_us"], fired, "{incident_id}");
         }
     }
 

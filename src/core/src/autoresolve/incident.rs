@@ -296,8 +296,12 @@ pub(crate) async fn failed_responses_with<C: ConnectionTrait>(
 }
 
 /// The case an incident's response lives on: the case whose escalation opened it, else itself.
-pub(crate) async fn home_of(org: &str, incident_id: &str) -> Result<String, AutoResolveError> {
-    let events = incident_events::get_rw(org, incident_id).await?;
+pub(crate) async fn home_of<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    incident_id: &str,
+) -> Result<String, AutoResolveError> {
+    let events = incident_events::get_with(conn, org, incident_id).await?;
     Ok(escalations(&events)
         .into_iter()
         .find_map(|(case_id, opened)| opened.then_some(case_id))

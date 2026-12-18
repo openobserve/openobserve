@@ -317,11 +317,11 @@ pub async fn start_person_run(
     connection_ids: &[String],
     incident_id: Option<String>,
 ) -> Result<String, AutoResolveError> {
-    let home = match incident_id {
-        Some(id) => Some(incident::home_of(org, &id).await?),
+    let scoped = match incident_id {
+        Some(id) => Some(triggers::person_scope(org, &id).await?),
         None => None,
     };
-    start_person_run_with(org, user_email, goal, connection_ids, home, None).await
+    start_person_run_with(org, user_email, goal, connection_ids, scoped).await
 }
 
 /// Unblock: a person's run on the block run's case that asks the AI to remove `value` from the
@@ -353,8 +353,15 @@ pub async fn start_unblock_run(
     });
     let goal = format!("Remove {value} from the block list: {}", reason.trim());
     let ids = run_connection_ids(&block)?;
-    let case = block.incident_id.clone();
-    start_person_run_with(org, user_email, &goal, &ids, case, Some(unblock)).await
+    let scoped = match block.incident_id.clone() {
+        Some(case) => {
+            let mut context = triggers::incident_context(org, &case).await?;
+            context["unblock"] = unblock;
+            Some((case, context))
+        }
+        None => None,
+    };
+    start_person_run_with(org, user_email, &goal, &ids, scoped).await
 }
 
 /// The block run Unblock reverses: a worked run on a case whose chosen change acted on `value`.
@@ -841,27 +848,20 @@ pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     }
 }
 
-/// [start_person_run] on the incident given, with `unblock` in the run's context when set.
+/// [start_person_run] on the incident `scoped` names, with the context it gives.
 async fn start_person_run_with(
     org: &str,
     user_email: &str,
     goal: &str,
     connection_ids: &[String],
-    incident_id: Option<String>,
-    unblock: Option<Value>,
+    scoped: Option<(String, Value)>,
 ) -> Result<String, AutoResolveError> {
     let source = Listable {
         source: &LiveConnections,
         permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
     };
     let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
-    let mut context = match &incident_id {
-        Some(id) => Some(triggers::incident_context(org, id).await?),
-        None => None,
-    };
-    if let (Some(context), Some(unblock)) = (context.as_mut(), unblock) {
-        context["unblock"] = unblock;
-    }
+    let (incident_id, context) = scoped.unzip();
     let started = start_run_for(
         org,
         goal,
