@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <div v-if="target" class="flex flex-col gap-5">
       <OText
-        v-if="dropRequest.reason"
+        v-if="dropRequest.reason && target.kind !== 'stream'"
         variant="body"
         as="p"
         data-test="telemetry-advisor-rule-reason"
@@ -95,7 +95,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}
         </OBanner>
 
-        <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
+        <OText
+          v-if="target.kind === 'stream'"
+          variant="body"
+          as="p"
+          data-test="telemetry-advisor-rule-stored"
+        >
+          {{ metricLine }}
+        </OText>
+        <section v-else class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
           <AdvisorSectionTitle :outdated="outdated">{{
             t("telemetryAdvisor.rule.volume")
           }}</AdvisorSectionTitle>
@@ -142,25 +150,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ countLine }}
             </OText>
           </template>
-          <OText
-            v-else-if="target.kind === 'field'"
-            variant="body"
-            as="p"
-            data-test="telemetry-advisor-rule-stored"
-          >
-            {{ fieldLine }}
-          </OText>
           <OText v-else variant="body" as="p" data-test="telemetry-advisor-rule-stored">
-            {{
-              t(
-                "telemetryAdvisor.rule.streamLine",
-                {
-                  bytes: raw(formatBytes(shown.stored.bytes_per_day)),
-                  rows: raw(formatCount(Math.round(shown.stored.rows_per_day))),
-                },
-                Math.round(shown.stored.rows_per_day),
-              )
-            }}
+            {{ fieldLine }}
           </OText>
           <OText variant="meta" as="p">{{ periodLine }}</OText>
         </section>
@@ -175,7 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <AdvisorSectionTitle :outdated="pathOutdated">{{
             t("telemetryAdvisor.rule.pathTitle")
           }}</AdvisorSectionTitle>
-          <OToggleGroup v-model="path" data-test="telemetry-advisor-rule-path">
+          <OToggleGroup v-model="path" class="self-start" data-test="telemetry-advisor-rule-path">
             <OToggleGroupItem value="collector_manual" size="sm">
               {{ t("telemetryAdvisor.rule.atSender") }}
             </OToggleGroupItem>
@@ -187,28 +178,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template v-if="!shown.collector.not_translatable">
               <section
                 v-if="keyRows.length"
-                class="flex flex-col gap-2"
+                class="flex flex-col gap-3"
                 data-test="telemetry-advisor-rule-keys"
               >
-                <OText variant="label" as="h4">{{ t("telemetryAdvisor.rule.keys") }}</OText>
-                <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.keysHelp") }}</OText>
-                <div class="flex items-center gap-2">
-                  <OText variant="meta" class="w-48 shrink-0">{{
-                    t("telemetryAdvisor.rule.storedName")
-                  }}</OText>
-                  <OText variant="meta">{{ t("telemetryAdvisor.rule.senderName") }}</OText>
-                </div>
                 <div
-                  v-for="row in keyRows"
+                  v-for="(row, index) in keyRows"
                   :key="row.field"
-                  class="flex items-center gap-2"
                   :data-test="`telemetry-advisor-rule-key-${row.field}`"
                 >
-                  <OText variant="mono" class="w-48 shrink-0" truncate>{{ row.field }}</OText>
                   <OInput
                     :model-value="editedKeys[row.field] ?? row.key"
+                    :label="
+                      target.kind === 'stream'
+                        ? t('telemetryAdvisor.rule.senderNameMetric')
+                        : t('telemetryAdvisor.rule.senderNameField', { field: raw(row.field) })
+                    "
+                    :help-text="
+                      index === keyRows.length - 1
+                        ? t('telemetryAdvisor.rule.senderNameHelp')
+                        : undefined
+                    "
                     size="sm"
-                    class="min-w-0 flex-1"
                     @update:model-value="editedKeys[row.field] = String($event ?? '')"
                   />
                 </div>
@@ -228,27 +218,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :target="shown.target"
                 :keys="sentKeys"
               />
-              <OText variant="meta" as="p">{{
+              <OText variant="body" as="p">{{
                 fleetReady
                   ? t("telemetryAdvisor.rule.otherSenders")
                   : t("telemetryAdvisor.rule.senderNote")
               }}</OText>
-              <div
-                v-for="snippet in collector?.snippets ?? []"
-                :key="snippet.sender"
-                class="flex flex-col gap-1"
+              <OToggleGroup
+                v-if="snippets.length > 1"
+                v-model="sender"
+                class="self-start"
+                data-test="telemetry-advisor-rule-sender"
               >
-                <OText variant="label" as="p">{{ SENDERS[snippet.sender] }}</OText>
-                <OCodeBlock
-                  :code="snippet.yaml"
-                  lang="yaml"
-                  :copyable="!pathOutdated"
-                  :class="{ 'opacity-60': pathOutdated }"
-                  :data-test="`telemetry-advisor-rule-snippet-${snippet.sender}`"
-                />
-              </div>
-              <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
-                <li v-for="note in collector?.notes ?? []" :key="note">{{ raw(note) }}</li>
+                <OToggleGroupItem
+                  v-for="snippet in snippets"
+                  :key="snippet.sender"
+                  :value="snippet.sender"
+                  size="sm"
+                >
+                  {{ SENDERS[snippet.sender] }}
+                </OToggleGroupItem>
+              </OToggleGroup>
+              <OText v-else-if="chosenSnippet" variant="label" as="p">{{
+                SENDERS[chosenSnippet.sender]
+              }}</OText>
+              <OCodeBlock
+                v-if="chosenSnippet"
+                :code="chosenSnippet.yaml"
+                lang="yaml"
+                padded
+                class="my-0!"
+                :copyable="!pathOutdated"
+                :class="{ 'opacity-60': pathOutdated }"
+                :data-test="`telemetry-advisor-rule-snippet-${chosenSnippet.sender}`"
+              />
+              <OText
+                v-if="target.kind === 'stream' && chosenSnippet"
+                variant="body"
+                as="p"
+                data-test="telemetry-advisor-rule-sender-note"
+              >
+                {{ senderNote }}
+              </OText>
+              <ul
+                v-else-if="collector?.notes.length"
+                class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm"
+              >
+                <li v-for="note in collector.notes" :key="note">{{ raw(note) }}</li>
               </ul>
             </template>
           </template>
@@ -304,6 +319,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OCodeBlock
                 v-if="shown.pipeline.vrl"
                 :code="shown.pipeline.vrl"
+                padded
+                class="my-0!"
                 :copyable="!pathOutdated"
                 data-test="telemetry-advisor-rule-vrl"
               />
@@ -440,8 +457,9 @@ import { advisorLocation } from "./advisorRoute";
 /** Product names, the same in every language. */
 const SENDERS = {
   otel_collector: raw("OpenTelemetry Collector"),
-  prometheus: raw("Prometheus remote write"),
+  prometheus: raw("Prometheus"),
 };
+type SenderName = keyof typeof SENDERS;
 /** The preview counts this many days, as the server's count query spans. */
 const PREVIEW_DAYS = 7;
 
@@ -455,6 +473,7 @@ const body = ref<PreviewBody | null>(null);
 const terms = ref<EditableTerm[]>([]);
 const path = ref<RulePath>("collector_manual");
 const pathDefaulted = ref(false);
+const sender = ref<SenderName>("otel_collector");
 const fleetReady = ref<{ choice: FleetChoice; token: DraftToken } | null>(null);
 const fleetPending = ref(false);
 const apply = useMutation(() => applyRuleMutation(orgId.value));
@@ -483,6 +502,7 @@ watch(
     };
     lastPreview.value = null;
     path.value = "collector_manual";
+    sender.value = "otel_collector";
     pathDefaulted.value = false;
     fleetReady.value = null;
     fleetPending.value = false;
@@ -649,6 +669,18 @@ const collector = computed(() =>
     ? snippetQuery.data.value.collector
     : (shown.value?.collector ?? null),
 );
+const snippets = computed(() => collector.value?.snippets ?? []);
+const chosenSnippet = computed(
+  () => snippets.value.find((snippet) => snippet.sender === sender.value) ?? snippets.value[0],
+);
+/** What to do with the snippet of the chosen sender; the processor name is the one in the block. */
+const senderNote = computed(() =>
+  chosenSnippet.value?.sender === "prometheus"
+    ? t("telemetryAdvisor.rule.senderNotePrometheus")
+    : t("telemetryAdvisor.rule.senderNoteCollector", {
+        processor: raw(`filter/o2_advisor_${shown.value?.rule_id ?? ""}`),
+      }),
+);
 /** A snippet kept while the next one loads is out of date too. */
 const pathOutdated = computed(
   () =>
@@ -728,6 +760,17 @@ const subTitle = computed(() => {
   return raw(value.field ? `${value.stream_name} · ${value.field}` : value.stream_name);
 });
 
+const metricLine = computed(() => {
+  const rows = Math.round(shown.value?.stored.rows_per_day ?? 0);
+  return t(
+    "telemetryAdvisor.rule.metricLine",
+    {
+      bytes: raw(formatBytes(shown.value?.stored.bytes_per_day ?? 0)),
+      samples: raw(formatCount(rows)),
+    },
+    rows,
+  );
+});
 const fieldLine = computed(() => {
   const stored = shown.value?.stored;
   if (!stored || stored.field_share == null) return t("telemetryAdvisor.rule.fieldNoSize");

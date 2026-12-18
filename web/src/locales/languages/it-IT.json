@@ -41863,12 +41863,7 @@
       "pattern": "Pattern",
       "regex": "Espressione regolare",
       "createsPattern": "Questo pattern proviene dall'elenco dell'Advisor. Viene prima aggiunto ai pattern della tua organizzazione.",
-      "policy": "Quando un valore corrisponde",
-      "applyAt": "Applica",
-      "atSearch": "Alla ricerca",
-      "atIngestion": "All'ingestione",
-      "both": "Entrambi",
-      "note": "Salvato nelle impostazioni dello stream con un'autorizzazione dedicata. All'ingestione modifica i dati memorizzati da questo momento in poi.",
+      "note": "Salvato nelle impostazioni dello stream. L'ingestione modifica solo i dati archiviati da ora in poi.",
       "done": "Oscuramento salvato. Il campo scompare dai risultati alla prossima esecuzione.",
       "failed": "Impossibile salvare l'oscuramento: {message}",
       "redact": "Oscura"
@@ -41951,17 +41946,26 @@
       "countLine": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe e {bytes} al giorno.",
       "countLineNoBytes": "{matched} righe su {total} negli ultimi 7 giorni corrispondono ({share}): circa {perDay} righe al giorno.",
       "countLinePartial": "{matched} righe su {total} lette finora corrispondono. Il conteggio è stato interrotto, quindi non viene mostrato un valore giornaliero.",
-      "streamLine": "{bytes} e {rows} riga al giorno. | {bytes} e {rows} righe al giorno.",
       "fieldLine": "Circa {bytes} al giorno, il {share} dei byte archiviati dello stream; vuoto nel {empty} delle righe.",
       "fieldNoSize": "L'ultimo campione non ha una dimensione per questo campo.",
       "periodCount": "Conteggio eseguito ora sugli ultimi {days} giorni, con le tue autorizzazioni. I byte usano la dimensione media delle righe dello stream.",
       "periodSample": "Dimensione del campo stimata dal campione del {time}.",
       "periodVolume": "Volume dello stream all'esecuzione del {time}.",
-      "dependencies": "Cosa vedrebbe meno dati (ultimi {days} giorni)",
-      "dependenciesWarning": "Alcuni oggetti salvati o query leggono ciò che questa regola scarta. Vedranno meno dati una volta applicata.",
-      "dependenciesNone": "Nulla di ciò che è stato verificato legge ciò che questa regola scarta.",
-      "checked": "Verificati: dashboard, avvisi, pipeline e query degli ultimi {days} giorni.",
-      "checkedObjects": "Verificati: dashboard, avvisi e pipeline.",
+      "dependencies": {
+        "stream": "Qualcosa usa questa metrica?",
+        "field": "Qualcosa usa questo campo?",
+        "rows": "Qualcosa usa queste righe?"
+      },
+      "dependenciesWarning": {
+        "one": "Sì. Questi elementi vedranno meno dati dopo che l'avrai scartata.",
+        "rows": "Sì. Questi elementi vedranno meno dati dopo che le avrai scartate."
+      },
+      "dependenciesNone": {
+        "one": "No. Non abbiamo trovato nulla che la usi.",
+        "rows": "No. Non abbiamo trovato nulla che le usi."
+      },
+      "checked": "Abbiamo controllato: dashboard, avvisi, pipeline e ricerche degli ultimi {days} giorni",
+      "checkedObjects": "Abbiamo controllato: dashboard, avvisi e pipeline",
       "why": "Perché è consigliato: {reason}",
       "reason": {
         "names_field": "Usa un campo della regola",
@@ -41985,17 +41989,16 @@
           "select": "{count} query ha selezionato il campo | {count} query hanno selezionato il campo"
         }
       },
-      "notChecked": "Non verificato: {kinds}",
+      "notChecked": {
+        "one": "Non abbiamo potuto controllare: {list}. Controlla tu stesso prima di scartarla.",
+        "rows": "Non abbiamo potuto controllare: {list}. Controlla tu stesso prima di scartarle."
+      },
       "queriesTruncated": "Sono state controllate solo le ricerche più frequenti; quelle più rare no.",
       "queryTextsMissing": "Le ricerche non sono state controllate: i dati di utilizzo non contengono il testo delle ricerche.",
       "pathTitle": "Dove scartarla",
       "atSender": "Al mittente",
       "inPipeline": "In una pipeline",
-      "senderNote": "Risparmia trasferimento e ingestione a consumo. Aggiungi il blocco al mittente, poi torna qui e fai clic su L'ho applicata.",
-      "keys": "Nomi presso il mittente",
-      "keysHelp": "Lo snippet e la modifica di Fleet usano i nomi a destra. Un nome archiviato può differire da quello usato dal tuo mittente; in tal caso correggilo.",
-      "storedName": "Nome archiviato",
-      "senderName": "Nome presso il mittente",
+      "senderNote": "Aggiungi questo blocco al tuo mittente, poi fai clic su «L'ho applicata».",
       "pipelineNote": "Aggiungi un nodo condizione alla pipeline in tempo reale dello stream che mantiene un record quando uno qualsiasi di questi termini è vero, poi fai clic su L'ho applicato. L'ingestione è comunque conteggiata.",
       "vrlNote": "Aggiungi questa funzione alla pipeline in tempo reale dello stream, poi fai clic su L'ho applicata. L'ingestione viene comunque conteggiata.",
       "tracked": "La regola è monitorata in Applicate",
@@ -42025,7 +42028,13 @@
         "countFailed": "Il conteggio non è terminato. Riprova per continuare.",
         "noRows": "Lo stream non ha righe negli ultimi {days} giorni, quindi la regola non può essere controllata."
       },
-      "drop": "Scarta"
+      "drop": "Scarta",
+      "metricLine": "I nuovi dati di questa metrica non verranno più archiviati. Si risparmiano {bytes} ({samples} campione) al giorno. | I nuovi dati di questa metrica non verranno più archiviati. Si risparmiano {bytes} ({samples} campioni) al giorno.",
+      "senderNameMetric": "Nome della metrica presso il mittente",
+      "senderNameField": "Nome di {field} presso il mittente",
+      "senderNameHelp": "Modificalo se il tuo mittente usa un altro nome, ad esempio uno con i punti.",
+      "senderNoteCollector": "Poi aggiungi {processor} a ogni pipeline di metriche che esporta verso OpenObserve.",
+      "senderNotePrometheus": "Aggiungi la regola di relabel al remote_write che invia qui."
     },
     "applied": {
       "kind": {
@@ -42046,11 +42055,16 @@
       "registeredAt": "Registrata il",
       "empty": "Nessuna regola monitorata",
       "effect": "Effetto",
-      "stop": "Smetti di monitorare",
-      "stopTitle": "Smettere di monitorare questa regola?",
-      "stopMessage": "L'Advisor dimentica la regola. La modifica al mittente o nella pipeline resta; annullala lì.",
-      "stopped": "Monitoraggio della regola interrotto",
-      "stopFailed": "Impossibile interrompere il monitoraggio: {message}",
+      "stop": "Rimuovi dall'elenco",
+      "stopTitle": "Rimuovere questa regola dall'elenco?",
+      "stopMessage": {
+        "collector_manual": "Questo non disattiva lo scarto. I dati continueranno a essere scartati. Per disattivarlo, rimuovi il blocco dalla configurazione del mittente.",
+        "pipeline": "Questo non disattiva lo scarto. I dati continueranno a essere scartati. Per disattivarlo, apri la pipeline dell'Advisor e rimuovi lì la regola.",
+        "pipeline_manual": "Questo non disattiva lo scarto. I dati continueranno a essere scartati. Per disattivarlo, rimuovi la condizione o la funzione dalla pipeline dello stream.",
+        "fleet": "Questo non disattiva lo scarto. I dati continueranno a essere scartati. Per disattivarlo, pubblica in Fleet la versione precedente della configurazione."
+      },
+      "stopped": "Regola rimossa dall'elenco",
+      "stopFailed": "Impossibile rimuovere la regola dall'elenco: {message}",
       "pending": "In sospeso",
       "streamDeleted": "Stream eliminato",
       "emptyStart": "Inizia con Scarta su una raccomandazione nella Panoramica. Ogni regola che applichi comparirà poi qui.",
@@ -42096,7 +42110,7 @@
       },
       "openFleet": "Apri in Fleet",
       "openPipeline": "Apri la pipeline",
-      "streamDeleted": "Lo stream {stream} è stato eliminato, quindi non c'è nulla da misurare. Smetti di monitorare la regola quando non ti serve più.",
+      "streamDeleted": "Lo stream {stream} è stato eliminato, quindi non c'è nulla da misurare. Rimuovi la regola dall'elenco quando non ti serve più.",
       "leftBehind": {
         "collector_manual": "Il blocco resta nella configurazione del mittente; rimuovilo lì se nessun mittente scrive più in questo stream.",
         "pipeline_manual": "La condizione o la funzione resta nella pipeline, che torna ad agire se viene creato uno stream con questo nome; rimuovila lì se non ti serve più.",

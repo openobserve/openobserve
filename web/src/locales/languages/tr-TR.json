@@ -41863,12 +41863,7 @@
       "pattern": "Desen",
       "regex": "Düzenli ifade",
       "createsPattern": "Bu desen Advisor'ın kendi listesinden gelir. Önce kuruluşunuzun desenlerine eklenir.",
-      "policy": "Bir değer eşleştiğinde",
-      "applyAt": "Uygula",
-      "atSearch": "Aramada",
-      "atIngestion": "Veri alımında",
-      "both": "Her ikisi",
-      "note": "Akışın ayarlarında kendi izniyle kaydedilir. Veri alımında, bundan sonra saklanan veriyi değiştirir.",
+      "note": "Akışın ayarlarına kaydedilir. Veri alma yalnızca bundan sonra saklanan verileri değiştirir.",
       "done": "Gizleme kaydedildi. Alan, sonraki çalıştırmada bulgulardan çıkar.",
       "failed": "Gizleme kaydedilemedi: {message}",
       "redact": "Gizle"
@@ -41951,17 +41946,26 @@
       "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
       "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
       "countLinePartial": "Şimdiye kadar okunan {total} satırdan {matched} tanesi eşleşiyor. Sayım yarıda kesildi, bu yüzden günlük değer gösterilmiyor.",
-      "streamLine": "Günde {bytes} ve {rows} satır. | Günde {bytes} ve {rows} satır.",
       "fieldLine": "Günde yaklaşık {bytes}, akışın depolanan baytlarının {share} kadarı; satırların {empty} kadarında boş.",
       "fieldNoSize": "En son örnekte bu alan için boyut yok.",
       "periodCount": "Şimdi, izinlerinizle son {days} gün üzerinden sayıldı. Baytlar akışın ortalama satır boyutunu kullanır.",
       "periodSample": "Alan boyutu, {time} tarihli örnekten tahmin edildi.",
       "periodVolume": "Akış hacmi, {time} tarihli çalıştırma itibarıyla.",
-      "dependencies": "Neyin daha az veri göreceği (son {days} gün)",
-      "dependenciesWarning": "Kayıtlı nesneler veya sorgular bu kuralın bıraktığı veriyi okuyor. Kural uygulandığında daha az veri görecekler.",
-      "dependenciesNone": "Denetlenenlerin hiçbiri bu kuralın bıraktığı veriyi okumuyor.",
-      "checked": "Denetlenen: panolar, uyarılar, işlem hatları ve son {days} günün sorguları.",
-      "checkedObjects": "Denetlenen: panolar, uyarılar ve işlem hatları.",
+      "dependencies": {
+        "stream": "Bu metriği kullanan bir şey var mı?",
+        "field": "Bu alanı kullanan bir şey var mı?",
+        "rows": "Bu satırları kullanan bir şey var mı?"
+      },
+      "dependenciesWarning": {
+        "one": "Evet. Bunları bıraktıktan sonra bunlar daha az veri görecek.",
+        "rows": "Evet. Bunları bıraktıktan sonra bunlar daha az veri görecek."
+      },
+      "dependenciesNone": {
+        "one": "Hayır. Bunu kullanan hiçbir şey bulamadık.",
+        "rows": "Hayır. Bunları kullanan hiçbir şey bulamadık."
+      },
+      "checked": "Denetlediklerimiz: panolar, uyarılar, işlem hatları ve son {days} günün aramaları",
+      "checkedObjects": "Denetlediklerimiz: panolar, uyarılar ve işlem hatları",
       "why": "Bunun önerilme nedeni: {reason}",
       "reason": {
         "names_field": "Kuralın bir alanını kullanır",
@@ -41985,17 +41989,16 @@
           "select": "{count} sorgu alanı seçti | {count} sorgu alanı seçti"
         }
       },
-      "notChecked": "Denetlenmedi: {kinds}",
+      "notChecked": {
+        "one": "Denetleyemediklerimiz: {list}. Bırakmadan önce bunları kendiniz denetleyin.",
+        "rows": "Denetleyemediklerimiz: {list}. Bırakmadan önce bunları kendiniz denetleyin."
+      },
       "queriesTruncated": "Yalnızca en sık yapılan aramalar denetlendi; daha seyrek olanlar denetlenmedi.",
       "queryTextsMissing": "Aramalar denetlenmedi: kullanım verilerinde arama metni yok.",
       "pathTitle": "Nerede bırakılacağı",
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
-      "senderNote": "Aktarımdan ve ücretlendirilen alımdan tasarruf sağlar. Bloğu gönderene ekleyin, sonra geri dönüp Uyguladım'a tıklayın.",
-      "keys": "Gönderendeki adlar",
-      "keysHelp": "Kod parçası ve Fleet değişikliği sağdaki adları kullanır. Depolanan bir ad, göndericinizin kullandığı addan farklı olabilir; öyleyse düzeltin.",
-      "storedName": "Depolanan ad",
-      "senderName": "Gönderendeki ad",
+      "senderNote": "Bu bloğu göndericinize ekleyin, ardından “Uyguladım” düğmesine tıklayın.",
       "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu terimlerden herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Veri alımı yine de ücretlendirilir.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "tracked": "Kural Uygulananlar altında izleniyor",
@@ -42025,7 +42028,13 @@
         "countFailed": "Sayım tamamlanmadı. Devam etmek için yeniden deneyin.",
         "noRows": "Akışta son {days} günde satır yok, bu yüzden kural denetlenemiyor."
       },
-      "drop": "Bırak"
+      "drop": "Bırak",
+      "metricLine": "Bu metriğin yeni verileri artık saklanmayacak. Bu, günde {bytes} ({samples} örnek) tasarruf sağlar. | Bu metriğin yeni verileri artık saklanmayacak. Bu, günde {bytes} ({samples} örnek) tasarruf sağlar.",
+      "senderNameMetric": "Göndericideki metrik adı",
+      "senderNameField": "Göndericideki {field} adı",
+      "senderNameHelp": "Göndericiniz başka bir ad kullanıyorsa, örneğin noktalı bir ad, bunu değiştirin.",
+      "senderNoteCollector": "Ardından {processor} öğesini OpenObserve'e aktaran her metrik işlem hattına ekleyin.",
+      "senderNotePrometheus": "Relabel kuralını buraya gönderen remote_write bölümüne ekleyin."
     },
     "applied": {
       "kind": {
@@ -42046,11 +42055,16 @@
       "registeredAt": "Kayıt zamanı",
       "empty": "İzlenen kural yok",
       "effect": "Etki",
-      "stop": "İzlemeyi durdur",
-      "stopTitle": "Bu kuralın izlenmesi durdurulsun mu?",
-      "stopMessage": "Advisor kuralı unutur. Gönderendeki veya pipeline'daki değişiklik kalır; geri almayı orada yapın.",
-      "stopped": "Kuralın izlenmesi durduruldu",
-      "stopFailed": "İzleme durdurulamadı: {message}",
+      "stop": "Listeden kaldır",
+      "stopTitle": "Bu kural listeden kaldırılsın mı?",
+      "stopMessage": {
+        "collector_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için bloğu göndericinin yapılandırmasından kaldırın.",
+        "pipeline": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için Advisor'ın işlem hattını açın ve kuralı orada kaldırın.",
+        "pipeline_manual": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için koşulu veya işlevi akışın işlem hattından kaldırın.",
+        "fleet": "Bu, bırakmayı kapatmaz. Veriler bırakılmaya devam eder. Kapatmak için yapılandırmanın önceki sürümünü Fleet'te yayımlayın."
+      },
+      "stopped": "Kural listeden kaldırıldı",
+      "stopFailed": "Kural listeden kaldırılamadı: {message}",
       "pending": "Beklemede",
       "streamDeleted": "Akış silindi",
       "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
@@ -42096,7 +42110,7 @@
       },
       "openFleet": "Fleet'te aç",
       "openPipeline": "İşlem hattını aç",
-      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerekmediğinde kuralın izlenmesini durdurun.",
+      "streamDeleted": "{stream} akışı silindi, bu yüzden ölçülecek bir şey yok. Artık gerek kalmadığında kuralı listeden kaldırın.",
       "leftBehind": {
         "collector_manual": "Blok göndericinin yapılandırmasında kalır; bu akışa artık hiçbir gönderici yazmıyorsa oradan kaldırın.",
         "pipeline_manual": "Koşul veya işlev pipeline'da kalır ve bu adla bir akış oluşturulursa yeniden çalışır; artık gerekmiyorsa oradan kaldırın.",

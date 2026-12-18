@@ -41863,12 +41863,7 @@
       "pattern": "Muster",
       "regex": "Regulärer Ausdruck",
       "createsPattern": "Dieses Muster stammt aus der eigenen Liste des Advisor. Es wird zuerst zu den Mustern Ihrer Organisation hinzugefügt.",
-      "policy": "Wenn ein Wert übereinstimmt",
-      "applyAt": "Anwenden",
-      "atSearch": "Bei der Suche",
-      "atIngestion": "Bei der Datenerfassung",
-      "both": "Beides",
-      "note": "Wird in den Einstellungen des Streams unter einer eigenen Berechtigung gespeichert. „Bei der Datenerfassung“ ändert die ab jetzt gespeicherten Daten.",
+      "note": "Wird in den Einstellungen des Streams gespeichert. Die Datenaufnahme ändert nur Daten, die ab jetzt gespeichert werden.",
       "done": "Maskierung gespeichert. Das Feld verschwindet beim nächsten Lauf aus den Befunden.",
       "failed": "Maskierung konnte nicht gespeichert werden: {message}",
       "redact": "Maskieren"
@@ -41951,17 +41946,26 @@
       "countLine": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen und {bytes} pro Tag.",
       "countLineNoBytes": "{matched} von {total} Zeilen der letzten 7 Tage stimmen überein ({share}): etwa {perDay} Zeilen pro Tag.",
       "countLinePartial": "{matched} von {total} bisher gelesenen Zeilen passen. Die Zählung wurde abgebrochen, daher wird kein Tageswert angezeigt.",
-      "streamLine": "{bytes} und {rows} Zeile pro Tag. | {bytes} und {rows} Zeilen pro Tag.",
       "fieldLine": "Etwa {bytes} pro Tag, {share} der gespeicherten Bytes des Streams; in {empty} der Zeilen leer.",
       "fieldNoSize": "Die neueste Stichprobe enthält keine Größe für dieses Feld.",
       "periodCount": "Jetzt gezählt über die letzten {days} Tage, mit Ihren Berechtigungen. Die Bytes basieren auf der durchschnittlichen Zeilengröße des Streams.",
       "periodSample": "Feldgröße geschätzt aus der Stichprobe von {time}.",
       "periodVolume": "Stream-Volumen zum Stand des Laufs von {time}.",
-      "dependencies": "Was weniger Daten sehen würde (letzte {days} Tage)",
-      "dependenciesWarning": "Gespeicherte Objekte oder Abfragen lesen, was diese Regel verwirft. Sie sehen weniger Daten, sobald sie angewendet ist.",
-      "dependenciesNone": "Nichts Geprüftes liest, was diese Regel verwirft.",
-      "checked": "Geprüft: Dashboards, Alarme, Pipelines und Abfragen der letzten {days} Tage.",
-      "checkedObjects": "Geprüft: Dashboards, Alarme und Pipelines.",
+      "dependencies": {
+        "stream": "Nutzt etwas diese Metrik?",
+        "field": "Nutzt etwas dieses Feld?",
+        "rows": "Nutzt etwas diese Zeilen?"
+      },
+      "dependenciesWarning": {
+        "one": "Ja. Diese sehen nach dem Verwerfen weniger Daten.",
+        "rows": "Ja. Diese sehen nach dem Verwerfen weniger Daten."
+      },
+      "dependenciesNone": {
+        "one": "Nein. Wir haben nichts gefunden, das dies nutzt.",
+        "rows": "Nein. Wir haben nichts gefunden, das sie nutzt."
+      },
+      "checked": "Geprüft: Dashboards, Alarme, Pipelines und Abfragen der letzten {days} Tage",
+      "checkedObjects": "Geprüft: Dashboards, Alarme und Pipelines",
       "why": "Warum das empfohlen wird: {reason}",
       "reason": {
         "names_field": "Verwendet ein Feld der Regel",
@@ -41985,17 +41989,16 @@
           "select": "{count} Abfrage hat das Feld ausgewählt | {count} Abfragen haben das Feld ausgewählt"
         }
       },
-      "notChecked": "Nicht geprüft: {kinds}",
+      "notChecked": {
+        "one": "Nicht prüfbar: {list}. Prüfen Sie dies selbst, bevor Sie es verwerfen.",
+        "rows": "Nicht prüfbar: {list}. Prüfen Sie dies selbst, bevor Sie sie verwerfen."
+      },
       "queriesTruncated": "Nur die häufigsten Suchen wurden geprüft, seltenere nicht.",
       "queryTextsMissing": "Suchen wurden nicht geprüft: Die Nutzungsdaten enthalten keinen Suchtext.",
       "pathTitle": "Wo verwerfen",
       "atSender": "Beim Sender",
       "inPipeline": "In einer Pipeline",
-      "senderNote": "Spart Übertragung und abgerechnete Ingestion. Fügen Sie den Block beim Sender hinzu, kommen Sie dann zurück und klicken Sie auf Ich habe es angewendet.",
-      "keys": "Namen beim Sender",
-      "keysHelp": "Das Snippet und die Fleet-Änderung verwenden die Namen rechts. Ein gespeicherter Name kann von dem abweichen, den Ihr Sender verwendet; korrigieren Sie ihn in diesem Fall.",
-      "storedName": "Gespeicherter Name",
-      "senderName": "Name beim Sender",
+      "senderNote": "Fügen Sie diesen Block Ihrem Sender hinzu und klicken Sie dann auf „Ich habe es angewendet“.",
       "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn einer dieser Begriffe zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Datenerfassung wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "tracked": "Die Regel wird unter Angewendet verfolgt",
@@ -42025,7 +42028,13 @@
         "countFailed": "Die Zählung wurde nicht abgeschlossen. Wiederholen Sie sie, um fortzufahren.",
         "noRows": "Der Stream hat in den letzten {days} Tagen keine Zeilen, daher kann die Regel nicht geprüft werden."
       },
-      "drop": "Verwerfen"
+      "drop": "Verwerfen",
+      "metricLine": "Neue Daten für diese Metrik werden nicht mehr gespeichert. Das spart {bytes} ({samples} Messwert) pro Tag. | Neue Daten für diese Metrik werden nicht mehr gespeichert. Das spart {bytes} ({samples} Messwerte) pro Tag.",
+      "senderNameMetric": "Name der Metrik beim Sender",
+      "senderNameField": "Name von {field} beim Sender",
+      "senderNameHelp": "Ändern Sie dies, wenn Ihr Sender einen anderen Namen verwendet, zum Beispiel einen mit Punkten.",
+      "senderNoteCollector": "Fügen Sie dann {processor} jeder Metrik-Pipeline hinzu, die an OpenObserve exportiert.",
+      "senderNotePrometheus": "Fügen Sie die Relabel-Regel zum remote_write hinzu, das hierher sendet."
     },
     "applied": {
       "kind": {
@@ -42046,11 +42055,16 @@
       "registeredAt": "Registriert am",
       "empty": "Keine verfolgten Regeln",
       "effect": "Wirkung",
-      "stop": "Nicht mehr verfolgen",
-      "stopTitle": "Diese Regel nicht mehr verfolgen?",
-      "stopMessage": "Der Advisor vergisst die Regel. Die Änderung beim Sender oder in der Pipeline bleibt bestehen; machen Sie sie dort rückgängig.",
-      "stopped": "Die Regel wird nicht mehr verfolgt",
-      "stopFailed": "Verfolgung konnte nicht beendet werden: {message}",
+      "stop": "Aus der Liste entfernen",
+      "stopTitle": "Diese Regel aus der Liste entfernen?",
+      "stopMessage": {
+        "collector_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie den Block aus der Konfiguration des Senders.",
+        "pipeline": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, öffnen Sie die Pipeline des Advisors und entfernen Sie dort die Regel.",
+        "pipeline_manual": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, entfernen Sie die Bedingung oder Funktion aus der Pipeline des Streams.",
+        "fleet": "Dadurch wird das Verwerfen nicht beendet. Die Daten werden weiterhin verworfen. Um es zu beenden, veröffentlichen Sie in Fleet die vorherige Version der Konfiguration."
+      },
+      "stopped": "Regel aus der Liste entfernt",
+      "stopFailed": "Die Regel konnte nicht aus der Liste entfernt werden: {message}",
       "pending": "Ausstehend",
       "streamDeleted": "Stream gelöscht",
       "emptyStart": "Beginnen Sie mit „Verwerfen“ bei einer Empfehlung in der Übersicht. Jede Regel, die Sie anwenden, erscheint dann hier.",
@@ -42096,7 +42110,7 @@
       },
       "openFleet": "In Fleet öffnen",
       "openPipeline": "Pipeline öffnen",
-      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen. Verfolgen Sie die Regel nicht mehr, sobald Sie sie nicht mehr benötigen.",
+      "streamDeleted": "Der Stream {stream} wurde gelöscht, daher gibt es nichts zu messen. Entfernen Sie die Regel aus der Liste, sobald Sie sie nicht mehr brauchen.",
       "leftBehind": {
         "collector_manual": "Der Block bleibt in der Konfiguration des Senders; entfernen Sie ihn dort, wenn kein Sender mehr in diesen Stream schreibt.",
         "pipeline_manual": "Die Bedingung oder Funktion bleibt in der Pipeline, die wieder greift, wenn ein Stream mit diesem Namen angelegt wird; entfernen Sie sie dort, wenn Sie sie nicht mehr benötigen.",

@@ -191,6 +191,7 @@ import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveS
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
+import { pipelineEditorLocation } from "./advisorRoute";
 
 type CardTone = "success-soft" | "amber-soft" | "default-soft";
 interface Card {
@@ -460,8 +461,5 @@ const openFleet = () => {
 };
 
 const openPipeline = () =>
-  void router.push({
-    name: "pipelineEditor",
-    query: { id: props.rule.pipeline_id ?? "", org_identifier: orgId.value },
-  });
+  void router.push(pipelineEditorLocation(orgId.value, props.rule.pipeline_id ?? ""));
 </script>

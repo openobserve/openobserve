@@ -138,7 +138,7 @@ import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRulesQuery, stopTrackingMutation } from "@/services/telemetry_advisor.queries";
 import analytics from "@/services/product_analytics";
 import AdvisorRuleEffect from "./AdvisorRuleEffect.vue";
-import { advisorLocation } from "./advisorRoute";
+import { advisorLocation, pipelineEditorLocation } from "./advisorRoute";
 import { useUpdatedAt } from "./useUpdatedAt";
 
 const { t } = useI18nTyped();
@@ -204,9 +204,17 @@ const rowActions = computed(() => [
     onSelect: (row: RuleView): void => openEffect(row),
   },
   {
+    id: "open-pipeline",
+    label: t("telemetryAdvisor.effect.openPipeline"),
+    icon: "lan" as const,
+    visible: (row: RuleView) => row.path === "pipeline" && !!row.pipeline_id,
+    onSelect: (row: RuleView): void =>
+      void router.push(pipelineEditorLocation(orgId.value, row.pipeline_id ?? "")),
+  },
+  {
     id: "stop",
     label: t("telemetryAdvisor.applied.stop"),
-    icon: "stop-circle" as const,
+    icon: "remove-circle-outline" as const,
     loading: (row: RuleView) => stop.isPending.value && stop.variables.value === row.id,
     onSelect: (row: RuleView): void => void stopTracking(row),
   },
@@ -226,7 +234,9 @@ const refresh = () => void rulesQuery.refetch();
 async function stopTracking(row: RuleView): Promise<boolean> {
   const ok = await confirm({
     title: t("telemetryAdvisor.applied.stopTitle"),
-    message: t("telemetryAdvisor.applied.stopMessage"),
+    message: row.stream_deleted
+      ? t(`telemetryAdvisor.effect.leftBehind.${row.path}`)
+      : t(`telemetryAdvisor.applied.stopMessage.${row.path}`),
     confirmLabel: t("telemetryAdvisor.applied.stop"),
     focusCancel: true,
   });

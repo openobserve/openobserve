@@ -41863,12 +41863,7 @@
       "pattern": "模式",
       "regex": "正则表达式",
       "createsPattern": "此模式来自 Advisor 自带的列表。它会先添加到您组织的模式中。",
-      "policy": "当值匹配时",
-      "applyAt": "应用",
-      "atSearch": "搜索时",
-      "atIngestion": "数据摄取时",
-      "both": "两者",
-      "note": "保存在数据流设置中，使用其自身的权限。选择数据摄取时会更改从现在起存储的数据。",
+      "note": "保存在流的设置中。摄取时检测只会更改从现在起存储的数据。",
       "done": "脱敏已保存。该字段将在下次运行时从发现结果中移除。",
       "failed": "无法保存脱敏配置：{message}",
       "redact": "脱敏"
@@ -41951,17 +41946,26 @@
       "countLine": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行和 {bytes}。",
       "countLineNoBytes": "过去 7 天的 {total} 行中有 {matched} 行匹配（{share}）：每天约 {perDay} 行。",
       "countLinePartial": "目前已读取的 {total} 行中有 {matched} 行匹配。计数被中途截断，因此不显示每日数据。",
-      "streamLine": "每天 {bytes} 和 {rows} 行。 | 每天 {bytes} 和 {rows} 行。",
       "fieldLine": "每天约 {bytes}，占该数据流已存储字节的 {share}；{empty} 的行为空。",
       "fieldNoSize": "最新样本中没有此字段的大小。",
       "periodCount": "已按您的权限对过去 {days} 天实时统计。字节数按数据流的平均行大小计算。",
       "periodSample": "字段大小根据 {time} 的样本估算。",
       "periodVolume": "数据流体量截至 {time} 的运行。",
-      "dependencies": "将看到更少数据的对象（过去 {days} 天）",
-      "dependenciesWarning": "已保存对象或查询会读取此规则丢弃的数据。规则生效后，它们看到的数据会减少。",
-      "dependenciesNone": "已检查的内容均未读取此规则丢弃的数据。",
-      "checked": "已检查：仪表盘、告警、流水线，以及过去 {days} 天的查询。",
-      "checkedObjects": "已检查：仪表盘、告警和流水线。",
+      "dependencies": {
+        "stream": "有什么在使用此指标吗？",
+        "field": "有什么在使用此字段吗？",
+        "rows": "有什么在使用这些行吗？"
+      },
+      "dependenciesWarning": {
+        "one": "有。丢弃后，这些内容获得的数据会减少。",
+        "rows": "有。丢弃后，这些内容获得的数据会减少。"
+      },
+      "dependenciesNone": {
+        "one": "没有。我们没有发现使用它的内容。",
+        "rows": "没有。我们没有发现使用它们的内容。"
+      },
+      "checked": "我们检查了：仪表板、告警、流水线以及最近 {days} 天的搜索",
+      "checkedObjects": "我们检查了：仪表板、告警和流水线",
       "why": "推荐原因：{reason}",
       "reason": {
         "names_field": "使用了规则的字段",
@@ -41985,17 +41989,16 @@
           "select": "{count} 个查询选择了该字段 | {count} 个查询选择了该字段"
         }
       },
-      "notChecked": "未检查：{kinds}",
+      "notChecked": {
+        "one": "我们无法检查：{list}。丢弃前请自行检查这些内容。",
+        "rows": "我们无法检查：{list}。丢弃前请自行检查这些内容。"
+      },
       "queriesTruncated": "只检查了最常见的搜索，较少见的搜索未检查。",
       "queryTextsMissing": "未检查搜索：用量数据中没有搜索文本。",
       "pathTitle": "在哪里丢弃",
       "atSender": "在发送端",
       "inPipeline": "在 Pipeline 中",
-      "senderNote": "节省传输和计量的摄取量。将该块添加到发送端，然后返回并点击“我已应用”。",
-      "keys": "发送端的名称",
-      "keysHelp": "代码片段和 Fleet 更改使用右侧的名称。已存储的名称可能与发送端使用的名称不同；如有不同，请更正。",
-      "storedName": "已存储的名称",
-      "senderName": "发送端的名称",
+      "senderNote": "将此代码块添加到发送端，然后点击“我已应用”。",
       "pipelineNote": "向数据流的实时流水线添加一个条件节点，当这些词项中的任意一项为 true 时保留记录，然后点击“我已应用”。摄取仍会计量。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
       "tracked": "该规则已在“已应用”中跟踪",
@@ -42025,7 +42028,13 @@
         "countFailed": "计数未完成。重试后才能继续。",
         "noRows": "数据流在最近 {days} 天内没有行，因此无法检查规则。"
       },
-      "drop": "丢弃"
+      "drop": "丢弃",
+      "metricLine": "此指标的新数据将不再存储。每天可节省 {bytes}（{samples} 个样本）。 | 此指标的新数据将不再存储。每天可节省 {bytes}（{samples} 个样本）。",
+      "senderNameMetric": "发送端的指标名称",
+      "senderNameField": "发送端的 {field} 名称",
+      "senderNameHelp": "如果发送端使用其他名称（例如带点的名称），请在此修改。",
+      "senderNoteCollector": "然后将 {processor} 添加到每个导出到 OpenObserve 的指标流水线。",
+      "senderNotePrometheus": "将 relabel 规则添加到向此处发送数据的 remote_write。"
     },
     "applied": {
       "kind": {
@@ -42046,11 +42055,16 @@
       "registeredAt": "注册时间",
       "empty": "没有被跟踪的规则",
       "effect": "效果",
-      "stop": "停止跟踪",
-      "stopTitle": "停止跟踪此规则？",
-      "stopMessage": "Advisor 将忘记该规则。发送端或 Pipeline 中的更改会保留；请在那里撤销。",
-      "stopped": "已停止跟踪该规则",
-      "stopFailed": "无法停止跟踪：{message}",
+      "stop": "从列表中移除",
+      "stopTitle": "要将此规则从列表中移除吗？",
+      "stopMessage": {
+        "collector_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从发送端的配置中移除该代码块。",
+        "pipeline": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请打开 Advisor 的流水线并在那里移除该规则。",
+        "pipeline_manual": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请从流的流水线中移除条件或函数。",
+        "fleet": "这不会关闭丢弃。数据仍会被丢弃。 要关闭它，请在 Fleet 中发布该配置的上一个版本。"
+      },
+      "stopped": "已将规则从列表中移除",
+      "stopFailed": "无法将规则从列表中移除：{message}",
       "pending": "待处理",
       "streamDeleted": "数据流已删除",
       "emptyStart": "先在概览中对某条建议选择“丢弃”。你应用的每条规则随后会显示在这里。",
@@ -42096,7 +42110,7 @@
       },
       "openFleet": "在 Fleet 中打开",
       "openPipeline": "打开流水线",
-      "streamDeleted": "数据流 {stream} 已删除，因此没有可测量的内容。不再需要时，请停止跟踪该规则。",
+      "streamDeleted": "流 {stream} 已被删除，因此没有可测量的内容。不再需要时，请将该规则从列表中移除。",
       "leftBehind": {
         "collector_manual": "该块仍保留在发送端的配置中；如果已没有发送端写入此数据流，请在那里移除。",
         "pipeline_manual": "该条件或函数仍保留在 Pipeline 中，如果创建了同名数据流，它会再次生效；如不再需要，请在那里移除。",

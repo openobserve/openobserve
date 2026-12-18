@@ -41867,12 +41867,7 @@
       "pattern": "Pattern",
       "regex": "Regular expression",
       "createsPattern": "This pattern comes from the Advisor's own list. It is added to your organization's patterns first.",
-      "policy": "When a value matches",
-      "applyAt": "Apply",
-      "atSearch": "At search",
-      "atIngestion": "At ingestion",
-      "both": "Both",
-      "note": "Saved in the stream's settings under its own permission. At ingestion changes data stored from now on.",
+      "note": "Saved in the stream's settings. Ingestion changes only data stored from now on.",
       "done": "Redaction saved. The field drops out of the findings on the next run.",
       "failed": "Could not save the redaction: {message}",
       "redact": "Redact"
@@ -41955,17 +41950,26 @@
       "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
       "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
       "countLinePartial": "{matched} of {total} rows read so far match. The count was cut short, so no daily figure is shown.",
-      "streamLine": "{bytes} and {rows} row a day. | {bytes} and {rows} rows a day.",
       "fieldLine": "About {bytes} a day, {share} of the stream's stored bytes; empty in {empty} of rows.",
       "fieldNoSize": "The latest sample has no size for this field.",
       "periodCount": "Counted now over the last {days} days, with your permissions. Bytes use the stream's average row size.",
       "periodSample": "Field size estimated from the sample of {time}.",
       "periodVolume": "Stream volume as of the run of {time}.",
-      "dependencies": "What would see less data (last {days} days)",
-      "dependenciesWarning": "Saved objects or searches read what this rule drops. They see less data once it applies.",
-      "dependenciesNone": "Nothing checked reads what this rule drops.",
-      "checked": "Checked: dashboards, alerts, pipelines, and searches of the last {days} days.",
-      "checkedObjects": "Checked: dashboards, alerts and pipelines.",
+      "dependencies": {
+        "stream": "Is anything using this metric?",
+        "field": "Is anything using this field?",
+        "rows": "Is anything using these rows?"
+      },
+      "dependenciesWarning": {
+        "one": "Yes. These will see less data after you drop it.",
+        "rows": "Yes. These will see less data after you drop them."
+      },
+      "dependenciesNone": {
+        "one": "No. We found nothing that uses it.",
+        "rows": "No. We found nothing that uses them."
+      },
+      "checked": "We checked: dashboards, alerts, pipelines, and searches from the last {days} days",
+      "checkedObjects": "We checked: dashboards, alerts, and pipelines",
       "why": "Why this is recommended: {reason}",
       "reason": {
         "names_field": "Uses a field of the rule",
@@ -41989,17 +41993,16 @@
           "select": "{count} search selected the field | {count} searches selected the field"
         }
       },
-      "notChecked": "Not checked: {kinds}",
+      "notChecked": {
+        "one": "We could not check: {list}. Check these yourself before you drop it.",
+        "rows": "We could not check: {list}. Check these yourself before you drop them."
+      },
       "queriesTruncated": "Only the most frequent searches were checked; rarer ones were not.",
       "queryTextsMissing": "Searches were not checked: the usage data has no search text.",
       "pathTitle": "Where to drop it",
       "atSender": "At the sender",
       "inPipeline": "In a pipeline",
-      "senderNote": "Saves transfer and metered ingest. Add the block to the sender, then come back and click I've applied it.",
-      "keys": "Names at the sender",
-      "keysHelp": "The snippet and the Fleet change use the names on the right. A stored name can differ from the one your sender uses; correct it if it does.",
-      "storedName": "Stored name",
-      "senderName": "Name at the sender",
+      "senderNote": "Add this block to your sender, then click I've applied it.",
       "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these terms is true, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
       "tracked": "The rule is tracked under Applied",
@@ -42029,7 +42032,13 @@
         "countFailed": "The count did not finish. Retry it to continue.",
         "noRows": "The stream has no rows in the last {days} days, so the rule cannot be checked."
       },
-      "drop": "Drop"
+      "drop": "Drop",
+      "metricLine": "New data for this metric will no longer be stored. This saves {bytes} ({samples} sample) a day. | New data for this metric will no longer be stored. This saves {bytes} ({samples} samples) a day.",
+      "senderNameMetric": "Metric name at the sender",
+      "senderNameField": "Name of {field} at the sender",
+      "senderNameHelp": "Change this if your sender uses another name, for example one with dots.",
+      "senderNoteCollector": "Then add {processor} to each metrics pipeline that exports to OpenObserve.",
+      "senderNotePrometheus": "Add the relabel rule to the remote_write that sends here."
     },
     "applied": {
       "kind": {
@@ -42050,11 +42059,16 @@
       "registeredAt": "Registered at",
       "empty": "No tracked rules",
       "effect": "Effect",
-      "stop": "Stop tracking",
-      "stopTitle": "Stop tracking this rule?",
-      "stopMessage": "The Advisor forgets the rule. The change at the sender or in the pipeline stays; undo it there.",
-      "stopped": "Stopped tracking the rule",
-      "stopFailed": "Could not stop tracking: {message}",
+      "stop": "Remove from list",
+      "stopTitle": "Remove this rule from the list?",
+      "stopMessage": {
+        "collector_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the block from the sender's configuration.",
+        "pipeline": "This does not turn the drop off. Data will still be dropped. To turn it off, open the Advisor's pipeline and remove the rule there.",
+        "pipeline_manual": "This does not turn the drop off. Data will still be dropped. To turn it off, remove the condition or function from the stream's pipeline.",
+        "fleet": "This does not turn the drop off. Data will still be dropped. To turn it off, publish the previous version of the configuration in Fleet."
+      },
+      "stopped": "Removed the rule from the list",
+      "stopFailed": "Could not remove the rule from the list: {message}",
       "pending": "Pending",
       "streamDeleted": "Stream deleted",
       "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
@@ -42100,7 +42114,7 @@
       },
       "openFleet": "Open in Fleet",
       "openPipeline": "Open the pipeline",
-      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Stop tracking the rule once you no longer need it.",
+      "streamDeleted": "The stream {stream} was deleted, so there is nothing to measure. Remove the rule from the list once you no longer need it.",
       "leftBehind": {
         "collector_manual": "The block stays in the sender's configuration; remove it there if no sender writes this stream any more.",
         "pipeline_manual": "The condition or function stays in the pipeline, which acts again if a stream of this name is created; remove it there if you no longer need it.",

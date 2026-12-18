@@ -41863,12 +41863,7 @@
       "pattern": "Wzorzec",
       "regex": "Wyrażenie regularne",
       "createsPattern": "Ten wzorzec pochodzi z własnej listy Advisor. Najpierw zostanie dodany do wzorców Twojej organizacji.",
-      "policy": "Gdy wartość pasuje",
-      "applyAt": "Zastosuj",
-      "atSearch": "Przy wyszukiwaniu",
-      "atIngestion": "Przy pozyskiwaniu danych",
-      "both": "Oba",
-      "note": "Zapisywane w ustawieniach strumienia na podstawie odrębnego uprawnienia. Przy pozyskiwaniu zmienia dane przechowywane od teraz.",
+      "note": "Zapisywane w ustawieniach strumienia. Ingestia zmienia tylko dane zapisane od teraz.",
       "done": "Redakcja zapisana. Pole zniknie z wyników przy następnym uruchomieniu.",
       "failed": "Nie udało się zapisać redakcji: {message}",
       "redact": "Zredaguj"
@@ -41951,17 +41946,26 @@
       "countLine": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy i {bytes} dziennie.",
       "countLineNoBytes": "{matched} z {total} wierszy z ostatnich 7 dni pasuje ({share}): około {perDay} wierszy dziennie.",
       "countLinePartial": "{matched} z {total} dotąd odczytanych wierszy pasuje. Liczenie przerwano, więc nie pokazano wartości dziennej.",
-      "streamLine": "{bytes} i {rows} wiersz dziennie. | {bytes} i {rows} wierszy dziennie.",
       "fieldLine": "Około {bytes} dziennie, {share} zapisanych bajtów strumienia; puste w {empty} wierszy.",
       "fieldNoSize": "Najnowsza próbka nie zawiera rozmiaru tego pola.",
       "periodCount": "Policzone teraz z ostatnich {days} dni, z uwzględnieniem Twoich uprawnień. Bajty wynikają ze średniego rozmiaru wiersza strumienia.",
       "periodSample": "Rozmiar pola oszacowany na podstawie próbki z {time}.",
       "periodVolume": "Wolumen strumienia według przebiegu z {time}.",
-      "dependencies": "Co zobaczyłoby mniej danych (ostatnie {days} dni)",
-      "dependenciesWarning": "Zapisane obiekty lub zapytania odczytują to, co odrzuca ta reguła. Po jej zastosowaniu zobaczą mniej danych.",
-      "dependenciesNone": "Nic z tego, co sprawdzono, nie odczytuje tego, co odrzuca ta reguła.",
-      "checked": "Sprawdzono: pulpity, alerty, potoki i zapytania z ostatnich {days} dni.",
-      "checkedObjects": "Sprawdzono: pulpity, alerty i potoki.",
+      "dependencies": {
+        "stream": "Czy coś używa tej metryki?",
+        "field": "Czy coś używa tego pola?",
+        "rows": "Czy coś używa tych wierszy?"
+      },
+      "dependenciesWarning": {
+        "one": "Tak. Te elementy będą widzieć mniej danych po jej odrzuceniu.",
+        "rows": "Tak. Te elementy będą widzieć mniej danych po ich odrzuceniu."
+      },
+      "dependenciesNone": {
+        "one": "Nie. Nie znaleziono niczego, co jej używa.",
+        "rows": "Nie. Nie znaleziono niczego, co ich używa."
+      },
+      "checked": "Sprawdziliśmy: pulpity, alerty, potoki i wyszukiwania z ostatnich {days} dni",
+      "checkedObjects": "Sprawdziliśmy: pulpity, alerty i potoki",
       "why": "Dlaczego to zalecane: {reason}",
       "reason": {
         "names_field": "Używa pola reguły",
@@ -41985,17 +41989,16 @@
           "select": "{count} zapytanie wybrało pole | {count} zapytań wybrało pole"
         }
       },
-      "notChecked": "Niesprawdzone: {kinds}",
+      "notChecked": {
+        "one": "Nie mogliśmy sprawdzić: {list}. Sprawdź to samodzielnie, zanim ją odrzucisz.",
+        "rows": "Nie mogliśmy sprawdzić: {list}. Sprawdź to samodzielnie, zanim je odrzucisz."
+      },
       "queriesTruncated": "Sprawdzono tylko najczęstsze wyszukiwania; rzadszych nie.",
       "queryTextsMissing": "Wyszukiwań nie sprawdzono: dane użycia nie zawierają tekstu wyszukiwania.",
       "pathTitle": "Gdzie to odrzucić",
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
-      "senderNote": "Oszczędza transfer i rozliczaną ingestię. Dodaj blok u nadawcy, wróć i kliknij Zastosowałem to.",
-      "keys": "Nazwy u nadawcy",
-      "keysHelp": "Fragment i zmiana we Fleet używają nazw po prawej. Zapisana nazwa może różnić się od tej, której używa nadawca; jeśli tak jest, popraw ją.",
-      "storedName": "Zapisana nazwa",
-      "senderName": "Nazwa u nadawcy",
+      "senderNote": "Dodaj ten blok do nadawcy, a potem kliknij „Zastosowałem to”.",
       "pipelineNote": "Dodaj węzeł warunku do potoku czasu rzeczywistego strumienia, który zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków, a następnie kliknij „Zastosowałem”. Pozyskiwanie danych jest nadal rozliczane.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
@@ -42025,7 +42028,13 @@
         "countFailed": "Liczenie nie zakończyło się. Ponów je, aby kontynuować.",
         "noRows": "Strumień nie ma wierszy z ostatnich {days} dni, więc nie można sprawdzić reguły."
       },
-      "drop": "Odrzuć"
+      "drop": "Odrzuć",
+      "metricLine": "Nowe dane tej metryki nie będą już przechowywane. Oszczędza to {bytes} ({samples} próbka) dziennie. | Nowe dane tej metryki nie będą już przechowywane. Oszczędza to {bytes} ({samples} próbek) dziennie.",
+      "senderNameMetric": "Nazwa metryki u nadawcy",
+      "senderNameField": "Nazwa pola {field} u nadawcy",
+      "senderNameHelp": "Zmień to, jeśli nadawca używa innej nazwy, na przykład z kropkami.",
+      "senderNoteCollector": "Następnie dodaj {processor} do każdego potoku metryk, który eksportuje do OpenObserve.",
+      "senderNotePrometheus": "Dodaj regułę relabel do remote_write, który wysyła tutaj."
     },
     "applied": {
       "kind": {
@@ -42046,11 +42055,16 @@
       "registeredAt": "Zarejestrowana",
       "empty": "Brak śledzonych reguł",
       "effect": "Efekt",
-      "stop": "Przestań śledzić",
-      "stopTitle": "Przestać śledzić tę regułę?",
-      "stopMessage": "Advisor zapomina o regule. Zmiana u nadawcy lub w potoku pozostaje; cofnij ją tam.",
-      "stopped": "Przestano śledzić regułę",
-      "stopFailed": "Nie udało się przestać śledzić: {message}",
+      "stop": "Usuń z listy",
+      "stopTitle": "Usunąć tę regułę z listy?",
+      "stopMessage": {
+        "collector_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń blok z konfiguracji nadawcy.",
+        "pipeline": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, otwórz potok Advisora i usuń tam regułę.",
+        "pipeline_manual": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, usuń warunek lub funkcję z potoku strumienia.",
+        "fleet": "To nie wyłącza odrzucania. Dane nadal będą odrzucane. Aby je wyłączyć, opublikuj w Fleet poprzednią wersję konfiguracji."
+      },
+      "stopped": "Usunięto regułę z listy",
+      "stopFailed": "Nie udało się usunąć reguły z listy: {message}",
       "pending": "Oczekuje",
       "streamDeleted": "Strumień usunięty",
       "emptyStart": "Zacznij od Odrzuć przy rekomendacji w Przeglądzie. Każda zastosowana reguła pojawi się tutaj.",
@@ -42096,7 +42110,7 @@
       },
       "openFleet": "Otwórz we Fleet",
       "openPipeline": "Otwórz potok",
-      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć. Przestań śledzić regułę, gdy nie będzie już potrzebna.",
+      "streamDeleted": "Strumień {stream} został usunięty, więc nie ma czego mierzyć. Usuń regułę z listy, gdy nie będzie już potrzebna.",
       "leftBehind": {
         "collector_manual": "Blok pozostaje w konfiguracji nadawcy; usuń go tam, jeśli żaden nadawca nie zapisuje już do tego strumienia.",
         "pipeline_manual": "Warunek lub funkcja pozostaje w potoku, który znów zadziała, jeśli zostanie utworzony strumień o tej nazwie; usuń je tam, jeśli nie są już potrzebne.",

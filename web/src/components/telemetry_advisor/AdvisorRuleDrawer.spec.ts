@@ -267,4 +267,67 @@ describe("AdvisorRuleDrawer", () => {
       expect.objectContaining({ query: expect.objectContaining({ tab: "applied" }) }),
     );
   });
+
+  describe("a dropped metric", () => {
+    const metric: RuleTarget = {
+      kind: "stream",
+      stream_type: "metrics",
+      stream_name: "queue_depth",
+    };
+    const snippet = (sender: "otel_collector" | "prometheus") => ({
+      sender,
+      yaml: `yaml ${sender}`,
+    });
+    const openMetric = async (senders: ("otel_collector" | "prometheus")[]) => {
+      const preview = previewOf(metric, {
+        rule_id: "r1",
+        stored: { bytes_per_day: 2048, rows_per_day: 864 } as RulePreview["stored"],
+        collector: {
+          snippets: senders.map(snippet),
+          not_translatable: null,
+          keys: { queue_depth: "queue.depth" },
+          notes: ["a backend note"],
+        },
+      });
+      previewRule.mockResolvedValue({ data: preview });
+      openDrop(metric);
+      await settle();
+    };
+    const toggle = () => wrapper.find(id("sender"));
+    const block = (sender: string) => `[datatest="telemetry-advisor-rule-snippet-${sender}"]`;
+
+    it("opens on one line instead of the reason and the figures", async () => {
+      await openMetric(["otel_collector"]);
+      expect(wrapper.get(id("stored")).text()).toBe(
+        "New data for this metric will no longer be stored. This saves 2 KB (864 samples) a day.",
+      );
+      expect(wrapper.find(id("figures")).exists()).toBe(false);
+    });
+
+    it("shows one block and its note for the chosen sender", async () => {
+      await openMetric(["otel_collector", "prometheus"]);
+      expect(wrapper.find(block("otel_collector")).exists()).toBe(true);
+      expect(wrapper.find(block("prometheus")).exists()).toBe(false);
+      expect(wrapper.get(id("sender-note")).text()).toBe(
+        "Then add filter/o2_advisor_r1 to each metrics pipeline that exports to OpenObserve.",
+      );
+
+      wrapper
+        .getComponent('[data-test="telemetry-advisor-rule-sender"]')
+        .vm.$emit("update:modelValue", "prometheus");
+      await settle();
+      expect(wrapper.find(block("otel_collector")).exists()).toBe(false);
+      expect(wrapper.find(block("prometheus")).exists()).toBe(true);
+      expect(wrapper.get(id("sender-note")).text()).toBe(
+        "Add the relabel rule to the remote_write that sends here.",
+      );
+      expect(wrapper.text()).not.toContain("a backend note");
+    });
+
+    it("has no toggle when the sender has one snippet", async () => {
+      await openMetric(["prometheus"]);
+      expect(toggle().exists()).toBe(false);
+      expect(wrapper.find(block("prometheus")).exists()).toBe(true);
+    });
+  });
 });
