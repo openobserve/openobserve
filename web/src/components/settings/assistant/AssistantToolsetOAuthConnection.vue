@@ -28,7 +28,7 @@
     </p>
 
     <div class="flex flex-wrap items-center gap-2" data-test="ai-toolset-oauth-state">
-      <template v-if="connection">
+      <template v-if="connection && !reconnectRequired && !appChanged">
         <span class="text-text-body text-sm" data-test="ai-toolset-oauth-connected-as">
           {{
             connection.connectedAs
@@ -82,12 +82,12 @@
       </template>
     </div>
     <p
-      v-if="reconnectRequired"
+      v-if="reconnectRequired || appChanged"
       role="status"
       class="text-status-warning-text text-sm"
       data-test="ai-toolset-oauth-reconnect-required"
     >
-      {{ t("aiToolset.oauth.reconnectRequired") }}
+      {{ t(appChanged ? "aiToolset.oauth.appChanged" : "aiToolset.oauth.reconnectRequired") }}
     </p>
     <p v-if="connection" class="text-text-secondary text-xs">
       {{ t("aiToolset.oauth.changeDisconnects") }}
@@ -124,6 +124,8 @@ const props = defineProps<{
   connection: { connectedAs: string | null } | null;
   /** The vendor rejected the saved connection, so only Reconnect helps. */
   reconnectRequired: boolean;
+  /** The installation's shared app that issued the sign-in changed or was removed. */
+  appChanged?: boolean;
   /** The token refresh, while it is running, retrying or has failed. */
   refresh?: ToolsetRefresh;
   connecting: boolean;
