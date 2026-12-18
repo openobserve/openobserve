@@ -270,7 +270,6 @@ const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
     v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("rca"), Lit("runs")], GET),
-    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("events")], GET),
     v1(&[Param, Lit("alerts"), Lit("deduplication"), Lit("semantic-groups")], GET),
     v2(&[Param, Lit("downtimes")], GET),
     v2(&[Param, Lit("downtimes"), Param], GET),
@@ -313,8 +312,6 @@ const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
     v1(&[Param, Lit("service_streams"), Lit("config"), Lit("identity")], GET),
     #[cfg(feature = "enterprise")]
     v1(&[Param, Lit("traces"), Lit("service_graph"), Lit("topology"), Lit("current")], GET),
-    #[cfg(feature = "enterprise")]
-    v1(&[Param, Lit("traces"), Lit("service_graph"), Lit("edge"), Lit("history")], GET),
     #[cfg(feature = "enterprise")]
     v1(&[Param, Lit("anomaly_detection")], GET),
     #[cfg(feature = "enterprise")]
