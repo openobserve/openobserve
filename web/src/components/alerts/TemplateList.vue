@@ -265,7 +265,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="conformDeleteDestination(row)"
               data-row-action="delete"
             >
-              <OIcon name="delete" size="sm" />
+              <OIcon
+                name="delete"
+                size="sm"
+                :class="row.isPrebuilt && 'text-current! hover:bg-transparent!'"
+              />
             </OButton>
             <ODropdown side="bottom" align="end">
               <template #trigger>
@@ -325,13 +329,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </ODropdownItem>
               <ODropdownItem
-                icon-left="delete"
                 variant="destructive"
                 class="md:hidden"
                 :disabled="row.isPrebuilt"
                 :data-test="`alert-template-list-${row.name}-delete-template-menu`"
                 @select="conformDeleteDestination(row)"
               >
+                <template #icon-left>
+                  <OIcon
+                    name="delete"
+                    size="sm"
+                    :class="row.isPrebuilt && 'text-current! hover:bg-transparent!'"
+                  />
+                </template>
                 <span>{{
                   row.isPrebuilt
                     ? t("alert_templates.systemReadOnlyDelete")
