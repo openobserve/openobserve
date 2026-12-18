@@ -105,7 +105,7 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
+        let mut res = self.search(&input.trace_id, &input.req, None).await?;
         self.cap(&mut res);
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &input.req, &res, fetched)
@@ -223,7 +223,7 @@ impl<'a> PartitionedSearch<'a> {
         let started_at = now_micros();
         let searched = Fetched::Searched(started_at);
         let Some(key) = &self.rows_cache else {
-            return Ok((self.search_once(trace_id, req, streaming).await?, searched));
+            return Ok((self.search(trace_id, req, streaming).await?, searched));
         };
 
         let need = req.query.size;
@@ -237,20 +237,20 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req, streaming).await?, searched));
+            return Ok((self.search(trace_id, req, streaming).await?, searched));
         }
 
         // Cached cells that miss are searched again as one cell that supersedes them.
         let mut cell_req = req.clone();
         cell_req.query.size = key.cell_rows();
-        let mut res = self.search_once(trace_id, &cell_req, streaming).await?;
+        let mut res = self.search(trace_id, &cell_req, streaming).await?;
         key.write(part.range, &res);
         key.fit(&mut res, need);
         Ok((res, searched))
     }
 
-    /// Searches one partition.
-    async fn search_once(
+    /// Searches one window of the request: the whole one, a partition, or a cache cell.
+    async fn search(
         &self,
         trace_id: &str,
         req: &Request,
