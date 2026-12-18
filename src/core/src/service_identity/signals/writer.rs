@@ -23,7 +23,7 @@ use std::{
 use config::meta::stream::{StreamSettings, StreamType};
 use dashmap::DashMap;
 use o2_enterprise::enterprise::service_identity::signals::{
-    mappers::{PodRow, SignalRow},
+    mappers::{self, PodRow, SignalRow},
     series::{self, ApplyReport, Kind, OrgSeries},
 };
 use tokio::sync::Mutex;
@@ -472,18 +472,20 @@ mod tests {
     #[ignore = "benchmark; run alone with --ignored --test-threads=1"]
     fn bench_writer() {
         let org = "bench_writer_org";
+        // 5,000 services lift the derived bounds to 20,000 request and 40,000 endpoint groups.
         let requests: Vec<SignalRow> = (0..20_000)
             .map(|i| SignalRow {
-                service: format!("svc{}", i % 50),
-                version: format!("v{}", i / 50),
+                service: format!("svc{}", i % 5_000),
+                version: format!("v{}", i / 5_000),
                 ..t1("", 10)
             })
             .collect();
         let endpoints: Vec<SignalRow> = (0..40_000)
             .map(|i| SignalRow {
-                service: format!("svc{}", i % 50),
-                version: format!("v{}", i % 400 / 50),
-                operation: Some(format!("op{}", i / 400)),
+                signal: mappers::SIGNAL_TRACES_ENDPOINT.into(),
+                service: format!("svc{}", i % 5_000),
+                version: "v0".into(),
+                operation: Some(format!("op{}", i / 5_000)),
                 ..t1("", 10)
             })
             .collect();
@@ -505,6 +507,7 @@ mod tests {
             report.dropped,
             started.elapsed().as_millis()
         );
+        assert!(report.dropped.is_empty(), "{:?}", report.dropped);
         assert!(!records.is_empty());
     }
 }

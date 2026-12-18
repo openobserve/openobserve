@@ -54,6 +54,7 @@ use crate::traces::service_graph::v4::{
 tokio::task_local! {
     pub(super) static QUERY_COUNT: std::cell::Cell<u64>;
     static STEP: StepScope;
+    static WINDOW_STEPS: std::cell::Cell<[std::time::Duration; SignalStep::ALL.len()]>;
 }
 
 // An org runs this many windows of time per tick, so its one evaluation covers several windows.
@@ -80,7 +81,7 @@ static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
 static STEP_SECONDS: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| {
     prometheus::register_histogram_vec!(
         "o2_service_signals_step_seconds",
-        "Time of one service signals step call, without the time of the steps nested in it",
+        "Time of one service signals step in one window or evaluation, without its nested steps",
         &["step"],
         vec![
             0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0
@@ -168,6 +169,16 @@ pub(super) enum SignalStep {
 }
 
 impl SignalStep {
+    const ALL: [SignalStep; 7] = [
+        Self::RollupTraces,
+        Self::RollupRum,
+        Self::DetectRead,
+        Self::DetectMap,
+        Self::VerdictRead,
+        Self::VerdictEval,
+        Self::Write,
+    ];
+
     fn as_str(self) -> &'static str {
         match self {
             Self::RollupTraces => "rollup_traces",
@@ -212,9 +223,42 @@ pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future
         .await;
     let elapsed = started.elapsed();
     let _ = STEP.try_with(|outer| outer.nested.set(outer.nested.get() + elapsed));
-    STEP_SECONDS
-        .with_label_values(&[step.as_str()])
-        .observe(elapsed.saturating_sub(nested).as_secs_f64());
+    let own = elapsed.saturating_sub(nested);
+    let index = SignalStep::ALL
+        .iter()
+        .position(|known| *known == step)
+        .unwrap_or_default();
+    let added = WINDOW_STEPS.try_with(|steps| {
+        let mut totals = steps.get();
+        totals[index] += own;
+        steps.set(totals);
+    });
+    if added.is_err() {
+        STEP_SECONDS
+            .with_label_values(&[step.as_str()])
+            .observe(own.as_secs_f64());
+    }
+    out
+}
+
+/// Runs one window or evaluation, then observes each step it ran once, with its summed time.
+async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
+    let (out, totals) = WINDOW_STEPS
+        .scope(
+            std::cell::Cell::new([std::time::Duration::ZERO; SignalStep::ALL.len()]),
+            async {
+                let out = work.await;
+                (out, WINDOW_STEPS.with(std::cell::Cell::get))
+            },
+        )
+        .await;
+    for (step, total) in SignalStep::ALL.iter().zip(totals) {
+        if !total.is_zero() {
+            STEP_SECONDS
+                .with_label_values(&[step.as_str()])
+                .observe(total.as_secs_f64());
+        }
+    }
     out
 }
 
@@ -334,7 +378,8 @@ async fn process_org_window_owned(
 ) -> anyhow::Result<(WindowOutput, Ring)> {
     QUERY_COUNT
         .scope(std::cell::Cell::new(0), async {
-            let result = process_org_window_body(org, streams, start, end, ownership).await;
+            let result =
+                per_window(process_org_window_body(org, streams, start, end, ownership)).await;
             log::info!(
                 "[ServiceSignals] org={org} window_end={end} queries={}",
                 QUERY_COUNT.with(std::cell::Cell::get)
@@ -1078,10 +1123,10 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .cloned();
     QUERY_COUNT
         .scope(std::cell::Cell::new(0), async {
-            let result = measured(
+            let result = per_window(measured(
                 SignalStep::VerdictEval,
                 super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
-            )
+            ))
             .await;
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
@@ -2238,6 +2283,15 @@ mod tests {
         })
         .await;
         assert!(searches(SignalStep::VerdictEval) > eval);
+        let reads = || STEP_SECONDS.with_label_values(&["detect_read"]).get_sample_count();
+        let before = reads();
+        per_window(async {
+            for _ in 0..3 {
+                measured(SignalStep::DetectRead, async {}).await;
+            }
+        })
+        .await;
+        assert_eq!(reads() - before, 1, "one observation per step and window");
         assert!(searches(SignalStep::VerdictRead) >= read + 2);
         assert!(scanned(SignalStep::VerdictRead) >= read_mib + 3);
         assert!(
