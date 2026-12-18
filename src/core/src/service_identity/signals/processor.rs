@@ -316,10 +316,10 @@ pub async fn process_org_window(
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    measured(
+    per_window(measured(
         SignalStep::VerdictEval,
         super::verdicts::evaluate(org, &ring, None, &ownership),
-    )
+    ))
     .await?;
     super::verdicts::emit_pending(org, &ring, &ownership).await?;
     Ok(out)
