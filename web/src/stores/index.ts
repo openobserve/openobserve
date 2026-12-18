@@ -128,8 +128,6 @@ const store = createStore({
     hiddenMenus: [],
     sessionId: "",
     webSocketUrl: "",
-    allApiLimitsByOrgId: {},
-    allRoleLimitsByOrgIdByRole: {},
     modulesToDisplay: {},
     isWebinarBannerVisible: false,
     currentChatTimestamp: null as number | null,
@@ -346,12 +344,6 @@ const store = createStore({
     },
     setHiddenMenus(state, payload) {
       state.hiddenMenus = payload;
-    },
-    setApiLimitsByOrgId(state, payload) {
-      state.allApiLimitsByOrgId = payload;
-    },
-    setRoleLimitsByOrgIdByRole(state, payload) {
-      state.allRoleLimitsByOrgIdByRole = payload;
     },
     setModulesToDisplay(state, payload) {
       state.modulesToDisplay = payload;
@@ -604,12 +596,6 @@ const store = createStore({
     },
     setHiddenMenus(context, payload) {
       context.commit("setHiddenMenus", payload);
-    },
-    setApiLimitsByOrgId(context, payload) {
-      context.commit("setApiLimitsByOrgId", payload);
-    },
-    setRoleLimitsByOrgIdByRole(context, payload) {
-      context.commit("setRoleLimitsByOrgIdByRole", payload);
     },
     setModulesToDisplay(context, payload) {
       context.commit("setModulesToDisplay", payload);

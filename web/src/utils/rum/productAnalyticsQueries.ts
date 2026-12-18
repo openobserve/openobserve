@@ -2144,8 +2144,17 @@ export function cohortSessionsSql(
 
 export function sessionEventsProbeSql(sessionId: string, schema: Record<string, boolean>): string {
   const identity = rumSessionUserIdentitySelect(schema).join(", ");
-  const source = schema.source ? "MIN(source)" : "CAST(NULL AS VARCHAR)";
-  return `SELECT MIN(date) AS start_time, MAX(date) AS end_time, ${identity}, ${source} AS source FROM "_rumdata" WHERE session_id = ${lit(sessionId)} LIMIT 1`;
+  const min = (column: string, alias: string) =>
+    `${schema[column] ? `MIN(NULLIF(${column}, ''))` : "CAST(NULL AS VARCHAR)"} AS ${alias}`;
+  const details = [
+    min("source", "source"),
+    min("user_agent_user_agent_family", "browser"),
+    min("user_agent_os_family", "os"),
+    min("ip", "ip"),
+    min("geo_info_city", "city"),
+    min("geo_info_country", "country"),
+  ];
+  return `SELECT MIN(date) AS start_time, MAX(date) AS end_time, ${identity}, ${details.join(", ")} FROM "_rumdata" WHERE session_id = ${lit(sessionId)} LIMIT 1`;
 }
 
 const GROUPED_INCLUDE: Readonly<Record<PathsInclude, string>> = {

@@ -5,6 +5,7 @@
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { STREAM, seedAlertFixturesOnce } = require('../../utils/alerts-api-helpers.js');
 
 test.describe(
   'Alerts — Check every converted to cron (#16885)',
@@ -17,8 +18,9 @@ test.describe(
     test.beforeEach(async ({ page }, testInfo) => {
       testLogger.testStart(testInfo.title, testInfo.file);
       pm = new PageManager(page);
+      await seedAlertFixturesOnce(page);
       await navigateToBase(page);
-      await pm.alertFormRegressionPage.openNewAlert();
+      await pm.alertFormRegressionPage.openNewAlert({ stream: STREAM });
     });
 
     test('every 2 hours becomes an hourly-step cron, not a 120-minute step', async () => {

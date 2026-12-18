@@ -16,9 +16,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-dependencies">
-    <OText variant="label" as="h3">{{
+    <AdvisorSectionTitle>{{
       t("telemetryAdvisor.rule.dependencies", { days: dependencies.window_days })
-    }}</OText>
+    }}</AdvisorSectionTitle>
     <OBanner
       v-if="affected"
       variant="warning"
@@ -51,17 +51,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div v-if="dependencies.queries.length" class="flex flex-col gap-2">
       <OText variant="meta" as="p">{{ t("telemetryAdvisor.rule.queriesAffected") }}</OText>
-      <div
-        v-for="query in dependencies.queries"
-        :key="query.text"
-        class="flex items-start gap-2"
-        data-test="telemetry-advisor-rule-query"
+      <OTable
+        :data="dependencies.queries"
+        :columns="queryColumns"
+        row-key="text"
+        :fill-height="false"
+        pagination="none"
+        :show-global-filter="false"
+        data-test="telemetry-advisor-rule-queries"
       >
-        <OCode block class="min-w-0 flex-1">{{ query.text }}</OCode>
-        <OText variant="meta" class="shrink-0 pt-1">{{
-          t("telemetryAdvisor.rule.searches", { count: query.queries }, query.queries)
-        }}</OText>
-      </div>
+        <template #cell-text="{ row }">
+          <OText variant="mono" truncate>{{ row.text }}</OText>
+        </template>
+      </OTable>
     </div>
 
     <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
@@ -73,13 +75,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import OCode from "@/lib/core/Code/OCode.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
+import { formatCount } from "@/utils/formatters";
 import { isObjectKind } from "./advisorFormat";
 
 const props = defineProps<{ dependencies: DependencyView; kind: RuleKind }>();
@@ -102,6 +105,18 @@ const columns = computed<OTableColumnDef<ObjectRow>[]>(() => [
   { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 140 },
   { id: "name", header: t("telemetryAdvisor.columns.name"), accessorKey: "object_name", size: 240 },
   { id: "reason", header: t("telemetryAdvisor.rule.why"), size: 220 },
+]);
+
+type QueryRow = DependencyView["queries"][number];
+const queryColumns = computed<OTableColumnDef<QueryRow>[]>(() => [
+  { id: "text", header: t("telemetryAdvisor.rule.queryColumn"), accessorKey: "text", size: 480 },
+  {
+    id: "runs",
+    header: t("telemetryAdvisor.rule.runsColumn"),
+    accessorFn: (row) => formatCount(row.queries),
+    size: 100,
+    meta: { align: "right" },
+  },
 ]);
 
 const kindLabel = (kind: string) =>

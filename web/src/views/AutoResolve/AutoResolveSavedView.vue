@@ -143,6 +143,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
             </div>
           </ODescriptionItem>
+          <ODescriptionItem
+            v-if="saved.standing?.length"
+            :label="t('autoresolve.saved.field.standing')"
+          >
+            <AutoResolveStandingBanner
+              :org-id="orgId"
+              :autoresolve-id="saved.id"
+              :grants="saved.standing"
+              variant="list"
+            />
+          </ODescriptionItem>
           <ODescriptionItem :label="t('autoresolve.saved.field.savedBy')">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span class="wrap-anywhere" data-test="autoresolve-saved-by">{{ savedByLine }}</span>
@@ -200,6 +211,7 @@ import AutoResolveRunsTable from "@/components/autoresolve/AutoResolveRunsTable.
 import AutoResolveSavedCorrections from "@/components/autoresolve/AutoResolveSavedCorrections.vue";
 import AutoResolveSavedForm from "@/components/autoresolve/AutoResolveSavedForm.vue";
 import AutoResolveSavedStartsFrom from "@/components/autoresolve/AutoResolveSavedStartsFrom.vue";
+import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
 import { useOrgId } from "@/composables/query/useOrgId";
 import {
   autoresolveErrorMessage,

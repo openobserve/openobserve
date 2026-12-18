@@ -146,13 +146,18 @@ describe("AlertLibraryPane", () => {
     mount(
       defineComponent({
         setup: () => {
-          run = useLibraryDryRun(computed(() => "org1"));
+          run = useLibraryDryRun(
+            computed(() => "org1"),
+            () => "ops",
+          );
           return () => null;
         },
       }),
       { global: { plugins: [store] } },
     );
     run.request("k", async () => ({}) as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(evaluate.mock.calls.at(-1)?.[2]).toBe("ops");
     await vi.advanceTimersByTimeAsync(120_000);
     expect(run.verdicts.value.k).toEqual({ state: "failed", reason: null });
     vi.useRealTimers();

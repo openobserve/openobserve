@@ -100,6 +100,11 @@ import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { getActivityAvatarColor } from "@/utils/activityTimeline";
 import { formatToDateOnly } from "@/utils/date";
+import {
+  RESPONSE_EVENT_TYPES,
+  responseEvent,
+  withoutUnranApprovals,
+} from "@/utils/autoresolve/responseText";
 
 interface Props {
   orgId: string;
@@ -137,7 +142,7 @@ const fetchEvents = async () => {
   loading.value = true;
   try {
     const response = await incidentsService.getEvents(props.orgId, props.incidentId);
-    events.value = response.data?.events || [];
+    events.value = withoutUnranApprovals(response.data?.events || []);
   } catch (e: any) {
     console.error("[IncidentTimeline] Failed to fetch events:", e);
     events.value = [];
@@ -211,6 +216,7 @@ const splitFromLink = (event: any) => ({
 
 // Get event icon
 const getEventIcon = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return responseEvent(event).icon;
   switch (event.type) {
     case "Created":
       return "add-circle";
@@ -255,7 +261,15 @@ const getEventIcon = (event: any): string => {
 // Event badge color — resolves to a design token (var()) per event type.
 // Semantic reuse: error/warning/success/info map to status primitives; AI +
 // dimension events use the shared AI accent; the rest use categorical hues.
+const RESPONSE_COLOR = {
+  warning: "var(--color-amber-500)",
+  error: "var(--color-error-500)",
+  success: "var(--color-blue-500)",
+  neutral: "var(--color-grey-500)",
+} as const;
+
 const getEventBadgeColor = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return RESPONSE_COLOR[responseEvent(event).tone];
   switch (event.type) {
     case "Created":
     case "SplitFrom":
@@ -296,6 +310,7 @@ const getEventBadgeColor = (event: any): string => {
 
 // Get event badge text
 const getEventBadgeText = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return t("autoresolve.title");
   switch (event.type) {
     case "Created":
       return t("alerts.incidents.timeline.badgeCreated");
@@ -457,6 +472,11 @@ const getInlineEventText = (event: any): string => {
     // eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom
     `<span style="display: inline-flex; align-items: center; padding: 0.125rem 0.5rem; border-radius: 0.25rem; font-size: var(--text-2xs); font-weight: 600; background-color: color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "31%" : "25%"}, transparent); color: ${isDark.value ? "var(--color-grey-0)" : getSeverityColor(severity)}; border: 1px solid color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "38%" : "25%"}, transparent);">${esc(severity)}</span>`;
   const isSystemEvent = getUserId(event) === SYSTEM_USER_ID;
+  if (RESPONSE_EVENT_TYPES.has(event.type)) {
+    const r = responseEvent(event);
+    const params = Object.fromEntries(Object.entries(r.params).map(([k, v]) => [k, esc(v)]));
+    return r.reason ? t("autoresolve.response.event.declinedWithReason", params) : t(r.key, params);
+  }
 
   // The badge sits next to this text (before it for system events, after the
   // username for user events), so several branches are deliberately sentence

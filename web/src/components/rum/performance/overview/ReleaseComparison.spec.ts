@@ -104,6 +104,19 @@ describe("ReleaseComparison", () => {
     );
   });
 
+  it("limits the errors link to the compared service", () => {
+    const w = mountRelease({
+      service: "app_a",
+      cur: side("2.0"),
+      prev: side("1.0"),
+      newErrors: null,
+    });
+    const link = w.find('[data-test="rum-overview-release-errors-link"]');
+    expect(JSON.parse(link.attributes("data-to") as string).query.query).toBe(
+      "service='app_a' AND version='2.0'",
+    );
+  });
+
   it("omits the new-error text when the count is unknown", () => {
     const w = mountRelease({ cur: side("2.0"), prev: side("1.0"), newErrors: null });
     expect(w.find('[data-test="rum-overview-release-new-errors"]').exists()).toBe(false);

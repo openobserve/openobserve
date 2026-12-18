@@ -408,6 +408,16 @@ describe("EventDetailDrawerContent", () => {
       expect(wrapper.text()).toContain("Chrome");
     });
 
+    it.each([
+      ["only the browser is known", { browser: "Chrome", os: "" }, "Chrome"],
+      ["neither is known", { browser: "", os: "" }, "Unknown"],
+    ])("shows no stray comma when %s", (_label, details, text) => {
+      const w = mountComponent({ props: { sessionDetails: createMockSessionDetails(details) } });
+      const meta = findByTestId(w, "event-session-meta-data").text();
+      expect(meta).toContain(text);
+      expect(meta).not.toMatch(/Chrome,/);
+    });
+
     it("displays OS from sessionDetails", () => {
       // Arrange & Assert
       expect(wrapper.text()).toContain("MacOS");

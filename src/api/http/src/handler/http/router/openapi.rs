@@ -1140,8 +1140,12 @@ struct StatusPagePaths;
     o2_enterprise::enterprise::ai::toolsets::ToolsetListResponse,
     o2_enterprise::enterprise::ai::toolsets::ToolsetStatus,
     o2_enterprise::enterprise::ai::toolsets::ToolsetState,
+    o2_enterprise::enterprise::ai::toolsets::oauth_code::ToolsetConnection,
     o2_enterprise::enterprise::ai::toolsets::ToolsetKind,
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppsView,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppView,
+    o2_enterprise::enterprise::ai::toolsets::shared_app::SharedAppsSettings,
     common::meta::organization::AiPermissionTier,
     common::meta::organization::AiDataSharingLevel,
     o2_enterprise::enterprise::password_policy::lockout::LockoutState,
@@ -1220,6 +1224,7 @@ struct EnterpriseLlmEvalPaths;
 #[derive(OpenApi)]
 #[openapi(paths(
     openobserve_api_management::request::users::get,
+    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::password_policy::get_policy,
     openobserve_api_management::request::organization::password_policy::set_policy,
     openobserve_api_management::request::organization::password_policy::get_password_complexity,
@@ -1277,6 +1282,8 @@ struct EnterpriseOpsPaths;
     openobserve_api_management::request::ai::toolsets::create,
     openobserve_api_management::request::ai::toolsets::delete,
     openobserve_api_management::request::ai::toolsets::prebuilt,
+    openobserve_api_management::request::ai::toolsets::shared_apps,
+    openobserve_api_management::request::ai::toolsets::shared_apps_settings,
     openobserve_api_management::request::ai::toolsets::get,
     openobserve_api_management::request::ai::toolsets::list,
     openobserve_api_management::request::ai::toolsets::list_for_agent,
@@ -1351,6 +1358,22 @@ struct EnterpriseDatasetPaths;
     openobserve_api_management::request::oncall::create_team,
     openobserve_api_management::request::oncall::create_unavailability,
     openobserve_api_management::request::oncall::delete_contact,
+    openobserve_api_management::request::oncall::devices::delete_member_device,
+    openobserve_api_management::request::oncall::devices::delete_my_device,
+    openobserve_api_management::request::oncall::devices::get_relay_status,
+    openobserve_api_management::request::oncall::devices::list_member_devices,
+    openobserve_api_management::request::oncall::devices::list_my_devices,
+    openobserve_api_management::request::oncall::devices::put_my_device,
+    openobserve_api_management::request::oncall::devices::test_my_device,
+    openobserve_api_management::request::oncall::pairing::approve_pairing,
+    openobserve_api_management::request::oncall::pairing::create_pairing,
+    openobserve_api_management::request::oncall::pairing::get_pairing,
+    openobserve_api_management::request::mobile::pair,
+    openobserve_api_management::request::mobile::login,
+    openobserve_api_management::request::mobile::refresh_token,
+    openobserve_api_management::request::mobile::sign_out,
+    openobserve_api_management::request::mobile::receipts,
+    openobserve_api_management::request::mobile::acknowledge,
     openobserve_api_management::request::oncall::delete_override,
     openobserve_api_management::request::oncall::delete_ownership_rule,
     openobserve_api_management::request::oncall::delete_team,
@@ -1485,6 +1508,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::runs::get_run_live_stream,
     openobserve_api_management::request::autoresolve::runs::approve_run,
     openobserve_api_management::request::autoresolve::runs::decline_run,
+    openobserve_api_management::request::autoresolve::runs::unblock_run,
     openobserve_api_management::request::autoresolve::runs::replan_run,
     openobserve_api_management::request::autoresolve::runs::post_verdict,
     openobserve_api_management::request::autoresolve::runs::add_connection,
@@ -1493,6 +1517,7 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::get_saved,
     openobserve_api_management::request::autoresolve::saved::update_saved,
     openobserve_api_management::request::autoresolve::saved::delete_saved,
+    openobserve_api_management::request::autoresolve::saved::stop_standing,
     openobserve_api_management::request::autoresolve::saved::add_saved_trigger,
     openobserve_api_management::request::autoresolve::saved::set_saved_trigger_enabled,
     openobserve_api_management::request::autoresolve::saved::remove_saved_trigger,
@@ -1518,7 +1543,6 @@ struct EnterpriseAutoPaths;
     openobserve_api_management::request::organization::org::get_paid_overage_status,
     openobserve_api_management::request::organization::org::set_paid_overage_status,
     openobserve_api_management::request::cloud::billings::get_ai_usage,
-    openobserve_api_management::request::organization::org::all_organizations,
     openobserve_api_management::request::organization::org::initiate_org_deletion,
     openobserve_api_management::request::organization::org::set_quota_usage_limit,
 ))]
@@ -2361,7 +2385,7 @@ mod tests {
     fn autoresolve_scope_admits_every_read_tool_not_kept_out() {
         use axum::http::Method;
         use openobserve_api_common::auth::delegation::in_autoresolve_scope;
-        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route};
+        use openobserve_mcp::tools::{enabled_tool_names, is_read_only_route, scope_path};
 
         #[allow(unused_mut)]
         let mut kept_out = AUTORESOLVE_KEPT_OUT.to_vec();
@@ -2384,14 +2408,9 @@ mod tests {
                 continue;
             }
             checked += 1;
-            let relative: Vec<&str> = path
-                .trim_start_matches("/api/")
-                .split('/')
-                .map(|s| if s.starts_with('{') { "zz" } else { s })
-                .collect();
             let admitted = in_autoresolve_scope(
                 &Method::from_bytes(method.as_bytes()).unwrap(),
-                &relative.join("/"),
+                &scope_path(path),
             );
             if admitted == kept_out.contains(&id.as_str()) {
                 drift.push(format!("{id}: {method} {path}"));
@@ -2534,7 +2553,12 @@ mod tests {
         assert!(op.is_object(), "PATCH toolsets/{{id}} is not documented");
         assert_eq!(op["x-o2-mcp"]["enabled"], false);
         let schemas = spec["components"]["schemas"].as_object().unwrap();
-        for name in ["ToolsetResponse", "ToolsetStatus", "ToolsetState"] {
+        for name in [
+            "ToolsetResponse",
+            "ToolsetStatus",
+            "ToolsetState",
+            "ToolsetConnection",
+        ] {
             assert!(schemas.contains_key(name), "schema {name} missing");
         }
     }
@@ -2669,6 +2693,30 @@ mod tests {
             .map(|error| format!("{error} at {}", error.instance_path()))
             .collect();
         assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn alert_condition_value_accepts_numbers_and_strings() {
+        use utoipa::PartialSchema;
+
+        let components = serde_json::to_value(ApiDoc::openapi()).unwrap()["components"].clone();
+        for schema in [
+            config::meta::alerts::Condition::schema(),
+            openobserve_api_management::models::alerts::Condition::schema(),
+        ] {
+            let mut root = serde_json::to_value(schema).unwrap();
+            root["components"] = components.clone();
+            let validator = jsonschema::draft202012::new(&root).unwrap();
+            for value in [
+                serde_json::json!(0),
+                serde_json::json!(2.5),
+                serde_json::json!("x"),
+            ] {
+                let condition =
+                    serde_json::json!({"column": "value", "operator": ">=", "value": value});
+                assert!(validator.is_valid(&condition), "{condition}");
+            }
+        }
     }
 
     #[cfg(not(feature = "enterprise"))]

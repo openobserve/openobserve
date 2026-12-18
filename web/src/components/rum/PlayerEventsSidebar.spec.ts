@@ -341,6 +341,20 @@ describe("PlayerEventsSidebar", () => {
       expect(metadata.find('[data-test="OIcon"].person').exists()).toBe(true);
     });
 
+    it.each([
+      ["only the browser is known", { browser: "Chrome 120", os: "" }, "Chrome 120"],
+      ["neither is known", { browser: "", os: "" }, "Unknown"],
+    ])("shows no stray comma when %s", async (_label, details, text) => {
+      wrapper.unmount();
+      wrapper = mountComponent({ sessionDetails: { ...mockSessionDetails, ...details } });
+      await wrapper.findComponent({ name: "AppTabs" }).vm.$emit("update:active-tab", "tags");
+      await wrapper.vm.$nextTick();
+
+      const metadata = wrapper.find('[data-test="event-metadata"]').text();
+      expect(metadata).toContain(text);
+      expect(metadata).not.toMatch(/Chrome 120,|,\s*$/);
+    });
+
     it("should display date text in metadata when sessionDetails has date", () => {
       expect(wrapper.find('[data-test="event-metadata"]').text()).toContain("2024-01-01 10:00:00");
     });

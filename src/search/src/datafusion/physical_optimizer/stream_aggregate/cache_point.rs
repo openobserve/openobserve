@@ -220,7 +220,6 @@ pub(crate) mod tests {
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Schema};
-    use config::datafusion::request::Request;
     use datafusion::{
         common::tree_node::Transformed,
         datasource::{MemTable, memory::MemorySourceConfig},
@@ -231,7 +230,9 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::{
-        datafusion::{context::SearchContextBuilder, datasource::empty_table::NewEmptyTable},
+        datafusion::{
+            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable, request::Request,
+        },
         sql::Sql,
     };
 

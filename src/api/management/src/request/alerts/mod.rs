@@ -3105,6 +3105,19 @@ async fn bulk_delete_conflict(
     }))
 }
 
+/// 503 that still lists the alerts already deleted, so the caller can drop them.
+fn bulk_delete_unavailable(
+    err: openobserve_core::authz::unavailable::AuthzUnavailable,
+    successful: Vec<String>,
+) -> Response {
+    use openobserve_core::authz::unavailable::{
+        SITE_PERMISSION_CHECK, authz_unavailable_response_with, unavailable,
+    };
+    let mut extra = serde_json::Map::new();
+    extra.insert("successful".to_string(), successful.into());
+    authz_unavailable_response_with(unavailable(SITE_PERMISSION_CHECK, err), extra)
+}
+
 /// Checks every id, and a composite's own folder, before any delete: a deny (403) or an
 /// outage (503) must leave the whole batch untouched.
 #[cfg(feature = "enterprise")]
@@ -3130,6 +3143,30 @@ where
     Ok(())
 }
 
+/// The source refusal for each of `ids` in request order; an outage on any id is a 503.
+#[cfg(feature = "enterprise")]
+async fn bulk_enable_refusals<D, DF>(
+    ids: &[String],
+    refusal: D,
+) -> Result<Vec<Option<String>>, Response>
+where
+    D: Fn(String) -> DF,
+    DF: Future<Output = Result<Option<String>, AuthzUnavailable>>,
+{
+    let mut by_id: StdHashMap<&str, Option<String>> = StdHashMap::new();
+    let mut refusals = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !by_id.contains_key(id.as_str()) {
+            let answer = refusal(id.clone())
+                .await
+                .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))?;
+            by_id.insert(id, answer);
+        }
+        refusals.push(by_id[id.as_str()].clone());
+    }
+    Ok(refusals)
+}
+
 /// DeleteAlertBulk
 #[utoipa::path(
     delete,
@@ -3149,6 +3186,8 @@ where
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = BulkDeleteAlertResponse),
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
+        (status = 503, description = "Permission service unavailable; `successful` lists the alerts deleted before the outage", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody),
+            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
@@ -3229,19 +3268,17 @@ pub async fn delete_alert_bulk(
     let mut deleted = Vec::with_capacity(req.ids.len());
 
     let client = get_orm_client_rw().await;
-    let mut ids = req.ids.into_iter();
-    for id in ids.by_ref() {
+    for id in req.ids {
         // already checked this is valid, so ok to unwrap
         let alert_id = Ksuid::from_str(&id).unwrap();
         let mut parents = None;
-        let mut outage = None;
         let is_regular_alert = alert::get_by_id(client, &org_id, alert_id).await.is_ok();
         let mut kind = if is_regular_alert {
             ObjectType::Alert
         } else {
             ObjectType::AnomalyDetection
         };
-        let mut result = if is_regular_alert {
+        let result = if is_regular_alert {
             match alert::delete_by_id_user(client, &org_id, alert_id).await {
                 Ok(()) => Ok(()),
                 Err(AlertError::AlertReferencedByComposites {
@@ -3275,10 +3312,7 @@ pub async fn delete_alert_bulk(
             > = Ok(true);
             match allowed {
                 Err(unavailable) => {
-                    let res = openobserve_core::authz::unavailable::unavailable_response(
-                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                        unavailable,
-                    );
+                    let res = bulk_delete_unavailable(unavailable, successful);
                     return bulk_change(&org_id, ChangeAction::Delete, deleted).attach(res);
                 }
                 Ok(false) => Err("Unauthorized Access".to_string()),
@@ -3311,8 +3345,8 @@ pub async fn delete_alert_bulk(
             match bulk_delete_conflict(&org_id, &_user_id, &id, parents).await {
                 Ok(conflict) => conflicts.push(conflict),
                 Err(unavailable) => {
-                    outage = Some(unavailable);
-                    result = Err(unavailable.to_string());
+                    let res = bulk_delete_unavailable(unavailable, successful);
+                    return bulk_change(&org_id, ChangeAction::Delete, deleted).attach(res);
                 }
             }
         }
@@ -3327,16 +3361,7 @@ pub async fn delete_alert_bulk(
                 err = Some(e);
             }
         }
-        // Stop on an outage but still report the ids already deleted.
-        if let Some(unavailable) = outage {
-            openobserve_core::authz::unavailable::unavailable(
-                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
-                unavailable,
-            );
-            break;
-        }
     }
-    unsuccessful.extend(ids);
 
     let change = bulk_change(&org_id, ChangeAction::Delete, deleted);
     change.attach(MetaHttpResponse::json(serde_json::json!({
@@ -4570,26 +4595,25 @@ pub async fn enable_alert_bulk(
     // Alert source checks run before any write, so their outage answers 503 with nothing enabled;
     // a composite is checked at its turn, so its outage answers 503 after earlier ids were toggled.
     #[cfg(feature = "enterprise")]
-    let mut denials: StdHashMap<String, String> = StdHashMap::new();
-    #[cfg(feature = "enterprise")]
-    if should_enable {
-        for id in &req.ids {
-            let id = id.to_string();
-            let denial = openobserve_core::background_access::try_loaded_denial_message(
-                &org_id,
-                &user_email.user_id,
-                openobserve_core::background_access::stored_alert_sources(&org_id, &id),
+    let mut refusals = if should_enable {
+        let ids: Vec<String> = req.ids.iter().map(ToString::to_string).collect();
+        let (org_id, user_id) = (&org_id, &user_email.user_id);
+        let refusal = |id: String| async move {
+            openobserve_core::background_access::try_loaded_denial_message(
+                org_id,
+                user_id,
+                openobserve_core::background_access::stored_alert_sources(org_id, &id),
             )
-            .await;
-            match denial {
-                Ok(Some(message)) => {
-                    denials.insert(id, message);
-                }
-                Ok(None) => {}
-                Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
-            }
+            .await
+        };
+        match bulk_enable_refusals(&ids, refusal).await {
+            Ok(refusals) => refusals,
+            Err(resp) => return resp,
         }
+    } else {
+        vec![None; req.ids.len()]
     }
+    .into_iter();
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
@@ -4599,7 +4623,7 @@ pub async fn enable_alert_bulk(
     let client = get_orm_client_rw().await;
     for id in req.ids {
         #[cfg(feature = "enterprise")]
-        if let Some(message) = denials.remove(&id.to_string()) {
+        if let Some(message) = refusals.next().flatten() {
             unsuccessful.push(id);
             err = Some(message);
             continue;
@@ -6044,6 +6068,21 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_bulk_delete_outage_still_lists_the_deleted_alerts() {
+        use openobserve_core::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp = super::bulk_delete_unavailable(outage, vec!["deleted".to_string()]);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["successful"], serde_json::json!(["deleted"]));
+    }
+
     #[cfg(feature = "enterprise")]
     mod bulk_delete_authorization {
         use std::sync::Mutex;
@@ -6110,6 +6149,44 @@ mod tests {
             let (status, asked) = authorize(Err(outage)).await;
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(asked.last(), Some(&pair("id2", "own")));
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod bulk_enable_refusals {
+        use axum::http::StatusCode;
+        use openobserve_core::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        use super::super::bulk_enable_refusals;
+
+        fn ids(names: &[&str]) -> Vec<String> {
+            names.iter().map(ToString::to_string).collect()
+        }
+
+        #[tokio::test]
+        async fn a_repeated_refused_id_is_refused_at_every_position() {
+            let refusal =
+                |id: String| async move { Ok((id == "x").then(|| format!("no read on {id}"))) };
+            let refusals = bulk_enable_refusals(&ids(&["x", "y", "x"]), refusal)
+                .await
+                .unwrap();
+            let refused = Some("no read on x".to_string());
+            assert_eq!(refusals, vec![refused.clone(), None, refused]);
+        }
+
+        #[tokio::test]
+        async fn an_outage_on_any_id_answers_503() {
+            let refusal = |id: String| async move {
+                if id == "y" {
+                    Err(AuthzUnavailable::from(UnavailableReason::Timeout))
+                } else {
+                    Ok(None)
+                }
+            };
+            let resp = bulk_enable_refusals(&ids(&["x", "y"]), refusal)
+                .await
+                .unwrap_err();
+            assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         }
     }
 

@@ -200,6 +200,21 @@ pub async fn list_enabled_with<C: ConnectionTrait>(
     Ok(oldest_first(links).all(conn).await?)
 }
 
+/// The org's switched-on links of this region for this kind, oldest first.
+pub async fn list_enabled_in_region_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    region: &str,
+    kind: TriggerKind,
+) -> Result<Vec<Model>, Error> {
+    let links = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Region.eq(region))
+        .filter(Column::Kind.eq(kind.as_str()))
+        .filter(Column::Enabled.eq(true));
+    Ok(oldest_first(links).all(conn).await?)
+}
+
 pub async fn delete_for_autoresolve_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,

@@ -350,6 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <SyntaxGuide
             :sqlmode="searchObj.meta.sqlMode"
             :menuItem="true"
+            :stream="searchObj.data.stream.selectedStream.value"
             data-test="traces-search-bar-syntax-guide-btn"
           />
         </ODropdown>
@@ -628,6 +629,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="header"
               :loading="refreshLoading"
               :last-run-at="refreshLastRunAt"
+              :disabled="noStreamsInOrg"
+              :tooltip="noStreamsInOrg ? t('search.sendDataFirst') : undefined"
               @click="$emit('service-graph-refresh')"
             />
             <OToggleGroup
@@ -1106,11 +1109,16 @@ export default defineComponent({
     const isAiEnabled = computed(
       () => config.isEnterprise === "true" && Boolean(store.state.zoConfig.ai_enabled),
     );
-    const toTracesFilter = (sql: string): string | null => {
+    const toTracesFilter = (sql: string): string => {
       if (searchObj.meta.sqlMode) return sql;
       const filter = nlSqlToTracesFilter(sql, tracesParser.value);
-      if (filter === null) toast({ message: t("traces.nlNeedsSql"), variant: "warning" });
-      return filter;
+      if (filter !== null) return filter;
+      // The assistant wrote this statement, so the checks that tell typed SQL from prose do not apply.
+      if (searchObj.meta.searchMode === "spans") {
+        noteFilterText(searchObj.data.editorValue);
+        takeTypedSql(sql);
+      }
+      return sql;
     };
 
     const {
@@ -1418,6 +1426,7 @@ export default defineComponent({
           ? t("traces.sqlMode.putConditionInWhere")
           : t("traces.sqlMode.editWhereToRemove", { field });
         toast({ message, variant: "info" });
+        searchObj.data.stream.refusedSqlPicks += 1;
         return;
       }
       if (next) owned[field] = { text: next, values: [...values], exclude };
@@ -1959,11 +1968,16 @@ export default defineComponent({
 
     const buildSavedViewData = () => {
       const { datetime, stream } = searchObj.data;
+      const sqlMode = !!searchObj.meta.sqlMode;
+      // Only the Spans view uses Scope and Group by; the other views keep them unused.
+      const isSpans = searchObj.meta.searchMode === "spans";
+      const scope = isSpans && isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all";
+      const groupBy = (isSpans && searchObj.meta.groupBy) || "";
+      // Released loaders open only version 1, so a view using no v2 field stays version 1.
+      const v2Fields =
+        sqlMode || scope !== "all" || groupBy ? { version: 2, sqlMode, scope, groupBy } : null;
       return {
-        version: 2,
-        sqlMode: !!searchObj.meta.sqlMode,
-        scope: isTracesScope(searchObj.meta.scope) ? searchObj.meta.scope : "all",
-        groupBy: searchObj.meta.groupBy ?? "",
+        ...(v2Fields ?? { version: 1 }),
         stream: { label: stream.selectedStream.label, value: stream.selectedStream.value },
         editorValue: searchObj.data.editorValue,
         datetime: {
