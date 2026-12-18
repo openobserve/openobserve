@@ -311,8 +311,9 @@ impl<'a> PartitionedSearch<'a> {
         let streaming_aggs = self.streaming.is_some();
         self.run_vrl(res)?;
         self.pagination.skip(res, streaming_aggs);
-        if !streaming_aggs {
-            self.pagination.take(res);
+        let was_partial = res.is_partial;
+        if !streaming_aggs && self.pagination.take(res) && !was_partial {
+            add_partial_error_message(res);
         }
         Ok(())
     }

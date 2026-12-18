@@ -70,9 +70,7 @@ impl Pagination {
 
         res.hits.truncate(asked as usize - 1);
         res.total = res.hits.len();
-        res.is_partial = true;
-        res.function_error.push(CAPPED_RESULTS_MSG.to_string());
-        self.cut = !streaming_aggs;
+        self.flag(res, streaming_aggs);
         true
     }
 
@@ -113,20 +111,39 @@ impl Pagination {
         }
     }
 
-    /// Counts the rows of `res` toward the page and cuts the rows past the requested size.
-    pub(crate) fn take(&mut self, res: &mut Response) {
+    /// Counts the rows of `res` toward the page and cuts the rows past the requested size; a
+    /// capped page is cut to the default limit, flagged; true when that cut dropped rows.
+    pub(crate) fn take(&mut self, res: &mut Response) -> bool {
         let rows = res.total as i64;
         self.curr_res_size += rows;
-        if self.req_size > 0 && self.curr_res_size >= self.req_size {
-            let allowed = (self.req_size - (self.curr_res_size - rows)) as usize;
-            res.hits.truncate(allowed);
-            res.total = res.hits.len();
+        // Rows a VRL adds past a capped page never met the look-ahead row's check.
+        let page = self.req_size - i64::from(self.capped);
+        if self.req_size <= 0 || self.curr_res_size < page {
+            return false;
         }
+
+        let allowed = (page - (self.curr_res_size - rows)) as usize;
+        let dropped = res.hits.len() > allowed;
+        res.hits.truncate(allowed);
+        res.total = res.hits.len();
+        if !(self.capped && dropped) {
+            return false;
+        }
+        self.flag(res, false);
+        true
     }
 
     /// Never true under streaming aggs, whose rows only count once the last partition merges.
     pub(crate) fn is_full(&self) -> bool {
         self.cut || (self.req_size > 0 && self.curr_res_size >= self.req_size)
+    }
+
+    fn flag(&mut self, res: &mut Response, streaming_aggs: bool) {
+        res.is_partial = true;
+        if !res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG) {
+            res.function_error.push(CAPPED_RESULTS_MSG.to_string());
+        }
+        self.cut = !streaming_aggs;
     }
 }
 
@@ -268,6 +285,21 @@ mod tests {
         assert!(!page.cap(&mut empty, 1, false));
         page.take(&mut empty);
         assert!(!page.is_full());
+    }
+
+    #[test]
+    fn rows_a_vrl_adds_past_a_capped_page_are_cut_and_flagged() {
+        let mut page = capped(0);
+        let mut res = rows(3);
+        assert!(!page.cap(&mut res, 6, false));
+
+        // A result array VRL grew the chunk past the page.
+        let mut res = rows(7);
+        assert!(page.take(&mut res));
+        assert_eq!((res.hits.len(), res.total), (5, 5));
+        assert!(res.is_partial);
+        assert_eq!(res.function_error, vec![CAPPED_RESULTS_MSG]);
+        assert!(page.is_full());
     }
 
     #[test]
