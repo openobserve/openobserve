@@ -28,7 +28,7 @@ use infra::{
         },
     },
 };
-use o2_enterprise::enterprise::re_patterns::get_pattern_manager;
+use o2_enterprise::enterprise::re_patterns::{PatternManager, get_pattern_manager};
 
 // DBKey to set patterns
 pub const RE_PATTERN_PREFIX: &str = "/re_patterns/";
@@ -199,13 +199,8 @@ pub async fn process_association_changes(
 
     let mgr = get_pattern_manager().await?;
 
-    // An unknown id is caller input, so it must not surface as a server error.
     for item in update.add.iter().chain(&update.remove) {
-        if !mgr.check_pattern_exists(&item.pattern_id) {
-            return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
-                format!("pattern with id {} not found", item.pattern_id),
-            )));
-        }
+        ensure_pattern_loaded(mgr, org, &item.pattern_id).await?;
     }
 
     // update the node itself
@@ -453,6 +448,15 @@ pub async fn watch_pattern_associations() -> Result<(), anyhow::Error> {
                 degrade_unsupported_policies(org, stream, stype, &mut updates.add);
 
                 let mgr = get_pattern_manager().await?;
+                // The pattern event may arrive later, and its insert never rebuilds this block.
+                for item in updates.add.iter() {
+                    if let Err(e) = ensure_pattern_loaded(mgr, org, &item.pattern_id).await {
+                        log::error!(
+                            "[SDR] could not load pattern {} for association {org}/{stype}/{stream}: {e}",
+                            item.pattern_id
+                        );
+                    }
+                }
                 mgr.update_associations(org, stype, stream, updates.remove, updates.add)?;
                 invalidate_public_dashboards(org).await;
             }
@@ -500,6 +504,27 @@ fn validate_associations_to_add(
         }
     }
     Ok(())
+}
+
+/// A pattern saved moments ago may not have reached this node's manager through the watcher yet.
+async fn ensure_pattern_loaded(
+    mgr: &PatternManager,
+    org: &str,
+    pattern_id: &str,
+) -> Result<(), errors::Error> {
+    if mgr.check_pattern_exists(pattern_id) {
+        return Ok(());
+    }
+    match infra::table::re_pattern::get(pattern_id).await? {
+        Some(entry) if entry.org == org => {
+            mgr.insert_pattern(entry);
+            Ok(())
+        }
+        // An unknown id is caller input, so it must not surface as a server error.
+        _ => Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
+            format!("pattern with id {pattern_id} not found"),
+        ))),
+    }
 }
 
 /// The row already exists in the DB, so refusing it would only leave this node's map stale.
