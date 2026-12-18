@@ -31,13 +31,14 @@ use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
-        layer::{HostService, Liveness},
+        layer::{AroundFacts, HostService, Liveness},
         reads::{
-            AddressLists, Anchored, Columns, IncidentLabels, LIVE_SECS, Lookups, Query,
-            READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, calls_of, charge, host_names_bytes,
-            host_services_of, liveness_of, read_named, rows_room, run_stage, stage_within_caps,
-            within,
+            AddressLists, Anchored, AroundReads, Columns, IncidentLabels, LIVE_SECS, Lookups,
+            Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts, around_hosts,
+            calls_of, charge, host_names_bytes, host_services_of, liveness_of, read_named,
+            rows_room, run_stage, stage_within_caps, within,
         },
+        stages::Drawn,
     },
     incident_membership::evidence::GroupFields,
 };
@@ -45,6 +46,24 @@ use search_service::input::SearchInput;
 use serde_json::Value;
 
 use crate::traces::service_graph::v4::read::{instant_fetched, q_host_reports};
+
+/// Stage 5: the hosts the drawn services run on, then those hosts' liveness; the linker reads
+/// nothing here, and `asked` are the hosts the anchor reads already looked up.
+pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, asked: &[String]) -> AroundFacts {
+    if scope.reader == Reader::Linker || drawn.names.is_empty() {
+        return AroundFacts::default();
+    }
+    let host_services = read_drawn_hosts(scope, &drawn.names).await;
+    let rows = host_services.as_deref().unwrap_or_default();
+    let (hosts, hosts_cut) = around_hosts(rows, asked);
+    let liveness = read_liveness(scope, &hosts).await;
+    around_facts(AroundReads {
+        services_cut: drawn.cut,
+        host_services,
+        hosts_cut,
+        liveness,
+    })
+}
 
 /// Reads firing labels, then liveness, host services and calls together, then which addresses a
 /// service answers on; `may_get` is whether the viewer may read firing labels.
@@ -147,6 +166,15 @@ async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet
     }
     Ok(answers_of(
         &per_stream(scope, &Query::Answers(heard)).await?,
+    ))
+}
+
+async fn read_drawn_hosts(
+    scope: &ReadScope<'_>,
+    services: &[String],
+) -> Result<Vec<HostService>, String> {
+    Ok(host_services_of(
+        &per_stream(scope, &Query::Around(services)).await?,
     ))
 }
 
@@ -266,7 +294,7 @@ fn complete_hits(response: Response) -> Result<Vec<Value>, String> {
 #[cfg(test)]
 mod tests {
     use o2_enterprise::enterprise::alerts::incident_map::reads::{
-        Allowed, Budget, Rows, STREAMS_IN_FLIGHT, Windows,
+        Allowed, Budget, Rows, STREAMS_IN_FLIGHT, Shared, Windows,
     };
     use tokio::sync::Semaphore;
 
@@ -427,6 +455,78 @@ mod tests {
         let host_note = |notes: &[String]| notes.iter().any(|n| n.starts_with("infra:host"));
         assert!(host_note(&notes_of(Reader::Request).await));
         assert_eq!(notes_of(Reader::Linker).await, ["infra:addresses_partial"]);
+    }
+
+    fn around_scope<'a>(
+        shared: &'a Shared,
+        streams: &'a [String],
+        (reader, allowed): (Reader, bool),
+    ) -> ReadScope<'a> {
+        ReadScope {
+            org: "acme",
+            trace_streams: streams,
+            windows: Windows::trailing_hour(1_000_000_000),
+            allowed: Allowed {
+                traces: allowed,
+                host_metrics: allowed,
+            },
+            budget: &shared.budget,
+            limiter: &shared.limiter,
+            rows: &shared.rows,
+            subject: None,
+            reader,
+        }
+    }
+
+    fn drawn(names: &[&str], cut: bool) -> Drawn {
+        Drawn {
+            names: names.iter().map(|n| n.to_string()).collect(),
+            cut,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_linker_runs_no_stage_5_read_even_with_everything_allowed() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Linker, true));
+        let facts = read_around(&scope, &drawn(&["orders"], true), &["vm1".to_string()]).await;
+        assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
+        assert!(facts.notes.is_empty());
+        assert!(!shared.budget.is_spent());
+    }
+
+    #[tokio::test]
+    async fn stage_5_with_nothing_drawn_reads_nothing_and_says_nothing() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Request, false));
+        let facts = read_around(&scope, &drawn(&[], false), &[]).await;
+        assert!(facts.host_services.is_empty() && facts.notes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_unlicensed_stage_5_leaves_its_hosts_unknown_with_notes_and_the_cut_is_noted() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Request, false));
+        let facts = read_around(&scope, &drawn(&["orders"], true), &[]).await;
+        assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
+        assert_eq!(
+            facts.notes,
+            ["infra:services_cut", "infra:host_services_partial"]
+        );
+    }
+
+    #[tokio::test]
+    async fn stage_5_shares_the_requests_budget_so_a_spent_one_cuts_its_read_with_a_note() {
+        let shared = Shared::default();
+        assert!(!shared.budget.take(usize::MAX));
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Request, true));
+        let facts = read_around(&scope, &drawn(&["orders"], false), &[]).await;
+        assert!(facts.host_services.is_empty());
+        assert_eq!(facts.notes, ["infra:host_services_partial"]);
     }
 
     #[tokio::test]

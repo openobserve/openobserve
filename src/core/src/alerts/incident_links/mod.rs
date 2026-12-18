@@ -20,5 +20,5 @@ mod reads;
 mod view;
 
 pub use job::{LINK_INTERVAL_SECS, run_links};
-pub use reads::read_anchors;
+pub use reads::{read_anchors, read_around};
 pub use view::{detail_links, listed_in_window, listed_with_subject};
