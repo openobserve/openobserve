@@ -92,6 +92,22 @@ impl ClusterScope {
         Self::Local
     }
 
+    /// Leads in a task of its own, so admission and its release never stop mid-await; dropping
+    /// the caller's registration is what cancels it.
+    async fn lead(
+        self,
+        req: PartitionRequest,
+        query_tracker: &QueryTracker,
+        sql: Arc<Sql>,
+    ) -> Result<SearchResult, Error> {
+        let query_tracker = query_tracker.clone();
+        let task = tokio::spawn(
+            async move { self.search(req, &query_tracker, sql).await }
+                .instrument(tracing::Span::current()),
+        );
+        task.await.map_err(|e| Error::Message(e.to_string()))?
+    }
+
     /// Leads the planned query on the clusters this scope selects; register it with
     /// `SEARCH_SERVER` first.
     async fn search(
@@ -121,19 +137,6 @@ impl ClusterScope {
         };
         res.scan_stats.aggs_cache_ratio = if cache_hit { 100 } else { 0 };
         Ok(res)
-    }
-}
-
-/// Cancels a leader query when its caller is dropped; a finished query is already gone, so it
-/// only ever reaches one still running.
-struct CancelOnDrop {
-    org_id: String,
-    query_id: String,
-}
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        SEARCH_SERVER.cancel(&self.org_id, &self.query_id);
     }
 }
 
@@ -173,25 +176,12 @@ pub(crate) async fn search(
         },
     );
 
-    // The leader runs to the end in its own task, so admission and its release are never cut
-    // short; a caller that leaves cancels it the way the cancel API does.
-    let _cancel = CancelOnDrop {
-        org_id: input.org_id.clone(),
-        query_id: registration.tracker().query_id().to_string(),
-    };
     let scope = ClusterScope::from_regions(req.regions.clone(), req.clusters.clone());
-    let leader_sql = sql.clone();
-    let task = tokio::spawn(
-        async move {
-            let result = scope
-                .search(request, registration.tracker(), leader_sql)
-                .await;
-            drop(registration);
-            result
-        }
-        .instrument(tracing::Span::current()),
-    );
-    let result = task.await.map_err(|e| Error::Message(e.to_string()))?;
+    let result = scope
+        .lead(request, registration.tracker(), sql.clone())
+        .await;
+    drop(registration);
+
     log::info!(
         "{}",
         search_inspector_fields(
@@ -235,7 +225,7 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    scope.search(req, registration.tracker(), sql).await
+    scope.lead(req, registration.tracker(), sql).await
 }
 
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.

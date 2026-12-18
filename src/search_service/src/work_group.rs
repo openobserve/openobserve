@@ -25,7 +25,7 @@ use infra::{
 use {
     crate::QueryPhase,
     config::meta::search::SearchEventType,
-    infra::{errors::ErrorCodes, runtime::DATAFUSION_RUNTIME},
+    infra::errors::ErrorCodes,
     o2_enterprise::enterprise::{
         common::config::get_config as get_o2_config,
         search::{
@@ -170,19 +170,18 @@ impl QueueAdmission<'_> {
         self.search_type != Some(SearchEventType::PublicDashboard)
     }
 
-    async fn lock(&self, secs: u64) -> Result<HeldLock> {
+    async fn lock(&self, secs: u64) -> Result<Option<dist_lock::Locker>> {
         let cfg = get_config();
-        let lock = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
-            None
-        } else {
-            dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
-                .await
-                .map_err(|e| Error::Message(e.to_string()))?
-        };
-        Ok(HeldLock {
-            trace_id: self.trace_id.to_string(),
-            lock,
-        })
+        if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
+            return Ok(None);
+        }
+        dist_lock::lock_with_trace_id(self.trace_id, self.locker_key, secs)
+            .await
+            .map_err(|e| Error::Message(e.to_string()))
+    }
+
+    async fn unlock(&self, lock: Option<dist_lock::Locker>) -> Result<()> {
+        dist_lock::unlock_with_trace_id(self.trace_id, &lock).await
     }
 
     async fn need_wait(&self) -> Result<(bool, ConcurrencyStatus)> {
@@ -214,42 +213,6 @@ impl QueueAdmission<'_> {
                 .await
                 .map_err(|e| Error::Message(e.to_string()))
         }
-    }
-}
-
-/// The admission lock; a caller dropped while holding it would skip `unlock`, so `Drop` unlocks.
-#[cfg(feature = "enterprise")]
-struct HeldLock {
-    trace_id: String,
-    lock: Option<dist_lock::Locker>,
-}
-
-#[cfg(feature = "enterprise")]
-impl HeldLock {
-    /// Unlocks in a task of its own, which finishes even when the caller is dropped meanwhile.
-    async fn unlock(mut self) -> Result<()> {
-        let lock = self.lock.take();
-        let trace_id = std::mem::take(&mut self.trace_id);
-        let task = DATAFUSION_RUNTIME
-            .spawn(async move { dist_lock::unlock_with_trace_id(&trace_id, &lock).await });
-        task.await.map_err(|e| Error::Message(e.to_string()))?
-    }
-}
-
-#[cfg(feature = "enterprise")]
-impl Drop for HeldLock {
-    fn drop(&mut self) {
-        let Some(lock) = self.lock.take() else {
-            return;
-        };
-        let trace_id = std::mem::take(&mut self.trace_id);
-        DATAFUSION_RUNTIME.spawn(async move {
-            if let Err(e) = dist_lock::unlock_with_trace_id(&trace_id, &Some(lock)).await {
-                log::error!(
-                    "[trace_id {trace_id}] search: failed to unlock a dropped admission: {e}"
-                );
-            }
-        });
     }
 }
 
@@ -541,7 +504,7 @@ async fn admit_in_order(
             _ = &mut *abort => break Err(canceled_in_queue(trace_id)),
         }
     };
-    match lock.unlock().await {
+    match adm.unlock(lock).await {
         Ok(()) => admitted,
         // Dropping the admitted slot frees it.
         Err(e) if admitted.is_ok() => Err(e),
@@ -612,7 +575,7 @@ async fn try_admit(
         Ok((true, _)) => Ok(None),
         Err(e) => Err(e),
     };
-    match lock.unlock().await {
+    match adm.unlock(lock).await {
         Ok(()) => admitted,
         // Dropping the admitted slot frees it.
         Err(e) if matches!(admitted, Ok(Some(_))) => Err(e),
