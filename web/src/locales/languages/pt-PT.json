@@ -42366,8 +42366,6 @@
       "field": "Campo",
       "value": "Valor",
       "listValue": "Valores, separados por vírgulas",
-      "removeTerm": "Remover este termo",
-      "addTerm": "Adicionar um termo",
       "operators": {
         "in": "é um de",
         "not_in": "não é nenhum de",
@@ -42408,8 +42406,8 @@
         "rows": "Alguma coisa usa estas linhas?"
       },
       "dependenciesWarning": {
-        "one": "Sim. Estes itens vão ver menos dados depois de a descartar.",
-        "rows": "Sim. Estes itens vão ver menos dados depois de as descartar."
+        "one": "Sim. Alguns painéis, alertas ou pesquisas vão ver menos dados depois de a descartar.",
+        "rows": "Sim. Alguns painéis, alertas ou pesquisas vão ver menos dados depois de as descartar."
       },
       "dependenciesNone": {
         "one": "Não. Não encontrámos nada que a use.",
@@ -42450,18 +42448,16 @@
       "atSender": "No emissor",
       "inPipeline": "Numa pipeline",
       "senderNote": "Adicione este bloco ao seu emissor e depois clique em «Já a apliquei».",
-      "pipelineNote": "Adicione um nó de condição ao pipeline em tempo real do stream que mantém um registo quando qualquer um destes termos é verdadeiro e, em seguida, clique em Já o apliquei. A ingestão continua a ser medida.",
+      "pipelineNote": "Adicione ao pipeline em tempo real do stream um nó de condição que mantém um registo quando qualquer uma destas condições for verdadeira e, depois, clique em Já a apliquei. A ingestão continua a ser contabilizada.",
       "vrlNote": "Adicione esta função à pipeline em tempo real da stream e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
       "tracked": "A regra está a ser acompanhada em Aplicadas",
       "trackFailed": "Não foi possível registar a regra: {message}",
       "saveDraft": "Guardar como rascunho do Fleet",
       "otherSenders": "Para um emissor que o Fleet não gere, adicione o mesmo bloco manualmente.",
-      "pipelineCreate": "O Advisor cria o pipeline em tempo real {name} neste stream para descartar estas linhas. Ocupa o único espaço de pipeline do stream.",
-      "pipelineExtend": "O Advisor adiciona esta regra ao seu pipeline {name}, que descarta estas linhas.",
-      "pipelineAutoNote": "O Advisor escreve esta condição por si: mantém um registo quando qualquer um destes termos é verdadeiro. A ingestão continua a ser medida.",
-      "pipelineCreateField": "O Advisor guarda a função {function}, que elimina este campo, e depois cria o pipeline em tempo real {name} neste stream para a executar. Ocupa a única vaga de pipeline do stream.",
-      "pipelineExtendField": "O Advisor elimina este campo na sua função {function}, executada pelo seu pipeline {name}.",
-      "pipelineAutoNoteField": "O Advisor escreve esta função ele próprio: elimina o campo de cada registo. A ingestão continua a ser contabilizada.",
+      "pipelineCreate": "O Advisor cria o pipeline {name} para descartar estas linhas. Ocupa a única ranhura de pipeline do stream. A ingestão continua a ser contabilizada.",
+      "pipelineExtend": "O Advisor adiciona esta regra ao seu pipeline {name}. A ingestão continua a ser contabilizada.",
+      "pipelineCreateField": "O Advisor cria o pipeline {name} para descartar este campo. Ocupa a única ranhura de pipeline do stream. A ingestão continua a ser contabilizada.",
+      "pipelineExtendField": "O Advisor descarta este campo no seu pipeline {name}. A ingestão continua a ser contabilizada.",
       "draftSaved": "Guardado como rascunho do Fleet e acompanhado em Aplicadas. Publique e implemente no Fleet.",
       "pipelineSaved": "A pipeline foi guardada e a regra é acompanhada em Aplicadas",
       "outdated": "Desatualizada",
@@ -42472,7 +42468,7 @@
       "newDataOnly": "Aplica-se apenas a dados novos. Os dados descartados não são guardados e não podem ser recuperados.",
       "newDataOnlyField": "Aplica-se apenas a dados novos. O campo descartado não pode ser recuperado, a menos que o stream guarde os dados originais.",
       "blocked": {
-        "incomplete": "Escolha um campo e introduza um valor em cada termo para continuar.",
+        "incomplete": "Escolha um campo e introduza um valor em cada condição para continuar.",
         "regex": "Corrija a expressão regular para continuar.",
         "previewFailed": "A pré-visualização falhou. Tente de novo para continuar.",
         "checking": "A verificar o que esta regra descarta…",
@@ -42485,7 +42481,21 @@
       "senderNameField": "Nome de {field} no emissor",
       "senderNameHelp": "Altere isto se o seu emissor usar outro nome, por exemplo um com pontos.",
       "senderNoteCollector": "Depois, adicione {processor} a cada pipeline de métricas que exporta para o OpenObserve.",
-      "senderNotePrometheus": "Adicione a regra de relabel ao remote_write que envia para aqui."
+      "senderNotePrometheus": "Adicione a regra de relabel ao remote_write que envia para aqui.",
+      "rows": {
+        "time": "Hora",
+        "dropped": "Linhas descartadas",
+        "kept": "Linhas mantidas",
+        "newest": "{count} linha mais recente | {count} linhas mais recentes",
+        "noneDropped": "Nenhuma linha corresponde a esta condição nos últimos {days} dias.",
+        "noneKept": "Esta condição descarta todas as linhas dos últimos {days} dias."
+      },
+      "addCondition": "Adicionar condição",
+      "removeCondition": "Remover esta condição",
+      "showDetails": "Mostrar detalhes",
+      "howUsed": "Como é usado",
+      "aboutFigures": "Sobre estes valores",
+      "senderRefused": "O remetente não consegue aplicar esta condição. Descarte antes estas linhas num pipeline."
     },
     "applied": {
       "kind": {

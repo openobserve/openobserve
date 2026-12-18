@@ -13,11 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
+import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import AdvisorRuleDependencies from "./AdvisorRuleDependencies.vue";
 
 vi.mock("@/composables/query", async (importOriginal) => ({
@@ -70,11 +71,38 @@ describe("AdvisorRuleDependencies", () => {
     const wrapper = render("field", { hidden_objects: 2 });
     expect(wrapper.text()).toContain("Is anything using this field?");
     expect(wrapper.get('[data-test="telemetry-advisor-rule-dependencies-warning"]').text()).toBe(
-      "Yes. These will see less data after you drop it.",
+      "Yes. Some dashboards, alerts or searches will see less data after you drop it.",
     );
     expect(wrapper.find('[data-test="telemetry-advisor-rule-dependencies-none"]').exists()).toBe(
       false,
     );
+  });
+
+  it("closes the details by default and keeps the safety lines outside them", async () => {
+    const wrapper = render("field", {
+      hidden_objects: 2,
+      queries_truncated: true,
+      query_texts_missing: true,
+    });
+    const details = wrapper.getComponent(OCollapsible);
+    expect(details.props("modelValue")).toBe(false);
+    const safety = wrapper.get('[data-test="telemetry-advisor-rule-dependencies-safety"]');
+    expect(safety.text()).toContain("Only the most frequent searches were checked");
+    expect(safety.text()).toContain("We could not check: anomaly detection and saved views");
+    expect(wrapper.text()).not.toContain("We checked:");
+
+    details.vm.$emit("update:modelValue", true);
+    await nextTick();
+    expect(details.props("modelValue")).toBe(true);
+    await wrapper.setProps({ dependencies: { ...none, hidden_objects: 3 } });
+    expect(wrapper.getComponent(OCollapsible).props("modelValue")).toBe(false);
+  });
+
+  it("has no details when nothing is affected", () => {
+    const wrapper = render("field");
+    expect(wrapper.findComponent(OCollapsible).exists()).toBe(false);
+    expect(wrapper.text()).toContain("We checked:");
+    expect(wrapper.text()).toContain("We could not check");
   });
 
   it("words rows in the plural", () => {
@@ -82,7 +110,7 @@ describe("AdvisorRuleDependencies", () => {
     expect(text("rows")).toContain("No. We found nothing that uses them.");
     expect(text("rows")).toContain("before you drop them.");
     expect(text("rows", { unparsed_queries: 1 })).toContain(
-      "Yes. These will see less data after you drop them.",
+      "Yes. Some dashboards, alerts or searches will see less data after you drop them.",
     );
   });
 });

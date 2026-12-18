@@ -42370,8 +42370,6 @@
       "field": "Field",
       "value": "Value",
       "listValue": "Values, separated by commas",
-      "removeTerm": "Remove this term",
-      "addTerm": "Add a term",
       "operators": {
         "in": "is one of",
         "not_in": "is none of",
@@ -42412,8 +42410,8 @@
         "rows": "Is anything using these rows?"
       },
       "dependenciesWarning": {
-        "one": "Yes. These will see less data after you drop it.",
-        "rows": "Yes. These will see less data after you drop them."
+        "one": "Yes. Some dashboards, alerts or searches will see less data after you drop it.",
+        "rows": "Yes. Some dashboards, alerts or searches will see less data after you drop them."
       },
       "dependenciesNone": {
         "one": "No. We found nothing that uses it.",
@@ -42454,18 +42452,16 @@
       "atSender": "At the sender",
       "inPipeline": "In a pipeline",
       "senderNote": "Add this block to your sender, then click I've applied it.",
-      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these terms is true, then click I've applied it. Ingest is still metered.",
+      "pipelineNote": "Add a condition node to the stream's realtime pipeline that keeps a record when any of these conditions is true, then click I've applied it. Ingest is still metered.",
       "vrlNote": "Add this function to the stream's realtime pipeline, then click I've applied it. Ingest is still metered.",
       "tracked": "The rule is tracked under Applied",
       "trackFailed": "Could not register the rule: {message}",
       "saveDraft": "Save as a Fleet draft",
       "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
-      "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
-      "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
-      "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
-      "pipelineCreateField": "The Advisor saves the function {function}, which deletes this field, then creates the realtime pipeline {name} on this stream to run it. It takes the stream's only pipeline slot.",
-      "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
-      "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
+      "pipelineCreate": "The Advisor creates the pipeline {name} to drop these rows. It takes the stream's only pipeline slot. Ingest is still metered.",
+      "pipelineExtend": "The Advisor adds this rule to its pipeline {name}. Ingest is still metered.",
+      "pipelineCreateField": "The Advisor creates the pipeline {name} to drop this field. It takes the stream's only pipeline slot. Ingest is still metered.",
+      "pipelineExtendField": "The Advisor drops this field in its pipeline {name}. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied",
       "outdated": "Out of date",
@@ -42476,7 +42472,7 @@
       "newDataOnly": "Applies to new data only. Dropped data is not stored and cannot be recovered.",
       "newDataOnlyField": "Applies to new data only. The dropped field cannot be recovered, unless the stream stores the original data.",
       "blocked": {
-        "incomplete": "Choose a field and enter a value in every term to continue.",
+        "incomplete": "Choose a field and enter a value in every condition to continue.",
         "regex": "Correct the regular expression to continue.",
         "previewFailed": "The preview failed. Retry it to continue.",
         "checking": "Checking what this rule drops…",
@@ -42489,7 +42485,21 @@
       "senderNameField": "Name of {field} at the sender",
       "senderNameHelp": "Change this if your sender uses another name, for example one with dots.",
       "senderNoteCollector": "Then add {processor} to each metrics pipeline that exports to OpenObserve.",
-      "senderNotePrometheus": "Add the relabel rule to the remote_write that sends here."
+      "senderNotePrometheus": "Add the relabel rule to the remote_write that sends here.",
+      "rows": {
+        "time": "Time",
+        "dropped": "Dropped rows",
+        "kept": "Kept rows",
+        "newest": "{count} newest row | {count} newest rows",
+        "noneDropped": "No rows match this condition in the last {days} days.",
+        "noneKept": "This condition drops every row of the last {days} days."
+      },
+      "addCondition": "Add condition",
+      "removeCondition": "Remove this condition",
+      "showDetails": "Show details",
+      "howUsed": "How it is used",
+      "aboutFigures": "About these figures",
+      "senderRefused": "The sender cannot apply this condition. Drop these rows in a pipeline instead."
     },
     "applied": {
       "kind": {

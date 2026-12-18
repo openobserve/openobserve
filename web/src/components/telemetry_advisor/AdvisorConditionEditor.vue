@@ -69,24 +69,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="icon-sm"
           icon-left="close"
           :disabled="terms.length === 1"
-          :aria-label="t('telemetryAdvisor.rule.removeTerm')"
+          :aria-label="t('telemetryAdvisor.rule.removeCondition')"
           :data-test="`telemetry-advisor-condition-remove-${index}`"
           @click="remove(index)"
         >
-          <OTooltip side="left" :content="t('telemetryAdvisor.rule.removeTerm')" />
+          <OTooltip side="left" :content="t('telemetryAdvisor.rule.removeCondition')" />
         </OButton>
       </div>
     </div>
     <div class="flex items-center gap-2 ps-12">
       <OButton
-        variant="ghost-neutral"
+        variant="outline"
         size="sm"
         icon-left="add"
         :disabled="terms.length >= MAX_TERMS"
         data-test="telemetry-advisor-condition-add"
         @click="add"
       >
-        {{ t("telemetryAdvisor.rule.addTerm") }}
+        {{ t("telemetryAdvisor.rule.addCondition") }}
       </OButton>
       <div class="ms-auto flex items-center gap-2">
         <slot name="actions" />

@@ -18,10 +18,12 @@ import { shallowMount } from "@vue/test-utils";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import i18n from "@/locales";
 import type { PreviewBody, RulePreview, RuleTarget } from "@/services/telemetry_advisor";
 import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
 import AdvisorRuleDrawer from "./AdvisorRuleDrawer.vue";
+import AdvisorRuleRows from "./AdvisorRuleRows.vue";
 import { dropRequest, openDrop, toCondition, type EditableTerm } from "./advisorRule";
 
 const { previewRule, applyRule, trackRule, push, search } = vi.hoisted(() => ({
@@ -101,6 +103,8 @@ describe("AdvisorRuleDrawer", () => {
           ODrawer: { template: '<div><slot /><slot name="footer" /></div>' },
           OBanner: { template: '<div><slot /><slot name="actions" /></div>' },
           OText: { template: "<p><slot /></p>" },
+          OTruncatedText: { template: "<p><slot /></p>" },
+          AdvisorSectionTitle: { template: '<h3><slot /><slot name="info" /></h3>' },
           OButton: {
             props: ["disabled", "loading"],
             template: '<button :disabled="disabled"><slot /></button>',
@@ -154,6 +158,19 @@ describe("AdvisorRuleDrawer", () => {
     dropRequest.target = null;
     vi.clearAllMocks();
     vi.useRealTimers();
+  });
+
+  it("lists the dropped and kept rows for a rows rule only", async () => {
+    await open("a");
+    expect(wrapper.findComponent(AdvisorRuleRows).props("conditionColumns")).toEqual(["message"]);
+
+    openDrop({ ...target("b"), kind: "field", field: "message", condition: null });
+    await settle();
+    expect(wrapper.findComponent(AdvisorRuleRows).exists()).toBe(false);
+
+    openDrop({ ...target("c"), kind: "stream", condition: null });
+    await settle();
+    expect(wrapper.findComponent(AdvisorRuleRows).exists()).toBe(false);
   });
 
   it("puts a bad regex under its own value and keeps the figures and the button", async () => {
@@ -251,6 +268,86 @@ describe("AdvisorRuleDrawer", () => {
     openDrop(same);
     await settle();
     expect(editor().props("modelValue")).toEqual([term("a")]);
+  });
+
+  describe("path refusal, footer and pipeline panel", () => {
+    const toSender = async () => {
+      wrapper
+        .getComponent('[data-test="telemetry-advisor-rule-path"]')
+        .vm.$emit("update:modelValue", "collector_manual");
+      await settle();
+    };
+    const footerText = () =>
+      [id("blocked"), id("permanent")].filter((q) => wrapper.find(q).exists());
+
+    it("puts the refusal in the body with a button, and keeps the footer on one line", async () => {
+      await open("a");
+      await toSender();
+      expect(wrapper.get(id("path-refusal")).text()).toContain(
+        "The sender cannot apply this condition. Drop these rows in a pipeline instead.",
+      );
+      expect(wrapper.find(id("path-refusal")).find(id("use-pipeline")).exists()).toBe(true);
+      expect(footerText()).toEqual([id("permanent")]);
+      expect(wrapper.get(id("permanent")).text()).toContain("Applies to new data only");
+      expect(commitDisabled()).toBe(true);
+
+      await wrapper.get(id("use-pipeline")).trigger("click");
+      await settle();
+      expect(wrapper.find(id("path-refusal")).exists()).toBe(false);
+      expect(wrapper.find(id("pipeline-auto")).exists()).toBe(true);
+    });
+
+    it("shows exactly one footer text in every state", async () => {
+      await open("a");
+      expect(footerText()).toEqual([id("permanent")]);
+      await edit(term(""));
+      expect(footerText()).toEqual([id("blocked")]);
+      expect(wrapper.get(id("blocked")).attributes("role")).toBe("status");
+    });
+
+    it("shows only the banner when the Advisor writes the pipeline itself", async () => {
+      previewRule.mockResolvedValue({
+        data: previewOf(target("a"), {
+          pipeline: {
+            kept_condition: { conditions: [{ column: "m", operator: "=", value: "x" }] },
+            vrl: "del(.m)",
+            not_offered: null,
+            auto: { action: "create", pipeline_id: null, pipeline_name: "p", function_name: null },
+            auto_blocked: null,
+          },
+        } as unknown as Partial<RulePreview>),
+      });
+      await open("a");
+      expect(wrapper.get(id("pipeline-auto")).text()).toBe(
+        "The Advisor creates the pipeline p to drop these rows. It takes the stream's only pipeline slot. Ingest is still metered.",
+      );
+      expect(wrapper.find(id("kept")).exists()).toBe(false);
+      expect(wrapper.findComponent(OCodeBlock).exists()).toBe(false);
+    });
+
+    it("still shows the condition table and code when the pipeline is by hand", async () => {
+      previewRule.mockResolvedValue({
+        data: previewOf(target("a"), {
+          pipeline: {
+            kept_condition: { conditions: [{ column: "m", operator: "=", value: "x" }] },
+            vrl: "del(.m)",
+            not_offered: null,
+            auto: null,
+            auto_blocked: null,
+          },
+        } as unknown as Partial<RulePreview>),
+      });
+      await open("a");
+      expect(wrapper.find(id("pipeline-auto")).exists()).toBe(false);
+      expect(wrapper.find(id("kept")).exists()).toBe(true);
+      expect(wrapper.findComponent(OCodeBlock).props("code")).toBe("del(.m)");
+    });
+
+    it("keeps the volume note in an info icon next to the title", async () => {
+      await open("a");
+      expect(wrapper.find(id("period-info")).exists()).toBe(true);
+      expect(wrapper.find(id("figures")).text()).not.toContain("Counted now over the last");
+    });
   });
 
   it("opens the tracked rule instead of offering a commit", async () => {

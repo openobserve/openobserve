@@ -362,6 +362,8 @@ export interface RuleView {
 /** A search the UI runs on `_search_stream` as an Advisor search. */
 export interface CountQuery {
   sql: string;
+  /** SQL that is true for a row the rule drops; only a rows preview has it. */
+  filter?: string;
   start_time: number;
   end_time: number;
 }

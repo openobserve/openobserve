@@ -42366,8 +42366,6 @@
       "field": "Alan",
       "value": "Değer",
       "listValue": "Değerler, virgülle ayrılmış",
-      "removeTerm": "Bu terimi kaldır",
-      "addTerm": "Terim ekle",
       "operators": {
         "in": "şunlardan biri",
         "not_in": "şunların hiçbiri değil",
@@ -42408,8 +42406,8 @@
         "rows": "Bu satırları kullanan bir şey var mı?"
       },
       "dependenciesWarning": {
-        "one": "Evet. Bunları bıraktıktan sonra bunlar daha az veri görecek.",
-        "rows": "Evet. Bunları bıraktıktan sonra bunlar daha az veri görecek."
+        "one": "Evet. Bazı panolar, uyarılar veya aramalar bunu bıraktıktan sonra daha az veri görecek.",
+        "rows": "Evet. Bazı panolar, uyarılar veya aramalar bunları bıraktıktan sonra daha az veri görecek."
       },
       "dependenciesNone": {
         "one": "Hayır. Bunu kullanan hiçbir şey bulamadık.",
@@ -42450,18 +42448,16 @@
       "atSender": "Gönderen tarafında",
       "inPipeline": "Bir pipeline'da",
       "senderNote": "Bu bloğu göndericinize ekleyin, ardından “Uyguladım” düğmesine tıklayın.",
-      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu terimlerden herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım'a tıklayın. Veri alımı yine de ücretlendirilir.",
+      "pipelineNote": "Akışın gerçek zamanlı işlem hattına, bu koşullardan herhangi biri doğru olduğunda bir kaydı tutan bir koşul düğümü ekleyin, ardından Uyguladım düğmesine tıklayın. Veri alımı yine ölçülür.",
       "vrlNote": "Bu işlevi akışın gerçek zamanlı pipeline'ına ekleyin, sonra Uyguladım'a tıklayın. Alım hâlâ ücretlendirilir.",
       "tracked": "Kural Uygulananlar altında izleniyor",
       "trackFailed": "Kural kaydedilemedi: {message}",
       "saveDraft": "Fleet taslağı olarak kaydet",
       "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
-      "pipelineCreate": "Danışman, bu satırları düşürmek için bu akışta {name} gerçek zamanlı işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır.",
-      "pipelineExtend": "Danışman bu kuralı, bu satırları düşüren {name} işlem hattına ekler.",
-      "pipelineAutoNote": "Danışman bu koşulu kendisi yazar: bu terimlerden herhangi biri doğru olduğunda bir kaydı tutar. Veri alımı yine de ücretlendirilir.",
-      "pipelineCreateField": "Danışman, bu alanı silen {function} fonksiyonunu kaydeder, ardından bunu çalıştırmak için bu akışta {name} gerçek zamanlı işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kaplar.",
-      "pipelineExtendField": "Danışman bu alanı, {name} işlem hattının çalıştırdığı {function} fonksiyonunda siler.",
-      "pipelineAutoNoteField": "Danışman bu fonksiyonu kendisi yazar: alanı her kayıttan siler. Veri alımı hâlâ ölçümlenir.",
+      "pipelineCreate": "Danışman, bu satırları düşürmek için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine ölçülür.",
+      "pipelineExtend": "Danışman bu kuralı {name} işlem hattına ekler. Veri alımı yine ölçülür.",
+      "pipelineCreateField": "Danışman, bu alanı düşürmek için {name} işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır. Veri alımı yine ölçülür.",
+      "pipelineExtendField": "Danışman bu alanı {name} işlem hattında düşürür. Veri alımı yine ölçülür.",
       "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
       "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor",
       "outdated": "Güncel değil",
@@ -42472,7 +42468,7 @@
       "newDataOnly": "Yalnızca yeni verilere uygulanır. Bırakılan veriler saklanmaz ve geri alınamaz.",
       "newDataOnlyField": "Yalnızca yeni verilere uygulanır. Akış özgün verileri saklamıyorsa bırakılan alan geri alınamaz.",
       "blocked": {
-        "incomplete": "Devam etmek için bir alan seçin ve her terime bir değer girin.",
+        "incomplete": "Devam etmek için bir alan seçin ve her koşula bir değer girin.",
         "regex": "Devam etmek için düzenli ifadeyi düzeltin.",
         "previewFailed": "Önizleme başarısız oldu. Devam etmek için yeniden deneyin.",
         "checking": "Bu kuralın neyi bıraktığı denetleniyor…",
@@ -42485,7 +42481,21 @@
       "senderNameField": "Göndericideki {field} adı",
       "senderNameHelp": "Göndericiniz başka bir ad kullanıyorsa, örneğin noktalı bir ad, bunu değiştirin.",
       "senderNoteCollector": "Ardından {processor} öğesini OpenObserve'e aktaran her metrik işlem hattına ekleyin.",
-      "senderNotePrometheus": "Relabel kuralını buraya gönderen remote_write bölümüne ekleyin."
+      "senderNotePrometheus": "Relabel kuralını buraya gönderen remote_write bölümüne ekleyin.",
+      "rows": {
+        "time": "Zaman",
+        "dropped": "Bırakılan satırlar",
+        "kept": "Tutulan satırlar",
+        "newest": "En yeni {count} satır | En yeni {count} satır",
+        "noneDropped": "Son {days} günde bu koşula uyan satır yok.",
+        "noneKept": "Bu koşul son {days} günün tüm satırlarını bırakır."
+      },
+      "addCondition": "Koşul ekle",
+      "removeCondition": "Bu koşulu kaldır",
+      "showDetails": "Ayrıntıları göster",
+      "howUsed": "Nasıl kullanılıyor",
+      "aboutFigures": "Bu rakamlar hakkında",
+      "senderRefused": "Gönderici bu koşulu uygulayamaz. Bunun yerine bu satırları bir işlem hattında bırakın."
     },
     "applied": {
       "kind": {
