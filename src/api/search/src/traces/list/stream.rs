@@ -263,6 +263,8 @@ async fn run(
     let mut range_error_sent = false;
     let mut seen_trace_ids: HashSet<String> = HashSet::new();
     let mut consecutive_empty_partitions: i64 = 0;
+    // Cumulative, so each page reports every partition searched so far.
+    let mut any_partial = false;
 
     for (idx, partition) in partitions_desc.iter().enumerate() {
         if sender.is_closed() {
@@ -300,6 +302,7 @@ async fn run(
             }
         };
 
+        any_partial |= agg_res.is_partial;
         let raw_hit_count = agg_res.hits.len();
         if !is_non_ts_order_by {
             if raw_hit_count == 0 {
@@ -396,7 +399,8 @@ async fn run(
 
         hits_delivered += deliverable.len() as i64;
 
-        let mut results = page_response(deliverable, total_across_partitions, &trace_id);
+        let mut results =
+            page_response(deliverable, total_across_partitions, &trace_id, any_partial);
         if !range_error.is_empty() && !range_error_sent {
             results.function_error.push(range_error.clone());
             range_error_sent = true;
@@ -464,7 +468,7 @@ async fn run(
             .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
             .collect();
 
-        let mut results = page_response(deliverable, total, &trace_id);
+        let mut results = page_response(deliverable, total, &trace_id, any_partial);
         if !range_error.is_empty() {
             results.function_error.push(range_error.clone());
         }
@@ -561,6 +565,7 @@ fn page_response(
     hits: Vec<json::Value>,
     total: usize,
     trace_id: &str,
+    is_partial: bool,
 ) -> config::meta::search::Response {
     let mut results = config::meta::search::Response::default();
     for h in hits {
@@ -568,6 +573,7 @@ fn page_response(
     }
     results.set_total(total);
     results.set_trace_id(trace_id.to_string());
+    results.is_partial = is_partial;
     results
 }
 
@@ -626,10 +632,17 @@ mod tests {
 
     #[test]
     fn page_response_carries_the_request_trace_id_and_total() {
-        let page = page_response(vec![row("a", 1), row("b", 2)], 7, "4bf92f3577b34da6");
+        let page = page_response(vec![row("a", 1), row("b", 2)], 7, "4bf92f3577b34da6", false);
         assert_eq!(page.trace_id, "4bf92f3577b34da6");
         assert_eq!(page.total, 7);
         assert_eq!(ids(&page.hits), ["a", "b"]);
+        assert!(!page.is_partial);
+    }
+
+    #[test]
+    fn page_response_reports_a_partial_search() {
+        let page = page_response(vec![row("a", 1)], 1, "4bf92f3577b34da6", true);
+        assert_eq!(json::to_value(&page).unwrap()["is_partial"], true);
     }
 
     #[test]

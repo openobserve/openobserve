@@ -411,6 +411,7 @@ fn latest_traces_accepts_both_answers() {
         hits: vec![json!({"trace_id": "t"})],
         trace_id: "trace".to_string(),
         function_error: String::new(),
+        is_partial: Some(true),
     };
     assert_fits(
         "GET",
