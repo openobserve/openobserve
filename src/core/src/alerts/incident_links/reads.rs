@@ -31,7 +31,7 @@ use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
-        kube::{PodKey, UnhealthyNodes, UnhealthyPods},
+        kube::{UnhealthyNodes, UnhealthyPods},
         kube_facts::{KubeFacts, KubeReads, unread_pods},
         layer::{AroundFacts, Facts, Liveness},
         placement::{
@@ -154,7 +154,7 @@ where
     let names = found
         .facts
         .kube
-        .service_names(&anchored_pods(&lookups, &found));
+        .service_names(&found.facts.named, scope.subject);
     lookups.add_services(&found, scope.subject, &names);
     let placement = lookups.placement(&found, kubernetes);
     let answering = async {
@@ -187,13 +187,6 @@ async fn read_kube(
         unhealthy_nodes: nodes,
         found,
     })
-}
-
-/// The pods firings name, whose Service addresses I8 looks for first.
-fn anchored_pods(lookups: &Lookups, found: &Anchored) -> HashSet<PodKey> {
-    let resolved = found.facts.kube.resolved();
-    let named = lookups.kube.iter().flat_map(|k| &k.pods);
-    named.filter_map(|p| resolved.pod(p)).collect()
 }
 
 async fn read_liveness(
