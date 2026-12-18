@@ -59,6 +59,7 @@ impl StreamingAggsExec {
         input: Arc<dyn ExecutionPlan>,
         eq_properties: EquivalenceProperties,
     ) -> Self {
+        debug_assert_eq!(eq_properties.schema(), &input.schema());
         let input_partitions = input.output_partitioning().partition_count();
         let cached_partitions = usize::from(slice.is_complete_hit() || !cached_files.is_empty());
         let cache = Self::compute_properties(eq_properties, cached_partitions + input_partitions);
