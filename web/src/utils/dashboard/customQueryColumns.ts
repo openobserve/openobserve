@@ -17,8 +17,7 @@ import { collapseBoxplotSummaryColumns } from "@/utils/dashboard/boxplotStats";
 
 /**
  * Column names a custom SQL query returns, as a chip alias may name them.
- * Empty when the columns are unknown: the query was not parsed yet, or it
- * selects `*`, so any column may exist.
+ * Empty when they are unknown (query not parsed yet, or `SELECT *`).
  */
 export const getCustomQueryColumnNames = (
   customQueryFields: any[] | undefined,

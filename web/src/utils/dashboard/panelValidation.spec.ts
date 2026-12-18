@@ -544,6 +544,32 @@ describe("validateSQLPanelFields — custom query axes in the panel editor", () 
     ).toHaveLength(1);
   });
 
+  it.each(["stacked", "h-stacked", "area-stacked"])(
+    "lets a custom %s chart draw without a breakdown, as it does today",
+    (type) => {
+      expect(
+        errorsFor({ type, queries: custom({ x: [column("family")], y: [column("edits")] }) }),
+      ).toEqual([]);
+    },
+  );
+
+  it("keeps the builder's count limits off custom SQL", () => {
+    const two = [column("edits"), column("net_bytes")];
+    expect(
+      errorsFor({ type: "area-stacked", queries: custom({ x: [column("a")], y: two }) }),
+    ).toEqual([]);
+    expect(errorsFor({ type: "metric", queries: custom({ x: [column("a")], y: two }) })).toEqual(
+      [],
+    );
+    expect(errorsFor({ type: "line", queries: custom({ x: two, y: two }) })).toEqual([]);
+  });
+
+  it("asks a heatmap for its Z field and a geomap for its coordinates", () => {
+    const xy = { x: [column("a")], y: [column("b")], z: [] };
+    expect(errorsFor({ type: "heatmap", queries: custom(xy) })).toHaveLength(1);
+    expect(errorsFor({ type: "geomap", queries: custom({}) })).toHaveLength(2);
+  });
+
   it("accepts a fully mapped custom query without checking builder functions", () => {
     expect(
       errorsFor({
