@@ -42045,8 +42045,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Bijgewerkt {time}",
-    "refresh": "Vernieuwen",
     "retry": "Opnieuw proberen",
     "noEditRight": "Je kunt deze instellingen bekijken maar niet wijzigen: voor het wijzigen ervan is de machtiging voor bijwerken op Telemetry Advisor nodig.",
     "noPostRight": "Vereist de machtiging voor aanmaken op Telemetry Advisor",
@@ -42098,7 +42096,8 @@
       "shortenRetention": "Bewaartermijn verkorten",
       "streamSettings": "Streaminstellingen",
       "openLogs": "Openen in Logs",
-      "drop": "Verwijderen…"
+      "drop": "Verwijderen…",
+      "dropField": "Veld verwijderen"
     },
     "off": {
       "title": "Bekijk waar je telemetrievolume naartoe gaat",
@@ -42114,9 +42113,14 @@
     },
     "overview": {
       "all": "Alle",
-      "chip": "{label} {count}",
       "empty": "Geen openstaande aanbevelingen",
-      "emptyHelp": "Ranglijsten en verdelingen staan in de tabbladen Logs, Metrieken en Traces."
+      "emptyHelp": "Ranglijsten en verdelingen staan in de tabbladen Logs, Metrieken en Traces.",
+      "unusedReason": "Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dag | Geen zoekopdracht en geen gecontroleerd opgeslagen object in {days} dagen",
+      "perDay": {
+        "logs": "{count} rij / dag | {count} rijen / dag",
+        "metrics": "{count} sample / dag | {count} samples / dag",
+        "traces": "{count} span / dag | {count} spans / dag"
+      }
     },
     "columns": {
       "kind": "Soort",
@@ -42145,8 +42149,6 @@
       "index": "Index",
       "distinct": "Uniek in steekproef",
       "distinctHelp": "Unieke waarden onder de bemonsterde rijen; een label met meer waarden toont een ondergrens",
-      "filterRefs": "Filterverwijzingen",
-      "filterRefsHelp": "Hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
       "grouped": "Gegroepeerd op",
       "groupedHelp": "Query's in het venster die groeperen, aggregeren of sorteren op het veld",
       "selected": "Geselecteerd door",
@@ -42169,7 +42171,12 @@
       "template": "Sjabloon",
       "sampleShare": "Aandeel in steekproef",
       "estRows7d": "Geschat. rijen, 7 d",
-      "estRows7dHelp": "Aandeel in de steekproef maal de rijen van de stream in de laatste 7 dagen"
+      "estRows7dHelp": "Aandeel in de steekproef maal de rijen van de stream in de laatste 7 dagen",
+      "filters": "Filters",
+      "filtersHelp": "Filterverwijzingen: hoe vaak query's in het venster het veld als voorwaarde gebruikten. Een query met match_all() telt mee voor elk full-textveld, dus één query kan dubbel tellen; dit is geen aantal zoekopdrachten.",
+      "shareOfSpans": "Aandeel spans",
+      "samplesPerDay": "Samples / dag",
+      "queriesPlain": "Query's"
     },
     "streams": {
       "all": "Alle",
@@ -42177,13 +42184,20 @@
       "search": "Stream zoeken",
       "searchMetric": "Zoek metriek",
       "notQueried": "Niet opgevraagd",
-      "openCount": "{count} open | {count} open",
       "openLine": "{kind}: {count} · tabblad {tab}",
-      "empty": "Geen overeenkomende streams"
+      "none": "Geen geanalyseerde streams",
+      "noneHelp": "Streams verschijnen hier nadat een run ze heeft geanalyseerd."
     },
     "detail": {
       "ignoredLine": "Genegeerd door {by}, {time}. {reason}",
-      "gateAge": "Nog niet als ongebruikt beoordeeld: de stream is jonger dan het venster van {window} dagen."
+      "gateAge": "Nog niet als ongebruikt beoordeeld: de stream is jonger dan het venster van {window} dagen.",
+      "dropTracked": "Verwijdering bijgehouden",
+      "viewApplied": "Bekijken in Toegepast",
+      "type": {
+        "logs": "Logstream",
+        "metrics": "Metriek",
+        "traces": "Tracestream"
+      }
     },
     "period": {
       "patternCoverage": "Tekstpatronen zijn geanalyseerd voor {covered} van de afgelopen {days} dagen",
@@ -42237,13 +42251,16 @@
       "addEffect": "Snellere query's; niet meegeteld als besparing",
       "fullTextEffect": "Schakelt full-textzoekopdrachten op het veld in",
       "strMatchEffect": "Behoudt de hoofdlettergevoeligheid van de substringzoekopdracht",
-      "matchAllEffect": "Doorzoekt het enige full-textveld van de stream"
+      "matchAllEffect": "Doorzoekt het enige full-textveld van de stream",
+      "openSettings": "Bewerken in streaminstellingen"
     },
     "services": {
       "about": "Over tracevolume",
       "note": "Tracevolume wordt verminderd in de service zelf (sluit lawaaiige routes uit, verlaag de samplingfrequentie) of met tail sampling in een gateway-collector. De Advisor doet geen aanbeveling voor traces.",
       "other": "Andere services",
-      "empty": "Geen spans in de laatste 24 uur"
+      "empty": "Geen spans in de laatste 24 uur",
+      "search": "Servicenaam zoeken",
+      "noMatch": "Geen service komt overeen"
     },
     "usage": {
       "perDay": "Query's per dag",
@@ -42256,24 +42273,28 @@
       "noObjects": "Geen enkel gecontroleerd opgeslagen object leest deze stream.",
       "hidden": "{count} ander opgeslagen object leest deze stream; je hebt geen toestemming om het te openen. | {count} andere opgeslagen objecten lezen deze stream; je hebt geen toestemming om ze te openen.",
       "blindSpots": "Niet gezien: tools die OpenObserve omzeilen, velden die in VRL of uit een SELECT *-resultaat worden gelezen, en deze soorten opgeslagen objecten, die niet worden gecontroleerd: {kinds}.",
-      "about": "Over wat wordt gezien"
+      "about": "Over wat wordt gezien",
+      "noQueries": "0 query's in de afgelopen {days} dag | 0 query's in de afgelopen {days} dagen"
     },
     "sensitive": {
       "about": "Over deze resultaten",
-      "caveat": "Gevonden door patronen te vergelijken met een steekproef van maximaal 28.000 rijen per stream uit de laatste 7 dagen. Het vindt velden die gewoonlijk gevoelige waarden bevatten, niet incidentele lekken; een lege lijst is geen bewijs van afwezigheid. Geneste velden worden niet gescand en er worden geen waarden opgeslagen.",
       "coverage": "Dekt {count} logstream die in de laatste 7 dagen is bemonsterd | Dekt {count} logstreams die in de laatste 7 dagen zijn bemonsterd",
       "sampleLine": "Steekproef: rijen uit de bestanden die in de laatste 7 dagen zijn bemonsterd",
       "empty": "Niets gevonden in de steekproef",
       "emptyHelp": "Alleen bemonsterde streams worden gescand; een stream die niet is bemonsterd, vermeldt dat op het tabblad Gevoelig.",
       "note": "Een veld dat al aan een redactiepatroon is gekoppeld, wordt niet meer gemeld.",
       "viewRecords": "Overeenkomende records bekijken",
-      "configureRedaction": "Redactie configureren"
+      "notProof": "Een lege lijst is geen bewijs dat er geen persoonsgegevens bestaan.",
+      "method": "Gevonden door patronen te vergelijken met een sample van maximaal 28.000 rijen per stream uit de afgelopen 7 dagen. Het vindt velden die meestal gevoelige waarden bevatten, geen incidentele lekken. Geneste velden worden niet gescand en er worden geen waarden opgeslagen.",
+      "redactionSet": "Redactie ingesteld",
+      "redactionSetHelp": "Het veld verdwijnt na de volgende run uit deze lijst."
     },
     "ignored": {
       "empty": "Er wordt niets genegeerd",
-      "count": "{count} genegeerde aanbeveling | {count} genegeerde aanbevelingen",
       "restored": "Hersteld. Het komt terug in de lijsten.",
-      "restoreFailed": "Kon niet herstellen: {message}"
+      "restoreFailed": "Kon niet herstellen: {message}",
+      "search": "Genegeerde aanbevelingen zoeken",
+      "emptyStart": "Als u een aanbeveling negeert, verhuist die hierheen en kunt u haar herstellen."
     },
     "ignore": {
       "title": "Aanbeveling negeren",
@@ -42299,9 +42320,9 @@
       "atIngestion": "Bij ingestie",
       "both": "Beide",
       "note": "Opgeslagen in de instellingen van de stream onder een eigen permissie. Bij ingestie worden gegevens gewijzigd die vanaf nu worden opgeslagen.",
-      "confirm": "Opslaan",
       "done": "Redactie opgeslagen. Het veld verdwijnt bij de volgende uitvoering uit de bevindingen.",
-      "failed": "Kon de redactie niet opslaan: {message}"
+      "failed": "Kon de redactie niet opslaan: {message}",
+      "redact": "Redigeren"
     },
     "settings": {
       "open": "Instellingen",
@@ -42316,15 +42337,12 @@
       "windowHelp": "Hoe ver terug query's en volume worden geteld; ongebruikt betekent dat er in deze periode niets gebruik van heeft gemaakt. Groottes en gevoelige bevindingen komen uit een steekproef van de laatste 7 dagen, en de waardeverdeling toont de laatste 24 uur.",
       "hours": "{count} uur | {count} uur",
       "days": "{count} dag | {count} dagen",
-      "discard": "Verwerpen",
       "save": "Opslaan",
       "lastSaved": "Laatst opgeslagen {time}",
       "saved": "Instellingen opgeslagen",
       "savedOff": "Opgeslagen. Er is geen analyse gepland voor deze organisatie.",
       "savedFirstRun": "Opgeslagen. De eerste run is nu aan de beurt.",
       "saveFailed": "Kan de instellingen niet opslaan: {message}",
-      "runNowHeading": "Nu uitvoeren",
-      "runNowHint": "Vraag nu een run aan in plaats van te wachten op de volgende. Als er een run aan de beurt is of al loopt, wordt dit verzoek door die run afgehandeld.",
       "runNow": "Nu uitvoeren",
       "runNeedsEnabled": "Schakel de Advisor eerst in",
       "run_queued": "Run aangevraagd. Pagina's behouden de vorige resultaten totdat de run is voltooid.",
@@ -42337,7 +42355,15 @@
       "rulesHeading": "Hoe bevindingen worden bepaald",
       "patternRuleLabel": "Logpatroon",
       "patternRule": "Logs. De 20 grootste groepen in het bemonsterde fulltextzoekveld met de meeste tekst. Getoond wanneer de voorwaarde overeenkomt met al zijn eigen bemonsterde rijen en andere rijen maximaal 5% van de overeenkomsten vormen.",
-      "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding."
+      "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding.",
+      "ruleText": {
+        "index_add": "Logs. Gefilterd op een exacte waarde, een lijst met waarden of een tekstovereenkomst op minstens 5 dagen, niet geïndexeerd, meer dan 50 unieke waarden in de sample",
+        "query_use_str_match": "Logs. Herhaalde 'bevat'-tekstfilters op een veld met een secundaire index, terwijl de versnelling voor zoeken op deeltekst uit staat",
+        "query_use_match_all": "Logs. Herhaalde hoofdletterongevoelige 'bevat'-filters op het enige full-textveld, terwijl de versnelling voor zoeken op deeltekst uit staat"
+      },
+      "scheduleHelp": "Wanneer de analyse draait en hoe ver ze terugkijkt.",
+      "lastRunLabel": "Laatste run",
+      "rulesToggle": "{count} regel | {count} regels"
     },
     "rule": {
       "where": "Waar",
@@ -42372,7 +42398,6 @@
       "runsColumn": "Uitvoeringen",
       "applied": "Ik heb het toegepast",
       "existing": "Deze regel wordt al gevolgd: {by} heeft hem op {time} geregistreerd.",
-      "openApplied": "Toegepast openen",
       "volume": "Wat er wordt verwijderd",
       "countLine": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen en {bytes} per dag.",
       "countLineNoBytes": "{matched} van {total} rijen in de afgelopen 7 dagen komen overeen ({share}): ongeveer {perDay} rijen per dag.",
@@ -42388,7 +42413,7 @@
       "dependenciesNone": "Niets van wat is gecontroleerd leest wat deze regel verwijdert.",
       "checked": "Gecontroleerd: dashboards, alarmen, pipelines en query's van de afgelopen {days} dagen.",
       "checkedObjects": "Gecontroleerd: dashboards, alarmen en pipelines.",
-      "why": "Waarom",
+      "why": "Waarom dit wordt aanbevolen: {reason}",
       "reason": {
         "names_field": "Gebruikt een veld van de regel",
         "reads_stream": "Leest deze stream",
@@ -42427,8 +42452,6 @@
       "tracked": "De regel wordt gevolgd onder Toegepast",
       "trackFailed": "Kon de regel niet registreren: {message}",
       "saveDraft": "Opslaan als Fleet-concept",
-      "createPipeline": "De pipeline aanmaken",
-      "extendPipeline": "Aan de pipeline toevoegen",
       "otherSenders": "Voeg voor een afzender die Fleet niet beheert hetzelfde blok handmatig toe.",
       "pipelineCreate": "De Advisor maakt de realtime pipeline {name} op deze stream om deze rijen te verwijderen. Het gebruikt de enige pipeline-slot van de stream.",
       "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}, die deze rijen verwijdert.",
@@ -42437,10 +42460,25 @@
       "pipelineExtendField": "De Advisor verwijdert dit veld in zijn functie {function}, uitgevoerd door zijn pipeline {name}.",
       "pipelineAutoNoteField": "De Advisor schrijft deze functie zelf: deze verwijdert het veld uit elk record. Ingestie wordt nog steeds gemeten.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
-      "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast"
+      "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast",
+      "outdated": "Verouderd",
+      "enterValue": "Voer een waarde in",
+      "regexInvalid": "Deze reguliere expressie is ongeldig: {detail}",
+      "usePipeline": "Een pipeline gebruiken",
+      "openRule": "Regel openen",
+      "newDataOnly": "Geldt alleen voor nieuwe gegevens. Verwijderde gegevens worden niet opgeslagen en kunnen niet worden hersteld.",
+      "newDataOnlyField": "Geldt alleen voor nieuwe gegevens. Het verwijderde veld kan niet worden hersteld, tenzij de stream de oorspronkelijke gegevens opslaat.",
+      "blocked": {
+        "incomplete": "Kies een veld en voer in elke term een waarde in om door te gaan.",
+        "regex": "Corrigeer de reguliere expressie om door te gaan.",
+        "previewFailed": "De voorvertoning is mislukt. Probeer opnieuw om door te gaan.",
+        "checking": "Controleren wat deze regel verwijdert…",
+        "countFailed": "De telling is niet voltooid. Probeer opnieuw om door te gaan.",
+        "noRows": "De stream heeft geen rijen in de afgelopen {days} dagen, dus de regel kan niet worden gecontroleerd."
+      },
+      "drop": "Verwijderen"
     },
     "applied": {
-      "count": "{count} gevolgde regel | {count} gevolgde regels",
       "kind": {
         "rows": "Rijen",
         "field": "Veld",
@@ -42458,7 +42496,6 @@
       "registeredBy": "Geregistreerd door",
       "registeredAt": "Geregistreerd op",
       "empty": "Geen gevolgde regels",
-      "emptyHelp": "Een regel verschijnt hier nadat u hem hebt toegepast en op Ik heb het toegepast hebt geklikt.",
       "effect": "Effect",
       "stop": "Niet meer volgen",
       "stopTitle": "Deze regel niet meer volgen?",
@@ -42466,7 +42503,10 @@
       "stopped": "De regel wordt niet meer gevolgd",
       "stopFailed": "Kon het volgen niet stoppen: {message}",
       "pending": "In behandeling",
-      "streamDeleted": "Stream verwijderd"
+      "streamDeleted": "Stream verwijderd",
+      "emptyStart": "Begin met Verwijderen bij een aanbeveling in het Overzicht. Elke regel die u toepast, verschijnt dan hier.",
+      "goToOverview": "Naar Overzicht",
+      "search": "Regels zoeken"
     },
     "effect": {
       "titleRows": "Verwijderd: {rule}",
@@ -42582,7 +42622,8 @@
       "alert": "alarm",
       "pipeline": "pipeline",
       "anomaly_detection": "anomaliedetectie",
-      "saved_views": "opgeslagen weergaven"
+      "saved_views": "opgeslagen weergaven",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Over deze patronen",
@@ -42601,7 +42642,9 @@
       "matched": "{count} rij voldoet aan deze voorwaarde in de laatste 7 dagen ({share} van de stream) | {count} rijen voldoen aan deze voorwaarde in de laatste 7 dagen ({share} van de stream)",
       "dayValue": "{count} rij | {count} rijen",
       "estimate": "≈ {count}"
-    }
+    },
+    "subtitle": "Vind ongebruikte, te grote en gevoelige telemetrie en onderneem actie",
+    "lastRun": "Laatste run: {date}, {time}"
   },
   "secrets": {
     "title": "Secrets",

@@ -29,6 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :total-count="total"
       sorting="none"
       :show-global-filter="false"
+      persist-columns
+      :table-id="stream ? 'telemetry-advisor-stream-sensitive' : 'telemetry-advisor-sensitive'"
       :loading="findingsQuery.isPending.value"
       :error="loadError"
       :row-actions="rowActions"
@@ -36,23 +38,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #toolbar>
         <OText variant="meta" wrap class="min-h-8.5 min-w-0 flex-1 content-center">
-          {{ coverage }} {{ raw("·") }}
+          <template v-if="coverage">{{ coverage }} {{ raw("· ") }}</template>
           <span data-test="telemetry-advisor-sensitive-not-proof">{{
             t("telemetryAdvisor.sensitive.notProof")
           }}</span>
         </OText>
       </template>
       <template #toolbar-trailing>
-        <OButton
+        <ORefreshButton
+          layout="inline"
           variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
+          :last-run-at="updatedAt"
           :loading="findingsQuery.isFetching.value"
           data-test="telemetry-advisor-sensitive-refresh"
           @click="refresh"
-        >
-          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-        </OButton>
+        />
         <AdvisorAboutButton
           :label="t('telemetryAdvisor.sensitive.about')"
           data-test="telemetry-advisor-sensitive-about"
@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :to="streamLocation(orgId, row.stream_type, row.stream_name, 'sensitive')"
           aria-current="false"
         >
-          {{ row.stream_name }}
+          <span class="text-text-body">{{ row.stream_name }}</span>
         </ONameLinkCell>
       </template>
       <template #cell-field="{ row }">
@@ -80,38 +80,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <template #row-actions="{ row, index }">
         <span class="inline-flex items-center gap-1">
-          <OTag
-            v-if="redactionSet.has(redactionKey(row))"
-            variant="success-soft"
-            size="sm"
-            data-test="telemetry-advisor-sensitive-redaction-set"
-          >
-            {{ t("telemetryAdvisor.sensitive.redactionSet") }}
-            <OTooltip side="left" :content="t('telemetryAdvisor.sensitive.redactionSetHelp')" />
-          </OTag>
-          <OButton
-            v-else
-            variant="outline"
-            size="xs"
-            data-test="o2-table-row-action-redact"
-            @click.stop="openRedaction(row)"
-          >
-            {{ t("regex_patterns.redact") }}
-          </OButton>
+          <AdvisorRedactAction v-if="!isMobile" :finding="row" @redact="openRedaction(row)" />
           <OTableRowActions :actions="rowActions" :row="row" :index="index" />
         </span>
       </template>
       <template #empty>
         <OEmptyState
           v-if="!findingsQuery.isPending.value"
-          size="block"
+          size="hero"
           illustration="box"
           :title="t('telemetryAdvisor.sensitive.empty')"
           :description="t('telemetryAdvisor.sensitive.emptyHelp')"
         />
       </template>
       <template #error="{ message }">
-        <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+        <OEmptyState
+          preset="load-error"
+          size="hero"
+          :description="raw(message)"
+          @action="refresh"
+        />
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />
@@ -119,17 +107,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-if="selected"
       v-model:open="redactOpen"
       :finding="selected"
-      @saved="redactionSet.add(redactionKey($event))"
+      @saved="markRedactionSet(orgId, $event)"
     />
   </div>
 </template>
-
-<script lang="ts">
-import { reactive } from "vue";
-
-// No field of a finding says a redaction was saved, so the mark lives until the page reloads.
-const redactionSet = reactive(new Set<string>());
-</script>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
@@ -139,11 +120,10 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
 import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -151,8 +131,11 @@ import { serverMessage, type FindingView } from "@/services/telemetry_advisor";
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import AdvisorRedactAction from "./AdvisorRedactAction.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
+import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
 import { logsLocation, patternWhere, streamLocation } from "./advisorRoute";
+import { useUpdatedAt } from "./useUpdatedAt";
 
 const PAGE_SIZES = [20, 50, 100];
 
@@ -163,6 +146,7 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
+const { isMobile } = useBreakpoint();
 const page = ref(1);
 const pageSize = ref(20);
 
@@ -181,6 +165,7 @@ const findingsQuery = useQuery(() =>
     { enabled: !!orgId.value, placeholderData: keepPreviousData },
   ),
 );
+const updatedAt = useUpdatedAt(findingsQuery.dataUpdatedAt);
 const rows = computed(() => findingsQuery.data.value?.items ?? []);
 const total = computed(() => findingsQuery.data.value?.total ?? 0);
 const loadError = computed(() =>
@@ -189,7 +174,8 @@ const loadError = computed(() =>
 
 const coverage = computed(() => {
   if (props.stream) return t("telemetryAdvisor.sensitive.sampleLine");
-  const sampled = summaryQuery.data.value?.streams_sampled?.logs ?? 0;
+  if (!summaryQuery.data.value) return null;
+  const sampled = summaryQuery.data.value.streams_sampled?.logs ?? 0;
   return t("telemetryAdvisor.sensitive.coverage", { count: sampled }, sampled);
 });
 
@@ -203,15 +189,30 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     header: t("telemetryAdvisor.columns.pattern"),
     accessorFn: (row: FindingView) => row.pattern_name ?? "",
     size: 200,
+    hideable: true,
   },
-  { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 360 },
-  { id: "actions", header: raw(""), isAction: true },
+  { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 360, hideable: true },
+  // The table budgets icon buttons; the Redact button and its mark need more.
+  { id: "actions", header: t("common.actions"), isAction: true, size: 200 },
 ]);
 
 const selected = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
 const redactOpen = ref(false);
+const openRedaction = (row: FindingView) => {
+  selected.value = row;
+  redactOpen.value = true;
+};
 const rowActions = computed(() => [
+  {
+    id: "redact",
+    label: t("regex_patterns.redact"),
+    icon: "shield" as const,
+    visible: () => isMobile.value,
+    disabled: (row: FindingView) =>
+      isRedactionSet(orgId.value, row) ? t("telemetryAdvisor.sensitive.redactionSet") : false,
+    onSelect: openRedaction,
+  },
   {
     id: "records",
     label: t("telemetryAdvisor.sensitive.viewRecords"),
@@ -236,14 +237,6 @@ const rowActions = computed(() => [
     },
   },
 ]);
-
-const openRedaction = (row: FindingView) => {
-  selected.value = row;
-  redactOpen.value = true;
-};
-/** A finding from a newer sample gets a new key, so an old mark never covers it. */
-const redactionKey = (row: FindingView) =>
-  JSON.stringify([orgId.value, row.finding_key, row.measured_at]);
 
 const onPageChange = ({ page: next, size }: OTablePaginationParams) => {
   if (size !== pageSize.value) {

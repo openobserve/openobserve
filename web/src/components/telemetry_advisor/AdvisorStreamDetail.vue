@@ -15,26 +15,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col" data-test="telemetry-advisor-stream-detail">
-    <div class="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3">
-      <OButton
-        variant="ghost"
-        size="icon-sm"
-        icon-left="arrow-back"
-        :aria-label="t('common.back')"
-        data-test="telemetry-advisor-stream-back"
-        @click="back"
-      >
-        <OTooltip side="bottom" :content="t('common.back')" />
-      </OButton>
-      <OText
-        variant="mono"
-        class="min-w-0 flex-1 font-medium"
-        truncate
-        data-test="telemetry-advisor-stream-name"
-      >
-        {{ stream }}
-      </OText>
+  <OPageLayout
+    :title="raw(stream)"
+    title-data-test="telemetry-advisor-stream-name"
+    :subtitle="t(`telemetryAdvisor.detail.type.${streamType}`)"
+    :back="{
+      label: t('telemetryAdvisor.title'),
+      onClick: back,
+      dataTest: 'telemetry-advisor-stream-back',
+    }"
+    bleed
+    tabs-below
+    overflow-first
+    data-test="telemetry-advisor-stream-detail"
+  >
+    <template #actions-overflow>
       <OButton
         variant="outline"
         size="sm"
@@ -44,6 +39,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("telemetryAdvisor.actions.streamSettings") }}
       </OButton>
+    </template>
+    <template #actions>
       <OButton
         v-if="streamType === 'logs'"
         variant="outline"
@@ -54,17 +51,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ t("telemetryAdvisor.actions.openLogs") }}
       </OButton>
-    </div>
+    </template>
+    <template #header-tabs>
+      <OTabs v-if="ready" :model-value="sub" align="left" @change="onSub($event as StreamSubTab)">
+        <OTab
+          v-for="tab in subTabs"
+          :key="tab"
+          :name="tab"
+          :data-test="`telemetry-advisor-sub-${tab}`"
+        >
+          {{ t(`telemetryAdvisor.sub.${tab}`) }}
+        </OTab>
+      </OTabs>
+      <OSkeleton v-else class="rounded-default my-3 h-4 w-80 max-w-full" />
+    </template>
 
+    <AdvisorRunStatus class="shrink-0" />
     <div
       v-if="!ready"
-      class="flex shrink-0 flex-col gap-3 px-4 pt-3"
+      class="px-page-edge flex shrink-0 flex-col gap-3 pt-3"
       data-test="telemetry-advisor-stream-loading"
     >
       <OSkeleton class="rounded-default h-8 w-full" />
       <OSkeleton class="rounded-default h-32 w-full" />
     </div>
-    <div v-else-if="hasNotices" class="flex shrink-0 flex-col gap-2 px-4 pt-3">
+    <div v-else-if="hasNotices" class="px-page-edge flex shrink-0 flex-col gap-2 pt-3">
       <OBanner v-if="gateNotice" variant="info" dense data-test="telemetry-advisor-unused-gate">
         {{ gateNotice }}
       </OBanner>
@@ -111,23 +122,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OBanner>
     </div>
 
-    <OTabs
-      v-if="ready"
-      :model-value="sub"
-      align="left"
-      class="border-border-default mt-2 shrink-0 border-b"
-      @change="onSub($event as StreamSubTab)"
-    >
-      <OTab
-        v-for="tab in subTabs"
-        :key="tab"
-        :name="tab"
-        :data-test="`telemetry-advisor-sub-${tab}`"
-      >
-        {{ t(`telemetryAdvisor.sub.${tab}`) }}
-      </OTab>
-    </OTabs>
-
     <div v-if="ready" class="flex min-h-0 flex-1 flex-col">
       <AdvisorUsageTab v-if="sub === 'usage'" :stream-type="streamType" :stream="stream" />
       <AdvisorFieldsTab
@@ -152,7 +146,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </div>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
-  </div>
+  </OPageLayout>
 </template>
 
 <script setup lang="ts">
@@ -160,8 +154,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OText from "@/lib/core/Typography/OText.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
@@ -183,6 +176,7 @@ import {
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import AdvisorRunStatus from "./AdvisorRunStatus.vue";
 import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
@@ -193,6 +187,7 @@ import AdvisorServicesTab from "./AdvisorServicesTab.vue";
 import AdvisorStreamSensitive from "./AdvisorStreamSensitive.vue";
 import {
   advisorLocation,
+  listTabBefore,
   logsLocation,
   streamLocation,
   streamSettingsLocation,
@@ -249,7 +244,7 @@ const unusedFinding = computed(
   () => findings.value.find((f) => f.kind === "unused_stream") ?? null,
 );
 const openUnused = computed(() => (unusedFinding.value?.ignore ? null : unusedFinding.value));
-// These reads decide what sits above the tabs and the window they name, so nothing is drawn until they settle.
+// These reads decide the tabs, the notices and the window they name, so nothing is drawn until they settle.
 const ready = computed(
   () =>
     !findingsQuery.isPending.value && !volumeQuery.isPending.value && !summaryQuery.isPending.value,
@@ -325,5 +320,11 @@ watch(
   },
   { immediate: true },
 );
-const back = () => router.push(advisorLocation(orgId.value, { tab: props.streamType }));
+// The router keeps the previous page's address in the history state, also across sub-tab changes.
+const back = () =>
+  router.push(
+    advisorLocation(orgId.value, {
+      tab: listTabBefore(window.history.state?.back, props.streamType),
+    }),
+  );
 </script>

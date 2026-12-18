@@ -42040,8 +42040,6 @@
   },
   "telemetryAdvisor": {
     "title": "遙測顧問",
-    "updatedAt": "更新於 {time}",
-    "refresh": "重新整理",
     "retry": "重試",
     "noEditRight": "您可以檢視這些設定，但無法變更：變更需要遙測顧問的更新權限。",
     "noPostRight": "需要遙測顧問的建立權限",
@@ -42093,7 +42091,8 @@
       "shortenRetention": "縮短保留期",
       "streamSettings": "串流設定",
       "openLogs": "在日誌中開啟",
-      "drop": "捨棄…"
+      "drop": "捨棄…",
+      "dropField": "捨棄欄位"
     },
     "off": {
       "title": "查看您的遙測資料量流向",
@@ -42109,9 +42108,14 @@
     },
     "overview": {
       "all": "全部",
-      "chip": "{label} {count}",
       "empty": "沒有未處理的建議",
-      "emptyHelp": "排名與分佈位於日誌、指標與追蹤分頁中。"
+      "emptyHelp": "排名與分佈位於日誌、指標與追蹤分頁中。",
+      "unusedReason": "{days} 天內沒有搜尋，也沒有被檢查過的已儲存物件 | {days} 天內沒有搜尋，也沒有被檢查過的已儲存物件",
+      "perDay": {
+        "logs": "{count} 列 / 天 | {count} 列 / 天",
+        "metrics": "{count} 個樣本 / 天 | {count} 個樣本 / 天",
+        "traces": "{count} 個 span / 天 | {count} 個 span / 天"
+      }
     },
     "columns": {
       "kind": "種類",
@@ -42140,8 +42144,6 @@
       "index": "索引",
       "distinct": "樣本中相異值",
       "distinctHelp": "取樣列中的相異值；若標籤的值更多，顯示的是下限",
-      "filterRefs": "篩選參照",
-      "filterRefsHelp": "視窗內的查詢將此欄位用作條件的次數。使用 match_all() 的查詢會計入每個全文欄位，因此一次查詢可能計兩次；這不是搜尋次數。",
       "grouped": "分組依據",
       "groupedHelp": "視窗內依此欄位分組、彙總或排序的查詢",
       "selected": "選取依據",
@@ -42164,7 +42166,12 @@
       "template": "範本",
       "sampleShare": "樣本占比",
       "estRows7d": "估計列數（7 天）",
-      "estRows7dHelp": "樣本占比乘以資料流最近 7 天的列數"
+      "estRows7dHelp": "樣本占比乘以資料流最近 7 天的列數",
+      "filters": "篩選",
+      "filtersHelp": "篩選參照：時間範圍內查詢將該欄位用作條件的次數。含 match_all() 的查詢會對每個全文欄位計數，因此一個查詢可能計兩次；這不是搜尋次數。",
+      "shareOfSpans": "span 占比",
+      "samplesPerDay": "樣本 / 天",
+      "queriesPlain": "查詢"
     },
     "streams": {
       "all": "全部",
@@ -42172,13 +42179,20 @@
       "search": "搜尋串流",
       "searchMetric": "搜尋指標",
       "notQueried": "未查詢",
-      "openCount": "{count} 個未解決 | {count} 個未解決",
       "openLine": "{kind}：{count} · {tab} 分頁",
-      "empty": "沒有符合的串流"
+      "none": "沒有已分析的串流",
+      "noneHelp": "執行分析串流後，它們會顯示在這裡。"
     },
     "detail": {
       "ignoredLine": "已被 {by} 忽略，{time}。{reason}",
-      "gateAge": "尚未判定為未使用：此串流的存在時間未滿 {window} 天。"
+      "gateAge": "尚未判定為未使用：此串流的存在時間未滿 {window} 天。",
+      "dropTracked": "已追蹤捨棄",
+      "viewApplied": "在「已套用」中檢視",
+      "type": {
+        "logs": "記錄串流",
+        "metrics": "指標",
+        "traces": "追蹤串流"
+      }
     },
     "period": {
       "patternCoverage": "最近 {days} 天中，文字模式統計涵蓋了 {covered} 天",
@@ -42232,13 +42246,16 @@
       "addEffect": "加快查詢；不計入節省量",
       "fullTextEffect": "在欄位上啟用全文搜尋",
       "strMatchEffect": "保留子字串搜尋的大小寫敏感度",
-      "matchAllEffect": "搜尋串流中唯一的全文欄位"
+      "matchAllEffect": "搜尋串流中唯一的全文欄位",
+      "openSettings": "在串流設定中編輯"
     },
     "services": {
       "about": "關於追蹤量",
       "note": "追蹤量可在服務本身降低（排除雜訊較多的路由、降低取樣率），或透過閘道收集器的尾部取樣來降低。Advisor 不會對追蹤提出建議。",
       "other": "其他服務",
-      "empty": "最近 24 小時沒有 Span"
+      "empty": "最近 24 小時沒有 Span",
+      "search": "搜尋服務名稱",
+      "noMatch": "沒有相符的服務"
     },
     "usage": {
       "perDay": "每日查詢數",
@@ -42251,24 +42268,28 @@
       "noObjects": "沒有受檢查的已儲存物件會讀取此串流。",
       "hidden": "另有 {count} 個已儲存物件讀取此串流，您沒有權限開啟它。 | 另有 {count} 個已儲存物件讀取此串流，您沒有權限開啟它們。",
       "blindSpots": "未涵蓋：繞過 OpenObserve 的工具、在 VRL 中或從 SELECT * 結果讀取的欄位，以及下列未受檢查的已儲存物件類型：{kinds}。",
-      "about": "關於所見內容"
+      "about": "關於所見內容",
+      "noQueries": "最近 {days} 天內 0 次查詢 | 最近 {days} 天內 0 次查詢"
     },
     "sensitive": {
       "about": "關於這些結果",
-      "caveat": "透過對每個串流過去 7 天最多 28,000 列的樣本進行模式比對而得。它找出的是通常存放敏感值的欄位，而非偶發的洩漏；清單為空並不代表不存在。巢狀欄位不會被掃描，也不會儲存任何值。",
       "coverage": "涵蓋過去 7 天取樣的 {count} 個日誌串流 | 涵蓋過去 7 天取樣的 {count} 個日誌串流",
       "sampleLine": "樣本：取自過去 7 天取樣檔案的列",
       "empty": "樣本中未發現任何內容",
       "emptyHelp": "僅掃描已取樣的串流；未取樣的串流會在其「敏感」分頁中註明。",
       "note": "已綁定遮蔽模式的欄位不再回報。",
       "viewRecords": "檢視符合的記錄",
-      "configureRedaction": "設定遮蔽"
+      "notProof": "清單為空不代表不存在個人資料。",
+      "method": "透過將模式與最近 7 天每個串流最多 28,000 列的樣本比對而發現。它找出通常包含敏感值的欄位，而不是偶爾的洩漏。巢狀欄位不會被掃描，也不會儲存任何值。",
+      "redactionSet": "已設定遮蔽",
+      "redactionSetHelp": "下次執行後，該欄位會從此清單中消失。"
     },
     "ignored": {
       "empty": "沒有已忽略的項目",
-      "count": "{count} 項已忽略的建議 | {count} 項已忽略的建議",
       "restored": "已恢復。它會回到清單中。",
-      "restoreFailed": "無法恢復：{message}"
+      "restoreFailed": "無法恢復：{message}",
+      "search": "搜尋已忽略的建議",
+      "emptyStart": "忽略建議後，它會移到這裡，您可以還原它。"
     },
     "ignore": {
       "title": "忽略建議",
@@ -42294,9 +42315,9 @@
       "atIngestion": "擷取時",
       "both": "兩者",
       "note": "儲存在串流的設定中，並受其獨立權限控管。「擷取時」會變更從現在起儲存的資料。",
-      "confirm": "儲存",
       "done": "遮蔽已儲存。該欄位會在下次執行時從發現項目中移除。",
-      "failed": "無法儲存遮蔽設定：{message}"
+      "failed": "無法儲存遮蔽設定：{message}",
+      "redact": "遮蔽"
     },
     "settings": {
       "open": "管理",
@@ -42311,15 +42332,12 @@
       "windowHelp": "查詢與用量回溯計算的時間範圍；未使用表示此期間內沒有任何使用。大小與敏感發現來自最近 7 天的樣本，值分布則顯示最近 24 小時。",
       "hours": "{count} 小時 | {count} 小時",
       "days": "{count} 天 | {count} 天",
-      "discard": "捨棄",
       "save": "儲存",
       "lastSaved": "上次儲存於 {time}",
       "saved": "設定已儲存",
       "savedOff": "已儲存。此組織未安排任何分析。",
       "savedFirstRun": "已儲存。第一次執行現在到期。",
       "saveFailed": "無法儲存設定：{message}",
-      "runNowHeading": "立即執行",
-      "runNowHint": "立即請求執行，不必等待下一次。若有執行已到期或正在進行中，該次執行會回應此請求。",
       "runNow": "立即執行",
       "runNeedsEnabled": "請先開啟 Advisor",
       "run_queued": "已請求執行。在完成之前，頁面會保留先前的結果。",
@@ -42332,7 +42350,15 @@
       "rulesHeading": "發現項目的判定方式",
       "patternRuleLabel": "日誌模式",
       "patternRule": "日誌。取樣全文搜尋欄位中包含最多文字的 20 個最大群組。當其條件符合其自身的所有取樣列，且其他列最多只占其相符項的 5% 時列出",
-      "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。"
+      "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。",
+      "ruleText": {
+        "index_add": "記錄。至少 5 天依精確值、值清單或文字比對篩選，未建立索引，樣本中有超過 50 個不同值",
+        "query_use_str_match": "記錄。對有次要索引的欄位反覆使用「包含」文字篩選，且子字串搜尋加速已關閉",
+        "query_use_match_all": "記錄。對唯一的全文欄位反覆使用不區分大小寫的「包含」篩選，且子字串搜尋加速已關閉"
+      },
+      "scheduleHelp": "分析何時執行，以及回溯多久。",
+      "lastRunLabel": "上次執行",
+      "rulesToggle": "{count} 條規則 | {count} 條規則"
     },
     "rule": {
       "where": "條件",
@@ -42367,7 +42393,6 @@
       "runsColumn": "執行次數",
       "applied": "我已套用",
       "existing": "此規則已被追蹤：{by} 於 {time} 註冊。",
-      "openApplied": "開啟「已套用」",
       "volume": "捨棄的內容",
       "countLine": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列和 {bytes}。",
       "countLineNoBytes": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列。",
@@ -42383,7 +42408,7 @@
       "dependenciesNone": "已檢查的內容均未讀取此規則捨棄的資料。",
       "checked": "已檢查：儀表板、警示、管線，以及過去 {days} 天的查詢。",
       "checkedObjects": "已檢查：儀表板、警示和管線。",
-      "why": "原因",
+      "why": "建議原因：{reason}",
       "reason": {
         "names_field": "使用了規則的欄位",
         "reads_stream": "讀取此串流",
@@ -42422,8 +42447,6 @@
       "tracked": "該規則已在「已套用」中追蹤",
       "trackFailed": "無法註冊規則：{message}",
       "saveDraft": "儲存為 Fleet 草稿",
-      "createPipeline": "建立管線",
-      "extendPipeline": "新增到管線",
       "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
       "pipelineCreate": "遙測顧問在此串流上建立即時管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。",
       "pipelineExtend": "遙測顧問將此規則加入其管線 {name}，該管線會丟棄這些資料列。",
@@ -42432,10 +42455,25 @@
       "pipelineExtendField": "顧問會在其函式 {function} 中刪除此欄位，該函式由其管線 {name} 執行。",
       "pipelineAutoNoteField": "顧問會自行撰寫此函式：它會從每筆記錄中刪除此欄位。資料擷取仍會計量。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
-      "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
+      "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤",
+      "outdated": "已過時",
+      "enterValue": "輸入值",
+      "regexInvalid": "此正規表示式無效：{detail}",
+      "usePipeline": "使用管線",
+      "openRule": "開啟規則",
+      "newDataOnly": "僅適用於新資料。被捨棄的資料不會儲存，也無法還原。",
+      "newDataOnlyField": "僅適用於新資料。除非串流儲存了原始資料，否則被捨棄的欄位無法還原。",
+      "blocked": {
+        "incomplete": "選擇欄位並在每個條件中輸入值後才能繼續。",
+        "regex": "更正正規表示式後才能繼續。",
+        "previewFailed": "預覽失敗。重試後才能繼續。",
+        "checking": "正在檢查此規則會捨棄什麼…",
+        "countFailed": "計數未完成。重試後才能繼續。",
+        "noRows": "串流在最近 {days} 天內沒有列，因此無法檢查規則。"
+      },
+      "drop": "捨棄"
     },
     "applied": {
-      "count": "{count} 條被追蹤的規則 | {count} 條被追蹤的規則",
       "kind": {
         "rows": "列",
         "field": "欄位",
@@ -42453,7 +42491,6 @@
       "registeredBy": "註冊者",
       "registeredAt": "註冊時間",
       "empty": "沒有被追蹤的規則",
-      "emptyHelp": "規則在您套用並點擊「我已套用」後會顯示在此處。",
       "effect": "效果",
       "stop": "停止追蹤",
       "stopTitle": "停止追蹤此規則？",
@@ -42461,7 +42498,10 @@
       "stopped": "已停止追蹤該規則",
       "stopFailed": "無法停止追蹤：{message}",
       "pending": "待處理",
-      "streamDeleted": "串流已刪除"
+      "streamDeleted": "串流已刪除",
+      "emptyStart": "先在總覽中對某條建議選擇「捨棄」。您套用的每條規則隨後會顯示在這裡。",
+      "goToOverview": "前往總覽",
+      "search": "搜尋規則"
     },
     "effect": {
       "titleRows": "已捨棄：{rule}",
@@ -42577,7 +42617,8 @@
       "alert": "警示",
       "pipeline": "管線",
       "anomaly_detection": "異常偵測",
-      "saved_views": "已儲存的檢視"
+      "saved_views": "已儲存的檢視",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "關於這些模式",
@@ -42596,7 +42637,9 @@
       "matched": "最近 7 天有 {count} 列符合此條件（占資料流的 {share}） | 最近 7 天有 {count} 列符合此條件（占資料流的 {share}）",
       "dayValue": "{count} 列 | {count} 列",
       "estimate": "≈ {count}"
-    }
+    },
+    "subtitle": "找出未使用、過大和敏感的遙測資料，並採取行動",
+    "lastRun": "上次執行：{date}，{time}"
   },
   "secrets": {
     "title": "密鑰",

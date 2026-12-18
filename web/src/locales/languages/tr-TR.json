@@ -42045,8 +42045,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetri Danışmanı",
-    "updatedAt": "{time} güncellendi",
-    "refresh": "Yenile",
     "retry": "Yeniden dene",
     "noEditRight": "Bu ayarları görüntüleyebilirsiniz ancak değiştiremezsiniz: değiştirmek için Telemetri Danışmanı üzerinde güncelleme izni gerekir.",
     "noPostRight": "Telemetri Danışmanı üzerinde oluşturma izni gerekir",
@@ -42098,7 +42096,8 @@
       "shortenRetention": "Saklama süresini kısalt",
       "streamSettings": "Akış ayarları",
       "openLogs": "Günlüklerde aç",
-      "drop": "Bırak…"
+      "drop": "Bırak…",
+      "dropField": "Alanı bırak"
     },
     "off": {
       "title": "Telemetri hacminizin nereye gittiğini görün",
@@ -42114,9 +42113,14 @@
     },
     "overview": {
       "all": "Tümü",
-      "chip": "{label} {count}",
       "empty": "Açık öneri yok",
-      "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde."
+      "emptyHelp": "Sıralamalar ve dağılımlar Günlükler, Metrikler ve İzler sekmelerinde.",
+      "unusedReason": "{days} gündür arama ve denetlenen kayıtlı nesne yok | {days} gündür arama ve denetlenen kayıtlı nesne yok",
+      "perDay": {
+        "logs": "{count} satır / gün | {count} satır / gün",
+        "metrics": "{count} örnek / gün | {count} örnek / gün",
+        "traces": "{count} span / gün | {count} span / gün"
+      }
     },
     "columns": {
       "kind": "Tür",
@@ -42145,8 +42149,6 @@
       "index": "Dizin",
       "distinct": "Örnekteki farklı değerler",
       "distinctHelp": "Örneklenen satırlardaki farklı değerler; daha fazla değere sahip bir etiket bir alt sınır gösterir",
-      "filterRefs": "Filtre referansları",
-      "filterRefsHelp": "Penceredeki sorguların alanı koşul olarak kullanma sayısı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu nedenle bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
       "grouped": "Gruplandırma",
       "groupedHelp": "Penceredeki alana göre gruplayan, toplulaştıran veya sıralayan sorgular",
       "selected": "Seçilme",
@@ -42169,7 +42171,12 @@
       "template": "Şablon",
       "sampleShare": "Örneklem payı",
       "estRows7d": "Tahmini satır, 7 g",
-      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı"
+      "estRows7dHelp": "Örneklem payı ile akışın son 7 gündeki satırlarının çarpımı",
+      "filters": "Filtreler",
+      "filtersHelp": "Filtre başvuruları: penceredeki sorguların alanı koşul olarak kaç kez kullandığı. match_all() içeren bir sorgu her tam metin alanı için sayılır, bu yüzden bir sorgu iki kez sayılabilir; bu bir arama sayısı değildir.",
+      "shareOfSpans": "Span payı",
+      "samplesPerDay": "Örnek / gün",
+      "queriesPlain": "Sorgular"
     },
     "streams": {
       "all": "Tümü",
@@ -42177,13 +42184,20 @@
       "search": "Akış ara",
       "searchMetric": "Metrik ara",
       "notQueried": "Sorgulanmadı",
-      "openCount": "{count} açık | {count} açık",
       "openLine": "{kind}: {count} · {tab} sekmesi",
-      "empty": "Eşleşen akış yok"
+      "none": "Analiz edilmiş akış yok",
+      "noneHelp": "Akışlar, bir çalıştırma onları analiz ettikten sonra burada görünür."
     },
     "detail": {
       "ignoredLine": "{by} tarafından yoksayıldı, {time}. {reason}",
-      "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni."
+      "gateAge": "Henüz kullanılmıyor olarak değerlendirilmedi: akış {window} günlük pencereden daha yeni.",
+      "dropTracked": "Bırakma izleniyor",
+      "viewApplied": "Uygulananlar içinde görüntüle",
+      "type": {
+        "logs": "Günlük akışı",
+        "metrics": "Metrik",
+        "traces": "İz akışı"
+      }
     },
     "period": {
       "patternCoverage": "Metin kalıpları son {days} günün {covered} gününü kapsıyor",
@@ -42237,13 +42251,16 @@
       "addEffect": "Daha hızlı sorgular; tasarruf olarak sayılmaz",
       "fullTextEffect": "Alan üzerinde tam metin aramalarını etkinleştirir",
       "strMatchEffect": "Alt dize aramasının büyük/küçük harf duyarlılığını korur",
-      "matchAllEffect": "Akışın tek tam metin alanında arama yapar"
+      "matchAllEffect": "Akışın tek tam metin alanında arama yapar",
+      "openSettings": "Akış ayarlarında düzenle"
     },
     "services": {
       "about": "İz hacmi hakkında",
       "note": "İz hacmi, hizmetin kendisinde (gürültülü rotaları hariç tutun, örnekleme oranını düşürün) veya bir ağ geçidi toplayıcısında kuyruk örnekleme ile azaltılır. Advisor, izler için herhangi bir öneri sunmaz.",
       "other": "Diğer hizmetler",
-      "empty": "Son 24 saatte span yok"
+      "empty": "Son 24 saatte span yok",
+      "search": "Hizmet adı ara",
+      "noMatch": "Eşleşen hizmet yok"
     },
     "usage": {
       "perDay": "Günlük sorgular",
@@ -42256,24 +42273,28 @@
       "noObjects": "Denetlenen kayıtlı nesnelerin hiçbiri bu akışı okumuyor.",
       "hidden": "{count} kayıtlı nesne daha bu akışı okuyor; açma izniniz yok. | {count} kayıtlı nesne daha bu akışı okuyor; açma izniniz yok.",
       "blindSpots": "Görülmeyenler: OpenObserve'ü atlayan araçlar, VRL içinde veya bir SELECT * sonucundan okunan alanlar ve denetlenmeyen şu tür kayıtlı nesneler: {kinds}.",
-      "about": "Görülenler hakkında"
+      "about": "Görülenler hakkında",
+      "noQueries": "Son {days} günde 0 sorgu | Son {days} günde 0 sorgu"
     },
     "sensitive": {
       "about": "Bu sonuçlar hakkında",
-      "caveat": "Son 7 günde akış başına en fazla 28.000 satırlık bir örnek üzerinde desenler eşleştirilerek bulundu. Ara sıra görülen sızıntıları değil, genellikle hassas değerler içeren alanları bulur; boş bir liste, olmadığının kanıtı değildir. İç içe alanlar taranmaz ve hiçbir değer saklanmaz.",
       "coverage": "Son 7 günde örneklenen {count} günlük akışını kapsar | Son 7 günde örneklenen {count} günlük akışını kapsar",
       "sampleLine": "Örnek: son 7 günde örneklenen dosyalardan satırlar",
       "empty": "Örnekte hiçbir şey bulunamadı",
       "emptyHelp": "Yalnızca örneklenen akışlar taranır; örneklenmeyen bir akış bunu Hassas sekmesinde belirtir.",
       "note": "Zaten bir gizleme desenine bağlı olan bir alan artık bildirilmez.",
       "viewRecords": "Eşleşen kayıtları görüntüle",
-      "configureRedaction": "Gizlemeyi yapılandır"
+      "notProof": "Boş bir liste, kişisel verinin olmadığını kanıtlamaz.",
+      "method": "Desenlerin, son 7 günden akış başına en fazla 28.000 satırlık bir örnekle eşleştirilmesiyle bulunur. Ara sıra sızan değerleri değil, genellikle hassas değerler tutan alanları bulur. İç içe alanlar taranmaz ve hiçbir değer saklanmaz.",
+      "redactionSet": "Gizleme ayarlandı",
+      "redactionSetHelp": "Alan, sonraki çalıştırmadan sonra bu listeden çıkar."
     },
     "ignored": {
       "empty": "Yok sayılan bir şey yok",
-      "count": "{count} yok sayılan öneri | {count} yok sayılan öneri",
       "restored": "Geri yüklendi. Listelere geri döner.",
-      "restoreFailed": "Geri yüklenemedi: {message}"
+      "restoreFailed": "Geri yüklenemedi: {message}",
+      "search": "Yok sayılan önerilerde ara",
+      "emptyStart": "Bir öneriyi yok saydığınızda buraya taşınır ve geri yükleyebilirsiniz."
     },
     "ignore": {
       "title": "Öneriyi yok say",
@@ -42299,9 +42320,9 @@
       "atIngestion": "Veri alımında",
       "both": "Her ikisi",
       "note": "Akışın ayarlarında kendi izniyle kaydedilir. Veri alımında, bundan sonra saklanan veriyi değiştirir.",
-      "confirm": "Kaydet",
       "done": "Gizleme kaydedildi. Alan, sonraki çalıştırmada bulgulardan çıkar.",
-      "failed": "Gizleme kaydedilemedi: {message}"
+      "failed": "Gizleme kaydedilemedi: {message}",
+      "redact": "Gizle"
     },
     "settings": {
       "open": "Ayarlar",
@@ -42316,15 +42337,12 @@
       "windowHelp": "Sorguların ve hacmin ne kadar geriye dönük sayıldığı; kullanılmayan, bu dönemde hiçbir şeyin onu kullanmadığı anlamına gelir. Boyutlar ve hassas bulgular son 7 günün bir örnekleminden gelir; değer dağılımı ise son 24 saati gösterir.",
       "hours": "{count} saat | {count} saat",
       "days": "{count} gün | {count} gün",
-      "discard": "Vazgeç",
       "save": "Kaydet",
       "lastSaved": "Son kaydedilme: {time}",
       "saved": "Ayarlar kaydedildi",
       "savedOff": "Kaydedildi. Bu kuruluş için analiz planlanmadı.",
       "savedFirstRun": "Kaydedildi. İlk çalıştırmanın zamanı geldi.",
       "saveFailed": "Ayarlar kaydedilemedi: {message}",
-      "runNowHeading": "Şimdi çalıştır",
-      "runNowHint": "Bir sonrakini beklemek yerine şimdi bir çalıştırma isteyin. Bir çalıştırmanın zamanı gelmişse veya bir çalıştırma sürüyorsa, bu isteği o çalıştırma yanıtlar.",
       "runNow": "Şimdi çalıştır",
       "runNeedsEnabled": "Önce Advisor'ı aç",
       "run_queued": "Çalıştırma istendi. Sayfalar, çalıştırma tamamlanana kadar önceki sonuçları göstermeye devam eder.",
@@ -42337,7 +42355,15 @@
       "rulesHeading": "Bulgular nasıl belirlenir",
       "patternRuleLabel": "Günlük deseni",
       "patternRule": "Günlükler. Örneklenen tam metin arama alanında en fazla metni tutan en büyük 20 grup. Koşulu kendi örneklenen satırlarının tümüyle eşleştiğinde ve diğer satırlar eşleşmelerinin en fazla %5'i olduğunda listelenir",
-      "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın."
+      "rulesNote": "Bu kurallar her kuruluş için aynıdır. Bir bulgu durumunuza uymuyorsa o bulguyu yok sayın.",
+      "ruleText": {
+        "index_add": "Günlükler. En az 5 gün boyunca tam bir değer, değer listesi veya metin eşleşmesiyle filtrelenmiş, dizinlenmemiş, örnekte 50'den fazla farklı değer",
+        "query_use_str_match": "Günlükler. İkincil dizini olan bir alanda tekrarlanan \"içerir\" metin filtreleri, alt dize arama hızlandırması kapalıyken",
+        "query_use_match_all": "Günlükler. Tek tam metin alanında tekrarlanan, büyük/küçük harfe duyarsız \"içerir\" filtreleri, alt dize arama hızlandırması kapalıyken"
+      },
+      "scheduleHelp": "Analizin ne zaman çalıştığı ve ne kadar geriye baktığı.",
+      "lastRunLabel": "Son çalıştırma",
+      "rulesToggle": "{count} kural | {count} kural"
     },
     "rule": {
       "where": "Nerede",
@@ -42372,7 +42398,6 @@
       "runsColumn": "Çalıştırma",
       "applied": "Uyguladım",
       "existing": "Bu kural zaten izleniyor: {by}, {time} tarihinde kaydetti.",
-      "openApplied": "Uygulananları aç",
       "volume": "Neyi bıraktığı",
       "countLine": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır ve {bytes}.",
       "countLineNoBytes": "Son 7 gündeki {total} satırın {matched} tanesi eşleşiyor ({share}): günde yaklaşık {perDay} satır.",
@@ -42388,7 +42413,7 @@
       "dependenciesNone": "Denetlenenlerin hiçbiri bu kuralın bıraktığı veriyi okumuyor.",
       "checked": "Denetlenen: panolar, uyarılar, işlem hatları ve son {days} günün sorguları.",
       "checkedObjects": "Denetlenen: panolar, uyarılar ve işlem hatları.",
-      "why": "Neden",
+      "why": "Bunun önerilme nedeni: {reason}",
       "reason": {
         "names_field": "Kuralın bir alanını kullanır",
         "reads_stream": "Bu akışı okur",
@@ -42427,8 +42452,6 @@
       "tracked": "Kural Uygulananlar altında izleniyor",
       "trackFailed": "Kural kaydedilemedi: {message}",
       "saveDraft": "Fleet taslağı olarak kaydet",
-      "createPipeline": "İşlem hattını oluştur",
-      "extendPipeline": "İşlem hattına ekle",
       "otherSenders": "Fleet'in yönetmediği bir gönderici için aynı bloğu elle ekleyin.",
       "pipelineCreate": "Danışman, bu satırları düşürmek için bu akışta {name} gerçek zamanlı işlem hattını oluşturur. Akışın tek işlem hattı yuvasını kullanır.",
       "pipelineExtend": "Danışman bu kuralı, bu satırları düşüren {name} işlem hattına ekler.",
@@ -42437,10 +42460,25 @@
       "pipelineExtendField": "Danışman bu alanı, {name} işlem hattının çalıştırdığı {function} fonksiyonunda siler.",
       "pipelineAutoNoteField": "Danışman bu fonksiyonu kendisi yazar: alanı her kayıttan siler. Veri alımı hâlâ ölçümlenir.",
       "draftSaved": "Fleet taslağı olarak kaydedildi ve Uygulananlar altında izleniyor. Fleet'te yayımlayın ve dağıtın.",
-      "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor"
+      "pipelineSaved": "İşlem hattı kaydedildi ve kural Uygulananlar altında izleniyor",
+      "outdated": "Güncel değil",
+      "enterValue": "Bir değer girin",
+      "regexInvalid": "Bu düzenli ifade geçerli değil: {detail}",
+      "usePipeline": "İşlem hattı kullan",
+      "openRule": "Kuralı aç",
+      "newDataOnly": "Yalnızca yeni verilere uygulanır. Bırakılan veriler saklanmaz ve geri alınamaz.",
+      "newDataOnlyField": "Yalnızca yeni verilere uygulanır. Akış özgün verileri saklamıyorsa bırakılan alan geri alınamaz.",
+      "blocked": {
+        "incomplete": "Devam etmek için bir alan seçin ve her terime bir değer girin.",
+        "regex": "Devam etmek için düzenli ifadeyi düzeltin.",
+        "previewFailed": "Önizleme başarısız oldu. Devam etmek için yeniden deneyin.",
+        "checking": "Bu kuralın neyi bıraktığı denetleniyor…",
+        "countFailed": "Sayım tamamlanmadı. Devam etmek için yeniden deneyin.",
+        "noRows": "Akışta son {days} günde satır yok, bu yüzden kural denetlenemiyor."
+      },
+      "drop": "Bırak"
     },
     "applied": {
-      "count": "{count} izlenen kural | {count} izlenen kural",
       "kind": {
         "rows": "Satırlar",
         "field": "Alan",
@@ -42458,7 +42496,6 @@
       "registeredBy": "Kaydeden",
       "registeredAt": "Kayıt zamanı",
       "empty": "İzlenen kural yok",
-      "emptyHelp": "Bir kural, uyguladıktan ve Uyguladım'a tıkladıktan sonra burada görünür.",
       "effect": "Etki",
       "stop": "İzlemeyi durdur",
       "stopTitle": "Bu kuralın izlenmesi durdurulsun mu?",
@@ -42466,7 +42503,10 @@
       "stopped": "Kuralın izlenmesi durduruldu",
       "stopFailed": "İzleme durdurulamadı: {message}",
       "pending": "Beklemede",
-      "streamDeleted": "Akış silindi"
+      "streamDeleted": "Akış silindi",
+      "emptyStart": "Genel Bakış'ta bir önerinin Bırak düğmesiyle başlayın. Uyguladığınız her kural burada görünür.",
+      "goToOverview": "Genel Bakış'a git",
+      "search": "Kural ara"
     },
     "effect": {
       "titleRows": "Bırakılan: {rule}",
@@ -42582,7 +42622,8 @@
       "alert": "uyarı",
       "pipeline": "işlem hattı",
       "anomaly_detection": "anomali tespiti",
-      "saved_views": "kayıtlı görünümler"
+      "saved_views": "kayıtlı görünümler",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Bu kalıplar hakkında",
@@ -42601,7 +42642,9 @@
       "matched": "Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı) | Son 7 günde {count} satır bu koşula uyuyor (akışın {share} kadarı)",
       "dayValue": "{count} satır | {count} satır",
       "estimate": "≈ {count}"
-    }
+    },
+    "subtitle": "Kullanılmayan, gereğinden büyük ve hassas telemetriyi bulun ve harekete geçin",
+    "lastRun": "Son çalıştırma: {date}, {time}"
   },
   "secrets": {
     "title": "Gizli değerler",

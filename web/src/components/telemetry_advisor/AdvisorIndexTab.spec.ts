@@ -143,7 +143,8 @@ describe("AdvisorIndexTab", () => {
         stubs: {
           OTable: {
             props: ["data"],
-            template: '<div><slot v-for="row in data" name="cell-open" :row="row" /></div>',
+            template:
+              '<div><slot v-for="row in data" name="row-actions" :row="row" :index="0" /></div>',
           },
           OButton: { template: "<button><slot /></button>" },
         },

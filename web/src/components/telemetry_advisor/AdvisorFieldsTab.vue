@@ -30,7 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-else-if="fieldsView?.sample && !fieldsView.sample.sizes_available"
       variant="info"
       dense
-      class="mx-4 mt-3 shrink-0"
+      class="mx-page-edge mt-3 shrink-0"
       data-test="telemetry-advisor-sizes-unavailable"
     >
       {{ t("telemetryAdvisor.fields.sizesUnavailable") }}
@@ -98,16 +98,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </div>
         </template>
         <template #toolbar-trailing>
-          <OButton
+          <ORefreshButton
+            layout="inline"
             variant="outline"
-            size="icon-sm"
-            icon-left="refresh"
+            :last-run-at="fieldsQuery.dataUpdatedAt.value || null"
             :loading="fieldsQuery.isFetching.value"
             data-test="telemetry-advisor-fields-refresh"
             @click="refresh"
-          >
-            <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-          </OButton>
+          />
           <AdvisorAboutButton
             :label="t('telemetryAdvisor.fields.about')"
             data-test="telemetry-advisor-fields-about"
@@ -133,15 +131,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <template #empty>
           <OEmptyState
             v-if="!fieldsQuery.isPending.value"
-            size="block"
-            illustration="box"
+            size="inline"
             :title="t('telemetryAdvisor.fields.empty')"
-            :filtered="flag !== 'all' || !!search"
+            :filtered="filtered"
+            :action-label="filtered ? t('emptyState.filtered.action') : undefined"
             @action="clearFilters"
           />
         </template>
         <template #error="{ message }">
-          <OEmptyState preset="load-error" :description="raw(message)" @action="refresh" />
+          <OEmptyState
+            preset="load-error"
+            size="inline"
+            :action-label="t('telemetryAdvisor.retry')"
+            :description="raw(message)"
+            @action="refresh"
+          />
         </template>
       </OTable>
     </div>
@@ -153,10 +157,9 @@ import { computed, onScopeDispose, ref, watch } from "vue";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
-import OButton from "@/lib/core/Button/OButton.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -267,6 +270,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       header: t("telemetryAdvisor.columns.share"),
       accessorFn: (r) => formatShare(r.share),
       size: 90,
+      hideable: true,
       meta: num,
     },
     {
@@ -275,6 +279,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       accessorFn: (r) => formatShare(r.empty_ratio),
       size: 90,
       sortable: true,
+      hideable: true,
       meta: num,
     },
   );
@@ -285,6 +290,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
       accessorFn: (r) => count(r.distinct_in_sample),
       size: 130,
       sortable: true,
+      hideable: true,
       meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.distinctHelp") },
     });
   } else {
@@ -331,7 +337,7 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   }
   // A field rule needs the sample's figures, so an unsampled stream offers no Drop.
   if (!labels.value && fieldsView.value?.sampled) {
-    cols.push({ id: "actions", header: raw(""), isAction: true });
+    cols.push({ id: "actions", header: t("common.actions"), isAction: true });
   }
   return cols;
 });
@@ -363,6 +369,7 @@ const onFlag = (value: unknown) => {
   flag.value = (value as typeof flag.value) || "all";
   page.value = 1;
 };
+const filtered = computed(() => flag.value !== "all" || !!search.value);
 const clearFilters = () => {
   flag.value = "all";
   search.value = "";

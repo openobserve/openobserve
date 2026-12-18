@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #trigger>
       <OButton
         variant="outline"
-        size="icon-sm"
+        size="icon-toolbar"
         icon-left="info-outline"
         :aria-label="label"
         :data-test="dataTest"
