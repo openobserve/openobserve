@@ -104,27 +104,3 @@ export const INVESTIGATE_CARDS: CapabilityCard[] = [
     iconBgClass: "bg-status-success-bg",
   },
 ];
-
-export interface PromptSuggestion {
-  /** i18n key — under aiAssistant.suggestions.<id>, unless `key` names another */
-  id: string;
-  key?: I18nKey;
-  /** OIcon name */
-  icon: string;
-  /** Names the org's first own log stream as `{stream}`; hidden when the org has none. */
-  logStream?: boolean;
-}
-
-export const PROMPT_SUGGESTIONS: PromptSuggestion[] = [
-  { id: "vrlParseJson", icon: "code" },
-  { id: "regexRedact", icon: "code" },
-  {
-    id: "mapStreamSchema",
-    key: "assistant.welcome.starter.mapStreamSchema",
-    icon: "data-object",
-    logStream: true,
-  },
-  { id: "promqlCpu", icon: "trending-up" },
-  { id: "otherToolToO2", key: "assistant.welcome.starter.otherToolToO2", icon: "swap-horiz" },
-  { id: "lastAlertFired", icon: "history" },
-];

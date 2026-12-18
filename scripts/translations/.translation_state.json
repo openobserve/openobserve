@@ -794,13 +794,6 @@
       "two": "4af48998e3fce54d"
     },
     "responseStoppedByUser": "c71360c983ede9fe",
-    "suggestions": {
-      "lastAlertFired": "2cf05400e4ffb439",
-      "mapStreamSchema": "4c384a8b344a7d5c",
-      "promqlCpu": "e79e2a601d78e753",
-      "regexRedact": "7ce12c7171008dae",
-      "vrlParseJson": "055d6f010b5d44f3"
-    },
     "turnErrorCode": "0f37fca8fbb91800",
     "turnFailed": "8ed24b4085dcdc2a",
     "turnInterrupted": "e6f4e9db55941dcf",
@@ -809,8 +802,7 @@
     "viewInTarget": "2add3a97f7d79ea9",
     "viewTarget": "cb921af5a1efc3d4",
     "welcome": {
-      "taglineHighlight": "8d57429f7fa07c50",
-      "tryOneOfThese": "913dd54f0d19b18f"
+      "taglineHighlight": "8d57429f7fa07c50"
     }
   },
   "aiBudgets": {
@@ -9220,7 +9212,6 @@
       "addToDashboard": "81c5e9c7bb53cc85",
       "copyQuery": "8e5a75e93167b5a0",
       "createAlert": "a7aa98743fde8426",
-      "legend": "a8295e08ff7a961c",
       "meta": "77bbebedf82595df",
       "name": "e0bd4aa2956b28e8",
       "openInMetrics": "c01efc3913081c0a",
@@ -11202,13 +11193,11 @@
           "2": "b9db5ce47167ea5a",
           "2Generic": "48c0499c89672e30"
         },
-        "mapStreamSchema": "2fb8c04fe5d27dff",
         "metrics": {
           "1": "202883c64e98ec27",
           "1Generic": "a3f19673aba21a25",
           "2": "4a99a489e6779d64"
         },
-        "otherToolToO2": "21c238d105a9136b",
         "regex": {
           "1": "b41049dd382b8c49",
           "2": "a3dffa3fa1740b8a",
