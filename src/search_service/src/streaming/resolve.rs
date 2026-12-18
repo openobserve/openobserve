@@ -20,10 +20,10 @@ use config::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
     },
-    utils::sql::is_eligible_for_histogram,
+    utils::sql::{is_eligible_for_histogram, is_explain_query},
 };
 
-use super::apply_range_warning;
+use super::{apply_range_warning, page::default_page};
 use crate::{
     input::SearchInput, query_range::apply_range_limit, raw_streams::resolve_input, sql::Sql,
     vrl::SearchVrl,
@@ -36,6 +36,8 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
+    /// The request asked for no size, so its size became the default limit, flagged when cut.
+    pub(crate) capped: bool,
 }
 
 impl ResolvedSearch {
@@ -50,6 +52,7 @@ impl ResolvedSearch {
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
         let mut sql = resolve_sql(input).await?;
+        let capped = resolve_default_page(&mut input.req);
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -66,6 +69,7 @@ impl ResolvedSearch {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
+            capped,
         })
     }
 }
@@ -105,19 +109,34 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
         req.query.histogram_interval = interval;
     }
 
-    // The SQL's own LIMIT wins; every partition's size derives from this one. A size of 0 or
-    // below stays, so the engine cuts the page to the default limit and reports the cut.
+    // The SQL's own LIMIT wins; every partition's size derives from this one.
     if let Some(limit) = sql.limit_clause {
         req.query.size = limit;
     }
     Ok(sql)
 }
 
+/// Turns a request that asked for no size into a page of the default limit; true when it did.
+fn resolve_default_page(req: &mut Request) -> bool {
+    if is_explain_query(&req.query.sql) {
+        return false;
+    }
+    let Some(page) = default_page(req.query.size) else {
+        return false;
+    };
+
+    req.query.size = page;
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use config::{
+        QUERY_WITH_NO_LIMIT, get_config,
+        meta::search::{Request, Response},
+    };
 
-    use super::ChunkFinish;
+    use super::{ChunkFinish, resolve_default_page};
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -131,5 +150,24 @@ mod tests {
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[test]
+    fn only_a_request_without_a_size_gets_the_default_page() {
+        let default = get_config().limit.query_default_limit;
+        let resolve = |sql: &str, size: i64| {
+            let mut req = Request::default();
+            req.query.sql = sql.to_string();
+            req.query.size = size;
+            let capped = resolve_default_page(&mut req);
+            (capped, req.query.size)
+        };
+
+        assert_eq!(resolve("SELECT * FROM t", 0), (true, default));
+        assert_eq!(resolve("SELECT * FROM t", -1), (true, default));
+        assert_eq!(resolve("SELECT * FROM t", 5), (false, 5));
+        let unlimited = (false, QUERY_WITH_NO_LIMIT);
+        assert_eq!(resolve("SELECT * FROM t", QUERY_WITH_NO_LIMIT), unlimited);
+        assert_eq!(resolve("EXPLAIN SELECT * FROM t", 0), (false, 0));
     }
 }

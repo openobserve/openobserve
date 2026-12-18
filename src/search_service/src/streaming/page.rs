@@ -19,6 +19,8 @@ use config::{
     utils::sql::is_explain_query,
 };
 
+use crate::input::SearchMode;
+
 /// The `from`/`size` page a request asks for, counted across partitions.
 pub(crate) struct Pagination {
     /// Rows the page asks for; only positive sizes cap the page.
@@ -30,52 +32,52 @@ pub(crate) struct Pagination {
     hits_to_skip: i64,
     /// Every streaming aggs chunk holds all rows so far, so each one skips `from` again.
     from: i64,
-    /// The default limit a page that asked for no size is cut to, before the VRL sees it.
-    cap: Option<usize>,
-    /// Rows the cap let through so far.
-    capped_rows: usize,
+    /// The page is the default limit of a request that asked for no size: it fetches one row
+    /// past the page, and a cut of that row flags the response capped.
+    capped: bool,
     /// Set once the cap cut rows: the page is full and more rows exist.
     cut: bool,
 }
 
 impl Pagination {
-    pub(crate) fn new(req: &Request) -> Self {
+    pub(crate) fn new(req: &Request, capped: bool, mode: SearchMode) -> Self {
         // EXPLAIN hits are plan rows, which the requested result size must not cap.
         let req_size = if is_explain_query(&req.query.sql) {
             -1
         } else {
             req.query.size
         };
-        let cap = if is_explain_query(&req.query.sql) {
-            None
+        // The whole window's plan skips `from` itself.
+        let from = if mode == SearchMode::WholeWindow {
+            0
         } else {
-            default_cap(req.query.size)
+            req.query.from
         };
         Self {
             req_size,
             fetch_size: req.query.size,
             curr_res_size: 0,
-            hits_to_skip: req.query.from,
-            from: req.query.from,
-            cap,
-            capped_rows: 0,
+            hits_to_skip: from,
+            from,
+            capped,
             cut: false,
         }
     }
 
-    /// Cuts the rows past the default limit and reports the cut; true when it cut. The plan
-    /// fetches a few rows past the limit, so a cut means more rows exist.
+    /// Cuts the look-ahead rows past a capped page and reports the cut; true when it cut. Runs
+    /// before the VRL, so it sees only the rows the page lets through.
     pub(crate) fn cap(&mut self, res: &mut Response, streaming_aggs: bool) -> bool {
-        let Some(cap) = self.cap else {
+        if !self.capped {
             return false;
-        };
+        }
 
         // A streaming aggs chunk holds every row so far, so it is cut on its own.
         let room = if streaming_aggs {
-            cap
+            self.req_size + self.from
         } else {
-            cap.saturating_sub(self.capped_rows)
+            self.req_size - self.curr_res_size + self.hits_to_skip
         };
+        let room = room.max(0) as usize;
         let cut = res.hits.len() > room;
         if cut {
             res.hits.truncate(room);
@@ -84,19 +86,19 @@ impl Pagination {
             self.cut = !streaming_aggs;
         }
         res.total = res.hits.len();
-        if !streaming_aggs {
-            self.capped_rows += res.hits.len();
-        }
+        res.size = self.req_size;
         cut
     }
 
-    /// Rows a partition still has to fetch: the requested ones plus those still to skip.
+    /// Rows a partition still has to fetch: the requested ones plus those still to skip, and
+    /// the look-ahead row of a capped page.
     pub(crate) fn rows_to_fetch(&self, streaming_aggs: bool) -> i64 {
         if self.fetch_size <= 0 {
             return self.fetch_size;
         }
+        let look_ahead = i64::from(self.capped);
         if streaming_aggs {
-            return self.fetch_size + self.from;
+            return self.fetch_size + self.from + look_ahead;
         }
 
         let left = if self.req_size != -1 {
@@ -104,7 +106,7 @@ impl Pagination {
         } else {
             self.fetch_size
         };
-        left + self.hits_to_skip
+        left + self.hits_to_skip + look_ahead
     }
 
     /// Drops the rows `from` still skips off the front of a partition result.
@@ -141,15 +143,15 @@ impl Pagination {
     /// Never true under streaming aggs, whose rows only count once the last partition merges. A
     /// capped page that holds exactly the limit reads on, as only a cut proves more rows exist.
     pub(crate) fn is_full(&self) -> bool {
-        self.cut || (self.req_size > 0 && self.curr_res_size >= self.req_size)
+        self.cut || (!self.capped && self.req_size > 0 && self.curr_res_size >= self.req_size)
     }
 }
 
-/// The default limit a search of `size` rows is cut to: one that asked for no size, unless it
+/// The page a request of `size` rows that asked for no size gets: the default limit, unless it
 /// asked for no limit at all.
-fn default_cap(size: i64) -> Option<usize> {
+pub(crate) fn default_page(size: i64) -> Option<i64> {
     let default_limit = get_config().limit.query_default_limit;
-    (size <= 0 && size > QUERY_WITH_NO_LIMIT && default_limit > 0).then_some(default_limit as usize)
+    (size <= 0 && size > QUERY_WITH_NO_LIMIT && default_limit > 0).then_some(default_limit)
 }
 
 #[cfg(test)]
@@ -160,15 +162,24 @@ mod tests {
     };
 
     use super::Pagination;
+    use crate::input::SearchMode;
 
-    fn page(size: i64, from: i64) -> Pagination {
+    fn request(size: i64, from: i64) -> Request {
         let mut req = Request {
             search_type: Some(SearchEventType::UI),
             ..Default::default()
         };
         req.query.size = size;
         req.query.from = from;
-        Pagination::new(&req)
+        req
+    }
+
+    fn page(size: i64, from: i64) -> Pagination {
+        Pagination::new(&request(size, from), false, SearchMode::Partitions)
+    }
+
+    fn capped(size: i64, from: i64) -> Pagination {
+        Pagination::new(&request(size, from), true, SearchMode::Partitions)
     }
 
     fn rows(n: usize) -> Response {
@@ -241,35 +252,54 @@ mod tests {
         }
     }
 
-    fn default_limit() -> usize {
-        config::get_config().limit.query_default_limit as usize
-    }
-
     #[test]
-    fn a_page_without_a_size_is_capped_once_across_partitions() {
-        let limit = default_limit();
-        let mut page = page(0, 0);
-        assert_eq!(page.rows_to_fetch(false), 0);
+    fn a_capped_page_fetches_one_row_past_it_and_flags_the_cut() {
+        let mut page = capped(5, 0);
+        assert_eq!(page.rows_to_fetch(false), 6);
 
-        let mut first = rows(limit - 2);
+        let mut first = rows(3);
         assert!(!page.cap(&mut first, false));
+        page.take(&mut first);
         assert!(!first.is_partial && !page.is_full());
+        assert_eq!(page.rows_to_fetch(false), 3);
 
-        let mut second = rows(5);
+        let mut second = rows(3);
         assert!(page.cap(&mut second, false));
-        assert_eq!((second.hits.len(), second.total), (2, 2));
+        assert_eq!((second.hits.len(), second.total, second.size), (2, 2, 5));
         assert!(second.is_partial);
         assert_eq!(second.function_error, vec![CAPPED_RESULTS_MSG]);
+        page.take(&mut second);
         assert!(page.is_full());
     }
 
     #[test]
+    fn the_rows_a_capped_page_skips_do_not_count_toward_it() {
+        let mut page = capped(5, 3);
+        assert_eq!(page.rows_to_fetch(false), 9);
+        let mut res = rows(9);
+        assert!(page.cap(&mut res, false));
+        page.skip(&mut res, false);
+        page.take(&mut res);
+        assert_eq!(res.hits.len(), 5);
+        assert_eq!(res.hits[0]["i"], 3);
+
+        // The whole window's plan skips `from` itself.
+        let req = request(5, 3);
+        let mut whole = Pagination::new(&req, true, SearchMode::WholeWindow);
+        assert_eq!(whole.rows_to_fetch(false), 6);
+        let mut res = rows(6);
+        assert!(whole.cap(&mut res, false));
+        assert_eq!(res.hits.len(), 5);
+    }
+
+    #[test]
     fn a_capped_page_holding_exactly_the_limit_reads_on() {
-        let limit = default_limit();
-        let mut page = page(-1, 0);
-        let mut first = rows(limit);
+        let mut page = capped(5, 0);
+        let mut first = rows(5);
         assert!(!page.cap(&mut first, false));
+        page.take(&mut first);
         assert!(!page.is_full());
+        assert_eq!(page.rows_to_fetch(false), 1);
 
         let mut empty = rows(0);
         assert!(!page.cap(&mut empty, false));
@@ -282,29 +312,22 @@ mod tests {
     }
 
     #[test]
-    fn only_a_page_without_a_size_is_capped() {
-        let limit = default_limit();
+    fn only_a_capped_page_is_capped() {
         for mut page in [page(10, 0), page(QUERY_WITH_NO_LIMIT, 0)] {
-            let mut res = rows(limit + 3);
+            let mut res = rows(13);
             assert!(!page.cap(&mut res, false));
-            assert_eq!(res.hits.len(), limit + 3);
+            assert_eq!(res.hits.len(), 13);
         }
-
-        let mut req = Request::default();
-        req.query.sql = "EXPLAIN SELECT * FROM t".to_string();
-        let mut explain = Pagination::new(&req);
-        let mut plan = rows(limit + 3);
-        assert!(!explain.cap(&mut plan, false));
     }
 
     #[test]
     fn each_streaming_aggs_chunk_is_capped_on_its_own() {
-        let limit = default_limit();
-        let mut page = page(0, 0);
+        let mut page = capped(5, 2);
         for _ in 0..2 {
-            let mut chunk = rows(limit + 1);
+            assert_eq!(page.rows_to_fetch(true), 8);
+            let mut chunk = rows(8);
             assert!(page.cap(&mut chunk, true));
-            assert_eq!(chunk.hits.len(), limit);
+            assert_eq!(chunk.hits.len(), 7);
         }
         assert!(!page.is_full());
     }

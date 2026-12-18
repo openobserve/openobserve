@@ -91,7 +91,7 @@ impl<'a> PartitionedSearch<'a> {
             sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
-            pagination: Pagination::new(&input.req),
+            pagination: Pagination::new(&input.req, resolved.capped, input.mode),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             streaming: None,
             rows_cache: None,
@@ -105,7 +105,9 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut res = self.search(&input.trace_id, &input.req, None).await?;
+        let mut req = input.req.clone();
+        req.query.size = self.pagination.rows_to_fetch(false);
+        let mut res = self.search(&input.trace_id, &req, None).await?;
         self.cap(&mut res);
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &input.req, &res, fetched)
@@ -495,7 +497,7 @@ mod tests {
         SearchInput, SearchVrl, Sql, add_partial_error_message, apply_range_warning, stream_search,
     };
 
-    fn resolved(vrl: Option<SearchVrl>) -> ResolvedSearch {
+    fn resolved(vrl: Option<SearchVrl>, capped: bool) -> ResolvedSearch {
         let sql = Sql {
             sql: "SELECT * FROM logs".to_string(),
             is_complex: false,
@@ -523,6 +525,7 @@ mod tests {
                 clamp: None,
             },
             vrl,
+            capped,
         }
     }
 
@@ -549,11 +552,10 @@ mod tests {
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let page = |vrl: &str, hits: &[i64]| {
-            let resolved = resolved(SearchVrl::new(
-                Some(vrl),
-                "default",
-                vec!["logs".to_string()],
-            ));
+            let resolved = resolved(
+                SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]),
+                false,
+            );
             let emit = Emitter::new("t".to_string(), tx.clone());
             let mut run = PartitionedSearch::new(&input, emit, resolved);
             let fetched = hits
@@ -582,13 +584,13 @@ mod tests {
     fn the_vrl_sees_only_the_rows_the_default_limit_lets_through() {
         let limit = config::get_config().limit.query_default_limit as usize;
         let mut req = Request::default();
-        req.query.size = 0;
+        req.query.size = limit as i64;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
-        let array = "#ResultArray#\n. = append(array!(.), [{\"a\": -1}])";
-        let vrl = SearchVrl::new(Some(array), "default", vec!["logs".to_string()]);
+        let count = "#ResultArray#\n. = [{\"seen\": length(array!(.))}]";
+        let vrl = SearchVrl::new(Some(count), "default", vec!["logs".to_string()]);
         let emit = Emitter::new("t".to_string(), tx);
-        let mut run = PartitionedSearch::new(&input, emit, resolved(vrl));
+        let mut run = PartitionedSearch::new(&input, emit, resolved(vrl, true));
 
         let mut res = Response {
             hits: (0..limit + 3)
@@ -598,8 +600,7 @@ mod tests {
         };
         run.cap(&mut res);
         run.cut_to_page(&mut res).unwrap();
-        assert_eq!(res.hits.len(), limit + 1);
-        assert_eq!(res.hits[limit]["a"], -1);
+        assert_eq!(res.hits, vec![serde_json::json!({ "seen": limit })]);
         assert!(res.is_partial);
         assert!(res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG));
         assert!(run.pagination.is_full());

@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
-const ROWS_CACHE_VERSION: &str = "rows-v1";
+const ROWS_CACHE_VERSION: &str = "rows-v2";
 
 /// A full result bucket frees 10x the incoming file, so a cell stays a hundredth of the bucket.
 const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
@@ -42,7 +42,7 @@ const MAX_CELL_SHARE_OF_BUCKET: usize = 100;
 pub struct RowsCacheKey {
     dir: String,
     is_descending: bool,
-    /// The page size, which no later partition of the page exceeds.
+    /// The page size plus the look-ahead row a capped page fetches; no partition exceeds it.
     cell_rows: i64,
     /// An explicit SQL LIMIT, which a search returns whatever size it asks for; 0 when unset.
     sql_limit: i64,
@@ -90,7 +90,11 @@ impl RowsCacheKey {
         Some(Self {
             dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
             is_descending,
-            cell_rows: query.size,
+            cell_rows: if query.size > 0 {
+                query.size + 1
+            } else {
+                query.size
+            },
             sql_limit,
         })
     }
@@ -174,7 +178,7 @@ impl RowsCacheKey {
         for range in ordered {
             let full = joined
                 .as_ref()
-                .is_some_and(|res| shown > 0 && res.hits.len() as i64 >= shown);
+                .is_some_and(|res| shown >= 0 && res.hits.len() as i64 >= shown);
             if full {
                 break;
             }
@@ -200,11 +204,10 @@ impl RowsCacheKey {
         Some(res)
     }
 
-    /// Cuts a cell search's rows to what a search for `need` rows returns; one that asks for no
-    /// size keeps them all, as the engine cuts it to the default limit.
+    /// Cuts a cell search's rows to what a search for `need` rows returns.
     pub fn fit(&self, res: &mut Response, need: i64) {
         let shown = self.rows_shown(need);
-        if shown > 0 {
+        if shown >= 0 {
             res.hits.truncate(shown as usize);
         }
         res.total = res.hits.len();
@@ -328,7 +331,10 @@ fn select_disjoint(mut ranges: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{Request, Response, ResponseTook};
+    use config::{
+        QUERY_WITH_NO_LIMIT,
+        meta::search::{Request, Response, ResponseTook},
+    };
     use serde_json::json;
 
     use super::*;
@@ -387,13 +393,11 @@ mod tests {
             |req: &SearchInput| RowsCacheKey::new("o", StreamType::Logs, "t", req, None, true, 0);
         let first = key(&page("SELECT * FROM t", 50, 0)).unwrap();
 
-        assert_eq!(first.cell_rows(), 50);
+        assert_eq!(first.cell_rows(), 51);
         assert!(key(&page("SELECT * FROM t", 50, 50)).is_none());
         assert_ne!(key(&page("SELECT * FROM t", 100, 0)).unwrap(), first);
-        assert_eq!(
-            key(&page("SELECT * FROM t", -1, 0)).unwrap().cell_rows(),
-            -1
-        );
+        let unlimited = page("SELECT * FROM t", QUERY_WITH_NO_LIMIT, 0);
+        assert_eq!(key(&unlimited).unwrap().cell_rows(), QUERY_WITH_NO_LIMIT);
     }
 
     #[test]
@@ -415,10 +419,6 @@ mod tests {
         let mut all = rows(40);
         key.fit(&mut all, -1);
         assert_eq!((all.hits.len(), all.size), (40, -1));
-
-        let mut no_size = rows(40);
-        key.fit(&mut no_size, 0);
-        assert_eq!(no_size.hits.len(), 40);
     }
 
     #[test]

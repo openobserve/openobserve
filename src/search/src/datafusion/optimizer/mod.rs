@@ -117,7 +117,7 @@ pub fn generate_optimizer_rules(
         if req.limit > 0 {
             Some(req.limit as usize)
         } else {
-            // A few rows past the default limit, so the engine's cut can tell more rows exist.
+            // Additional 5 rows to check if there is data more than the specified default limit
             Some(cfg.limit.query_default_limit as usize + 5)
         }
     } else {
