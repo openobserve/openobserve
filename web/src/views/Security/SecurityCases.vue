@@ -112,6 +112,7 @@ import {
 } from "@/utils/incidents/rcaSummary";
 import type { RcaFiringScope } from "@/components/alerts/rca/rcaLight";
 import { useSiemDetections } from "@/composables/security/useSiemDetections";
+import { runPool } from "@/composables/security/useSecurityStreamPlans";
 import { isForbiddenError, useSecurityAccess } from "@/composables/security/useSecurityAccess";
 import {
   CASE_STATUSES,
@@ -983,8 +984,9 @@ const mergeCandidates = computed(() =>
 );
 /** Reads the selected cases no loaded page showed, so the kept case is ranked on all of them. */
 async function openMerge() {
+  if (mergeBlocked.value) return;
   const missing = selectedIds.value.filter((id) => !seenCases.has(id));
-  const read = await Promise.allSettled(missing.map((id) => incidentsService.get(orgId.value, id)));
+  const read = await runPool(missing.map((id) => () => incidentsService.get(orgId.value, id)));
   for (const r of read) {
     if (r.status === "fulfilled" && r.value.data?.id) {
       seenCases.set(r.value.data.id, r.value.data as CaseRow);

@@ -705,7 +705,6 @@ async fn suppress_similar(
         .map_err(|_| "Closed, but similar firings could not be suppressed".to_string())
 }
 
-/// Whether a close leaves this case open: P1 and P2 close only when the request says so.
 /// People only, once each and by email: service accounts never own a case.
 fn assignees(users: Vec<config::meta::user::User>) -> Vec<CaseAssignee> {
     let mut out: Vec<CaseAssignee> = users
@@ -723,8 +722,7 @@ fn assignees(users: Vec<config::meta::user::User>) -> Vec<CaseAssignee> {
     out
 }
 
-/// The kept case's timeline note: each merged case by title and id, the entities its list had no
-/// room for, then the analyst's reason.
+/// The kept case's timeline note: merged cases by title and id, unlisted entities, then the reason.
 fn merge_note(merged: &[alert_incidents::Model], reason: &str, unlisted: usize) -> String {
     let named: Vec<String> = merged
         .iter()
@@ -747,6 +745,7 @@ fn merge_note(merged: &[alert_incidents::Model], reason: &str, unlisted: usize) 
     }
 }
 
+/// Whether a close leaves this case open: P1 and P2 close only when the request says so.
 fn held_back(change: &Change, case: &alert_incidents::Model, include_high: bool) -> bool {
     matches!(change, Change::Close(..))
         && !include_high

@@ -219,9 +219,10 @@ async function readTableWithin(
     else skipped += 1;
   });
   const columns = rowColumns(raw);
-  const counted = count.hits[0]?.zo_n;
-  const countKnown = typeof counted === "number" && Number.isInteger(counted) && counted >= 0;
   const whole = !rows.partial && !count.partial && !rows.functionError && !count.functionError;
+  // COUNT(*) over an empty table can return no row; trust that only when both reads are whole.
+  const counted = !count.hits.length && !raw.length && whole ? 0 : count.hits[0]?.zo_n;
+  const countKnown = typeof counted === "number" && Number.isInteger(counted) && counted >= 0;
   return {
     raw,
     indicators,

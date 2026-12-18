@@ -48,7 +48,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::try_security_allowed;
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use crate::{
+    common::meta::http::HttpResponse as MetaHttpResponse, request::alerts::history::FIRING_STATUSES,
+};
 
 /// Pasted rules are hand-written YAML; anything larger is not a rule.
 const MAX_RULE_YAML: usize = 256 * 1024;
@@ -65,8 +67,8 @@ const MAX_QUEUE_US: i64 = 10 * 60_000_000;
 /// Trigger rows read around a firing time: one per run, plus acknowledgements.
 const FIRING_CANDIDATES: i64 = 50;
 
-/// Trigger-row outcomes of a run that fired; acknowledgements and quiet runs are not firings.
-const FIRING_OUTCOMES: [&str; 3] = ["firing", "notify_failed", "suppressed"];
+/// A suppressed run still fired; the alert history's firing statuses cover the rest.
+const SUPPRESSED: &str = "suppressed";
 
 #[derive(Debug, Serialize)]
 pub struct SigmaCatalogError {
@@ -552,7 +554,7 @@ fn nearest_firing(rows: &[Value], firing_time: i64) -> Option<StoredFiring> {
         .filter(|row| {
             row.get("status")
                 .and_then(Value::as_str)
-                .is_none_or(|status| FIRING_OUTCOMES.contains(&status))
+                .is_none_or(|status| status == SUPPRESSED || FIRING_STATUSES.contains(&status))
         })
         // The Alerts history sends the row's own stamp, which wins over a claim near it.
         .filter_map(|row| {
@@ -964,6 +966,12 @@ mod tests {
                 .window,
             Some((300, 400)),
             "the history row's own stamp wins over a claim time near it"
+        );
+        let completed = run(claimed + 3_000, 0, "completed", (9, 10));
+        assert_eq!(
+            nearest_firing(&[completed], claimed).unwrap().window,
+            Some((9, 10)),
+            "a legacy completed row is a firing"
         );
         let blank = run(claimed, 0, "firing", (0, 0));
         assert_eq!(

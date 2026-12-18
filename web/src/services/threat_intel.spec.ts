@@ -191,6 +191,23 @@ describe("threatIntel.removeIndicator write safety", () => {
     expect(read.truncated).toBe(false);
   });
 
+  it("reads an empty list whose count has no row as complete", async () => {
+    answer({ hits: [] }, { hits: [] });
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.rowCount).toBe(0);
+    expect(read.complete).toBe(true);
+  });
+
+  it.each([
+    ["the row read", { hits: [], partial: true }, { hits: [] }],
+    ["the count", { hits: [] }, { hits: [], partial: true }],
+    ["a query function", { hits: [], functionError: "vrl failed" }, { hits: [] }],
+  ])("keeps an empty list with no count row incomplete when %s fell short", async (_c, r, c) => {
+    answer(r, c);
+    const read = await threatIntel.readTable("org1", "ioc_list");
+    expect(read.complete).toBe(false);
+  });
+
   it("calls a list too large only when the read stopped at the row limit", async () => {
     const full = Array.from({ length: INTEL_READ_LIMIT }, (_, n) => ({
       indicator: `10.0.${Math.floor(n / 256)}.${n % 256}`,

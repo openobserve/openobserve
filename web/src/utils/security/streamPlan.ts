@@ -41,7 +41,7 @@ export const ENTITY_FALLBACKS: Record<EntityKind, string[]> = {
   host: ["host", "hostname", "device_hostname", "computer", "computer_name", "host_name"],
 };
 
-/** Destination IP spellings, tried when the source's map has none. */
+/** Destination IP spellings, tried after the source's mapped names up to MAX_EXTRA_COLUMNS. */
 export const DST_IP_FALLBACKS = [
   "dst_ip",
   "dest_ip",

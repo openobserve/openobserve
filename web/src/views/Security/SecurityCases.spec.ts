@@ -1300,6 +1300,27 @@ describe("SecurityCases", () => {
     });
   });
 
+  it("reads no case for a merge over the limit", async () => {
+    vi.mocked(securityCases.searchCases).mockImplementation((async (_org: string, params: any) =>
+      okResponse(
+        params.select_all && params.priority
+          ? { incidents: [], total: 0, ids: [], capped: false }
+          : params.select_all
+            ? { incidents: [], total: 150, ids: ids(150), capped: false }
+            : { incidents: [incident(), okta], total: 150, capped: false },
+      )) as never);
+    const w = await mountView();
+    selectPage(w);
+    await settle();
+    await w.find('[data-test="security-cases-selection-page-action"]').trigger("click");
+    await settle();
+    vi.mocked(incidentsService.get).mockClear();
+    await w.findComponent({ name: "SecurityCaseBulkBar" }).vm.$emit("merge");
+    await settle();
+    expect(incidentsService.get).not.toHaveBeenCalled();
+    expect(w.findComponent({ name: "SecurityCaseMergeDialog" }).exists()).toBe(false);
+  });
+
   it("offers no row selection to a reader without triage", async () => {
     readOnly();
     const w = await mountView();
