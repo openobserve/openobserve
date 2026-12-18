@@ -21,6 +21,7 @@
  * No Vue imports. No DOM. No vuex. Just data-in / data-out.
  */
 
+import { memoizePayload } from "./memoizePayload";
 import { raw } from "@/types/i18n";
 import type { TurnDetail, TurnMessage } from "./composables/useSessions";
 import { extractGenAiPartText, isSuppressedGenAiPartType } from "./genAiParts";
@@ -136,8 +137,16 @@ export type SpanKind = "llm_turn" | "tool_call" | "agent" | "root" | "other";
  * is the inner span).
  */
 export function hasLLMPayload(span: any): boolean {
-  const input = decodeAnyValue(getInputRaw(span));
-  if (input == null) return false;
+  const value = getInputRaw(span);
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === "null" || /^(?:\[\s*\]|\{\s*\})$/.test(trimmed)) return false;
+    // Quoted JSON strings can decode to whitespace, including escaped whitespace.
+    if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) return true;
+    if (!trimmed.includes("\\")) return !/^"\s*"$/.test(trimmed);
+  }
+  const input = decodeAnyValue(value);
+  if (input === null || input === undefined) return false;
   if (typeof input === "string") return input.trim().length > 0;
   if (Array.isArray(input)) return input.length > 0;
   if (typeof input === "object") return Object.keys(input).length > 0;
@@ -161,12 +170,13 @@ export function hasLLMPayload(span: any): boolean {
  */
 export const LLM_CALL_OPS = new Set(["chat", "text_completion", "generate_content", "embeddings"]);
 
+const LLM_TURN_OPS = new Set(["chat", "text_completion", "generate_content"]);
+const AGENT_OPS = new Set(["invoke_agent", "create_agent"]);
+
 export function classify(span: any): SpanKind {
   const obs = getOp(span);
-  const LLM_TURN_OPS = new Set(["chat", "text_completion", "generate_content"]);
   if (LLM_TURN_OPS.has(obs) && hasLLMPayload(span)) return "llm_turn";
   if (obs === "execute_tool") return "tool_call";
-  const AGENT_OPS = new Set(["invoke_agent", "create_agent"]);
   if (AGENT_OPS.has(obs)) return "agent";
   if (String(span?.span_kind || "") === "2" && !span?.reference_parent_span_id) {
     return "root";
@@ -209,13 +219,7 @@ export function safeParseJSON<T = unknown>(value: unknown): T | null {
   }
 }
 
-/**
- * Decode JSON-encoded OTEL AnyValue payloads while preserving scalar strings.
- */
-function decodeAnyValue(value: unknown): unknown {
-  if (value == null) return null;
-  if (typeof value !== "string") return value;
-
+function decodeString(value: string): unknown {
   const trimmed = value.trim();
   if (!trimmed) return null;
   try {
@@ -223,6 +227,17 @@ function decodeAnyValue(value: unknown): unknown {
   } catch {
     return value;
   }
+}
+
+const cachedDecode = memoizePayload(decodeString, {
+  maxEntryBytes: 32 * 1024,
+  maxTotalBytes: 8 * 1024 * 1024,
+  valueBytes: (_value, keyBytes) => keyBytes * 4,
+});
+
+function decodeAnyValue(value: unknown): unknown {
+  if (typeof value !== "string") return value ?? null;
+  return cachedDecode(value);
 }
 
 /** Map SDK role aliases (human, model, ai, function, developer) to the canonical union. */
@@ -624,17 +639,32 @@ export interface TraceGroup {
   errorCount: number;
 }
 
+const spanInputs = new WeakMap<object, { raw: string; messages: Message[] }>();
+
+function spanMessages(span: object, input: unknown): Message[] {
+  if (typeof input !== "string") return messagesFromInput(input);
+  const cached = spanInputs.get(span);
+  if (cached?.raw === input) return cached.messages;
+  const messages = messagesFromInput(input);
+  spanInputs.set(span, { raw: input, messages });
+  return messages;
+}
+
 /** Tools fall back to a time-window match when SDKs flatten the parent chain. */
 export function buildTraceGroup(spans: any[]): TraceGroup | null {
   if (!spans.length) return null;
   const traceId = String(spans[0].trace_id || "");
 
-  const llmTurns = spans
-    .filter((s) => classify(s) === "llm_turn")
-    .sort((a, b) => Number(a.start_time) - Number(b.start_time));
+  const llmTurns: typeof spans = [];
+  const toolSpans: typeof spans = [];
+  for (const span of spans) {
+    const kind = classify(span);
+    if (kind === "llm_turn") llmTurns.push(span);
+    else if (kind === "tool_call") toolSpans.push(span);
+  }
   if (!llmTurns.length) return null;
+  llmTurns.sort((a, b) => Number(a.start_time) - Number(b.start_time));
 
-  const toolSpans = spans.filter((s) => classify(s) === "tool_call");
   const byParent = new Map<string, any[]>();
   for (const t of toolSpans) {
     const pid = String(t.reference_parent_span_id || "");
@@ -642,7 +672,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     byParent.get(pid)!.push(t);
   }
 
-  const inp0 = messagesFromInput(getInputRaw(llmTurns[0]));
+  const inp0 = spanMessages(llmTurns[0], getInputRaw(llmTurns[0]));
   const sys = inp0.find((m) => m.role === "system");
 
   const rootSpan = spans.find((s) => s.span_kind === "2" && !s.reference_parent_span_id);
@@ -689,7 +719,7 @@ export function buildTraceGroup(spans: any[]): TraceGroup | null {
     }
     if (i === 0) attached = [...leadingTools, ...attached];
 
-    const inputMessages = messagesFromInput(getInputRaw(turnSpan));
+    const inputMessages = i === 0 ? inp0 : spanMessages(turnSpan, getInputRaw(turnSpan));
     const followupUsers: Message[] = [];
     for (const m of inputMessages) {
       if (m.role !== "user") continue;
@@ -794,7 +824,7 @@ export function buildTurnDetail(traceId: string, spans: any[]): TurnDetail {
       if (m) model = m;
     }
     if (!userMessage) {
-      const inputMsgs = messagesFromInput(sp.gen_ai_input_messages);
+      const inputMsgs = spanMessages(sp, sp.gen_ai_input_messages);
       for (let i = inputMsgs.length - 1; i >= 0; i--) {
         if (inputMsgs[i].role === "user" && inputMsgs[i].content) {
           userMessage = { role: "user", content: raw(inputMsgs[i].content) };

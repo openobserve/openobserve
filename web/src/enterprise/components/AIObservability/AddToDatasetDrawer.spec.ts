@@ -114,6 +114,19 @@ describe("AddToDatasetDrawer", () => {
     expect(wrapper.find(".o-form-select").attributes("data-count")).toBe("2");
   });
 
+  it("reuses fresh datasets after a remount and isolates organizations", async () => {
+    const first = await mountDrawer();
+    first.unmount();
+    const second = await mountDrawer();
+    expect(mockListDatasets).toHaveBeenCalledTimes(1);
+    expect(second.find(".o-form-select").attributes("data-count")).toBe("2");
+    mockListDatasets.mockResolvedValueOnce([]);
+    await second.setProps({ orgId: "other-org" });
+    await flushPromises();
+    expect(mockListDatasets).toHaveBeenLastCalledWith("other-org");
+    expect(second.find(".o-form-select").attributes("data-count")).toBe("0");
+  });
+
   it("does not load anything while closed", async () => {
     await mountDrawer({ open: false });
 

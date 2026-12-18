@@ -112,7 +112,12 @@ const STUBS = {
   "trace-tree": {
     template: '<div data-test="trace-tree" />',
     props: ["collapseMapping", "spans", "baseTracePosition", "spanDimensions", "spanMap"],
-    methods: { nextMatch: vi.fn(), prevMatch: vi.fn(), cancelScroll: vi.fn() },
+    methods: {
+      nextMatch: vi.fn(),
+      prevMatch: vi.fn(),
+      cancelScroll: vi.fn(),
+      scrollToSpan: vi.fn(),
+    },
   },
   "trace-header": { template: "<div />", props: ["baseTracePosition", "splitterWidth"] },
   "trace-details-sidebar": { template: "<div />", props: ["span"] },
@@ -418,6 +423,99 @@ describe("TraceDetails - keyset paging", () => {
     await flushPromises();
 
     expect(spanIds(wrapper)).toEqual(["b1", "b2"]);
+  });
+
+  it("renders native spans before RUM and ignores enrichment after a stream change", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.getTraceDetails
+      .mockResolvedValueOnce(page([span("a", "browser", 0)], false))
+      .mockResolvedValueOnce(page([span("b", "", 0)], false));
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: {
+        mode: "embedded",
+        traceIdProp: "trace-a",
+        streamNameProp: "first",
+        ownStreamName: true,
+        startTimeProp: 1755853740000000,
+        endTimeProp: 1755853750000000,
+      },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    expect(wrapper.vm.searchObj.data.traceDetails.isLoadingTraceDetails).toBe(false);
+    expect(spanIds(wrapper)).toEqual(["a"]);
+    expect(wrapper.vm.traceTree[0].spanId).toBe("a");
+    const firstSignal = mocks.getTraceDetails.mock.calls[0][0].signal;
+    expect(firstSignal.aborted).toBe(false);
+    expect(mocks.fetchRum.mock.calls[0][2]).toBe(firstSignal);
+
+    await wrapper.setProps({ streamNameProp: "second" });
+    await flushPromises();
+    expect(firstSignal.aborted).toBe(true);
+    expect(mocks.getTraceDetails).toHaveBeenCalledTimes(2);
+    const second = mocks.getTraceDetails.mock.calls[1][0];
+    expect(second.stream_name).toBe("second");
+    expect(second.signal.aborted).toBe(false);
+    rum.resolve({});
+    await flushPromises();
+    expect(mocks.formatRum).not.toHaveBeenCalled();
+    expect(spanIds(wrapper)).toEqual(["b"]);
+    expect(wrapper.vm.traceTree[0].spanId).toBe("b");
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+    wrapper.unmount();
+    wrapper = undefined;
+    expect(second.signal.aborted).toBe(true);
+  });
+
+  it("keeps a linked RUM span selected until its browser data arrives", async () => {
+    setRoute("trace-a", "browser");
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(page([span("a", "browser", 10)], false));
+    await mountDetails();
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+    rum.resolve({});
+    await flushPromises();
+    expect(wrapper.vm.selectedSpanId).toBe("browser");
+    expect(spanIds(wrapper)).toEqual(["a", "browser"]);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
+  });
+
+  it("keeps absolute zoom and collapsed rows when a late browser span extends the axis", async () => {
+    const rum = deferred<unknown>();
+    mocks.fetchRum.mockReturnValueOnce(rum.promise);
+    mocks.formatRum.mockReturnValueOnce([span("browser", "", 0, "Frontend")]);
+    mocks.getTraceDetails.mockResolvedValueOnce(
+      page([span("a", "browser", 1000), span("b", "a", 1100)], false),
+    );
+    await mountDetails();
+    wrapper.vm.toggleSpanCollapse("a");
+    wrapper.vm.updateChart({ start: 0.1, end: 0.8 });
+    const start = wrapper.vm.baseTracePosition.startTimeUs;
+    expect(wrapper.vm.baseTracePosition.durationUs).toBeCloseTo(700);
+    rum.resolve({});
+    await flushPromises();
+    expect(wrapper.vm.baseTracePosition.startTimeUs).toBe(start);
+    expect(wrapper.vm.baseTracePosition.durationUs).toBeCloseTo(700);
+    expect(wrapper.vm.spanPositionList.map((row: { spanId: string }) => row.spanId)).toEqual([
+      "browser",
+      "a",
+    ]);
+  });
+
+  it("ignores canceled details requests", async () => {
+    mocks.getTraceDetails.mockRejectedValueOnce({ code: "ERR_CANCELED" });
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: { traceId: "trace-a" },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    expect(wrapper.vm.searchObj.data.traceDetails.isLoadingTraceDetails).toBe(false);
+    expect(mocks.notifyError).not.toHaveBeenCalled();
   });
 
   it("enriches with RUM once, after the page that first brings a dangling parent", async () => {

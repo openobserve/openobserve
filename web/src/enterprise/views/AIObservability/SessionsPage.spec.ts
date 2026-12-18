@@ -41,6 +41,8 @@ vi.mock("@/types/i18n", async (importOriginal) => {
 vi.mock("@/enterprise/components/AIObservability/AiPageShell.vue", () => ({
   default: {
     name: "AiPageShell",
+    props: ["cancellable", "isLoading"],
+    emits: ["cancel"],
     template: '<div class="ai-page-shell"><slot /></div>',
   },
 }));
@@ -52,21 +54,16 @@ vi.mock("@/enterprise/composables/useAiDateController", () => ({
     applyRelative: vi.fn(),
     onDateChange: vi.fn(),
     writeToUrl: vi.fn(),
+    selectionKey: () => "relative:15m",
     DEFAULT_RELATIVE: "15m",
   }),
 }));
 
-vi.mock("@/enterprise/composables/useChildRefresh", () => ({
-  useChildRefresh: () => ({
-    lastRunAt: { value: null },
-    isLoading: { value: false },
-    refresh: vi.fn(),
-  }),
-}));
-
+const cancel = vi.fn();
 const SessionsListStub = {
   name: "SessionsList",
-  props: ["streamName", "startTime", "endTime", "detailRouteName"],
+  setup: () => ({ loading: true, cancel }),
+  props: ["streamName", "startTime", "endTime", "rangeKey", "detailRouteName"],
   template: '<div class="sessions-list" />',
 };
 vi.mock("@/plugins/traces/SessionsList.vue", () => ({ default: SessionsListStub }));
@@ -80,6 +77,16 @@ async function mountPage() {
 beforeEach(() => {
   mockIsEnterprise = "false";
   mockIsCloud = "false";
+});
+
+it("connects the shell's loading state and cancel action to the list", async () => {
+  const wrapper = await mountPage();
+  await wrapper.vm.$nextTick();
+  const shell = wrapper.getComponent({ name: "AiPageShell" });
+  expect(shell.props("isLoading")).toBe(true);
+  expect(shell.props("cancellable")).toBe(true);
+  shell.vm.$emit("cancel");
+  expect(cancel).toHaveBeenCalledOnce();
 });
 
 describe("SessionsPage — detailRouteName is aiSessionDetails on every edition", () => {

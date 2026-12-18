@@ -920,9 +920,13 @@ describe("useRumSpanBuilder", () => {
       });
 
       const { fetchRumEventsForTrace } = buildComposable(["_rumdata"]);
-      await fetchRumEventsForTrace("trace-abc", makeDanglingTrace());
+      const { signal } = new AbortController();
+      await fetchRumEventsForTrace("trace-abc", makeDanglingTrace(), signal);
 
       expect(searchService.search).toHaveBeenCalledTimes(4);
+      for (const [request] of vi.mocked(searchService.search).mock.calls) {
+        expect(request.signal).toBe(signal);
+      }
       expect(searchCalls("_rumdata")).toHaveLength(4);
     });
 
