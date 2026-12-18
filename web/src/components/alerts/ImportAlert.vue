@@ -456,9 +456,9 @@ export default defineComponent({
       destinationCreators.value = [];
 
       try {
-        // Check if jsonStr is empty or null
+        // A refused file leaves the editor empty too, so "empty" would misname a file that has content.
         if (!jsonString || jsonString.trim() === "") {
-          throw new Error(t("alerts.import.jsonStringEmpty"));
+          throw new Error(t("alerts.import.nothingToImport"));
         }
 
         const parsedJson = JSON.parse(jsonString);

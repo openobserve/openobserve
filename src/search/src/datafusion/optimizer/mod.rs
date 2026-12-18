@@ -25,7 +25,6 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
-use config::datafusion::request::Request;
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -96,6 +95,7 @@ use crate::{
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
+        request::Request,
     },
     sql::Sql,
 };
@@ -353,11 +353,13 @@ mod tests {
         },
         optimizer::rewrite_histogram::RewriteHistogram,
         physical_optimizer::{
-            context::{RemoteScanContext, StreamingAggregationContext},
-            remote_scan::RemoteScanRule,
+            context::RemoteScanContext, remote_scan::RemoteScanRule,
             stream_aggregate::cache_point::tests::plan_cache_point,
         },
-        physical_plan::streaming_aggs_exec::{exec::StreamingAggsExec, registry},
+        physical_plan::streaming_aggs_exec::{
+            exec::StreamingAggsExec,
+            state::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
+        },
         udf::time::histogram,
     };
 
@@ -862,20 +864,22 @@ mod tests {
             .collect();
         let mut partitioned_file_lists = hashbrown::HashMap::new();
         partitioned_file_lists.insert(TableReference::from("t"), vec![]);
-        registry::init_cache("plan_with_every_rule", 0, 1, "plan_with_every_rule", 60);
-        let streaming = streaming.then(|| StreamingAggregationContext {
-            streaming_id: "plan_with_every_rule".to_string(),
-            start_time: 0,
-            end_time: 1,
-            is_complete_cache_hit: Arc::new(parking_lot::Mutex::new(false)),
-            overwrite_cache: false,
-            slice_only: false,
+        let streaming_aggs = streaming.then(|| {
+            let id = "plan_with_every_rule".to_string();
+            StreamingAggsSlice {
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None, false)),
+                range: [0, 1],
+                source: SliceSource::Run(WindowFile::Skip),
+                slice_only: false,
+            }
         });
         let req = Request {
             use_index,
-            streaming_output: streaming.is_some(),
+            time_range: Some((0, 1)),
+            streaming_aggs,
             ..Request::default()
         };
+        let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             limit: 21,

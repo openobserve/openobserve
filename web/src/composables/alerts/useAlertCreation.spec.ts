@@ -121,7 +121,11 @@ describe("useAlertCreation", () => {
       mockRouterPush.mockResolvedValue(undefined);
       const before = formPrefillRevision.value;
       const { openAlertCreation } = useAlertCreation({
-        router: { push: mockRouterPush, currentRoute: { value: { name, fullPath: "/x" } } },
+        router: {
+          push: mockRouterPush,
+          replace: mockRouterPush,
+          currentRoute: { value: { name, fullPath: "/x" } },
+        },
         store: mockStore,
       });
       openAlertCreation(prefill({ source: "library" }));
@@ -130,6 +134,18 @@ describe("useAlertCreation", () => {
       expect(formPrefillRevision.value).toBe(before + 1);
     },
   );
+
+  it.each([
+    ["addAlert", "replace"],
+    ["addAnomalyDetection", "replace"],
+    ["editAlert", "push"],
+    ["alertList", "push"],
+  ] as const)("from %s the form opens by router.%s", (name, used) => {
+    const router = { push: vi.fn(), replace: vi.fn(), currentRoute: { value: { name } } };
+    useAlertCreation({ router, store: mockStore }).openAlertCreation(prefill());
+    expect(router[used]).toHaveBeenCalledTimes(1);
+    expect(router[used === "push" ? "replace" : "push"]).not.toHaveBeenCalled();
+  });
 
   describe("draft kept across the push from the list-hosted form", () => {
     const from = (name: string, query: Record<string, string> = {}) => ({

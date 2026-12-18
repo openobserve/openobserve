@@ -105,9 +105,7 @@ use {
 };
 #[cfg(any(feature = "enterprise", test))]
 use {
-    config::utils::audit_redact::{
-        is_secret_field, is_url_field, redact_secret_fields, url_origin_or_redacted,
-    },
+    config::utils::audit_redact::{redact_form_fields, redact_query, redact_secret_fields},
     openobserve_api_management::request::OutboundAudit,
 };
 
@@ -758,6 +756,9 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
+    if method == Method::POST && paths_after_org(&segments).any(is_one_time_code_write) {
+        return true;
+    }
     if let Some(slack) = slack_path(&segments) {
         return is_slack_secret_write(method, slack);
     }
@@ -822,6 +823,17 @@ fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a
     own.into_iter().chain(prefixed)
 }
 
+/// A Slack OAuth exchange or an on-call contact confirmation: the body is a one-time code, in a
+/// `code` field too common to redact on every route.
+#[cfg(any(feature = "enterprise", test))]
+fn is_one_time_code_write(rest: &[&str]) -> bool {
+    matches!(
+        rest,
+        ["alerts", "destinations", "slack", "oauth", "exchange"]
+            | ["oncall", "contacts", _, "verify", "confirm"]
+    )
+}
+
 /// The segments after `{org}/slack/`: the audit layer runs below `/api` and the base URI.
 #[cfg(any(feature = "enterprise", test))]
 fn slack_path<'a>(segments: &'a [&'a str]) -> Option<&'a [&'a str]> {
@@ -868,7 +880,7 @@ fn audit_org_and_next<'a>(path_columns: &[&'a str]) -> (&'a str, &'a str) {
     (org, next)
 }
 
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 fn resource_search_audit_query(uri: &Uri) -> String {
     if uri
         .path()
@@ -877,7 +889,7 @@ fn resource_search_audit_query(uri: &Uri) -> String {
     {
         return uri.query().map_or_else(String::new, |_| "…".to_owned());
     }
-    uri.query().unwrap_or("").to_owned()
+    uri.query().map(redact_query).unwrap_or_default()
 }
 
 /// A delegated `/ai/chat` is audited like a Slack `chat_stream` turn: no question text.
@@ -1022,21 +1034,6 @@ fn is_audit_id(name: &str, value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
-#[cfg(any(feature = "enterprise", test))]
-fn redact_form_fields(body: &[u8]) -> String {
-    let mut out = url::form_urlencoded::Serializer::new(String::new());
-    for (name, value) in url::form_urlencoded::parse(body) {
-        if is_url_field(&name) {
-            out.append_pair(&name, &url_origin_or_redacted(&value));
-        } else if is_secret_field(&name) {
-            out.append_pair(&name, "[REDACTED]");
-        } else {
-            out.append_pair(&name, &value);
-        }
-    }
-    out.finish()
-}
-
 /// A failed call is audited only when it is a 403, an authz outage, or an outbound test, whose
 /// target must be on record. A 401 has no verified caller to attribute it to.
 #[cfg(any(feature = "enterprise", test))]
@@ -1080,12 +1077,27 @@ fn audits_itself(path: &str) -> bool {
         || path.ends_with("ai/toolsets/_discover")
         || path.ends_with("ai/memory/agent_edits")
         || sso_binding_write(path)
+        || toolset_sign_in_or_shared_app_write(path)
 }
 
 /// A `_meta/sso_bindings` write: its handler audits every outcome, naming the target.
 #[cfg(feature = "enterprise")]
 fn sso_binding_write(path: &str) -> bool {
     path.rsplit('/').nth(1) == Some("sso_bindings")
+}
+
+/// A toolset's OAuth sign-in step or a shared-app write: its handler audits every outcome.
+#[cfg(feature = "enterprise")]
+fn toolset_sign_in_or_shared_app_write(path: &str) -> bool {
+    let tail: Vec<&str> = path.rsplit('/').take(5).collect();
+    match tail.as_slice() {
+        [step, "oauth", _, "toolsets", "ai"] => {
+            matches!(*step, "start" | "exchange" | "disconnect")
+        }
+        [preset, "shared_apps", "toolsets", "ai", _] => *preset != "available",
+        ["shared_apps_settings", "toolsets", "ai", ..] => true,
+        _ => false,
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -1183,8 +1195,11 @@ fn refusal_audit(
         .extensions
         .get::<MatchedPath>()
         .map(MatchedPath::as_str);
-    // The binding handlers never run on an auth-layer 403, so this row is the only one.
-    if skips_audit(&parts.method, &path, route) && !sso_binding_write(&path) {
+    // These handlers never run on an auth-layer 403, so this row is the only one.
+    if skips_audit(&parts.method, &path, route)
+        && !sso_binding_write(&path)
+        && !toolset_sign_in_or_shared_app_write(&path)
+    {
         return None;
     }
     let path_columns = path.split('/').collect::<Vec<&str>>();
@@ -3421,6 +3436,14 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
         .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
         .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/oauth/redirect_uri", get(ai::toolsets::oauth_redirect_uri))
+        .route("/{org_id}/ai/toolsets/shared_apps", get(ai::toolsets::shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/available", get(ai::toolsets::available_shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/{preset_id}", put(ai::toolsets::save_shared_app).delete(ai::toolsets::delete_shared_app))
+        .route("/{org_id}/ai/toolsets/shared_apps_settings", put(ai::toolsets::shared_apps_settings))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/start", post(ai::toolsets::oauth_start))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/exchange", post(ai::toolsets::oauth_exchange))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/disconnect", post(ai::toolsets::oauth_disconnect))
         .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
         .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
         .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
@@ -4499,6 +4522,7 @@ fn datadog_routes() -> Router {
 #[cfg(test)]
 mod tests {
     use axum::{body::Body, http::Request};
+    use config::utils::audit_redact::is_secret_field;
     use serde_json::Value;
     use tower::ServiceExt;
     use utoipa::OpenApi;
@@ -4530,17 +4554,29 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "enterprise")]
     #[test]
-    fn resource_search_audit_omits_query_text_and_offset() {
-        let uri: Uri = "/acme/resources/_search?%71=private-name&offset=40"
-            .parse()
-            .unwrap();
-        assert_eq!(resource_search_audit_query(&uri), "…");
-        let unrelated: Uri = "/acme/dashboards?title=overview".parse().unwrap();
-        assert_eq!(resource_search_audit_query(&unrelated), "title=overview");
-        let no_query: Uri = "/acme/resources/_search".parse().unwrap();
-        assert_eq!(resource_search_audit_query(&no_query), "");
+    fn the_audited_query_masks_secret_fields_and_omits_resource_search_text() {
+        for (uri, want) in [
+            ("/acme/resources/_search?%71=private-name&offset=40", "…"),
+            ("/acme/resources/_search", ""),
+            ("/acme/dashboards", ""),
+            ("/acme/dashboards?title=overview", "title=overview"),
+            (
+                "/acme/alerts?state=firing&key=x&code=7&q=a%20b",
+                "state=firing&key=x&code=7&q=a%20b",
+            ),
+            (
+                "/acme/alerts?token=t-1&password=p-1&api_key=k-1&state=firing",
+                "token=%5BREDACTED%5D&password=%5BREDACTED%5D&api_key=%5BREDACTED%5D&state=firing",
+            ),
+            (
+                "/acme/short?url=https://hooks.example.com/services/T1/secret",
+                "url=https%3A%2F%2Fhooks.example.com",
+            ),
+        ] {
+            let parsed: Uri = uri.parse().unwrap();
+            assert_eq!(resource_search_audit_query(&parsed), want, "{uri}");
+        }
     }
 
     /// A2b-R14, A4-R15: under `/api/v1/mobile` only the app's six routes reach a handler.
@@ -5270,8 +5306,18 @@ mod tests {
     }
 
     #[test]
-    fn slack_secret_writes_are_redacted() {
+    fn slack_and_one_time_code_writes_are_redacted() {
         for (method, path) in [
+            (Method::POST, "org/alerts/destinations/slack/oauth/exchange"),
+            (
+                Method::POST,
+                "api/org/alerts/destinations/slack/oauth/exchange",
+            ),
+            (Method::POST, "org/oncall/contacts/a@acme.io/verify/confirm"),
+            (
+                Method::POST,
+                "api/org/oncall/contacts/a@acme.io/verify/confirm",
+            ),
             (Method::POST, "org/slack/install/exchange"),
             (Method::POST, "org/slack/installations"),
             (Method::PUT, "org/slack/installations/I1/credentials"),
@@ -5288,6 +5334,9 @@ mod tests {
             );
         }
         for (method, path) in [
+            (Method::POST, "org/alerts/destinations/slack/oauth/start"),
+            (Method::POST, "org/oncall/contacts/a@acme.io/verify"),
+            (Method::PUT, "org/oncall/contacts/a@acme.io"),
             (Method::GET, "org/slack/installations"),
             (Method::POST, "org/slack/install/start"),
             (Method::POST, "org/slack/installations/I1/connection/start"),
@@ -5506,6 +5555,35 @@ mod tests {
             );
         }
         assert!(!audits_itself("_meta/sso_bindings"), "the list is no write");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn toolset_sign_in_and_shared_app_writes_audit_themselves() {
+        for path in [
+            "acme/ai/toolsets/t1/oauth/start",
+            "acme/ai/toolsets/t1/oauth/exchange",
+            "acme/ai/toolsets/t1/oauth/disconnect",
+            "_meta/ai/toolsets/shared_apps/slack",
+            "_meta/ai/toolsets/shared_apps_settings",
+            "acme/ai/toolsets/shared_apps/slack",
+        ] {
+            assert!(audits_itself(path), "{path}");
+        }
+        for path in [
+            "acme/ai/toolsets/oauth/redirect_uri",
+            "acme/ai/toolsets/t1/oauth",
+            "acme/ai/toolsets/t1/test",
+            "acme/ai/toolsets/t1/memory",
+            "acme/ai/toolsets/t1",
+            "acme/ai/toolsets/start",
+            "_meta/ai/toolsets/shared_apps",
+            "_meta/ai/toolsets/shared_apps/available",
+            "acme/alerts/oauth/start",
+            "acme/x/toolsets/t1/oauth/start",
+        ] {
+            assert!(!audits_itself(path), "{path}");
+        }
     }
 
     fn audited(method: Method, path: &str, body: &str) -> String {
@@ -5796,6 +5874,19 @@ mod tests {
             )
             .is_some(),
             "a binding write refused before its handler is still audited"
+        );
+        let exchange = parts(Method::POST, "/default/ai/toolsets/t1/oauth/exchange");
+        assert!(
+            refusal_audit(
+                &exchange,
+                "viewer@example.com",
+                forbidden,
+                "Forbidden",
+                None,
+                7
+            )
+            .is_some(),
+            "a sign-in step refused before its handler is still audited"
         );
 
         let outage = AuthError::authz_unavailable(
@@ -7649,6 +7740,60 @@ mod tests {
                 allowed.split(',').any(|h| h.trim() == name),
                 "{name} missing from access-control-allow-headers: {allowed}"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn toolset_oauth_routes_are_registered_and_the_redirect_uri_is_not_a_toolset_id() {
+        for path in ["start", "exchange", "disconnect"] {
+            let req = Request::builder()
+                .method("POST")
+                .uri(format!("/acme/ai/toolsets/t1/oauth/{path}"))
+                .body(Body::empty())
+                .unwrap();
+            let status = ai_routes().oneshot(req).await.unwrap().status();
+            assert!(
+                status != StatusCode::NOT_FOUND && status != StatusCode::METHOD_NOT_ALLOWED,
+                "{path}: {status}"
+            );
+        }
+        let req = Request::builder()
+            .uri("/acme/ai/toolsets/oauth/redirect_uri")
+            .body(Body::empty())
+            .unwrap();
+        let response = ai_routes().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            body["redirect_uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("/web/ai/toolsets/oauth/callback")),
+            "{body}"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_shared_app_routes_are_registered_ahead_of_the_toolset_id() {
+        // A method the route lacks answers 405 only when its own path is registered: `{id}` takes
+        // PATCH.
+        for path in [
+            "/_meta/ai/toolsets/shared_apps",
+            "/_meta/ai/toolsets/shared_apps/available",
+            "/_meta/ai/toolsets/shared_apps/slack",
+            "/_meta/ai/toolsets/shared_apps_settings",
+        ] {
+            let req = Request::builder()
+                .method("PATCH")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let status = ai_routes().oneshot(req).await.unwrap().status();
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
         }
     }
 

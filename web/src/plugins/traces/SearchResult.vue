@@ -786,7 +786,7 @@ export default defineComponent({
     };
 
     const getDashboardData = () => {
-      metricsDashboardRef?.value?.loadDashboard();
+      metricsDashboardRef?.value?.loadDashboard?.();
     };
 
     // -----------------------------------------------------------------------
@@ -1068,15 +1068,15 @@ export default defineComponent({
     }
 
     function openDrillDown() {
-      metricsDashboardRef.value?.openDrillDown();
+      metricsDashboardRef.value?.openDrillDown?.();
     }
 
     function cancelDrillDown() {
-      metricsDashboardRef.value?.cancelDrillDown();
+      metricsDashboardRef.value?.cancelDrillDown?.();
     }
 
     function closeDrillDown() {
-      metricsDashboardRef.value?.closeDrillDown();
+      metricsDashboardRef.value?.closeDrillDown?.();
     }
 
     const toggleFieldList = () => {

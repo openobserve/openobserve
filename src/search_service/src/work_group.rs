@@ -13,10 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{
-    datafusion::request::Request, get_config, meta::cluster::Node, metrics,
-    utils::took_watcher::TookWatcher,
-};
+use config::{get_config, meta::cluster::Node, metrics, utils::took_watcher::TookWatcher};
 use infra::{
     errors::{Error, Result},
     file_list::FileId,
@@ -31,6 +28,7 @@ use {
 };
 
 use super::{QueryTracker, utils::AsyncDefer};
+use crate::datafusion::request::Request;
 
 /// Guard that automatically releases work group lock when dropped
 pub struct DeferredLock {

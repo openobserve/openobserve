@@ -213,7 +213,7 @@ async fn buffer_record(
         if schema == Schema::empty() {
             let metadata = family_metadata(&stream_name, metric_type);
             schema = schema.with_metadata(metadata);
-            db::schema::merge(
+            ::schema::merge_new_stream_schema(
                 org_id,
                 &stream_name,
                 StreamType::Metrics,
@@ -410,7 +410,7 @@ async fn create_stream_schema(
     let mut schema_reader = BufReader::new(record_str.as_bytes());
     let inferred_schema = infer_json_schema(&mut schema_reader, None, StreamType::Metrics).unwrap();
     schema = inferred_schema.with_metadata(family_metadata(stream_name, metric_type));
-    db::schema::merge(
+    ::schema::merge_new_stream_schema(
         org_id,
         stream_name,
         StreamType::Metrics,
@@ -648,24 +648,14 @@ mod tests {
         };
         assert_eq!(status("test_json_key_len_ok").successful, 1);
 
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Metrics, &long_name)
-                .is_some();
         let long = status(&long_name);
-        if bounded {
-            assert_eq!((long.successful, long.failed), (0, 2));
-            assert!(
-                long.error.starts_with("Stream name too long"),
-                "{}",
-                long.error
-            );
-        } else {
-            assert_eq!((long.successful, long.failed), (2, 0));
-        }
-        assert_eq!(
-            infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await,
-            !bounded
+        assert_eq!((long.successful, long.failed), (0, 2));
+        assert!(
+            long.error.starts_with("Stream name too long"),
+            "{}",
+            long.error
         );
+        assert!(!infra::schema::exists("test_org_id", StreamType::Metrics, &long_name).await);
     }
 
     // cloud builds reject the unknown test org at the trial check

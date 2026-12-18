@@ -2836,6 +2836,23 @@ describe("AddAlert (OForm owner)", () => {
         expect(leaves()).toEqual([["level", "error"]]);
       });
 
+      it("a chip that has its filter does not wait for fields that never loaded", async () => {
+        await openLogs();
+        const slots = { field: "level", values: ["error"] };
+        Object.assign(useIntentState(wrapper.vm.form).slots, slots);
+        const fill = buildEventFill("countWhere", slots, { stream: "app_logs", id: () => "g1" });
+        await wrapper.vm.applyIntent({ fill, label: "Count" });
+        await flushPromises();
+        getStreamMock.mockImplementation(() => new Promise(() => {}));
+        onTestFinished(() => {
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+        });
+        await pickType("true");
+        expect(wrapper.vm.pendingIntent).toBeNull();
+        expect(leaves()).toEqual([["level", "error"]]);
+      });
+
       it("a pressed Each event sets Realtime at once, before a value is picked", async () => {
         await openLogs();
         await wrapper.vm.onIntentPending({ intent: "anyEvent" });
@@ -2988,6 +3005,191 @@ describe("AddAlert (OForm owner)", () => {
         set("stream_name", "app_logs");
         await flushPromises();
         expect(sql()).toContain('FROM "third_logs" WHERE a = 1');
+      });
+
+      describe("another stream keeps the picked chip", () => {
+        const pickStream = async (stream: string) => {
+          wrapper
+            .findAllComponents({ name: "OSelect" })
+            .find((c: any) => c.vm.$attrs["data-test"] === "add-alert-stream-name-select-dropdown")!
+            .vm.$emit("update:modelValue", stream);
+          await flushPromises();
+        };
+        const pressed = (id: string) =>
+          wrapper.find(`[data-test="add-alert-intent-${id}"]`).attributes("aria-pressed");
+        const query = () => wrapper.vm.form.state.values.query_condition;
+
+        it.each([
+          ["percentile", { measure: "field2" }],
+          ["countWhere", { field: "field1", values: ["error"], groups: ["field2"] }],
+          ["compareLastWeek", { field: "field1", values: ["error"] }],
+          ["anyEvent", { field: "field1", values: ["error"] }],
+        ])("%s on logs", async (id, slots) => {
+          await open();
+          await apply(event(id, slots));
+          await pickStream("other_logs");
+          expect(wrapper.vm.form.state.values.stream_name).toBe("other_logs");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+          expect(wrapper.vm.showsSentence).toBe(true);
+        });
+
+        it.each([
+          ["percentile", {}],
+          ["metricAbove", { agg: "max" }],
+          ["ratio", { label: "status", values: ["500"] }],
+        ])("%s on a metric", async (id: any, slots) => {
+          await open("metrics");
+          wrapper.vm.schemaList = ["cpu", "mem"].map((name) => ({
+            name,
+            metrics_meta: { metric_type: "gauge" },
+          }));
+          await apply(buildMetricFill(id, { metric: "cpu", ...slots }, { periodMinutes: 10 }));
+          await pickStream("mem");
+          await vi.waitFor(() => expect(wrapper.vm.intentActive).toBe(id));
+          expect(pressed(id)).toBe("true");
+        });
+
+        it("reads a histogram's percentile from its buckets, once its fields have loaded", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          const waiting: ((stream: unknown) => void)[] = [];
+          getStreamMock.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          waiting.forEach((answer) => answer({ schema: [{ name: "le", type: "Utf8" }] }));
+          await vi.waitFor(() =>
+            expect(query().promql).toContain("histogram_quantile(0.95, sum by (le)"),
+          );
+          expect(query().promql).toContain("latency_bucket");
+        });
+
+        it("a stream whose fields fail to load is not read with the last stream's fields", async () => {
+          await open("metrics");
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          await pickStream("latency_bucket");
+          await apply(
+            buildMetricFill(
+              "percentile",
+              { metric: "latency_bucket", bucket: true },
+              { periodMinutes: 10 },
+            ),
+          );
+          getStreamMock.mockImplementation(() => Promise.reject(new Error("down")));
+          set("stream_name", "mem");
+          await wrapper.vm.onStreamPick("mem").catch(() => undefined);
+          await flushPromises();
+          // Whether it is a histogram is unknown, so the chip waits and nothing can be saved for it.
+          expect(pressed("percentile")).toBe("true");
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          await wrapper.get('[data-test="add-alert-submit-btn"]').trigger("click");
+          await flushPromises();
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+          expect(wrapper.find('[data-test="add-alert-preview-intent-pending"]').text()).toContain(
+            "Could not load the labels of mem",
+          );
+          // A press while the fields still fail writes nothing, and neither does a pick in the sentence.
+          const press = async () => {
+            await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+            await flushPromises();
+          };
+          await press();
+          wrapper
+            .findComponent('[data-test="add-alert-intent-slot-group"]')
+            .vm.$emit("update:modelValue", ["host"]);
+          await flushPromises();
+          expect(wrapper.vm.appliedIntent).toBeNull();
+          expect(wrapper.vm.pendingIntent).toBe("percentile");
+          // Once they load, the same press reads the metric as the histogram it is.
+          getStreamMock.mockResolvedValue({ schema: [{ name: "le", type: "Utf8" }] });
+          await press();
+          await vi.waitFor(() => expect(wrapper.vm.appliedIntent?.fill.intent).toBe("percentile"));
+          expect(query().promql).toContain("histogram_quantile(0.95");
+          expect(wrapper.vm.pendingIntent).toBeNull();
+        });
+
+        it.each([
+          ["its fields load", true],
+          ["its fields fail", false],
+        ])(
+          "a gauge's percentile survives the counter default of a histogram when %s",
+          async (_, loads) => {
+            await open("metrics");
+            const meta = (name: string, metric_type: string) => ({
+              name,
+              metrics_meta: { metric_type },
+            });
+            wrapper.vm.schemaList = [meta("cpu", "gauge"), meta("latency_bucket", "counter")];
+            await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+            onTestFinished(() => {
+              getStreamMock.mockReset();
+              getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+            });
+            getStreamMock.mockImplementation(
+              async (name: string, _type: string, schema: boolean) => {
+                if (!schema) return meta(name, "counter");
+                await new Promise((resolve) => setTimeout(resolve, 20));
+                if (!loads) throw new Error("down");
+                return { ...meta(name, "counter"), schema: [{ name: "le", type: "Utf8" }] };
+              },
+            );
+            set("stream_name", "latency_bucket");
+            await wrapper.vm.onStreamPick("latency_bucket").catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            await flushPromises();
+            expect(pressed("percentile")).toBe("true");
+            if (loads) expect(query().promql).toContain("histogram_quantile(0.95");
+            else expect(wrapper.vm.pendingIntent).toBe("percentile");
+          },
+        );
+
+        it("an applied chip whose fields fail on a reload loads them again when pressed", async () => {
+          await open("metrics");
+          await apply(buildMetricFill("percentile", { metric: "cpu" }, { periodMinutes: 10 }));
+          onTestFinished(() => {
+            getStreamMock.mockReset();
+            getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          });
+          const before = query().promql;
+          getStreamMock.mockRejectedValue(new Error("down"));
+          await wrapper.vm.updateStreamFields("cpu").catch(() => undefined);
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(true);
+          getStreamMock.mockReset();
+          getStreamMock.mockResolvedValue(STREAM_SCHEMA);
+          await wrapper.get('[data-test="add-alert-intent-percentile"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.intentStartRef.needsChoice).toBe(false);
+          expect(query().promql).toBe(before);
+        });
+
+        it("Build It Myself stays picked", async () => {
+          await open();
+          await scratch();
+          await pickStream("other_logs");
+          expect(wrapper.vm.builtByHand).toBe(true);
+          expect(wrapper.vm.intentActive).toBeNull();
+        });
+
+        it("a query the user wrote over the chip's is left alone", async () => {
+          await open();
+          await apply(event("percentile", { measure: "field2" }));
+          set("query_condition.type", "sql");
+          set("query_condition.sql", "SELECT 1");
+          await flushPromises();
+          await pickStream("other_logs");
+          expect(query()).toMatchObject({ type: "sql", sql: "SELECT 1" });
+        });
       });
 
       it("a default count waits for its filter in words, and saves with no red message", async () => {
@@ -4945,9 +5147,10 @@ describe("AddAlert (OForm owner)", () => {
       expect(find("add-alert-sql-preview-empty")).toBeNull();
     });
 
-    it("shows on a new alert's Count events sentence too", async () => {
+    it("shows on a new alert's Count events sentence too, once a stream is picked", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
       wrapper.vm.form.setFieldValue("stream_name", "payments");
       await flushPromises();
       expect(wrapper.vm.showsSentence).toBe(true);

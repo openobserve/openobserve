@@ -301,7 +301,7 @@ pub async fn list_runs(
     request_body(content = StartRunBody, description = "The goal and the chosen connections", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
-        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection (named in `connection`)", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection or is turned off (named in `connection`)", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 422, description = "An empty or over-long goal, or no MCP connection", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -768,7 +768,7 @@ pub async fn post_verdict(
         (status = 403, description = "The caller may not add it; `message` names what is missing and `approvers` who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled, or the saved AutoResolve is gone", content_type = "application/json", body = Object),
         (status = 409, description = "The run cannot take a connection now (`message` says when it can), or another run of its AutoResolve is in progress", content_type = "application/json", body = Object),
-        (status = 422, description = "The run already has it, has the most connections, its ended plan needs another connection, or it is not an MCP connection", content_type = "application/json", body = Object),
+        (status = 422, description = "The run already has it, has the most connections, its ended plan needs another connection, or it is not an MCP connection or is turned off", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
     ),

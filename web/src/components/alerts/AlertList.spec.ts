@@ -15,11 +15,16 @@
 
 import { foldersQuery } from "@/services/common.queries";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, onTestFinished, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { defineComponent, h, nextTick, ref } from "vue";
 import { http, HttpResponse } from "msw";
 // Mock aws-exports so isEnterprise / isCloud can be controlled per-test
+const openAssistant = vi.hoisted(() => vi.fn().mockResolvedValue({ ok: true }));
+vi.mock("@/composables/assistant", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  openAssistant,
+}));
 vi.mock("@/aws-exports", () => ({
   default: {
     isCloud: "false",
@@ -1533,6 +1538,16 @@ describe("AlertList - router query behaviors", () => {
     await wrapper.vm.handleActionQuery("update");
     await flushPromises();
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
+  });
+
+  it("the editor fetches the alert with no folder when its Edit link names none, as /alerts/edit/<id> does", async () => {
+    // The sidebar's folder is not the alert's, and a grant on the alert's folder alone could be refused for it.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a7" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", undefined);
   });
 
   it("an edit link without a folder opens the alert in its own folder, in a fresh form", async () => {
@@ -4835,9 +4850,9 @@ describe("AlertList - first run and the alert library", () => {
   it("leads the first-run actions with the library, at lg size, when the library is shown", async () => {
     const wrapper = await mountEmpty();
     expect(emptyActions(wrapper)).toEqual([
-      { id: "alert-list-empty-alert-library", variant: "primary", size: "lg" },
-      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-alert-library", variant: "outline", size: "lg" },
       { id: "alert-list-empty-new-alert", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
     ]);
   });
 
@@ -4850,13 +4865,47 @@ describe("AlertList - first run and the alert library", () => {
     ]);
   });
 
-  it("opens the starter from the empty state's New alert, as the header's does", async () => {
+  it("opens the form straight from the empty state's New alert, with no menu", async () => {
     const wrapper = await mountEmpty();
     const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
     await wrapper.find('[data-test="alert-list-empty-new-alert"]').trigger("click");
     await flushPromises();
-    expect(push).not.toHaveBeenCalled();
-    expect(document.body.querySelector('[data-test="create-starter-menu"]')).not.toBeNull();
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "alertList",
+        query: expect.objectContaining({ action: "add" }),
+      }),
+    );
+    expect(document.body.querySelector('[data-test="create-starter-menu"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("offers Create with AI in the empty state only where the assistant is on", async () => {
+    const ai = '[data-test="alert-list-empty-create-with-ai"]';
+    const off = await mountEmpty();
+    expect(off.find(ai).exists()).toBe(false);
+    off.unmount();
+
+    const original = (store.state as any).zoConfig;
+    (store.state as any).zoConfig = { ...original, build_type: "enterprise", ai_enabled: true };
+    config.isEnterprise = "true";
+    onTestFinished(() => {
+      (store.state as any).zoConfig = original;
+      config.isEnterprise = "false";
+    });
+    const wrapper = await mountEmpty();
+    expect(emptyActions(wrapper).map(({ id }: { id: string }) => id)).toEqual([
+      "alert-list-empty-alert-library",
+      "alert-list-empty-create-with-ai",
+      "alert-list-empty-new-alert",
+      "alert-list-empty-import",
+    ]);
+    await wrapper.find(ai).trigger("click");
+    await vi.waitFor(() =>
+      expect(openAssistant).toHaveBeenCalledWith(
+        expect.objectContaining({ objectKind: "alert", thread: "new" }),
+      ),
+    );
     wrapper.unmount();
   });
 

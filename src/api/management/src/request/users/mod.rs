@@ -23,8 +23,16 @@ use axum::{
 };
 #[cfg(feature = "cloud")]
 use common::meta::user::UserList;
-use config::{get_config, meta::user::UserRole};
-use openobserve_api_common::{auth::validator::AuthError, extractors::Headers};
+use config::{
+    get_config,
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+};
+use openobserve_api_common::{
+    auth::validator::AuthError, extractors::Headers, request::bulk_change,
+};
 use openobserve_core::{
     auth::{UserEmail, generate_presigned_url, is_valid_email},
     users,
@@ -621,11 +629,14 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::User, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// AuthenticateUser
@@ -871,11 +882,7 @@ pub async fn get_presigned_url(
     let payload = PresignedURLGeneratorResponse { url };
     #[cfg(feature = "enterprise")]
     {
-        let query_string = _query
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("&");
+        let query_string = config::utils::audit_redact::redact_query_pairs(&_query);
         let audit_message = AuditMessage {
             login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
             user_agent: crate::request::audit_user_agent(&headers),
