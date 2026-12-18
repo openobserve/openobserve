@@ -116,7 +116,8 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
     Ok(sql)
 }
 
-/// Turns a request that asked for no size into a page of the default limit; true when it did.
+/// Turns a request that asked for no size into a page of the default limit plus one row, which
+/// shows that more rows exist; true when it did.
 fn resolve_default_page(req: &mut Request) -> bool {
     if is_explain_query(&req.query.sql) {
         return false;
@@ -125,7 +126,7 @@ fn resolve_default_page(req: &mut Request) -> bool {
         return false;
     };
 
-    req.query.size = page;
+    req.query.size = page + 1;
     true
 }
 
@@ -163,8 +164,8 @@ mod tests {
             (capped, req.query.size)
         };
 
-        assert_eq!(resolve("SELECT * FROM t", 0), (true, default));
-        assert_eq!(resolve("SELECT * FROM t", -1), (true, default));
+        assert_eq!(resolve("SELECT * FROM t", 0), (true, default + 1));
+        assert_eq!(resolve("SELECT * FROM t", -1), (true, default + 1));
         assert_eq!(resolve("SELECT * FROM t", 5), (false, 5));
         let unlimited = (false, QUERY_WITH_NO_LIMIT);
         assert_eq!(resolve("SELECT * FROM t", QUERY_WITH_NO_LIMIT), unlimited);

@@ -105,13 +105,10 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut req = input.req.clone();
-        req.query.size = self.pagination.whole_window_rows();
-        let mut res = self.search(&input.trace_id, &req, None).await?;
-        self.cap(&mut res, req.query.size);
+        let mut res = self.search(&input.trace_id, &input.req, None).await?;
+        self.cap(&mut res, input.req.query.size);
         // A LIMIT or OFFSET inside the SQL keeps the plan from adding the page's limit.
         self.pagination.take(&mut res);
-        res.size = input.req.query.size;
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &input.req, &res, fetched)
             .await;
@@ -267,10 +264,11 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Flags a result capped when its fetch of `asked` rows came back full.
-    fn cap(&self, res: &mut Response, asked: i64) {
+    /// Drops the row past a capped page when a fetch of `asked` rows brought it, and flags the cut.
+    fn cap(&mut self, res: &mut Response, asked: i64) {
         let was_partial = res.is_partial;
-        if self.pagination.cap(res, asked) && !was_partial {
+        let streaming_aggs = self.streaming.is_some();
+        if self.pagination.cap(res, asked, streaming_aggs) && !was_partial {
             add_partial_error_message(res);
         }
     }
@@ -586,7 +584,7 @@ mod tests {
     fn a_full_fetch_stays_flagged_when_the_vrl_drops_rows() {
         let limit = config::get_config().limit.query_default_limit;
         let mut req = Request::default();
-        req.query.size = limit;
+        req.query.size = limit + 1;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let drop_first = SearchVrl::new(
@@ -612,7 +610,7 @@ mod tests {
             res.function_error,
             vec![CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE]
         );
-        assert!(res.is_partial && !run.pagination.is_full());
+        assert!(res.is_partial && run.pagination.is_full());
     }
 
     #[tokio::test]
