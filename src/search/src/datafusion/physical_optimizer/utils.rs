@@ -182,34 +182,6 @@ pub fn is_value(expr: &Arc<dyn PhysicalExpr>) -> bool {
     expr.downcast_ref::<Literal>().is_some()
 }
 
-pub fn is_only_timestamp_filter(expr: &[&Arc<dyn PhysicalExpr>]) -> bool {
-    expr.iter().all(|expr| is_timestamp_filter(expr))
-}
-
-fn is_timestamp_filter(expr: &Arc<dyn PhysicalExpr>) -> bool {
-    if let Some(expr) = expr.downcast_ref::<BinaryExpr>() {
-        match expr.op() {
-            Operator::Gt | Operator::GtEq | Operator::Lt | Operator::LtEq => {
-                let column = if is_value(expr.left()) && is_column(expr.right()) {
-                    get_column_name(expr.right())
-                } else if is_value(expr.right()) && is_column(expr.left()) {
-                    get_column_name(expr.left())
-                } else {
-                    return false;
-                };
-
-                if column != TIMESTAMP_COL_NAME {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    } else {
-        return false;
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
@@ -340,11 +312,5 @@ mod tests {
         let expr = utf8_literal("x");
         let result = disjunction(vec![expr.clone()]);
         assert!(is_value(&result));
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter_empty_slice() {
-        // all() on empty = true
-        assert!(is_only_timestamp_filter(&[]));
     }
 }

@@ -1086,7 +1086,7 @@ impl From<&str> for QueryType {
 pub struct Condition {
     pub column: String,
     pub operator: Operator,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub value: Value,
     /// Legacy flag: honoured only by the V2 in-memory evaluators, never by the extended operators.
     #[serde(default)]
