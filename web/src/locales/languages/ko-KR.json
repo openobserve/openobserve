@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "스팬을 찾을 수 없습니다",
         "description": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. 스트림에 값이 채워진 전체 텍스트 필드가 없어 match_all이 검색할 대상이 없을 수 있습니다.",
+        "descriptionNoMatch": "선택한 기간에 이 쿼리와 일치하는 항목이 없습니다. match_all은 전체 텍스트 필드만 검색하므로 텍스트가 다른 필드에 있을 수 있습니다.",
         "searchOneField": "대신 하나의 필드 검색",
         "searchOneFieldDesc": "{call} 실행"
       },
       "strayKeyword": "{word}가 스트림 이름과 WHERE 사이에 있으면 서버가 무시합니다. 제거하거나 조건을 WHERE로 옮기세요.",
-      "joinLongRange": "1시간을 초과하는 JOIN은 메모리가 부족할 수 있습니다. 쿼리가 실패하면 시간 범위를 좁히세요.",
       "partialResults": "결과가 행 제한에서 잘려 일부 행이 누락되었습니다. LIMIT를 추가하거나 쿼리를 좁히세요.",
       "allFieldsNote": "스트림 스키마 외부의 필드는 {column}에 저장됩니다. json_get_str({column}, 'field')를 사용하세요.",
       "maybeInAll": "이 필드는 {column}에 저장되어 있을 수 있습니다"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "외부 WHERE",
         "bothSidesWhere": "양쪽 모두에 걸친 WHERE",
+        "rightWhere": "조인된 테이블의 WHERE",
         "join": "조인"
       }
     },

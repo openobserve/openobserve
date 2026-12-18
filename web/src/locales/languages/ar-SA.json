@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "لم يتم العثور على امتدادات",
         "description": "لم يطابق هذا الاستعلام أي شيء في النافذة المحددة. قد لا يحتوي التدفق على حقول نص كامل مُعمّرة، لذا قد لا يجد match_all ما يبحث فيه.",
+        "descriptionNoMatch": "لم يتطابق شيء مع هذا الاستعلام في النافذة المحددة. يبحث match_all في حقول النص الكامل فقط، لذا قد يكون النص في حقل آخر.",
         "searchOneField": "البحث في حقل واحد بدلًا من ذلك",
         "searchOneFieldDesc": "يشغّل {call}"
       },
       "strayKeyword": "يتجاهل الخادم {word} بين اسم التدفق وWHERE. أزله أو انقل الشرط إلى WHERE.",
-      "joinLongRange": "قد ينفد JOIN على مدى يزيد عن ساعة من الذاكرة. ضيّق النطاق الزمني إذا فشل الاستعلام.",
       "partialResults": "قُطع الناتج عند حد الصفوف، لذا بعض الصفوف مفقودة. أضف LIMIT أو ضيّق الاستعلام.",
       "allFieldsNote": "تُخزَّن الحقول خارج مخطط التدفق في {column}. استخدم json_get_str({column}, 'field').",
       "maybeInAll": "قد يُخزَّن هذا الحقل في {column}"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "WHERE الخارجي",
         "bothSidesWhere": "WHERE على كلا الجانبين",
+        "rightWhere": "WHERE على الجدول المنضم",
         "join": "ربط"
       }
     },

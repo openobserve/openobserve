@@ -18295,11 +18295,11 @@
       "matchAllEmpty": {
         "title": "找不到 Span",
         "description": "在所選時間範圍內沒有任何內容符合此查詢。此串流可能沒有已填入的全文欄位，因此 match_all 可能沒有可搜尋的內容。",
+        "descriptionNoMatch": "在所選時間範圍內沒有任何項目符合此查詢。match_all 僅搜尋全文欄位，因此文字可能位於其他欄位。",
         "searchOneField": "改為搜尋單一欄位",
         "searchOneFieldDesc": "執行 {call}"
       },
       "strayKeyword": "伺服器會忽略串流名稱與 WHERE 之間的 {word}。請將其移除，或把條件移到 WHERE 中。",
-      "joinLongRange": "超過 1 小時的 JOIN 可能導致記憶體不足。若查詢失敗，請縮小時間範圍。",
       "partialResults": "結果已在列數上限被截斷，因此缺少部分列。請加上 LIMIT 或縮小查詢範圍。",
       "allFieldsNote": "串流結構定義之外的欄位儲存在 {column} 中。請使用 json_get_str({column}, 'field')。",
       "maybeInAll": "此欄位可能儲存在 {column} 中"
@@ -18346,6 +18346,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "外層 WHERE",
         "bothSidesWhere": "跨兩側的 WHERE",
+        "rightWhere": "聯結資料表上的 WHERE",
         "join": "聯結"
       }
     },

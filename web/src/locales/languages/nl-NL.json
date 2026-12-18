@@ -18300,11 +18300,11 @@
       "matchAllEmpty": {
         "title": "Geen spans gevonden",
         "description": "Niets kwam overeen met deze query in het geselecteerde venster. De stream heeft mogelijk geen gevulde full-textvelden, waardoor match_all niets te doorzoeken heeft.",
+        "descriptionNoMatch": "Niets kwam overeen met deze query in het geselecteerde venster. match_all doorzoekt alleen full-textvelden, dus de tekst kan in een ander veld staan.",
         "searchOneField": "Doorzoek in plaats daarvan één veld",
         "searchOneFieldDesc": "Voert {call} uit"
       },
       "strayKeyword": "De server negeert {word} tussen de streamnaam en WHERE. Verwijder het of verplaats de voorwaarde naar de WHERE.",
-      "joinLongRange": "Een JOIN over meer dan 1 uur kan het geheugen uitputten. Beperk het tijdsbereik als de query mislukt.",
       "partialResults": "Het resultaat is afgekapt op de rijlimiet, dus er ontbreken rijen. Voeg een LIMIT toe of beperk de query.",
       "allFieldsNote": "Velden buiten het streamschema worden opgeslagen in {column}. Gebruik json_get_str({column}, 'field').",
       "maybeInAll": "Dit veld wordt mogelijk opgeslagen in {column}"
@@ -18351,6 +18351,7 @@
         "qualify": "QUALIFY",
         "outerWhere": "outer WHERE",
         "bothSidesWhere": "WHERE aan beide zijden",
+        "rightWhere": "WHERE op de gekoppelde tabel",
         "join": "join"
       }
     },
