@@ -138,6 +138,7 @@ import {
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import { costAttributionCache, selectionKey } from "./llmInsightsCache";
 import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import {
   ATTRIBUTION_ATTRIBUTES,
@@ -154,6 +155,7 @@ const props = defineProps<{
   scope: string;
   startTime: number;
   endTime: number;
+  refreshKey?: number;
 }>();
 const emit = defineEmits<{ (e: "filter", dim: FilterDim, value: string): void }>();
 
@@ -177,6 +179,7 @@ const hits = ref<AttributionHit[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 let seq = 0;
+let lastRefreshKey = props.refreshKey;
 
 const columnPresent = computed(() => schemaColumns.value.has(FILTER_COLUMNS[dim.value]));
 const result = computed(() => toAttributionRows(hits.value));
@@ -321,6 +324,9 @@ let schema: { stream: string; columns: Promise<Set<string>> } | null = null;
 async function load() {
   // Bump first, so a load still in flight for the previous inputs cannot land; then stop its scan on the server.
   const mine = ++seq;
+  const cacheGen = costAttributionCache.getGeneration();
+  const forced = props.refreshKey !== lastRefreshKey;
+  lastRefreshKey = props.refreshKey;
   cancelAll();
   const { stream, scope, startTime, endTime } = props;
   const by = dim.value;
@@ -341,13 +347,23 @@ async function load() {
     return;
   }
   const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
+  const ck = `${by}::${selectionKey(org(), stream, scope, startTime, endTime)}`;
+  const cached = !forced ? costAttributionCache.get(ck) : undefined;
+  if (cached !== undefined) {
+    hits.value = cached;
+    loading.value = false;
+    return;
+  }
   try {
     const sql =
       by === "model"
         ? costByModelSql(stream, scope, cols)
         : costByDimensionSql(stream, column, scope, cols);
-    const rows = await executeQuery(sql, startTime, endTime);
-    if (mine === seq) hits.value = rows;
+    const rows = await executeQuery(sql, startTime, endTime, "traces", { rejectIncomplete: true });
+    if (mine === seq) {
+      costAttributionCache.set(ck, rows, cacheGen);
+      hits.value = rows;
+    }
   } catch (e) {
     if (mine !== seq) return;
     hits.value = [];
@@ -359,9 +375,11 @@ async function load() {
 }
 
 // One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
-watch(() => [props.stream, dim.value, props.scope, props.startTime, props.endTime], load, {
-  immediate: true,
-});
+watch(
+  () => [props.stream, dim.value, props.scope, props.startTime, props.endTime, props.refreshKey],
+  load,
+  { immediate: true },
+);
 onBeforeUnmount(() => {
   seq++;
   cancelAll();

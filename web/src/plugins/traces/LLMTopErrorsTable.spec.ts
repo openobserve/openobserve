@@ -14,9 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 const executeQuery = vi.fn();
+const cancelAll = vi.fn();
 
 vi.mock("./composables/useLLMStreamQuery", () => ({
-  useLLMStreamQuery: () => ({ executeQuery, cancelAll: vi.fn() }),
+  useLLMStreamQuery: () => ({ executeQuery, cancelAll }),
 }));
 
 const { cancelHandlers } = vi.hoisted(() => ({ cancelHandlers: [] as Array<() => void> }));
@@ -53,6 +54,7 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
 import LLMTopErrorsTable from "./LLMTopErrorsTable.vue";
 import { LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
+import { clearInsightsCaches } from "./llmInsightsCache";
 
 const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "top-errors")!;
 
@@ -64,7 +66,10 @@ async function mountTable(agentFilter = "") {
   return wrapper;
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  clearInsightsCaches();
+});
 
 describe("LLMTopErrorsTable", () => {
   it("shows each message with where it came from and opens its traces on click", async () => {
@@ -140,7 +145,8 @@ describe("LLMTopErrorsTable", () => {
     executeQuery.mockResolvedValueOnce([{ message: "boom", traces: 1, last_seen: 1 }]);
     const wrapper = await mountTable();
     executeQuery.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.setProps({ endTime: 3 });
+    await wrapper.setProps({ endTime: 120_000 });
+    expect(cancelAll).toHaveBeenCalledTimes(1);
     cancelHandlers.at(-1)?.();
     await flushPromises();
     expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(1);
@@ -159,5 +165,17 @@ describe("LLMTopErrorsTable", () => {
     expect(empty.attributes("data-test")).toBe("llm-top-errors-empty");
     expect(empty.text()).toContain("aiObservability.panels.topErrors.empty");
     expect(wrapper.findComponent({ name: "OTable" }).exists()).toBe(false);
+  });
+
+  it("bypasses cached rows when refreshKey increments for the same window", async () => {
+    executeQuery.mockResolvedValueOnce([{ message: "first", traces: 1, last_seen: 1 }]);
+    const wrapper = await mountTable();
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+
+    executeQuery.mockResolvedValueOnce([{ message: "fresh", traces: 2, last_seen: 2 }]);
+    await wrapper.setProps({ refreshKey: 1 });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="message"]').text()).toBe("fresh");
   });
 });

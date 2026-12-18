@@ -59,6 +59,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMCostAttribution from "./LLMCostAttribution.vue";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 
 const hit = (v: string, cost: number) => ({ v, cost, tokens: cost * 100, traces: 1 });
@@ -101,6 +102,7 @@ async function mountPanel() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearInsightsCaches();
 });
 
 describe("LLMCostAttribution share bar", () => {

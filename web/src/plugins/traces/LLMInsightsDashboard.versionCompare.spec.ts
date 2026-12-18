@@ -158,7 +158,7 @@ vi.mock("vuex", async (importOriginal) => {
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMInsightsDashboard from "./LLMInsightsDashboard.vue";
-import { kpiCache } from "./llmInsightsCache";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import analytics from "@/services/product_analytics";
 
 const AGENT_V15 = {
@@ -223,7 +223,7 @@ function mountDashboard(
 
 beforeEach(() => {
   vi.clearAllMocks();
-  kpiCache.clear();
+  clearInsightsCaches();
   mockLoading.value = false;
   mockP95Loading.value = false;
   mockError.value = null;
@@ -283,17 +283,30 @@ describe("LLMInsightsDashboard — version compare entry", () => {
   });
 
   it("passes the page start to the compare version list so it is never narrower than the page", async () => {
-    const wrapper = mountDashboard();
-    await flushPromises();
-    await flushPromises();
-    await (wrapper.vm as any).loadInsights();
-    await flushPromises();
-    // The release watch reads the same list on load; count only the entry's call.
-    mockListVersionsForCompare.mockClear();
-    await wrapper.find('[data-test="llm-insights-compare-entry"]').trigger("click");
-    await flushPromises();
-    expect(mockListVersionsForCompare).toHaveBeenCalledTimes(1);
-    expect(mockListVersionsForCompare.mock.calls[0][4]).toBe(1_700_000_000_000_000);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-01T00:00:10Z"));
+    try {
+      const wrapper = mountDashboard();
+      await flushPromises();
+      await flushPromises();
+      await (wrapper.vm as any).loadInsights();
+      await flushPromises();
+      // The release watch reads the same list on load; entering compare mode reuses it.
+      expect(mockListVersionsForCompare).toHaveBeenCalledTimes(1);
+      expect(mockListVersionsForCompare.mock.calls[0][4]).toBe(1_700_000_000_000_000);
+      await wrapper.find('[data-test="llm-insights-compare-entry"]').trigger("click");
+      await flushPromises();
+      expect(mockListVersionsForCompare).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(new Date("2026-01-01T00:06:00Z"));
+      (wrapper.vm as any).exitCompareMode();
+      await flushPromises();
+      await wrapper.find('[data-test="llm-insights-compare-entry"]').trigger("click");
+      await flushPromises();
+      expect(mockListVersionsForCompare).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("opens Release watch's pair, listing only the effective stream's versions", async () => {
@@ -301,12 +314,12 @@ describe("LLMInsightsDashboard — version compare entry", () => {
     // Data in the window, so the dashboard body (and the card) renders.
     const emptyKpi = mockKpi.value;
     mockKpi.value = { ...emptyKpi, requestCount: 5, traceCount: 5 };
+    mockListVersionsForCompare.mockResolvedValue([OTHER_STREAM, AGENT_V15, AGENT_V14]);
     const wrapper = mountDashboard();
     await flushPromises();
     await flushPromises();
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
-    mockListVersionsForCompare.mockResolvedValue([OTHER_STREAM, AGENT_V15, AGENT_V14]);
     mockKpi.value = emptyKpi;
     wrapper
       .findComponent({ name: "ReleaseWatchCard" })
@@ -346,7 +359,8 @@ describe("LLMInsightsDashboard — version compare entry", () => {
     const NOENV_V1 = { ...AGENT_V14, id: "n1", env: null, version: "1.0" };
     const PROD_V2 = { ...AGENT_V15, id: "p2", env: "production", version: "2.0" };
     mockListAgents.mockResolvedValue({ agents: [NOENV_V2, NOENV_V1] });
-    mockListVersionsForCompare.mockResolvedValue([NOENV_V2, NOENV_V1]);
+    // The service reads a null env as "any env": production rows come back too.
+    mockListVersionsForCompare.mockResolvedValue([PROD_V2, NOENV_V2, NOENV_V1]);
     const emptyKpi = mockKpi.value;
     mockKpi.value = { ...emptyKpi, requestCount: 5, traceCount: 5 };
     const wrapper = mountDashboard();
@@ -355,8 +369,6 @@ describe("LLMInsightsDashboard — version compare entry", () => {
     await (wrapper.vm as any).loadInsights();
     await flushPromises();
     mockKpi.value = emptyKpi;
-    // The service reads a null env as "any env": production rows come back too.
-    mockListVersionsForCompare.mockResolvedValue([PROD_V2, NOENV_V2, NOENV_V1]);
     wrapper
       .findComponent({ name: "ReleaseWatchCard" })
       .vm.$emit("open-compare", { next: NOENV_V2, prev: NOENV_V1 });

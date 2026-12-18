@@ -169,6 +169,8 @@ export function useVersionCompare() {
           },
           {
             data: (_payload: any, response: any) => {
+              // Ignore non-hits frames (e.g. metadata repeating cached hits) to avoid duplicate samples.
+              if (response?.type && response.type !== "search_response_hits") return;
               const rows: any[] = response.content?.results?.hits || [];
               if (rows.length > 0) hits.push(...rows);
             },
@@ -268,12 +270,16 @@ export function useVersionCompare() {
 
     const runner = makeRunner();
 
-    const fetchAPromise = armA.fetchAll(stream, queryA.start, queryA.end, va).catch((e: any) => {
-      armA.error.value = e?.message || t("traces.failedToFetchVersionA");
-    });
-    const fetchBPromise = armB.fetchAll(stream, queryB.start, queryB.end, vb).catch((e: any) => {
-      armB.error.value = e?.message || t("traces.failedToFetchVersionB");
-    });
+    const fetchAPromise = armA
+      .fetchAll(stream, queryA.start, queryA.end, va, "", false, { includeLatency: false })
+      .catch((e: any) => {
+        armA.error.value = e?.message || t("traces.failedToFetchVersionA");
+      });
+    const fetchBPromise = armB
+      .fetchAll(stream, queryB.start, queryB.end, vb, "", false, { includeLatency: false })
+      .catch((e: any) => {
+        armB.error.value = e?.message || t("traces.failedToFetchVersionB");
+      });
 
     // Default path: the sketch-merge compare endpoint for latency (p50/p95/
     // p99) + cost. Error-rate + volume are NOT in the endpoint response (C2

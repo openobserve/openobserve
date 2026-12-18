@@ -199,7 +199,7 @@ import { b64DecodeUnicode } from "@/utils/zincutils";
 // The KPI cache is a module singleton (survives remounts in the app); clear it
 // between tests so a warmed entry from one mount doesn't suppress the fetch in
 // the next.
-import { kpiCache } from "./llmInsightsCache";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import { ALL_AGENTS_VALUE } from "./llmAgentFilter";
 import { queryClient } from "@/composables/query/queryClient";
 import { rememberScope, storedScope } from "@/enterprise/composables/useAgentScope";
@@ -287,7 +287,7 @@ function mountDashboard(
 beforeEach(() => {
   // Fresh mock state for every test.
   vi.clearAllMocks();
-  kpiCache.clear();
+  clearInsightsCaches();
   queryClient.clear();
   mockP95Unavailable.value = false;
   mockPanelQuery.mockImplementation(async () => []);
@@ -495,6 +495,12 @@ describe("LLMInsightsDashboard — refresh (parent entry point)", () => {
 describe("LLMInsightsDashboard — onStreamChange", () => {
   // Stream-selector change → fetch with the new stream + current props.
   it("fetches with the new active stream", async () => {
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "default", settings: { is_llm_stream: true } },
+        { name: "other", settings: { is_llm_stream: true } },
+      ],
+    });
     const wrapper = mountDashboard();
     await flushPromises();
     mockFetchAll.mockClear();
@@ -999,6 +1005,12 @@ describe("LLMInsightsDashboard — scope resolution", () => {
   beforeEach(() => {
     config.isEnterprise = "true";
     delete mockRouteQuery.type;
+    mockGetStreams.mockResolvedValue({
+      list: ["default", "s1", "s_hash", "s_staging", "s_prod"].map((name) => ({
+        name,
+        settings: { is_llm_stream: true },
+      })),
+    });
   });
 
   afterEach(() => {
@@ -1331,6 +1343,23 @@ describe("LLMInsightsDashboard — scope resolution", () => {
     expect(card.exists()).toBe(true);
     // One entry per version, at its rollout (earliest first_seen).
     expect(card.attributes("data-versions")).toBe("2@200,1@100");
+  });
+
+  it("does not mount panels or query KPIs when the selected agent stream is excluded or absent", async () => {
+    mockRouteQuery.type = "agent";
+    mockGetStreams.mockResolvedValue({
+      list: [
+        { name: "default", settings: { is_llm_stream: true } },
+        { name: "excluded", settings: { is_llm_stream: false } },
+      ],
+    });
+    mockListAgents.mockResolvedValue({ agents: [agentAt("omp", "excluded", "production", "1")] });
+
+    const wrapper = await mountAndEnter();
+
+    expect(mockFetchAll).not.toHaveBeenCalled();
+    expect(panelMounts).toEqual([]);
+    expect(wrapper.find("[data-test='llm-insights-empty']").exists()).toBe(true);
   });
 });
 
@@ -1931,7 +1960,7 @@ describe("LLMInsightsDashboard — failed load", () => {
     expect(retry.exists()).toBe(true);
     expect(retry.classes()).not.toContain("o-button");
     // A failed load leaves nothing cached for its view, so Retry reads again.
-    kpiCache.clear();
+    clearInsightsCaches();
     mockFetchAll.mockClear();
     await retry.trigger("click");
     await flushPromises();
