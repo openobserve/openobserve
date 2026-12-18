@@ -26,9 +26,9 @@ use o2_enterprise::enterprise::alerts::incident_map::{
     },
     kube_facts::{KubeFound, PodAsk},
     pods::{
-        Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PodSelector, Pods, parse_backings,
-        parse_nodes, parse_owners, parse_pods, q_endpoint_addresses, q_node_info, q_pod_info,
-        q_pod_ips, q_pod_owners, q_pod_phase, q_replicaset_owners, q_service_info,
+        Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PodSelector, Pods, backing_series_within_cap,
+        parse_backings, parse_nodes, parse_owners, parse_pods, q_endpoint_addresses, q_node_info,
+        q_pod_info, q_pod_ips, q_pod_owners, q_pod_phase, q_replicaset_owners, q_service_info,
     },
     reads::{KubeLookups, READ_TIMEOUT_SECS, ReadScope, within},
 };
@@ -39,19 +39,6 @@ use crate::traces::service_graph::v4::read::{instant_fetched, range_fetched};
 /// What a series costs the request's budget besides its labels.
 const SERIES_OVERHEAD_BYTES: usize = 32;
 
-/// I4: the unhealthy pods, org-wide, over the health window.
-pub(super) async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, String> {
-    let rows = instant(scope, &q_unhealthy_pods(health_secs(scope))).await?;
-    Ok(parse_unhealthy_pods(&rows))
-}
-
-/// I6: the unhealthy Kubernetes nodes, org-wide, over the health window.
-pub(super) async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
-    let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
-    Ok(parse_unhealthy_nodes(&rows))
-}
-
-/// Stage 1's I4 and I6 together, when this reader may read Kubernetes.
 pub(super) async fn read_unhealthy(
     scope: &ReadScope<'_>,
 ) -> (
@@ -126,11 +113,18 @@ pub(super) async fn read_fresh(scope: &ReadScope<'_>, fresh: &[PodKey]) -> Resul
     read_asked(scope, &ask).await
 }
 
+async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, String> {
+    let rows = instant(scope, &q_unhealthy_pods(health_secs(scope))).await?;
+    Ok(parse_unhealthy_pods(&rows))
+}
+
+async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
+    let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
+    Ok(parse_unhealthy_nodes(&rows))
+}
+
 /// I3: the pods a selector names, with whether `kube_pod_status_phase` reported for each.
-pub(super) async fn read_pods(
-    scope: &ReadScope<'_>,
-    selector: PodSelector<'_>,
-) -> Result<Pods, String> {
+async fn read_pods(scope: &ReadScope<'_>, selector: PodSelector<'_>) -> Result<Pods, String> {
     let secs = health_secs(scope);
     let info = instant(scope, &q_pod_info(selector, secs)?).await?;
     let found = parse_pods(&info, &[]);
@@ -145,10 +139,7 @@ pub(super) async fn read_pods(
 }
 
 /// I3: the workload of each of `pods`, through `kube_pod_owner` and `kube_replicaset_owner`.
-pub(super) async fn read_owners_of_pods(
-    scope: &ReadScope<'_>,
-    pods: &[PodKey],
-) -> Result<Owners, String> {
+async fn read_owners_of_pods(scope: &ReadScope<'_>, pods: &[PodKey]) -> Result<Owners, String> {
     let secs = health_secs(scope);
     let (namespaces, names) = names_of(pods.iter());
     if names.is_empty() {
@@ -175,7 +166,7 @@ pub(super) async fn read_owners_of_pods(
 }
 
 /// I3: the pods of the named workloads, a Deployment's through its ReplicaSets.
-pub(super) async fn read_owners_of_workloads(
+async fn read_owners_of_workloads(
     scope: &ReadScope<'_>,
     workloads: &[WorkloadName],
 ) -> Result<Owners, String> {
@@ -198,7 +189,7 @@ pub(super) async fn read_owners_of_workloads(
 }
 
 /// I3: the Kubernetes nodes among `nodes` that `kube_node_info` knows.
-pub(super) async fn read_nodes(
+async fn read_nodes(
     scope: &ReadScope<'_>,
     nodes: &[String],
 ) -> Result<std::collections::HashSet<NodeKey>, String> {
@@ -211,7 +202,7 @@ pub(super) async fn read_nodes(
 
 /// I3: the Services each pod owning one of `ips` backed over the placement window, read at a
 /// 60-second step; a pod and a Service meet where both held the IP at the same step.
-pub(super) async fn read_backings(
+async fn read_backings(
     scope: &ReadScope<'_>,
     ips: &[String],
 ) -> Result<HashMap<PodKey, Vec<Backing>>, String> {
@@ -221,6 +212,7 @@ pub(super) async fn read_backings(
     let (endpoints, pod_ips) = (q_endpoint_addresses(ips)?, q_pod_ips(ips)?);
     let (endpoints, pod_ips) = tokio::join!(range(scope, &endpoints), range(scope, &pod_ips));
     let (endpoints, pod_ips) = (endpoints?, pod_ips?);
+    backing_series_within_cap(&endpoints, &pod_ips)?;
     let services = service_names(&endpoints);
     let info = match services.is_empty() {
         true => Vec::new(),
