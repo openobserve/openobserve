@@ -32,12 +32,12 @@ use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
         kube::{PodKey, UnhealthyNodes, UnhealthyPods},
-        kube_facts::{KubeReads, unread_pods},
+        kube_facts::{KubeFacts, KubeReads, unread_pods},
         layer::{AroundFacts, Facts, Liveness},
         placement::{
             PlacementLookup, PlacementRow, host_services_of, placement_rows_of, pod_placements_of,
         },
-        pods::{PodInfo, Pods},
+        pods::Pods,
         reads::{
             AddressLists, Anchored, AroundReads, Columns, IncidentLabels, LIVE_SECS, Lookups,
             Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts, around_hosts,
@@ -92,25 +92,26 @@ async fn read_around_when(
         false => (false, Ok(HashMap::new())),
     };
     let pods = match kubernetes {
-        true => Some(read_fresh_pods(scope, rows, &before.kube.pods).await),
+        true => Some(read_fresh_pods(scope, rows, &before.kube).await),
         false => None,
     };
-    around_facts(AroundReads {
+    let reads = AroundReads {
         services_cut: drawn.cut,
         placement,
         hosts_cut,
         liveness,
         pods,
-    })
+    };
+    around_facts(&before.kube, reads)
 }
 
 /// Stage 6: I3 for the pods stage 5 found that earlier stages did not read.
 async fn read_fresh_pods(
     scope: &ReadScope<'_>,
     rows: &[PlacementRow],
-    read: &HashMap<PodKey, PodInfo>,
+    before: &KubeFacts,
 ) -> Result<Pods, String> {
-    let (fresh, cut) = unread_pods(&pod_placements_of(rows), read);
+    let (fresh, cut) = unread_pods(pod_placements_of(rows), before);
     let mut pods = read_fresh(scope, &fresh).await?;
     pods.complete &= !cut;
     Ok(pods)
@@ -129,20 +130,22 @@ where
     Fut: Future<Output = Result<FiringEvidence, String>>,
 {
     let mut found = Anchored::default();
-    read_named(
+    let kubernetes = scope.allowed.kubernetes && scope.reader == Reader::Request;
+    let firings = read_named(
         scope,
         incidents,
         (may_get, fields),
         firing_reader,
         &mut found,
-    )
-    .await;
-    let mut lookups = Lookups::of(&found, incidents, scope);
-    let kubernetes = scope.allowed.kubernetes && lookups.kube.is_some();
-    let unhealthy = match kubernetes {
-        true => Some(read_unhealthy(scope).await),
-        false => None,
+    );
+    let unhealthy = async {
+        match kubernetes {
+            true => Some(read_unhealthy(scope).await),
+            false => None,
+        }
     };
+    let ((), unhealthy) = tokio::join!(firings, unhealthy);
+    let mut lookups = Lookups::of(&found, incidents, scope);
     let (liveness, kube) = tokio::join!(
         read_liveness(scope, &lookups.hosts),
         read_kube(scope, &lookups, unhealthy)

@@ -68,9 +68,15 @@ pub(super) async fn read_found(
     kube: &KubeLookups,
     unhealthy: &Result<UnhealthyPods, String>,
 ) -> Result<KubeFound, String> {
-    let wanted: Vec<WorkloadName> = kube.workloads.clone();
-    let by_workload = read_owners_of_workloads(scope, &wanted).await?;
-    let members: BTreeSet<PodKey> = wanted
+    let nodes: Vec<String> = kube.nodes.iter().map(|n| n.name.clone()).collect();
+    let (by_workload, on_nodes, node_info) = tokio::join!(
+        read_owners_of_workloads(scope, &kube.workloads),
+        read_on_nodes(scope, &nodes),
+        read_nodes(scope, &nodes)
+    );
+    let (by_workload, on_nodes, nodes) = (by_workload?, on_nodes?, node_info?);
+    let members: BTreeSet<PodKey> = kube
+        .workloads
         .iter()
         .flat_map(|w| {
             by_workload
@@ -83,16 +89,9 @@ pub(super) async fn read_found(
     let none = UnhealthyPods::default();
     let ask = PodAsk::of(kube, &members, unhealthy.as_ref().unwrap_or(&none));
     let mut pods = read_asked(scope, &ask).await?;
-    let nodes: Vec<String> = kube.nodes.iter().map(|n| n.name.clone()).collect();
-    if !nodes.is_empty() {
-        let on_nodes = read_pods(scope, PodSelector::OnNodes(&nodes)).await?;
-        pods.complete &= on_nodes.complete;
-        pods.pods.extend(on_nodes.pods);
-    }
+    pods.complete &= on_nodes.complete;
+    pods.pods.extend(on_nodes.pods);
     let keys: Vec<PodKey> = pods.pods.keys().cloned().collect();
-    let mut owners = read_owners_of_pods(scope, &keys).await?;
-    owners.complete &= by_workload.complete;
-    owners.by_pod.extend(by_workload.by_pod);
     let ips: Vec<String> = pods
         .pods
         .values()
@@ -100,12 +99,30 @@ pub(super) async fn read_found(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
+    let (owners, backings) = tokio::join!(
+        read_owners_of_pods(scope, &keys),
+        read_backings(scope, &ips)
+    );
+    let mut owners = owners?;
+    owners.complete &= by_workload.complete;
+    owners.by_pod.extend(by_workload.by_pod);
     Ok(KubeFound {
-        nodes: read_nodes(scope, &nodes).await?,
-        backings: read_backings(scope, &ips).await?,
         pods,
         owners,
+        nodes,
+        backings: backings?,
     })
+}
+
+/// The pods running on the named Kubernetes nodes.
+async fn read_on_nodes(scope: &ReadScope<'_>, nodes: &[String]) -> Result<Pods, String> {
+    if nodes.is_empty() {
+        return Ok(Pods {
+            complete: true,
+            ..Default::default()
+        });
+    }
+    read_pods(scope, PodSelector::OnNodes(nodes)).await
 }
 
 /// Stage 6: the pods the placement rows named that no earlier stage read.
@@ -239,10 +256,8 @@ pub(super) async fn read_backings(
         return Ok(HashMap::new());
     }
     let (endpoints, pod_ips) = (q_endpoint_addresses(ips)?, q_pod_ips(ips)?);
-    let (endpoints, pod_ips) = (
-        range(scope, &endpoints).await?,
-        range(scope, &pod_ips).await?,
-    );
+    let (endpoints, pod_ips) = tokio::join!(range(scope, &endpoints), range(scope, &pod_ips));
+    let (endpoints, pod_ips) = (endpoints?, pod_ips?);
     let services = service_names(&endpoints);
     let info = match services.is_empty() {
         true => Vec::new(),
