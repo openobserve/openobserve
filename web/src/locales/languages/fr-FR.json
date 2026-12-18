@@ -5524,6 +5524,8 @@
     "add": "Nouveau flux",
     "dataRetention": "Rétention des données (en jours)",
     "streamNameRequired": "Le nom du flux est obligatoire",
+    "streamNameTooLong": "Le nom du flux peut comporter au maximum {max} caractères",
+    "noStatsYet": "Pas encore de statistiques",
     "streamTypeRequired": "Veuillez sélectionner un type de flux",
     "dataRetentionMin": "La rétention des données doit être d'au moins 1 jour",
     "indexType": "Type d'index",
@@ -6775,6 +6777,7 @@
     "uploadFile": "Charger un fichier",
     "fromUrl": "À partir de l'URL",
     "addFunction": "Ajouter une fonction",
+    "editFunction": "Modifier la fonction",
     "import": {
       "title": "Importer une fonction",
       "outputMessages": "Messages de sortie",
@@ -13482,6 +13485,7 @@
       "createFailed": "Alerte - {index} : la création de « {name} » a échoué --> \n Raison : {reason}",
       "unknownError": "Erreur inconnue",
       "jsonStringEmpty": "La chaîne JSON est vide",
+      "nothingToImport": "Choisissez un fichier JSON valide ou collez du JSON à importer",
       "invalidJsonFormat": "Format JSON invalide",
       "invalidSemanticGroupFormat": "Format de groupe sémantique invalide",
       "v2ConditionFieldsRequired": "Alerte - {index} : La condition V2 doit avoir une colonne, un opérateur et une valeur.",
@@ -17054,6 +17058,7 @@
       "alsoMatch": "Correspondre aussi à {values}",
       "lead": "À savoir",
       "loading": {
+        "metric": "Lecture des étiquettes de {stream}.",
         "field": "Lecture des événements récents dans {stream} pour suggérer un champ. Vous pouvez aussi en choisir un maintenant.",
         "label": "Lecture des séries récentes de {stream} pour suggérer une étiquette. Vous pouvez aussi en choisir une maintenant.",
         "value": "Lecture des valeurs récentes de {field} pour en suggérer une. Vous pouvez aussi en choisir une maintenant."
@@ -17080,6 +17085,7 @@
         "waitsFieldValue": "Choisissez d'abord un champ et une valeur dans {row}",
         "waitsLabelValue": "Choisissez d'abord une étiquette et une valeur dans {row}",
         "waitsValue": "Choisissez d'abord une valeur dans {row}",
+        "fieldsFailed": "Impossible de charger les étiquettes de {stream}. Sélectionnez à nouveau {chip} pour réessayer.",
         "waitsMeasure": "Choisissez d'abord un champ dans {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} par seconde"
@@ -20532,7 +20538,7 @@
       "cancel": "Annuler",
       "changeStreamMessage": "Cela mettra également à jour le flux dans l'onglet Traces/Spans et réinitialisera la requête existante.",
       "errorGettingFunctions": "Erreur lors de la récupération des fonctions",
-      "errorPullingIndex": "Erreur lors de l'extraction de l'index pour l'organisation sélectionnée{message}",
+      "errorPullingIndex": "Erreur lors de la récupération de l'index pour l'organisation sélectionnée : {message}",
       "linkQueryUnreadable": "La requête de ce lien n'a pas pu être lue",
       "errorGettingStreams": "Erreur lors de la récupération des flux",
       "errorLoadingStreams": "Erreur lors du chargement des flux",
@@ -42239,6 +42245,8 @@
       "lastRun": "Dernière exécution terminée {time}, a duré {took}, a couvert {covered} flux sur {total}.",
       "storedNote": "Les résultats sont stockés dans les flux propres à cette organisation. L'Advisor n'envoie aucune notification et ne modifie rien de lui-même.",
       "rulesHeading": "Comment les constats sont déterminés",
+      "patternRuleLabel": "Motif de journal",
+      "patternRule": "Logs. Les 20 plus grands groupes du champ de recherche en texte intégral échantillonné contenant le plus de texte. Répertorié lorsque sa condition correspond à toutes ses propres lignes échantillonnées et que les autres lignes représentent au plus 5 % de ses correspondances",
       "rulesNote": "Ces règles sont identiques pour toutes les organisations. Si un constat ne correspond pas à votre cas, ignorez ce constat."
     },
     "rule": {
@@ -42335,6 +42343,9 @@
       "pipelineCreate": "Le Conseiller crée le pipeline temps réel {name} sur ce flux pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux.",
       "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}, qui supprime ces lignes.",
       "pipelineAutoNote": "Le Conseiller écrit lui-même cette condition : elle conserve un enregistrement lorsqu'un de ces termes est vrai. L'ingestion est toujours comptabilisée.",
+      "pipelineCreateField": "Le Conseiller enregistre la fonction {function}, qui supprime ce champ, puis crée le pipeline en temps réel {name} sur ce flux pour l'exécuter. Il occupe l'unique emplacement de pipeline du flux.",
+      "pipelineExtendField": "Le Conseiller supprime ce champ dans sa fonction {function}, exécutée par son pipeline {name}.",
+      "pipelineAutoNoteField": "Le Conseiller écrit lui-même cette fonction : elle supprime le champ de chaque enregistrement. L'ingestion reste mesurée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées"
     },

@@ -113,7 +113,10 @@ vi.mock("@/composables/dashboard/useDashboardSaveConflict", () => ({
 const mockLoading: {
   isLoading: any;
   execute: any;
-  run?: (change?: string) => Promise<boolean>;
+  run?: (
+    change?: string,
+    edit?: { dashboard: any; onRejected: (error: unknown) => void },
+  ) => Promise<boolean>;
 } = {
   isLoading: ref(false),
   execute: vi.fn(),
@@ -1402,6 +1405,44 @@ describe("RenderDashboardCharts", () => {
       await expect(mockLoading.run!()).resolves.toBe(false);
       expect(mockNotifications.showErrorNotification).toHaveBeenCalledWith("Network Error", {
         timeout: 2000,
+      });
+    });
+
+    describe("an edit the caller saves itself (#17954)", () => {
+      const rejected = {
+        message: "Request failed with status code 422",
+        response: { status: 422, data: "unknown variant `bogus`, expected one of `logs`" },
+      };
+
+      it("saves the caller's copy and hands a rejection back, with no toast or reload", async () => {
+        wrapper = createWrapper();
+        const dashboard = { ...wrapper.props("dashboardData"), title: "Edited" };
+        const onRejected = vi.fn();
+        vi.mocked(updateDashboard).mockRejectedValueOnce(rejected);
+
+        await expect(
+          mockLoading.run!("Edited the dashboard JSON", { dashboard, onRejected }),
+        ).resolves.toBe(false);
+        expect(vi.mocked(updateDashboard).mock.calls.at(-1)?.[3]).toBe(dashboard);
+        expect(onRejected).toHaveBeenCalledWith(rejected);
+        expect(mockNotifications.showErrorNotification).not.toHaveBeenCalled();
+        expect(wrapper.emitted("refresh")).toBeUndefined();
+      });
+
+      it("still opens the conflict dialog with the caller's copy on a 409", async () => {
+        mockOpenConflict.mockClear();
+        wrapper = createWrapper();
+        const dashboard = { ...wrapper.props("dashboardData"), title: "Edited" };
+        const onRejected = vi.fn();
+        vi.mocked(updateDashboard).mockRejectedValueOnce({ response: { status: 409 } });
+
+        await expect(
+          mockLoading.run!("Edited the dashboard JSON", { dashboard, onRejected }),
+        ).resolves.toBe(false);
+        expect(mockOpenConflict).toHaveBeenCalledWith(
+          expect.objectContaining({ mine: dashboard, change: "Edited the dashboard JSON" }),
+        );
+        expect(onRejected).not.toHaveBeenCalled();
       });
     });
 

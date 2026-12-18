@@ -78,6 +78,7 @@ pub async fn migrate_alert_folders<C: ConnectionTrait>(db: &C) -> Result<(), any
             let object =
                 authorizer::authz::get_ownership_tuple(&org_id, "alerts", &alert_id, &mut tuples);
             authorizer::authz::get_parent_tuple(
+                &org_id,
                 alert_folder_id,
                 alert_folders_ofga_type,
                 &object,

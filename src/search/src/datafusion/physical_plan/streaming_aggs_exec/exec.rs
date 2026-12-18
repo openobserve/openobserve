@@ -23,8 +23,8 @@ use datafusion::{
     execution::{SendableRecordBatchStream, TaskContext},
     physical_expr::PhysicalExpr,
     physical_plan::{
-        DisplayAs, DisplayFormatType, EmptyRecordBatchStream, ExecutionPlan,
-        ExecutionPlanProperties, Partitioning, PlanProperties,
+        DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
+        PlanProperties,
         execution_plan::{Boundedness, EmissionType},
     },
 };
@@ -34,68 +34,49 @@ use super::{
     merge::cache_buf::CacheBuf,
     stream::{cached_file_stream::CachedFileStream, monitor_stream::MonitorStream},
 };
-use crate::datafusion::distributed::remote_scan::remote_scan_exec::RemoteScanExec;
+use crate::datafusion::{
+    distributed::remote_scan::remote_scan_exec::RemoteScanExec,
+    physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsSlice, WindowFile},
+};
 
 #[derive(Debug)]
 pub struct StreamingAggsExec {
-    id: String,
-    start_time: i64,
-    end_time: i64,
+    slice: StreamingAggsSlice,
     input: Arc<dyn ExecutionPlan>,
     /// Cache holding plan properties like equivalences, output partitioning etc.
     cache: Arc<PlanProperties>,
-    cached_files: Vec<Arc<String>>,
-    is_complete_cache_hit: bool,
+    cached_files: Vec<String>,
+    /// One partition streams the window files; a complete hit has it even when it reads none.
+    cached_partitions: usize,
     cache_buf: Arc<Mutex<CacheBuf>>,
-    overwrite_cache: bool,
-    slice_only: bool,
 }
 
 impl StreamingAggsExec {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
-        id: String,
-        start_time: i64,
-        end_time: i64,
-        cached_files: Vec<Arc<String>>,
+        slice: StreamingAggsSlice,
+        cached_files: Vec<String>,
         input: Arc<dyn ExecutionPlan>,
-        is_complete_cache_hit: bool,
-        overwrite_cache: bool,
-        slice_only: bool,
     ) -> Self {
-        let input_partitions = if is_complete_cache_hit {
-            0
-        } else {
-            input.output_partitioning().partition_count()
-        };
-        let cached_partitions = usize::from(!cached_files.is_empty());
-        // A hit with no file still exposes one empty partition, so the plan above stays valid.
-        let cache = Self::compute_properties(&input, (cached_partitions + input_partitions).max(1));
+        let input_partitions = input.output_partitioning().partition_count();
+        let cached_partitions = usize::from(slice.is_complete_hit() || !cached_files.is_empty());
+        let cache = Self::compute_properties(&input, cached_partitions + input_partitions);
 
         Self {
-            id,
-            start_time,
-            end_time,
+            slice,
             input,
             cache,
             cached_files,
-            is_complete_cache_hit,
+            cached_partitions,
             cache_buf: Arc::new(Mutex::new(CacheBuf::new(input_partitions))),
-            overwrite_cache,
-            slice_only,
         }
     }
 
-    pub fn cached_files(&self) -> &[Arc<String>] {
+    pub fn cached_files(&self) -> &[String] {
         &self.cached_files
     }
 
-    fn cached_partitions(&self) -> usize {
-        usize::from(!self.cached_files.is_empty())
-    }
-
     fn strategy(&self) -> &'static str {
-        if self.is_complete_cache_hit {
+        if self.slice.is_complete_hit() {
             "complete_hit"
         } else {
             "miss"
@@ -126,16 +107,16 @@ impl DisplayAs for StreamingAggsExec {
             DisplayFormatType::Default | DisplayFormatType::Verbose => write!(
                 f,
                 "StreamingAggsExec: streaming_id={}, cache_strategy={}, slice_only={}, cached_partitions={}, total_partitions={total_partitions}",
-                self.id,
+                self.slice.state.id,
                 self.strategy(),
-                self.slice_only,
-                self.cached_partitions(),
+                self.slice.slice_only,
+                self.cached_partitions,
             ),
             DisplayFormatType::TreeRender => {
-                _ = writeln!(f, "streaming_id={}", self.id);
+                _ = writeln!(f, "streaming_id={}", self.slice.state.id);
                 _ = writeln!(f, "cache_strategy={}", self.strategy());
-                _ = writeln!(f, "slice_only={}", self.slice_only);
-                _ = writeln!(f, "cached_partitions={}", self.cached_partitions());
+                _ = writeln!(f, "slice_only={}", self.slice.slice_only);
+                _ = writeln!(f, "cached_partitions={}", self.cached_partitions);
                 _ = writeln!(f, "total_partitions={total_partitions}");
                 Ok(())
             }
@@ -171,14 +152,9 @@ impl ExecutionPlan for StreamingAggsExec {
             return internal_err!("StreamingAggsExec expected 1 child, got {}", children.len());
         };
         Ok(Arc::new(StreamingAggsExec::new(
-            self.id.clone(),
-            self.start_time,
-            self.end_time,
+            self.slice.clone(),
             self.cached_files.clone(),
             Arc::clone(input),
-            self.is_complete_cache_hit,
-            self.overwrite_cache,
-            self.slice_only,
         )))
     }
 
@@ -187,27 +163,30 @@ impl ExecutionPlan for StreamingAggsExec {
         partition: usize,
         context: Arc<TaskContext>,
     ) -> Result<SendableRecordBatchStream> {
-        let cached_partitions = self.cached_partitions();
+        let cached_partitions = self.cached_partitions;
         if partition < cached_partitions {
             return Ok(Box::pin(CachedFileStream::new(
-                self.id.clone(),
+                self.slice.state.id.clone(),
                 self.cached_files.clone(),
                 self.input.schema(),
             )));
         }
 
-        // A complete hit never runs the input; without a file its one partition is empty.
-        if self.is_complete_cache_hit {
-            return Ok(Box::pin(EmptyRecordBatchStream::new(self.input.schema())));
+        let SliceSource::Run(window) = self.slice.source else {
+            return internal_err!("StreamingAggsExec: a complete hit has no input partition");
+        };
+        let input_partition = partition - cached_partitions;
+        // No window is written, so there is nothing to buffer.
+        if window == WindowFile::Skip {
+            return self.input.execute(input_partition, context);
         }
 
         Ok(Box::pin(MonitorStream::new(
-            self.id.clone(),
-            self.start_time,
-            self.end_time,
+            Arc::clone(&self.slice.state),
+            window,
+            self.slice.range,
             self.cache_buf.clone(),
-            self.input.execute(partition - cached_partitions, context)?,
-            self.overwrite_cache,
+            self.input.execute(input_partition, context)?,
             collect_remote_partial_errs(&self.input)?,
         )))
     }
@@ -232,28 +211,41 @@ fn collect_remote_partial_errs(plan: &Arc<dyn ExecutionPlan>) -> Result<Vec<Arc<
 
 #[cfg(test)]
 mod tests {
-    use arrow::datatypes::{DataType, Field, Schema};
-    use datafusion::physical_plan::{
-        ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec,
+    use arrow::{
+        array::{Int64Array, RecordBatch},
+        datatypes::{DataType, Field, Schema},
+    };
+    use datafusion::{
+        datasource::memory::MemorySourceConfig,
+        physical_plan::{ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec},
     };
     use futures::StreamExt;
 
     use super::*;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
     fn exec(files: usize, complete_hit: bool) -> StreamingAggsExec {
         let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
-        let input = Arc::new(EmptyExec::new(schema).with_partitions(3));
-        let files = (0..files).map(|i| Arc::new(format!("{i}.arrow"))).collect();
-        StreamingAggsExec::new(
-            "exec".into(),
-            0,
-            1,
-            files,
-            input,
-            complete_hit,
-            false,
-            false,
-        )
+        let input_partitions = if complete_hit { 0 } else { 3 };
+        let input = Arc::new(EmptyExec::new(schema).with_partitions(input_partitions));
+        let files = (0..files).map(|i| format!("{i}.arrow")).collect::<Vec<_>>();
+        let source = if complete_hit {
+            SliceSource::Cached(files.clone())
+        } else {
+            SliceSource::Run(WindowFile::Skip)
+        };
+        let slice = StreamingAggsSlice {
+            state: Arc::new(StreamingAggsState::new(
+                "exec".into(),
+                String::new(),
+                None,
+                false,
+            )),
+            range: [0, 1],
+            source,
+            slice_only: false,
+        };
+        StreamingAggsExec::new(slice, files, input)
     }
 
     #[test]
@@ -284,5 +276,20 @@ mod tests {
 
         let err = exec.replace_children(vec![], options).unwrap_err();
         assert!(err.to_string().contains("expected 1 child"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn test_skipped_window_is_not_buffered() {
+        let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])
+            .unwrap();
+        let input = MemorySourceConfig::try_new_exec(&[vec![batch]], schema, None).unwrap();
+        let mut exec = exec(0, false);
+        exec.input = input;
+
+        let stream = exec.execute(0, Arc::new(TaskContext::default())).unwrap();
+
+        assert_eq!(stream.collect::<Vec<_>>().await.len(), 1);
+        assert!(exec.cache_buf.lock().take_data().is_empty());
     }
 }

@@ -16,7 +16,8 @@
 import { gt } from "@/types/i18n";
 import metricsService from "@/services/metrics";
 import searchService from "@/services/search";
-import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import {
   loadMetricNamesInWindow,
   widenMetricNamesWindow,
@@ -422,7 +423,7 @@ const distinctValuesSql = (query: string, valueColumn: string, labelColumn: stri
 
 // str_match, as a Query Values search sends it, so both kinds of variable find the same values.
 const searchSql = (query: string, column: string, text: string): string =>
-  `SELECT * FROM (${asSubquery(query)}) WHERE str_match(${quoteIdentifier(column)}, '${escapeSingleQuotes(text)}')`;
+  `SELECT * FROM (${asSubquery(query)}) WHERE str_match(${quoteIdentifier(column)}, '${escapeSqlLiteral(text)}')`;
 
 const loadSqlValues = async (params: QueryVariableLoadParams): Promise<QueryVariableLoadResult> => {
   const request = {

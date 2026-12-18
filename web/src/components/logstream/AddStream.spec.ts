@@ -376,6 +376,39 @@ describe("AddStream", () => {
       expect(mockCreateStream).not.toHaveBeenCalled();
     });
 
+    it("rejects a name longer than the server's key allows for the org and type", async () => {
+      // "test-org/logs/" takes 14 of the 30, leaving 16 for the name
+      const wrapper = mountComp(makeStore({ stream_key_max_len: 30 }));
+      await flushPromises();
+
+      const form = getForm(wrapper);
+      form.setFieldValue("name", "x".repeat(17));
+      form.setFieldValue("stream_type", "logs");
+      await nextTick();
+      await submit(wrapper);
+
+      expect(mockCreateStream).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain("Stream name can be at most 16 characters");
+
+      form.setFieldValue("name", "x".repeat(16));
+      await nextTick();
+      await submit(wrapper);
+      expect(mockCreateStream).toHaveBeenCalled();
+    });
+
+    it("accepts a long name when the server sets no key limit", async () => {
+      const wrapper = mountComp();
+      await flushPromises();
+
+      const form = getForm(wrapper);
+      form.setFieldValue("name", "x".repeat(300));
+      form.setFieldValue("stream_type", "logs");
+      await nextTick();
+      await submit(wrapper);
+
+      expect(mockCreateStream).toHaveBeenCalled();
+    });
+
     it("rejects a whitespace-only name (regex rejects raw whitespace)", async () => {
       const wrapper = mountComp();
       await flushPromises();

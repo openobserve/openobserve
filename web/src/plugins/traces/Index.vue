@@ -2292,7 +2292,8 @@ const fromAssistant = () => router.currentRoute.value.query.type === "ai_chat_qu
 // A service link lands on the catalog, which loads its own rows once the stream and handoff change.
 const serviceLinked = () => typeof router.currentRoute.value.query.service === "string";
 
-// A second assistant link to the open page changes only its query, so the reused page re-applies on the nonce.
+// A link to the open page (a second assistant link, Service Versions evidence) changes only its query,
+// so the reused page re-applies on the nonce.
 watch(
   () => router.currentRoute.value.query.t,
   async (nonce, previous) => {
@@ -2304,9 +2305,36 @@ watch(
       await loadPageData();
     } else if (serviceLinked()) {
       restoreUrlQueryParams();
+    } else if (fromEvidence()) {
+      await applyEvidenceLink();
     }
   },
 );
+
+// Service Versions evidence names itself, so the page can treat the link as a click to see its spans.
+const fromEvidence = () => router.currentRoute.value.query.type === "service_versions";
+
+// The link runs even over a staged edit or an open Drill down, and its run replaces the link's history
+// entry, so Back leaves the page and Forward survives.
+async function applyEvidenceLink() {
+  // A search still streaming could finish with a server clamp and move the link's range to its own.
+  cancelMainSearch();
+  drillDownHeldBySql.value = false;
+  drillDownPending.value = false;
+  if (drillDownActive.value) {
+    searchResultRef.value?.closeDrillDown?.();
+    drillDownActive.value = false;
+  }
+  restoreUrlQueryParams();
+  // A mounted picker reads its dates only on mount, so it takes the link's range here.
+  await syncSavedViewDateTime(searchObj.data.datetime);
+  replaceNextUrlWrite = true;
+  try {
+    await loadPageData({ forceRun: true });
+  } finally {
+    replaceNextUrlWrite = false;
+  }
+}
 
 /** `leftOrg`: the org an org switch left; a URL still on that org is the page's own sync, not a shared link. */
 async function loadPageData({ leftOrg = "", forceRun = false } = {}) {
@@ -2433,7 +2461,15 @@ async function initializePage() {
     console.error("Failed to load the traces parser", e),
   );
   if (generation !== pageGeneration) return;
-  if (!searchObj.loading) {
+  if (!searchObj.loading && fromEvidence()) {
+    // A first landing on an evidence link runs it and replaces its entry, as on an open page.
+    replaceNextUrlWrite = true;
+    try {
+      await loadPageData({ leftOrg, forceRun: true });
+    } finally {
+      replaceNextUrlWrite = false;
+    }
+  } else if (!searchObj.loading) {
     await loadPageData({ leftOrg });
   } else {
     searchObj.loadingStream = false;
@@ -2549,7 +2585,9 @@ onActivated(async () => {
   }
 
   if (reloaded) return;
-  if (queryChanged) {
+  if (queryChanged && fromEvidence()) {
+    await applyEvidenceLink();
+  } else if (queryChanged) {
     restoreUrlQueryParams();
     await loadPageData();
   } else if (rerunSearch) {
@@ -2624,8 +2662,11 @@ function restoreUrlQueryParams({ keepDraft = true } = {}) {
       keepDraft && !fromAssistant() && sql && text === searchObj.data.appliedEditorValue;
     const shown = draftOverRun ? String(searchObj.data.editorValue ?? "") : text;
     // The page's own URL keeps the SQL text it set aside; any other text is new intent.
+    // Evidence is always new intent, so stored SQL must not come back over its filter.
     const own =
-      (text === searchObj.data.editorValue || draftOverRun) && sql === !!searchObj.meta.sqlMode;
+      !fromEvidence() &&
+      (text === searchObj.data.editorValue || draftOverRun) &&
+      sql === !!searchObj.meta.sqlMode;
     normalizeTracesView(
       view,
       own ? { kind: "move", sql: sql ? shown : undefined } : { kind: "open", text, sqlMode: sql },

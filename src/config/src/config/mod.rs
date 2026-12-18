@@ -3859,8 +3859,6 @@ pub struct DiskCache {
     // queries read them directly from object storage. default 0 means no limit
     #[env_config(name = "ZO_DISK_CACHE_MAX_AGE_DAYS", default = 0)]
     pub max_age_days: i64,
-    #[env_config(name = "ZO_DISK_CACHE_MULTI_DIR", default = "")] // dir1,dir2,dir3...
-    pub multi_dir: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -5177,12 +5175,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.disk_cache.gc_size *= 1024 * 1024;
     }
 
-    if cfg.disk_cache.multi_dir.contains('/') {
-        return Err(anyhow::anyhow!(
-            "ZO_DISK_CACHE_MULTI_DIR only supports a single directory level, can not contains / "
-        ));
-    }
-
     if cfg.disk_cache.bucket_num == 0 {
         // because we validate cpu_num before this
         // we can be sure here that value is sane.
@@ -5207,14 +5199,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
             cfg.disk_cache.bucket_num = (threads as f64 * 1.5) as usize;
         }
     }
-    cfg.disk_cache.bucket_num = max(
-        cfg.disk_cache.bucket_num,
-        cfg.disk_cache
-            .multi_dir
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .count(),
-    );
     cfg.disk_cache.max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.result_max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.aggregation_max_size /= cfg.disk_cache.bucket_num;

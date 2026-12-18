@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import FunctionsToolbar from "./FunctionsToolbar.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
+import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import { makeAddFunctionSchema } from "./AddFunction.schema";
 import i18n from "@/locales";
 import { createRouter, createWebHistory } from "vue-router";
@@ -122,6 +123,17 @@ describe("FunctionsToolbar", () => {
     // readonly drops the trigger entirely — the saved name shows as plain text.
     expect(wrapper.find('[data-test="add-function-name-input-trigger"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="add-function-name-input-value"]').exists()).toBe(true);
+  });
+
+  it.each([
+    [false, "Add Function"],
+    [true, "Edit Function"],
+  ])("labels the header by mode when disableName is %s", (disableName, subtitle) => {
+    const wrapper = mountToolbar({
+      disableName,
+      transformTypeOptions: [{ label: "VRL", value: "0" }],
+    });
+    expect(wrapper.findComponent(OPageHeader).props("subtitle")).toBe(subtitle);
   });
 
   it("should render the VRL language option", () => {

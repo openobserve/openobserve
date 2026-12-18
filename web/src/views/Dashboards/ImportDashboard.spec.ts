@@ -48,7 +48,7 @@ vi.mock("@/utils/dashboard/panelValidation", () => ({
 vi.mock("@/components/dashboards/SelectFolderDropdown.vue", () => ({
   default: {
     name: "SelectFolderDropdown",
-    props: ["activeFolderId", "disabled"],
+    props: ["activeFolderId", "disabled", "loading"],
     template: '<div data-test="select-folder-dropdown"></div>',
   },
 }));
@@ -721,6 +721,42 @@ describe("ImportDashboard.vue", () => {
       await flushPromises();
 
       expect(wrapper.vm.selectedFolder).toEqual({ label: "Ops", value: "f-ops" });
+    });
+
+    it("waits for the folder list, then imports into the URL's folder", async () => {
+      const { getFoldersList } = await import("@/utils/commons");
+      let land!: () => void;
+      vi.mocked(getFoldersList).mockImplementationOnce(
+        () => new Promise<void>((resolve) => (land = resolve)) as any,
+      );
+      await routeTo("f-ops");
+      wrapper = mountComponent();
+      await flushPromises();
+      const picker = wrapper.findComponent({ name: "SelectFolderDropdown" });
+      const importButton = () => wrapper.find('[data-test="dashboard-import-submit-btn"]');
+
+      expect(picker.props("loading")).toBe(true);
+      expect(importButton().attributes("disabled")).toBeDefined();
+
+      store.state.organizationData.folders.push({ folderId: "f-ops", name: "Ops" });
+      land();
+      await flushPromises();
+
+      expect(picker.props("loading")).toBe(false);
+      expect(importButton().attributes("disabled")).toBeUndefined();
+      expect(wrapper.vm.selectedFolder).toEqual({ label: "Ops", value: "f-ops" });
+    });
+
+    it("lets Import run when the folder list fails to load", async () => {
+      const { getFoldersList } = await import("@/utils/commons");
+      vi.mocked(getFoldersList).mockRejectedValueOnce(new Error("offline"));
+      wrapper = mountComponent();
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "SelectFolderDropdown" }).props("loading")).toBe(false);
+      expect(
+        wrapper.find('[data-test="dashboard-import-submit-btn"]').attributes("disabled"),
+      ).toBeUndefined();
     });
   });
 

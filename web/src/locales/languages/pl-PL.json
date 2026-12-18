@@ -5524,6 +5524,8 @@
     "add": "Nowy strumień",
     "dataRetention": "Przechowywanie danych (w dniach)",
     "streamNameRequired": "Nazwa strumienia jest wymagana",
+    "streamNameTooLong": "Nazwa strumienia może mieć maksymalnie {max} znaków",
+    "noStatsYet": "Brak statystyk",
     "streamTypeRequired": "Wybierz typ strumienia",
     "dataRetentionMin": "Przechowywanie danych musi wynosić co najmniej 1 dzień",
     "indexType": "Typ indeksu",
@@ -6775,6 +6777,7 @@
     "uploadFile": "Prześlij plik",
     "fromUrl": "Z URL",
     "addFunction": "Dodaj funkcję",
+    "editFunction": "Edytuj funkcję",
     "import": {
       "title": "Importuj funkcję",
       "outputMessages": "Komunikaty wyjściowe",
@@ -13482,6 +13485,7 @@
       "createFailed": "Alert - {index}: Tworzenie \"{name}\" nie powiodło się --> \n Powód: {reason}",
       "unknownError": "Nieznany błąd",
       "jsonStringEmpty": "Ciąg JSON jest pusty.",
+      "nothingToImport": "Wybierz prawidłowy plik JSON lub wklej JSON do zaimportowania",
       "invalidJsonFormat": "Nieprawidłowy format JSON.",
       "invalidSemanticGroupFormat": "Nieprawidłowy format grupy semantycznej.",
       "v2ConditionFieldsRequired": "Alert - {index}: Warunek V2 musi zawierać kolumnę, operator i wartość.",
@@ -17054,6 +17058,7 @@
       "alsoMatch": "Dopasuj też {values}",
       "lead": "Co warto wiedzieć",
       "loading": {
+        "metric": "Odczytywanie etykiet {stream}.",
         "field": "Odczytywanie ostatnich zdarzeń w strumieniu {stream} w celu zasugerowania pola. Możesz też wybrać jedno teraz.",
         "label": "Odczytywanie ostatnich serii w strumieniu {stream} w celu zasugerowania etykiety. Możesz też wybrać jedną teraz.",
         "value": "Odczytywanie ostatnich wartości {field} w celu zasugerowania jednej. Możesz też wybrać jedną teraz."
@@ -17080,6 +17085,7 @@
         "waitsFieldValue": "Najpierw wybierz pole i wartość w {row}",
         "waitsLabelValue": "Najpierw wybierz etykietę i wartość w {row}",
         "waitsValue": "Najpierw wybierz wartość w {row}",
+        "fieldsFailed": "Nie udało się wczytać etykiet {stream}. Wybierz ponownie {chip}, aby spróbować jeszcze raz.",
         "waitsMeasure": "Najpierw wybierz pole w {row}",
         "aggOfMeasure": "{agg} dla {measure}",
         "aggOfRate": "{agg} dla {metric} na sekundę"
@@ -20532,7 +20538,7 @@
       "cancel": "Anuluj",
       "changeStreamMessage": "Spowoduje to również aktualizację strumienia w zakładce Trace/Spany i zresetowanie istniejącego zapytania.",
       "errorGettingFunctions": "Błąd podczas pobierania funkcji",
-      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji{message}",
+      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji: {message}",
       "linkQueryUnreadable": "Nie udało się odczytać zapytania z tego linku",
       "errorGettingStreams": "Błąd podczas pobierania strumieni",
       "errorLoadingStreams": "Błąd podczas ładowania strumieni",
@@ -42239,6 +42245,8 @@
       "lastRun": "Ostatnie uruchomienie zakończyło się {time}, trwało {took} i objęło {covered} z {total} strumieni.",
       "storedNote": "Wyniki są przechowywane we własnych strumieniach tej organizacji. Doradca nie wysyła powiadomień i sam niczego nie zmienia.",
       "rulesHeading": "Jak powstają ustalenia",
+      "patternRuleLabel": "Wzorzec logów",
+      "patternRule": "Logi. 20 największych grup w próbkowanym polu wyszukiwania pełnotekstowego zawierającym najwięcej tekstu. Wyświetlane, gdy jego warunek pasuje do wszystkich jego własnych próbkowanych wierszy, a inne wiersze stanowią co najwyżej 5% jego dopasowań",
       "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie."
     },
     "rule": {
@@ -42335,6 +42343,9 @@
       "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name} w tym strumieniu, aby odrzucić te wiersze. Zajmuje jedyny slot potoku tego strumienia.",
       "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
       "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreateField": "Advisor zapisuje funkcję {function}, która usuwa to pole, a następnie tworzy potok w czasie rzeczywistym {name} w tym strumieniu, aby ją uruchomić. Zajmuje jedyny slot potoku tego strumienia.",
+      "pipelineExtendField": "Advisor usuwa to pole w swojej funkcji {function}, uruchamianej przez swój potok {name}.",
+      "pipelineAutoNoteField": "Advisor sam zapisuje tę funkcję: usuwa pole z każdego rekordu. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
     },

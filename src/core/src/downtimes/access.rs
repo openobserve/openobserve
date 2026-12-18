@@ -203,14 +203,14 @@ pub async fn retain_listable_folders(
 }
 
 /// Moves the folder tuple; writing a tuple that exists fails, so an unchanged folder is skipped.
-pub async fn reparent(id: &str, from: &str, to: &str) {
+pub async fn reparent(org: &str, id: &str, from: &str, to: &str) {
     if from == to || !o2_openfga::config::get_config().enabled {
         return;
     }
     let downtime = get_ofga_type("downtimes");
     let folder = get_ofga_type("downtime_folders");
-    set_parent_relation(id, &downtime, to, &folder).await;
-    remove_parent_relation(id, &downtime, from, &folder).await;
+    set_parent_relation(org, id, &downtime, to, &folder).await;
+    remove_parent_relation(org, id, &downtime, from, &folder).await;
 }
 
 async fn bounded_checks<T, F, Fut>(items: impl IntoIterator<Item = T>, check: F) -> Vec<Fut::Output>
