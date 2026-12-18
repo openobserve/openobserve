@@ -55,7 +55,6 @@ pub enum FolderType {
     Alerts,
     Reports,
     Synthetics,
-    Workflows,
     Prompts,
     Downtimes,
 }
@@ -110,7 +109,6 @@ impl From<FolderType> for config::meta::folder::FolderType {
             FolderType::Alerts => Self::Alerts,
             FolderType::Reports => Self::Reports,
             FolderType::Synthetics => Self::Synthetics,
-            FolderType::Workflows => Self::Workflows,
             FolderType::Prompts => Self::Prompts,
             FolderType::Downtimes => Self::Downtimes,
         }

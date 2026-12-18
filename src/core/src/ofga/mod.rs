@@ -73,13 +73,11 @@ struct PendingMigrations {
     anomaly_detection: bool,
     online_eval: bool,
     billing_group: bool,
-    workflows: bool,
     synthetics: bool,
     stream_names: bool,
     oncall: bool,
     annotation_queues_datasets: bool,
     llm_workbench: bool,
-    workflow_folders: bool,
     synthetic_environments: bool,
     prompts: bool,
     prompt_folders: bool,
@@ -116,10 +114,8 @@ impl PendingMigrations {
             llm_workbench: true,
             billing_group: true,
             synthetics: true,
-            workflows: true,
             oncall: true,
             annotation_queues_datasets: true,
-            workflow_folders: true,
             synthetic_environments: true,
             prompts: true,
             prompt_folders: true,
@@ -496,16 +492,6 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
-    if pending.workflow_folders {
-        match migrations::migrate_workflow_folders().await {
-            Ok(_) => {
-                log::info!("[OFGA:Local] Workflow folders migrated to openfga");
-            }
-            Err(e) => {
-                log::error!("[OFGA:Local] Error migrating workflow folders to openfga: {e}");
-            }
-        }
-    }
     if pending.prompt_folders {
         match migrations::migrate_prompt_folders().await {
             Ok(_) => {
@@ -628,9 +614,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     if pending.synthetics {
         keys.extend(["synthetic_folder", "synthetics"]);
     }
-    if pending.workflows {
-        keys.push("workflows");
-    }
     // Without the org-ownership tuple, `viewer from owningOrg` and `allowed_user
     // from owningOrg` resolve to nothing, so every non-admin in an existing org
     // would still be denied on-call — the defect this model version fixes.
@@ -639,9 +622,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     }
     if pending.annotation_queues_datasets {
         keys.extend(["annotation_queues", "datasets"]);
-    }
-    if pending.workflow_folders {
-        keys.push("workflow_folder");
     }
     if pending.synthetic_environments {
         keys.push("synthetic_environment");
@@ -895,12 +875,10 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
     let v0_0_34 = version_compare::Version::from("0.0.34").unwrap();
     let v0_0_35 = version_compare::Version::from("0.0.35").unwrap();
     let v0_0_36 = version_compare::Version::from("0.0.36").unwrap();
-    let v0_0_37 = version_compare::Version::from("0.0.37").unwrap();
     let v0_0_38 = version_compare::Version::from("0.0.38").unwrap();
     let v0_0_39 = version_compare::Version::from("0.0.39").unwrap();
     let v0_0_42 = version_compare::Version::from("0.0.42").unwrap();
     let v0_0_46 = version_compare::Version::from("0.0.46").unwrap();
-    let v0_0_47 = version_compare::Version::from("0.0.47").unwrap();
     let v0_0_48 = version_compare::Version::from("0.0.48").unwrap();
     let v0_0_50 = version_compare::Version::from("0.0.50").unwrap();
     let v0_0_51 = version_compare::Version::from("0.0.51").unwrap();
@@ -981,10 +959,6 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] synthetics permissions migration needed");
         pending.synthetics = true;
     }
-    if existing_model_version < v0_0_37 {
-        log::info!("[OFGA:Local] workflows permissions migration needed");
-        pending.workflows = true;
-    }
     if existing_model_version < v0_0_38 {
         log::info!("[OFGA:Local] stream names migration needed");
         pending.stream_names = true;
@@ -1005,11 +979,7 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] on-call permissions migration needed");
         pending.oncall = true;
     }
-    if existing_model_version < v0_0_47 {
-        log::info!("[OFGA:Local] workflow folders permissions migration needed");
-        pending.workflow_folders = true;
-    }
-    // 0.0.48: 0.0.47 (workflow folders) is the last version enterprise main shipped.
+    // 0.0.48: 0.0.47 is the last version enterprise main shipped.
     if existing_model_version < v0_0_48 {
         log::info!("[OFGA:Local] synthetic environments permissions migration needed");
         pending.synthetic_environments = true;
@@ -1253,10 +1223,8 @@ mod tests {
             "billing_group",
             "synthetic_folder",
             "synthetics",
-            "workflows",
             "oncall",
             "oncall_responses",
-            "workflow_folder",
             "synthetic_environment",
             "prompts",
             "prompt_labels",
@@ -1300,7 +1268,7 @@ mod tests {
         // No DB sweep may ride along: only the ownership tuples are re-written.
         let pending = pending_migrations("0.0.63", "0.0.62");
         assert!(!pending.alert_folders && !pending.report_folders && !pending.pipeline);
-        assert!(!pending.prompt_folders && !pending.workflow_folders && !pending.stream_names);
+        assert!(!pending.prompt_folders && !pending.stream_names);
         assert!(!pending.anomaly_detection);
         assert!(pending.writes_pipeline_tuples());
         assert!(pending.writes_alert_folder_tuples() && pending.writes_report_folder_tuples());

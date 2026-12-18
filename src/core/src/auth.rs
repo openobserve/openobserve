@@ -37,7 +37,7 @@ use {crate::users::get_user, db::user::is_root_user, o2_openfga::meta::mapping::
 
 pub const V2_API_PREFIX: &str = "v2";
 /// Modules routed as `/v2/{org_id}/{module}`; any other path names its org in the first segment.
-pub const V2_ORG_MODULES: [&str; 13] = [
+pub const V2_ORG_MODULES: [&str; 12] = [
     "ai",
     "alerts",
     "alert_leases",
@@ -46,7 +46,6 @@ pub const V2_ORG_MODULES: [&str; 13] = [
     "synthetics",
     "incidents",
     "downtimes",
-    "workflows",
     "alert_calibration",
     "fleets",
     "autoobserve",
