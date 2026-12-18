@@ -2239,6 +2239,12 @@ export default defineComponent({
             return true;
           }
 
+          // With no field there is nothing to ask for, and no query can be built for a typed search.
+          if (!variableObject.query_data?.field) {
+            markLoadEnded(variableObject);
+            return true;
+          }
+
           try {
             const queryContext: any = await buildQueryContext(variableObject, searchText);
 
