@@ -45,6 +45,7 @@ vi.mock("@/utils/zincutils", () => ({
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { IncompleteSearchError } from "@/utils/searchComplete";
 import { useLLMStreamQuery } from "./useLLMStreamQuery";
 import { budgetSpend, type BudgetDef } from "@/utils/alerts/aiBudgets";
 
@@ -323,6 +324,40 @@ describe("useLLMStreamQuery — executeQuery: error handling", () => {
     callbacks.error(payload, raw);
 
     await expect(promise).rejects.toMatchObject({ status: 500, code: 99, raw });
+  });
+});
+
+// A caller merging several searches must not take a partial one as every row.
+describe("useLLMStreamQuery — executeQuery: incomplete answers", () => {
+  const partialMeta = {
+    type: "search_response_metadata",
+    content: { results: { is_partial: true, hits: [] } },
+  };
+  const hits = { type: "search_response_hits", content: { results: { hits: [{ a: 1 }] } } };
+  it.each([
+    ["a partial result", [partialMeta, hits], { partial: false }],
+    [
+      "a result with a function error",
+      [
+        {
+          type: "search_response_metadata",
+          content: { results: { function_error: ["vrl"], hits: [] } },
+        },
+        hits,
+      ],
+      { partial: false },
+    ],
+    ["a body cut before its end marker", [hits], { partial: true }],
+  ])("rejects %s only when asked to", async (_name, events, end) => {
+    const { executeQuery } = useLLMStreamQuery();
+    const strict = executeQuery("SELECT *", 1, 2, "traces", { rejectIncomplete: true });
+    const lenient = executeQuery("SELECT *", 1, 2);
+    for (const [, callbacks] of mockFetchQueryDataWithHttpStream.mock.calls) {
+      for (const e of events) callbacks.data(null, e);
+      callbacks.complete(null, end);
+    }
+    await expect(strict).rejects.toBeInstanceOf(IncompleteSearchError);
+    await expect(lenient).resolves.toEqual([{ a: 1 }]);
   });
 });
 

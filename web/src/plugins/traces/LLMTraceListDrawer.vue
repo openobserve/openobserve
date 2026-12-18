@@ -75,7 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -90,10 +90,11 @@ import { messagesFromInput } from "./threadView.utils";
 import { traceStatus } from "./llmTraceOutcome";
 import { MODEL_SERIES_SQL } from "./config/llmInsightsPanels";
 import {
+  loadTraceList,
   TRACE_LIST_LIMIT,
-  traceListSql,
   traceRowTimeFormat,
   type TraceListSelection,
+  whileCurrent,
 } from "./llmInsightsDrill";
 
 const props = defineProps<{
@@ -149,18 +150,33 @@ function firstQuestion(input: unknown): string {
   return messagesFromInput(input).find((m) => m.role === "user" && m.content)?.content ?? "";
 }
 
+/** Grouping every span by trace runs out of memory on a long window, so the list reads only the traces that can rank. */
+function traceRows(sel: TraceListSelection, mine: number): Promise<any[]> {
+  return loadTraceList(
+    props.stream,
+    sel,
+    props.scope,
+    whileCurrent(
+      () => mine === seq,
+      (sql, rejectIncomplete) =>
+        executeQuery(sql, sel.startTime, sel.endTime, "traces", { rejectIncomplete }) as Promise<
+          any[]
+        >,
+    ),
+  );
+}
+
 async function load() {
   const sel = props.selection;
-  if (!props.open || !sel || !props.stream) return;
   const mine = ++seq;
+  if (!props.open || !sel || !props.stream) {
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   failed.value = false;
   try {
-    const hits = (await executeQuery(
-      traceListSql(props.stream, sel, props.scope),
-      sel.startTime,
-      sel.endTime,
-    )) as any[];
+    const hits = await traceRows(sel, mine);
     if (mine !== seq) return;
     rows.value = hits.map((h) => ({
       ...h,
@@ -178,6 +194,8 @@ async function load() {
 }
 
 watch(() => [props.open, props.selection, props.scope, props.stream], load, { immediate: true });
+// A closed or unmounted drawer must start no further search for its last load.
+onBeforeUnmount(() => seq++);
 watch(
   () => props.open,
   (open) => {
