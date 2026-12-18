@@ -20,6 +20,7 @@ const DAY_MICROS = 86_400_000_000;
 export const OBJECT_KINDS = [
   "dashboard",
   "alert",
+  "slo",
   "pipeline",
   "anomaly_detection",
   "saved_views",

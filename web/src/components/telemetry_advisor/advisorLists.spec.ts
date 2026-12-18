@@ -15,21 +15,28 @@
 
 import { nextTick, ref, type Component } from "vue";
 import { flushPromises, shallowMount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { queryClient } from "@/composables/query/queryClient";
 import { telemetryAdvisorKeys } from "@/services/telemetry_advisor.querykeys";
 import TelemetryAdvisor from "@/views/TelemetryAdvisor.vue";
 import AdvisorApplied from "./AdvisorApplied.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import AdvisorOverview from "./AdvisorOverview.vue";
+import AdvisorRedactAction from "./AdvisorRedactAction.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import AdvisorSensitiveTable from "./AdvisorSensitiveTable.vue";
+import AdvisorStreamDetail from "./AdvisorStreamDetail.vue";
 import AdvisorStreamList from "./AdvisorStreamList.vue";
 
-const { api, toast } = vi.hoisted(() => ({
+const { api, toast, route } = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
   api: {
     getConfig: vi.fn(),
     summary: vi.fn(),
@@ -55,7 +62,7 @@ vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }))
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
 vi.mock("vue-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-router")>()),
-  useRoute: () => ({ query: {} }),
+  useRoute: () => route,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
@@ -75,7 +82,6 @@ const TABLE_WITH_ROWS = {
 let cleanup: (() => void) | undefined;
 
 function mountList(component: Component, props = {}, stubs = {}) {
-  api.summary.mockResolvedValue({ data: { last_run: null, window_days: 7, open_by_kind: {} } });
   const wrapper = shallowMount(component, {
     props,
     global: { stubs },
@@ -86,6 +92,11 @@ function mountList(component: Component, props = {}, stubs = {}) {
   };
   return { wrapper };
 }
+
+beforeEach(() => {
+  route.query = {};
+  api.summary.mockResolvedValue({ data: { last_run: null, window_days: 7, open_by_kind: {} } });
+});
 
 afterEach(() => {
   cleanup?.();
@@ -139,7 +150,11 @@ describe("Advisor lists", () => {
       measured_at: 1,
     };
     api.findings.mockResolvedValue({ data: { items: [finding], total: 1 } });
-    const { wrapper } = mountList(AdvisorSensitiveTable, {}, { OTable: TABLE_WITH_ROWS });
+    const { wrapper } = mountList(
+      AdvisorSensitiveTable,
+      {},
+      { OTable: TABLE_WITH_ROWS, AdvisorRedactAction: false },
+    );
     await flushPromises();
     const redact = () =>
       wrapper
@@ -161,6 +176,94 @@ describe("Advisor lists", () => {
     await flushPromises();
     expect(mark().exists()).toBe(false);
     expect(redact()).toBeDefined();
+  });
+
+  it("names the main action of each kind and keeps the others in the menu", async () => {
+    const finding = (kind: string, stream_type = "logs") => ({
+      kind,
+      stream_type,
+      finding_key: kind + stream_type,
+      stream_name: kind + stream_type,
+      field: "f",
+      evidence: "",
+      ignore: null,
+      measured_at: 1,
+    });
+    api.findings.mockResolvedValue({
+      data: {
+        items: [
+          finding("unused_stream", "metrics"),
+          finding("unused_stream"),
+          finding("index_remove"),
+          finding("sensitive_field"),
+        ],
+        total: 4,
+      },
+    });
+    const slot = { template: '<div><slot name="trigger" /><slot /></div>' };
+    const { wrapper } = mountList(
+      AdvisorOverview,
+      {},
+      { OTable: TABLE_WITH_ROWS, ODropdown: slot },
+    );
+    await flushPromises();
+    const actions = wrapper
+      .findAll('[data-test^="o2-table-row-"]')
+      .map((el) => el.attributes("data-test")!.replace(/^o2-table-row-(action-)?/, ""));
+    expect(actions).toEqual([
+      ...["drop", "more-actions", "retention-menu", "open-menu", "ignore-menu"],
+      ...["retention", "more-actions", "open-menu", "ignore-menu"],
+      ...["open", "more-actions", "ignore-menu"],
+      ...["more-actions", "open-menu", "ignore-menu"],
+    ]);
+    expect(wrapper.findAllComponents(AdvisorRedactAction)).toHaveLength(1);
+  });
+
+  it.each([
+    [403, false],
+    [200, true],
+  ])("when the findings answer %s, shows the zero count: %s", async (status, shown) => {
+    if (status === 200) api.findings.mockResolvedValue({ data: { items: [], total: 0 } });
+    else api.findings.mockRejectedValue({ response: { status } });
+    const { wrapper } = mountList(
+      AdvisorOverview,
+      {},
+      { OTable: { template: '<div><slot name="toolbar" /></div>' } },
+    );
+    await flushPromises();
+    expect(wrapper.find('[data-test="telemetry-advisor-overview-kind"]').exists()).toBe(shown);
+  });
+
+  it("filters the tracked rules by the search text", async () => {
+    const rule = { kind: "field", path: "pipeline", condition_text: null, registered_by: null };
+    api.rules.mockResolvedValue({
+      data: [
+        { ...rule, id: "1", stream_name: "shop", field: "email" },
+        { ...rule, id: "2", stream_name: "jobs", field: "debug" },
+      ],
+    });
+    const { wrapper } = mountList(
+      AdvisorApplied,
+      {},
+      {
+        OTable: {
+          name: "OTable",
+          props: ["data"],
+          template: '<div><slot name="toolbar" /><slot name="empty" /></div>',
+        },
+      },
+    );
+    await flushPromises();
+    const shown = () =>
+      (wrapper.getComponent({ name: "OTable" }).props("data") as { id: string }[]).map((r) => r.id);
+    const search = wrapper.getComponent(OSearchInput);
+    search.vm.$emit("update:modelValue", "EMAIL");
+    await nextTick();
+    expect(shown()).toEqual(["1"]);
+    search.vm.$emit("update:modelValue", "nothing");
+    await nextTick();
+    expect(shown()).toEqual([]);
+    expect(wrapper.getComponent(OEmptyState).props("filtered")).toBe(true);
   });
 
   it("shows the header and pager while rules load, and neither over an empty list", async () => {
@@ -225,4 +328,19 @@ describe("TelemetryAdvisor tabs", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="telemetry-advisor-tab-logs"]').exists()).toBe(shown);
   });
+
+  it.each([
+    [true, true],
+    [false, false],
+  ])(
+    "with enabled=%s and a stream in the URL, opens only the stream page: %s",
+    async (enabled, open) => {
+      route.query = { tab: "logs", stream: "app" };
+      api.getConfig.mockResolvedValue({ data: { enabled } });
+      const { wrapper } = mountList(TelemetryAdvisor);
+      await flushPromises();
+      expect(wrapper.findComponent(AdvisorStreamDetail).exists()).toBe(open);
+      expect(wrapper.findComponent(OPageLayout).exists()).toBe(!open);
+    },
+  );
 });

@@ -29,18 +29,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
           t("telemetryAdvisor.period.values")
         }}</OText>
-        <OButton
+        <ORefreshButton
+          layout="inline"
           variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
+          :last-run-at="ranAt"
           :disabled="!selected"
           :loading="live.state.value === 'running'"
-          :aria-label="t('telemetryAdvisor.refresh')"
           data-test="telemetry-advisor-values-refresh"
           @click="pick(selected)"
-        >
-          <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-        </OButton>
+        />
         <AdvisorAboutButton
           :label="t('telemetryAdvisor.values.about')"
           data-test="telemetry-advisor-values-about"
@@ -50,8 +47,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div class="px-page-edge flex min-h-0 flex-1 gap-4 overflow-y-auto py-3 max-md:flex-col">
         <div class="flex w-72 shrink-0 flex-col gap-2 max-md:w-full">
+          <OSearchInput
+            v-model="search"
+            :placeholder="t('telemetryAdvisor.fields.search')"
+            data-test="telemetry-advisor-values-search"
+          />
           <OTable
-            :data="valueFields"
+            :data="shownFields"
             :columns="fieldColumns"
             row-key="field"
             pagination="none"
@@ -67,8 +69,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #empty>
               <OEmptyState
                 size="inline"
-                icon="info"
-                :title="t('telemetryAdvisor.values.noFields')"
+                :icon="search ? undefined : 'info'"
+                :title="
+                  search
+                    ? t('telemetryAdvisor.fields.empty')
+                    : t('telemetryAdvisor.values.noFields')
+                "
+                :filtered="!!search"
+                :action-label="search ? t('emptyState.filtered.action') : undefined"
+                @action="search = ''"
               />
             </template>
           </OTable>
@@ -112,7 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="!row.other"
                 variant="ghost"
                 size="icon-sm"
-                icon-left="block"
+                icon-left="delete"
                 :data-test="`telemetry-advisor-values-drop-${row.key}`"
                 @click="openDrop(valueTarget(stream, selected, row.key))"
               >
@@ -143,6 +152,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OEmptyState
                 preset="load-error"
                 size="inline"
+                :action-label="t('telemetryAdvisor.retry')"
                 :description="raw(message)"
                 @action="pick(selected)"
               />
@@ -163,6 +173,8 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
@@ -195,7 +207,16 @@ const {
   () => props.stream,
 );
 const valueFields = computed(() => sampleQuery.data.value?.fields ?? []);
+const search = ref("");
+const shownFields = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  return valueFields.value.filter((f) => f.field.toLowerCase().includes(q));
+});
 const live = useAdvisorLiveSearch(() => orgId.value);
+const ranAt = ref<number | null>(null);
+watch(live.state, (state) => {
+  if (state === "done") ranAt.value = Date.now();
+});
 const selected = ref("");
 
 const pick = (field: string) => {
@@ -244,7 +265,7 @@ const valueColumns = computed<OTableColumnDef<LiveGroup>[]>(() => [
     size: 80,
     meta: { align: "right" },
   },
-  { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
+  { id: "actions", header: t("common.actions"), isAction: true, meta: { actionCount: 2 } },
 ]);
 
 const openLogs = (value: string | null) =>

@@ -49,6 +49,16 @@ export function subTabsOf(
 export const resolveTab = (query: LocationQuery): AdvisorTab =>
   TABS.includes(query.tab as AdvisorTab) ? (query.tab as AdvisorTab) : "overview";
 
+/** The list tab at `back`, the previous in-app address; `fallback` when that was not an Advisor list. */
+export function listTabBefore(back: unknown, fallback: AdvisorTab): AdvisorTab {
+  if (typeof back !== "string") return fallback;
+  const [path, search] = back.split("?");
+  const query = new URLSearchParams(search);
+  return path.endsWith("/advisor") && !query.has("stream")
+    ? resolveTab({ tab: query.get("tab") })
+    : fallback;
+}
+
 export const isStreamType = (tab: string): tab is AdvisorStreamType =>
   STREAM_TYPES.includes(tab as AdvisorStreamType);
 

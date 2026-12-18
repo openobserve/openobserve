@@ -21,10 +21,11 @@ import i18n from "@/locales";
 import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
 import AdvisorStreamDetail from "./AdvisorStreamDetail.vue";
 
-const { findings, streams, summary, replace } = vi.hoisted(() => ({
+const { findings, streams, summary, push, replace } = vi.hoisted(() => ({
   findings: vi.fn(),
   streams: vi.fn(),
   summary: vi.fn(),
+  push: vi.fn(),
   replace: vi.fn(),
 }));
 const route = reactive({
@@ -42,7 +43,7 @@ vi.mock("@/composables/telemetryAdvisor/useAdvisorRights", () => ({
 vi.mock("vue-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("vue-router")>()),
   useRoute: () => route,
-  useRouter: () => ({ push: vi.fn(), replace }),
+  useRouter: () => ({ push, replace }),
 }));
 vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/services/telemetry_advisor")>();
@@ -62,7 +63,15 @@ function render(items: object[], sub: string) {
     props: { streamType: "logs", stream: "app" },
     global: {
       plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
-      stubs: { OTabs: slot, OTab: slot },
+      stubs: {
+        OTabs: slot,
+        OTab: slot,
+        OPageLayout: {
+          props: ["title", "back"],
+          template: `<div><h1>{{ title }}</h1><button data-test="back" @click="back.onClick" />
+            <slot name="header-tabs" /><slot /></div>`,
+        },
+      },
     },
   });
 }
@@ -90,6 +99,23 @@ describe("AdvisorStreamDetail", () => {
     await flushPromises();
     expect(replace).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ query: expect.objectContaining({ stream: "app", sub: "usage" }) }),
+    );
+    wrapper.unmount();
+  });
+
+  it("is titled by the stream and goes back to the list it was opened from", async () => {
+    const wrapper = render([], "usage");
+    await flushPromises();
+    expect(wrapper.get("h1").text()).toBe("app");
+    window.history.replaceState({ back: "/advisor?org_identifier=acme&tab=sensitive" }, "");
+    await wrapper.get('[data-test="back"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { org_identifier: "acme", tab: "sensitive" } }),
+    );
+    window.history.replaceState(null, "");
+    await wrapper.get('[data-test="back"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { org_identifier: "acme", tab: "logs" } }),
     );
     wrapper.unmount();
   });

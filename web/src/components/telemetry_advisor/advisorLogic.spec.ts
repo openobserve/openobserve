@@ -30,6 +30,7 @@ import {
 } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
 import {
+  listTabBefore,
   openBreakdown,
   patternWhere,
   streamSettingsLocation,
@@ -135,6 +136,14 @@ describe("label merge", () => {
 });
 
 describe("routes and links", () => {
+  it("names the list tab the previous address shows, or the fallback for any other page", () => {
+    expect(listTabBefore("/advisor?org_identifier=o&tab=applied", "logs")).toBe("applied");
+    expect(listTabBefore("/advisor?org_identifier=o", "logs")).toBe("overview");
+    expect(listTabBefore("/advisor?tab=logs&stream=app", "metrics")).toBe("metrics");
+    expect(listTabBefore("/logs?tab=applied", "traces")).toBe("traces");
+    expect(listTabBefore(null, "logs")).toBe("logs");
+  });
+
   it("opens a stream's settings on Configuration only when asked, for Shorten retention", () => {
     expect(streamSettingsLocation("o", "logs", "app", "configuration")).toEqual({
       name: "logstreams",

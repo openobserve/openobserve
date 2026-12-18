@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="ghost"
               size="icon-sm"
-              icon-left="block"
+              icon-left="delete"
               tabindex="-1"
               :data-test="`telemetry-advisor-patterns-drop-${row.pattern_key}`"
               @click.stop="openDrop(row.target, row.template)"
@@ -188,6 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               preset="load-error"
               size="inline"
+              :action-label="t('telemetryAdvisor.retry')"
               :description="raw(message)"
               @action="refresh"
             />
@@ -356,6 +357,6 @@ const columns = computed<OTableColumnDef<PatternView>[]>(() => [
     size: 130,
     meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.estRows7dHelp") },
   },
-  { id: "actions", header: raw(""), isAction: true, meta: { actionCount: 2 } },
+  { id: "actions", header: t("common.actions"), isAction: true, meta: { actionCount: 2 } },
 ]);
 </script>

@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     size="md"
     :title="t('telemetryAdvisor.redaction.title')"
     :form-id="formId"
-    :primary-button-label="t('telemetryAdvisor.redaction.confirm')"
+    :primary-button-label="t('telemetryAdvisor.redaction.redact')"
     :secondary-button-label="t('common.cancel')"
     data-test="telemetry-advisor-redaction-dialog"
     @update:open="emit('update:open', $event)"

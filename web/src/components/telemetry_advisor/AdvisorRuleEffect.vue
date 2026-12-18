@@ -32,8 +32,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText class="text-text-secondary block text-xs">{{ subTitle }}</OTruncatedText>
     </template>
     <div class="flex flex-col gap-4">
-      <section v-if="rule.condition_text" class="flex flex-col gap-1">
-        <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.condition") }}</OText>
+      <section v-if="rule.condition_text" class="flex flex-col gap-2">
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.rule.condition") }}</AdvisorSectionTitle>
         <OText
           variant="mono"
           as="p"
@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default rounded-surface flex flex-col gap-2 border p-4"
           data-test="telemetry-advisor-effect-daily"
         >
-          <OText variant="label" as="h3">{{ chartTitle }}</OText>
+          <AdvisorSectionTitle>{{ chartTitle }}</AdvisorSectionTitle>
           <OSkeleton v-if="daily.state.value !== 'done'" class="rounded-default h-32 w-full" />
           <AdvisorDailyChart
             v-else
@@ -189,6 +189,7 @@ import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRuleEffectQuery } from "@/services/telemetry_advisor.queries";
 import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveSearch";
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { bytesPerUnit, dailyQuantities, effectOf, measured, type Effect } from "./advisorRule";
 
 type CardTone = "success-soft" | "amber-soft" | "default-soft";

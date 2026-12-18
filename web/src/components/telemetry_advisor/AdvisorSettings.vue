@@ -20,19 +20,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :subtitle="t('telemetryAdvisor.settings.subtitle')"
     icon="data-usage"
     :back="{ label: t('telemetryAdvisor.title'), onClick: openPage }"
-    scroll
+    bleed
     data-test="telemetry-advisor-settings"
   >
-    <div class="flex flex-col gap-4">
-      <div v-if="configQuery.isPending.value" class="flex flex-col gap-3">
-        <OSkeleton class="rounded-default h-14 w-full" />
-        <OSkeleton class="rounded-default h-14 w-full" />
-      </div>
-      <OBanner
-        v-else-if="configQuery.isError.value"
-        variant="error"
-        data-test="telemetry-advisor-settings-load-error"
-      >
+    <OContent v-if="configQuery.isError.value && !config" y>
+      <OBanner variant="error" data-test="telemetry-advisor-settings-load-error">
         {{ raw(serverMessage(configQuery.error.value)) }}
         <template #actions>
           <OButton variant="outline" size="sm" @click="reload">{{
@@ -40,54 +32,62 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}</OButton>
         </template>
       </OBanner>
-      <template v-else-if="config">
-        <AdvisorSettingsForm
-          :key="config.updated_at"
-          :config="config"
-          :saved-at="savedAt"
-          @saved="sessionSavedAt = $event"
+    </OContent>
+    <AdvisorSettingsForm
+      v-else
+      :key="orgId"
+      :config="config"
+      :saved-at="savedAt"
+      @saved="sessionSavedAt = $event"
+    >
+      <template #run>
+        <OSettingRow
+          control-at="end"
+          :label="t('telemetryAdvisor.settings.lastRunLabel')"
+          :loading="!config"
+          data-test="telemetry-advisor-settings-run-row"
         >
-          <div class="flex flex-col gap-3">
-            <div class="flex flex-wrap items-center gap-3">
-              <OButton
-                variant="outline"
-                size="sm-action"
-                icon-left="play-arrow"
-                :loading="run.isPending.value"
-                :disabled="!config.enabled || !config.can_run"
-                data-test="telemetry-advisor-settings-run"
-                @click="runNow"
-              >
-                {{ t("telemetryAdvisor.settings.runNow") }}
-              </OButton>
-              <OText variant="meta" as="span" data-test="telemetry-advisor-settings-last-run">{{
-                lastRunLine
-              }}</OText>
-            </div>
-            <OText
-              v-if="!config.can_run"
-              variant="meta"
-              as="p"
-              data-test="telemetry-advisor-settings-run-denied"
-            >
+          <template #description>
+            <OSkeleton v-if="summaryQuery.isPending.value" type="text" class="w-60" />
+            <div v-else data-test="telemetry-advisor-settings-last-run">{{ lastRunLine }}</div>
+            <div v-if="config && !config.can_run" data-test="telemetry-advisor-settings-run-denied">
               {{ t("telemetryAdvisor.noPostRight") }}
-            </OText>
-            <OText v-else-if="!config.enabled" variant="meta" as="p">
+            </div>
+            <div v-else-if="config && !config.enabled">
               {{ t("telemetryAdvisor.settings.runNeedsEnabled") }}
-            </OText>
-            <OBanner v-if="lastRun?.error" variant="warning" dense>
-              {{ t("telemetryAdvisor.status.failed", { error: raw(lastRun.error) }) }}
-            </OBanner>
-            <OText variant="meta" as="p">{{ t("telemetryAdvisor.settings.storedNote") }}</OText>
-          </div>
-        </AdvisorSettingsForm>
+            </div>
+          </template>
+          <OButton
+            variant="outline"
+            size="sm-action"
+            icon-left="play-arrow"
+            :loading="run.isPending.value"
+            :disabled="!config?.enabled || !config.can_run"
+            data-test="telemetry-advisor-settings-run"
+            @click="runNow"
+          >
+            {{ t("telemetryAdvisor.settings.runNow") }}
+          </OButton>
+        </OSettingRow>
+        <div class="flex flex-col gap-3 px-4 py-3">
+          <OBanner v-if="lastRun?.error" variant="warning" dense>
+            {{ t("telemetryAdvisor.status.failed", { error: raw(lastRun.error) }) }}
+          </OBanner>
+          <OText variant="meta" as="p">{{ t("telemetryAdvisor.settings.storedNote") }}</OText>
+        </div>
+      </template>
 
+      <OFormSection
+        variant="plain"
+        :title="t('telemetryAdvisor.settings.rulesHeading')"
+        :description="t('telemetryAdvisor.settings.rulesNote')"
+      >
         <OCollapsible
-          :label="t('telemetryAdvisor.settings.rulesHeading')"
+          :label="t('telemetryAdvisor.settings.rulesToggle', { count: rules.length }, rules.length)"
           data-test="telemetry-advisor-settings-rules-section"
         >
           <dl
-            class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm"
+            class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 px-2 pt-2 text-sm max-md:grid-cols-1"
             data-test="telemetry-advisor-settings-rules"
           >
             <template v-for="rule in rules" :key="rule.key">
@@ -95,20 +95,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <dd class="text-text-secondary">{{ rule.text }}</dd>
             </template>
           </dl>
-          <OText variant="meta" as="p" class="mt-3">{{
-            t("telemetryAdvisor.settings.rulesNote")
-          }}</OText>
         </OCollapsible>
-      </template>
-    </div>
+      </OFormSection>
+    </AdvisorSettingsForm>
   </OPageLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
+import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
+import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
@@ -144,6 +144,7 @@ const config = computed(() => configQuery.data.value ?? null);
 const lastRun = computed(() => summaryQuery.data.value?.last_run ?? null);
 // Server timestamps are equal both for an org that never saved and right after its first save.
 const sessionSavedAt = ref<number | null>(null);
+watch(orgId, () => (sessionSavedAt.value = null));
 const savedAt = computed(() => {
   const c = config.value;
   if (c && (c.enabled || c.created_at !== c.updated_at)) return c.updated_at;
@@ -153,6 +154,7 @@ const run = useMutation(() => requestAdvisorRunMutation(orgId.value));
 
 const lastRunLine = computed(() => {
   const r = lastRun.value;
+  if (summaryQuery.isError.value && !r) return raw(serverMessage(summaryQuery.error.value));
   if (!r) return t("telemetryAdvisor.settings.noRunYet");
   return t("telemetryAdvisor.settings.lastRun", {
     time: raw(formatOrgTime(r.finished_at / 1000)),

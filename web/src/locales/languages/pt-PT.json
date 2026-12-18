@@ -41596,8 +41596,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Atualizado {time}",
-    "refresh": "Atualizar",
     "retry": "Tentar novamente",
     "noEditRight": "Pode ver estas definições mas não as pode alterar: para as alterar é necessária a permissão de atualização no Telemetry Advisor.",
     "noPostRight": "Requer a permissão de criação no Telemetry Advisor",
@@ -41649,7 +41647,8 @@
       "shortenRetention": "Reduzir a retenção",
       "streamSettings": "Definições da stream",
       "openLogs": "Abrir em Logs",
-      "drop": "Descartar…"
+      "drop": "Descartar…",
+      "dropField": "Descartar campo"
     },
     "off": {
       "title": "Veja para onde vai o volume da sua telemetria",
@@ -41665,9 +41664,14 @@
     },
     "overview": {
       "all": "Todos",
-      "chip": "{label} {count}",
       "empty": "Sem recomendações em aberto",
-      "emptyHelp": "As classificações e distribuições estão nos separadores Logs, Métricas e Traces."
+      "emptyHelp": "As classificações e distribuições estão nos separadores Logs, Métricas e Traces.",
+      "unusedReason": "Sem pesquisas nem objetos guardados verificados em {days} dia | Sem pesquisas nem objetos guardados verificados em {days} dias",
+      "perDay": {
+        "logs": "{count} linha / dia | {count} linhas / dia",
+        "metrics": "{count} amostra / dia | {count} amostras / dia",
+        "traces": "{count} span / dia | {count} spans / dia"
+      }
     },
     "columns": {
       "kind": "Tipo",
@@ -41694,8 +41698,6 @@
       "empty": "Vazio",
       "avgValue": "Valor médio",
       "index": "Índice",
-      "filterRefs": "Referências de filtro",
-      "filterRefsHelp": "Número de vezes que as consultas na janela utilizaram o campo como condição. Uma consulta com match_all() conta para todos os campos de texto integral, pelo que uma consulta pode contar duas vezes; isto não é um número de pesquisas.",
       "grouped": "Agrupado por",
       "groupedHelp": "Consultas na janela que agrupam, agregam ou ordenam pelo campo",
       "selected": "Selecionado por",
@@ -41718,7 +41720,12 @@
       "template": "Modelo",
       "sampleShare": "Quota na amostra",
       "estRows7d": "Linhas est., 7 d",
-      "estRows7dHelp": "Quota na amostra vezes as linhas do stream nos últimos 7 dias"
+      "estRows7dHelp": "Quota na amostra vezes as linhas do stream nos últimos 7 dias",
+      "filters": "Filtros",
+      "filtersHelp": "Referências de filtro: número de vezes que as consultas da janela usaram o campo como condição. Uma consulta com match_all() conta para cada campo de texto completo, por isso uma consulta pode contar duas vezes; não é um número de pesquisas.",
+      "shareOfSpans": "Percentagem de spans",
+      "samplesPerDay": "Amostras / dia",
+      "queriesPlain": "Consultas"
     },
     "streams": {
       "all": "Todos",
@@ -41726,13 +41733,20 @@
       "search": "Pesquisar stream",
       "searchMetric": "Pesquisar métrica",
       "notQueried": "Não consultado",
-      "openCount": "{count} aberto | {count} abertos",
       "openLine": "{kind}: {count} · separador {tab}",
-      "empty": "Nenhum stream corresponde"
+      "none": "Nenhum stream analisado",
+      "noneHelp": "Os streams aparecem aqui depois de uma execução os analisar."
     },
     "detail": {
       "ignoredLine": "Ignorado por {by}, {time}. {reason}",
-      "gateAge": "Ainda não avaliado como não utilizado: o stream é mais recente do que a janela de {window} dias."
+      "gateAge": "Ainda não avaliado como não utilizado: o stream é mais recente do que a janela de {window} dias.",
+      "dropTracked": "Descarte acompanhado",
+      "viewApplied": "Ver em Aplicadas",
+      "type": {
+        "logs": "Stream de logs",
+        "metrics": "Métrica",
+        "traces": "Stream de traces"
+      }
     },
     "period": {
       "patternCoverage": "Os padrões de texto abrangem {covered} dos últimos {days} dias",
@@ -41786,13 +41800,16 @@
       "addEffect": "Consultas mais rápidas; não contabilizado como poupança",
       "fullTextEffect": "Ativa pesquisas de texto integral no campo",
       "strMatchEffect": "Preserva a distinção entre maiúsculas e minúsculas na pesquisa de subcadeia",
-      "matchAllEffect": "Pesquisa o único campo de texto integral do stream"
+      "matchAllEffect": "Pesquisa o único campo de texto integral do stream",
+      "openSettings": "Editar nas definições do stream"
     },
     "services": {
       "about": "Sobre o volume de traces",
       "note": "O volume de traces é reduzido no próprio serviço (excluir rotas ruidosas, baixar a taxa de amostragem) ou com amostragem de cauda num coletor gateway. O Advisor não faz recomendações para traces.",
       "other": "Outros serviços",
-      "empty": "Nenhum span nas últimas 24 horas"
+      "empty": "Nenhum span nas últimas 24 horas",
+      "search": "Pesquisar nome do serviço",
+      "noMatch": "Nenhum serviço corresponde"
     },
     "usage": {
       "perDay": "Consultas por dia",
@@ -41805,24 +41822,28 @@
       "noObjects": "Nenhum objeto guardado verificado lê este stream.",
       "hidden": "Mais {count} objeto guardado lê este stream; não tem permissão para o abrir. | Mais {count} objetos guardados leem este stream; não tem permissão para os abrir.",
       "blindSpots": "Não visível: ferramentas que contornam o OpenObserve, campos lidos em VRL ou de um resultado SELECT *, e estes tipos de objeto guardado, que não são verificados: {kinds}.",
-      "about": "Sobre o que é visto"
+      "about": "Sobre o que é visto",
+      "noQueries": "0 consultas nos últimos {days} dia | 0 consultas nos últimos {days} dias"
     },
     "sensitive": {
       "about": "Sobre estes resultados",
-      "caveat": "Detetado através da correspondência de padrões numa amostra de até 28 000 linhas por stream dos últimos 7 dias. Encontra campos que normalmente contêm valores sensíveis, não fugas ocasionais; uma lista vazia não é prova de ausência. Os campos aninhados não são analisados e nenhum valor é armazenado.",
       "coverage": "Abrange {count} stream de logs amostrado nos últimos 7 dias | Abrange {count} streams de logs amostrados nos últimos 7 dias",
       "sampleLine": "Amostra: linhas dos ficheiros amostrados nos últimos 7 dias",
       "empty": "Nada encontrado na amostra",
       "emptyHelp": "Apenas são analisados os streams amostrados; um stream que não foi amostrado indica-o no seu separador Sensível.",
       "note": "Um campo já associado a um padrão de ocultação deixa de ser reportado.",
       "viewRecords": "Ver registos correspondentes",
-      "configureRedaction": "Configurar ocultação"
+      "notProof": "Uma lista vazia não prova que não existem dados pessoais.",
+      "method": "Encontrado ao comparar padrões com uma amostra de até 28 000 linhas por stream dos últimos 7 dias. Deteta campos que normalmente contêm valores sensíveis, não fugas ocasionais. Os campos aninhados não são analisados e nenhum valor é guardado.",
+      "redactionSet": "Ocultação definida",
+      "redactionSetHelp": "O campo sai desta lista após a próxima execução."
     },
     "ignored": {
       "empty": "Não há nada ignorado",
-      "count": "{count} recomendação ignorada | {count} recomendações ignoradas",
       "restored": "Restaurada. Regressa às listas.",
-      "restoreFailed": "Não foi possível restaurar: {message}"
+      "restoreFailed": "Não foi possível restaurar: {message}",
+      "search": "Pesquisar recomendações ignoradas",
+      "emptyStart": "Quando ignora uma recomendação, ela passa para aqui e pode restaurá-la."
     },
     "ignore": {
       "title": "Ignorar recomendação",
@@ -41848,9 +41869,9 @@
       "atIngestion": "Na ingestão",
       "both": "Ambos",
       "note": "Guardado nas definições do stream com a sua própria permissão. Na ingestão, altera os dados armazenados a partir de agora.",
-      "confirm": "Guardar",
       "done": "Ocultação guardada. O campo deixa de aparecer nos resultados na próxima execução.",
-      "failed": "Não foi possível guardar a ocultação: {message}"
+      "failed": "Não foi possível guardar a ocultação: {message}",
+      "redact": "Ocultar"
     },
     "settings": {
       "open": "Definições",
@@ -41865,15 +41886,12 @@
       "windowHelp": "Até onde as consultas e o volume são contabilizados; não utilizado significa que nada o utilizou neste período. Os tamanhos e as deteções sensíveis provêm de uma amostra dos últimos 7 dias, e a distribuição de valores mostra as últimas 24 horas.",
       "hours": "{count} hora | {count} horas",
       "days": "{count} dia | {count} dias",
-      "discard": "Descartar",
       "save": "Guardar",
       "lastSaved": "Última gravação: {time}",
       "saved": "Definições guardadas",
       "savedOff": "Guardado. Não está agendada nenhuma análise para esta organização.",
       "savedFirstRun": "Guardado. A primeira execução está prevista para agora.",
       "saveFailed": "Não foi possível guardar as definições: {message}",
-      "runNowHeading": "Executar agora",
-      "runNowHint": "Peça uma execução agora em vez de aguardar pela próxima. Se houver uma execução prevista ou em curso, essa execução responde ao pedido.",
       "runNow": "Executar agora",
       "runNeedsEnabled": "Ative primeiro o Advisor",
       "run_queued": "Execução pedida. As páginas mantêm os resultados anteriores até terminar.",
@@ -41886,7 +41904,15 @@
       "rulesHeading": "Como são determinados os resultados",
       "patternRuleLabel": "Padrão de logs",
       "patternRule": "Logs. Os 20 maiores grupos no campo de pesquisa em texto integral amostrado que contêm mais texto. Listado quando a sua condição corresponde a todas as suas próprias linhas amostradas e as outras linhas representam no máximo 5% das suas correspondências",
-      "rulesNote": "Estas regras são iguais para todas as organizações. Se um resultado não se aplicar ao seu caso, ignore esse resultado."
+      "rulesNote": "Estas regras são iguais para todas as organizações. Se um resultado não se aplicar ao seu caso, ignore esse resultado.",
+      "ruleText": {
+        "index_add": "Logs. Filtrado por um valor exato, uma lista de valores ou uma correspondência de texto durante pelo menos 5 dias, sem índice, mais de 50 valores distintos na amostra",
+        "query_use_str_match": "Logs. Filtros de texto «contém» repetidos num campo com índice secundário, quando a aceleração da pesquisa de subcadeias está desligada",
+        "query_use_match_all": "Logs. Filtros «contém» repetidos, sem distinguir maiúsculas de minúsculas, no único campo de texto completo, quando a aceleração da pesquisa de subcadeias está desligada"
+      },
+      "scheduleHelp": "Quando a análise é executada e até onde olha para trás.",
+      "lastRunLabel": "Última execução",
+      "rulesToggle": "{count} regra | {count} regras"
     },
     "rule": {
       "where": "Onde",
@@ -41921,7 +41947,6 @@
       "runsColumn": "Execuções",
       "applied": "Já a apliquei",
       "existing": "Esta regra já está a ser acompanhada: {by} registou-a em {time}.",
-      "openApplied": "Abrir Aplicadas",
       "volume": "O que descarta",
       "countLine": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas e {bytes} por dia.",
       "countLineNoBytes": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas por dia.",
@@ -41937,7 +41962,7 @@
       "dependenciesNone": "Nada do que foi verificado lê o que esta regra descarta.",
       "checked": "Verificados: dashboards, alertas, pipelines e consultas dos últimos {days} dias.",
       "checkedObjects": "Verificados: dashboards, alertas e pipelines.",
-      "why": "Porquê",
+      "why": "Porque é recomendado: {reason}",
       "reason": {
         "names_field": "Usa um campo da regra",
         "reads_stream": "Lê esta stream",
@@ -41976,8 +42001,6 @@
       "tracked": "A regra está a ser acompanhada em Aplicadas",
       "trackFailed": "Não foi possível registar a regra: {message}",
       "saveDraft": "Guardar como rascunho do Fleet",
-      "createPipeline": "Criar a pipeline",
-      "extendPipeline": "Adicionar à pipeline",
       "otherSenders": "Para um emissor que o Fleet não gere, adicione o mesmo bloco manualmente.",
       "pipelineCreate": "O Advisor cria o pipeline em tempo real {name} neste stream para descartar estas linhas. Ocupa o único espaço de pipeline do stream.",
       "pipelineExtend": "O Advisor adiciona esta regra ao seu pipeline {name}, que descarta estas linhas.",
@@ -41986,10 +42009,25 @@
       "pipelineExtendField": "O Advisor elimina este campo na sua função {function}, executada pelo seu pipeline {name}.",
       "pipelineAutoNoteField": "O Advisor escreve esta função ele próprio: elimina o campo de cada registo. A ingestão continua a ser contabilizada.",
       "draftSaved": "Guardado como rascunho do Fleet e acompanhado em Aplicadas. Publique e implemente no Fleet.",
-      "pipelineSaved": "A pipeline foi guardada e a regra é acompanhada em Aplicadas"
+      "pipelineSaved": "A pipeline foi guardada e a regra é acompanhada em Aplicadas",
+      "outdated": "Desatualizada",
+      "enterValue": "Introduza um valor",
+      "regexInvalid": "Esta expressão regular não é válida: {detail}",
+      "usePipeline": "Usar um pipeline",
+      "openRule": "Abrir regra",
+      "newDataOnly": "Aplica-se apenas a dados novos. Os dados descartados não são guardados e não podem ser recuperados.",
+      "newDataOnlyField": "Aplica-se apenas a dados novos. O campo descartado não pode ser recuperado, a menos que o stream guarde os dados originais.",
+      "blocked": {
+        "incomplete": "Escolha um campo e introduza um valor em cada termo para continuar.",
+        "regex": "Corrija a expressão regular para continuar.",
+        "previewFailed": "A pré-visualização falhou. Tente de novo para continuar.",
+        "checking": "A verificar o que esta regra descarta…",
+        "countFailed": "A contagem não terminou. Tente de novo para continuar.",
+        "noRows": "O stream não tem linhas nos últimos {days} dias, por isso a regra não pode ser verificada."
+      },
+      "drop": "Descartar"
     },
     "applied": {
-      "count": "{count} regra acompanhada | {count} regras acompanhadas",
       "kind": {
         "rows": "Linhas",
         "field": "Campo",
@@ -42007,7 +42045,6 @@
       "registeredBy": "Registada por",
       "registeredAt": "Registada em",
       "empty": "Nenhuma regra acompanhada",
-      "emptyHelp": "Uma regra aparece aqui depois de a aplicar e de clicar em Já a apliquei.",
       "effect": "Efeito",
       "stop": "Parar de acompanhar",
       "stopTitle": "Parar de acompanhar esta regra?",
@@ -42015,7 +42052,10 @@
       "stopped": "Deixou de se acompanhar a regra",
       "stopFailed": "Não foi possível parar de acompanhar: {message}",
       "pending": "Pendente",
-      "streamDeleted": "Stream eliminada"
+      "streamDeleted": "Stream eliminada",
+      "emptyStart": "Comece com Descartar numa recomendação da Visão geral. Cada regra que aplicar aparece depois aqui.",
+      "goToOverview": "Ir para a Visão geral",
+      "search": "Pesquisar regras"
     },
     "effect": {
       "titleRows": "Descartado: {rule}",
@@ -42131,7 +42171,8 @@
       "alert": "alerta",
       "pipeline": "pipeline",
       "anomaly_detection": "deteção de anomalias",
-      "saved_views": "visualizações guardadas"
+      "saved_views": "visualizações guardadas",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "Sobre estes padrões",
@@ -42198,7 +42239,9 @@
         "attributeMapping": "Não está confirmado de que atributo do coletor provém cada etiqueta.",
         "notACounter": "Só os contadores cumulativos são agregados; esta métrica é do tipo {type}."
       }
-    }
+    },
+    "subtitle": "Encontre telemetria sem utilização, sobredimensionada e sensível e aja sobre ela",
+    "lastRun": "Última execução: {date}, {time}"
   },
   "secrets": {
     "title": "Segredos",

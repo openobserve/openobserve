@@ -21,7 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     }}</span>
     <!-- The router ignores the query when it marks a link current, so every stream link would match. -->
     <ONameLinkCell :to="to" aria-current="false" data-test="telemetry-advisor-target-stream">
-      {{ finding.stream_name }}
+      <span class="text-text-body">{{ finding.stream_name }}</span>
     </ONameLinkCell>
     <template v-if="finding.field">
       <span class="text-text-secondary">{{ raw("·") }}</span>

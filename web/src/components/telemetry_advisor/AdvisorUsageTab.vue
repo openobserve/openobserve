@@ -22,17 +22,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
         usage ? t("telemetryAdvisor.period.queries", { days: usage.window_days }) : raw("")
       }}</OText>
-      <OButton
+      <ORefreshButton
+        layout="inline"
         variant="outline"
-        size="icon-sm"
-        icon-left="refresh"
+        :last-run-at="usageQuery.dataUpdatedAt.value || null"
         :loading="usageQuery.isFetching.value"
-        :aria-label="t('telemetryAdvisor.refresh')"
         data-test="telemetry-advisor-usage-refresh"
         @click="refresh"
-      >
-        <OTooltip side="bottom" :content="t('telemetryAdvisor.refresh')" />
-      </OButton>
+      />
       <AdvisorAboutButton
         v-if="usage"
         :label="t('telemetryAdvisor.usage.about')"
@@ -51,6 +48,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState
         v-else-if="usageQuery.isError.value"
         preset="load-error"
+        size="inline"
+        :action-label="t('telemetryAdvisor.retry')"
         :description="raw(serverMessage(usageQuery.error.value))"
         @action="refresh"
       />
@@ -58,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex flex-col gap-2">
           <template v-if="totalQueries">
             <div class="flex items-baseline gap-2">
-              <OText variant="panel-title">{{ t("telemetryAdvisor.usage.perDay") }}</OText>
+              <AdvisorSectionTitle>{{ t("telemetryAdvisor.usage.perDay") }}</AdvisorSectionTitle>
               <OText variant="meta">
                 {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
               </OText>
@@ -83,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OText>
         </div>
 
-        <OText variant="panel-title" as="h3">{{ t("telemetryAdvisor.usage.readBy") }}</OText>
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.usage.readBy") }}</AdvisorSectionTitle>
         <OTable
           v-if="usage.objects.length"
           :data="usage.objects"
@@ -108,9 +107,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <span v-else class="text-text-muted">{{ raw("—") }}</span>
           </template>
         </OTable>
-        <OBanner v-else variant="default" dense data-test="telemetry-advisor-usage-none">
-          {{ t("telemetryAdvisor.usage.noObjects") }}
-        </OBanner>
+        <OEmptyState
+          v-else
+          size="inline"
+          icon="info"
+          :title="t('telemetryAdvisor.usage.noObjects')"
+          data-test="telemetry-advisor-usage-none"
+        />
         <OText
           v-if="usage.hidden_objects"
           variant="meta"
@@ -134,13 +137,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import OText from "@/lib/core/Typography/OText.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
@@ -153,6 +154,7 @@ import {
 } from "@/services/telemetry_advisor";
 import { advisorUsageQuery } from "@/services/telemetry_advisor.queries";
 import { dailySeries, isObjectKind } from "./advisorFormat";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import AdvisorDailyChart from "./AdvisorDailyChart.vue";
 
 const props = defineProps<{ streamType: AdvisorStreamType; stream: string }>();

@@ -85,7 +85,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-if="existing"
           variant="warning"
           dense
-          inline-actions
           data-test="telemetry-advisor-rule-existing"
         >
           {{
@@ -94,16 +93,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               time: raw(formatTime(existing.registered_at)),
             })
           }}
-          <template #actions>
-            <OButton
-              variant="outline"
-              size="sm"
-              data-test="telemetry-advisor-rule-existing-open"
-              @click="openApplied"
-            >
-              {{ t("telemetryAdvisor.rule.openApplied") }}
-            </OButton>
-          </template>
         </OBanner>
 
         <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
@@ -783,13 +772,11 @@ const autoBanner = computed(() => {
     : t("telemetryAdvisor.rule.pipelineExtend", params);
 });
 const primaryLabel = computed(() => {
-  const auto = shown.value?.pipeline.auto;
-  if (writes.value === "fleet") return t("telemetryAdvisor.rule.saveDraft");
-  if (writes.value === "pipeline" && auto) {
-    return auto.action === "create"
-      ? t("telemetryAdvisor.rule.createPipeline")
-      : t("telemetryAdvisor.rule.extendPipeline");
+  // Without an answer, or on a path that refuses the rule, there is nothing to apply by hand.
+  if (!shown.value || pathRefusal.value || writes.value === "pipeline") {
+    return t("telemetryAdvisor.rule.drop");
   }
+  if (writes.value === "fleet") return t("telemetryAdvisor.rule.saveDraft");
   return t("telemetryAdvisor.rule.applied");
 });
 

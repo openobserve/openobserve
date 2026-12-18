@@ -101,7 +101,10 @@ describe("AdvisorRuleDrawer", () => {
           ODrawer: { template: '<div><slot /><slot name="footer" /></div>' },
           OBanner: { template: '<div><slot /><slot name="actions" /></div>' },
           OText: { template: "<p><slot /></p>" },
-          OButton: false,
+          OButton: {
+            props: ["disabled", "loading"],
+            template: '<button :disabled="disabled"><slot /></button>',
+          },
         },
       },
     });
@@ -139,6 +142,7 @@ describe("AdvisorRuleDrawer", () => {
       return { data: previewOf(body.target) };
     });
     applyRule.mockResolvedValue({ data: {} });
+    trackRule.mockResolvedValue({ data: {} });
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     wrapper = mountDrawer();
   });
@@ -172,6 +176,7 @@ describe("AdvisorRuleDrawer", () => {
     previewRule.mockRejectedValueOnce(refusal("no such stream"));
     await open("a");
     expect(wrapper.get(id("error")).text()).toContain("no such stream");
+    expect(commit().text()).toBe("Drop");
     expect(editor().props("errors")).toEqual([undefined]);
 
     await wrapper.get(id("retry")).trigger("click");
@@ -218,6 +223,21 @@ describe("AdvisorRuleDrawer", () => {
       expect.objectContaining({ id: "id-b", path: "pipeline", target: target("b") }),
     );
     expect(trackRule).not.toHaveBeenCalled();
+  });
+
+  it("names the button after what it does on the chosen path", async () => {
+    await open("a");
+    expect(commit().text()).toBe("Drop");
+
+    const manual = previewOf(target("b"));
+    manual.pipeline.auto = null;
+    previewRule.mockResolvedValue({ data: manual });
+    await open("b");
+    expect(commit().text()).toBe("I've applied it");
+    await commit().trigger("click");
+    await settle();
+    expect(applyRule).not.toHaveBeenCalled();
+    expect(trackRule).toHaveBeenCalledOnce();
   });
 
   it("starts over when the same target is opened again", async () => {

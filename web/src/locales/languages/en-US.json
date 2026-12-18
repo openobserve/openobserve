@@ -41600,8 +41600,6 @@
   },
   "telemetryAdvisor": {
     "title": "Telemetry Advisor",
-    "updatedAt": "Updated {time}",
-    "refresh": "Refresh",
     "retry": "Retry",
     "noEditRight": "You can view these settings but not change them: changing them needs the update permission on Telemetry Advisor.",
     "noPostRight": "Needs the create permission on Telemetry Advisor",
@@ -41670,7 +41668,6 @@
     },
     "overview": {
       "all": "All",
-      "chip": "{label} {count}",
       "empty": "No open recommendations",
       "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
       "unusedReason": "No search and no checked saved object in {days} day | No search and no checked saved object in {days} days",
@@ -41705,8 +41702,6 @@
       "empty": "Empty",
       "avgValue": "Avg value",
       "index": "Index",
-      "filterRefs": "Filter references",
-      "filterRefsHelp": "Times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
       "grouped": "Grouped by",
       "groupedHelp": "Queries in the window that group, aggregate or sort by the field",
       "selected": "Selected by",
@@ -41742,15 +41737,20 @@
       "search": "Search stream",
       "searchMetric": "Search metric",
       "notQueried": "Not queried",
-      "openCount": "{count} open | {count} open",
       "openLine": "{kind}: {count} · {tab} tab",
-      "empty": "No streams match"
+      "none": "No analysed streams",
+      "noneHelp": "Streams appear here after a run analyses them."
     },
     "detail": {
       "ignoredLine": "Ignored by {by}, {time}. {reason}",
       "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window.",
       "dropTracked": "Drop tracked",
-      "viewApplied": "View in Applied"
+      "viewApplied": "View in Applied",
+      "type": {
+        "logs": "Log stream",
+        "metrics": "Metric",
+        "traces": "Trace stream"
+      }
     },
     "period": {
       "patternCoverage": "Text patterns cover {covered} of the last {days} days",
@@ -41811,7 +41811,9 @@
       "about": "About trace volume",
       "note": "Trace volume is reduced in the service itself (exclude noisy routes, lower the sampling rate) or with tail sampling in a gateway collector. The Advisor makes no recommendation for traces.",
       "other": "Other services",
-      "empty": "No spans in the last 24 hours"
+      "empty": "No spans in the last 24 hours",
+      "search": "Search service name",
+      "noMatch": "No service matches"
     },
     "usage": {
       "perDay": "Queries per day",
@@ -41829,14 +41831,12 @@
     },
     "sensitive": {
       "about": "About these results",
-      "caveat": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks; an empty list is not proof of absence. Nested fields are not scanned and no values are stored.",
       "coverage": "Covers {count} log stream sampled in the last 7 days | Covers {count} log streams sampled in the last 7 days",
       "sampleLine": "Sample: rows from the files sampled in the last 7 days",
       "empty": "Nothing found in the sample",
       "emptyHelp": "Only sampled streams are scanned; a stream that was not sampled says so on its Sensitive tab.",
       "note": "A field already bound to a redaction pattern is no longer reported.",
       "viewRecords": "View matching records",
-      "configureRedaction": "Configure redaction",
       "notProof": "An empty list is not proof that no personal data exists.",
       "method": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks. Nested fields are not scanned and no values are stored.",
       "redactionSet": "Redaction set",
@@ -41844,9 +41844,10 @@
     },
     "ignored": {
       "empty": "Nothing is ignored",
-      "count": "{count} ignored recommendation | {count} ignored recommendations",
       "restored": "Restored. It returns to the lists.",
-      "restoreFailed": "Could not restore: {message}"
+      "restoreFailed": "Could not restore: {message}",
+      "search": "Search ignored recommendations",
+      "emptyStart": "When you ignore a recommendation, it moves here and you can restore it."
     },
     "ignore": {
       "title": "Ignore recommendation",
@@ -41872,9 +41873,9 @@
       "atIngestion": "At ingestion",
       "both": "Both",
       "note": "Saved in the stream's settings under its own permission. At ingestion changes data stored from now on.",
-      "confirm": "Save",
       "done": "Redaction saved. The field drops out of the findings on the next run.",
-      "failed": "Could not save the redaction: {message}"
+      "failed": "Could not save the redaction: {message}",
+      "redact": "Redact"
     },
     "settings": {
       "open": "Settings",
@@ -41889,15 +41890,12 @@
       "windowHelp": "How far back queries and volume are counted; unused means nothing used it in this period. Sizes and sensitive findings come from a sample of the last 7 days, and value distribution shows the last 24 hours.",
       "hours": "{count} hour | {count} hours",
       "days": "{count} day | {count} days",
-      "discard": "Discard",
       "save": "Save",
       "lastSaved": "Last saved {time}",
       "saved": "Settings saved",
       "savedOff": "Saved. No analysis is scheduled for this organization.",
       "savedFirstRun": "Saved. The first run is due now.",
       "saveFailed": "Could not save the settings: {message}",
-      "runNowHeading": "Run now",
-      "runNowHint": "Request a run now instead of waiting for the next one. If a run is due or in progress, that run answers the request.",
       "runNow": "Run now",
       "runNeedsEnabled": "Turn the Advisor on first",
       "run_queued": "Run requested. Pages keep the previous results until it finishes.",
@@ -41915,7 +41913,10 @@
         "index_add": "Logs. Filtered for an exact value, a list of values or a text match on at least 5 days, not indexed, more than 50 distinct values in the sample",
         "query_use_str_match": "Logs. Repeated \"contains\" text filters on a field that has a secondary index, when the substring-search speed-up is off",
         "query_use_match_all": "Logs. Repeated case-insensitive \"contains\" filters on the only full-text field, when the substring-search speed-up is off"
-      }
+      },
+      "scheduleHelp": "When the analysis runs and how far back it looks.",
+      "lastRunLabel": "Last run",
+      "rulesToggle": "{count} rule | {count} rules"
     },
     "rule": {
       "where": "Where",
@@ -41950,7 +41951,6 @@
       "runsColumn": "Runs",
       "applied": "I've applied it",
       "existing": "This rule is already tracked: {by} registered it at {time}.",
-      "openApplied": "Open Applied",
       "volume": "What it drops",
       "countLine": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows and {bytes} a day.",
       "countLineNoBytes": "{matched} of {total} rows in the last 7 days match ({share}): about {perDay} rows a day.",
@@ -42005,8 +42005,6 @@
       "tracked": "The rule is tracked under Applied",
       "trackFailed": "Could not register the rule: {message}",
       "saveDraft": "Save as a Fleet draft",
-      "createPipeline": "Create the pipeline",
-      "extendPipeline": "Add to the pipeline",
       "otherSenders": "For a sender Fleet does not manage, add the same block by hand.",
       "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
       "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
@@ -42030,10 +42028,10 @@
         "checking": "Checking what this rule drops…",
         "countFailed": "The count did not finish. Retry it to continue.",
         "noRows": "The stream has no rows in the last {days} days, so the rule cannot be checked."
-      }
+      },
+      "drop": "Drop"
     },
     "applied": {
-      "count": "{count} tracked rule | {count} tracked rules",
       "kind": {
         "rows": "Rows",
         "field": "Field",
@@ -42051,7 +42049,6 @@
       "registeredBy": "Registered by",
       "registeredAt": "Registered at",
       "empty": "No tracked rules",
-      "emptyHelp": "A rule appears here after you apply it and click I've applied it.",
       "effect": "Effect",
       "stop": "Stop tracking",
       "stopTitle": "Stop tracking this rule?",
@@ -42061,7 +42058,8 @@
       "pending": "Pending",
       "streamDeleted": "Stream deleted",
       "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
-      "goToOverview": "Go to Overview"
+      "goToOverview": "Go to Overview",
+      "search": "Search rules"
     },
     "effect": {
       "titleRows": "Dropped: {rule}",
@@ -42177,7 +42175,8 @@
       "alert": "alert",
       "pipeline": "pipeline",
       "anomaly_detection": "anomaly detection",
-      "saved_views": "saved views"
+      "saved_views": "saved views",
+      "slo": "SLO"
     },
     "patterns": {
       "about": "About these patterns",
@@ -42244,7 +42243,9 @@
         "attributeMapping": "Which collector attribute each label comes from is not confirmed.",
         "notACounter": "Only cumulative counters are aggregated; this metric is a {type}."
       }
-    }
+    },
+    "subtitle": "Find unused, oversized and sensitive telemetry, and act on it",
+    "lastRun": "Last run: {date}, {time}"
   },
   "secrets": {
     "title": "Secrets",
