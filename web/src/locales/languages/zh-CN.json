@@ -11366,6 +11366,7 @@
       "hostmapBelow": "低于 {value}",
       "hostmapAtLeast": "{value} 及以上",
       "hostmapTooManyGroups": "主机地图最多可按 {count} 个字段分组",
+      "customQueryColumnMissing": "'{column}' 不是查询结果中的列。请将其删除，或从查询字段中选择一列。",
       "treemapTooManyLevels": "矩形树图最多可嵌套 {count} 层",
       "treemapOneQuery": "矩形树图只显示一个度量，因此只能有一个可见查询。请删除或隐藏其他查询。",
       "funnelOneQuery": "漏斗的所有阶段均由一个查询构建。请移除或隐藏其他查询。",

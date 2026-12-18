@@ -816,6 +816,12 @@ const validateChartFieldsConfiguration = (
 };
 
 /**
+ * Editors whose custom SQL mode maps fields by hand. A saved panel's renderer passes no page,
+ * so a dashboard that draws today keeps drawing.
+ */
+const CUSTOM_QUERY_FIELD_CHECK_PAGES = ["dashboard", "build"];
+
+/**
  * Validates the fields configuration for SQL panels
  * @param {object} panelData - The panel data object
  * @param {number} queryIndex - The current query index
@@ -823,6 +829,7 @@ const validateChartFieldsConfiguration = (
  * @param {string} currentYLabel - Label for Y-Axis (for error messages)
  * @param {array} errors - Array to collect errors
  * @param {boolean} isFieldsValidationRequired - Whether field validation is required
+ * @param {string} pageKey - Which editor is validating; custom-query axis checks run only for "dashboard" and "build"
  */
 export const validateSQLPanelFields = (
   t: TranslateFn,
@@ -858,7 +865,114 @@ export const validateSQLPanelFields = (
       currentYLabel,
       pageKey ?? "dashboard",
     );
+  } else if (CUSTOM_QUERY_FIELD_CHECK_PAGES.includes(pageKey ?? "")) {
+    validateCustomQueryRequiredFields(t, panelData, query.fields ?? {}, errors, {
+      x: currentXLabel,
+      y: currentYLabel,
+    });
   }
+};
+
+type FieldSlot =
+  | "x"
+  | "y"
+  | "z"
+  | "latitude"
+  | "longitude"
+  | "source"
+  | "target"
+  | "value"
+  | "name"
+  | "value_for_maps";
+
+// Only what a chart cannot draw without: custom SQL is free of the builder's count limits.
+const CUSTOM_QUERY_REQUIRED_SLOTS: Record<string, FieldSlot[]> = {
+  ...Object.fromEntries(
+    [
+      "area",
+      "area-stacked",
+      "bar",
+      "h-bar",
+      "stacked",
+      "h-stacked",
+      "line",
+      "scatter",
+      "pie",
+      "donut",
+      "state-timeline",
+      "treemap",
+      "sunburst",
+      "funnel",
+    ].map((type) => [type, ["x", "y"]]),
+  ),
+  ...Object.fromEntries(
+    ["metric", "gauge", "bar-gauge", "distribution", "boxplot"].map((type) => [type, ["y"]]),
+  ),
+  heatmap: ["x", "y", "z"],
+  geomap: ["latitude", "longitude"],
+  sankey: ["source", "target", "value"],
+  "node-graph": ["source", "target", "value"],
+  maps: ["name", "value_for_maps"],
+};
+
+const missingSlotMessage = (
+  t: TranslateFn,
+  chartType: string,
+  slot: FieldSlot,
+  labels: { x: string; y: string },
+): I18nText => {
+  const isPie = chartType === "pie" || chartType === "donut";
+  if (isPie && slot === "x") return t("dashboard.utils.addLabelFieldForPieDonut");
+  if (isPie && slot === "y") return t("dashboard.utils.addValueFieldForPieDonut");
+  if (chartType === "metric" && slot === "y") return t("dashboard.utils.addValueFieldForMetric");
+  if ((chartType === "gauge" || chartType === "bar-gauge") && slot === "y") {
+    return t("dashboard.utils.addValueFieldForGauge");
+  }
+  switch (slot) {
+    case "x":
+    case "y":
+      return t("dashboard.utils.addAtLeastOneFieldFor", { label: labels[slot] });
+    case "z":
+      return t("dashboard.utils.addFieldForZAxis");
+    case "latitude":
+      return t("dashboard.utils.addFieldForLatitude");
+    case "longitude":
+      return t("dashboard.utils.addFieldForLongitude");
+    case "source":
+      return t("dashboard.utils.addFieldForSource");
+    case "target":
+      return t("dashboard.utils.addFieldForTarget");
+    case "name":
+      return t("dashboard.utils.addFieldForName");
+    default:
+      return t("dashboard.utils.addFieldForValue");
+  }
+};
+
+/** Names each field a custom SQL chart has nothing mapped to but needs in order to draw. */
+const validateCustomQueryRequiredFields = (
+  t: TranslateFn,
+  panelData: any,
+  fields: any,
+  errors: string[],
+  labels: { x: string; y: string },
+) => {
+  const chartType = panelData?.type;
+  const isEmpty = (slot: FieldSlot) =>
+    Array.isArray(fields?.[slot]) ? !fields[slot].length : fields?.[slot] == null;
+
+  if (chartType === "table") {
+    // A dynamic-columns table shows every response column, so it needs no mapping.
+    if (!panelData?.config?.table_dynamic_columns && isEmpty("x") && isEmpty("y")) {
+      errors.push(
+        t("dashboard.utils.addAtLeastOneFieldOnEither", { xLabel: labels.x, yLabel: labels.y }),
+      );
+    }
+    return;
+  }
+  (CUSTOM_QUERY_REQUIRED_SLOTS[chartType] ?? [])
+    .filter(isEmpty)
+    .forEach((slot) => errors.push(missingSlotMessage(t, chartType, slot, labels)));
 };
 
 /**

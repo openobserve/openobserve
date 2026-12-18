@@ -11366,6 +11366,7 @@
       "hostmapBelow": "Onder {value}",
       "hostmapAtLeast": "{value} of meer",
       "hostmapTooManyGroups": "Hostmap kan op maximaal {count} velden groeperen",
+      "customQueryColumnMissing": "'{column}' is geen kolom in het queryresultaat. Verwijder het of kies een kolom uit Queryvelden.",
       "treemapTooManyLevels": "De treemap kan maximaal {count} niveaus nesten",
       "treemapOneQuery": "Een treemap toont één maat en accepteert daarom één zichtbare query. Verwijder of verberg de andere query's.",
       "funnelOneQuery": "Een trechter bouwt al zijn fasen op uit één query. Verwijder of verberg de andere query's.",

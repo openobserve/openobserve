@@ -11366,6 +11366,7 @@
       "hostmapBelow": "Dưới {value}",
       "hostmapAtLeast": "{value} trở lên",
       "hostmapTooManyGroups": "Bản đồ máy chủ chỉ có thể nhóm theo tối đa {count} trường",
+      "customQueryColumnMissing": "'{column}' không phải là cột trong kết quả truy vấn. Hãy xóa nó hoặc chọn một cột từ Trường truy vấn.",
       "treemapTooManyLevels": "Biểu đồ dạng cây lồng tối đa {count} cấp",
       "treemapOneQuery": "Treemap hiển thị một thước đo nên chỉ nhận một truy vấn hiển thị. Hãy xóa hoặc ẩn các truy vấn khác.",
       "funnelOneQuery": "Phễu xây dựng tất cả các giai đoạn của nó từ một truy vấn. Hãy xóa hoặc ẩn các truy vấn khác.",

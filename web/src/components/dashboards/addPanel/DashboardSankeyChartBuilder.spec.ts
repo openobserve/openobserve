@@ -62,6 +62,7 @@ const mockUseDashboardPanelData = {
   addFilteredItem: vi.fn(),
   promqlMode: false,
   cleanupDraggingFields: vi.fn(),
+  getCustomQueryFieldErrorByKey: vi.fn((_key?: string) => ""),
   selectedStreamFieldsBasedOnUserDefinedSchema: { value: [] },
 };
 

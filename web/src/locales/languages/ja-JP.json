@@ -11366,6 +11366,7 @@
       "hostmapBelow": "{value} 未満",
       "hostmapAtLeast": "{value} 以上",
       "hostmapTooManyGroups": "ホストマップでグループ化できるフィールドは最大 {count} 個です",
+      "customQueryColumnMissing": "'{column}' はクエリ結果の列ではありません。削除するか、クエリフィールドから列を選択してください。",
       "treemapTooManyLevels": "ツリーマップの階層は最大 {count} までです",
       "treemapOneQuery": "ツリーマップは 1 つの指標を表示するため、表示できるクエリは 1 つだけです。他のクエリを削除するか非表示にしてください。",
       "funnelOneQuery": "ファネルは 1 つのクエリからすべてのステージを構築します。他のクエリを削除するか非表示にしてください。",
