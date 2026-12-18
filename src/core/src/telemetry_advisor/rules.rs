@@ -35,7 +35,7 @@ use config::{
         time::{day_micros, hour_micros},
     },
 };
-use infra::table::advisor_rules::Model as Rule;
+use infra::table::advisor_rules::{Model as Rule, PENDING};
 use serde::Serialize;
 
 /// The name of the realtime pipeline the Advisor creates for one stream's drop rules.
@@ -103,6 +103,9 @@ pub struct CountQuery {
     pub sql: String,
     pub start_time: i64,
     pub end_time: i64,
+    /// SQL that is true for a row the rule drops; only the rows preview sets it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -147,6 +150,14 @@ pub struct PipelinePlan {
 pub struct AdvisorShape {
     pub condition: Option<ConditionGroup>,
     pub function: Option<String>,
+}
+
+/// What the Advisor can write for the stream's `rows` and `field` rules: a new pipeline or its own.
+#[derive(Debug)]
+pub enum PipelineSlot {
+    Create,
+    Extend(Box<Pipeline>, AdvisorShape),
+    Blocked(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -335,6 +346,7 @@ pub fn count_query(stream: &str, condition_sql: &str, now: i64) -> CountQuery {
         ),
         start_time: now - day_micros(PREVIEW_DAYS),
         end_time: now,
+        filter: Some(condition_sql.to_string()),
     }
 }
 
@@ -357,6 +369,7 @@ pub fn pattern_count_query(stream: &str, filter: &str, now: i64) -> CountQuery {
         ),
         start_time: now - day_micros(PREVIEW_DAYS),
         end_time: now,
+        filter: None,
     }
 }
 
@@ -369,6 +382,7 @@ pub fn total_query(stream: &str, now: i64) -> CountQuery {
         ),
         start_time: now - day_micros(PREVIEW_DAYS),
         end_time: now,
+        filter: None,
     }
 }
 
@@ -392,11 +406,13 @@ pub fn effect_queries(
         sql: sql.clone(),
         start_time: registered_at - day_micros(EFFECT_BEFORE_DAYS),
         end_time: registered_at,
+        filter: None,
     };
     let after = CountQuery {
         sql,
         start_time: registered_at.max(now - hour_micros(EFFECT_AFTER_HOURS)),
         end_time: now,
+        filter: None,
     };
     // Starting on a day boundary keeps the first day's bar a whole day.
     let first = before.start_time - before.start_time.rem_euclid(day_micros(1));
@@ -406,6 +422,7 @@ pub fn effect_queries(
         ),
         start_time: first,
         end_time: now.min(first + day_micros(EFFECT_CHART_DAYS)),
+        filter: None,
     };
     EffectQueries {
         before,
@@ -599,6 +616,48 @@ pub fn advisor_shape(pipeline: &Pipeline, org: &str, stream: &str) -> Option<Adv
         }
     }
     Some(shape)
+}
+
+/// The slot `stored`, the stream's user pipeline, leaves; `change` is what the user adds by hand.
+pub fn slot_of(stored: Option<Pipeline>, org: &str, stream: &str, change: &str) -> PipelineSlot {
+    let Some(pipeline) = stored else {
+        return PipelineSlot::Create;
+    };
+    let name = &pipeline.name;
+    if pipeline.id != advisor_pipeline_id(org, stream) {
+        return PipelineSlot::Blocked(format!(
+            "the stream already has the pipeline {name}; add the {change} to it by hand"
+        ));
+    }
+    if !pipeline.enabled {
+        return PipelineSlot::Blocked(format!(
+            "the Advisor's pipeline {name} is paused; resume it in Pipelines, or add the {change} by hand"
+        ));
+    }
+    match advisor_shape(&pipeline, org, stream) {
+        Some(shape) => PipelineSlot::Extend(Box::new(pipeline), shape),
+        None => PipelineSlot::Blocked(format!(
+            "the Advisor's pipeline {name} was changed by hand, so the Advisor no longer edits it"
+        )),
+    }
+}
+
+/// The fields the function must delete once `field` is added; `None` when `stored` already does.
+/// A function the pipeline does not run is a leftover, so its fields are not carried over.
+pub fn next_drop_fields(stored: &[String], in_use: bool, field: &str) -> Option<Vec<String>> {
+    let mut next = if in_use { stored.to_vec() } else { Vec::new() };
+    if !next.iter().any(|f| f == field) {
+        next.push(field.to_string());
+    }
+    (next != stored).then_some(next)
+}
+
+/// Whether a rule other than `id` is still being applied; one pending since before
+/// `pending_since` was left by a crashed apply.
+pub fn another_is_applying(rules: &[Rule], id: &str, pending_since: i64) -> bool {
+    rules
+        .iter()
+        .any(|r| r.id != id && r.state == PENDING && r.created_at >= pending_since)
 }
 
 /// Searches that filter, group or select `field`; pattern and term markers already have `Filter`.
@@ -795,6 +854,7 @@ mod tests {
             .await
             .unwrap();
         let count = count_query("app", &condition, 1_000_000_000_000);
+        assert_eq!(count.filter.as_deref(), Some(condition.as_str()));
         assert!(count.sql.contains("SUM(CASE WHEN ("), "{}", count.sql);
         assert!(count.sql.contains("\"level\" = 'debug'"), "{}", count.sql);
         assert!(
@@ -1018,6 +1078,105 @@ mod tests {
         assert_eq!(drop_fields_of("del(.a) ?? null"), None);
         assert_eq!(drop_fields_of("del(.\"plain\")"), None);
         assert_eq!(drop_fields_of(" \n ."), None);
+    }
+
+    fn field_shape(stream: &str) -> AdvisorShape {
+        AdvisorShape {
+            condition: None,
+            function: Some(advisor_function_name("acme", stream)),
+        }
+    }
+
+    #[test]
+    fn the_advisors_pipeline_is_its_own_by_id_and_any_other_is_refused() {
+        let blocked =
+            |stored: &Pipeline| match slot_of(Some(stored.clone()), "acme", "app", "function") {
+                PipelineSlot::Blocked(reason) => reason,
+                slot => panic!("{slot:?}"),
+            };
+        assert!(matches!(
+            slot_of(None, "acme", "app", "function"),
+            PipelineSlot::Create
+        ));
+        let shape = field_shape("app");
+        let id = advisor_pipeline_id("acme", "app");
+        let own = advisor_pipeline(&id, "acme", "app", &shape);
+        match slot_of(Some(own.clone()), "acme", "app", "function") {
+            PipelineSlot::Extend(p, found) => assert_eq!((p.id, found), (id, shape.clone())),
+            slot => panic!("{slot:?}"),
+        }
+        let paused = Pipeline {
+            enabled: false,
+            ..own.clone()
+        };
+        assert!(blocked(&paused).contains("is paused"));
+        let mut edited = own.clone();
+        edited.nodes[1].is_disabled = true;
+        assert!(blocked(&edited).contains("was changed by hand"));
+        let foreign = advisor_pipeline("p1", "acme", "app", &shape);
+        assert_eq!(
+            blocked(&foreign),
+            "the stream already has the pipeline advisor-drop-app; add the function to it by hand"
+        );
+        let other_stream = advisor_pipeline_id("acme", "app2");
+        let foreign = advisor_pipeline(&other_stream, "acme", "app", &shape);
+        assert!(blocked(&foreign).contains("already has the pipeline"));
+    }
+
+    #[test]
+    fn a_leftover_functions_fields_are_not_dropped_again() {
+        let names = |fields: &[&str]| fields.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        let stored = names(&["level", "trace_id"]);
+        assert_eq!(
+            next_drop_fields(&stored, false, "host"),
+            Some(names(&["host"]))
+        );
+        assert_eq!(
+            next_drop_fields(&stored, false, "level"),
+            Some(names(&["level"])),
+            "the other leftover field goes"
+        );
+        assert_eq!(
+            next_drop_fields(&names(&["host"]), false, "host"),
+            None,
+            "nothing to write"
+        );
+        assert_eq!(next_drop_fields(&[], false, "host"), Some(names(&["host"])));
+        assert_eq!(
+            next_drop_fields(&stored, true, "host"),
+            Some(names(&["level", "trace_id", "host"])),
+            "a running function keeps its fields"
+        );
+        assert_eq!(next_drop_fields(&stored, true, "level"), None);
+    }
+
+    #[test]
+    fn only_another_rule_pending_lately_counts_as_being_applied() {
+        let rule = |id: &str, state: &str, created_at| Rule {
+            id: id.into(),
+            org: "acme".into(),
+            stream_type: "logs".into(),
+            stream_name: "app".into(),
+            kind: "field".into(),
+            condition: None,
+            field: Some("level".into()),
+            target_hash: id.into(),
+            path: "pipeline".into(),
+            fleet_config_id: None,
+            fleet_base_version: None,
+            fleet_pipeline: None,
+            fleet_exporter: None,
+            pipeline_id: Some("p1".into()),
+            state: state.into(),
+            reported_by_user: false,
+            registered_by: None,
+            registered_at: None,
+            created_at,
+        };
+        let applying = |r: Rule| another_is_applying(&[rule("own", PENDING, 20), r], "own", 10);
+        assert!(applying(rule("r1", PENDING, 10)));
+        assert!(!applying(rule("r1", PENDING, 9)), "left by a crashed apply");
+        assert!(!applying(rule("r1", "registered", 20)));
     }
 
     #[test]
