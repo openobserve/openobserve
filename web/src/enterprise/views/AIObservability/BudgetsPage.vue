@@ -123,7 +123,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div v-else class="flex flex-col gap-1">
             <span class="text-compact">{{ spentLabel(row) }}</span>
             <OProgressBar
-              :value="Math.min(100, (row.shown / Math.max(row.limitUsd, 0.0001)) * 100)"
+              :value="Math.min(1, row.shown / Math.max(row.limitUsd, 0.0001))"
               :variant="
                 row.state === 'over' ? 'danger' : row.state === 'warning' ? 'warning' : 'default'
               "

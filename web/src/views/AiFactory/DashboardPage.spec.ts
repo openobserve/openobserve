@@ -17,14 +17,21 @@ import { computed, reactive, ref } from "vue";
 import { createStore } from "vuex";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import VariablesValueSelector from "@/components/dashboards/VariablesValueSelector.vue";
+import { useVariablesManager } from "@/composables/dashboard/useVariablesManager";
 import i18n from "@/locales";
+import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import DashboardPage from "./DashboardPage.vue";
 
 const state = vi.hoisted(() => ({
   data: undefined as unknown,
   error: null as unknown,
   keys: [] as unknown[],
+  streams: [] as { name: string }[] | undefined,
+  streamsPending: false,
+  refetchStreams: vi.fn(),
 }));
+const valuesRequest = vi.hoisted(() => vi.fn());
 const routeState = vi.hoisted(() => ({ query: {} as Record<string, string>, name: "x" }));
 const replaced = vi.hoisted(() => ({ calls: [] as unknown[] }));
 
@@ -32,6 +39,14 @@ vi.mock("@tanstack/vue-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/vue-query")>()),
   useQuery: (options: () => { queryKey: readonly unknown[] }) => {
     state.keys.push(options().queryKey);
+    if (options().queryKey.includes("streams")) {
+      return {
+        data: computed(() => state.streams),
+        isPending: computed(() => state.streamsPending),
+        isFetching: ref(false),
+        refetch: state.refetchStreams,
+      };
+    }
     return {
       data: computed(() => state.data),
       isFetching: ref(false),
@@ -47,6 +62,13 @@ vi.mock("vue-router", () => ({
     push: vi.fn(),
     replace: (to: unknown) => replaced.calls.push(to),
     currentRoute: { value: routeState },
+  }),
+}));
+
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: valuesRequest,
+    cancelStreamQueryBasedOnRequestId: vi.fn(),
   }),
 }));
 
@@ -74,7 +96,11 @@ const mountPage = () =>
     global: {
       plugins: [i18n, createStore({ state: { selectedOrganization: { identifier: "default" } } })],
       stubs: {
-        AiFactoryPageChrome: { template: "<div><slot /></div>" },
+        AiFactoryPageChrome: {
+          emits: ["refresh"],
+          template:
+            "<div><button data-test='chrome-refresh' @click='$emit(\"refresh\")' /><slot /></div>",
+        },
         RenderDashboardCharts: Renderer,
       },
     },
@@ -85,6 +111,10 @@ describe("AI Factory dashboard page", () => {
     state.data = undefined;
     state.error = null;
     state.keys = [];
+    state.streams = [];
+    state.streamsPending = false;
+    state.refetchStreams.mockClear();
+    valuesRequest.mockClear();
     routeState.query = {};
     replaced.calls = [];
   });
@@ -162,5 +192,164 @@ describe("AI Factory dashboard page", () => {
     const wrapper = mountPage();
     expect(wrapper.find("[data-test='ai-factory-dashboard-error']").exists()).toBe(true);
     expect(wrapper.find("[data-test='ai-factory-dashboard']").exists()).toBe(false);
+  });
+
+  describe("variables that read a stream the org does not have", () => {
+    const variable = (name: string, stream: string, extra = {}) => ({
+      name,
+      type: "query_values",
+      multiSelect: true,
+      selectAllValueForMultiSelect: "all",
+      scope: "global",
+      query_data: { stream_type: "metrics", stream, field: name, filter: [] },
+      ...extra,
+    });
+    const withVariables = () => ({
+      ...definition(),
+      variables: {
+        list: [
+          variable("rack", "dcgm_fi_dev_gpu_temp"),
+          variable("hostname", "dcgm_fi_dev_gpu_temp", {
+            query_data: {
+              stream_type: "metrics",
+              stream: "dcgm_fi_dev_gpu_temp",
+              field: "hostname",
+              filter: [{ name: "rack", operator: "IN", value: "$rack" }],
+            },
+          }),
+          variable("leaf", "portxmitdataextended", {
+            multiSelect: false,
+            selectAllValueForMultiSelect: undefined,
+          }),
+          variable("job", "dcgm_fi_dev_gpu_util", {
+            value: "",
+            selectAllValueForMultiSelect: "custom",
+            customMultiSelectValue: [".*"],
+          }),
+        ],
+      },
+    });
+
+    /** Runs the real variable loader on the definition the page renders. */
+    const loadVariables = async (
+      wrapper: ReturnType<typeof mountPage>,
+      search?: { name: string; picked: string; filterText: string },
+    ) => {
+      const { variables } = wrapper.findComponent(Renderer).props("dashboardData");
+      const manager = useVariablesManager(i18n.global.t);
+      await manager.initialize(variables.list, { tabs: [] } as any);
+      const selector = mount(VariablesValueSelector, {
+        props: {
+          variablesConfig: variables,
+          variablesManager: manager,
+          scope: "global",
+          selectedTimeDate: { start_time: new Date(1_000), end_time: new Date(2_000) },
+          initialVariableValues: { value: {} },
+        },
+        global: {
+          plugins: [
+            i18n,
+            createStore({
+              state: { selectedOrganization: { identifier: "default" }, zoConfig: {} },
+            }),
+          ],
+        },
+      });
+      await flushPromises();
+      if (search) {
+        const picker = selector
+          .findAllComponents({ name: "VariableQueryValueSelector" })
+          .find((p) => p.props("variableItem").name === search.name)!;
+        const variableItem = picker.props("variableItem");
+        variableItem.value = search.picked;
+        picker.vm.$emit("search", { variableItem, filterText: search.filterText });
+        await flushPromises();
+      }
+      const loading = manager.isLoading.value;
+      const values = Object.fromEntries(
+        manager.variablesData.global.map(({ name, value }) => [name, value]),
+      );
+      const text = selector.text();
+      selector.unmount();
+      return {
+        loading,
+        text,
+        values,
+        types: manager.variablesData.global.map(({ type }) => type),
+        streams: valuesRequest.mock.calls.map(([payload]) => payload.queryReq.stream_name),
+      };
+    };
+
+    it("asks for no values, and leaves no variable loading", async () => {
+      state.data = withVariables();
+      state.streams = [{ name: "up" }];
+      const wrapper = mountPage();
+      await flushPromises();
+      expect(await loadVariables(wrapper)).toMatchObject({ loading: false, streams: [] });
+    });
+
+    it("keeps each variable's default, which panels of streams that do exist still use", async () => {
+      state.data = withVariables();
+      const wrapper = mountPage();
+      await flushPromises();
+      const { values, types, text } = await loadVariables(wrapper);
+      expect(text).toContain("<ALL>");
+      expect(text).not.toContain(SELECT_ALL_VALUE);
+      // A pick from the URL is escaped in a PromQL regex only while the variable keeps this type.
+      expect(types).toEqual(Array(4).fill("query_values"));
+      expect(values).toEqual({
+        rack: [SELECT_ALL_VALUE],
+        hostname: [SELECT_ALL_VALUE],
+        leaf: null,
+        job: [".*"],
+      });
+    });
+
+    it("keeps the pick and finishes loading when the user types in such a variable", async () => {
+      const raw = withVariables();
+      raw.variables.list[2].query_data.filter = [
+        { name: "level", operator: "=", value: "leaf" },
+      ] as never[];
+      state.data = raw;
+      const wrapper = mountPage();
+      await flushPromises();
+      const search = { name: "leaf", picked: "leaf-a", filterText: "leaf-b" };
+      const { loading, values, streams } = await loadVariables(wrapper, search);
+      expect({ loading, leaf: values.leaf, streams }).toEqual({
+        loading: false,
+        leaf: "leaf-a",
+        streams: [],
+      });
+    });
+
+    it("still loads the variables whose stream exists", async () => {
+      state.data = withVariables();
+      state.streams = [{ name: "portxmitdataextended" }];
+      const wrapper = mountPage();
+      await flushPromises();
+      expect((await loadVariables(wrapper)).streams).toEqual(["portxmitdataextended"]);
+    });
+
+    it("waits for the stream list, and loads every variable when that list cannot be read", async () => {
+      state.data = withVariables();
+      state.streams = undefined;
+      state.streamsPending = true;
+      expect(mountPage().find("[data-test='ai-factory-dashboard']").exists()).toBe(false);
+      state.streamsPending = false;
+      const list = mountPage().findComponent(Renderer).props("dashboardData").variables.list;
+      expect(list.map((v: any) => v.query_data.field)).toEqual(["rack", "hostname", "leaf", "job"]);
+    });
+
+    it("re-reads the stream list on refresh only while a stream is missing", async () => {
+      state.data = withVariables();
+      await mountPage().find("[data-test='chrome-refresh']").trigger("click");
+      expect(state.refetchStreams).toHaveBeenCalledTimes(1);
+
+      state.streams = ["dcgm_fi_dev_gpu_temp", "portxmitdataextended", "dcgm_fi_dev_gpu_util"].map(
+        (name) => ({ name }),
+      );
+      await mountPage().find("[data-test='chrome-refresh']").trigger("click");
+      expect(state.refetchStreams).toHaveBeenCalledTimes(1);
+    });
   });
 });
