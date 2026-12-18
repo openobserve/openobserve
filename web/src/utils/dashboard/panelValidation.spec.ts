@@ -324,14 +324,14 @@ describe("panelValidation", () => {
       expect(errors[0]).not.toMatch(/gauge chart/i);
     });
 
-    it("skips field validation for a custom query, which the user writes by hand", () => {
+    it("leaves a saved custom query panel to draw when the renderer names no page", () => {
       const errors: string[] = [];
       validateSQLPanelFields(
         gt,
         {
           type: "gauge",
           queryType: "sql",
-          queries: [{ customQuery: true, fields: { x: [], y: [] } }],
+          queries: [{ customQuery: true, fields: { x: [], y: [field("count"), field("total")] } }],
         },
         0,
         "X",
@@ -457,11 +457,15 @@ describe("validatePanel on a host map", () => {
     expect(panelAxisLabels(gt, chartType)).toEqual({ x, y });
   });
 
-  it("still skips field mapping for other custom query charts", () => {
+  it("still skips field mapping for other custom query charts when the renderer names no page", () => {
     const errors: string[] = [];
     validateSQLPanelFields(
       gt,
-      { type: "bar", queryType: "sql", queries: [{ customQuery: true, fields: { x: [], y: [] } }] },
+      {
+        type: "bar",
+        queryType: "sql",
+        queries: [{ customQuery: true, fields: { x: [], y: [{ alias: "edits", type: "raw" }] } }],
+      },
       0,
       "X",
       "Y",
@@ -469,6 +473,84 @@ describe("validatePanel on a host map", () => {
       true,
     );
     expect(errors).toEqual([]);
+  });
+});
+
+describe("validateSQLPanelFields — custom query axes in the panel editor", () => {
+  const errorsFor = (panel: any, pageKey: string = "dashboard") => {
+    const errors: string[] = [];
+    const { x, y } = panelAxisLabels(gt, panel.type);
+    validateSQLPanelFields(gt, { queryType: "sql", ...panel }, 0, x, y, errors, true, pageKey);
+    return errors;
+  };
+  const custom = (fields: any) => [{ customQuery: true, query: "SELECT 1", fields }];
+
+  it("names the axes a bar chart still needs", () => {
+    const errors = errorsFor({ type: "bar", queries: custom({ x: [], y: [], breakdown: [] }) });
+    expect(errors).toHaveLength(2);
+    expect(errors.join(" ")).toMatch(/X-Axis/);
+    expect(errors.join(" ")).toMatch(/Y-Axis/);
+  });
+
+  it("flags a custom query whose fields object is missing", () => {
+    expect(errorsFor({ type: "line", queries: custom(undefined) })).toHaveLength(2);
+  });
+
+  it("asks a table for a field on either column slot", () => {
+    expect(errorsFor({ type: "table", queries: custom({ x: [], y: [] }) })).toHaveLength(1);
+  });
+
+  it("lets a dynamic-columns table run with nothing mapped", () => {
+    expect(
+      errorsFor({
+        type: "table",
+        config: { table_dynamic_columns: true },
+        queries: custom({ x: [], y: [] }),
+      }),
+    ).toEqual([]);
+  });
+
+  it("asks a sankey for its source, target and value", () => {
+    expect(errorsFor({ type: "sankey", queries: custom({}) })).toHaveLength(3);
+  });
+
+  it("leaves field-free charts alone", () => {
+    expect(errorsFor({ type: "markdown", queries: custom({ x: [], y: [] }) })).toEqual([]);
+    expect(errorsFor({ type: "custom_chart", queries: custom({ x: [], y: [] }) })).toEqual([]);
+  });
+
+  it("leaves the logs page alone, which maps fields itself", () => {
+    expect(errorsFor({ type: "bar", queries: custom({ x: [], y: [] }) }, "logs")).toEqual([]);
+  });
+
+  // Custom fields come from the SQL, so they carry no builder function to check.
+  const column = (alias: string) => ({ alias, column: alias, type: "build", functionName: null });
+
+  it("names the one axis a partly mapped pie still needs", () => {
+    const errors = errorsFor({ type: "pie", queries: custom({ x: [column("family")], y: [] }) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/value field/i);
+  });
+
+  it("names the one axis a partly mapped bar chart still needs", () => {
+    const errors = errorsFor({ type: "bar", queries: custom({ x: [], y: [column("edits")] }) });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/X-Axis/);
+  });
+
+  it("checks the build page's custom mode too", () => {
+    expect(
+      errorsFor({ type: "bar", queries: custom({ x: [], y: [column("edits")] }) }, "build"),
+    ).toHaveLength(1);
+  });
+
+  it("accepts a fully mapped custom query without checking builder functions", () => {
+    expect(
+      errorsFor({
+        type: "bar",
+        queries: custom({ x: [column("family")], y: [column("edits"), column("net_bytes")] }),
+      }),
+    ).toEqual([]);
   });
 });
 

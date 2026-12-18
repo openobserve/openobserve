@@ -446,6 +446,7 @@ const validateChartFieldsConfiguration = (
   xAxisLabel: string = t("panel.xAxisShort"),
   yAxisLabel: string = t("panel.yAxisShort"),
   pageKey: string = "dashboard",
+  checkFunctions: boolean = true,
 ) => {
   if (!chartType || !fields) {
     return;
@@ -788,6 +789,8 @@ const validateChartFieldsConfiguration = (
       break;
   }
 
+  if (!checkFunctions) return;
+
   // need to validate all the fields based on the selected aggregation function
   // get all the fields that are not derived and type is build
   const aggregationFunctionError = [
@@ -816,6 +819,12 @@ const validateChartFieldsConfiguration = (
 };
 
 /**
+ * Editors whose custom SQL mode maps fields by hand. A saved panel's renderer passes no page,
+ * so a dashboard that draws today keeps drawing.
+ */
+const CUSTOM_QUERY_FIELD_CHECK_PAGES = ["dashboard", "build"];
+
+/**
  * Validates the fields configuration for SQL panels
  * @param {object} panelData - The panel data object
  * @param {number} queryIndex - The current query index
@@ -823,6 +832,7 @@ const validateChartFieldsConfiguration = (
  * @param {string} currentYLabel - Label for Y-Axis (for error messages)
  * @param {array} errors - Array to collect errors
  * @param {boolean} isFieldsValidationRequired - Whether field validation is required
+ * @param {string} pageKey - Which editor is validating; custom-query axis checks run only for "dashboard" and "build"
  */
 export const validateSQLPanelFields = (
   t: TranslateFn,
@@ -857,6 +867,23 @@ export const validateSQLPanelFields = (
       currentXLabel,
       currentYLabel,
       pageKey ?? "dashboard",
+    );
+  } else if (
+    CUSTOM_QUERY_FIELD_CHECK_PAGES.includes(pageKey ?? "") &&
+    !(panelData?.type === "table" && panelData?.config?.table_dynamic_columns)
+  ) {
+    // A custom query still draws from the fields mapped onto the axes, so each axis the chart
+    // needs must be filled. The SQL is the user's own, so the builder's function checks are skipped.
+    // Logs maps the fields itself, and a dynamic-columns table shows every response column.
+    validateChartFieldsConfiguration(
+      t,
+      panelData?.type,
+      { x: [], y: [], z: [], breakdown: [], ...query.fields },
+      errors,
+      currentXLabel,
+      currentYLabel,
+      pageKey,
+      false,
     );
   }
 };
