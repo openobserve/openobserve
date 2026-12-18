@@ -230,7 +230,9 @@ test.describe('Composite alerts — live preview', {
     });
 
     await openBuilderWith(page, [a, b]);
-    await expect.poll(() => received).toBe(1);
+    // Pinning a child can re-validate during setup, so only require the slow first request to be sent.
+    await expect.poll(() => received).toBeGreaterThanOrEqual(1);
+    const beforePolicy = received;
 
     // Force a SECOND validation while the first is still in flight, via a
     // setting rather than the child list or the expression: those two can only
@@ -238,7 +240,7 @@ test.describe('Composite alerts — live preview', {
     // invalid draft short-circuits before the request is ever sent — leaving
     // nothing for the newer response to win.
     await pm.compositeAlertsPage.selectStalePolicy('treat_as_false');
-    await expect.poll(() => received).toBeGreaterThan(1);
+    await expect.poll(() => received).toBeGreaterThan(beforePolicy);
 
     // Wait for the stale reply to actually LAND, not merely to have been
     // received: the handler counts a request before it sleeps, so polling on

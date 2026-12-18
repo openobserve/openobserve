@@ -1079,12 +1079,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.searchAllFoldersAction") }}
                     </OButton>
                     <OButton
+                      v-if="!stateFilters.length && alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="md"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
                       v-if="!stateFilters.length"
                       variant="outline"
                       size="md"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1150,7 +1160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <template v-else-if="!listFiltered" #actions>
                     <OButton
                       v-if="showAlertLibrary"
-                      variant="primary"
+                      variant="outline"
                       size="lg"
                       icon-left="menu-book"
                       data-test="alert-list-empty-alert-library"
@@ -1159,12 +1169,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.alertLibrary") }}
                     </OButton>
                     <OButton
-                      v-if="!showAlertLibrary"
-                      variant="primary"
+                      v-if="alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="lg"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
+                      :variant="showAlertLibrary ? 'outline' : 'primary'"
                       size="lg"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1176,16 +1195,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="importAlert"
                     >
                       {{ t("alerts.importAlert") }}
-                    </OButton>
-                    <OButton
-                      v-if="showAlertLibrary"
-                      variant="outline"
-                      size="lg"
-                      icon-left="add"
-                      data-test="alert-list-empty-new-alert"
-                      @click="startNewAlert"
-                    >
-                      {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                   </template>
                   <template v-if="showSetupSteps" #extra>
@@ -3370,7 +3379,7 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string, folderId: string) => {
+    const getAlertById = async (id: string, folderId?: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
@@ -3748,11 +3757,22 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
-          // A link without ?folder= edits the alert in its own folder, not the one on screen.
-          editFolderId.value ||= String(alert?.folder_id ?? alert?.folderId ?? "");
+          // Without ?folder= the read names no folder, as /alerts/edit/<id> does: the sidebar's is not the alert's.
+          const alert = await getAlertById(alertId, editFolderId.value || undefined);
           if (!(await divertSloAlert(alert))) {
-            showAddUpdateFn({ row: alert });
+            // A link without ?folder= edits, saves and returns to the alert's own folder, as /alerts/edit/<id> does.
+            const ownFolder = editFolderId.value
+              ? ""
+              : String(alert?.folder_id || alert?.folderId || "");
+            if (ownFolder) editFolderId.value = ownFolder;
+            await showAddUpdateFn({ row: alert });
+            // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
+            if (ownFolder && ownFolder !== activeFolderId.value) {
+              activeFolderId.value = ownFolder;
+              // The folder watcher skips a folder the URL already names, so its list is loaded here.
+              await getAlertsByFolderId(store, ownFolder);
+              filterAlertsByTab();
+            }
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);
@@ -4611,6 +4631,9 @@ export default defineComponent({
     // New alert opens the starter; with the button locked away, the form opens as before.
     const startNewAlert = () =>
       alertStarterRef.value ? alertStarterRef.value.openStarter() : showAddUpdateFn({});
+    // The empty state already lists the other ways to start, so its New alert goes straight to the form.
+    const startFromEmptyState = () =>
+      anomalyTabLicenseLocked.value ? showAddUpdateFn({}) : openNewAlertForm();
 
     let justAddedTimer: ReturnType<typeof setTimeout> | undefined;
     // Client paging: the first marked row's page is found in the table's own sort order.
@@ -4833,6 +4856,8 @@ export default defineComponent({
         }
         await getAlertsByFolderId(store, newVal);
         filterAlertsByTab();
+        // A folder set while this one reloaded (an old edit link's own folder) is newer; don't restore this one over it.
+        if (activeFolderId.value != newVal) return;
       }
       // When restoring state from a prior navigation, skip clearing search filters
       if (isRestoringState.value) {
@@ -5343,17 +5368,29 @@ export default defineComponent({
             alertsService.bulkDelete(org, { ids: rows.map((a: any) => a.alert_id) }, folder),
           ),
         );
-        // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
+        // A 503 mid-batch still lists the alerts it deleted; those must leave the list.
+        const deletedBeforeFailure = (result: PromiseSettledResult<any>): string[] => {
+          if (result.status !== "rejected") return [];
+          const done = result.reason?.response?.data?.successful;
+          return Array.isArray(done) ? done.map(String) : [];
+        };
+        // Only when every folder's request failed outright is it the request's error; otherwise those rows count as failed.
         const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
-        const replies = results.map((result, i) =>
-          result.status === "fulfilled"
-            ? result.value?.data
-            : {
-                successful: [],
-                unsuccessful: groups[i][1].map((a: any) => ({ alert_id: a.alert_id })),
-              },
-        );
+        if (
+          rejected &&
+          results.every((r) => r.status === "rejected" && !deletedBeforeFailure(r).length)
+        )
+          throw rejected.reason;
+        const replies = results.map((result, i) => {
+          if (result.status === "fulfilled") return result.value?.data;
+          const done = new Set(deletedBeforeFailure(result));
+          return {
+            successful: [...done],
+            unsuccessful: groups[i][1]
+              .filter((a: any) => !done.has(String(a.alert_id)))
+              .map((a: any) => ({ alert_id: a.alert_id })),
+          };
+        });
 
         dismiss();
 
@@ -5547,6 +5584,7 @@ export default defineComponent({
       alertStarterRef,
       openNewAlertForm,
       startNewAlert,
+      startFromEmptyState,
       editFolderId,
       editorKey,
       handleActionQuery,

@@ -28,10 +28,12 @@ import {
   getTimeInSecondsBasedOnUnit,
   getVariablesReferencedInQueries,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
   type VariableFormat,
+  type VariablePlaceholder,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { escapeSingleQuotes } from "@/utils/zincutils";
+import { escapeSqlLiteral, type SqlLiteralSides } from "@/utils/queryUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { MIN_PERCENTILE_SAMPLES } from "@/utils/metrics/metricDefaults";
 import {
@@ -62,11 +64,12 @@ const formatPanelVariableValue = (
   format: VariableFormat | undefined,
   queryType: any,
   context: PromqlStringContext | null,
+  sides?: SqlLiteralSides,
 ): string => {
   const isPromql = queryType === "promql";
   // values picked from data are literals; custom and textbox values may be regex on purpose
   const regexLiteral = variable.type === "query_values" && context?.inRegexMatcher === true;
-  const sqlEscape = (value: unknown) => escapeSingleQuotes(String(value));
+  const sqlEscape = (value: unknown) => escapeSqlLiteral(String(value));
   // the author's custom defaults copied into the value may be regex on purpose
   const keptRegex = new Set<unknown>(variable.customMultiSelectValue ?? []);
   const promqlValue = (value: unknown) => {
@@ -77,7 +80,8 @@ const formatPanelVariableValue = (
     const quote = context?.quote;
     return quote === '"' || quote === "'" ? promqlEscape(literal, quote) : literal;
   };
-  const escape = (value: unknown) => (isPromql ? promqlValue(value) : sqlEscape(value));
+  const escape = (value: unknown) =>
+    isPromql ? promqlValue(value) : escapeSqlLiteral(String(value), sides);
   const resolved = resolveQueryVariableValue(variable);
 
   if (!Array.isArray(resolved)) {
@@ -558,30 +562,31 @@ export const usePanelVariableSubstitution = ({
     };
 
     const text = query;
-    query = replaceVariablePlaceholders(
-      text,
-      [...fixedValues.keys(), ...dependentVariables.keys()],
-      ({ name, format, offset }) => {
-        // fixed variables shadow a dashboard variable of the same name
-        if (fixedValues.has(name)) {
-          if (format) return undefined;
-          report("fixed", name, fixedValues.get(name));
-          return fixedValues.get(name);
-        }
+    const names = [...fixedValues.keys(), ...dependentVariables.keys()];
+    const resolve = ({ name, format, offset, sides }: VariablePlaceholder) => {
+      // fixed variables shadow a dashboard variable of the same name
+      if (fixedValues.has(name)) {
+        if (format) return undefined;
+        report("fixed", name, fixedValues.get(name));
+        return fixedValues.get(name);
+      }
 
-        const variable = dependentVariables.get(name);
-        const context = queryType === "promql" ? promqlStringContextAt(text, offset) : null;
-        const isScalar = !Array.isArray(variable.value);
-        report(
-          "variable",
-          name,
-          isScalar
-            ? (variable.value ?? SELECT_ALL_VALUE)
-            : formatPanelVariableValue(variable, format, queryType, null),
-        );
-        return formatPanelVariableValue(variable, format, queryType, context);
-      },
-    );
+      const variable = dependentVariables.get(name);
+      const context = queryType === "promql" ? promqlStringContextAt(text, offset) : null;
+      const isScalar = !Array.isArray(variable.value);
+      report(
+        "variable",
+        name,
+        isScalar
+          ? (variable.value ?? SELECT_ALL_VALUE)
+          : formatPanelVariableValue(variable, format, queryType, null),
+      );
+      return formatPanelVariableValue(variable, format, queryType, context, sides);
+    };
+    query =
+      queryType === "promql"
+        ? replaceVariablePlaceholders(text, names, resolve)
+        : replaceSqlVariablePlaceholders(text, names, resolve);
 
     return { query, metadata };
   };

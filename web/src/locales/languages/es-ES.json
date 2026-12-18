@@ -5524,6 +5524,8 @@
     "add": "Nuevo stream",
     "dataRetention": "Retención de datos (en días)",
     "streamNameRequired": "El nombre del stream es obligatorio",
+    "streamNameTooLong": "El nombre del stream puede tener como máximo {max} caracteres",
+    "noStatsYet": "Aún no hay estadísticas",
     "streamTypeRequired": "Seleccione un tipo de stream",
     "dataRetentionMin": "La retención de datos debe ser de al menos 1 día",
     "indexType": "Tipo de índice",
@@ -6775,6 +6777,7 @@
     "uploadFile": "Cargar archivo",
     "fromUrl": "Desde URL",
     "addFunction": "Añadir función",
+    "editFunction": "Editar función",
     "import": {
       "title": "Importar función",
       "outputMessages": "Mensajes de salida",
@@ -13482,6 +13485,7 @@
       "createFailed": "Alerta - {index}: la creación de \"{name}\" falló --> \n Motivo: {reason}",
       "unknownError": "Error desconocido",
       "jsonStringEmpty": "La cadena JSON está vacía",
+      "nothingToImport": "Elige un archivo JSON válido o pega JSON para importar",
       "invalidJsonFormat": "Formato JSON no válido",
       "invalidSemanticGroupFormat": "Formato de grupo semántico no válido",
       "v2ConditionFieldsRequired": "Alerta - {index}: la condición V2 debe tener columna, operador y valor.",
@@ -17054,6 +17058,7 @@
       "alsoMatch": "Coincidir también con {values}",
       "lead": "Qué debes saber",
       "loading": {
+        "metric": "Leyendo las etiquetas de {stream}.",
         "field": "Leyendo eventos recientes en {stream} para sugerir un campo. También puedes elegir uno ahora.",
         "label": "Leyendo series recientes de {stream} para sugerir una etiqueta. También puedes elegir una ahora.",
         "value": "Leyendo valores recientes de {field} para sugerir uno. También puedes elegir uno ahora."
@@ -17080,6 +17085,7 @@
         "waitsFieldValue": "Seleccione primero un campo y un valor en {row}",
         "waitsLabelValue": "Seleccione primero una etiqueta y un valor en {row}",
         "waitsValue": "Seleccione primero un valor en {row}",
+        "fieldsFailed": "No se pudieron cargar las etiquetas de {stream}. Selecciona {chip} de nuevo para reintentarlo.",
         "waitsMeasure": "Seleccione primero un campo en {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} por segundo"
@@ -20532,7 +20538,7 @@
       "cancel": "Cancelar",
       "changeStreamMessage": "Esto también actualizará el stream en la pestaña Trazas/Spans y restablecerá la consulta existente.",
       "errorGettingFunctions": "Error al obtener funciones",
-      "errorPullingIndex": "Error al obtener el índice para la organización seleccionada{message}",
+      "errorPullingIndex": "Error al obtener el índice de la organización seleccionada: {message}",
       "linkQueryUnreadable": "No se pudo leer la consulta de este enlace",
       "errorGettingStreams": "Error al obtener streams",
       "errorLoadingStreams": "Error al cargar streams",
@@ -42239,6 +42245,8 @@
       "lastRun": "La última ejecución finalizó {time}, tardó {took} y cubrió {covered} de {total} streams.",
       "storedNote": "Los resultados se almacenan en los propios streams de esta organización. El Advisor no envía ninguna notificación ni cambia nada por sí solo.",
       "rulesHeading": "Cómo se determinan los hallazgos",
+      "patternRuleLabel": "Patrón de logs",
+      "patternRule": "Logs. Los 20 grupos más grandes del campo de búsqueda de texto completo muestreado que contiene más texto. Se muestran cuando su condición coincide con todas sus propias filas muestreadas y las demás filas representan como máximo el 5 % de sus coincidencias",
       "rulesNote": "Estas reglas son las mismas para todas las organizaciones. Si un hallazgo no se ajusta a tu caso, ignora ese hallazgo."
     },
     "rule": {
@@ -42335,6 +42343,9 @@
       "pipelineCreate": "El Asesor crea el pipeline en tiempo real {name} en este stream para descartar estas filas. Ocupa la única ranura de pipeline del stream.",
       "pipelineExtend": "El Asesor añade esta regla a su pipeline {name}, que descarta estas filas.",
       "pipelineAutoNote": "El Asesor escribe esta condición por sí mismo: conserva un registro cuando se cumpla cualquiera de estos términos. La ingesta se sigue contabilizando.",
+      "pipelineCreateField": "El Asesor guarda la función {function}, que elimina este campo, y luego crea el pipeline en tiempo real {name} en este stream para ejecutarla. Ocupa la única ranura de pipeline del stream.",
+      "pipelineExtendField": "El Asesor elimina este campo en su función {function}, ejecutada por su pipeline {name}.",
+      "pipelineAutoNoteField": "El Asesor escribe esta función por sí mismo: elimina el campo de todos los registros. La ingesta se sigue contabilizando.",
       "draftSaved": "Guardado como borrador de Fleet y en seguimiento en Aplicadas. Publícalo y despliégalo en Fleet.",
       "pipelineSaved": "La pipeline se ha guardado y la regla está en seguimiento en Aplicadas"
     },
