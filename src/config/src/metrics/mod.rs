@@ -18,6 +18,7 @@ mod base;
 pub mod mcp_oauth;
 pub mod oncall;
 pub mod promql;
+pub mod service_signals;
 pub mod slack;
 pub mod status_page_domains;
 
@@ -35,6 +36,7 @@ pub fn init() {
     authz::register(registry);
     base::register(registry);
     promql::register(registry);
+    service_signals::register(registry);
     oncall::register(registry);
     slack::register(registry);
     status_page_domains::register(registry);

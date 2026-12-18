@@ -14,8 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use config::{
@@ -24,6 +26,10 @@ use config::{
         search::Request,
         service_identity::{AliasRow, alias_key},
         stream::{StreamStats, StreamType},
+    },
+    metrics::service_signals::{
+        SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
+        SERVICE_SIGNALS_STEPS,
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
@@ -52,9 +58,9 @@ use crate::traces::service_graph::v4::{
 };
 
 tokio::task_local! {
-    pub(super) static QUERY_COUNT: std::cell::Cell<u64>;
+    pub(super) static QUERY_COUNT: Cell<u64>;
     static STEP: StepScope;
-    static WINDOW_STEPS: std::cell::Cell<[std::time::Duration; SignalStep::ALL.len()]>;
+    static WINDOW_STEPS: Cell<[Duration; SERVICE_SIGNALS_STEPS.len()]>;
 }
 
 // An org runs this many windows of time per tick, so its one evaluation covers several windows.
@@ -78,33 +84,6 @@ static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::defa
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
-static STEP_SECONDS: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| {
-    prometheus::register_histogram_vec!(
-        "o2_service_signals_step_seconds",
-        "Time of one service signals step in one window or evaluation, without its nested steps",
-        &["step"],
-        vec![
-            0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0
-        ]
-    )
-    .expect("service signals step seconds metric")
-});
-static SEARCHES: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
-    prometheus::register_int_counter_vec!(
-        "o2_service_signals_searches_total",
-        "SQL and PromQL searches that a service signals step sent",
-        &["step"]
-    )
-    .expect("service signals searches metric")
-});
-static SCAN_MIB: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
-    prometheus::register_int_counter_vec!(
-        "o2_service_signals_scan_mib_total",
-        "Sum of the whole-MiB scan_size of the SQL searches of a service signals step; an estimate",
-        &["step"]
-    )
-    .expect("service signals scan metric")
-});
 
 #[derive(Default)]
 pub struct WindowOutput {
@@ -157,11 +136,15 @@ enum Step {
 }
 
 /// The fixed `step` label of the step metrics; no label names an org or a stream.
+/// The order matches `SERVICE_SIGNALS_STEPS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
 pub(super) enum SignalStep {
     RollupTraces,
     RollupRum,
     DetectRead,
+    /// Detection's metadata DB reads and writes: epoch, ownership check, first seen, table writes.
+    DetectMeta,
     DetectMap,
     VerdictRead,
     VerdictEval,
@@ -169,51 +152,40 @@ pub(super) enum SignalStep {
 }
 
 impl SignalStep {
-    const ALL: [SignalStep; 7] = [
-        Self::RollupTraces,
-        Self::RollupRum,
-        Self::DetectRead,
-        Self::DetectMap,
-        Self::VerdictRead,
-        Self::VerdictEval,
-        Self::Write,
-    ];
-
     fn as_str(self) -> &'static str {
-        match self {
-            Self::RollupTraces => "rollup_traces",
-            Self::RollupRum => "rollup_rum",
-            Self::DetectRead => "detect_read",
-            Self::DetectMap => "detect_map",
-            Self::VerdictRead => "verdict_read",
-            Self::VerdictEval => "verdict_eval",
-            Self::Write => "write",
-        }
+        SERVICE_SIGNALS_STEPS[self as usize]
     }
 }
 
 /// The step a search counts under, and the time its nested steps took.
 struct StepScope {
     step: SignalStep,
-    nested: std::cell::Cell<std::time::Duration>,
+    nested: Cell<Duration>,
 }
 
 /// Each org's trace and RUM source streams.
 type Sources = BTreeMap<String, Vec<(String, StreamType)>>;
 
+/// Counts a search for the window's log line, including a settled cache hit.
 pub(super) fn record_query() {
     let _ = QUERY_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
+}
+
+/// Counts a search that the step sent to a querier.
+pub(crate) fn record_search() {
     if let Ok(step) = STEP.try_with(|scope| scope.step) {
-        SEARCHES.with_label_values(&[step.as_str()]).inc();
+        SERVICE_SIGNALS_SEARCHES
+            .with_label_values(&[step.as_str()])
+            .inc();
     }
 }
 
 /// Runs `work` as `step`: its searches count under it, and its time without nested steps.
 pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future<Output = T>) -> T {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let scope = StepScope {
         step,
-        nested: std::cell::Cell::new(std::time::Duration::ZERO),
+        nested: Cell::new(Duration::ZERO),
     };
     let (out, nested) = STEP
         .scope(scope, async {
@@ -224,40 +196,15 @@ pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future
     let elapsed = started.elapsed();
     let _ = STEP.try_with(|outer| outer.nested.set(outer.nested.get() + elapsed));
     let own = elapsed.saturating_sub(nested);
-    let index = SignalStep::ALL
-        .iter()
-        .position(|known| *known == step)
-        .unwrap_or_default();
     let added = WINDOW_STEPS.try_with(|steps| {
         let mut totals = steps.get();
-        totals[index] += own;
+        totals[step as usize] += own;
         steps.set(totals);
     });
     if added.is_err() {
-        STEP_SECONDS
+        SERVICE_SIGNALS_STEP_SECONDS
             .with_label_values(&[step.as_str()])
             .observe(own.as_secs_f64());
-    }
-    out
-}
-
-/// Runs one window or evaluation, then observes each step it ran once, with its summed time.
-async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
-    let (out, totals) = WINDOW_STEPS
-        .scope(
-            std::cell::Cell::new([std::time::Duration::ZERO; SignalStep::ALL.len()]),
-            async {
-                let out = work.await;
-                (out, WINDOW_STEPS.with(std::cell::Cell::get))
-            },
-        )
-        .await;
-    for (step, total) in SignalStep::ALL.iter().zip(totals) {
-        if !total.is_zero() {
-            STEP_SECONDS
-                .with_label_values(&[step.as_str()])
-                .observe(total.as_secs_f64());
-        }
     }
     out
 }
@@ -342,9 +289,10 @@ pub(super) async fn query(
             .with_size(page_size as i64)
             .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
+        record_search();
         let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
-        record_scan(response.scan_size);
+        record_scan(response.scan_records);
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits
@@ -377,12 +325,12 @@ async fn process_org_window_owned(
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<(WindowOutput, Ring)> {
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
+        .scope(Cell::new(0), async {
             let result =
                 per_window(process_org_window_body(org, streams, start, end, ownership)).await;
             log::info!(
                 "[ServiceSignals] org={org} window_end={end} queries={}",
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -647,7 +595,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
             rescan: interval,
         },
         &now_micros,
-        || tokio::time::sleep(std::time::Duration::from_micros(interval.unsigned_abs())),
+        || tokio::time::sleep(Duration::from_micros(interval.unsigned_abs())),
         |seen: BTreeSet<String>| async move {
             let horizon = now_micros() - behind;
             let latest = align_down(horizon, interval);
@@ -1122,7 +1070,7 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .get(org)
         .cloned();
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
+        .scope(Cell::new(0), async {
             let result = per_window(measured(
                 SignalStep::VerdictEval,
                 super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
@@ -1131,7 +1079,7 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
                 ring.end,
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -1215,13 +1163,33 @@ where
     }
 }
 
-/// The search response gives `scan_size` in whole MiB, so a read below 1 MiB adds 0.
-fn record_scan(mib: usize) {
+fn record_scan(records: usize) {
     if let Ok(step) = STEP.try_with(|scope| scope.step) {
-        SCAN_MIB
+        SERVICE_SIGNALS_SCAN_RECORDS
             .with_label_values(&[step.as_str()])
-            .inc_by(mib as u64);
+            .inc_by(records as u64);
     }
+}
+
+/// Runs one window or evaluation, then observes each step it ran once, with its summed time.
+async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
+    let (out, totals) = WINDOW_STEPS
+        .scope(
+            Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+            async {
+                let out = work.await;
+                (out, WINDOW_STEPS.with(Cell::get))
+            },
+        )
+        .await;
+    for (step, total) in SERVICE_SIGNALS_STEPS.iter().zip(totals) {
+        if !total.is_zero() {
+            SERVICE_SIGNALS_STEP_SECONDS
+                .with_label_values(&[step])
+                .observe(total.as_secs_f64());
+        }
+    }
+    out
 }
 
 fn ensure_owned(lost: &tokio::sync::watch::Receiver<bool>) -> Result<(), anyhow::Error> {
@@ -2260,31 +2228,55 @@ mod tests {
 
     #[tokio::test]
     async fn a_step_counts_its_searches_and_its_time_without_nested_steps() {
-        let searches = |step: SignalStep| SEARCHES.with_label_values(&[step.as_str()]).get();
-        let scanned = |step: SignalStep| SCAN_MIB.with_label_values(&[step.as_str()]).get();
-        let (eval, read, read_mib) = (
-            searches(SignalStep::VerdictEval),
+        let searches = |step: SignalStep| {
+            SERVICE_SIGNALS_SEARCHES
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let scanned = |step: SignalStep| {
+            SERVICE_SIGNALS_SCAN_RECORDS
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let (read, read_records) = (
             searches(SignalStep::VerdictRead),
             scanned(SignalStep::VerdictRead),
         );
-        record_query();
-        measured(SignalStep::VerdictEval, async {
-            record_query();
-            measured(SignalStep::VerdictRead, async {
-                record_query();
-                record_query();
-                record_scan(3);
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            })
+        let totals = WINDOW_STEPS
+            .scope(
+                Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+                async {
+                    measured(SignalStep::VerdictEval, async {
+                        measured(SignalStep::VerdictRead, async {
+                            record_query();
+                            record_search();
+                            record_search();
+                            record_scan(3);
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        })
+                        .await;
+                        let (step, nested) = STEP.with(|scope| (scope.step, scope.nested.get()));
+                        assert_eq!(step, SignalStep::VerdictEval, "the outer step is back");
+                        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+                    })
+                    .await;
+                    WINDOW_STEPS.with(Cell::get)
+                },
+            )
             .await;
-            let (step, nested) = STEP.with(|scope| (scope.step, scope.nested.get()));
-            assert_eq!(step, SignalStep::VerdictEval, "the outer step is back");
-            assert!(nested >= std::time::Duration::from_millis(20), "{nested:?}");
-        })
-        .await;
-        assert!(searches(SignalStep::VerdictEval) > eval);
+        let eval = totals[SignalStep::VerdictEval as usize];
+        let nested = totals[SignalStep::VerdictRead as usize];
+        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+        assert!(
+            eval < nested,
+            "the outer step leaves out its nested step: {eval:?} vs {nested:?}"
+        );
+        // Counters are global to the test binary, so another test can add to them.
+        assert!(searches(SignalStep::VerdictRead) >= read + 2);
+        assert!(scanned(SignalStep::VerdictRead) >= read_records + 3);
+
         let reads = || {
-            STEP_SECONDS
+            SERVICE_SIGNALS_STEP_SECONDS
                 .with_label_values(&["detect_read"])
                 .get_sample_count()
         };
@@ -2295,12 +2287,19 @@ mod tests {
             }
         })
         .await;
-        assert_eq!(reads() - before, 1, "one observation per step and window");
-        assert!(searches(SignalStep::VerdictRead) >= read + 2);
-        assert!(scanned(SignalStep::VerdictRead) >= read_mib + 3);
+        assert!(reads() > before, "a window observes the steps it ran");
         assert!(
             STEP.try_with(|scope| scope.step).is_err(),
             "no step outside"
         );
+    }
+
+    #[test]
+    fn each_step_names_its_label() {
+        assert_eq!(SignalStep::RollupTraces.as_str(), "rollup_traces");
+        assert_eq!(SignalStep::DetectMeta.as_str(), "detect_meta");
+        assert_eq!(SignalStep::DetectMap.as_str(), "detect_map");
+        assert_eq!(SignalStep::Write.as_str(), "write");
+        assert_eq!(SignalStep::Write as usize + 1, SERVICE_SIGNALS_STEPS.len());
     }
 }
