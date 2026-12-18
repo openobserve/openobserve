@@ -107,6 +107,26 @@ struct ExistingAccount {
     memberships: Vec<(String, UserRole)>,
 }
 
+/// Whether a role request changes the stored roles; an unreadable custom-role assignment counts.
+#[cfg(feature = "enterprise")]
+async fn role_request_changes(
+    org_id: &str,
+    email: &str,
+    stored: &UserRole,
+    requested: &UserOrgRole,
+) -> bool {
+    if requested.base_role.ne(stored) {
+        return true;
+    }
+    let Some(custom) = requested.custom_role.as_deref() else {
+        return false;
+    };
+    o2_openfga::authorizer::roles::get_roles_for_org_user(org_id, email)
+        .await
+        .ok()
+        .is_none_or(|existing| custom_roles_differ(custom, &existing))
+}
+
 /// True when `requested` is not the same set of custom roles as `current`.
 #[cfg(feature = "enterprise")]
 fn custom_roles_differ(requested: &[String], current: &[String]) -> bool {
@@ -584,11 +604,14 @@ pub async fn update_user(
     // if the User Role is Root, we do not change the Role
     // Admins Role can still be mutable.
     {
+        let new_org_role = UserOrgRole::from(&role);
+        // The edit form resends the stored role with every name change.
         #[cfg(feature = "enterprise")]
-        if meta_change_refused(org_id, initiator_id, None).await {
+        if meta_change_refused(org_id, initiator_id, None).await
+            && role_request_changes(org_id, email, &local_user.role, &new_org_role).await
+        {
             return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
         }
-        let new_org_role = UserOrgRole::from(&role);
         #[cfg(feature = "cloud")]
         if !is_allowed_role_change(&local_user.role, &new_org_role.base_role) {
             return Ok(MetaHttpResponse::bad_request(MEMBER_ROLE_REFUSED));
@@ -3926,7 +3949,7 @@ mod tests {
         create_member(admin, &[(META_ORG_ID, UserRole::Admin)]).await;
         create_member(member, &[(META_ORG_ID, UserRole::Viewer)]).await;
         create_member(outsider, &[("dummy", UserRole::Viewer)]).await;
-        let promote = |initiator: &'static str| {
+        let edit = |initiator: &'static str, role: &str, first_name: Option<String>| {
             update_user(
                 META_ORG_ID,
                 member,
@@ -3934,12 +3957,12 @@ mod tests {
                 initiator,
                 UpdateUser {
                     token: None,
-                    first_name: None,
+                    first_name,
                     last_name: None,
                     old_password: None,
                     new_password: None,
                     role: Some(common::meta::user::UserRoleRequest {
-                        role: "editor".to_string(),
+                        role: role.to_string(),
                         custom: None,
                     }),
                     change_password: false,
@@ -3947,6 +3970,7 @@ mod tests {
                 },
             )
         };
+        let promote = |initiator: &'static str| edit(initiator, "editor", None);
         let editor_role = UserOrgRole {
             base_role: UserRole::Editor,
             custom_role: None,
@@ -3956,14 +3980,22 @@ mod tests {
             unsafe { std::env::set_var("O2_OPENFGA_ENABLED", openfga) };
             o2_openfga::config::refresh_config().unwrap();
             let promoted = promote(editor).await.unwrap();
+            let renamed = edit(editor, "viewer", Some(format!("Member {openfga}")))
+                .await
+                .unwrap();
             let added = add_user_to_org(META_ORG_ID, outsider, editor_role.clone(), editor)
                 .await
                 .unwrap();
             let removed = remove_user_from_org(META_ORG_ID, member, editor, RemovalTarget::Any)
                 .await
                 .unwrap();
-            for (change, response) in [("role", promoted), ("add", added), ("remove", removed)] {
-                assert_eq!(response.status(), 403, "{change} with OpenFGA {openfga}");
+            for (change, response, status) in [
+                ("role", promoted, 403),
+                ("unchanged role, name edit", renamed, 200),
+                ("add", added, 403),
+                ("remove", removed, 403),
+            ] {
+                assert_eq!(response.status(), status, "{change} with OpenFGA {openfga}");
             }
         }
         // SAFETY: as above.

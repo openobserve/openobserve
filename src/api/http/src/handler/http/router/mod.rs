@@ -136,6 +136,9 @@ const FLEET_RETRY_AFTER_SECS: &str = "60";
 const LICENSE_DENIAL_AUDIT_MSG: &str = "The license does not entitle this feature";
 #[cfg(feature = "enterprise")]
 const AUTHZ_UNAVAILABLE_AUDIT_MSG: &str = "authz_unavailable";
+/// Above this a skipped route's body streams to its handler unread; the row keeps only its size.
+#[cfg(feature = "enterprise")]
+const SESSION_AUDIT_BODY_CAP: u64 = 64 * 1024;
 /// A refused role on an AutoResolve route learns which permission it lacks and who grants it.
 const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission; ask an org admin.";
 /// Stream routes a `/{org_id}/secrets/{secret_id}/..` route would otherwise shadow for a stream
@@ -1243,6 +1246,17 @@ fn mobile_audit(caller: Option<&MobileCaller>) -> Option<MobileAudit> {
 
 #[cfg(feature = "enterprise")]
 pub async fn audit_middleware(request: Request, next: Next) -> Response {
+    audit_layer(request, next, false).await
+}
+
+/// The audit layer of routes that are on record only in a root session.
+#[cfg(feature = "enterprise")]
+pub async fn root_session_audit_middleware(request: Request, next: Next) -> Response {
+    audit_layer(request, next, true).await
+}
+
+#[cfg(feature = "enterprise")]
+async fn audit_layer(request: Request, next: Next, session_only: bool) -> Response {
     let http_method = request.method().clone();
     let method = http_method.to_string();
     let path = audited_path(request.uri());
@@ -1252,10 +1266,15 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
     let route = matched_route(&request);
     let ctx = request_audit_ctx(&request);
-    let (ctx, support_reason) = request_scope(request.headers(), ctx).await;
-    let skipped = skips_audit(&http_method, &path, route.as_deref());
+    let audit_enabled = get_o2_config().common.audit_enabled;
+    let (ctx, support_reason) = if audit_enabled {
+        request_scope(request.headers(), ctx).await
+    } else {
+        (ctx, None)
+    };
+    let skipped = session_only || skips_audit(&http_method, &path, route.as_deref());
     // Every request in a root session is on record, including the routes audit normally skips.
-    if get_o2_config().common.audit_enabled && (support_reason.is_some() || !skipped) {
+    if audit_enabled && (support_reason.is_some() || !skipped) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
 
@@ -1294,23 +1313,30 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
         // Extract body
         let (parts, body) = request.into_parts();
-        let (request, request_body) = if route.as_deref().is_some_and(is_secret_store_route) {
-            // The store's audit body is dropped anyway, so it streams to the handler unread.
-            (axum::http::Request::from_parts(parts, body), Vec::new())
-        } else {
-            let bytes = match to_bytes(body, usize::MAX).await {
-                Ok(b) => b,
-                Err(_) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
-                        .into_response();
-                }
+        let declared_len = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
+        let unread_large = skipped && declared_len.is_none_or(|len| len > SESSION_AUDIT_BODY_CAP);
+        let (request, request_body) =
+            if unread_large || route.as_deref().is_some_and(is_secret_store_route) {
+                // These stream to the handler unread: the store's audit body is dropped anyway, and
+                // a large skipped body would be held twice while its handler buffers it.
+                (axum::http::Request::from_parts(parts, body), Vec::new())
+            } else {
+                let bytes = match to_bytes(body, usize::MAX).await {
+                    Ok(b) => b,
+                    Err(_) => {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
+                            .into_response();
+                    }
+                };
+                let request_body = bytes.to_vec();
+                (
+                    axum::http::Request::from_parts(parts, Body::from(bytes)),
+                    request_body,
+                )
             };
-            let request_body = bytes.to_vec();
-            (
-                axum::http::Request::from_parts(parts, Body::from(bytes)),
-                request_body,
-            )
-        };
 
         let tracked = o2_enterprise::enterprise::security::audit::tracked(next.run(request));
         let (mut response, touched_security) = audit_ctx::scope(ctx.clone(), tracked).await;
@@ -1350,6 +1376,10 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
             };
             let body = slack_chat.unwrap_or_else(|| {
                 // Its handler's own row chooses what content to keep; this one keeps ids and sizes.
+                if unread_large {
+                    return serde_json::json!({"bytes": declared_len, "truncated": true})
+                        .to_string();
+                }
                 if skipped {
                     return ai_content_audit_body(&request_body);
                 }
@@ -1537,6 +1567,11 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response.headers_mut().remove(ERROR_HEADER);
     response
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub async fn root_session_audit_middleware(request: Request, next: Next) -> Response {
+    audit_middleware(request, next).await
 }
 
 /// The chat, confirm, cancel, steer and feedback routes drive the assistant itself; `/{org}/mcp`
@@ -1803,7 +1838,7 @@ pub fn basic_routes() -> Router {
     let node_routes = node_routes()
         // Listed first, so it wraps closer to the route and runs after authentication.
         .layer(middleware::from_fn(password_policy_middleware))
-        .layer(middleware::from_fn(audit_middleware))
+        .layer(middleware::from_fn(root_session_audit_middleware))
         .layer(middleware::from_fn(auth_middleware));
 
     router = router.nest("/node", node_routes);
@@ -1818,7 +1853,7 @@ pub fn basic_routes() -> Router {
             .route("/profile/stats", get(profiling::jemalloc_stats));
         let debug_routes = debug_routes
             .layer(middleware::from_fn(password_policy_middleware))
-            .layer(middleware::from_fn(audit_middleware))
+            .layer(middleware::from_fn(root_session_audit_middleware))
             .layer(middleware::from_fn(auth_middleware));
 
         router = router.nest("/debug", debug_routes);
@@ -2024,7 +2059,7 @@ pub fn config_routes() -> Router {
         .route("/reload", get(status::config_reload))
         .route_layer(middleware::from_fn(password_policy_middleware))
         // Without its scope the reload's own row would name root alone in a root session.
-        .route_layer(middleware::from_fn(audit_middleware))
+        .route_layer(middleware::from_fn(root_session_audit_middleware))
         .route_layer(middleware::from_fn(auth_middleware))
         .route("/", get(status::zo_config_bootstrap))
         .route("/logout", get(status::logout))
@@ -5445,9 +5480,11 @@ mod tests {
         unsafe {
             std::env::set_var("O2_AUDIT_ENABLED", "true");
             std::env::set_var("ZO_ROOT_USER_EMAIL", AUDIT_ROOT);
+            std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test");
         }
         config::refresh_config().unwrap();
         o2_enterprise::enterprise::common::config::refresh_config().unwrap();
+        o2_dex::config::refresh_config().unwrap();
         let _ = infra::db::create_table().await;
         let _ = infra::table::create_user_tables().await;
         let _ =
@@ -5506,6 +5543,12 @@ mod tests {
         })
         .await;
         std::mem::take(&mut *rows.lock().unwrap())
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn root_basic_auth() -> String {
+        let credentials = format!("{AUDIT_ROOT}:Complexpass#123");
+        format!("Basic {}", config::utils::base64::encode(&credentials))
     }
 
     #[cfg(feature = "enterprise")]
@@ -5613,6 +5656,15 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:#?}");
         assert!(names_the_engineer(&rows[0]), "{rows:#?}");
         assert_eq!(rows[0]["reason"], REASON);
+
+        let request = Request::get("/node/status")
+            .header(header::AUTHORIZATION, root_basic_auth())
+            .body(Body::empty())
+            .unwrap();
+        let response = basic_routes().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let rows = drain_audit_rows().await;
+        assert!(rows.is_empty(), "outside a root session: {rows:#?}");
     }
 
     #[cfg(feature = "enterprise")]
@@ -5633,6 +5685,16 @@ mod tests {
             "the layer's row and the reload's own: {rows:#?}"
         );
         assert!(rows.iter().all(names_the_engineer), "{rows:#?}");
+
+        let request = Request::get("/reload")
+            .header(header::AUTHORIZATION, root_basic_auth())
+            .body(Body::empty())
+            .unwrap();
+        let response = config_routes().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let rows = drain_audit_rows().await;
+        assert_eq!(rows.len(), 1, "the reload's own row only: {rows:#?}");
+        assert_eq!(rows[0]["user_email"], AUDIT_ROOT);
     }
 
     #[tokio::test]

@@ -110,10 +110,7 @@ const stepOf = (row: SupportAuditRow): "create" | "approve" | "start" | "end" | 
   return path.endsWith("/support_sessions") ? "create" : null;
 };
 
-/**
- * Requests that left the open list in the last 24 hours, newest first, from the rows the
- * support-session handlers audit. Without `everyone`, only `me`'s own requests.
- */
+// Rebuilt from the handlers' audit rows, since a closed request leaves the open list.
 export function closedRequests(
   audit: SupportAudit,
   openIds: ReadonlySet<string>,

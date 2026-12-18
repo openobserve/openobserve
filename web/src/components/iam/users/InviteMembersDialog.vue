@@ -357,7 +357,7 @@ const notInvitedLines = computed<{ text: I18nText; why?: I18nText }[]>(() => {
     if (row.code === "free_org_limit") {
       const limit = row.limit ?? 0;
       const why = limit > 0 ? t("user.notInvitedFreeOrgLimitWhy", { limit }, limit) : undefined;
-      return { text: t("user.notInvitedFreeOrgLimit", { emails: names }), why };
+      return { text: t("user.notInvitedFreeOrgLimit", { limit, emails: names }, limit), why };
     }
     if (row.code === "domain_not_allowed") {
       const domains = new Set(emails.map((e) => e.split("@")[1]?.toLowerCase() ?? "")).size;

@@ -900,7 +900,7 @@ pub async fn get_auth(
         else {
             audit_login_failure(
                 audit_message,
-                LoginFailure::InvalidCredentials,
+                LoginFailure::SessionStoreFailed,
                 StatusCode::UNAUTHORIZED,
             )
             .await;

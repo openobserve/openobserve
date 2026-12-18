@@ -102,8 +102,8 @@ function streamHits<T>(org: string, query: Record<string, unknown>): Promise<T[]
   });
 }
 
-// Keyset pages: each page ends where the last one's oldest row sits (end_time is exclusive, so
-// that timestamp is read again and deduped), so a row landing mid-read never shifts a page.
+// Keyset pages keep a row landing mid-read from shifting a page; end_time is exclusive, so the
+// oldest timestamp is read again and deduped.
 async function auditTrail(org: string, startUs: number, endUs: number): Promise<SupportAudit> {
   const window = { start_time: startUs, end_time: endUs };
   const rows: SupportAuditRow[] = [];

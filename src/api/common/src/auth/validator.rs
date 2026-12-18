@@ -4449,6 +4449,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
         unsafe {
             std::env::set_var("ZO_ROOT_USER_EMAIL", root);
             std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "false");
+            std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test");
         }
         config::refresh_config().unwrap();
         o2_dex::config::refresh_config().unwrap();

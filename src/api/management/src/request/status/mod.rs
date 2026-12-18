@@ -87,7 +87,7 @@ use {
         runtime_definition,
     },
     o2_enterprise::enterprise::support_session::{
-        Banner, REQUEST_PREFIXES, SUPPORT_SESSION_PREFIX, banner,
+        Banner, REQUEST_PREFIXES, SUPPORT_SESSION_PREFIX, banner, enabled as support_sessions_on,
     },
     o2_openfga::config::{
         get_config as get_openfga_config, refresh_config as refresh_openfga_config,
@@ -348,6 +348,7 @@ struct ConfigResponse<'a> {
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
     feature_names: HashMap<String, String>,
+    support_sessions_enabled: bool,
     /// The root session this browser is in, for the banner; absent in any other session.
     #[cfg(feature = "enterprise")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -704,6 +705,7 @@ pub async fn zo_config(
         o2cfg.oncall.enabled && check_features(&[Feature::Oncall])
     );
     let incidents_page_oncall = enterprise_value!(false, incidents_page_oncall(&org_id).await);
+    let support_sessions_enabled = enterprise_value!(false, support_sessions_on());
     let oncall_push_on =
         enterprise_value!(false, o2_enterprise::enterprise::oncall::push::push_on());
     let slack_disabled_reason = enterprise_value!(
@@ -933,8 +935,13 @@ pub async fn zo_config(
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
         feature_names,
+        support_sessions_enabled,
         #[cfg(feature = "enterprise")]
-        support_session: banner(&headers).await,
+        support_session: if support_sessions_enabled {
+            banner(&headers).await
+        } else {
+            None
+        },
     })
 }
 
@@ -3590,6 +3597,9 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn config_carries_the_banner_only_in_a_root_session() {
+        // SAFETY: nextest runs each test alone in its process; staff settings are read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
         crate::request::security::tests::meta_store().await;
         let expires_at = now_micros() + 3_600_000_000;
         let root_session = format!(

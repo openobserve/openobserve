@@ -18,9 +18,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, nextTick } from "vue";
 import { createStore } from "vuex";
 import i18n from "@/locales";
+import { endSession } from "@/services/http";
 import { supportSessionEnded } from "@/utils/supportSession";
 import SupportSessionStrip from "./SupportSessionStrip.vue";
 import SupportSessionEndedDialog from "./SupportSessionEndedDialog.vue";
+
+vi.mock("@/services/http", () => ({ default: vi.fn(), endSession: vi.fn() }));
 
 const START = Date.UTC(2026, 11, 17, 10, 50);
 const MINUTE = 60_000;
@@ -88,5 +91,20 @@ describe("SupportSessionStrip", () => {
     await nextTick();
     expect(document.body.textContent).toContain("Your support session has ended.");
     expect(wrapper!.text()).toContain("Support session ended");
+  });
+
+  it("signs out from the ended dialog so the sign-in returns to Support sessions", async () => {
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    supportSessionEnded.value = true;
+    mountStrip();
+    await nextTick();
+    (
+      document.body.querySelector('[data-test="support-session-ended-sign-in"]') as HTMLElement
+    ).click();
+    expect(replaceState.mock.calls[0][2]).toMatch(
+      /settings\/support_sessions\?org_identifier=_meta$/,
+    );
+    expect(endSession).toHaveBeenCalledTimes(1);
+    replaceState.mockRestore();
   });
 });

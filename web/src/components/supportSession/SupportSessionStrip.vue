@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     v-if="banner"
-    class="rounded-default flex h-7.5 w-110 min-w-0 shrink items-center gap-2 border ps-0.5 pe-1 max-md:hidden"
+    class="rounded-default flex h-7.5 w-110 min-w-0 shrink items-center gap-2 border ps-0.5 pe-1 max-md:w-26 max-md:justify-center"
     :class="
       over
         ? 'border-border-default bg-surface-subtle text-text-body'
@@ -28,11 +28,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="support-session-strip"
   >
     <template v-if="over">
-      <span class="flex min-w-0 items-center gap-2 ps-1.5">
+      <span class="flex min-w-0 items-center gap-2 ps-1.5 max-md:ps-0">
         <OIcon name="shield" size="sm" class="shrink-0" />
         <span class="flex min-w-0 flex-col leading-tight">
-          <span class="truncate text-xs font-semibold">{{ t("supportSessions.strip.ended") }}</span>
-          <span class="text-2xs truncate">{{ t("supportSessions.strip.endedSub") }}</span>
+          <span class="truncate text-xs font-semibold max-md:hidden">{{
+            t("supportSessions.strip.ended")
+          }}</span>
+          <span class="truncate text-xs font-semibold md:hidden">{{
+            t("supportSessions.strip.endedShort")
+          }}</span>
+          <span class="text-2xs truncate max-md:hidden">{{
+            t("supportSessions.strip.endedSub")
+          }}</span>
         </span>
       </span>
     </template>
@@ -41,29 +48,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-model:open="detailsOpen"
         side="bottom"
         align="start"
-        content-class="w-110 p-3.5"
+        content-class="w-110 max-w-[calc(100vw-1.5rem)] p-3.5"
         :aria-label="t('supportSessions.strip.details')"
       >
         <template #trigger>
           <OButton
             variant="ghost-warning"
             size="xs"
-            class="h-full min-w-0 flex-1 justify-start"
+            class="h-full min-w-0 flex-1 justify-start max-md:justify-center"
             data-test="support-session-strip-details"
           >
             <OIcon name="shield" size="sm" class="shrink-0" />
-            <span class="flex min-w-0 flex-1 flex-col text-start leading-tight">
+            <span class="flex min-w-0 flex-1 flex-col text-start leading-tight max-md:hidden">
               <span class="truncate text-xs font-semibold">
                 {{ t("supportSessions.strip.rootAs", { email: banner.actor }) }}
               </span>
               <span class="text-2xs truncate font-normal">{{ secondLine }}</span>
             </span>
             <span
-              class="w-16.5 shrink-0 text-end text-xs font-bold tabular-nums"
+              class="w-16.5 shrink-0 text-xs font-bold tabular-nums"
               :class="
                 urgent
                   ? 'bg-button-warning text-button-warning-foreground rounded-default text-center'
-                  : ''
+                  : 'max-md:text-status-warning-text text-end max-md:w-auto max-md:text-start'
               "
               data-test="support-session-strip-left"
             >
@@ -102,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OButton
         variant="outline"
         size="xs"
-        class="shrink-0"
+        class="shrink-0 max-md:hidden"
         data-test="support-session-strip-end"
         @click="askToEnd"
       >

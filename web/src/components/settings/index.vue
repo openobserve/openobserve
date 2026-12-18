@@ -381,7 +381,7 @@ export default defineComponent({
           description: t("supportSessions.navDesc"),
           icon: "shield",
           to: { name: "supportSessions", query: { org_identifier: org } },
-          visible: meta && supportSessionsAccess.visible,
+          visible: meta && supportSessionsAccess.visible && z?.support_sessions_enabled === true,
           locked: !supportSessionsAccess.allowed,
           lockedMessage: supportSessionsAccess.message,
           dataTest: "support-sessions-tab",

@@ -28828,8 +28828,9 @@
       "reason": "Reason",
       "ends": "Ends",
       "endsValue": "{time} · {left} left",
-      "note": "Root works in every organization. The AI assistant is not available in this session.",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
       "ended": "Support session ended",
+      "endedShort": "Ended",
       "endedSub": "Sign in to keep working",
       "endTitle": "End support session",
       "endBody": "You stop acting as root and are signed out. To come back, sign in and send a new request."

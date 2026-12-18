@@ -176,8 +176,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <!-- RIGHT SIDE: Controls -->
+    <!-- In a root session this side keeps its narrow-screen sizing, so the strip shrinks before an icon is pushed off. -->
     <div
-      class="flex shrink-0 items-center justify-end gap-1 pe-3 max-xl:min-w-0 max-xl:shrink max-md:pe-1.5 xl:flex-1 xl:basis-0"
+      class="flex items-center justify-end gap-1 pe-3 max-md:pe-1.5"
+      :class="
+        inSupportSession
+          ? 'min-w-0 shrink'
+          : 'shrink-0 max-xl:min-w-0 max-xl:shrink xl:flex-1 xl:basis-0'
+      "
     >
       <!-- A root session puts its strip in the slot of Starter packs and the edition badge. -->
       <SupportSessionStrip v-if="inSupportSession" class="me-2" @end="signout" />
