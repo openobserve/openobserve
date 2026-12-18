@@ -21095,7 +21095,7 @@
       "notConnected": "Not connected",
       "reconnectRequired": "Reconnect required: the vendor rejected the saved connection.",
       "regionNote": "Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.",
-      "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL or token URL disconnects this toolset.",
+      "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL, token URL, or switching between the shared app and your own app, disconnects this toolset.",
       "saveFirst": "Save the toolset, then open it again to connect.",
       "saveChangesFirst": "Save your changes before connecting.",
       "popupBlocked": "Your browser blocked the authorization window. Allow popups for this site and try again.",
