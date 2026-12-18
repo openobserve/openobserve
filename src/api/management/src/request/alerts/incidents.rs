@@ -226,6 +226,7 @@ pub async fn list_incidents(
     Path(org_id): Path<String>,
     Query(query): Query<ListIncidentsQuery>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let cases = if query.siem {
         if let Err(resp) =
@@ -248,7 +249,12 @@ pub async fn list_incidents(
     )
     .await
     {
-        Ok((incidents, total)) => {
+        Ok((mut incidents, total)) => {
+            let ids: Vec<String> = incidents.iter().map(|i| i.id.clone()).collect();
+            let hidden = case_histories_hidden(&org_id, &ids, &headers, &user_email.user_id).await;
+            for incident in incidents.iter_mut().filter(|i| hidden.contains(&i.id)) {
+                incident.rca = None;
+            }
             MetaHttpResponse::json(ListIncidentsResponse { incidents, total })
         }
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -1327,18 +1333,35 @@ async fn case_history_hidden(
     headers: &axum::http::HeaderMap,
     user_id: &str,
 ) -> bool {
+    let ids = [incident_id.to_string()];
+    case_histories_hidden(org_id, &ids, headers, user_id)
+        .await
+        .contains(incident_id)
+}
+
+/// The incidents among `ids` whose earlier analysis [`case_history_hidden`] hides.
+#[cfg(feature = "enterprise")]
+async fn case_histories_hidden(
+    org_id: &str,
+    ids: &[String],
+    headers: &axum::http::HeaderMap,
+    user_id: &str,
+) -> std::collections::HashSet<String> {
     let ai_originated = headers.contains_key(config::utils::mcp_marker::HEADER)
         || openobserve_core::organization::is_system_service_account(user_id);
-    if !ai_originated {
-        return false;
+    if !ai_originated || ids.is_empty() {
+        return std::collections::HashSet::new();
     }
-    let ids = [incident_id.to_string()];
     // The primary, so a case marked a moment ago is already hidden; an unreadable marker hides.
-    match infra::table::alert_incidents::security_cases_of(org_id, &ids).await {
-        Ok(cases) => cases.get(incident_id).copied().unwrap_or(false),
+    match infra::table::alert_incidents::security_cases_of(org_id, ids).await {
+        Ok(cases) => ids
+            .iter()
+            .filter(|id| cases.get(*id).copied().unwrap_or(false))
+            .cloned()
+            .collect(),
         Err(e) => {
-            log::error!("[INCIDENTS] reading the case marker of {org_id}/{incident_id}: {e}");
-            true
+            log::error!("[INCIDENTS] reading the case markers of {org_id}: {e}");
+            ids.iter().cloned().collect()
         }
     }
 }
@@ -5237,7 +5260,8 @@ mod tests {
             let user = Headers(UserEmail {
                 user_id: admin.clone(),
             });
-            let resp = list_incidents(Path(org.clone()), Query(query), user).await;
+            let resp =
+                list_incidents(Path(org.clone()), Query(query), user, HeaderMap::new()).await;
             assert_eq!(resp.status(), StatusCode::OK);
             let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
                 .await
@@ -5354,6 +5378,66 @@ mod tests {
         assert_eq!(listed(runs(tool_call).await).await, 0);
         assert_eq!(listed(runs(HeaderMap::new()).await).await, 1);
     }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_ai_read_of_the_case_list_gets_no_earlier_analysis() {
+        use infra::table::entity::alert_incidents;
+        use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+
+        const ANALYST: &str = "analyst@steering.incidents.test";
+        let conn = steering_tables().await;
+        let org = steering_org("caselist");
+        steering_incident(conn, &org, "case", Some("case_run")).await;
+        infra::table::alert_incidents::mark_security_case(&org, &sid(&org, "case"))
+            .await
+            .unwrap();
+        alert_incidents::Entity::update_many()
+            .col_expr(alert_incidents::Column::RcaState, Expr::value("completed"))
+            .col_expr(
+                alert_incidents::Column::RcaOutcome,
+                Expr::value("root_cause_found"),
+            )
+            .filter(alert_incidents::Column::Id.eq(sid(&org, "case")))
+            .exec(conn)
+            .await
+            .unwrap();
+        crate::request::security::tests::grant(ANALYST, &["GET"]);
+        let mut tool_call = HeaderMap::new();
+        tool_call.insert(
+            config::utils::mcp_marker::HEADER,
+            "v1.marker".parse().unwrap(),
+        );
+        let rca_of_case = |headers: HeaderMap| {
+            let org = org.clone();
+            async move {
+                let query = ListIncidentsQuery {
+                    status: None,
+                    limit: 10,
+                    offset: 0,
+                    siem: true,
+                };
+                let user = Headers(UserEmail {
+                    user_id: ANALYST.to_string(),
+                });
+                let resp = list_incidents(Path(org.clone()), Query(query), user, headers).await;
+                assert_eq!(resp.status(), axum::http::StatusCode::OK);
+                let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                let case = &page["incidents"][0];
+                assert_eq!(case["id"], sid(&org, "case"));
+                case["rca"].clone()
+            }
+        };
+
+        assert_eq!(
+            rca_of_case(HeaderMap::new()).await["outcome"],
+            "root_cause_found"
+        );
+        assert!(rca_of_case(tool_call).await.is_null());
+    }
+
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_the_org_run_list_hides_a_case_run_without_the_security_grant() {
