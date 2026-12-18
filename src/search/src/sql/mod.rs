@@ -100,6 +100,9 @@ pub struct Sql {
     pub sorted_by_time: bool,
     /// The SQL's own LIMIT, which wins over any request size.
     pub limit_clause: Option<i64>,
+    /// The request asked for no size, so it pages by the default limit and flags the cut;
+    /// approximate top-k must not answer it.
+    pub default_page: bool,
 }
 
 impl Sql {
@@ -324,6 +327,7 @@ impl Sql {
             order_by,
             sorted_by_time: need_sort_by_time,
             limit_clause,
+            default_page: false,
         })
     }
 
@@ -573,6 +577,7 @@ mod tests {
             aliases: vec![],
             schemas: Default::default(),
             limit_clause: None,
+            default_page: false,
             time_range: (0, 100),
             order_by: vec![],
             histogram_interval: Some(60),

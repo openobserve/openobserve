@@ -36,8 +36,6 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The request asked for no size, so its size became the default limit, flagged when cut.
-    pub(crate) capped: bool,
 }
 
 impl ResolvedSearch {
@@ -52,7 +50,7 @@ impl ResolvedSearch {
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
         let mut sql = resolve_sql(input).await?;
-        let capped = resolve_default_page(&mut input.req);
+        sql.default_page = resolve_default_page(&mut input.req);
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -69,7 +67,6 @@ impl ResolvedSearch {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
-            capped,
         })
     }
 }

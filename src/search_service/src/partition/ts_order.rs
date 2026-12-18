@@ -174,6 +174,7 @@ mod tests {
                 schemas
             },
             limit_clause: None,
+            default_page: false,
             time_range: (0, 0),
             order_by: vec![("_timestamp".to_string(), OrderBy::Desc)],
             histogram_interval: None,
@@ -218,6 +219,7 @@ mod tests {
                 schemas
             },
             limit_clause: None,
+            default_page: false,
             time_range: (0, 0),
             order_by: vec![("_timestamp".to_string(), OrderBy::Asc)],
             histogram_interval: None,

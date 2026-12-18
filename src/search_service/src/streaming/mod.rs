@@ -85,13 +85,14 @@ struct PartitionedSearch<'a> {
 
 impl<'a> PartitionedSearch<'a> {
     fn new(input: &'a SearchInput, emit: Emitter, resolved: ResolvedSearch) -> Self {
+        let pagination = Pagination::new(&input.req, resolved.sql.default_page, input.mode);
         Self {
             input,
             emit,
             sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
-            pagination: Pagination::new(&input.req, resolved.capped, input.mode),
+            pagination,
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             streaming: None,
             rows_cache: None,
@@ -509,6 +510,7 @@ mod tests {
             aliases: vec![],
             schemas: Default::default(),
             limit_clause: None,
+            default_page: capped,
             time_range: (0, 0),
             order_by: vec![],
             histogram_interval: None,
@@ -525,7 +527,6 @@ mod tests {
                 clamp: None,
             },
             vrl,
-            capped,
         }
     }
 
