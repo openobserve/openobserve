@@ -654,6 +654,34 @@ const CASE_ROWS: CaseRow[] = [
       expect(w.find(cs("composer")).exists()).toBe(false);
     },
   },
+  {
+    name: "A picked saved one attaches to every checked detection, Retry the rest, then runs here",
+    props: { detections: [DETECTION, DETECTION_2] },
+    before: () => {
+      const linked = axiosReply(savedOn(true, [DETECTION, DETECTION_2]));
+      service.addSavedTrigger
+        .mockResolvedValueOnce(linked)
+        .mockRejectedValueOnce({
+          response: { status: 500, data: { code: 500, message: "Database is down." } },
+        })
+        .mockResolvedValueOnce(linked);
+    },
+    check: async (w) => {
+      await click(w, cs("set-up"));
+      await click(w, cs("composer-use-saved"));
+      w.findComponent(AlertAutoResolvePicker).vm.$emit("attach", savedOn(true), null);
+      await flushPromises();
+      expect(w.find(cs("composer-save-error")).text()).toContain("Database is down.");
+      expect(service.runSaved).not.toHaveBeenCalled();
+      await click(w, cs("composer-retry"));
+      expect(service.addSavedTrigger.mock.calls.map((c) => c[2].alert_id)).toEqual([
+        DETECTION.id,
+        DETECTION_2.id,
+        DETECTION_2.id,
+      ]);
+      expect(service.runSaved).toHaveBeenCalledWith("default", RUNNER.id, "case-1");
+    },
+  },
   ...[
     ["2001:db8::1", "Investigate abcd:2001:db8::1", "Investigate abcd:2001:db8::1"],
     ["10.0.0.1", "Block 10.0.0.10 now", "Block 10.0.0.10 now"],

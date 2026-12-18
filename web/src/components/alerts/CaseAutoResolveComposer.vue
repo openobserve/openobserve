@@ -188,7 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           icon-left="refresh"
           :disabled="busy"
           data-test="case-autoresolve-composer-retry"
-          @click="submit"
+          @click="retry"
         >
           {{ t("common.retry") }}
         </OButton>
@@ -239,7 +239,11 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import AlertAutoResolvePicker from "@/components/alerts/AlertAutoResolvePicker.vue";
-import { useAlertAutoResolveAttach } from "@/components/alerts/useAlertAutoResolveAttach";
+import {
+  useAlertAutoResolveAttach,
+  useAlertAutoResolveLock,
+  useAlertAutoResolveMutation,
+} from "@/components/alerts/useAlertAutoResolveAttach";
 import AutoResolveConnectionPicker from "@/components/autoresolve/AutoResolveConnectionPicker.vue";
 import { NAME_MAX } from "@/components/autoresolve/AutoResolveSavedForm.schema";
 import {
@@ -250,6 +254,7 @@ import {
   type AutoResolveSaved,
 } from "@/services/autoresolve";
 import {
+  addAutoResolveSavedTriggerMutation,
   autoresolveSavedListQuery,
   autoresolveSummaryQuery,
   createAutoResolveSavedMutation,
@@ -421,8 +426,13 @@ const primaryLabel = computed(() => {
 const create = useMutation(() => createAutoResolveSavedMutation(props.orgId));
 const runSaved = useMutation(() => runAutoResolveSavedMutation(props.orgId, props.caseId));
 const startRun = useMutation(() => startAutoResolveRunMutation(props.orgId));
+const attaching = ref(false);
 const busy = computed(
-  () => create.isPending.value || runSaved.isPending.value || startRun.isPending.value,
+  () =>
+    attaching.value ||
+    create.isPending.value ||
+    runSaved.isPending.value ||
+    startRun.isPending.value,
 );
 const canSubmit = computed(
   () =>
@@ -475,8 +485,12 @@ const createAndRun = async () => {
   }
   productAnalytics.track("autoresolve_saved", { from_run: false });
   if (!thisCase.value) return emit("done");
+  await runHere(view.id);
+};
+
+const runHere = async (id: string) => {
   try {
-    await runSaved.mutateAsync(view.id);
+    await runSaved.mutateAsync(id);
   } catch (err) {
     emit("failed", startedReason(err, t("autoresolve.saved.runFailed")));
     return;
@@ -516,9 +530,61 @@ const {
   openPicker,
   onAttach,
 } = useAlertAutoResolveAttach(() => attachTarget.value ?? { id: "", name: "" });
-// The picker goes back to the list only once the link landed; a refusal keeps it open.
+let lockedAlert = "";
+const linkLock = useAlertAutoResolveLock(() => lockedAlert);
+const addLink = useAlertAutoResolveMutation(addAutoResolveSavedTriggerMutation);
+/** A picked saved one and the checked detections it is not attached to yet, for Retry. */
+const pending = ref<{ saved: AutoResolveSaved; ids: string[] } | null>(null);
+
+// Held under the detection's lock, like every other attach; a held lock reads as a refusal.
+const attachOne = async (savedId: string, alertId: string): Promise<I18nText | null> => {
+  let refusal: I18nText | null = savedRefusal(null, t);
+  lockedAlert = alertId;
+  await linkLock.hold(async (held) => {
+    try {
+      await addLink.mutateAsync({ org: held.org, v: { id: savedId, alertId, kind: "alert" } });
+      held.attached();
+      refusal = null;
+    } catch (err) {
+      refusal = savedRefusal(err, t);
+    }
+  });
+  return refusal;
+};
+
+const attachRest = async () => {
+  const left = pending.value;
+  if (!left) return;
+  saveError.value = null;
+  attaching.value = true;
+  try {
+    while (left.ids.length) {
+      const refusal = await attachOne(left.saved.id, left.ids[0]);
+      if (refusal) {
+        saveError.value = t("autoresolve.response.case.composer.saveFailed", { reason: refusal });
+        return;
+      }
+      left.ids = left.ids.slice(1);
+    }
+  } finally {
+    attaching.value = false;
+  }
+  pending.value = null;
+  if (!thisCase.value) return emit("done");
+  await runHere(left.saved.id);
+};
+
+const retry = () => void (pending.value ? attachRest() : submit());
+
+// The picker attaches to the first checked detection; the rest and this case follow "Run on".
 const pickAndAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) => {
+  const first = attachTarget.value?.id;
+  const ids = props.attachTargets
+    .filter((d) => d.id !== first && checked.value.includes(d.id))
+    .map((d) => d.id);
   await onAttach(pick, old);
-  if (mode.value === "list") emit("done");
+  if (mode.value !== "list") return;
+  pending.value = { saved: pick, ids };
+  await attachRest();
 };
 </script>
