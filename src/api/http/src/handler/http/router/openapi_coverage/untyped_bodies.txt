@@ -8,7 +8,6 @@ ent GET /api/v2/{org_id}/alert_calibration/digests/alerts | the rows are SQL sea
 ent GET /api/v2/{org_id}/alert_calibration/digests/records | the rows are SQL search hits over the digest stream, each a serde_json::Value
 ent GET /api/v2/{org_id}/alert_calibration/digests/rules | the rows are SQL search hits over the digest stream, each a serde_json::Value
 all GET /api/v2/{org_id}/alerts/incidents/external-alerts/{external_alert_id}/payload | the handler answers serde_json::json!({id, detected_source, source_url, first_seen_at, last_seen_at, last_payload}) built in place, last_payload being the raw webhook body
-all GET /api/v2/{org_id}/alerts/incidents/{incident_id}/events | the handler answers serde_json::json!({events, partial_reconstruction}) built in place
 all PATCH /api/v2/{org_id}/alerts/{alert_id}/trigger | an HttpResponse for a scheduled alert, or the anomaly detection run as a serde_json::Value
 all POST /api/v2/{org_id}/incidents/events | the handler answers serde_json::json!({accepted, rejected, errors}) built in place
 all POST /api/v2/{org_id}/incidents/events/{token} | the handler answers serde_json::json!({accepted, rejected, errors}) built in place

@@ -181,7 +181,6 @@ all GetGenAiAgentMapping
 all GetGenAiDataHealth
 all GetGroup
 all GetIncident
-ent GetIncidentEvents
 all GetIncidentStats
 all GetKVValue
 all GetLatestSessions
@@ -218,7 +217,6 @@ ent GetScorer
 all GetSearchJobResult
 all GetSearchJobStatus
 all GetSemanticGroups
-ent GetServiceGraphEdgeTrend
 all GetServiceIdentityConfig
 all GetServiceStreamAnalytics
 all GetSessionDetails
