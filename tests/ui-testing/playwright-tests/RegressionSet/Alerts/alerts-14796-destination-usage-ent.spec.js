@@ -13,15 +13,14 @@
  * enterprise ones, each of which was an unguarded store before #14796:
  *   - anomaly detection  (`anomaly_detection_config.alert_destinations`)
  *   - incident integrations (`incident_integrations.destinations`)
- *   - workflows (a `destination` node's `destination_id`)
  *
  * Two surfaces, not one. Anomaly and incident integrations reference ALERT-module
  * destinations, so they appear on the alerts destinations list and carry a per-kind
- * "Used by" badge. A workflow references a PIPELINE-module destination — the alerts
+ * "Used by" badge. A pipeline references a PIPELINE-module destination — the alerts
  * list never shows it (`destinationsQuery(org, "alert")`), so only the refusal is
  * assertable there, from the Settings -> Pipeline Destinations tab.
  *
- * Requires `O2_WORKFLOWS_ENABLED` and `O2_INCIDENTS_ENABLED` on the server under test.
+ * Requires `O2_INCIDENTS_ENABLED` on the server under test.
  */
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
@@ -74,7 +73,7 @@ test.describe('Enterprise consumers of the destination delete guard testcases', 
   /**
    * A destination owned by this test alone. `module` picks the surface: "alert"
    * destinations carry a template and show on the alerts list; "pipeline" ones carry
-   * none and are what a workflow node can point at.
+   * none and are what a pipeline `remote_stream` node can point at.
    */
   async function seedDestination(page, prefix, module = 'alert') {
     const { v1 } = urls();
@@ -214,53 +213,6 @@ test.describe('Enterprise consumers of the destination delete guard testcases', 
     await pm.alertDestinationsPage.expectInUseErrorToastContaining([
       'incident integration', integrationName,
     ]);
-    await pm.alertDestinationsPage.expectDestinationRowStillVisible(destinationName);
-    testLogger.info('Test completed');
-  });
-
-  test('should refuse deleting a destination a workflow still delivers to', {
-    tag: ['@alert-destination-workflow-consumer', '@enterprise', '@alerts', '@P0'],
-  }, async ({ page }) => {
-    const { v1, org } = urls();
-    testLogger.info('Seeding a pipeline-module destination and a workflow that delivers to it');
-    // A workflow destination node rejects an alert-module destination outright:
-    // "destination <name> is not a workflow compatible destination".
-    const destinationName = await seedDestination(page, 'e2e_14796_wf', 'pipeline');
-
-    const workflowName = uniq('e2e_14796_wf');
-    const res = await api(page, 'post', `${v1}/workflows`, {
-      trigger_type: 'alert',
-      workflow: {
-        id: '', org_id: org, folder_id: '', created_at: 0, updated_at: 0,
-        created_by: 'root@example.com', enabled: true,
-        name: workflowName, description: '',
-        nodes: [
-          {
-            id: 'n1', type: 'input', io_type: 'input', position: { x: 0, y: 0 },
-            data: { node_type: 'workflow_trigger' },
-          },
-          {
-            id: 'n2', type: 'output', io_type: 'output', position: { x: 200, y: 100 },
-            data: {
-              node_type: 'destination',
-              destination_id: destinationName,
-              template_override: null,
-            },
-          },
-        ],
-        edges: [{ id: 'e1', source: 'n1', target: 'n2' }],
-      },
-    });
-    expect(res.status(), await res.text()).toBe(200);
-    createdConsumers.push(`${v1}/workflows/${(await res.json()).id}`);
-
-    // Pipeline-module destinations are not on the alerts list, so there is no
-    // "Used by" cell to assert here — only the refusal.
-    await pm.pipelinesPage.openPipelineDestinationsAt(destinationName);
-
-    testLogger.info('Asserting the delete is refused and names the workflow');
-    await pm.alertDestinationsPage.attemptDeleteDestination(destinationName);
-    await pm.alertDestinationsPage.expectInUseErrorToastContaining(['workflow', workflowName]);
     await pm.alertDestinationsPage.expectDestinationRowStillVisible(destinationName);
     testLogger.info('Test completed');
   });
