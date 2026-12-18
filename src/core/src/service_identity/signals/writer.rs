@@ -23,7 +23,7 @@ use std::{
 use config::meta::stream::{StreamSettings, StreamType};
 use dashmap::DashMap;
 use o2_enterprise::enterprise::service_identity::signals::{
-    mappers::{self, PodRow, SignalRow},
+    mappers::{PodRow, SignalRow},
     series::{self, ApplyReport, Kind, OrgSeries},
 };
 use tokio::sync::Mutex;
@@ -482,7 +482,8 @@ mod tests {
             .collect();
         let endpoints: Vec<SignalRow> = (0..40_000)
             .map(|i| SignalRow {
-                signal: mappers::SIGNAL_TRACES_ENDPOINT.into(),
+                signal: o2_enterprise::enterprise::service_identity::signals::mappers::SIGNAL_TRACES_ENDPOINT
+                    .into(),
                 service: format!("svc{}", i % 5_000),
                 version: "v0".into(),
                 operation: Some(format!("op{}", i / 5_000)),
