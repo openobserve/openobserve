@@ -18259,7 +18259,6 @@
       "empty": "Không có span nào khớp với bộ lọc này trong khoảng thời gian đã chọn",
       "loadFailed": "Không thể tải các nhóm"
     },
-    "nlNeedsSql": "Câu hỏi này cần SQL; hãy mở trong Nhật ký",
     "scope": {
       "label": "Phạm vi",
       "all": "Tất cả span",

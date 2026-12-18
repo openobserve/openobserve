@@ -18259,7 +18259,6 @@
       "empty": "Ningún span coincide con este filtro en el intervalo de tiempo seleccionado",
       "loadFailed": "No se pudieron cargar los grupos"
     },
-    "nlNeedsSql": "Esta pregunta necesita SQL; ábrela en Logs",
     "scope": {
       "label": "Ámbito",
       "all": "Todos los spans",

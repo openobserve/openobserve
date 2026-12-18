@@ -2578,8 +2578,14 @@ function restoreUrlQueryParams({ keepDraft = true } = {}) {
     const text = b64DecodeUnicodeSafe(String(queryParams.query), "");
     if (!text) toast({ variant: "warning", message: t("traces.index.linkQueryUnreadable") });
     const sql = queryParams.sql_mode === "true" && !!text.trim();
+    // Rows of an earlier run, or one still streaming, do not belong to the link's SQL.
+    if (sql && fromAssistant()) {
+      sqlRanView.value = null;
+      cancelMainSearch();
+    }
     // The URL holds the SQL that ran, so SQL typed over it since is still the page's own, waiting for Run.
-    const draftOverRun = keepDraft && sql && text === searchObj.data.appliedEditorValue;
+    const draftOverRun =
+      keepDraft && !fromAssistant() && sql && text === searchObj.data.appliedEditorValue;
     const shown = draftOverRun ? String(searchObj.data.editorValue ?? "") : text;
     // The page's own URL keeps the SQL text it set aside; any other text is new intent.
     const own =

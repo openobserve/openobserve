@@ -18259,7 +18259,6 @@
       "empty": "Geen spans voldoen aan dit filter in het geselecteerde tijdsbereik",
       "loadFailed": "Kon de groepen niet laden"
     },
-    "nlNeedsSql": "Deze vraag vereist SQL; open deze in logs",
     "scope": {
       "label": "Bereik",
       "all": "Alle spans",

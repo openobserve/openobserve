@@ -18274,7 +18274,6 @@
       "empty": "No spans match this filter in the selected time range",
       "loadFailed": "Could not load the groups"
     },
-    "nlNeedsSql": "This question needs SQL; open it in Logs",
     "scope": {
       "label": "Scope",
       "all": "All spans",

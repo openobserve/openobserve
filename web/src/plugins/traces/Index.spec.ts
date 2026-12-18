@@ -1110,6 +1110,60 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(mockSearchObj.data.editorValue).toBe("");
     });
 
+    it("opens a link whose SQL is more than a filter on Spans in SQL Mode, unrun", async () => {
+      const text = 'SELECT service_name, count(*) FROM "default" GROUP BY service_name';
+      const query = explorerTarget(
+        { language: "sql", text, streamType: "traces", org: "default" },
+        "traces",
+        "1",
+      ).query as Record<string, string>;
+      expect(query.stream).toBe("default");
+      mockSearchObj.data.stream.selectedStream = { label: "", value: "" };
+      mountAssistantLink(query);
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      expect(mockSearchObj.meta.searchMode).toBe("spans");
+      expect(mockSearchObj.meta.sqlMode).toBe(true);
+      expect(mockSearchObj.data.editorValue).toBe(text);
+      expect(mockSearchObj.data.stream.selectedStream.value).toBe("default");
+      expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+    });
+
+    it("shows a reopened link's own SQL over a later draft, waiting for Run", async () => {
+      const text = 'SELECT service_name, count(*) FROM "default" GROUP BY service_name';
+      const query = tracesLink(text);
+      const current = ref({ query, name: "traces", path: "/traces" });
+      mockSearchObj.meta.liveMode = false;
+      routerCurrentRouteSpy.mockReturnValue(current as any);
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, router],
+          provide: { store: store },
+          stubs: {
+            "search-bar": true,
+            "index-list": true,
+            "search-result": true,
+            "service-graph": true,
+            "services-catalog": true,
+            SanitizedHtmlRenderer: true,
+          },
+        },
+      });
+      await vi.waitFor(() => expect(mockSearchObj.loadingStream).toBe(false));
+      await flushPromises();
+      mockSearchObj.data.appliedEditorValue = text;
+      mockSearchObj.data.editorValue = 'SELECT 1 FROM "default"';
+      wrapper.vm.sqlRanView = "spans";
+      expect(wrapper.vm.sqlAwaitingRun).toBe(false);
+
+      current.value = { ...current.value, query: { ...query, t: "2" } };
+      await vi.waitFor(() => expect(mockSearchObj.data.editorValue).toBe(text));
+      expect(mockSearchObj.meta.sqlMode).toBe(true);
+      expect(wrapper.vm.sqlAwaitingRun).toBe(true);
+      expect(mockFetchQueryDataWithHttpStream).not.toHaveBeenCalled();
+    });
+
     it("applies an assistant link's stream and window without running it", async () => {
       store.state.zoConfig.auto_query_enabled = true;
       mockSearchObj.meta.liveMode = false;
@@ -1232,6 +1286,26 @@ describe("Index.vue (Main Traces Page)", () => {
         current.value = assistantRoute("logs", "2");
         await flushPromises();
         expect(mockGetStreams).not.toHaveBeenCalled();
+      });
+
+      it("waits for Run on a SQL link to the hidden page that still holds an earlier run's rows", async () => {
+        const { current, show } = await mountCached();
+        const page = wrapper.findComponent(Index).vm as any;
+        mockSearchObj.meta.searchMode = "spans";
+        mockSearchObj.meta.sqlMode = true;
+        mockSearchObj.data.editorValue = 'SELECT 1 FROM "default"';
+        page.sqlRanView = "spans";
+        show.value = false;
+        await flushPromises();
+        const text = 'SELECT service_name, count(*) FROM "default" GROUP BY service_name';
+        current.value = {
+          ...assistantRoute("traces", "2"),
+          query: { ...tracesLink(text), t: "2" },
+        };
+        show.value = true;
+        await flushPromises();
+        expect(mockSearchObj.data.editorValue).toBe(text);
+        expect(page.sqlAwaitingRun).toBe(true);
       });
 
       it("loads a link to the hidden page once, on activation", async () => {
