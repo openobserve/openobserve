@@ -444,6 +444,30 @@ mod tests {
         assert_eq!(index.scan_condition(), index.condition);
     }
 
+    #[tokio::test]
+    async fn test_apply_index_rules_keeps_sql_timestamp_filter() {
+        let start = BASE_TIME.timestamp_micros();
+        let end = start + 100;
+        let filters = [
+            format!("_timestamp >= {start} AND _timestamp < {end}"),
+            format!("_timestamp >= {}", start + 10),
+            format!(
+                "_timestamp >= {} AND _timestamp < {}",
+                start - 1000,
+                start - 500
+            ),
+            format!("service = 'auth' AND _timestamp < {}", end - 50),
+        ];
+
+        for filter in filters {
+            let sql = format!("SELECT count(*) FROM default WHERE {filter}");
+            let (plan, index) = plan_with_index(&sql, true).await;
+            assert_eq!(index.mode, None, "{sql}");
+            assert!(!index.use_metadata_count(), "{sql}");
+            assert!(plan_text(&plan).contains("_timestamp@"), "{sql}");
+        }
+    }
+
     #[test]
     fn test_index_optimize_mode_for_stream_disables_metrics_simple_select() {
         let simple_select = Some(IndexOptimizeMode::SimpleSelect(10, false));
