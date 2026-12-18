@@ -701,7 +701,7 @@ export default defineComponent({
   setup(props, { emit }) {
     // Home imports the same pack code even when the chip is off, so fetch it once the first screen is idle and a Home click does not wait.
     onMounted(() => {
-      if ((navigator as any).connection?.saveData) return;
+      if (navigator.connection?.saveData) return;
       const warm = () => void loadStarterPackChip().catch(() => {});
       if (typeof window.requestIdleCallback === "function") {
         window.requestIdleCallback(warm, { timeout: 3000 });

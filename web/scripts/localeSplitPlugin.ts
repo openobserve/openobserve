@@ -1,6 +1,5 @@
-// Splits en-US.json at build time: the entry keeps only the keys that the first screen's modules name,
-// and every other key loads in a per-section chunk that each module naming it imports, so the text
-// arrives with the code that shows it. en-US.json stays the one source file.
+// Splits en-US.json at build time: the entry keeps the keys the first screen's modules name, and
+// every other key loads in a section chunk imported by each module that names it.
 import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 

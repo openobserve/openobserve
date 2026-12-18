@@ -13,9 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// The build keeps only the first screen's en-US keys in the entry and loads every other key in a
-// section chunk that the modules naming it import (scripts/localeSplitPlugin.ts). A key that is in
-// neither shows as its raw path, e.g. "alerts.header", so these scans walk the real source tree.
+// A key in neither the entry nor a loaded section (scripts/localeSplitPlugin.ts) shows as its raw
+// path, e.g. "alerts.header", so these scans walk the real source tree.
 import { describe, it, expect, vi } from "vitest";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -39,7 +39,7 @@ const loadSharedPanelCode = () =>
 export function warmSharedPanelCode() {
   if (warmed) return;
   warmed = true;
-  if ((navigator as any).connection?.saveData) return;
+  if (navigator.connection?.saveData) return;
   const run = () => {
     loadSharedPanelCode().catch(() => {});
   };

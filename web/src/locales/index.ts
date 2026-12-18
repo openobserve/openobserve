@@ -110,7 +110,7 @@ const i18n = createI18n({
 
 /** Fetches every en-US section chunk when the first screen is idle, so a menu click does not wait for its text. */
 export const warmLocaleSections = (): void => {
-  if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  if (navigator.connection?.saveData) return;
   const queue = Object.values(sectionLoaders);
   // Two at a time, so the fetches leave most connections to the page that is still loading.
   const next = (): Promise<void> => {
