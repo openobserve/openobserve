@@ -68,6 +68,8 @@ const SKIP_IDLE: &str = "no recent trace or RUM data and no verdict work";
 const SKIP_NOT_ALLOWED: &str = "org is being deleted, blocked or outside its trial";
 // An info line names at most this many orgs; the rest are counted.
 const MAX_LOGGED_ORGS: usize = 20;
+// Minutes before the next attempt at a window, after 1, 2, 3, 4 and 5 or more failed attempts.
+const BACKOFF_MINUTES: [i64; 5] = [1, 2, 4, 8, 16];
 
 // Scopes with rollup rows since their org's last evaluation; an org absent here is evaluated whole.
 static DIRTY: LazyLock<Mutex<HashMap<String, BTreeSet<String>>>> = LazyLock::new(Default::default);
@@ -78,6 +80,16 @@ static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::defa
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
+// Each org's failing window, so a window that keeps failing is tried less often (P1-1).
+static FAILURES: LazyLock<Mutex<HashMap<String, Failure>>> = LazyLock::new(Default::default);
+static WINDOW_FAILURES: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
+    prometheus::register_int_counter_vec!(
+        "o2_service_signals_window_failures_total",
+        "Failed service signals window attempts; reason source_read is a failed rollup read",
+        &["reason"]
+    )
+    .expect("service signals window failures metric")
+});
 static STEP_SECONDS: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| {
     prometheus::register_histogram_vec!(
         "o2_service_signals_step_seconds",
@@ -196,6 +208,45 @@ impl SignalStep {
 struct StepScope {
     step: SignalStep,
     nested: std::cell::Cell<std::time::Duration>,
+}
+
+/// A rollup read (T1, T2, T3, R1 to R3) failed, before the window wrote anything; transparent.
+#[derive(Debug)]
+struct SourceReadError(anyhow::Error);
+
+impl std::fmt::Display for SourceReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for SourceReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// An org's failing window: its end, the failed attempts at it and when the next may run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Failure {
+    end: i64,
+    attempts: usize,
+    retry_at: i64,
+}
+
+impl Failure {
+    /// The record after one more failed attempt at `end`; a new window starts the count again.
+    fn next(previous: Option<Failure>, end: i64, now: i64) -> Failure {
+        let attempts = previous
+            .filter(|failure| failure.end == end)
+            .map_or(1, |failure| failure.attempts + 1);
+        let minutes = BACKOFF_MINUTES[attempts.min(BACKOFF_MINUTES.len()) - 1];
+        Failure {
+            end,
+            attempts,
+            retry_at: now + minutes * 60 * SECOND_MICRO_SECS,
+        }
+    }
 }
 
 /// Each org's trace and RUM source streams.
@@ -503,7 +554,9 @@ async fn trace_rows(
     let stream = ctx.source_stream.as_str();
     let folded = sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N);
     if folded.is_some() {
-        let hits = query(org, StreamType::Traces, folded, start, end).await?;
+        let hits = query(org, StreamType::Traces, folded, start, end)
+            .await
+            .map_err(source_read)?;
         let folded_ops: u64 = hits
             .iter()
             .filter(|hit| hit["operation"] == sql::OTHER_OPERATION)
@@ -525,7 +578,8 @@ async fn trace_rows(
             start,
             end,
         )
-        .await?;
+        .await
+        .map_err(source_read)?;
         out.signals.extend(mappers::map_t1(ctx, &hits, identity));
     }
     let hits = query(
@@ -535,7 +589,8 @@ async fn trace_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.pods.extend(mappers::map_t3(ctx, &hits));
     Ok(())
 }
@@ -562,7 +617,8 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.signals.extend(mappers::map_r1(ctx, &hits, identity));
     let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
     ownership.check().await?;
@@ -578,7 +634,8 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.detail.extend(mappers::map_r2(ctx, &hits, identity));
     let hits = query(
         org,
@@ -587,7 +644,8 @@ async fn rum_rows(
         start,
         end,
     )
-    .await?;
+    .await
+    .map_err(source_read)?;
     out.detail.extend(mappers::map_r3(ctx, &hits, identity));
     Ok(())
 }
@@ -604,6 +662,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
         super::deploys::forget_history(|_| false);
         super::deploys::forget_rings(|_| false);
         super::writer::forget(|_| false);
+        FAILURES.lock().expect("service signals failures").clear();
         let restored = super::snapshot::restore_all(&owner).await;
         log::info!("[ServiceSignals] claimed from {owner:?}; {restored} org snapshots restored");
     }
@@ -637,6 +696,11 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     for org in &known {
         plans.push(plan_for(org, planned, horizon, interval).await?);
     }
+    let plans = due_plans(
+        &mut FAILURES.lock().expect("service signals failures"),
+        plans,
+        now_micros(),
+    );
     let behind = now - horizon;
     let sources = &sources;
     let results = run_plans(
@@ -667,7 +731,11 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                     Err(error) => log::warn!("[ServiceSignals] org={org} not planned: {error}"),
                 }
             }
-            found
+            due_plans(
+                &mut FAILURES.lock().expect("service signals failures"),
+                found,
+                now_micros(),
+            )
         },
         |org: String, end: i64| {
             let streams = sources
@@ -680,7 +748,8 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                 ownership.check().await?;
                 let (_, ring) =
                     process_org_window_owned(&org, &streams, end - interval, end, ownership)
-                        .await?;
+                        .await
+                        .inspect_err(|error| note_failure(&org, end, error))?;
                 Ok(ring)
             }
         },
@@ -688,7 +757,13 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
             let result = match step {
                 Step::Evaluate => evaluate_dirty(&org, &ring, ownership).await,
                 Step::Window | Step::Last => {
-                    close_window(&org, end, &ring, step == Step::Last, ownership).await
+                    let closed =
+                        close_window(&org, end, &ring, step == Step::Last, ownership).await;
+                    match &closed {
+                        Ok(()) => note_closed(&org, end),
+                        Err(error) => note_failure(&org, end, error),
+                    }
+                    closed
                 }
             };
             (ring, result)
@@ -1213,6 +1288,71 @@ where
             return Ok(rows);
         }
     }
+}
+
+fn source_read(error: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(SourceReadError(error))
+}
+
+fn failure_reason(error: &anyhow::Error) -> &'static str {
+    if error.downcast_ref::<SourceReadError>().is_some() {
+        "source_read"
+    } else {
+        "other"
+    }
+}
+
+fn note_failure(org: &str, end: i64, error: &anyhow::Error) {
+    WINDOW_FAILURES
+        .with_label_values(&[failure_reason(error)])
+        .inc();
+    let mut failures = FAILURES.lock().expect("service signals failures");
+    let failure = Failure::next(failures.get(org).copied(), end, now_micros());
+    log::warn!(
+        "[ServiceSignals] org={org} window_end={end} failed attempt {}; next attempt after {}",
+        failure.attempts,
+        failure.retry_at
+    );
+    failures.insert(org.to_string(), failure);
+}
+
+/// The cursor moved past `end`, so a failure at it or before it is over.
+fn note_closed(org: &str, end: i64) {
+    let mut failures = FAILURES.lock().expect("service signals failures");
+    if failures.get(org).is_some_and(|failure| failure.end <= end) {
+        failures.remove(org);
+    }
+}
+
+/// Holds back an org whose next window failed until its back-off ends; a record for another
+/// window is stale, as the cursor moved or another node wrote meanwhile.
+fn due_plans(
+    failures: &mut HashMap<String, Failure>,
+    plans: Vec<OrgPlan>,
+    now: i64,
+) -> Vec<OrgPlan> {
+    plans
+        .into_iter()
+        .filter(|plan| {
+            let Some(failure) = failures.get(&plan.org) else {
+                return true;
+            };
+            if plan.ends.first() != Some(&failure.end) {
+                failures.remove(&plan.org);
+                return true;
+            }
+            let due = now >= failure.retry_at;
+            if !due {
+                log::debug!(
+                    "[ServiceSignals] org={} window_end={} held until {}",
+                    plan.org,
+                    failure.end,
+                    failure.retry_at
+                );
+            }
+            due
+        })
+        .collect()
 }
 
 /// The search response gives `scan_size` in whole MiB, so a read below 1 MiB adds 0.
@@ -2302,5 +2442,81 @@ mod tests {
             STEP.try_with(|scope| scope.step).is_err(),
             "no step outside"
         );
+    }
+
+    #[test]
+    fn a_failing_window_is_tried_after_1_2_4_8_then_every_16_minutes() {
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let end = 300 * MINUTE;
+        let plan = || OrgPlan {
+            org: "o".to_string(),
+            ends: vec![end, end + 5 * MINUTE],
+            fresh: false,
+        };
+        let mut failures = HashMap::new();
+        let mut attempts = Vec::new();
+        // The job ticks every minute for an hour, and every attempt at the window fails.
+        for minute in 0..60 {
+            let now = end + minute * MINUTE;
+            if due_plans(&mut failures, vec![plan()], now).is_empty() {
+                continue;
+            }
+            attempts.push(minute);
+            let failure = Failure::next(failures.get("o").copied(), end, now);
+            failures.insert("o".to_string(), failure);
+        }
+        assert_eq!(attempts, [0, 1, 3, 7, 15, 31, 47]);
+        assert_eq!(failures["o"].attempts, 7);
+    }
+
+    #[test]
+    fn a_closed_window_or_a_moved_cursor_clears_the_back_off() {
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let mut failures = HashMap::new();
+        let mut failure = Failure::next(None, 10 * MINUTE, 0);
+        for _ in 0..2 {
+            failure = Failure::next(Some(failure), 10 * MINUTE, 0);
+        }
+        assert_eq!((failure.attempts, failure.retry_at), (3, 4 * MINUTE));
+        failures.insert("o".to_string(), failure);
+        let plan = |first: i64| OrgPlan {
+            org: "o".to_string(),
+            ends: vec![first],
+            fresh: false,
+        };
+        assert!(due_plans(&mut failures, vec![plan(10 * MINUTE)], MINUTE).is_empty());
+        assert_eq!(
+            due_plans(&mut failures, vec![plan(15 * MINUTE)], MINUTE).len(),
+            1
+        );
+        assert!(
+            failures.is_empty(),
+            "a record for another window is dropped"
+        );
+        let next = Failure::next(Some(failure), 15 * MINUTE, 0);
+        assert_eq!(
+            (next.attempts, next.retry_at),
+            (1, MINUTE),
+            "a new window counts from 1"
+        );
+    }
+
+    #[test]
+    fn note_closed_clears_only_the_failed_window_and_earlier() {
+        let org = "backoff_note_closed_org";
+        let failure = Failure::next(None, 600, 0);
+        FAILURES.lock().unwrap().insert(org.to_string(), failure);
+        note_closed(org, 300);
+        assert_eq!(FAILURES.lock().unwrap().get(org), Some(&failure));
+        note_closed(org, 600);
+        assert!(FAILURES.lock().unwrap().get(org).is_none());
+    }
+
+    #[test]
+    fn only_a_rollup_read_failure_is_a_source_read_error() {
+        let read = source_read(anyhow::anyhow!("partial service signals search"));
+        assert_eq!(failure_reason(&read), "source_read");
+        assert_eq!(read.to_string(), "partial service signals search");
+        assert_eq!(failure_reason(&anyhow::anyhow!("pool timed out")), "other");
     }
 }
