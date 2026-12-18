@@ -41,24 +41,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @sort-change="onSortChange"
     >
       <template #toolbar>
-        <div class="flex flex-1 items-center gap-2 max-md:contents">
-          <OToggleGroup
-            mobile-dropdown
-            :model-value="kind"
-            data-test="telemetry-advisor-overview-kind"
-            @update:model-value="onKind"
-          >
-            <OToggleGroupItem
-              v-for="chip in chips"
-              :key="chip.value"
-              :value="chip.value"
-              size="sm"
-              :data-test="`telemetry-advisor-overview-kind-${chip.value}`"
-            >
-              {{ chip.label }}
-            </OToggleGroupItem>
-          </OToggleGroup>
-        </div>
+        <OStatStrip
+          :items="chips"
+          :loading="summaryQuery.isPending.value"
+          selectable
+          :row="false"
+          default-key="all"
+          :selected-key="kind"
+          class="max-md:order-last"
+          data-test="telemetry-advisor-overview-kind"
+          @select="onKind"
+        />
+        <div class="flex-1 max-md:hidden" aria-hidden="true" />
       </template>
       <template #toolbar-trailing>
         <OButton
@@ -73,13 +67,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        <OTag
+          type="advisorFindingKind"
+          :value="row.kind"
+          :variant="row.kind === 'sensitive_field' ? 'amber-soft' : undefined"
+        />
       </template>
       <template #cell-target="{ row }">
         <AdvisorTarget :finding="row" />
       </template>
       <template #cell-evidence="{ row }">
-        {{ raw(row.evidence) }}
+        <span
+          v-if="row.kind === 'unused_stream'"
+          :data-test="`telemetry-advisor-overview-rows-${row.stream_name}`"
+        >
+          {{
+            t(
+              `telemetryAdvisor.overview.perDay.${row.stream_type}`,
+              { count: raw(formatCount(row.est_rows_per_day)) },
+              Math.round(row.est_rows_per_day),
+            )
+          }}
+          <OTooltip :content="raw(row.evidence)" />
+        </span>
+        <template v-else>{{ raw(row.evidence) }}</template>
       </template>
       <template #cell-volume="{ row }">
         <span :class="row.est_bytes_per_day > 0 ? '' : 'text-text-muted'">
@@ -113,13 +124,13 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
-import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
+import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
-import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import { formatBytes, formatCount } from "@/utils/formatters";
 import {
   FINDING_KINDS,
@@ -167,16 +178,31 @@ const loadError = computed(() =>
   findingsQuery.isError.value ? (serverMessage(findingsQuery.error.value) ?? "") : null,
 );
 
-const chips = computed(() => {
-  const counts = summaryQuery.data.value?.open_by_kind ?? {};
+const chips = computed<StatItem[]>(() => {
+  const summary = summaryQuery.data.value;
+  const counts = summary?.open_by_kind ?? {};
   const all = Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0);
-  const label = (text: I18nText, n: number) =>
-    t("telemetryAdvisor.overview.chip", { label: text, count: raw(formatCount(n)) });
   return [
-    { value: "all" as const, label: label(t("telemetryAdvisor.overview.all"), all) },
-    ...FINDING_KINDS.filter((k) => counts[k]).map((k) => ({
-      value: k,
-      label: label(t(`telemetryAdvisor.kind.${k}`), counts[k] ?? 0),
+    {
+      key: "all",
+      label: t("telemetryAdvisor.overview.all"),
+      value: all,
+      dataTest: "telemetry-advisor-overview-kind-all",
+    },
+    // The picked kind keeps its chip at zero, or the strip would show All over a filtered list.
+    ...FINDING_KINDS.filter((k) => counts[k] || k === kind.value).map((k) => ({
+      key: k,
+      label: t(`telemetryAdvisor.kind.${k}`),
+      value: counts[k] ?? 0,
+      description:
+        k === "unused_stream" && summary
+          ? t(
+              "telemetryAdvisor.overview.unusedReason",
+              { days: summary.window_days },
+              summary.window_days,
+            )
+          : undefined,
+      dataTest: `telemetry-advisor-overview-kind-${k}`,
     })),
   ];
 });
@@ -220,7 +246,7 @@ const rowActions = computed(() => [
     visible: (row: FindingView) => !!dropTargetOf(row),
     onSelect: (row: FindingView) => {
       const target = dropTargetOf(row);
-      if (target) openDrop(target);
+      if (target) openDrop(target, null, row.evidence);
     },
   },
   {

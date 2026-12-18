@@ -130,7 +130,7 @@ const columns = computed<OTableColumnDef<LiveGroup>[]>(() => {
   const perDay = props.bytesPerDay;
   return [
     { id: "service", header: t("telemetryAdvisor.columns.service"), size: 240 },
-    { id: "bar", header: raw(""), size: 180 },
+    { id: "bar", header: t("telemetryAdvisor.columns.shareOfSpans"), size: 180 },
     {
       id: "spans",
       header: t("telemetryAdvisor.columns.spans24h"),
@@ -145,13 +145,20 @@ const columns = computed<OTableColumnDef<LiveGroup>[]>(() => {
       size: 80,
       meta: { align: "right" },
     },
-    {
-      id: "volume",
-      header: t("telemetryAdvisor.columns.estVolume"),
-      accessorFn: (r) => (perDay == null ? "—" : formatBytes(perDay * share(r.count))),
-      size: 130,
-      meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.estVolumeServiceHelp") },
-    },
+    ...(perDay == null
+      ? []
+      : [
+          {
+            id: "volume",
+            header: t("telemetryAdvisor.columns.estVolume"),
+            accessorFn: (r: LiveGroup) => formatBytes(perDay * share(r.count)),
+            size: 130,
+            meta: {
+              align: "right",
+              headerTooltip: t("telemetryAdvisor.columns.estVolumeServiceHelp"),
+            },
+          },
+        ]),
     {
       id: "errors",
       header: t("telemetryAdvisor.columns.errors"),

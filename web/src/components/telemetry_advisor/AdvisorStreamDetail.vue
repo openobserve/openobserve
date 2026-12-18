@@ -56,10 +56,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </div>
 
-    <div v-if="banners.length || gateNotice" class="flex shrink-0 flex-col gap-2 px-4 pt-3">
+    <div
+      v-if="!ready"
+      class="flex shrink-0 flex-col gap-3 px-4 pt-3"
+      data-test="telemetry-advisor-stream-loading"
+    >
+      <OSkeleton class="rounded-default h-8 w-full" />
+      <OSkeleton class="rounded-default h-32 w-full" />
+    </div>
+    <div v-else-if="hasNotices" class="flex shrink-0 flex-col gap-2 px-4 pt-3">
       <OBanner v-if="gateNotice" variant="info" dense data-test="telemetry-advisor-unused-gate">
         {{ gateNotice }}
       </OBanner>
+      <AdvisorUnusedBanner
+        v-if="openUnused"
+        :finding="openUnused"
+        :quiet="openedForOther"
+        @ignore="openIgnore(openUnused)"
+      />
       <OBanner
         v-for="banner in banners"
         :key="banner.finding.finding_key"
@@ -69,28 +83,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="`telemetry-advisor-banner-${banner.finding.kind}`"
       >
         <span class="font-medium">{{ banner.title }}</span>
-        {{ raw(banner.finding.evidence) }}
+        {{ raw("·") }} {{ raw(banner.finding.evidence) }}
         <span v-if="banner.ignored" class="block">{{ banner.ignoredLine }}</span>
         <template #actions>
-          <OButton
-            v-if="dropTargetOf(banner.finding)"
-            variant="outline"
-            size="sm"
-            data-test="telemetry-advisor-banner-drop"
-            @click="openDrop(dropTargetOf(banner.finding)!)"
-          >
-            {{ t("telemetryAdvisor.actions.drop") }}
-          </OButton>
-          <OButton
-            v-if="banner.finding.kind === 'unused_stream' && !banner.ignored"
-            variant="outline"
-            size="sm"
-            icon-left="history-toggle-off"
-            data-test="telemetry-advisor-banner-retention"
-            @click="router.push(streamSettingsLocation(orgId, streamType, stream, 'configuration'))"
-          >
-            {{ t("telemetryAdvisor.actions.shortenRetention") }}
-          </OButton>
           <OButton
             v-if="banner.ignored"
             variant="outline"
@@ -117,6 +112,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <OTabs
+      v-if="ready"
       :model-value="sub"
       align="left"
       class="border-border-default mt-2 shrink-0 border-b"
@@ -132,7 +128,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTab>
     </OTabs>
 
-    <div class="flex min-h-0 flex-1 flex-col">
+    <div v-if="ready" class="flex min-h-0 flex-1 flex-col">
       <AdvisorUsageTab v-if="sub === 'usage'" :stream-type="streamType" :stream="stream" />
       <AdvisorFieldsTab
         v-else-if="sub === 'fields' || sub === 'labels'"
@@ -160,13 +156,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -186,7 +183,7 @@ import {
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import { dropTargetOf, openDrop } from "./advisorRule";
+import AdvisorUnusedBanner from "./AdvisorUnusedBanner.vue";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";
@@ -251,17 +248,29 @@ const gateNotice = computed(() =>
 const unusedFinding = computed(
   () => findings.value.find((f) => f.kind === "unused_stream") ?? null,
 );
+const openUnused = computed(() => (unusedFinding.value?.ignore ? null : unusedFinding.value));
+// These reads decide what sits above the tabs and the window they name, so nothing is drawn until they settle.
+const ready = computed(
+  () =>
+    !findingsQuery.isPending.value && !volumeQuery.isPending.value && !summaryQuery.isPending.value,
+);
 const subTabs = computed(() =>
-  subTabsOf(props.streamType, !!unusedFinding.value && !unusedFinding.value.ignore),
+  subTabsOf(
+    props.streamType,
+    !!openUnused.value,
+    findings.value.some((f) => f.kind === "field_count"),
+  ),
 );
 const sub = computed<StreamSubTab>(() => {
   const asked = route.query.sub as StreamSubTab;
   return subTabs.value.includes(asked) ? asked : subTabs.value[0];
 });
+// A link to a finding names its tab; the unused-stream finding itself lands on Usage.
+const openedForOther = !!route.query.sub && route.query.sub !== "usage";
 
 const banners = computed(() =>
   findings.value
-    .filter((f) => f.kind === "unused_stream" || f.kind === "field_count")
+    .filter((f) => f.kind === "field_count" || (f.kind === "unused_stream" && !!f.ignore))
     .map((finding) => ({
       finding,
       ignored: !!finding.ignore,
@@ -274,6 +283,10 @@ const banners = computed(() =>
           })
         : "",
     })),
+);
+
+const hasNotices = computed(
+  () => !!gateNotice.value || !!openUnused.value || banners.value.length > 0,
 );
 
 const ignoring = ref<FindingView | null>(null);
@@ -300,5 +313,17 @@ async function restoreFinding(finding: FindingView) {
 
 const onSub = (next: StreamSubTab) =>
   router.replace(streamLocation(orgId.value, props.streamType, props.stream, next));
+watch(
+  () =>
+    ready.value &&
+    route.name === "telemetryAdvisor" &&
+    route.query.stream === props.stream &&
+    !!route.query.sub &&
+    route.query.sub !== sub.value,
+  (stale) => {
+    if (stale) void onSub(sub.value);
+  },
+  { immediate: true },
+);
 const back = () => router.push(advisorLocation(orgId.value, { tab: props.streamType }));
 </script>

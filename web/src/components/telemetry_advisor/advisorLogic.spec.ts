@@ -129,8 +129,9 @@ describe("routes and links", () => {
     });
   });
 
-  it("shows an unused log stream only its usage and sensitive tabs", () => {
+  it("shows an unused log stream its usage and sensitive tabs, and fields when it has too many", () => {
     expect(subTabsOf("logs", true)).toEqual(["usage", "sensitive"]);
+    expect(subTabsOf("logs", true, true)).toEqual(["usage", "fields", "sensitive"]);
     expect(subTabsOf("logs", false)).toEqual([
       "usage",
       "fields",

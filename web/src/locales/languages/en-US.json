@@ -42102,7 +42102,8 @@
       "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
       "openLogs": "Open in Logs",
-      "drop": "Drop…"
+      "drop": "Drop…",
+      "dropField": "Drop field"
     },
     "off": {
       "title": "See where your telemetry volume goes",
@@ -42120,7 +42121,13 @@
       "all": "All",
       "chip": "{label} {count}",
       "empty": "No open recommendations",
-      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs."
+      "emptyHelp": "Rankings and distributions are in the Logs, Metrics and Traces tabs.",
+      "unusedReason": "No search and no checked saved object in {days} day | No search and no checked saved object in {days} days",
+      "perDay": {
+        "logs": "{count} row / day | {count} rows / day",
+        "metrics": "{count} sample / day | {count} samples / day",
+        "traces": "{count} span / day | {count} spans / day"
+      }
     },
     "columns": {
       "kind": "Kind",
@@ -42173,7 +42180,12 @@
       "template": "Template",
       "sampleShare": "Sample share",
       "estRows7d": "Est. rows, 7 d",
-      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days"
+      "estRows7dHelp": "Sample share times the stream's rows over the last 7 days",
+      "filters": "Filters",
+      "filtersHelp": "Filter references: times queries in the window used the field as a condition. A query with match_all() counts for every full-text field, so one query can count twice; this is not a number of searches.",
+      "shareOfSpans": "Share of spans",
+      "samplesPerDay": "Samples / day",
+      "queriesPlain": "Queries"
     },
     "streams": {
       "all": "All",
@@ -42187,7 +42199,9 @@
     },
     "detail": {
       "ignoredLine": "Ignored by {by}, {time}. {reason}",
-      "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window."
+      "gateAge": "Not judged unused yet: the stream is younger than the {window}-day window.",
+      "dropTracked": "Drop tracked",
+      "viewApplied": "View in Applied"
     },
     "period": {
       "patternCoverage": "Text patterns cover {covered} of the last {days} days",
@@ -42241,7 +42255,8 @@
       "addEffect": "Faster queries; not counted as savings",
       "fullTextEffect": "Enables full-text searches on the field",
       "strMatchEffect": "Preserves the case sensitivity of the substring search",
-      "matchAllEffect": "Searches the stream’s only full-text field"
+      "matchAllEffect": "Searches the stream’s only full-text field",
+      "openSettings": "Edit in stream settings"
     },
     "services": {
       "about": "About trace volume",
@@ -42260,7 +42275,8 @@
       "noObjects": "No checked saved object reads this stream.",
       "hidden": "{count} more saved object reads this stream; you have no permission to open it. | {count} more saved objects read this stream; you have no permission to open them.",
       "blindSpots": "Not seen: tools that bypass OpenObserve, fields read in VRL or from a SELECT * result, and these kinds of saved object, which are not checked: {kinds}.",
-      "about": "About what is seen"
+      "about": "About what is seen",
+      "noQueries": "0 queries in the last {days} day | 0 queries in the last {days} days"
     },
     "sensitive": {
       "about": "About these results",
@@ -42271,7 +42287,11 @@
       "emptyHelp": "Only sampled streams are scanned; a stream that was not sampled says so on its Sensitive tab.",
       "note": "A field already bound to a redaction pattern is no longer reported.",
       "viewRecords": "View matching records",
-      "configureRedaction": "Configure redaction"
+      "configureRedaction": "Configure redaction",
+      "notProof": "An empty list is not proof that no personal data exists.",
+      "method": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks. Nested fields are not scanned and no values are stored.",
+      "redactionSet": "Redaction set",
+      "redactionSetHelp": "The field leaves this list after the next run."
     },
     "ignored": {
       "empty": "Nothing is ignored",
@@ -42341,7 +42361,12 @@
       "rulesHeading": "How findings are decided",
       "patternRuleLabel": "Log pattern",
       "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
-      "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
+      "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding.",
+      "ruleText": {
+        "index_add": "Logs. Filtered for an exact value, a list of values or a text match on at least 5 days, not indexed, more than 50 distinct values in the sample",
+        "query_use_str_match": "Logs. Repeated \"contains\" text filters on a field that has a secondary index, when the substring-search speed-up is off",
+        "query_use_match_all": "Logs. Repeated case-insensitive \"contains\" filters on the only full-text field, when the substring-search speed-up is off"
+      }
     },
     "rule": {
       "where": "Where",
@@ -42392,7 +42417,7 @@
       "dependenciesNone": "Nothing checked reads what this rule drops.",
       "checked": "Checked: dashboards, alerts, pipelines, and searches of the last {days} days.",
       "checkedObjects": "Checked: dashboards, alerts and pipelines.",
-      "why": "Why",
+      "why": "Why this is recommended: {reason}",
       "reason": {
         "names_field": "Uses a field of the rule",
         "reads_stream": "Reads this stream",
@@ -42441,7 +42466,22 @@
       "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
       "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
-      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
+      "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied",
+      "outdated": "Out of date",
+      "enterValue": "Enter a value",
+      "regexInvalid": "This regular expression is not valid: {detail}",
+      "usePipeline": "Use a pipeline",
+      "openRule": "Open rule",
+      "newDataOnly": "Applies to new data only. Dropped data is not stored and cannot be recovered.",
+      "newDataOnlyField": "Applies to new data only. The dropped field cannot be recovered, unless the stream stores the original data.",
+      "blocked": {
+        "incomplete": "Choose a field and enter a value in every term to continue.",
+        "regex": "Correct the regular expression to continue.",
+        "previewFailed": "The preview failed. Retry it to continue.",
+        "checking": "Checking what this rule drops…",
+        "countFailed": "The count did not finish. Retry it to continue.",
+        "noRows": "The stream has no rows in the last {days} days, so the rule cannot be checked."
+      }
     },
     "applied": {
       "count": "{count} tracked rule | {count} tracked rules",
@@ -42470,7 +42510,9 @@
       "stopped": "Stopped tracking the rule",
       "stopFailed": "Could not stop tracking: {message}",
       "pending": "Pending",
-      "streamDeleted": "Stream deleted"
+      "streamDeleted": "Stream deleted",
+      "emptyStart": "Start with Drop on a recommendation in the Overview. Each rule you apply then appears here.",
+      "goToOverview": "Go to Overview"
     },
     "effect": {
       "titleRows": "Dropped: {rule}",

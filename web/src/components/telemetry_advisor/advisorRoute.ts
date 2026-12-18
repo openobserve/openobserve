@@ -34,13 +34,16 @@ const TABS: AdvisorTab[] = [
 ];
 export const STREAM_TYPES: AdvisorStreamType[] = ["logs", "metrics", "traces"];
 
-/** An unused log stream shows Usage and Sensitive only: its fields have nothing to advise. */
-export function subTabsOf(type: AdvisorStreamType, unused: boolean): StreamSubTab[] {
+/** An unused log stream hides the tabs with nothing to advise; Fields stays when its field count is a finding. */
+export function subTabsOf(
+  type: AdvisorStreamType,
+  unused: boolean,
+  tooManyFields = false,
+): StreamSubTab[] {
   if (type === "metrics") return ["usage", "labels"];
   if (type === "traces") return ["usage", "services"];
-  return unused
-    ? ["usage", "sensitive"]
-    : ["usage", "fields", "values", "patterns", "index", "sensitive"];
+  if (!unused) return ["usage", "fields", "values", "patterns", "index", "sensitive"];
+  return tooManyFields ? ["usage", "fields", "sensitive"] : ["usage", "sensitive"];
 }
 
 export const resolveTab = (query: LocationQuery): AdvisorTab =>

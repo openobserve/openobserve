@@ -22,6 +22,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data="rows"
       :columns="columns"
       row-key="id"
+      :pagination="showRows ? 'client' : 'none'"
+      :show-header="showRows"
       :page-size="20"
       :page-size-options="[20, 50, 100]"
       :show-global-filter="false"
@@ -31,9 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @row-click="(row: RuleView) => openEffect(row)"
     >
       <template #toolbar>
-        <OText variant="meta" class="min-h-8.5 flex-1 content-center">{{
-          t("telemetryAdvisor.applied.count", { count: rows.length }, rows.length)
-        }}</OText>
+        <div class="flex-1" aria-hidden="true" />
       </template>
       <template #toolbar-trailing>
         <OButton
@@ -83,7 +83,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="block"
           illustration="box"
           :title="t('telemetryAdvisor.applied.empty')"
-          :description="t('telemetryAdvisor.applied.emptyHelp')"
+          :description="t('telemetryAdvisor.applied.emptyStart')"
+          :action-label="t('telemetryAdvisor.applied.goToOverview')"
+          action-id="advisor-overview"
+          @action="router.push(advisorLocation(orgId, { tab: 'overview' }))"
         />
       </template>
       <template #error="{ message }">
@@ -102,6 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useRouter } from "vue-router";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -119,8 +123,10 @@ import { serverMessage, type RuleView } from "@/services/telemetry_advisor";
 import { advisorRulesQuery, stopTrackingMutation } from "@/services/telemetry_advisor.queries";
 import analytics from "@/services/product_analytics";
 import AdvisorRuleEffect from "./AdvisorRuleEffect.vue";
+import { advisorLocation } from "./advisorRoute";
 
 const { t } = useI18nTyped();
+const router = useRouter();
 const orgId = useOrgId();
 const { confirm } = useConfirmDialog();
 const rulesQuery = useQuery(() =>
@@ -128,6 +134,7 @@ const rulesQuery = useQuery(() =>
 );
 const stop = useMutation(() => stopTrackingMutation(orgId.value));
 const rows = computed(() => rulesQuery.data.value ?? []);
+const showRows = computed(() => rulesQuery.isPending.value || rows.value.length > 0);
 const loadError = computed(() =>
   rulesQuery.isError.value ? (serverMessage(rulesQuery.error.value) ?? "") : null,
 );
@@ -169,7 +176,7 @@ const rowActions = computed(() => [
   {
     id: "stop",
     label: t("telemetryAdvisor.applied.stop"),
-    icon: "delete" as const,
+    icon: "stop-circle" as const,
     loading: (row: RuleView) => stop.isPending.value && stop.variables.value === row.id,
     onSelect: (row: RuleView): void => void stopTracking(row),
   },
@@ -187,7 +194,6 @@ async function stopTracking(row: RuleView): Promise<boolean> {
     title: t("telemetryAdvisor.applied.stopTitle"),
     message: t("telemetryAdvisor.applied.stopMessage"),
     confirmLabel: t("telemetryAdvisor.applied.stop"),
-    confirmVariant: "destructive",
     focusCancel: true,
   });
   if (!ok) return false;

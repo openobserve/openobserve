@@ -35,7 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
 
-    <template #header-tabs>
+    <template v-if="!isOff" #header-tabs>
       <OTabs :model-value="activeTab" align="left" @change="onTabChange($event as AdvisorTab)">
         <OTab
           v-for="tab in tabs"
@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="telemetry-advisor-load-error"
         @action="refreshAll"
       />
-      <AdvisorOffState v-else-if="config && !config.enabled" :config="config" />
+      <AdvisorOffState v-else-if="config && isOff" :config="config" />
       <template v-else>
         <AdvisorRunStatus class="shrink-0" />
         <div class="flex min-h-0 flex-1 flex-col">
@@ -133,6 +133,7 @@ const summaryQuery = useQuery(() =>
   Object.assign(advisorSummaryQuery(orgId.value), { enabled: !!orgId.value }),
 );
 const config = computed(() => configQuery.data.value ?? null);
+const isOff = computed(() => config.value?.enabled === false);
 
 const tabs = computed<{ name: AdvisorTab; label: I18nText }[]>(() => [
   { name: "overview", label: t("telemetryAdvisor.tabs.overview") },

@@ -19,11 +19,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :open="open"
     size="lg"
     :title="title"
-    :sub-title="subTitle"
     data-test="telemetry-advisor-effect-drawer"
     @update:open="emit('update:open', $event)"
   >
+    <!-- The built-in title does not shrink, so a long condition would cover the Close button. -->
+    <template #header>
+      <OTruncatedText
+        class="text-dialog-header-text block text-base font-semibold"
+        data-test="telemetry-advisor-effect-title"
+        >{{ title }}</OTruncatedText
+      >
+      <OTruncatedText class="text-text-secondary block text-xs">{{ subTitle }}</OTruncatedText>
+    </template>
     <div class="flex flex-col gap-4">
+      <section v-if="rule.condition_text" class="flex flex-col gap-1">
+        <OText variant="label" as="h3">{{ t("telemetryAdvisor.rule.condition") }}</OText>
+        <OText
+          variant="mono"
+          as="p"
+          class="break-all"
+          data-test="telemetry-advisor-effect-condition"
+          >{{ rule.condition_text }}</OText
+        >
+      </section>
       <OBanner
         v-if="view?.fleet"
         :variant="measures ? 'info' : 'warning'"
@@ -160,6 +178,7 @@ import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";

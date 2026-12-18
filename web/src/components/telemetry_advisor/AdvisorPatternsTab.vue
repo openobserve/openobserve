@@ -45,7 +45,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText variant="meta" as="p">{{ t("telemetryAdvisor.patterns.estimateLine") }}</OText>
         </AdvisorAboutButton>
       </div>
-      <div class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3">
+      <div
+        class="px-page-edge flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-3"
+        @keydown.left="moveInRow($event, -1)"
+        @keydown.right="moveInRow($event, 1)"
+      >
         <OBanner
           v-if="sample?.pattern_error"
           variant="warning"
@@ -106,6 +110,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="icon-sm"
               icon-left="block"
+              tabindex="-1"
               :data-test="`telemetry-advisor-patterns-drop-${row.pattern_key}`"
               @click.stop="openDrop(row.target, row.template)"
             >
@@ -115,17 +120,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost"
               size="icon-sm"
               icon-left="search"
+              tabindex="-1"
               :data-test="`telemetry-advisor-patterns-logs-${row.pattern_key}`"
               @click.stop="openLogs(row)"
             >
               <OTooltip side="left" :content="t('telemetryAdvisor.values.viewRecords')" />
             </OButton>
           </template>
-          <template #expansion>
+          <template #expansion="{ row }">
             <section
               class="flex flex-col gap-2 px-4 py-3"
               data-test="telemetry-advisor-patterns-detail"
             >
+              <OText
+                variant="mono"
+                as="p"
+                wrap
+                class="wrap-anywhere whitespace-pre-wrap"
+                data-test="telemetry-advisor-patterns-full"
+                >{{ row.template }}</OText
+              >
               <OBanner
                 v-if="count.state.value === 'error'"
                 variant="warning"
@@ -242,15 +256,16 @@ const restShare = computed(() =>
     1 - patterns.value.filter((p) => !isCarried(p)).reduce((sum, p) => sum + p.pattern_share, 0),
   ),
 );
-const periodLine = computed(() =>
-  sample.value?.text_field
+const periodLine = computed(() => {
+  if (!view.value) return raw("");
+  return sample.value?.text_field
     ? t("telemetryAdvisor.patterns.period", {
         field: raw(sample.value.text_field),
         rows: formatCount(sample.value.mined_rows ?? sample.value.rows_sampled),
         time: raw(formatOrgTime(sample.value.measured_at / 1000)),
       })
-    : t("telemetryAdvisor.patterns.periodNoField"),
-);
+    : t("telemetryAdvisor.patterns.periodNoField");
+});
 
 // One count(*) per day for the stream gives every estimate; a pattern's own count runs on open.
 const total = useAdvisorSearch(() => orgId.value);
@@ -295,6 +310,16 @@ const onExpand = (ids: string[]) => {
   const key = ids[0] ?? selectedKey.value;
   const row = patterns.value.find((p) => p.pattern_key === key);
   if (row) open(row);
+};
+/** The row's actions are out of the Tab order, so Left and Right reach them from the row. */
+const moveInRow = (event: KeyboardEvent, step: 1 | -1) => {
+  const row = (event.target as HTMLElement).closest<HTMLElement>("tr[data-test^='o2-table-row-']");
+  if (!row) return;
+  const stops = [row, ...row.querySelectorAll<HTMLElement>("button")];
+  const next = stops[stops.indexOf(event.target as HTMLElement) + step];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
 };
 const matchedDays = computed(() => {
   const query = selected.value?.count;
