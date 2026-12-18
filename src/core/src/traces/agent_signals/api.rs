@@ -305,16 +305,10 @@ fn arm_filters(org_id: &str, signal_type: &str, arm: &CompareArm, has_env_field:
 }
 
 #[cfg(feature = "enterprise")]
-async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
+async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm, has_env_field: bool) -> ArmAggregate {
     use config::meta::stream::StreamType;
 
     let stream_name = "_agent_signals";
-
-    let schema = match infra::schema::get(org_id, stream_name, StreamType::Logs).await {
-        Ok(s) => s,
-        Err(_) => return ArmAggregate::default(),
-    };
-    let has_env_field = schema.field_with_name("gen_ai_agent_env").is_ok();
     let filters = arm_filters(org_id, "cost", arm, has_env_field);
 
     // Select `_timestamp` so the fold can dedup to ONE row per rollup window.
@@ -356,16 +350,11 @@ async fn fetch_arm_aggregate(org_id: &str, arm: &CompareArm) -> ArmAggregate {
 async fn fetch_arm_failures(
     org_id: &str,
     arm: &CompareArm,
+    has_env_field: bool,
 ) -> std::collections::HashMap<String, u64> {
     use config::meta::stream::StreamType;
 
     let stream_name = "_agent_signals";
-
-    let schema = match infra::schema::get(org_id, stream_name, StreamType::Logs).await {
-        Ok(s) => s,
-        Err(_) => return std::collections::HashMap::new(),
-    };
-    let has_env_field = schema.field_with_name("gen_ai_agent_env").is_ok();
     let filters = arm_filters(org_id, "failure", arm, has_env_field);
 
     // Select `_timestamp` so the fold can dedup to ONE row per rollup window.
@@ -406,16 +395,30 @@ pub async fn compare_agent_versions(
     axum::extract::Path(org_id): axum::extract::Path<String>,
     axum::Json(req): axum::Json<CompareRequest>,
 ) -> HttpResponse {
+    use config::meta::stream::StreamType;
     use o2_enterprise::enterprise::agent_signals::compare::{
         CiKind, MetricDelta, error_class_diff, merge_sketches, quantile_delta_ci,
         welch_mean_diff_ci,
     };
 
-    let agg_a = fetch_arm_aggregate(&org_id, &req.a).await;
-    let agg_b = fetch_arm_aggregate(&org_id, &req.b).await;
-
-    let fails_a = fetch_arm_failures(&org_id, &req.a).await;
-    let fails_b = fetch_arm_failures(&org_id, &req.b).await;
+    let (agg_a, agg_b, fails_a, fails_b) =
+        match infra::schema::get(&org_id, "_agent_signals", StreamType::Logs).await {
+            Ok(schema) if !schema.fields().is_empty() => {
+                let has_env_field = schema.field_with_name("gen_ai_agent_env").is_ok();
+                tokio::join!(
+                    fetch_arm_aggregate(&org_id, &req.a, has_env_field),
+                    fetch_arm_aggregate(&org_id, &req.b, has_env_field),
+                    fetch_arm_failures(&org_id, &req.a, has_env_field),
+                    fetch_arm_failures(&org_id, &req.b, has_env_field),
+                )
+            }
+            _ => (
+                ArmAggregate::default(),
+                ArmAggregate::default(),
+                std::collections::HashMap::new(),
+                std::collections::HashMap::new(),
+            ),
+        };
     let error_diff = error_class_diff(&fails_a, &fails_b);
 
     let insufficient = || MetricDelta {

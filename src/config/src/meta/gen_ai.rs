@@ -128,6 +128,15 @@ static LLM_SPAN_MARKER_KEYS_FLATTENED: std::sync::LazyLock<Vec<String>> =
             .collect()
     });
 
+static LLM_SPAN_MARKER_KEY_SET: std::sync::LazyLock<ahash::AHashSet<String>> =
+    std::sync::LazyLock::new(|| {
+        LLM_SPAN_MARKER_KEYS
+            .iter()
+            .map(|key| (*key).to_string())
+            .chain(LLM_SPAN_MARKER_KEYS_FLATTENED.iter().cloned())
+            .collect()
+    });
+
 /// Org-level fallback mapping for normalizing Gen-AI agent identity.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct GenAiAgentMappingConfig {
@@ -353,6 +362,20 @@ pub fn has_llm_span_marker(contains_key: impl Fn(&str) -> bool) -> bool {
         || LLM_SPAN_MARKER_KEYS_FLATTENED
             .iter()
             .any(|key| contains_key(key))
+}
+
+pub fn record_has_llm_span_marker(record: &serde_json::Map<String, serde_json::Value>) -> bool {
+    let set = &*LLM_SPAN_MARKER_KEY_SET;
+    if record.len() < set.len() {
+        record.keys().any(|key| set.contains(key.as_str()))
+    } else {
+        LLM_SPAN_MARKER_KEYS_FLATTENED
+            .iter()
+            .any(|key| record.contains_key(key.as_str()))
+            || LLM_SPAN_MARKER_KEYS
+                .iter()
+                .any(|key| record.contains_key(*key))
+    }
 }
 
 impl GenAiAgentMappingConfig {
@@ -868,5 +891,25 @@ mod tests {
 
             assert!(err.contains("target-agent"));
         }
+    }
+
+    #[test]
+    fn test_record_has_llm_span_marker_matches_narrow_and_wide_records() {
+        let mut narrow = serde_json::Map::new();
+        narrow.insert("http_method".to_string(), serde_json::json!("GET"));
+        assert!(!record_has_llm_span_marker(&narrow));
+        narrow.insert(
+            "gen_ai_operation_name".to_string(),
+            serde_json::json!("chat"),
+        );
+        assert!(record_has_llm_span_marker(&narrow));
+
+        let mut wide = serde_json::Map::new();
+        for i in 0..64 {
+            wide.insert(format!("attr_{i}"), serde_json::json!(i));
+        }
+        assert!(!record_has_llm_span_marker(&wide));
+        wide.insert("gen_ai.request.model".to_string(), serde_json::json!("m"));
+        assert!(record_has_llm_span_marker(&wide));
     }
 }

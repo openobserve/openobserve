@@ -352,7 +352,7 @@ pub async fn delete_user_settings(org_id: &str, user_id: &str) -> Result<u64> {
 
 /// Initialize cache with all system settings from database
 pub async fn cache() -> Result<()> {
-    let settings = db::list(None, None, None, None)
+    let settings = db::list_rw(None, None, None, None)
         .await
         .map_err(|e| infra::errors::Error::Message(e.to_string()))?;
 
@@ -482,6 +482,23 @@ pub async fn get_saved_gen_ai_agent_mapping_config(
         return config;
     }
     GenAiAgentMappingConfig::default()
+}
+
+/// Reads the cached org mapping without deep-cloning the row or re-validating saved regexes.
+pub async fn get_cached_saved_gen_ai_agent_mapping_config(
+    org_id: &str,
+) -> config::meta::gen_ai::GenAiAgentMappingConfig {
+    use config::meta::{
+        gen_ai::GenAiAgentMappingConfig, system_settings::keys::GEN_AI_AGENT_MAPPING,
+    };
+    use serde::Deserialize;
+
+    let key = cache_key(&SettingScope::Org, Some(org_id), None, GEN_AI_AGENT_MAPPING);
+    let cache = SYSTEM_SETTINGS.read().await;
+    cache
+        .get(&key)
+        .and_then(|setting| GenAiAgentMappingConfig::deserialize(&setting.setting_value).ok())
+        .unwrap_or_default()
 }
 
 /// In-memory Gen-AI agent-mapping defaults (enterprise), used when an org has
@@ -854,8 +871,8 @@ async fn watch_events(mut events: Arc<tokio::sync::mpsc::Receiver<super::Event>>
                 };
                 let key = parts[3];
 
-                // Fetch from database and update cache
-                match db::get(&scope, org_id, user_id, key).await {
+                // Reload from primary so replica lag cannot drop a newly saved row.
+                match db::get_rw(&scope, org_id, user_id, key).await {
                     Ok(Some(setting)) => {
                         SYSTEM_SETTINGS
                             .write()
@@ -1188,6 +1205,39 @@ mod tests {
             ),
         );
         assert_eq!(get_gen_ai_agent_mapping_config(org).await, defaults);
+        SYSTEM_SETTINGS.write().await.remove(&key);
+    }
+
+    #[tokio::test]
+    async fn cached_saved_gen_ai_mapping_reads_only_the_cache() {
+        use config::meta::{
+            gen_ai::GenAiAgentMappingConfig, system_settings::keys::GEN_AI_AGENT_MAPPING,
+        };
+
+        let org = "gen-ai-saved-mapping-cache-only-test";
+        let key = cache_key(&SettingScope::Org, Some(org), None, GEN_AI_AGENT_MAPPING);
+        SYSTEM_SETTINGS.write().await.remove(&key);
+        assert_eq!(
+            get_cached_saved_gen_ai_agent_mapping_config(org).await,
+            GenAiAgentMappingConfig::default()
+        );
+
+        let saved = GenAiAgentMappingConfig {
+            agent_name_fields: vec!["custom.agent.name".to_owned()],
+            ..Default::default()
+        };
+        SYSTEM_SETTINGS.write().await.insert(
+            key.clone(),
+            SystemSetting::new_org(
+                org,
+                GEN_AI_AGENT_MAPPING,
+                serde_json::to_value(&saved).unwrap(),
+            ),
+        );
+        assert_eq!(
+            get_cached_saved_gen_ai_agent_mapping_config(org).await,
+            saved
+        );
         SYSTEM_SETTINGS.write().await.remove(&key);
     }
 

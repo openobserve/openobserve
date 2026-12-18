@@ -1402,9 +1402,13 @@ pub async fn handle_otlp_request(
         }
     }
 
+    let wrote_request_stream = json_data_by_stream
+        .get(&traces_stream_name)
+        .is_some_and(|(rows, _)| !rows.is_empty());
     if let Err(e) = write_traces_by_stream(
         org_id,
         (started_at, &start),
+        &traces_stream_name,
         json_data_by_stream,
         &user.to_email(),
         &mut partial_success,
@@ -1426,6 +1430,7 @@ pub async fn handle_otlp_request(
 
     // mark llm stream if needed
     if need_mark_llm_stream
+        && wrote_request_stream
         && let Err(e) = super::db::schema::set_stream_is_llm(
             org_id,
             &traces_stream_name,
@@ -1770,9 +1775,13 @@ pub async fn ingest_json(
         }
     }
 
+    let wrote_request_stream = json_data_by_stream
+        .get(traces_stream_name)
+        .is_some_and(|(rows, _)| !rows.is_empty());
     if let Err(e) = write_traces_by_stream(
         org_id,
         (started_at, &start),
+        traces_stream_name,
         json_data_by_stream,
         &user.to_email(),
         &mut partial_success,
@@ -1793,6 +1802,7 @@ pub async fn ingest_json(
 
     // mark llm stream if needed
     if need_mark_llm_stream
+        && wrote_request_stream
         && let Err(e) = super::db::schema::set_stream_is_llm(
             org_id,
             traces_stream_name,
@@ -1871,6 +1881,7 @@ fn trace_write_error_status(e: &Error) -> http::StatusCode {
 async fn write_traces_by_stream(
     org_id: &str,
     time_stats: (i64, &Instant),
+    request_stream: &str,
     json_data_by_stream: HashMap<String, IngestJsonData>,
     user_email: &str,
     partial_success: &mut ExportTracePartialSuccess,
@@ -1884,6 +1895,13 @@ async fn write_traces_by_stream(
             partial_success.error_message = e.to_string();
             continue;
         }
+        // Check cached flag before scanning spans so already-marked LLM destinations pay nothing.
+        let mark_llm = traces_stream_name != request_stream
+            && !infra::schema::get_is_llm_stream(org_id, &traces_stream_name, StreamType::Traces)
+                .await
+            && json_data
+                .iter()
+                .any(|(_, record)| config::meta::gen_ai::record_has_llm_span_marker(record));
         if crate::ingestion::checks_for_new_stream(org_id)
             && !infra::schema::exists(org_id, StreamType::Traces, &traces_stream_name).await
         {
@@ -1921,6 +1939,19 @@ async fn write_traces_by_stream(
                 return Err(e);
             }
         };
+        if mark_llm
+            && let Err(e) = super::db::schema::set_stream_is_llm(
+                org_id,
+                &traces_stream_name,
+                StreamType::Traces,
+                true,
+            )
+            .await
+        {
+            log::error!(
+                "[TRACES] Error while marking llm stream {org_id}/{traces_stream_name}: {e}"
+            );
+        }
         let time = time_stats.1.elapsed().as_secs_f64();
         req_stats.response_time = time * 1000.0;
         req_stats.user_email = if user_email.is_empty() {
@@ -3856,27 +3887,38 @@ mod tests {
         use opentelemetry_proto::tonic::collector::trace::v1::ExportTracePartialSuccess;
 
         let org_id = "test_org_id";
+        infra::db::create_table().await.unwrap();
         let long_name = "t".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
         let now = config::utils::time::now_micros();
-        let span = json!({
+        let apm_span = json!({
             "_timestamp": now,
             "trace_id": "0af7651916cd43dd8448eb211c80319c",
             "span_id": "b7ad6b7169203331",
             "start_time": now * 1000,
             "end_time": now * 1000 + 1000,
         });
-        let rows = |n: usize| {
+        let llm_span = json!({
+            "_timestamp": now,
+            "trace_id": "0af7651916cd43dd8448eb211c80319c",
+            "span_id": "b7ad6b7169203332",
+            "start_time": now * 1000,
+            "end_time": now * 1000 + 1000,
+            "gen_ai_operation_name": "chat",
+        });
+        let rows = |span: &json::Value, n: usize| {
             let row = (now, span.as_object().unwrap().clone());
             (vec![row; n], None)
         };
         let json_data_by_stream = HashMap::from([
-            ("test_traces_key_len_ok".to_string(), rows(1)),
-            (long_name.clone(), rows(2)),
+            ("test_traces_key_len_ok".to_string(), rows(&llm_span, 1)),
+            ("test_traces_key_len_apm".to_string(), rows(&apm_span, 1)),
+            (long_name.clone(), rows(&llm_span, 2)),
         ]);
         let mut partial_success = ExportTracePartialSuccess::default();
         super::write_traces_by_stream(
             org_id,
             (now, &std::time::Instant::now()),
+            "test_traces_req_stream",
             json_data_by_stream,
             "a@a.com",
             &mut partial_success,
@@ -3891,7 +3933,24 @@ mod tests {
                 .starts_with("Stream name too long")
         );
         assert!(infra::schema::exists(org_id, StreamType::Traces, "test_traces_key_len_ok").await);
+        assert!(infra::schema::exists(org_id, StreamType::Traces, "test_traces_key_len_apm").await);
         assert!(!infra::schema::exists(org_id, StreamType::Traces, &long_name).await);
+        let ok_schema =
+            infra::schema::get_from_db(org_id, "test_traces_key_len_ok", StreamType::Traces)
+                .await
+                .unwrap();
+        assert!(infra::schema::unwrap_stream_settings(&ok_schema).is_some_and(|s| s.is_llm_stream));
+        let apm_schema =
+            infra::schema::get_from_db(org_id, "test_traces_key_len_apm", StreamType::Traces)
+                .await
+                .unwrap();
+        assert!(
+            !infra::schema::unwrap_stream_settings(&apm_schema).is_some_and(|s| s.is_llm_stream)
+        );
+        let long_schema = infra::schema::get_from_db(org_id, &long_name, StreamType::Traces)
+            .await
+            .unwrap();
+        assert!(long_schema.fields().is_empty() && long_schema.metadata().is_empty());
     }
 
     async fn ingest_and_read_service_names(

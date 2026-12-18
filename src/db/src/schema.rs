@@ -38,6 +38,11 @@ use {
 
 use crate as db;
 
+/// High-cardinality LLM lookup keys that benefit from both bloom and secondary indexing.
+const LLM_BLOOM_INDEX_FIELDS: [&str; 2] = ["gen_ai_conversation_id", "user_id"];
+/// Low-cardinality LLM filter keys stay in secondary index only so `.bf` blocks stay small.
+const LLM_INDEX_ONLY_FIELDS: [&str; 1] = ["gen_ai_agent_name"];
+
 pub async fn merge(
     org_id: &str,
     stream_name: &str,
@@ -120,34 +125,31 @@ pub async fn update_setting_with_change(
     Ok(created)
 }
 
+/// Marks a stream as an LLM stream and adds default bloom/secondary indexes on new flips;
+/// already-marked streams receive no automatic index backfill.
 pub async fn set_stream_is_llm(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
     is_llm_stream: bool,
 ) -> Result<(), anyhow::Error> {
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
-        .await
-        .map(|s| (*s).clone())
-        .unwrap_or_default();
-    settings.is_llm_stream = is_llm_stream;
-
     if is_llm_stream {
-        // Provision Gen-AI semantic-convention columns for the stream. Always merge
-        // gen_ai_* fields into the Arrow schema so they are available at ingestion
-        // time, even for streams that only have legacy llm_* fields or for non-UDS
-        // streams. Legacy llm_* columns are left as-is so historical data still reads
-        // cleanly.
+        // Schema migration must finish before its query fields are persisted into UDS settings.
         ensure_gen_ai_fields_in_schema_inner(org_id, stream_name, stream_type, false).await?;
-
-        // The schema migration above must succeed before its query fields are
-        // persisted into an already-enabled UDS.
-        append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
     }
 
-    let mut metadata = std::collections::HashMap::with_capacity(1);
-    metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-    update_setting(org_id, stream_name, stream_type, metadata).await
+    let now = config::utils::time::now_micros();
+    let Some(serialized) =
+        infra::schema::mutate_settings(org_id, stream_name, stream_type, move |settings| {
+            apply_llm_stream_settings(settings, is_llm_stream, now);
+            true
+        })
+        .await?
+    else {
+        return Ok(());
+    };
+
+    sync_settings_to_super_cluster(org_id, stream_name, stream_type, serialized).await
 }
 
 /// Ensure LLM query fields are present in a stream's Arrow schema.
@@ -211,14 +213,20 @@ async fn ensure_gen_ai_fields_in_defined_schema_fields(
     stream_name: &str,
     stream_type: StreamType,
 ) -> Result<(), anyhow::Error> {
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
+    let mut defined = infra::schema::get_settings(org_id, stream_name, stream_type)
         .await
-        .map(|s| (*s).clone())
+        .map(|s| s.defined_schema_fields.clone())
         .unwrap_or_default();
-    if append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields) {
-        let mut metadata = std::collections::HashMap::with_capacity(1);
-        metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-        update_setting(org_id, stream_name, stream_type, metadata).await?;
+    if !append_gen_ai_fields_to_defined_schema_fields(&mut defined) {
+        return Ok(());
+    }
+    if let Some(serialized) =
+        infra::schema::mutate_settings(org_id, stream_name, stream_type, |settings| {
+            append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields)
+        })
+        .await?
+    {
+        sync_settings_to_super_cluster(org_id, stream_name, stream_type, serialized).await?;
     }
     Ok(())
 }
@@ -269,14 +277,20 @@ pub async fn ensure_db_fields_in_schema(
         merge(org_id, stream_name, stream_type, &db_schema, Some(now)).await?;
     }
 
-    let mut settings = infra::schema::get_settings(org_id, stream_name, stream_type)
+    let mut defined = infra::schema::get_settings(org_id, stream_name, stream_type)
         .await
-        .map(|s| (*s).clone())
+        .map(|s| s.defined_schema_fields.clone())
         .unwrap_or_default();
-    if append_db_fields_to_defined_schema_fields(&mut settings.defined_schema_fields) {
-        let mut metadata = std::collections::HashMap::with_capacity(1);
-        metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
-        update_setting(org_id, stream_name, stream_type, metadata).await?;
+    if !append_db_fields_to_defined_schema_fields(&mut defined) {
+        return Ok(());
+    }
+    if let Some(serialized) =
+        infra::schema::mutate_settings(org_id, stream_name, stream_type, |settings| {
+            append_db_fields_to_defined_schema_fields(&mut settings.defined_schema_fields)
+        })
+        .await?
+    {
+        sync_settings_to_super_cluster(org_id, stream_name, stream_type, serialized).await?;
     }
     Ok(())
 }
@@ -732,6 +746,70 @@ pub async fn list_streams_from_cache(org_id: &str, stream_type: StreamType) -> V
     names.into_iter().collect::<Vec<String>>()
 }
 
+fn apply_llm_stream_settings(
+    settings: &mut config::meta::stream::StreamSettings,
+    is_llm_stream: bool,
+    now: i64,
+) {
+    settings.is_llm_stream = is_llm_stream;
+    if is_llm_stream {
+        append_gen_ai_fields_to_defined_schema_fields(&mut settings.defined_schema_fields);
+        add_llm_bloom_index_fields(settings, now);
+    }
+}
+
+fn add_llm_bloom_index_fields(settings: &mut config::meta::stream::StreamSettings, now: i64) {
+    let entries = LLM_BLOOM_INDEX_FIELDS
+        .into_iter()
+        .map(|field| (field, true))
+        .chain(
+            LLM_INDEX_ONLY_FIELDS
+                .into_iter()
+                .map(|field| (field, false)),
+        );
+    for (field, add_bloom) in entries {
+        // Settings validation forbids combining FTS or partition keys with bloom/secondary index.
+        if settings.full_text_search_keys.iter().any(|f| f == field)
+            || settings.partition_keys.iter().any(|p| p.field == field)
+        {
+            continue;
+        }
+        if add_bloom && !settings.bloom_filter_fields.iter().any(|f| f == field) {
+            settings.bloom_filter_fields.push(field.to_string());
+        }
+        // Files written before `now` have no index on the field, so search must not rely on it.
+        if !settings.index_fields.iter().any(|f| f == field) {
+            settings.index_fields.push(field.to_string());
+            settings
+                .index_fields_updated_at
+                .insert(field.to_string(), now);
+        }
+    }
+}
+
+async fn sync_settings_to_super_cluster(
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] org_id: &str,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] stream_name: &str,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] stream_type: StreamType,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] serialized: String,
+) -> Result<(), anyhow::Error> {
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().super_cluster.enabled {
+        let mut metadata = std::collections::HashMap::with_capacity(1);
+        metadata.insert("settings".to_string(), serialized);
+        let key = mk_key(org_id, stream_type, stream_name);
+        o2_enterprise::enterprise::super_cluster::queue::schema_setting(
+            &key,
+            json::to_vec(&metadata).unwrap().into(),
+            infra::db::NEED_WATCH,
+            None,
+        )
+        .await
+        .map_err(|e| Error::Message(e.to_string()))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -823,6 +901,62 @@ mod tests {
 
         assert!(!append_gen_ai_fields_to_defined_schema_fields(&mut fields));
         assert_eq!(fields.len(), len_after_first_append);
+    }
+
+    #[test]
+    fn test_add_llm_bloom_index_fields_keeps_user_settings_and_stamps_only_new_index_fields() {
+        let mut settings = config::meta::stream::StreamSettings {
+            bloom_filter_fields: vec!["user_id".to_string(), "custom".to_string()],
+            index_fields: vec!["gen_ai_agent_name".to_string()],
+            ..Default::default()
+        };
+        settings
+            .index_fields_updated_at
+            .insert("gen_ai_agent_name".to_string(), 7);
+
+        add_llm_bloom_index_fields(&mut settings, 100);
+        add_llm_bloom_index_fields(&mut settings, 200);
+
+        assert_eq!(
+            settings.bloom_filter_fields,
+            vec!["user_id", "custom", "gen_ai_conversation_id"]
+        );
+        assert_eq!(
+            settings.index_fields,
+            vec!["gen_ai_agent_name", "gen_ai_conversation_id", "user_id"]
+        );
+        let stamp = |f: &str| settings.index_fields_updated_at.get(f).copied();
+        assert_eq!(stamp("gen_ai_agent_name"), Some(7));
+        assert_eq!(stamp("gen_ai_conversation_id"), Some(100));
+        assert_eq!(stamp("user_id"), Some(100));
+    }
+
+    #[test]
+    fn test_add_llm_bloom_index_fields_skips_fts_and_partition_key_conflicts() {
+        let mut settings = config::meta::stream::StreamSettings {
+            full_text_search_keys: vec!["user_id".to_string()],
+            partition_keys: vec![config::meta::stream::StreamPartition::new(
+                "gen_ai_agent_name",
+            )],
+            ..Default::default()
+        };
+
+        add_llm_bloom_index_fields(&mut settings, 100);
+
+        assert_eq!(settings.bloom_filter_fields, vec!["gen_ai_conversation_id"]);
+        assert_eq!(settings.index_fields, vec!["gen_ai_conversation_id"]);
+        assert_eq!(
+            settings
+                .index_fields_updated_at
+                .get("gen_ai_conversation_id"),
+            Some(&100)
+        );
+        assert!(!settings.index_fields_updated_at.contains_key("user_id"));
+        assert!(
+            !settings
+                .index_fields_updated_at
+                .contains_key("gen_ai_agent_name")
+        );
     }
 
     // ── DB Monitoring schema fields (design §4) ──────────────────────────────

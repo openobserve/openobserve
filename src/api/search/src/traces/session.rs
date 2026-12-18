@@ -23,7 +23,7 @@ use config::{
     metrics,
     utils::json,
 };
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
@@ -37,6 +37,11 @@ use crate::{
     },
     search::error_utils::map_error_to_http_response,
 };
+
+/// Same bound the time index applies to its trace lists.
+const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
+/// Caps inline `trace_id IN (...)` so large pages fall back instead of bloating SQL parsing.
+const SUMMARY_TRACE_ID_LIMIT: usize = 1000;
 
 /// Session-list pagination deliberately avoids an exact count query because
 /// counting every distinct session is more expensive than fetching one page.
@@ -55,6 +60,20 @@ struct LatestSessionsResponse {
     #[serde(skip_serializing_if = "String::is_empty")]
     function_error: String,
     has_more: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct PageSpanWindow {
+    start_time: i64,
+    end_time: i64,
+    trace_count: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SummaryScope {
+    trace_ids: Option<Vec<String>>,
+    start_time: i64,
+    end_time: i64,
 }
 
 /// GetLatestSessions
@@ -324,14 +343,73 @@ pub async fn get_latest_sessions(
             size,
             hits: vec![],
             trace_id,
-            function_error: range_error,
+            function_error: with_partial_warning(range_error, resp_page.is_partial),
             has_more,
         });
     }
 
-    req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
+    let page_hits = resp_page
+        .hits
+        .iter()
+        .filter(|hit| {
+            hit.get("session_id")
+                .and_then(json::Value::as_str)
+                .is_some()
+        })
+        .take(session_ids.len());
+    // A partial page may have missed spans, so its range cannot bound the summary.
+    let page = if resp_page.is_partial {
+        None
+    } else {
+        page_span_window(page_hits, (start_time, end_time))
+    };
+    let page_trace_ids = match &page {
+        Some(page) if page.trace_count <= SUMMARY_TRACE_ID_LIMIT => {
+            let mut lookup = req.clone();
+            lookup.query.sql =
+                build_page_trace_ids_sql(&stream_name, validated.columns.session_id, &session_ids);
+            lookup.query.from = 0;
+            lookup.query.size = SUMMARY_TRACE_ID_LIMIT as i64 + 1;
+            lookup.query.start_time = page.start_time;
+            lookup.query.end_time = page.end_time;
+            match search_service::search(
+                SearchInput::new(&trace_id, &org_id, stream_type, lookup)
+                    .with_cache(cache)
+                    .with_user_id(user_id_opt.as_deref())
+                    .with_range_limit(RangeLimit::Skip),
+            )
+            .instrument(http_span.clone())
+            .await
+            {
+                Ok(resp) => extract_page_trace_ids(&resp),
+                Err(err) => {
+                    log::warn!(
+                        "[trace_id {trace_id}] session page trace-id lookup failed, falling back \
+                         to full window scan: {err:?}"
+                    );
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let scope = summary_scope(page.as_ref(), page_trace_ids, (start_time, end_time));
+    req.query.sql = build_latest_sessions_sql(
+        &stream_name,
+        &session_ids,
+        &validated,
+        scope.trace_ids.as_deref(),
+    );
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
+    req.query.start_time = scope.start_time;
+    req.query.end_time = scope.end_time;
+    if scope.trace_ids.is_none() {
+        log::info!(
+            "[trace_id {trace_id}] session summary groups every trace in the window: page traces \
+             unavailable, partial or over {SUMMARY_TRACE_ID_LIMIT}"
+        );
+    }
     let resp_summary = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req)
             .with_cache(cache)
@@ -368,7 +446,14 @@ pub async fn get_latest_sessions(
             return map_error_to_http_response(&err, Some(trace_id));
         }
     };
-    let read_rules = SessionReadRules::for_org(&org_id).await;
+    let read_rules = {
+        let page_agents: HashSet<&str> = resp_summary
+            .hits
+            .iter()
+            .filter_map(|hit| hit.get("agent_name").and_then(json::Value::as_str))
+            .collect();
+        SessionReadRules::for_org(&org_id, &page_agents).await
+    };
     let sessions_data = normalize_latest_session_hits(resp_summary.hits, &session_ids, &read_rules);
 
     let time = start.elapsed().as_secs_f64();
@@ -400,13 +485,13 @@ pub async fn get_latest_sessions(
         size,
         hits: sessions_data,
         trace_id,
-        function_error: range_error,
+        function_error: with_partial_warning(
+            range_error,
+            resp_page.is_partial || resp_summary.is_partial,
+        ),
         has_more,
     })
 }
-
-/// Same bound the time index applies to its trace lists.
-const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 
 /// GetSessionDetails
 ///
@@ -1527,16 +1612,33 @@ fn build_latest_session_page_sql(
     };
     let stream_ident = traces::session::quote_identifier(stream_name);
     // Grouping all traces then dropping sessionless ones beats a `trace_id IN (SELECT ...)`.
+    // Scalar range + count stay O(sessions) and let the summary narrow to the winning page.
     format!(
-        "SELECT session_id, max(trace_last_activity) as session_last_activity{sort_projection} \
+        "SELECT session_id, max(trace_last_activity) as session_last_activity, \
+         count(*) as session_trace_count, min(trace_first_ts) as session_first_ts, \
+         max(trace_last_ts) as session_last_ts{sort_projection} \
          FROM (SELECT max({session_id_col}) as session_id, trace_id, \
-         max(end_time) as trace_last_activity{trace_sort_projection}{match_columns} \
+         max(end_time) as trace_last_activity, min({TIMESTAMP_COL_NAME}) as trace_first_ts, \
+         max({TIMESTAMP_COL_NAME}) as trace_last_ts{trace_sort_projection}{match_columns} \
          FROM {stream_ident} \
          GROUP BY trace_id) \
          WHERE session_id IS NOT NULL AND session_id != '' \
          GROUP BY session_id{membership_filter} \
          ORDER BY {order_by}"
     )
+}
+
+fn build_page_trace_ids_sql(
+    stream_name: &str,
+    session_id_col: &str,
+    session_ids: &[String],
+) -> String {
+    let stream_ident = traces::session::quote_identifier(stream_name);
+    let predicate = config::meta::traces::session::key_in_predicate(
+        session_id_col,
+        session_ids.iter().map(String::as_str),
+    );
+    format!("SELECT DISTINCT trace_id FROM {stream_ident} WHERE {predicate}")
 }
 
 /// The usage column a Tokens/Cost sort ranks by, when the stream stores it.
@@ -1599,9 +1701,13 @@ fn build_latest_sessions_sql(
     stream_name: &str,
     session_ids: &[String],
     validated: &super::schema_compat::ValidatedLlmSchema,
+    trace_ids: Option<&[String]>,
 ) -> String {
     let session_id_col = validated.columns.session_id;
     let user_id_col = validated.columns.user_id;
+    let trace_filter = trace_ids.map_or_else(String::new, |ids| {
+        format!("WHERE {} ", traces::session::trace_id_predicate(ids))
+    });
     let session_ids_sql = session_ids
         .iter()
         .map(|session_id| config::utils::sql::quote_sql_string(session_id))
@@ -1724,7 +1830,7 @@ fn build_latest_sessions_sql(
         (String::new(), String::new())
     };
 
-    // Grouping every trace beats a membership semi-join, as in the page query.
+    // Without the page's trace ids, grouping every trace beats a membership semi-join.
     // Each inner row is one trace, so count(*) is the trace count.
     format!(
         "SELECT session_id, {session_agent_name_expr}\
@@ -1758,10 +1864,99 @@ fn build_latest_sessions_sql(
              FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
          {first_message_expr} \
          FROM {stream_ident} \
-         GROUP BY trace_id) \
+         {trace_filter}GROUP BY trace_id) \
          WHERE session_id IN ({session_ids_sql}) \
          GROUP BY session_id"
     )
+}
+
+/// Returns `None` if any page row has missing/invalid range or count, or clamps to an empty window.
+fn page_span_window<'a>(
+    page_hits: impl IntoIterator<Item = &'a json::Value>,
+    window: (i64, i64),
+) -> Option<PageSpanWindow> {
+    let mut saw_row = false;
+    let mut trace_count = 0usize;
+    let (mut first, mut last) = (i64::MAX, i64::MIN);
+    for hit in page_hits {
+        let row_first = hit.get("session_first_ts")?.as_i64()?;
+        let row_last = hit.get("session_last_ts")?.as_i64()?;
+        let row_traces = hit.get("session_trace_count")?.as_i64()?;
+        if row_first > row_last || row_traces <= 0 {
+            return None;
+        }
+        saw_row = true;
+        first = first.min(row_first);
+        last = last.max(row_last);
+        trace_count = trace_count.saturating_add(row_traces as usize);
+    }
+    if !saw_row {
+        return None;
+    }
+    let start_time = first.max(window.0);
+    // The span range is closed; searches are half-open.
+    let end_time = last.saturating_add(1).min(window.1);
+    if start_time >= end_time {
+        return None;
+    }
+    Some(PageSpanWindow {
+        start_time,
+        end_time,
+        trace_count,
+    })
+}
+
+/// Returns `None` when the lookup was partial, empty, hit the cap, or contained malformed rows.
+fn extract_page_trace_ids(resp: &config::meta::search::Response) -> Option<Vec<String>> {
+    if resp.is_partial || resp.hits.is_empty() || resp.hits.len() > SUMMARY_TRACE_ID_LIMIT {
+        return None;
+    }
+    let mut trace_ids = Vec::with_capacity(resp.hits.len());
+    for hit in &resp.hits {
+        let tid = hit.get("trace_id")?.as_str()?;
+        if tid.is_empty() {
+            return None;
+        }
+        trace_ids.push(tid.to_string());
+    }
+    trace_ids.sort_unstable();
+    trace_ids.dedup();
+    Some(trace_ids)
+}
+
+/// Narrowing is sound only when the lookup found the exact page traces; any extra trace means a
+/// mixed-session trace spanned outside the page range and requires the full caller window.
+fn summary_scope(
+    page: Option<&PageSpanWindow>,
+    trace_ids: Option<Vec<String>>,
+    window: (i64, i64),
+) -> SummaryScope {
+    match (page, trace_ids) {
+        (Some(page), Some(trace_ids)) if trace_ids.len() == page.trace_count => SummaryScope {
+            trace_ids: Some(trace_ids),
+            start_time: page.start_time,
+            end_time: page.end_time,
+        },
+        _ => SummaryScope {
+            trace_ids: None,
+            start_time: window.0,
+            end_time: window.1,
+        },
+    }
+}
+
+fn with_partial_warning(mut function_error: String, is_partial: bool) -> String {
+    if is_partial {
+        let msg = config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE;
+        if function_error.is_empty() {
+            return msg.to_string();
+        }
+        if !function_error.contains(msg) {
+            function_error.push_str("; ");
+            function_error.push_str(msg);
+        }
+    }
+    function_error
 }
 
 #[derive(Default)]
@@ -1771,10 +1966,11 @@ struct SessionReadRules {
 }
 
 impl SessionReadRules {
-    async fn for_org(org_id: &str) -> Self {
-        let config = db::system_settings::get_saved_gen_ai_agent_mapping_config(org_id).await;
+    async fn for_org(org_id: &str, agents: &HashSet<&str>) -> Self {
+        let config =
+            db::system_settings::get_cached_saved_gen_ai_agent_mapping_config(org_id).await;
         Self {
-            harness: harness_by_agent(&config.harness_patterns),
+            harness: harness_by_agent(&config.harness_patterns, agents),
             title: config.session_title,
         }
     }
@@ -1783,11 +1979,16 @@ impl SessionReadRules {
 /// Save refuses duplicate agents; for older stored duplicates the first rule wins.
 fn harness_by_agent(
     rules: &[config::meta::gen_ai::HarnessPatternRule],
+    agents: &HashSet<&str>,
 ) -> HashMap<String, Vec<config::meta::gen_ai::CompiledHarnessPattern>> {
-    let mut harness = HashMap::with_capacity(rules.len());
+    let mut harness = HashMap::with_capacity(agents.len());
     for r in rules {
+        let agent = r.agent.trim();
+        if !agents.contains(agent) {
+            continue;
+        }
         harness
-            .entry(r.agent.clone())
+            .entry(agent.to_string())
             .or_insert_with(|| config::meta::gen_ai::compile_harness_patterns(&r.patterns));
     }
     harness
@@ -2206,7 +2407,7 @@ mod tests {
             "\"trace_id\" IN ('trace-1')",
         );
         let sessions_sql =
-            build_latest_sessions_sql("default", &["session-1".to_string()], &validated);
+            build_latest_sessions_sql("default", &["session-1".to_string()], &validated, None);
 
         for sql in [&details_sql, &sessions_sql] {
             assert!(sql.contains("array_agg(DISTINCT user_id)"));
@@ -2263,6 +2464,7 @@ mod tests {
             "bench_traces",
             &["session-1".to_string(), "session'2".to_string()],
             &validated,
+            None,
         );
 
         // The legacy membership subquery filter is unwrapped to its predicate.
@@ -2491,7 +2693,7 @@ mod tests {
         let mut validated = with_operation_name();
         validated.has_input_messages = true;
         validated.has_cost_status = true;
-        let sql = build_latest_sessions_sql("bench_traces", &["sA".to_string()], &validated);
+        let sql = build_latest_sessions_sql("bench_traces", &["sA".to_string()], &validated, None);
         let (per_session, per_trace, tail) = split_per_trace(&sql);
 
         assert!(per_trace.starts_with("max(gen_ai_conversation_id) as session_id, trace_id, "));
@@ -2554,17 +2756,23 @@ mod tests {
             agent: agent.to_string(),
             patterns: vec![pattern.to_string()],
         };
-        let harness = harness_by_agent(&[
-            rule("omp", "tag a"),
-            rule("omp", "tag b"),
-            rule("task", "tag c"),
-        ]);
+        let agents = HashSet::from(["omp", "task"]);
+        let harness = harness_by_agent(
+            &[
+                rule("omp", "tag a"),
+                rule("omp", "tag b"),
+                rule("task", "tag c"),
+                rule("unused", "tag d"),
+            ],
+            &agents,
+        );
         assert_eq!(harness.len(), 2);
         let labels = |agent: &str| -> Vec<String> {
             harness[agent].iter().map(|(_, l)| l.clone()).collect()
         };
         assert_eq!(labels("omp"), ["a"]);
         assert_eq!(labels("task"), ["c"]);
+        assert!(!harness.contains_key("unused"));
     }
 
     #[test]
@@ -2589,6 +2797,8 @@ mod tests {
             assert_eq!(
                 per_session,
                 "SELECT session_id, max(trace_last_activity) as session_last_activity, \
+                 count(*) as session_trace_count, min(trace_first_ts) as session_first_ts, \
+                 max(trace_last_ts) as session_last_ts, \
                  sum(trace_sort_value) as session_sort_value"
             );
             assert!(per_trace.contains(
@@ -2633,7 +2843,7 @@ mod tests {
             },
         ];
         let mut queries = vec![(
-            build_latest_sessions_sql("bench_traces", &["s1".to_string()], &validated),
+            build_latest_sessions_sql("bench_traces", &["s1".to_string()], &validated, None),
             "WHERE session_id IN ('s1') GROUP BY session_id",
         )];
         for field in page_sorts {
@@ -2729,7 +2939,7 @@ mod tests {
             details.contains("approx_distinct(service_name) AS service_count"),
             "{details}"
         );
-        let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
+        let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated, None);
         assert!(
             sessions.contains("FROM \"s\" GROUP BY trace_id)"),
             "{sessions}"
@@ -2784,7 +2994,7 @@ mod tests {
         assert!(details.contains("0 as gen_ai_usage_cache_creation_input_tokens"));
 
         let sessions =
-            build_latest_sessions_sql("bench_traces", &["session-1".to_string()], &validated);
+            build_latest_sessions_sql("bench_traces", &["session-1".to_string()], &validated, None);
         for column in [
             "gen_ai_usage_input_tokens",
             "gen_ai_usage_output_tokens",
@@ -2819,7 +3029,7 @@ mod tests {
         let mut validated = with_operation_name();
         validated.has_operation_name = false;
         let sessions =
-            build_latest_sessions_sql("bench_traces", &["session-1".to_string()], &validated);
+            build_latest_sessions_sql("bench_traces", &["session-1".to_string()], &validated, None);
         let details = build_session_trace_details_sql(
             "bench_traces",
             &validated,
@@ -3096,8 +3306,12 @@ mod tests {
     #[test]
     fn latest_sessions_sql_keeps_legacy_aliases_and_optional_defaults() {
         let validated = super::super::schema_compat::ValidatedLlmSchema::fallback(false);
-        let sql =
-            build_latest_sessions_sql("legacy_traces", &["session-1".to_string()], &validated);
+        let sql = build_latest_sessions_sql(
+            "legacy_traces",
+            &["session-1".to_string()],
+            &validated,
+            None,
+        );
 
         assert!(sql.contains("max(llm_session_id) as session_id"));
         assert!(sql.contains("sum(llm_usage_tokens_input) as gen_ai_usage_input_tokens"));
@@ -3244,8 +3458,17 @@ mod tests {
             &LatestSessionSort::default(),
             &validated,
         );
-        let summary =
-            build_latest_sessions_sql("bench\"traces", &["session-1".to_string()], &validated);
+        let summary = build_latest_sessions_sql(
+            "bench\"traces",
+            &["session-1".to_string()],
+            &validated,
+            None,
+        );
+        let lookup = build_page_trace_ids_sql(
+            "bench\"traces",
+            "gen_ai_conversation_id",
+            &["session-1".to_string()],
+        );
         let details = build_session_trace_details_sql(
             "bench\"traces",
             &validated,
@@ -3259,9 +3482,225 @@ mod tests {
             "",
             "\"trace_id\" IN ('trace-1')",
         );
-        for sql in [&page, &summary, &details, &services] {
+        for sql in [&page, &lookup, &summary, &details, &services] {
             assert!(sql.contains("FROM \"bench\"\"traces\""), "{sql}");
             assert!(!sql.contains("FROM \"bench\"traces\""), "{sql}");
         }
+    }
+
+    #[test]
+    fn latest_session_page_sql_returns_scalar_trace_count_and_timestamp_range() {
+        let validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
+        let sql = build_latest_session_page_sql(
+            "bench_traces",
+            "",
+            &LatestSessionSearch::default(),
+            &LatestSessionSort::default(),
+            &validated,
+        );
+        let (outer, per_trace, _) = split_per_trace(&sql);
+        assert!(!outer.contains("array_agg"), "{sql}");
+        assert!(outer.contains("count(*) as session_trace_count"), "{sql}");
+        assert!(
+            outer.contains("min(trace_first_ts) as session_first_ts"),
+            "{sql}"
+        );
+        assert!(
+            outer.contains("max(trace_last_ts) as session_last_ts"),
+            "{sql}"
+        );
+        assert!(
+            per_trace.contains("min(_timestamp) as trace_first_ts"),
+            "{sql}"
+        );
+        assert!(
+            per_trace.contains("max(_timestamp) as trace_last_ts"),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn page_trace_ids_sql_quotes_stream_column_and_session_ids() {
+        let sql = build_page_trace_ids_sql(
+            "bench_traces",
+            "gen_ai_conversation_id",
+            &["s1".to_string(), "s'2".to_string()],
+        );
+        assert_eq!(
+            sql,
+            "SELECT DISTINCT trace_id FROM \"bench_traces\" \
+             WHERE \"gen_ai_conversation_id\" IN ('s1', 's''2')"
+        );
+    }
+
+    #[test]
+    fn latest_sessions_sql_filters_spans_to_the_page_traces_before_grouping() {
+        let validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
+        let trace_ids = ["t1".to_string(), "t'2".to_string()];
+        let sql = build_latest_sessions_sql(
+            "bench_traces",
+            &["s1".to_string()],
+            &validated,
+            Some(&trace_ids),
+        );
+        let (_, per_trace, tail) = split_per_trace(&sql);
+        assert!(
+            per_trace.ends_with(" FROM \"bench_traces\" WHERE \"trace_id\" IN ('t1', 't''2')"),
+            "{sql}"
+        );
+        assert!(
+            tail.starts_with("WHERE session_id IN ('s1') GROUP BY session_id"),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn page_span_window_bounds_range_and_rejects_malformed_or_empty_windows() {
+        let hits = [
+            json!({"session_id": "a", "session_trace_count": 2, "session_first_ts": 150, "session_last_ts": 400}),
+            json!({"session_id": "b", "session_trace_count": 3, "session_first_ts": 300, "session_last_ts": 999}),
+        ];
+        assert_eq!(
+            page_span_window(&hits, (100, 900)),
+            Some(PageSpanWindow {
+                start_time: 150,
+                end_time: 900,
+                trace_count: 5,
+            })
+        );
+        assert_eq!(
+            page_span_window(&hits[..1], (100, 900)),
+            Some(PageSpanWindow {
+                start_time: 150,
+                end_time: 401,
+                trace_count: 2,
+            })
+        );
+
+        let bad_cases = [
+            (vec![], (0, 10)),
+            (
+                vec![
+                    json!({"session_trace_count": 0, "session_first_ts": 1, "session_last_ts": 2}),
+                    json!({"session_trace_count": 1, "session_first_ts": 1, "session_last_ts": 2}),
+                ],
+                (0, 10),
+            ),
+            (
+                vec![
+                    json!({"session_trace_count": 1, "session_first_ts": 5, "session_last_ts": 4}),
+                ],
+                (0, 10),
+            ),
+            (
+                vec![json!({"session_trace_count": 1, "session_last_ts": 4})],
+                (0, 10),
+            ),
+            (
+                vec![
+                    json!({"session_trace_count": 1, "session_first_ts": 20, "session_last_ts": 30}),
+                ],
+                (0, 10),
+            ),
+            (
+                vec![
+                    json!({"session_trace_count": 1, "session_first_ts": 1, "session_last_ts": 2}),
+                ],
+                (10, 10),
+            ),
+        ];
+        for (rows, window) in bad_cases {
+            assert_eq!(page_span_window(&rows, window), None, "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn extract_page_trace_ids_dedups_and_rejects_partial_overflow_or_malformed() {
+        let resp = config::meta::search::Response {
+            hits: vec![
+                json!({"trace_id": "t2"}),
+                json!({"trace_id": "t1"}),
+                json!({"trace_id": "t1"}),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            extract_page_trace_ids(&resp),
+            Some(vec!["t1".to_string(), "t2".to_string()])
+        );
+
+        let partial = config::meta::search::Response {
+            is_partial: true,
+            ..resp
+        };
+        assert_eq!(extract_page_trace_ids(&partial), None);
+
+        let mut empty = config::meta::search::Response::default();
+        assert_eq!(extract_page_trace_ids(&empty), None);
+
+        empty.hits = vec![json!({"trace_id": ""})];
+        assert_eq!(extract_page_trace_ids(&empty), None);
+
+        empty.hits = vec![json!({"trace_id": "t1"}), json!({"trace_id": null})];
+        assert_eq!(extract_page_trace_ids(&empty), None);
+
+        empty.hits = (0..=SUMMARY_TRACE_ID_LIMIT)
+            .map(|i| json!({"trace_id": format!("t{i}")}))
+            .collect();
+        assert_eq!(extract_page_trace_ids(&empty), None);
+    }
+
+    #[test]
+    fn summary_scope_and_partial_warning_preserve_fallback_semantics() {
+        let page = PageSpanWindow {
+            start_time: 150,
+            end_time: 401,
+            trace_count: 1,
+        };
+        assert_eq!(
+            summary_scope(Some(&page), Some(vec!["t0".to_string()]), (100, 900)),
+            SummaryScope {
+                trace_ids: Some(vec!["t0".to_string()]),
+                start_time: 150,
+                end_time: 401,
+            }
+        );
+        // A trace carrying session A inside the page range and B outside produces an extra id.
+        assert_eq!(
+            summary_scope(
+                Some(&page),
+                Some(vec!["t0".to_string(), "t1".to_string()]),
+                (100, 900),
+            ),
+            SummaryScope {
+                trace_ids: None,
+                start_time: 100,
+                end_time: 900,
+            }
+        );
+        assert_eq!(
+            summary_scope(Some(&page), None, (100, 900)),
+            SummaryScope {
+                trace_ids: None,
+                start_time: 100,
+                end_time: 900,
+            }
+        );
+        assert_eq!(
+            summary_scope(None, Some(vec!["t0".to_string()]), (100, 900)),
+            SummaryScope {
+                trace_ids: None,
+                start_time: 100,
+                end_time: 900,
+            }
+        );
+
+        let partial_msg = config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE;
+        assert_eq!(with_partial_warning(String::new(), false), "");
+        assert_eq!(with_partial_warning(String::new(), true), partial_msg);
+        assert_eq!(
+            with_partial_warning("clamped".to_string(), true),
+            format!("clamped; {partial_msg}")
+        );
     }
 }
