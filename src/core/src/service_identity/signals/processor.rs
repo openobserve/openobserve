@@ -53,6 +53,7 @@ use crate::traces::service_graph::v4::{
 
 tokio::task_local! {
     pub(super) static QUERY_COUNT: std::cell::Cell<u64>;
+    static STEP: StepScope;
 }
 
 // An org runs this many windows of time per tick, so its one evaluation covers several windows.
@@ -76,6 +77,33 @@ static SKIP_OWNER: LazyLock<Mutex<Option<String>>> = LazyLock::new(Default::defa
 // Trace streams logged as lacking span columns, logged again only after they had them.
 static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
+static STEP_SECONDS: LazyLock<prometheus::HistogramVec> = LazyLock::new(|| {
+    prometheus::register_histogram_vec!(
+        "o2_service_signals_step_seconds",
+        "Time of one service signals step call, without the time of the steps nested in it",
+        &["step"],
+        vec![
+            0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0
+        ]
+    )
+    .expect("service signals step seconds metric")
+});
+static SEARCHES: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
+    prometheus::register_int_counter_vec!(
+        "o2_service_signals_searches_total",
+        "SQL and PromQL searches that a service signals step sent",
+        &["step"]
+    )
+    .expect("service signals searches metric")
+});
+static SCAN_MIB: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
+    prometheus::register_int_counter_vec!(
+        "o2_service_signals_scan_mib_total",
+        "Sum of the whole-MiB scan_size of the SQL searches of a service signals step; an estimate",
+        &["step"]
+    )
+    .expect("service signals scan metric")
+});
 
 #[derive(Default)]
 pub struct WindowOutput {
@@ -127,11 +155,67 @@ enum Step {
     Evaluate,
 }
 
+/// The fixed `step` label of the step metrics; no label names an org or a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SignalStep {
+    RollupTraces,
+    RollupRum,
+    DetectRead,
+    DetectMap,
+    VerdictRead,
+    VerdictEval,
+    Write,
+}
+
+impl SignalStep {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::RollupTraces => "rollup_traces",
+            Self::RollupRum => "rollup_rum",
+            Self::DetectRead => "detect_read",
+            Self::DetectMap => "detect_map",
+            Self::VerdictRead => "verdict_read",
+            Self::VerdictEval => "verdict_eval",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// The step a search counts under, and the time its nested steps took.
+struct StepScope {
+    step: SignalStep,
+    nested: std::cell::Cell<std::time::Duration>,
+}
+
 /// Each org's trace and RUM source streams.
 type Sources = BTreeMap<String, Vec<(String, StreamType)>>;
 
 pub(super) fn record_query() {
     let _ = QUERY_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SEARCHES.with_label_values(&[step.as_str()]).inc();
+    }
+}
+
+/// Runs `work` as `step`: its searches count under it, and its time without nested steps.
+pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future<Output = T>) -> T {
+    let started = std::time::Instant::now();
+    let scope = StepScope {
+        step,
+        nested: std::cell::Cell::new(std::time::Duration::ZERO),
+    };
+    let (out, nested) = STEP
+        .scope(scope, async {
+            let out = work.await;
+            (out, STEP.with(|scope| scope.nested.get()))
+        })
+        .await;
+    let elapsed = started.elapsed();
+    let _ = STEP.try_with(|outer| outer.nested.set(outer.nested.get() + elapsed));
+    STEP_SECONDS
+        .with_label_values(&[step.as_str()])
+        .observe(elapsed.saturating_sub(nested).as_secs_f64());
+    out
 }
 
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
@@ -188,7 +272,11 @@ pub async fn process_org_window(
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    super::verdicts::evaluate(org, &ring, None, &ownership).await?;
+    measured(
+        SignalStep::VerdictEval,
+        super::verdicts::evaluate(org, &ring, None, &ownership),
+    )
+    .await?;
     super::verdicts::emit_pending(org, &ring, &ownership).await?;
     Ok(out)
 }
@@ -212,6 +300,7 @@ pub(super) async fn query(
         record_query();
         let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
+        record_scan(response.scan_size);
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits
@@ -293,9 +382,17 @@ async fn process_org_window_body(
             if !missing.is_empty() {
                 continue;
             }
-            trace_rows(org, &cols, &ctx, &identity, &mut out).await?;
+            measured(
+                SignalStep::RollupTraces,
+                trace_rows(org, &cols, &ctx, &identity, &mut out),
+            )
+            .await?;
         } else {
-            rum_rows(org, &cols, &ctx, &identity, &mut out, ownership).await?;
+            measured(
+                SignalStep::RollupRum,
+                rum_rows(org, &cols, &ctx, &identity, &mut out, ownership),
+            )
+            .await?;
         }
     }
     ownership.check().await?;
@@ -310,8 +407,11 @@ async fn process_org_window_body(
     .await?;
     ownership.check().await?;
     learn_aliases(org, &out.pods, end, ownership).await?;
-    let ring =
-        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership).await?;
+    let ring = measured(
+        SignalStep::DetectMap,
+        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership),
+    )
+    .await?;
     let filled = super::k8s_versions::without_span_texts(
         org,
         bounded_observations(
@@ -978,7 +1078,11 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .cloned();
     QUERY_COUNT
         .scope(std::cell::Cell::new(0), async {
-            let result = super::verdicts::evaluate(org, ring, due.as_ref(), ownership).await;
+            let result = measured(
+                SignalStep::VerdictEval,
+                super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
+            )
+            .await;
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
                 ring.end,
@@ -1063,6 +1167,15 @@ where
         if complete {
             return Ok(rows);
         }
+    }
+}
+
+/// The search response gives `scan_size` in whole MiB, so a read below 1 MiB adds 0.
+fn record_scan(mib: usize) {
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SCAN_MIB
+            .with_label_values(&[step.as_str()])
+            .inc_by(mib as u64);
     }
 }
 
@@ -2098,5 +2211,38 @@ mod tests {
         );
         assert_eq!(confidence("k8s_workload", "split"), ("proposed", "low"));
         assert_eq!(confidence("rename", "checkout"), ("proposed", "high"));
+    }
+
+    #[tokio::test]
+    async fn a_step_counts_its_searches_and_its_time_without_nested_steps() {
+        let searches = |step: SignalStep| SEARCHES.with_label_values(&[step.as_str()]).get();
+        let scanned = |step: SignalStep| SCAN_MIB.with_label_values(&[step.as_str()]).get();
+        let (eval, read, read_mib) = (
+            searches(SignalStep::VerdictEval),
+            searches(SignalStep::VerdictRead),
+            scanned(SignalStep::VerdictRead),
+        );
+        record_query();
+        measured(SignalStep::VerdictEval, async {
+            record_query();
+            measured(SignalStep::VerdictRead, async {
+                record_query();
+                record_query();
+                record_scan(3);
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            })
+            .await;
+            let (step, nested) = STEP.with(|scope| (scope.step, scope.nested.get()));
+            assert_eq!(step, SignalStep::VerdictEval, "the outer step is back");
+            assert!(nested >= std::time::Duration::from_millis(20), "{nested:?}");
+        })
+        .await;
+        assert!(searches(SignalStep::VerdictEval) > eval);
+        assert!(searches(SignalStep::VerdictRead) >= read + 2);
+        assert!(scanned(SignalStep::VerdictRead) >= read_mib + 3);
+        assert!(
+            STEP.try_with(|scope| scope.step).is_err(),
+            "no step outside"
+        );
     }
 }
