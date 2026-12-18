@@ -205,7 +205,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -341,6 +341,12 @@ const openComposer = (from: "setUp" | "once" | "other", row?: Detection) => {
   const filled = from === "other" ? { goal: "", hint: null } : prefill(row);
   composer.value = { key: opened, ...filled, everyCase: from === "setUp", only: row?.id ?? null };
 };
+
+// The tab stays mounted when the next case is already loaded, so a draft must not follow it there.
+watch(
+  () => [props.orgId, props.caseId],
+  () => (composer.value = null),
+);
 
 const onDone = () => {
   composer.value = null;

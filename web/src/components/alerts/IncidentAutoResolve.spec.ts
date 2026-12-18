@@ -639,6 +639,21 @@ const CASE_ROWS: CaseRow[] = [
       expect(service.createSaved).toHaveBeenCalledTimes(2);
     },
   },
+  {
+    name: "Switching to an already loaded case closes the composer and its draft",
+    check: async (w) => {
+      const show = async (incidentId: string, detection: typeof DETECTION) => {
+        await w.setProps({ incidentId, detections: [detection] });
+        await flushPromises();
+      };
+      await show("case-2", DETECTION_2);
+      await show("case-1", DETECTION);
+      await click(w, cs("set-up"));
+      expect(w.find(cs("composer")).exists()).toBe(true);
+      await show("case-2", DETECTION_2);
+      expect(w.find(cs("composer")).exists()).toBe(false);
+    },
+  },
   ...[
     ["2001:db8::1", "Investigate abcd:2001:db8::1", "Investigate abcd:2001:db8::1"],
     ["10.0.0.1", "Block 10.0.0.10 now", "Block 10.0.0.10 now"],
