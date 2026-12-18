@@ -55,7 +55,8 @@ use super::kube_reads::{read_found, read_fresh, read_unhealthy};
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
 /// Stage 5: where the drawn services run, then the liveness of their hosts and the pods the
-/// placement rows named; the linker reads nothing here, and `before` is what stages 1 to 3 read.
+/// placement rows named, read together; the linker reads nothing here, and `before` is what stages
+/// 1 to 3 read.
 pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -> AroundFacts {
     let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
     read_around_when(scope, drawn, before, present).await
@@ -83,18 +84,23 @@ async fn read_around_when(
     let lookup = PlacementLookup::around(&drawn.names, (hosts, kubernetes));
     let placement = read_placement(scope, &Query::Around(&lookup)).await;
     let rows = placement.as_deref().unwrap_or_default();
-    let (hosts_cut, liveness) = match hosts {
-        true => {
-            let (found, cut) =
-                around_hosts(&host_services_of(rows), &before.hosts_asked, &drawn.names);
-            (cut, read_liveness(scope, &found).await)
+    let host_read = async {
+        match hosts {
+            true => {
+                let (found, cut) =
+                    around_hosts(&host_services_of(rows), &before.hosts_asked, &drawn.names);
+                (cut, read_liveness(scope, &found).await)
+            }
+            false => (false, Ok(HashMap::new())),
         }
-        false => (false, Ok(HashMap::new())),
     };
-    let pods = match kubernetes {
-        true => Some(read_fresh_pods(scope, rows, &before.kube).await),
-        false => None,
+    let pod_read = async {
+        match kubernetes {
+            true => Some(read_fresh_pods(scope, rows, &before.kube).await),
+            false => None,
+        }
     };
+    let ((hosts_cut, liveness), pods) = tokio::join!(host_read, pod_read);
     let reads = AroundReads {
         services_cut: drawn.cut,
         placement,
