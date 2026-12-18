@@ -411,7 +411,8 @@ import llmDiscoveryService, {
   type LlmDiscoveryItem,
   type LlmDiscoveryIssue,
 } from "@/services/llm-discovery.service";
-import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import type { LlmQueue } from "@/services/llm-queues.service";
+import { useLazyQueues } from "@/enterprise/components/AIObservability/useEnqueueTarget";
 import { splitDuration } from "@/plugins/traces/llmInsightsDashboard.utils";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -973,21 +974,8 @@ function openEvaluator(issue: LlmDiscoveryIssue) {
 
 // ── Add to queue (row action and bulk share this path) ──
 const BULK = "__bulk__";
-const queues = ref<LlmQueue[]>([]);
-const queuesLoading = ref(false);
+const { queues, loading: queuesLoading, loadQueues } = useLazyQueues(() => orgId.value);
 const addingId = ref<string | null>(null);
-
-async function loadQueues() {
-  if (queues.value.length || queuesLoading.value || !orgId.value) return;
-  queuesLoading.value = true;
-  try {
-    queues.value = await llmQueuesService.list(orgId.value);
-  } catch {
-    toast({ variant: "error", message: t("aiObservability.discovery.queuesError") });
-  } finally {
-    queuesLoading.value = false;
-  }
-}
 
 async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
   if (!rows.length || !orgId.value) return;

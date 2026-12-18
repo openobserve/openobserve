@@ -344,6 +344,38 @@ describe("SessionDetails — loading state", () => {
   });
 });
 
+it("numbers loaded traces from the session offset and ranks the top ten turns", async () => {
+  const traces = Array.from({ length: 12 }, (_, i) =>
+    makeTrace({
+      traceId: String(i),
+      cost: i + 1,
+      durationNanos: 12 - i,
+    }),
+  );
+  mockFetchSession.mockResolvedValueOnce({ detail: makeDetail({ turns: 15 }), traces });
+  const wrapper = await mountComponent();
+  const vm = wrapper.vm as unknown as {
+    turnNumberOf: (id: string) => number;
+    costHotspots: { n: number }[];
+    slowestTurns: { n: number }[];
+  };
+  expect(vm.turnNumberOf("0")).toBe(4);
+  expect(vm.turnNumberOf("11")).toBe(15);
+  expect(vm.turnNumberOf("missing")).toBe(0);
+  expect(vm.costHotspots.map((row) => row.n)).toEqual([15, 14, 13, 12, 11, 10, 9, 8, 7, 6]);
+  expect(vm.slowestTurns.map((row) => row.n)).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  const rail = wrapper.get('[data-test="session-cost-hotspots"]');
+  Object.defineProperties(rail.element, {
+    scrollHeight: { value: 200 },
+    clientHeight: { value: 100 },
+    scrollTop: { value: 100 },
+  });
+  await rail.trigger("scroll");
+  expect(vm.costHotspots.slice(10).map((row) => row.n)).toEqual([5, 4]);
+  expect(vm.slowestTurns).toHaveLength(10);
+  wrapper.unmount();
+});
+
 describe("SessionDetails — refresh and cancel", () => {
   const refreshBtn = (w: VueWrapper) => w.find('[data-test="session-detail-refresh-btn"]');
 

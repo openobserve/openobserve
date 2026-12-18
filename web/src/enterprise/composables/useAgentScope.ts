@@ -25,7 +25,7 @@
 
 import { raw } from "@/types/i18n";
 
-import { computed, getCurrentInstance, provide, ref, watch } from "vue";
+import { computed, getCurrentInstance, onScopeDispose, provide, ref, watch } from "vue";
 import type { InjectionKey } from "vue";
 import { isAxiosError } from "axios";
 import type { LocationQuery, LocationQueryRaw } from "vue-router";
@@ -51,6 +51,9 @@ import { UNSET } from "./aiScopeOptions";
 export { UNSET };
 
 export type ScopeMode = "stream" | "agent";
+
+const activeOwnerByAgents = new WeakMap<Ref<GenAiAgentListItem[]>, number>();
+let nextAgentOwnerId = 0;
 
 /**
  * The Stream/Agent choice a user made with the toggle, shared by the four
@@ -349,6 +352,7 @@ export interface UseAgentScopeReturn {
   agentsLoadFailed: ComputedRef<boolean>;
   /** Loads the agents for the window; `force` (a user refresh) bypasses the query cache. */
   loadAgents: (start?: number, end?: number, force?: boolean) => Promise<void>;
+  cancelAgents: () => void;
   /** The single selection ref. All-Agents shape defaults to ALL_AGENTS_VALUE. */
   activeAgent: Ref<string>;
   agentSelectOptions: ComputedRef<SelectOption[]>;
@@ -711,6 +715,16 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
   // meanwhile lands before the caller decides anything from the list.
   let inFlight: { key: string; promise: Promise<void> } | null = null;
   let requestSequence = 0;
+  let currentOwnerId = 0;
+  function cancelAgents() {
+    requestSequence++;
+    if (currentOwnerId && activeOwnerByAgents.get(agents) === currentOwnerId) {
+      activeOwnerByAgents.delete(agents);
+    }
+    currentOwnerId = 0;
+    inFlight = null;
+  }
+  if (getCurrentInstance()) onScopeDispose(cancelAgents);
   async function joinLatest(key: string): Promise<void> {
     for (let current = inFlight; current?.key === key; current = inFlight) {
       await current.promise;
@@ -733,8 +747,14 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     const previous = inFlight?.key === key ? inFlight.promise : null;
     if (!force && previous) return joinLatest(key);
     const sequence = ++requestSequence;
-    // Only the latest window/org request owns the visible list and load state.
-    const superseded = () => sequence !== requestSequence || opts.orgId() !== org;
+    const ownerId = ++nextAgentOwnerId;
+    currentOwnerId = ownerId;
+    activeOwnerByAgents.set(agents, ownerId);
+    // Only the latest window/org owner may update shared module-scoped agent refs.
+    const superseded = () =>
+      sequence !== requestSequence ||
+      activeOwnerByAgents.get(agents) !== ownerId ||
+      opts.orgId() !== org;
     const promise = (async () => {
       try {
         if (force && previous) await previous;
@@ -801,6 +821,7 @@ export function useAgentScope(opts: UseAgentScopeOptions): UseAgentScopeReturn {
     agentsError,
     agentsLoadFailed,
     loadAgents,
+    cancelAgents,
     activeAgent,
     agentSelectOptions,
     streamSelectOptions,

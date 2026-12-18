@@ -1062,7 +1062,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <div
-                v-if="isSidebarOpen && (selectedSpanId || showTraceDetails)"
+                v-if="isSidebarOpen && selectedSpanId && spanMap[selectedSpanId as string]"
                 class="border-s-solid border-s-card-glass-border h-full overflow-hidden border-s"
                 style="width: 40%; min-width: 18.75rem"
               >
@@ -1242,6 +1242,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { announceInto } from "@/utils/announceInto";
 import {
   defineComponent,
+  markRaw,
+  shallowRef,
   ref,
   type PropType,
   onMounted,
@@ -1305,7 +1307,8 @@ import {
 import { buildPathPatterns, buildPatternConsolidatedTree } from "@/utils/traces/patternDetection";
 import { useTracePatternTree } from "@/composables/useTracePatternTree";
 import type { TreeNode as PatternTreeNode } from "@/composables/useTreeVisualization";
-import type { EnrichedSpan } from "@/ts/interfaces/traces/span.types";
+import type { Span } from "@/ts/interfaces/traces/span.types";
+import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import type { AcceptableValue } from "reka-ui";
 import {
   createTreeVisualizationEngine,
@@ -1705,11 +1708,12 @@ export default defineComponent({
     const { loadKeyFields } = useServiceCorrelation();
 
     const baseTracePosition: any = ref({});
-    const collapseMapping: any = ref({});
+    const collapseMapping = shallowRef<Record<string, boolean>>({});
     const traceRootSpan: any = ref(null);
     const spanPositionList: any = ref([]);
     const splitterModel = ref(25);
     const timeRange: any = ref({ start: 0, end: 0 });
+    let zoomWindow: { startUs: number; endUs: number } | undefined;
     const store = useStore();
     const { t } = useI18nTyped();
     const { getStreams } = useStreams(t);
@@ -2127,7 +2131,7 @@ export default defineComponent({
     // Use trace processing composable for FlameGraph
     // Pass traceTree (nested) instead of flat span list
     const treeForFlameGraph = computed(() => traceTree.value || []);
-    const flatSpans = ref<EnrichedSpan[]>([]);
+    const { flatSpans } = useTraceProcessing(treeForFlameGraph, spanMap, serviceDetectionConfig);
 
     // Calculate trace metadata for FlameGraph
     const traceMetadata = computed(() => {
@@ -2466,7 +2470,7 @@ export default defineComponent({
       (llm) => {
         activeTab.value = initialTraceTab(llm);
       },
-      { immediate: true },
+      { immediate: true, flush: "sync" },
     );
 
     watch(
@@ -2587,17 +2591,13 @@ export default defineComponent({
       { deep: true },
     );
 
-    // Watch for trace ID changes in embedded mode
-    watch(
-      () => props.traceIdProp,
-      (newTraceId) => {
-        if (props.mode === "embedded" && newTraceId && shouldFetchData.value) {
-          resetTraceDetails();
-          setupTraceDetails();
-          if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
-        }
-      },
-    );
+    watch([() => props.traceIdProp, () => props.streamNameProp], ([newTraceId]) => {
+      if (props.mode === "embedded" && newTraceId && shouldFetchData.value) {
+        resetTraceDetails();
+        setupTraceDetails();
+        if (props.spanIdProp) updateSelectedSpan(props.spanIdProp);
+      }
+    });
 
     // Moving within the same trace changes only spanIdProp, which the trace watcher misses.
     watch(
@@ -2711,6 +2711,33 @@ export default defineComponent({
 
     const resetTraceDetails = () => {
       resetPaging();
+      zoomWindow = undefined;
+      treeBuildPending = false;
+      traceTree.value = [];
+      spanMap.value = {};
+      spanPositionList.value = [];
+      collapseMapping.value = {};
+      traceServiceMap.value = {};
+      consolidatedPatterns.value = new Map();
+      tracePathPatterns.value = new Map();
+      traceChart.value.data = [];
+      ChartData.value = {};
+      hoveredSpanId.value = "";
+      searchQuery.value = "";
+      searchResults.value = 0;
+      currentIndex.value = 0;
+      traceGraphSearch.value = "";
+      areFiltersAdded.value = false;
+      showFilterPopover.value = false;
+      localEditorValue.value = "";
+      showTraceDetails.value = false;
+      updateDatasetOpen(false);
+      updateManualEvaluationOpen(false);
+      pendingSidebarTab.value = null;
+      markerEventsSpanId.value = null;
+      focusedEventIndex.value = null;
+      logsAtUs.value = null;
+      sidebarActiveTab.value = "attributes";
       searchObj.data.traceDetails.showSpanDetails = false;
       searchObj.data.traceDetails.selectedSpanId = "";
       // Selection is being cleared — cancel any live scroll targeting it.
@@ -2740,8 +2767,10 @@ export default defineComponent({
     };
 
     const loadLogStreams = async () => {
+      const generation = loadGeneration;
       return getStreams("logs", false)
         .then((res: any) => {
+          if (generation !== loadGeneration) return;
           logStreams.value = res.list.map((option: any) => option.name);
           filteredStreamOptions.value = JSON.parse(JSON.stringify(logStreams.value));
 
@@ -2802,9 +2831,9 @@ export default defineComponent({
 
       // The route-locked page shows its locked view; the details call would only 403.
       if (licenseLockedView.value) return;
-      // Flag first so the page never paints blank; the log stream list only feeds View Logs, so it runs alongside.
+      // RUM needs the log stream list, but native spans can render without it.
       searchObj.data.traceDetails.isLoadingTraceDetails = true;
-      loadLogStreams().catch(() => {});
+      logStreamsReady = loadLogStreams().catch(() => {});
       const timeRange = effectiveTimeRange.value;
       await getTraceDetails({
         stream: effectiveStreamName.value,
@@ -2817,18 +2846,22 @@ export default defineComponent({
     onMounted(async () => {
       setupContextProvider();
 
-      const keyFields: KeyFieldsConfig = await loadKeyFields();
-      serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
-
       const params = router.currentRoute.value.query;
       const initialSpanId = props.mode === "embedded" ? props.spanIdProp : params.span_id;
-      if (initialSpanId) {
+      if (initialSpanId && !searchObj.data.traceDetails.selectedSpanId) {
         updateSelectedSpan(initialSpanId as string);
+        if (spanList.value.length > 0 && !spanMap.value[initialSpanId as string]) {
+          restoreSelection();
+        }
       }
+
+      const generation = loadGeneration;
+      const keyFields: KeyFieldsConfig = await loadKeyFields();
+      if (generation !== loadGeneration) return;
+      serviceDetectionConfig.value = keyFields["traces"]?.service_detection ?? null;
       nextTick(() => {
         updateHeight();
       });
-      // window.addEventListener("resize", updateHeight);
     });
 
     onUnmounted(() => {
@@ -2855,10 +2888,6 @@ export default defineComponent({
     //   { immediate: true },
     // );
 
-    const isSidebarOpen = computed(() => {
-      return searchObj.data.traceDetails.showSpanDetails;
-    });
-
     const selectedSpanId = computed<string | undefined>(() => {
       // Child props declare String (string | undefined); the store keeps null —
       // normalize null → undefined (truthy/equality checks are unchanged).
@@ -2867,6 +2896,11 @@ export default defineComponent({
 
     const hoveredSpanId = ref("");
     const effectiveSpanId = computed(() => hoveredSpanId.value || selectedSpanId.value);
+    const isSidebarOpen = computed(() => {
+      if (!searchObj.data.traceDetails.showSpanDetails) return false;
+      const activeId = effectiveSpanId.value;
+      return Boolean(activeId && spanMap.value[activeId]);
+    });
     const parentOperationOf = (spanId: string | null | undefined): string | undefined => {
       const parentId = spanId ? spanMap.value[spanId]?.reference_parent_span_id : undefined;
       const parent = parentId ? spanMap.value[parentId] : undefined;
@@ -2904,6 +2938,7 @@ export default defineComponent({
     // and re-evaluate when the current tab no longer exists for the new span
     // (e.g. moving from LLM span with "preview" to a non-LLM span).
     watch(selectedSpanId, (newSpanId, oldSpanId) => {
+      hoveredSpanId.value = "";
       // Drain first, always: a request that was never consumed must not
       // survive to hijack the next selection.
       const pending = pendingSidebarTab.value;
@@ -2974,9 +3009,13 @@ export default defineComponent({
     let nextAfter: { start_time: string; span_id: string } | null = null;
     // Bumped by every load and reset, so a late page for an earlier trace is dropped.
     let loadGeneration = 0;
+    let loadController: AbortController | undefined;
+    let logStreamsReady: Promise<void>;
+    const rumPending = ref(false);
     // The span list is shared state, so a page still in flight must not land after this view goes.
     onBeforeUnmount(() => {
       loadGeneration++;
+      loadController?.abort();
     });
     let pagedTrace: any = null;
     let nativeSpans: any[] = [];
@@ -2986,6 +3025,9 @@ export default defineComponent({
 
     const resetPaging = () => {
       loadGeneration++;
+      loadController?.abort();
+      loadController = undefined;
+      rumPending.value = false;
       pagedTrace = null;
       nativeSpans = [];
       rumSpans = [];
@@ -3013,23 +3055,40 @@ export default defineComponent({
       if (!spanPageSize.value) spanPageSize.value = page.hits?.length ?? 0;
     };
 
-    // Retried after each page while a dangling parent has found no RUM spans; false when superseded.
-    const enrichWithRum = async (traceId: string, generation: number) => {
-      if (rumEnrichmentRan || !hasDanglingParent(nativeSpans)) return true;
-      const { tracedResources, viewEvents, actionEvents, allViewEvents } =
-        await fetchRumEventsForTrace(traceId, nativeSpans);
-      if (generation !== loadGeneration) return false;
-      const found = formatRumEventsAsSpans(
-        tracedResources,
-        viewEvents,
-        actionEvents,
-        allViewEvents,
-      );
-      if (found.length) {
-        rumSpans = found;
-        rumEnrichmentRan = true;
+    const enrichWithRum = async (traceId: string, generation: number, signal: AbortSignal) => {
+      rumPending.value = true;
+      try {
+        await logStreamsReady;
+        if (generation !== loadGeneration || signal.aborted) return;
+        let spanCount: number;
+        do {
+          spanCount = nativeSpans.length;
+          const { tracedResources, viewEvents, actionEvents, allViewEvents } =
+            await fetchRumEventsForTrace(traceId, nativeSpans, signal);
+          if (generation !== loadGeneration || signal.aborted) return;
+          const found = formatRumEventsAsSpans(
+            tracedResources,
+            viewEvents,
+            actionEvents,
+            allViewEvents,
+          );
+          if (found.length) {
+            rumSpans = found;
+            rumEnrichmentRan = true;
+            publishSpans(traceId);
+            return;
+          }
+          // A page can extend the search window while the previous lookup is in flight.
+        } while (nativeSpans.length > spanCount && hasDanglingParent(nativeSpans));
+      } catch (error) {
+        if (!signal.aborted && !isCancelledRequest(error))
+          console.error("Error enriching trace:", error);
+      } finally {
+        if (generation === loadGeneration && !signal.aborted) {
+          rumPending.value = false;
+          if (selectedSpanId.value && !spanMap.value[selectedSpanId.value]) restoreSelection();
+        }
       }
-      return true;
     };
 
     // RUM wins over a first-page span with its id; a later page's native span replaces the synthetic one.
@@ -3040,15 +3099,30 @@ export default defineComponent({
       );
       const keptRumIds = new Set(keptRum.map((span: any) => span.span_id));
       // spanList is never[] in useTraces state; widen container to accept spans.
-      (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = [
+      (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = markRaw([
         ...keptRum,
         ...nativeSpans.filter((span) => !keptRumIds.has(span.span_id)),
-      ];
+      ]);
+    };
+
+    const publishSpans = (traceId: string) => {
+      mergeSpanList();
+      updateSelectedTrace(traceId, spanList.value);
+      updateSelectedServices();
+      buildTracesTree();
+    };
+
+    const publishPage = (traceId: string, signal: AbortSignal) => {
+      if (!rumEnrichmentRan && !rumPending.value && hasDanglingParent(nativeSpans)) {
+        void enrichWithRum(traceId, loadGeneration, signal);
+      }
+      publishSpans(traceId);
     };
 
     const fetchSpanPage = (trace: any, after: { start_time: string; span_id: string } | null) =>
       searchService.get_trace_details({
         org_identifier: effectiveOrgIdentifier.value,
+        signal: loadController?.signal,
         stream_name: trace.stream,
         trace_id: trace.trace_id,
         start_time: trace.from,
@@ -3058,14 +3132,15 @@ export default defineComponent({
       });
 
     const getTraceDetails = async (data: any) => {
-      resetPaging();
+      loadController = new AbortController();
+      const { signal } = loadController;
       const generation = loadGeneration;
       pagedTrace = data;
       try {
         searchObj.data.traceDetails.isLoadingTraceDetails = true;
         searchObj.data.traceDetails.spanList = [];
         const traceRes = await fetchSpanPage(data, null);
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted) return;
         if (!traceRes.data?.hits?.length) {
           showTraceDetailsError();
           return;
@@ -3078,14 +3153,10 @@ export default defineComponent({
         }
         firstPageSpanIds = new Set(traceRes.data.hits.map((span: any) => span.span_id));
         appendSpanPage(traceRes.data);
-        if (!(await enrichWithRum(data.trace_id, generation))) return;
-        mergeSpanList();
-        updateSelectedTrace(data.trace_id, spanList.value);
-        updateSelectedServices();
-        buildTracesTree();
+        publishPage(data.trace_id, signal);
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
         // The top bar explains a license denial; redirecting would leave the locked page.
         if (licenseDeniedFeatures(error) !== null) return;
         // A 401 is the expired session the global handler is already logging the user out of.
@@ -3103,20 +3174,22 @@ export default defineComponent({
     const loadMoreSpans = async () => {
       const trace = pagedTrace;
       const after = nextAfter;
-      if (!trace || !after || isLoadingMoreSpans.value) return;
+      if (!trace || !after || !loadController || isLoadingMoreSpans.value) return;
+      const { signal } = loadController;
       const generation = loadGeneration;
       isLoadingMoreSpans.value = true;
       try {
         const traceRes = await fetchSpanPage(trace, after);
-        if (generation !== loadGeneration || pagedTrace?.trace_id !== trace.trace_id) return;
+        if (
+          generation !== loadGeneration ||
+          signal.aborted ||
+          pagedTrace?.trace_id !== trace.trace_id
+        )
+          return;
         appendSpanPage(traceRes.data ?? {});
-        if (!(await enrichWithRum(trace.trace_id, generation))) return;
-        mergeSpanList();
-        updateSelectedTrace(trace.trace_id, spanList.value);
-        updateSelectedServices();
-        buildTracesTree();
+        publishPage(trace.trace_id, signal);
       } catch (error) {
-        if (generation !== loadGeneration) return;
+        if (generation !== loadGeneration || signal.aborted || isCancelledRequest(error)) return;
         console.error("Error loading more trace spans:", error);
         showErrorNotification(t("traces.traceDetails.loadMoreFailed"));
       } finally {
@@ -3172,15 +3245,16 @@ export default defineComponent({
 
     const calculateTracePosition = () => {
       const tics: { value: number; label: I18nText; left: string }[] = [];
-      baseTracePosition.value["durationMs"] = timeRange.value.end;
-      baseTracePosition.value["durationUs"] = timeRange.value.end * 1000;
+      const durationMs = timeRange.value.end - timeRange.value.start;
+      baseTracePosition.value["durationMs"] = durationMs;
+      baseTracePosition.value["durationUs"] = durationMs * 1000;
       // Axis start, not the root's: a RUM view root can begin minutes earlier.
       baseTracePosition.value["startTimeUs"] =
         traceTree.value[0].axisStartUs + timeRange.value.start * 1000;
       // Span start offsets in the sidebar stay relative to the trace's root.
       baseTracePosition.value["traceStartUs"] =
         traceTree.value[0].startTimeUs + timeRange.value.start * 1000;
-      const quarterMs = (timeRange.value.end - timeRange.value.start) / 4;
+      const quarterMs = durationMs / 4;
       let time = timeRange.value.start;
       for (let i = 0; i <= 4; i++) {
         tics.push({
@@ -3194,26 +3268,69 @@ export default defineComponent({
       baseTracePosition.value["tics"] = tics;
     };
 
-    // Find out spans who has reference_parent_span_id as span_id of first span in sampleTrace
-    async function buildTracesTree() {
-      if (!spanList.value?.length) return;
+    let treeBuildPending = false;
+    watch(activeTab, (tab) => {
+      if (tab !== "thread" && treeBuildPending) buildWaterfall();
+    });
 
-      spanMap.value = {};
-      traceTree.value = [];
-      spanPositionList.value = [];
-      collapseMapping.value = {};
+    function buildTracesTree() {
+      if (!spanList.value?.length) return;
+      const byId: Record<string, Span> = {};
+      for (const span of spanList.value) byId[span.span_id] = span;
+      const selected = selectedSpanId.value;
+      const hadSelection = selected && Boolean(spanMap.value[selected]);
+      spanMap.value = markRaw(byId);
+
+      // The Thread header and sidebar need the first root and axis, even without waterfall rows.
+      treeBuildPending = activeTab.value === "thread";
+      if (treeBuildPending) {
+        const root = spanList.value.find(
+          (span: Span) => !span.reference_parent_span_id || !byId[span.reference_parent_span_id],
+        );
+        if (root) {
+          traceTree.value = markRaw([getFormattedSpan(root)]);
+          spanPositionList.value = [];
+          setRootWindow();
+        } else {
+          buildWaterfall();
+        }
+      } else {
+        buildWaterfall();
+      }
+      if (selected && (!hadSelection || !byId[selected])) restoreSelection();
+    }
+
+    function setRootWindow() {
+      const root = traceTree.value[0];
       let lowestStartTime: number = spanList.value[0].start_time;
       let highestEndTime: number = spanList.value[0].end_time;
+      for (const span of spanList.value) {
+        if (span.start_time < lowestStartTime) lowestStartTime = span.start_time;
+        if (span.end_time > highestEndTime) highestEndTime = span.end_time;
+      }
+      root.lowestStartTime = convertTimeFromNsToUs(lowestStartTime);
+      root.highestEndTime = convertTimeFromNsToUs(highestEndTime);
+      const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
+      root.axisStartUs = axisWindow?.start ?? root.lowestStartTime;
+      root.axisEndUs = axisWindow?.end ?? root.highestEndTime;
+      // A late browser parent can shift the axis beneath an existing zoom.
+      updateChart(
+        zoomWindow
+          ? {
+              start: (zoomWindow.startUs - root.axisStartUs) / 1000,
+              end: (zoomWindow.endUs - root.axisStartUs) / 1000,
+            }
+          : {},
+      );
+    }
 
-      if (!spanList.value?.length) return;
-
-      spanList.value.forEach((spanData: any) => {
-        spanMap.value[spanData.span_id] = spanData;
-      });
-
+    function buildWaterfall() {
+      treeBuildPending = false;
+      const roots: unknown[] = [];
+      const expanded: Record<string, boolean> = {};
       const formattedSpanMap: any = {};
 
-      spanList.value.forEach((spanData: any, idx: number) => {
+      const formattedSpans = spanList.value.map((spanData: Span) => {
         // Validate span data before processing
         const validation = validateSpan(spanData);
         if (!validation.valid) {
@@ -3224,19 +3341,12 @@ export default defineComponent({
         }
 
         const formattedSpan = getFormattedSpan(spanData);
-        const spanId = spanData.span_id || formattedSpan.spanId || `span_${idx}_${Date.now()}`;
-        formattedSpanMap[spanId] = formattedSpan;
+        formattedSpanMap[formattedSpan.spanId] = formattedSpan;
+        return formattedSpan;
       });
 
       for (let i = 0; i < spanList.value.length; i++) {
-        if (spanList.value[i].start_time < lowestStartTime) {
-          lowestStartTime = spanList.value[i].start_time;
-        }
-        if (spanList.value[i].end_time > highestEndTime) {
-          highestEndTime = spanList.value[i].end_time;
-        }
-
-        const span = formattedSpanMap[spanList.value[i].span_id];
+        const span = formattedSpans[i];
 
         // Getters, so a theme change recolors the spans already on screen.
         span.style = {
@@ -3250,12 +3360,12 @@ export default defineComponent({
 
         span.index = i;
 
-        collapseMapping.value[span.spanId] = true;
+        expanded[span.spanId] = collapseMapping.value[span.spanId] ?? true;
 
         if (!span.parentId) {
-          traceTree.value.push(span);
+          roots.push(span);
         } else if (!formattedSpanMap[span.parentId]) {
-          traceTree.value.push(span);
+          roots.push(span);
         } else if (span.parentId && formattedSpanMap[span.parentId]) {
           const parentSpan = formattedSpanMap[span.parentId];
           if (!parentSpan.spans) parentSpan.spans = [];
@@ -3263,7 +3373,8 @@ export default defineComponent({
         }
       }
 
-      if (!traceTree.value.length) {
+      traceTree.value = markRaw(roots);
+      if (!roots.length) {
         console.warn(
           "buildTracesTree: no root spans found — trace may have missing or malformed span IDs",
         );
@@ -3271,40 +3382,18 @@ export default defineComponent({
         return;
       }
 
-      // Purposely converting to microseconds to avoid floating point precision issues
-      // In updateChart method, we are using start and end time to set the time range of trace
-      traceTree.value[0].lowestStartTime = convertTimeFromNsToUs(lowestStartTime);
-      traceTree.value[0].highestEndTime = convertTimeFromNsToUs(highestEndTime);
-      // The waterfall axis fits trace participants only, never RUM context spans.
-      const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
-      traceTree.value[0].axisStartUs = axisWindow?.start ?? traceTree.value[0].lowestStartTime;
-      traceTree.value[0].axisEndUs = axisWindow?.end ?? traceTree.value[0].highestEndTime;
-
-      assignCriticalSections(Object.values(formattedSpanMap));
-
-      traceTree.value.forEach((span: any) => {
-        addSpansPositions(span, 0);
-      });
-
-      // Reset time range atomically to prevent race conditions
-      timeRange.value = {
-        start: 0,
-        end: 0,
-      };
-
-      calculateTracePosition();
+      collapseMapping.value = expanded;
+      setRootWindow();
+      assignCriticalSections(formattedSpans);
+      rebuildPositions();
       buildTraceChart();
       buildServiceTree();
-      flatSpans.value = useTraceProcessing(
-        treeForFlameGraph as any,
-        spanMap as any,
-        serviceDetectionConfig,
-      ).flatSpans.value;
+    }
 
-      // After the tree is built, scroll the pre-selected span into view (e.g.
-      // when arriving from spans search mode with a span_id in the URL).
+    function restoreSelection() {
       if (selectedSpanId.value) {
         if (!spanMap.value[selectedSpanId.value]) {
+          if (rumPending.value || hasMoreSpans.value) return;
           showErrorNotification(
             t("traces.traceDetails.spanNotFound", {
               spanId: selectedSpanId.value,
@@ -3326,13 +3415,20 @@ export default defineComponent({
     }
 
     let index = 0;
+    const rebuildPositions = () => {
+      index = 0;
+      const rows: unknown[] = [];
+      for (const root of traceTree.value) addSpansPositions(root, 0, rows);
+      spanPositionList.value = markRaw(rows);
+    };
+
     // Pre-order rows, post-order totals; an explicit stack, so trace depth never bounds the call stack.
-    const addSpansPositions = (root: any, rootDepth: number) => {
+    const addSpansPositions = (root: unknown, rootDepth: number, rows: unknown[]) => {
       const stack: { span: any; depth: number; next: number }[] = [];
       const enter = (span: any, depth: number) => {
         if (!span.index) index = 0;
         span.depth = depth;
-        spanPositionList.value.push(
+        rows.push(
           Object.assign(span, {
             style: Object.assign(span.style, {
               top: index * spanDimensions.height + "px",
@@ -3547,12 +3643,11 @@ export default defineComponent({
       traceTreeRef.value?.cancelScroll?.();
     };
     const toggleSpanCollapse = (spanId: number | string) => {
-      collapseMapping.value[spanId] = !collapseMapping.value[spanId];
-      index = 0;
-      spanPositionList.value = [];
-      traceTree.value.forEach((span: any) => {
-        addSpansPositions(span, 0);
-      });
+      collapseMapping.value = {
+        ...collapseMapping.value,
+        [spanId]: !collapseMapping.value[spanId],
+      };
+      rebuildPositions();
     };
     const buildTraceChart = () => {
       const data: any = [];
@@ -3571,10 +3666,6 @@ export default defineComponent({
       }
       traceChart.value.data = data;
       ChartData.value = convertTimelineData(traceChart);
-
-      nextTick(() => {
-        updateChart({});
-      });
     };
 
     const updateChart = (data: any) => {
@@ -3583,6 +3674,7 @@ export default defineComponent({
       let newEnd: number;
 
       if (typeof data.start !== "number" || typeof data.end !== "number") {
+        zoomWindow = undefined;
         newStart = 0;
         // Safety check to ensure trace chart data exists
         if (
@@ -3597,6 +3689,8 @@ export default defineComponent({
       } else {
         newStart = data.start || 0;
         newEnd = data.end || 0;
+        const origin = traceTree.value[0].axisStartUs;
+        zoomWindow = { startUs: origin + newStart * 1000, endUs: origin + newEnd * 1000 };
       }
 
       // Update time range atomically to prevent race conditions
@@ -3852,7 +3946,7 @@ export default defineComponent({
       scrollSpanIntoView(spanId);
 
       // Emit event for embedded mode
-      if (props.mode === "embedded") {
+      if (props.mode === "embedded" && spanMap.value[spanId]) {
         emit("spanSelected", spanMap.value[spanId]);
       }
     };
@@ -3958,6 +4052,7 @@ export default defineComponent({
       );
     const stepSpan = (direction: 1 | -1) => {
       if (isInputFocused()) return;
+      if (treeBuildPending) buildWaterfall();
       const visible: string[] = spanPositionList.value.map((s: any) => s.spanId);
       const current = selectedSpanId.value || null;
       const next = nextVisibleSpan(visible, current, spanAncestors, direction);

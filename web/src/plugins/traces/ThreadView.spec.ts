@@ -44,6 +44,7 @@ import { mount, VueWrapper, config } from "@vue/test-utils";
 import { computed } from "vue";
 import i18n from "@/locales";
 
+import ThreadToolCalls from "./ThreadToolCalls.vue";
 import ThreadView from "./ThreadView.vue";
 import { attributeSteps, REQUEST_TIMELINE_KEY } from "./timeAttribution";
 
@@ -474,6 +475,31 @@ describe("ThreadView", () => {
         .find((metric) => metric.find('[content="Duration"]').exists());
       expect(turnMetric?.text()).toContain("3.51s");
       expect(wrapper.find('[data-test^="thread-tool-duration-"]').text()).toContain("10.10ms");
+    });
+
+    it("bounds collapsed previews and parses an expanded result only once", async () => {
+      const args = JSON.stringify({ query: "x".repeat(100_000) });
+      const result = Array.from({ length: 9 }, (_, i) => "payload " + i).join("\n");
+      const parse = vi.spyOn(JSON, "parse");
+      const calls = mount(ThreadToolCalls, {
+        props: {
+          toolCalls: [
+            { span_id: "first", gen_ai_output_messages: result },
+            { span_id: "second", gen_ai_input_messages: args },
+          ],
+        },
+      });
+      try {
+        const row = calls.get('[data-test="thread-tool-second"]');
+        expect(row.get(".truncate").text()).toBe(args.slice(0, 160));
+        expect(parse).not.toHaveBeenCalledWith(args);
+        await calls.get('[data-test="thread-tool-show-json-first"]').trigger("click");
+        expect(calls.text()).toContain("payload 8");
+        expect(parse.mock.calls.filter(([input]) => input === result)).toHaveLength(1);
+      } finally {
+        parse.mockRestore();
+        calls.unmount();
+      }
     });
 
     it("opens the first call and every failed call; the rest show one summary line", () => {

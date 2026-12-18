@@ -643,7 +643,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :primary-button-loading="distilling"
       data-test="ai-queue-workbench-distill-drawer"
       @click:primary="confirmDistill"
-      @click:secondary="distillOpen = false"
+      @click:secondary="closeDistill"
     >
       <div class="flex flex-col gap-4">
         <OSelect
@@ -712,7 +712,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, useId } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from "vue";
 import { formatDistanceToNowStrict } from "date-fns";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
@@ -751,12 +751,12 @@ import llmQueuesService, {
   type LlmScoreConfigOption,
   type ScoreConfigDataType,
 } from "@/services/llm-queues.service";
-import llmDatasetsService from "@/services/llm-datasets.service";
+import { llmDatasetsQuery } from "@/services/llm-datasets.service.queries";
 import {
   pushQueueItemToDatasetMutation,
   submitQueueReviewMutation,
 } from "@/services/llm-queues.service.queries";
-import { useMutation } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { toggleFullscreen as domToggleFullscreen } from "@/utils/dom";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -1070,8 +1070,14 @@ async function loadCurrentItem() {
   }
 }
 
+let scopeGeneration = 0;
+let submitSequence = 0;
+
 function selectItem(index: number) {
   if (index < 0 || index >= items.value.length) return;
+  ++submitSequence;
+  submitting.value = false;
+  closeDistill();
   currentIndex.value = index;
   resetDraft();
   void loadCurrentItem();
@@ -1120,13 +1126,16 @@ async function submit() {
   const detail = currentDetail.value;
   if (!canSubmit.value || !item || !detail || submitting.value) return;
 
+  const gen = scopeGeneration;
+  const seq = ++submitSequence;
+  const itemId = item.id;
   const submissionId = currentSubmissionId.value ?? generateSubmissionId();
   currentSubmissionId.value = submissionId;
   submitting.value = true;
   try {
     await submitReview.mutateAsync({
       queueId: queueId.value,
-      itemId: item.id,
+      itemId,
       payload: {
         submissionId,
         sourceStream: detail.sourceStream,
@@ -1145,15 +1154,30 @@ async function submit() {
         comments: comment.value.trim() || null,
       },
     });
+    if (gen !== scopeGeneration) return;
     item.status = "reviewed";
     item.reviewedAt = Date.now();
+    if (
+      seq !== submitSequence ||
+      currentItem.value?.id !== itemId ||
+      currentSubmissionId.value !== submissionId
+    ) {
+      return;
+    }
     currentSubmissionId.value = null;
     toast({ variant: "success", message: t("aiObservability.queues.workbench.submitted") });
     advance();
   } catch {
+    if (
+      gen !== scopeGeneration ||
+      seq !== submitSequence ||
+      currentSubmissionId.value !== submissionId
+    ) {
+      return;
+    }
     toast({ variant: "error", message: t("aiObservability.queues.workbench.submitError") });
   } finally {
-    submitting.value = false;
+    if (gen === scopeGeneration && seq === submitSequence) submitting.value = false;
   }
 }
 
@@ -1161,14 +1185,35 @@ async function submit() {
 // The API only accepts a REVIEWED, un-archived trace/span item, and it needs the
 // review submission that serves as adjudication evidence — so the gate here
 // mirrors those preconditions exactly rather than guessing.
+interface DistillTarget {
+  org: string;
+  queueId: string;
+  itemId: string;
+  reviewSubmissionId: string;
+}
+
 const distillOpen = ref(false);
 const distilling = ref(false);
 const distillDatasetId = ref("");
 const distillExpected = ref("");
 const distillTags = ref<string[]>([]);
 const distillTagsLabelId = useId();
-const datasets = ref<{ id: string; name: string }[]>([]);
-const datasetsLoading = ref(false);
+let distillTarget: DistillTarget | null = null;
+let distillGeneration = 0;
+
+const datasetQuery = useQuery(() =>
+  Object.assign(llmDatasetsQuery(orgId.value), {
+    enabled: distillOpen.value && Boolean(orgId.value),
+  }),
+);
+const datasets = computed<{ id: string; name: string }[]>(() => datasetQuery.data.value ?? []);
+const datasetsLoading = datasetQuery.isLoading;
+
+watch(datasetQuery.error, (error) => {
+  if (error && distillOpen.value) {
+    toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.loadError") });
+  }
+});
 
 const datasetOptions = computed(() =>
   datasets.value.map((dataset) => ({ label: raw(dataset.name), value: dataset.id })),
@@ -1195,45 +1240,63 @@ const canConfirmDistill = computed(
   () => Boolean(distillDatasetId.value) && distillExpected.value.trim().length > 0,
 );
 
-async function loadDatasets() {
-  if (datasets.value.length || datasetsLoading.value || !orgId.value) return;
-  datasetsLoading.value = true;
-  try {
-    datasets.value = await llmDatasetsService.list(orgId.value);
-  } catch {
-    toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.loadError") });
-  } finally {
-    datasetsLoading.value = false;
-  }
+function closeDistill() {
+  ++distillGeneration;
+  distillTarget = null;
+  distillOpen.value = false;
+  distilling.value = false;
+  distillExpected.value = "";
+  distillTags.value = [];
+  distillDatasetId.value = "";
 }
 
-async function openDistill() {
-  if (!canDistill.value) return;
+function openDistill() {
+  const item = currentItem.value;
+  if (!canDistill.value || !item) return;
+  ++distillGeneration;
+  distilling.value = false;
+  distillTarget = {
+    org: orgId.value,
+    queueId: queueId.value,
+    itemId: item.id,
+    reviewSubmissionId: adjudicationSubmissionId.value,
+  };
   distillExpected.value = "";
   distillTags.value = [];
   // The queue's target dataset is the default destination when it has one.
   distillDatasetId.value = queue.value?.targetDatasetId ?? "";
   distillOpen.value = true;
-  await loadDatasets();
 }
 
 async function confirmDistill() {
-  const item = currentItem.value;
-  if (!item || !canConfirmDistill.value || distilling.value) return;
+  const target = distillTarget;
+  if (
+    !target ||
+    !canConfirmDistill.value ||
+    distilling.value ||
+    target.org !== orgId.value ||
+    target.queueId !== queueId.value ||
+    target.itemId !== currentItem.value?.id ||
+    target.reviewSubmissionId !== adjudicationSubmissionId.value
+  ) {
+    return;
+  }
+  const gen = distillGeneration;
+  const datasetId = distillDatasetId.value;
   distilling.value = true;
   try {
     const result = await pushToDataset.mutateAsync({
-      queueId: queueId.value,
-      itemId: item.id,
+      queueId: target.queueId,
+      itemId: target.itemId,
       payload: {
-        datasetId: distillDatasetId.value,
-        reviewSubmissionId: adjudicationSubmissionId.value,
+        datasetId,
+        reviewSubmissionId: target.reviewSubmissionId,
         expectedOutput: distillExpected.value.trim(),
         tags: distillTags.value,
       },
     });
-    const datasetId = distillDatasetId.value;
-    distillOpen.value = false;
+    if (gen !== distillGeneration) return;
+    closeDistill();
     toast({
       variant: "success",
       message: result.created
@@ -1245,38 +1308,95 @@ async function confirmDistill() {
           router.push({
             name: "aiDatasetDetail",
             params: { id: datasetId },
-            query: { org_identifier: orgId.value },
+            query: { org_identifier: target.org },
           }),
       },
     });
   } catch {
+    if (gen !== distillGeneration) return;
     toast({ variant: "error", message: t("aiObservability.queues.workbench.distill.error") });
   } finally {
-    distilling.value = false;
+    if (gen === distillGeneration) distilling.value = false;
   }
 }
 
-async function refresh() {
-  if (!orgId.value || !queueId.value) return;
-  loading.value = true;
-  try {
-    const [queueRow, queueItems, configs] = await Promise.all([
-      llmQueuesService.get(orgId.value, queueId.value),
-      llmQueuesService.listItems(orgId.value, queueId.value),
-      llmQueuesService.listScoreConfigOptions(orgId.value),
-    ]);
-    queue.value = queueRow;
-    items.value = queueItems;
-    configOptions.value = configs;
-    currentIndex.value = initialIndex();
-    resetDraft();
-    await loadCurrentItem();
-  } catch {
-    toast({ variant: "error", message: t("aiObservability.queues.detail.loadError") });
-  } finally {
-    loading.value = false;
-  }
+watch(distillOpen, (open) => {
+  if (!open && (distillTarget !== null || distilling.value)) closeDistill();
+});
+
+watch([orgId, queueId, () => currentItem.value?.id], () => {
+  if (distillOpen.value) closeDistill();
+});
+
+function clearQueue() {
+  ++scopeGeneration;
+  ++submitSequence;
+  ++detailRequest;
+  submitting.value = false;
+  closeDistill();
+  detailLoading.value = false;
+  queue.value = null;
+  items.value = [];
+  currentIndex.value = -1;
+  currentDetail.value = null;
+  currentReviews.value = [];
+  configOptions.value = [];
+  resetDraft();
 }
+
+function loadBoundScoreConfigs(org: string, queueRow: LlmQueue | null) {
+  const bindings = queueRow?.scoreConfigs ?? [];
+  if (!bindings.length) return Promise.resolve<LlmScoreConfigOption[]>([]);
+  const versionsByEntity: Record<string, number[]> = {};
+  for (const binding of bindings) {
+    (versionsByEntity[binding.scoreConfigId] ??= []).push(binding.version);
+  }
+  return llmQueuesService.listScoreConfigOptions(org, {
+    entityIds: Object.keys(versionsByEntity),
+    versionsByEntity,
+  });
+}
+
+watch(
+  [orgId, queueId],
+  async ([org, id], _previous, onCleanup) => {
+    let stale = false;
+    onCleanup(() => {
+      stale = true;
+      ++scopeGeneration;
+      ++detailRequest;
+      ++distillGeneration;
+    });
+    clearQueue();
+    loading.value = Boolean(org && id);
+    if (!org || !id) return;
+
+    try {
+      const [queueRow, queueItems] = await Promise.all([
+        llmQueuesService.get(org, id),
+        llmQueuesService.listItems(org, id),
+      ]);
+      if (stale) return;
+      queue.value = queueRow;
+      items.value = queueItems;
+      currentIndex.value = initialIndex();
+      // Pinned versions determine score ranges, so keep controls hidden until bound configs resolve.
+      const [configs] = await Promise.all([
+        loadBoundScoreConfigs(org, queueRow),
+        loadCurrentItem(),
+      ]);
+      if (!stale) configOptions.value = configs;
+    } catch {
+      if (stale) return;
+      clearQueue();
+      toast({ variant: "error", message: t("aiObservability.queues.detail.loadError") });
+    } finally {
+      if (!stale) loading.value = false;
+      stale = true;
+    }
+  },
+  { immediate: true },
+);
 
 function openTrace() {
   const item = currentItem.value;
@@ -1297,6 +1417,7 @@ function openTrace() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (distillOpen.value) return;
   const element = event.target as HTMLElement | null;
   if (element && /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName)) return;
   if (event.key === "ArrowLeft") selectItem(currentIndex.value - 1);
@@ -1305,7 +1426,6 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
-  void refresh();
   window.addEventListener("keydown", onKeydown);
   document.addEventListener("fullscreenchange", syncFullscreen);
 });

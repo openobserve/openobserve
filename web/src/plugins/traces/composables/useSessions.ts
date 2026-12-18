@@ -15,7 +15,7 @@
 
 import { gt, type I18nText } from "@/types/i18n";
 
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 import { useStore } from "vuex";
 import sessionsService, { type SessionSortField, type SessionSortOrder } from "@/services/sessions";
 import { type GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
@@ -204,7 +204,7 @@ export interface SessionRow {
 // re-hitting the API. Fresh data comes only from an explicit refresh or a date
 // change.
 // ---------------------------------------------------------------------------
-const sessions = ref<SessionRow[]>([]);
+const sessions = shallowRef<SessionRow[]>([]);
 const total = ref(0);
 const hasMore = ref(false);
 const loading = ref(false);
@@ -215,6 +215,12 @@ const hasLoadedOnce = ref(false);
 // than showing the previous org's sessions).
 const lastRunAt = ref<number | null>(null);
 const loadedOrg = ref<string | null>(null);
+const loadedStartTime = ref<number | null>(null);
+const loadedEndTime = ref<number | null>(null);
+const loadedRangeKey = ref<string | null>(null);
+const loadedStream = ref<string | null>(null);
+// The actual predicate distinguishes env, version and agent even for same-name selections.
+const loadedAgentFilter = ref<string | null>(null);
 // Shared pagination so the page/size the user was on is preserved across the
 // unmount/remount cycle and stays in sync with the restored rows.
 const currentPage = ref(1);
@@ -229,6 +235,7 @@ const searchFilter = ref("");
 // call (Enter pressed again while a search was still in flight) is dropped, so
 // a slow first run can never overwrite the newer result. Last request wins.
 let fetchSeq = 0;
+let activePage: AbortController | undefined;
 // Agent-filter list is loaded lazily by `loadSessions` (agent mode only), so it
 // lives here too — otherwise a back-navigation, which skips that load, would
 // reset `agentsLoaded` to false and strand the agent picker on its skeleton.
@@ -259,6 +266,8 @@ const agentsOrg = ref<string | null>(null);
  */
 export function useSessions() {
   const store = useStore();
+  let pageController: AbortController | undefined;
+  let detailController: AbortController | undefined;
   // `fetchTurnDetail` still uses the raw SQL streaming search to grab
   // the messages of a single trace when its row is expanded — the
   // session-list and session-detail endpoints
@@ -283,9 +292,14 @@ export function useSessions() {
     page: number,
     pageSize: number,
     filter = "",
+    rangeKey?: string,
   ): Promise<void> {
     if (!streamName || !startTime || !endTime) return;
     const seq = ++fetchSeq;
+    activePage?.abort();
+    pageController = new AbortController();
+    activePage = pageController;
+    const { signal } = pageController;
     loading.value = true;
     error.value = null;
 
@@ -305,11 +319,11 @@ export function useSessions() {
             sortOrder: sortOrder.value,
             ...ctx,
           }),
-        { onServer: true },
+        { onServer: true, signal },
       );
       // Stale: a newer fetch has started since — its result (or error) owns
       // the list now, so leave every piece of state to it.
-      if (seq !== fetchSeq) return;
+      if (seq !== fetchSeq || signal.aborted) return;
       const body = res.data;
       sessions.value = (body.hits || []).map((h) => {
         const errorCount = Number(h.error_count) || 0;
@@ -348,8 +362,13 @@ export function useSessions() {
       // refreshed" label accurate and to invalidate the cache on org switch.
       lastRunAt.value = Date.now();
       loadedOrg.value = orgId;
+      loadedStartTime.value = startTime;
+      loadedEndTime.value = endTime;
+      loadedRangeKey.value = rangeKey || `absolute:${startTime}-${endTime}`;
+      loadedStream.value = streamName;
+      loadedAgentFilter.value = filter;
     } catch (e: any) {
-      if (seq !== fetchSeq || isCancelledRequest(e)) return;
+      if (seq !== fetchSeq || signal.aborted || isCancelledRequest(e)) return;
       // axios error shape — surface the server's message if present.
       const serverMsg =
         e?.response?.data?.message ||
@@ -365,7 +384,10 @@ export function useSessions() {
     } finally {
       // Only the latest call releases the skeleton — an older one settling
       // first must not blank it while the newer request is still running.
-      if (seq === fetchSeq) loading.value = false;
+      if (seq === fetchSeq) {
+        activePage = undefined;
+        loading.value = false;
+      }
     }
   }
 
@@ -381,6 +403,9 @@ export function useSessions() {
       return { detail: null, traces: [], hasOlder: false };
     }
     const orgId = store.state.selectedOrganization?.identifier || "default";
+    detailController?.abort();
+    detailController = new AbortController();
+    const { signal } = detailController;
     const res = await runCancellable(
       (ctx) =>
         sessionsService.details({
@@ -393,8 +418,9 @@ export function useSessions() {
           size: SESSION_TURNS_PAGE_SIZE,
           ...ctx,
         }),
-      { onServer: true },
+      { onServer: true, signal },
     );
+    signal.throwIfAborted();
     const accumulated: any[] = res.data?.hits || [];
 
     if (accumulated.length === 0 && loaded.length === 0) {
@@ -422,6 +448,7 @@ export function useSessions() {
     // in the response) so the turn-preview hover card has a message preview
     // without a second fetch. Lazy-import keeps the list-only path light.
     const { messagesFromInput } = await import("../threadView.utils");
+    signal.throwIfAborted();
     const userMessageOf = (raw: any): string => {
       const msgs = messagesFromInput(raw);
       for (let i = msgs.length - 1; i >= 0; i--) {
@@ -661,8 +688,14 @@ export function useSessions() {
 
   /** Cancels the list fetch and every request of this instance; the list keeps its previous rows. */
   function cancelAllSessionStreams() {
-    fetchSeq++;
-    loading.value = false;
+    // An unmounting detail view must not cancel the next list's page.
+    if (activePage && activePage === pageController) {
+      fetchSeq++;
+      activePage.abort();
+      activePage = undefined;
+      loading.value = false;
+    }
+    detailController?.abort();
     cancelAll();
   }
 
@@ -675,6 +708,11 @@ export function useSessions() {
     hasLoadedOnce,
     lastRunAt,
     loadedOrg,
+    loadedStartTime,
+    loadedEndTime,
+    loadedRangeKey,
+    loadedStream,
+    loadedAgentFilter,
     currentPage,
     rowsPerPage,
     searchFilter,

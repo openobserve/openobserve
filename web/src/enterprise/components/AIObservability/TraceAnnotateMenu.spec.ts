@@ -61,6 +61,7 @@ import TraceAnnotateMenu from "./TraceAnnotateMenu.vue";
 
 const PROPS = {
   refType: "span" as const,
+  sourceStream: "traces",
   refId: "span-1",
   refTraceId: "trace-1",
   refTraceStartTime: 1_700_000_000_000_000,
@@ -100,6 +101,19 @@ describe("TraceAnnotateMenu", () => {
     await flushPromises();
 
     expect(mockListQueues).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses fresh queues after a remount", async () => {
+    const first = await mountMenu();
+    await first.find(".add-to-queue-menu").trigger("click");
+    await flushPromises();
+    first.unmount();
+
+    const second = await mountMenu();
+    await second.find(".add-to-queue-menu").trigger("click");
+    await flushPromises();
+    expect(mockListQueues).toHaveBeenCalledTimes(1);
+    expect(second.find(".add-to-queue-menu").attributes("data-queues")).toBe("1");
   });
 
   it("passes the scope down so ineligible queues are filtered by the menu", async () => {

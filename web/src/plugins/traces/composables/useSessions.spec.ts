@@ -11,8 +11,10 @@ const mockSessionsDetails = vi.fn();
 const mockExecuteQuery = vi.fn();
 const mockCancelAll = vi.fn();
 const mockRunCancellable = vi.fn(
-  (request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<unknown>) =>
-    request({ signal: new AbortController().signal, traceparent: "00-tp" }),
+  (
+    request: (ctx: { signal: AbortSignal; traceparent: string }) => Promise<unknown>,
+    { signal }: { signal: AbortSignal },
+  ) => request({ signal, traceparent: "00-tp" }),
 );
 const mockStoreState = {
   selectedOrganization: { identifier: "test-org" },
@@ -67,6 +69,10 @@ beforeEach(() => {
   s.hasLoadedOnce.value = false;
   s.lastRunAt.value = null;
   s.loadedOrg.value = null;
+  s.loadedStartTime.value = null;
+  s.loadedEndTime.value = null;
+  s.loadedStream.value = null;
+  s.loadedAgentFilter.value = null;
   s.currentPage.value = 1;
   s.rowsPerPage.value = 20;
   s.searchFilter.value = "";
@@ -329,7 +335,10 @@ describe("useSessions — fetchPage: filters", () => {
   it("sends the list request with its own trace id, so Cancel can stop it on the server", async () => {
     mockSessionsList.mockResolvedValue({ data: { hits: [], total: 0 } });
     await useSessions().fetchPage("stream", 1000, 2000, 0, 25);
-    expect(mockRunCancellable).toHaveBeenCalledWith(expect.any(Function), { onServer: true });
+    expect(mockRunCancellable).toHaveBeenCalledWith(expect.any(Function), {
+      onServer: true,
+      signal: expect.any(AbortSignal),
+    });
     expect(mockSessionsList).toHaveBeenCalledWith(
       expect.objectContaining({ signal: expect.any(AbortSignal), traceparent: "00-tp" }),
     );
@@ -980,6 +989,44 @@ describe("useSessions — fetchSession: paging long sessions", () => {
 // ---------------------------------------------------------------------------
 
 describe("useSessions — cancelAll", () => {
+  it("aborts superseded reads independently and stops both on Cancel", async () => {
+    mockSessionsList.mockResolvedValue({ data: { hits: [] } });
+    mockSessionsDetails.mockResolvedValue({ data: { hits: [] } });
+    const s = useSessions();
+    const first = s.fetchPage("stream", 1, 2, 0, 20);
+    const detail = s.fetchSession("stream", "session", 1, 2);
+    const second = s.fetchPage("stream", 3, 4, 0, 20);
+    expect(mockSessionsList.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(mockSessionsDetails.mock.calls[0][0].signal.aborted).toBe(false);
+    const newerDetail = s.fetchSession("stream", "session", 3, 4);
+    expect(mockSessionsDetails.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(mockSessionsList.mock.calls[1][0].signal.aborted).toBe(false);
+    s.cancelAll();
+    expect(mockSessionsList.mock.calls[1][0].signal.aborted).toBe(true);
+    expect(mockSessionsDetails.mock.calls[1][0].signal.aborted).toBe(true);
+    await Promise.all([
+      first,
+      second,
+      expect(detail).rejects.toMatchObject({ name: "AbortError" }),
+      expect(newerDetail).rejects.toMatchObject({ name: "AbortError" }),
+    ]);
+    expect(s.error.value).toBeNull();
+  });
+
+  it("only stamps the successful list scope", async () => {
+    mockSessionsList.mockResolvedValueOnce({ data: { hits: [] } });
+    const s = useSessions();
+    await s.fetchPage("stream", 1, 2, 0, 20, "agent = 'a'");
+    mockSessionsList.mockRejectedValueOnce({ name: "CanceledError" });
+    await s.fetchPage("other", 3, 4, 0, 20);
+    expect([
+      s.loadedStream.value,
+      s.loadedStartTime.value,
+      s.loadedEndTime.value,
+      s.loadedAgentFilter.value,
+    ]).toEqual(["stream", 1, 2, "agent = 'a'"]);
+  });
+
   it("calls the underlying useLLMStreamQuery cancelAll", () => {
     const { cancelAll } = useSessions();
     cancelAll();

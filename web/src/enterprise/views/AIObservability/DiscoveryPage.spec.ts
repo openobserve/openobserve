@@ -21,6 +21,8 @@
 // that enqueuing goes through one path for a row and for a bulk selection.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { queryClient } from "@/composables/query/queryClient";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
 import { ref } from "vue";
 import type * as Vuex from "vuex";
@@ -680,7 +682,9 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockListQueues).not.toHaveBeenCalled();
 
     await (wrapper.vm as any).$.setupState.loadQueues();
+    await flushPromises();
     expect(mockListQueues).toHaveBeenCalledWith("test-org");
+    expect(queryClient.getQueryData(llmQueueKeys.list("test-org"))).toEqual([]);
   });
 
   it("does not refetch (and so does not drop the selection) when enqueuing fails", async () => {
