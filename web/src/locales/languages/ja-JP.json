@@ -5524,6 +5524,8 @@
     "add": "ストリームを追加",
     "dataRetention": "データ保持期間 (日数)",
     "streamNameRequired": "ストリーム名は必須です",
+    "streamNameTooLong": "ストリーム名は最大 {max} 文字です",
+    "noStatsYet": "統計はまだありません",
     "streamTypeRequired": "ストリームタイプを選択してください",
     "dataRetentionMin": "データ保持期間は1日以上である必要があります",
     "indexType": "インデックスタイプ",
@@ -6775,6 +6777,7 @@
     "uploadFile": "ファイルをアップロード",
     "fromUrl": "URL から",
     "addFunction": "関数を追加",
+    "editFunction": "関数を編集",
     "import": {
       "title": "関数のインポート",
       "outputMessages": "出力メッセージ",
@@ -13482,6 +13485,7 @@
       "createFailed": "アラート - {index}: \"{name}\" の作成に失敗しました --> \n 理由: {reason}",
       "unknownError": "不明なエラー",
       "jsonStringEmpty": "JSON 文字列が空です",
+      "nothingToImport": "インポートするには、有効な JSON ファイルを選択するか、JSON を貼り付けてください",
       "invalidJsonFormat": "JSON 形式が無効です",
       "invalidSemanticGroupFormat": "セマンティックグループの形式が無効です",
       "v2ConditionFieldsRequired": "アラート - {index}: V2 条件には column、operator、value が必要です。",
@@ -17054,6 +17058,7 @@
       "alsoMatch": "{values} にも一致",
       "lead": "知っておくこと",
       "loading": {
+        "metric": "{stream} のラベルを読み込んでいます。",
         "field": "{stream} の最近のイベントを読み取り、フィールドを提案しています。今すぐ選択することもできます。",
         "label": "{stream} の最近の系列を読み取り、ラベルを提案しています。今すぐ選択することもできます。",
         "value": "{field} の最近の値を読み取り、候補を提案しています。今すぐ選択することもできます。"
@@ -17080,6 +17085,7 @@
         "waitsFieldValue": "先に {row} でフィールドと値を選択してください",
         "waitsLabelValue": "先に {row} でラベルと値を選択してください",
         "waitsValue": "先に {row} で値を選択してください",
+        "fieldsFailed": "{stream} のラベルを読み込めませんでした。もう一度 {chip} を選択して再試行してください。",
         "waitsMeasure": "先に {row} でフィールドを選択してください",
         "aggOfMeasure": "{measure}の{agg}",
         "aggOfRate": "1秒あたりの{metric}の{agg}"
@@ -20532,7 +20538,7 @@
       "cancel": "キャンセル",
       "changeStreamMessage": "これにより、トレース/スパンタブのストリームも更新され、既存のクエリがリセットされます。",
       "errorGettingFunctions": "関数の取得中にエラーが発生しました",
-      "errorPullingIndex": "選択した組織のインデックスをプル中にエラーが発生しました{message}",
+      "errorPullingIndex": "選択した組織のインデックスを取得中にエラーが発生しました: {message}",
       "linkQueryUnreadable": "このリンク内のクエリを読み取れませんでした",
       "errorGettingStreams": "ストリームの取得中にエラーが発生しました",
       "errorLoadingStreams": "ストリームの読み込み中にエラーが発生しました",
@@ -42239,6 +42245,8 @@
       "lastRun": "前回の実行は {time} に完了し、{took} かかり、{total} 個のストリームのうち {covered} 個を対象としました。",
       "storedNote": "結果はこの組織自身のストリームに保存されます。Advisor は通知を送信せず、それ自体では何も変更しません。",
       "rulesHeading": "検出結果の判定方法",
+      "patternRuleLabel": "ログパターン",
+      "patternRule": "ログ。テキストが最も多く含まれる、サンプリングされた全文検索フィールド内の最大20グループ。この条件が自身のサンプリング済み行すべてに一致し、他の行がその一致の最大5%である場合にリストされます",
       "rulesNote": "これらのルールはすべての組織で共通です。ある検出結果がお客様のケースに当てはまらない場合は、その検出結果を無視してください。"
     },
     "rule": {
@@ -42335,6 +42343,9 @@
       "pipelineCreate": "アドバイザーは、このストリーム上にリアルタイムパイプライン {name} を作成してこれらの行をドロップします。ストリームの唯一のパイプラインスロットを占有します。",
       "pipelineExtend": "アドバイザーはこのルールをパイプライン {name} に追加します。このパイプラインはこれらの行をドロップします。",
       "pipelineAutoNote": "アドバイザーはこの条件自体を書き込みます。これらの条件のいずれかが true のときにレコードを保持します。取り込みは引き続き課金対象です。",
+      "pipelineCreateField": "アドバイザーは、このフィールドを削除する関数 {function} を保存し、このストリーム上にそれを実行するリアルタイムパイプライン {name} を作成します。これにより、ストリームの唯一のパイプラインスロットが使用されます。",
+      "pipelineExtendField": "アドバイザーは、パイプライン {name} が実行する関数 {function} 内でこのフィールドを削除します。",
+      "pipelineAutoNoteField": "アドバイザーはこの関数を自ら作成します。すべてのレコードからこのフィールドを削除します。取り込みは引き続き計測されます。",
       "draftSaved": "Fleet ドラフトとして保存し、「適用済み」で追跡しています。Fleet で公開してロールアウトしてください。",
       "pipelineSaved": "パイプラインを保存し、ルールを「適用済み」で追跡しています"
     },

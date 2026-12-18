@@ -267,6 +267,8 @@ struct ConfigResponse<'a> {
     dashboard_show_symbol_enabled: bool,
     dashboard_show_field_as_json_enabled: bool,
     ingest_flatten_level: u32,
+    /// Longest `org/type/name` stream key the server accepts.
+    stream_key_max_len: usize,
     #[cfg(feature = "enterprise")]
     #[serde(flatten)]
     license: LicenseConfig,
@@ -864,6 +866,7 @@ pub async fn zo_config(
         dashboard_show_symbol_enabled: cfg.common.dashboard_show_symbol_enabled,
         dashboard_show_field_as_json_enabled: cfg.common.dashboard_show_field_as_json_enabled,
         ingest_flatten_level: cfg.limit.ingest_flatten_level,
+        stream_key_max_len: infra::file_list::STREAM_KEY_MAX_LEN,
         log_page_default_field_list: cfg.common.log_page_default_field_list.clone(),
         #[cfg(feature = "enterprise")]
         license,
@@ -1685,11 +1688,7 @@ pub async fn refresh_token_with_dex(
             .unwrap();
     }
 
-    let query_string = query
-        .iter()
-        .map(|(k, v)| format!("{}={}", k, v))
-        .collect::<Vec<_>>()
-        .join("&");
+    let query_string = config::utils::audit_redact::redact_query_pairs(&query);
     let audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
         user_agent: crate::request::audit_user_agent(&headers),

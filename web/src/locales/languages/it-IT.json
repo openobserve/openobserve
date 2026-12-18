@@ -5524,6 +5524,8 @@
     "add": "Aggiungi stream",
     "dataRetention": "Conservazione dei dati (in giorni)",
     "streamNameRequired": "Il nome dello stream è obbligatorio",
+    "streamNameTooLong": "Il nome dello stream può contenere al massimo {max} caratteri",
+    "noStatsYet": "Ancora nessuna statistica",
     "streamTypeRequired": "Seleziona un tipo di stream",
     "dataRetentionMin": "La conservazione dei dati deve essere di almeno 1 giorno",
     "indexType": "Tipo di indice",
@@ -6775,6 +6777,7 @@
     "uploadFile": "Carica file",
     "fromUrl": "Dall'URL",
     "addFunction": "Aggiungi funzione",
+    "editFunction": "Modifica funzione",
     "import": {
       "title": "Importa funzione",
       "outputMessages": "Messaggi di output",
@@ -13482,6 +13485,7 @@
       "createFailed": "Avviso - {index}: creazione di \"{name}\" fallita --> \n Motivo: {reason}",
       "unknownError": "Errore sconosciuto",
       "jsonStringEmpty": "La stringa JSON è vuota",
+      "nothingToImport": "Scegli un file JSON valido o incolla il JSON da importare",
       "invalidJsonFormat": "Formato JSON non valido",
       "invalidSemanticGroupFormat": "Formato del gruppo semantico non valido",
       "v2ConditionFieldsRequired": "Avviso - {index}: la condizione V2 deve avere colonna, operatore e valore.",
@@ -17054,6 +17058,7 @@
       "alsoMatch": "Abbina anche {values}",
       "lead": "Cosa sapere",
       "loading": {
+        "metric": "Lettura delle etichette di {stream}.",
         "field": "Lettura degli eventi recenti in {stream} per suggerire un campo. Puoi anche sceglierne uno ora.",
         "label": "Lettura delle serie recenti di {stream} per suggerire un'etichetta. Puoi anche sceglierne una ora.",
         "value": "Lettura dei valori recenti di {field} per suggerirne uno. Puoi anche sceglierne uno ora."
@@ -17080,6 +17085,7 @@
         "waitsFieldValue": "Seleziona prima un campo e un valore in {row}",
         "waitsLabelValue": "Seleziona prima un'etichetta e un valore in {row}",
         "waitsValue": "Seleziona prima un valore in {row}",
+        "fieldsFailed": "Impossibile caricare le etichette di {stream}. Seleziona di nuovo {chip} per riprovare.",
         "waitsMeasure": "Seleziona prima un campo in {row}",
         "aggOfMeasure": "{agg} di {measure}",
         "aggOfRate": "{agg} di {metric} al secondo"
@@ -20532,7 +20538,7 @@
       "cancel": "Annulla",
       "changeStreamMessage": "Questo aggiornerà anche lo stream nella scheda Tracce/Span e reimposterà la query esistente.",
       "errorGettingFunctions": "Errore durante il recupero delle funzioni",
-      "errorPullingIndex": "Errore durante il recupero dell'indice per l'organizzazione selezionata{message}",
+      "errorPullingIndex": "Errore durante il recupero dell'indice per l'organizzazione selezionata: {message}",
       "linkQueryUnreadable": "Impossibile leggere la query in questo link",
       "errorGettingStreams": "Errore durante il recupero degli stream",
       "errorLoadingStreams": "Errore durante il caricamento degli stream",
@@ -42239,6 +42245,8 @@
       "lastRun": "Ultima esecuzione terminata {time}, durata {took}, ha coperto {covered} stream su {total}.",
       "storedNote": "I risultati sono archiviati negli stream della stessa organizzazione. L'Advisor non invia notifiche e non modifica nulla da solo.",
       "rulesHeading": "Come vengono determinati i rilevamenti",
+      "patternRuleLabel": "Pattern di log",
+      "patternRule": "Log. I 20 gruppi più grandi nel campo di ricerca full-text campionato che contiene più testo. Elencato quando la sua condizione corrisponde a tutte le sue righe campionate e le altre righe costituiscono al massimo il 5% delle sue corrispondenze",
       "rulesNote": "Queste regole sono le stesse per ogni organizzazione. Se un rilevamento non si adatta al tuo caso, ignorarlo."
     },
     "rule": {
@@ -42335,6 +42343,9 @@
       "pipelineCreate": "L'Advisor crea la pipeline in tempo reale {name} su questo stream per scartare queste righe. Occupa l'unico slot pipeline dello stream.",
       "pipelineExtend": "L'Advisor aggiunge questa regola alla sua pipeline {name}, che scarta queste righe.",
       "pipelineAutoNote": "L'Advisor scrive questa condizione autonomamente: mantiene un record quando uno qualsiasi di questi termini è vero. L'ingestione è comunque conteggiata.",
+      "pipelineCreateField": "L'Advisor salva la funzione {function}, che elimina questo campo, quindi crea la pipeline in tempo reale {name} su questo stream per eseguirla. Occupa l'unico slot pipeline dello stream.",
+      "pipelineExtendField": "L'Advisor elimina questo campo nella sua funzione {function}, eseguita dalla sua pipeline {name}.",
+      "pipelineAutoNoteField": "L'Advisor scrive questa funzione autonomamente: elimina il campo da ogni record. L'ingestione viene comunque conteggiata.",
       "draftSaved": "Salvata come bozza Fleet e monitorata in Applicate. Pubblica e distribuisci in Fleet.",
       "pipelineSaved": "La pipeline è salvata e la regola è monitorata in Applicate"
     },

@@ -304,8 +304,8 @@ pub async fn validator(
     }
 }
 
-/// A native session is a password sign-in the server remembers, so it runs every check the
-/// password ran except the password itself.
+/// A native session is a password sign-in the server remembers, so it runs the password checks
+/// without the password; unlike Basic auth, it refuses root while native login is off.
 pub async fn validate_native_session(
     user_id: &str,
     path: &str,
@@ -901,7 +901,7 @@ pub async fn validate_credentials(
 
     // Enforce native login restrictions only for password-based authentication
     // (Token authentication has already been checked above)
-    if native_login_refused(user_id, &user) {
+    if native_login_refused(user_id, &user) && !is_root_user(user_id) {
         return Ok(TokenValidationResponse {
             is_valid: false,
             user_email: "".to_string(),
@@ -4619,24 +4619,62 @@ CN5lTowpVXP2OIiiNTGa75Fj
             ),
             ("service account", marked("ns-sa", sa_email), false),
         ];
+        let auth_info = |auth: String| AuthExtractor {
+            auth,
+            method: "GET".to_string(),
+            o2_type: String::new(),
+            org_id: org_id.to_string(),
+            bypass_check: true,
+            parent_id: String::new(),
+            use_all_org: false,
+            use_self_context: false,
+            use_self_parent: false,
+            feature: None,
+        };
         for (name, auth, allowed) in cases {
-            let auth_info = AuthExtractor {
-                auth,
-                method: "GET".to_string(),
-                o2_type: String::new(),
-                org_id: org_id.to_string(),
-                bypass_check: true,
-                parent_id: String::new(),
-                use_all_org: false,
-                use_self_context: false,
-                use_self_parent: false,
-                feature: None,
-            };
-            let result = oo_validator(&req_data, &auth_info).await;
+            let result = oo_validator(&req_data, &auth_info(auth)).await;
             assert_eq!(result.is_ok(), allowed, "{name}");
             if let Ok(result) = result {
                 assert_eq!(result.user_email, member, "{name}");
             }
+        }
+
+        // nextest gives each test its own process, so the switch is off for this test alone.
+        #[cfg(feature = "enterprise")]
+        {
+            unsafe { std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "false") };
+            o2_dex::config::refresh_config().unwrap();
+            let basic = format!(
+                "Basic {}",
+                base64::encode(&format!("{member}:Complexpass#123"))
+            );
+            let session = marked("ns-member", member);
+            let member_password = oo_validator(&req_data, &auth_info(basic.clone())).await;
+            assert!(
+                member_password.is_err(),
+                "native login off: member password"
+            );
+            ORG_USERS.insert(
+                format!("{DEFAULT_ORG}/{member}"),
+                infra::table::org_users::OrgUserRecord {
+                    role: UserRole::Root,
+                    token: "native-member-token".to_string(),
+                    rum_token: None,
+                    org_id: DEFAULT_ORG.to_string(),
+                    email: member.to_string(),
+                    created_at: 0,
+                    allow_static_token: true,
+                },
+            );
+            for (name, auth, allowed) in [
+                ("root password", basic, true),
+                ("root session", session, false),
+            ] {
+                let result = oo_validator(&req_data, &auth_info(auth)).await;
+                assert_eq!(result.is_ok(), allowed, "native login off: {name}");
+            }
+            unsafe { std::env::set_var("O2_DEX_NATIVE_LOGIN_ENABLED", "true") };
+            o2_dex::config::refresh_config().unwrap();
         }
     }
 }

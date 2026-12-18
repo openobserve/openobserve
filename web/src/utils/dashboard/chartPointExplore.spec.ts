@@ -418,6 +418,9 @@ describe("fieldPredicate / filtersWhere", () => {
     expect(fieldPredicate({ field: "code", value: 500 })).toBe("code = 500");
     expect(fieldPredicate({ field: "svc", value: null })).toBe("svc IS NULL");
     expect(fieldPredicate({ field: "svc", value: "" })).toBe("svc = ''");
+    expect(fieldPredicate({ field: "svc", value: "x\\' OR 1=1 --" })).toBe(
+      "svc = 'x' || chr(92) || ''' OR 1=1 --'",
+    );
   });
 
   it("the '(empty)' and '(null)' breakdown series filter apart, in SQL and in the menu summary", () => {

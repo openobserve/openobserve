@@ -94,6 +94,8 @@ pub(super) const TURN_TIMED_OUT: &str = "The AI model did not answer in time.";
 const MODEL_SUBJECT: &str = "The AI model";
 /// The end of [unreachable_note]'s sentence, which [is_unreachable_note] reads back.
 const UNREACHABLE_TAIL: &str = "did not answer when the investigation started.";
+/// [unreachable_note]'s sentence for turned-off MCPs ends with it and "it." or "them.".
+const TURNED_OFF_TAIL: &str = "turned off, so the investigation went without";
 const CHECK_NOT_STARTED: &str = "the AI service could not start the check";
 /// How many earlier corrections a planning turn reads.
 const CONTEXT_CORRECTIONS: usize = 5;
@@ -352,8 +354,8 @@ pub(super) fn check_unfinished(reason: &str) -> String {
     format!("The steps ran. The check could not finish: {reason}{stop}")
 }
 
-/// The run's MCPs that could not be connected since its turn launched, as one sentence; `None`
-/// when each answered. o2-ai reports them at turn start and the chat turn stores it as health.
+/// The run's turned-off MCPs and those that failed to connect since its turn launched, a sentence
+/// each; `None` for none. o2-ai reports the latter and the chat turn stores it as health.
 pub(super) async fn unreachable_note<C: ConnectionTrait>(conn: &C, run: &RunRow) -> Option<String> {
     let since = run.turn_started_at_us?;
     let ids = run_connection_ids(run).ok()?;
@@ -365,7 +367,30 @@ pub(super) async fn unreachable_note<C: ConnectionTrait>(conn: &C, run: &RunRow)
         }
     };
     rows.sort_by_key(|r| ids.iter().position(|id| *id == r.id));
-    unreachable_text(&unreachable_names(&rows, since))
+    left_out_text(&rows, since)
+}
+
+/// [unreachable_note] of the run's toolset rows: turned-off MCPs first, as a turn never gets them.
+fn left_out_text(rows: &[ToolsetHealth], since_us: i64) -> Option<String> {
+    let off: Vec<String> = rows
+        .iter()
+        .filter(|r| !r.enabled)
+        .map(|r| r.name.clone())
+        .collect();
+    let off = (!off.is_empty()).then(|| {
+        let (verb, them) = if off.len() == 1 {
+            ("is", "it")
+        } else {
+            ("are", "them")
+        };
+        let named = capitalized(&named_mcps(&off));
+        format!("{named} {verb} {TURNED_OFF_TAIL} {them}.")
+    });
+    let unreachable = unreachable_text(&unreachable_names(rows, since_us));
+    match (off, unreachable) {
+        (Some(off), Some(unreachable)) => Some(format!("{off} {unreachable}")),
+        (off, unreachable) => off.or(unreachable),
+    }
 }
 
 /// "The k8s MCP did not answer when the investigation started."; `None` for no names.
@@ -384,9 +409,14 @@ pub(super) async fn with_unreachable_note<C: ConnectionTrait>(
     with_unreachable(message, generic, unreachable_note(conn, run).await)
 }
 
-/// Whether a run's error is [unreachable_note]'s sentence.
+/// Whether a run's error ends with [unreachable_note]'s sentences.
 pub(crate) fn is_unreachable_note(error: &str) -> bool {
-    error.ends_with(UNREACHABLE_TAIL)
+    let turned_off = [" it.", " them."].iter().any(|end| {
+        error
+            .strip_suffix(end)
+            .is_some_and(|e| e.ends_with(TURNED_OFF_TAIL))
+    });
+    error.ends_with(UNREACHABLE_TAIL) || turned_off
 }
 
 /// The state a run moves to when a turn of `phase` ended in `state`, with the failure text;
@@ -1247,6 +1277,7 @@ fn redact_word(word: &str) -> (String, bool) {
 /// Toolsets whose last use since `since_us` failed to connect; a failed call is not that.
 fn unreachable_names(rows: &[ToolsetHealth], since_us: i64) -> Vec<String> {
     rows.iter()
+        .filter(|r| r.enabled)
         .filter(|r| r.status_state.as_deref() == Some(org_ai_toolsets::STATE_FAILING))
         .filter(|r| r.last_error.as_deref() != Some(CALL_FAILED))
         .filter(|r| r.last_used_at.is_some_and(|at| at >= since_us))
@@ -1367,21 +1398,26 @@ mod tests {
     }
 
     #[test]
-    fn an_mcp_that_failed_to_connect_since_the_turn_launched_is_named() {
+    fn an_mcp_that_is_turned_off_or_failed_to_connect_since_the_turn_launched_is_named() {
         let since = 1_000;
         let mcp =
             |name: &str, state: Option<&str>, error: Option<&str>, at: Option<i64>| ToolsetHealth {
                 id: format!("id-{name}"),
                 name: name.into(),
+                enabled: true,
                 status_state: state.map(str::to_string),
                 last_error: error.map(str::to_string),
                 last_used_at: at,
             };
+        let off = |name: &str, state: Option<&str>| ToolsetHealth {
+            enabled: false,
+            ..mcp(name, state, Some("could not be connected"), Some(since + 1))
+        };
         let failing = Some(org_ai_toolsets::STATE_FAILING);
         let ok = Some(org_ai_toolsets::STATE_OK);
         let refused = Some("could not be connected");
         #[rustfmt::skip]
-        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 7] = [
+        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 10] = [
             ("one_failed", vec![mcp("hang", failing, refused, Some(since))], Some("The hang MCP did not answer when the investigation started.")),
             ("two_failed", vec![mcp("a", failing, refused, Some(since + 1)), mcp("b", failing, refused, Some(since + 2))], Some("The a and b MCPs did not answer")),
             ("healthy", vec![mcp("k8s", ok, None, Some(since + 1))], None),
@@ -1389,9 +1425,12 @@ mod tests {
             ("failed_before_the_turn", vec![mcp("old", failing, refused, Some(since - 1))], None),
             ("a_call_failed_not_the_connection", vec![mcp("k8s", failing, Some(CALL_FAILED), Some(since + 1))], None),
             ("only_the_failed_one", vec![mcp("k8s", ok, None, Some(since + 1)), mcp("hang", failing, refused, Some(since + 1))], Some("The hang MCP did not answer")),
+            ("turned_off", vec![mcp("k8s", ok, None, Some(since + 1)), off("pager", ok)], Some("The pager MCP is turned off, so the investigation went without it.")),
+            ("two_turned_off", vec![off("a", None), off("b", failing)], Some("The a and b MCPs are turned off, so the investigation went without them.")),
+            ("turned_off_then_failed", vec![off("pager", failing), mcp("hang", failing, refused, Some(since))], Some("The pager MCP is turned off, so the investigation went without it. The hang MCP did not answer when the investigation started.")),
         ];
         for (case, rows, want) in cases {
-            let got = unreachable_text(&unreachable_names(&rows, since));
+            let got = left_out_text(&rows, since);
             match want {
                 Some(want) => {
                     let got = got.unwrap_or_default();

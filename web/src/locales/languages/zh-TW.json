@@ -5524,6 +5524,8 @@
     "add": "新增串流",
     "dataRetention": "資料保留期限 (天)",
     "streamNameRequired": "串流名稱為必填項",
+    "streamNameTooLong": "串流名稱最多 {max} 個字元",
+    "noStatsYet": "尚無統計資料",
     "streamTypeRequired": "請選擇串流類型",
     "dataRetentionMin": "資料保留時間必須至少為 1 天",
     "indexType": "索引類型",
@@ -6775,6 +6777,7 @@
     "uploadFile": "上傳檔案",
     "fromUrl": "從 URL",
     "addFunction": "新增函式",
+    "editFunction": "編輯函式",
     "import": {
       "title": "匯入函式",
       "outputMessages": "輸出訊息",
@@ -13477,6 +13480,7 @@
       "createFailed": "Alert - {index}: \"{name}\" 建立失敗 --> \n 原因：{reason}",
       "unknownError": "未知錯誤",
       "jsonStringEmpty": "JSON 字串為空",
+      "nothingToImport": "選擇有效的 JSON 檔案或貼上 JSON 以匯入",
       "invalidJsonFormat": "無效的 JSON 格式",
       "invalidSemanticGroupFormat": "無效的語意群組格式",
       "v2ConditionFieldsRequired": "警示 - {index}：V2 條件必須包含欄位、運算子和值。",
@@ -17049,6 +17053,7 @@
       "alsoMatch": "也符合 {values}",
       "lead": "重點說明",
       "loading": {
+        "metric": "正在讀取 {stream} 的標籤。",
         "field": "正在讀取 {stream} 中的最近事件，以建議欄位。您現在也可以自行選擇。",
         "label": "正在讀取 {stream} 的最近序列，以建議標籤。您現在也可以自行選擇。",
         "value": "正在讀取 {field} 的最近值，以建議一個值。您現在也可以自行選擇。"
@@ -17075,6 +17080,7 @@
         "waitsFieldValue": "請先在 {row} 中選擇欄位和值",
         "waitsLabelValue": "請先在 {row} 中選擇標籤和值",
         "waitsValue": "請先在 {row} 中選擇值",
+        "fieldsFailed": "無法載入 {stream} 的標籤。請再次選擇 {chip} 重試。",
         "waitsMeasure": "請先在 {row} 中選擇欄位",
         "aggOfMeasure": "{measure} 的 {agg}",
         "aggOfRate": "每秒 {metric} 的 {agg}"
@@ -20527,7 +20533,7 @@
       "cancel": "取消",
       "changeStreamMessage": "這也會更新「追蹤/Span」標籤頁中的串流，並重設現有查詢。",
       "errorGettingFunctions": "取得函式時發生錯誤",
-      "errorPullingIndex": "為選取組織提取索引時發生錯誤{message}",
+      "errorPullingIndex": "為所選組織取得索引時發生錯誤：{message}",
       "linkQueryUnreadable": "無法讀取此連結中的查詢",
       "errorGettingStreams": "取得串流時發生錯誤",
       "errorLoadingStreams": "載入串流時發生錯誤",
@@ -42234,6 +42240,8 @@
       "lastRun": "上次執行於 {time} 完成，耗時 {took}，涵蓋 {total} 個串流中的 {covered} 個。",
       "storedNote": "結果會儲存在此組織自己的串流中。Advisor 不會傳送任何通知，也不會自行變更任何內容。",
       "rulesHeading": "發現項目的判定方式",
+      "patternRuleLabel": "日誌模式",
+      "patternRule": "日誌。取樣全文搜尋欄位中包含最多文字的 20 個最大群組。當其條件符合其自身的所有取樣列，且其他列最多只占其相符項的 5% 時列出",
       "rulesNote": "這些規則對每個組織都相同。若某個發現項目不符合您的情況，請忽略該發現項目。"
     },
     "rule": {
@@ -42330,6 +42338,9 @@
       "pipelineCreate": "遙測顧問在此串流上建立即時管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。",
       "pipelineExtend": "遙測顧問將此規則加入其管線 {name}，該管線會丟棄這些資料列。",
       "pipelineAutoNote": "遙測顧問會自行寫入此條件：當這些詞彙中任一為真時保留記錄。資料擷取仍會計量。",
+      "pipelineCreateField": "顧問會儲存函式 {function}，該函式會刪除此欄位，接著在此串流上建立即時管線 {name} 來執行它。它會佔用此串流唯一的管線槽位。",
+      "pipelineExtendField": "顧問會在其函式 {function} 中刪除此欄位，該函式由其管線 {name} 執行。",
+      "pipelineAutoNoteField": "顧問會自行撰寫此函式：它會從每筆記錄中刪除此欄位。資料擷取仍會計量。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
       "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤"
     },

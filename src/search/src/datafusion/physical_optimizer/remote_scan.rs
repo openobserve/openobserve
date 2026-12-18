@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{datafusion::request::Request, meta::cluster::NodeInfo};
+use config::meta::cluster::NodeInfo;
 use datafusion::{
     common::{
         Result, TableReference,
@@ -42,11 +42,12 @@ use crate::{
         distributed::remote_scan::{node::RemoteScanNodes, remote_scan_exec::RemoteScanExec},
         physical_optimizer::{
             broadcast_join::{broadcast_join_rewrite, should_use_broadcast_join},
-            context::{RemoteScanContext, StreamingAggregationContext},
+            context::RemoteScanContext,
             enrichment::{enrichment_broadcast_join_rewrite, should_use_enrichment_broadcast_join},
             utils::is_place_holder_or_empty,
         },
         physical_plan::empty_exec::NewEmptyExec,
+        request::Request,
     },
     sql::Sql,
 };
@@ -108,7 +109,7 @@ impl RemoteScanRule {
         let single_node_optimizer_enable = config::get_config()
             .search
             .feature_single_node_optimize_enabled
-            && !StreamingAggregationContext::enabled(&req);
+            && req.streaming_aggs.is_none();
         let remote_scan_nodes = RemoteScanNodes::new(
             req,
             nodes,

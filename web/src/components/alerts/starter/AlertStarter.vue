@@ -20,15 +20,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     ref="starterRef"
     v-model:open="open"
     :panes="panes"
-    :form-label="t('alertStarter.shell.formName')"
-    :form-description="t('alertStarter.shell.formDescription')"
+    :form-label="trigger === 'new' ? t('alertStarter.shell.formName') : undefined"
+    :form-description="trigger === 'new' ? t('alertStarter.shell.formDescription') : undefined"
     :title="t('alertStarter.shell.dialogTitle')"
     :busy="reviewRef?.adding ?? false"
     @open-form="emit('open-form')"
   >
     <template #default="{ open: isOpen, toggle }">
       <OButton
-        v-if="trigger === 'another-way'"
+        v-if="trigger === 'another-way' && panes.some((p) => p.availability !== 'hidden')"
         variant="outline"
         size="sm"
         icon-left="swap-horiz"
@@ -38,7 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="toggle"
         >{{ t("alertStarter.shell.anotherWay") }}</OButton
       >
-      <span v-else class="inline-flex">
+      <span v-else-if="trigger === 'new'" class="inline-flex">
         <OButton
           variant="primary"
           size="sm"
@@ -316,7 +316,10 @@ const resume = () => {
 };
 
 defineExpose({
-  /** New alert, `n`, `Shift N` and the empty state: the starter, nothing picked. */
+  /** New alert, `n` and `Shift N`: the starter, nothing picked. */
   openStarter: () => starterRef.value?.openStarter(),
+  /** Create with AI works here, so the empty state can offer it beside the form. */
+  aiReady: computed(() => aiAvailability.value === "on"),
+  askAssistant,
 });
 </script>
