@@ -36,6 +36,7 @@ use openobserve_core::{
     authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
     autoresolve::{
         AutoResolveError, ConnectionRefusal, RunSubject, alert_reader::AlertReader, autoresolve_on,
+        incident,
     },
     background_access::rbac_enforced,
 };
@@ -240,18 +241,26 @@ async fn readable_alert(
     Ok(shown.then_some(alert))
 }
 
-/// Whether the caller may read the incident: a security case needs Security read, any other
-/// incident the incidents read.
+/// Whether the caller may read the incident and the case whose escalation opened it, whose
+/// analysis its run is handed: a security case needs Security read, any other the incidents read.
 async fn incident_readable(
     org_id: &str,
     user_id: &str,
     incident_id: &str,
 ) -> Result<bool, Response> {
-    let allowed = match security::incident_touches_siem(org_id, incident_id).await {
-        true => security::try_security_allowed(org_id, user_id, "GET").await,
-        false => security::try_incidents_allowed(org_id, user_id, "GET").await,
-    };
-    allowed.map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))
+    let home = incident::home_of(org_id, incident_id)
+        .await
+        .map_err(|e| autoresolve_error("incident home", e))?;
+    for id in BTreeSet::from([incident_id, home.as_str()]) {
+        let allowed = match security::incident_touches_siem(org_id, id).await {
+            true => security::try_security_allowed(org_id, user_id, "GET").await,
+            false => security::try_incidents_allowed(org_id, user_id, "GET").await,
+        };
+        if !allowed.map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// What a person's run works on, from the ids a start body carries; blank ids count as absent.
@@ -331,22 +340,54 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_run_on_an_incident_needs_read_on_the_incident() {
+    async fn a_run_on_an_incident_needs_read_on_it_and_on_the_case_that_opened_it() {
+        use infra::table::{alert_incidents, incident_events};
+
         security::tests::meta_store().await;
         security::tests::grant("reader@example.com", &["incidents:GET"]);
         security::tests::grant("stranger@example.com", &["incidents:LIST", "GET"]);
-        let subject = |user: &'static str| run_subject("acme", user, Some("i1".to_string()), None);
+        security::tests::grant("analyst@example.com", &["incidents:GET", "GET"]);
+        let subject = |org: &str, user: &str, id: &str| {
+            let (org, user, id) = (org.to_string(), user.to_string(), id.to_string());
+            async move { run_subject(&org, &user, Some(id), None).await }
+        };
 
-        let read = subject("reader@example.com").await;
+        let read = subject("acme", "reader@example.com", "i1").await;
         assert!(matches!(read, Ok(RunSubject::Incident(i)) if i == "i1"));
 
         // A hidden incident answers as a missing one does, so the refusal does not tell them apart.
-        let hidden = subject("stranger@example.com").await.err().unwrap();
+        let hidden = subject("acme", "stranger@example.com", "i1").await;
+        let hidden = hidden.err().unwrap();
         let missing = autoresolve_error("run", AutoResolveError::IncidentNotFound);
         assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
         let body = |response: Response| async {
             axum::body::to_bytes(response.into_body(), usize::MAX).await
         };
         assert_eq!(body(hidden).await.unwrap(), body(missing).await.unwrap());
+
+        // The run is filed on the security case that opened the incident, so it needs that too.
+        let org = format!("ar_home_{}", config::ider::uuid());
+        let create = |title: &str| {
+            alert_incidents::create(&org, "P2", json!({}), "AlertId", 1, Some(title.into()))
+        };
+        let (case, opened) = (
+            create("case").await.unwrap(),
+            create("opened").await.unwrap(),
+        );
+        alert_incidents::mark_security_case(&org, &case.id)
+            .await
+            .unwrap();
+        let escalated =
+            config::meta::alerts::incidents::IncidentEvent::escalated_from(&case.id, true);
+        incident_events::append(&org, &opened.id, escalated)
+            .await
+            .unwrap();
+        let on_opened = subject(&org, "analyst@example.com", &opened.id).await;
+        assert!(matches!(on_opened, Ok(RunSubject::Incident(i)) if i == opened.id));
+        let without_security = subject(&org, "reader@example.com", &opened.id).await;
+        assert_eq!(
+            without_security.err().unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
     }
 }
