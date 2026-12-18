@@ -20473,6 +20473,7 @@
       "connected": "Connected",
       "notConnected": "Not connected",
       "reconnectRequired": "Reconnect required: the vendor rejected the saved connection.",
+      "appChanged": "This installation's app changed or was removed. Connect again.",
       "regionNote": "Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.",
       "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL, token URL, or switching between the shared app and your own app, disconnects this toolset.",
       "saveFirst": "Save the toolset, then open it again to connect.",

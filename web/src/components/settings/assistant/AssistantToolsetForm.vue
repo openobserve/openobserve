@@ -306,6 +306,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :hide-redirect-uri="appMode === 'shared'"
                       :connection="connection"
                       :reconnect-required="reconnectRequired"
+                      :app-changed="appChanged"
                       :refresh="refresh"
                       :connecting="oauthConnect.connecting.value"
                       :can-manage="!readOnly"
@@ -836,6 +837,12 @@ const reconnectRequired = computed(() => {
   if (typeof status?.connection === "string") return status.connection === "reconnect_required";
   return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
 });
+// An admin changed or removed the shared app that issued this sign-in; the vendor refused nothing.
+const appChanged = computed(
+  () =>
+    (record.data.value as { status?: { connection?: unknown } })?.status?.connection ===
+    "app_changed",
+);
 // The token refresh as the row stores it, which the list shows too.
 const refresh = computed(() => refreshOf((record.data.value as { status?: unknown })?.status));
 const connectBlockedReason = computed<I18nKey | undefined>(() => {

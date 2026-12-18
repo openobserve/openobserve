@@ -1169,6 +1169,18 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
   });
 
+  it("shows the app-changed text and no Connected when the shared app changed", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, status: { state: "failing", since: 1, connection: "app_changed" } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      en.aiToolset.oauth.appChanged,
+    );
+    expect(w.find('[data-test="ai-toolset-oauth-connected-as"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+  });
+
   it("does not ask to reconnect from a stale health text once the sign-in is OK", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({
       data: {

@@ -53,4 +53,20 @@ describe("AssistantToolsetOAuthConnection", () => {
     expect(refreshTag(gone).exists()).toBe(false);
     expect(gone.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
   });
+
+  it("never shows Connected next to a reconnect line", () => {
+    for (const props of [{ reconnectRequired: true }, { appChanged: true }]) {
+      const w = mountPanel(props);
+      expect(w.find('[data-test="ai-toolset-oauth-connected-as"]').exists()).toBe(false);
+      expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+      expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').exists()).toBe(true);
+    }
+  });
+
+  it("says the installation's app changed instead of blaming the vendor", () => {
+    const w = mountPanel({ appChanged: true });
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      "This installation's app changed or was removed. Connect again.",
+    );
+  });
 });
