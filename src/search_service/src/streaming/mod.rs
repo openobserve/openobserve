@@ -29,9 +29,7 @@ use std::{sync::Arc, time::Instant};
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{
-            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses,
-        },
+        search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses},
         self_reporting::usage::UsageType,
     },
     utils::time::now_micros,
@@ -75,7 +73,6 @@ struct PartitionedSearch<'a> {
     vrl: Option<SearchVrl>,
     pagination: Pagination,
     progress: TimeProgress,
-    row_cap: Option<usize>,
     /// Set once the partitions run as streaming aggs; every chunk then carries its id.
     streaming: Option<StreamingAggsRun>,
     /// Set when the row cache cut the partitions.
@@ -96,7 +93,6 @@ impl<'a> PartitionedSearch<'a> {
             vrl: resolved.vrl,
             pagination: Pagination::new(&input.req),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
-            row_cap: resolved.row_cap,
             streaming: None,
             rows_cache: None,
             scan_size: 0,
@@ -109,14 +105,10 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
-        // Capped before the VRL, as the SQL's own LIMIT would, and not cut again after it.
-        if let Some(cap) = self.row_cap.take() {
-            apply_row_cap(&mut res, cap, 0);
-        }
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
-        self.send_chunk(res, window, true).await;
+        self.send_chunk(res, window).await;
         Ok(())
     }
 
@@ -183,7 +175,7 @@ impl<'a> PartitionedSearch<'a> {
                 let streams = &self.finish.all_streams;
                 report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
             }
-            if !self.send_chunk(res, (start_time, end_time), last).await {
+            if !self.send_chunk(res, (start_time, end_time)).await {
                 break;
             }
 
@@ -293,19 +285,9 @@ impl<'a> PartitionedSearch<'a> {
     }
 
     /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
-    /// client has left. `last` marks the window's final chunk.
-    async fn send_chunk(&mut self, mut res: Response, window: (i64, i64), last: bool) -> bool {
+    /// client has left.
+    async fn send_chunk(&mut self, mut res: Response, window: (i64, i64)) -> bool {
         self.finish.apply(&mut res);
-
-        // A streaming aggs chunk is replaced by the next, so only the last one is capped, else it
-        // reads partial.
-        if let Some(cap) = self.row_cap {
-            if self.streaming.is_none() {
-                apply_row_cap(&mut res, cap, self.records);
-            } else if last {
-                apply_row_cap(&mut res, cap, 0);
-            }
-        }
 
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
@@ -402,20 +384,6 @@ pub(crate) fn apply_range_warning(
     res.new_end_time = Some(new_end);
 }
 
-/// Cuts `res` to the rows `cap` leaves after `before` earlier rows, and reports the cut.
-fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
-    let room = cap.saturating_sub(before);
-    if res.hits.len() > room {
-        res.hits.truncate(room);
-        res.total = res.hits.len();
-        res.is_partial = true;
-        if !res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG) {
-            res.function_error.push(CAPPED_RESULTS_MSG.to_string());
-        }
-    }
-    res.size = res.size.min(cap as i64);
-}
-
 /// Adds the partial-result notice, unless a missing stream already explains the gap.
 fn add_partial_error_message(res: &mut Response) {
     if res.is_partial
@@ -465,13 +433,11 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
-        PartitionedSearch, ResolvedSearch, SearchInput, SearchVrl, Sql, StreamingAggsRun,
-        add_partial_error_message, apply_range_warning, apply_row_cap, stream_search,
+        ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE, PartitionedSearch, ResolvedSearch,
+        SearchInput, SearchVrl, Sql, add_partial_error_message, apply_range_warning, stream_search,
     };
-    use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
-    fn resolved(vrl: Option<SearchVrl>, row_cap: Option<usize>) -> ResolvedSearch {
+    fn resolved(vrl: Option<SearchVrl>) -> ResolvedSearch {
         let sql = Sql {
             sql: "SELECT * FROM logs".to_string(),
             is_complex: false,
@@ -499,7 +465,6 @@ mod tests {
                 clamp: None,
             },
             vrl,
-            row_cap,
         }
     }
 
@@ -520,44 +485,17 @@ mod tests {
     }
 
     #[test]
-    fn row_cap_cuts_only_the_rows_past_the_cap() {
-        let rows = |n: usize| Response {
-            hits: (0..n).map(|i| serde_json::json!({ "i": i })).collect(),
-            total: n,
-            size: 3,
-            ..Default::default()
-        };
-        let mut under = rows(2);
-        apply_row_cap(&mut under, 2, 0);
-        assert_eq!(
-            (under.hits.len(), under.size, under.is_partial),
-            (2, 2, false)
-        );
-        assert!(under.function_error.is_empty());
-
-        let mut over = rows(3);
-        apply_row_cap(&mut over, 2, 0);
-        assert_eq!((over.hits.len(), over.total, over.size), (2, 2, 2));
-        assert!(over.is_partial);
-        assert_eq!(over.function_error, vec![CAPPED_RESULTS_MSG]);
-
-        let mut later = rows(3);
-        apply_row_cap(&mut later, 4, 3);
-        assert_eq!((later.hits.len(), later.total), (1, 1));
-        assert!(later.is_partial);
-    }
-
-    #[test]
     fn the_vrl_runs_on_the_fetched_rows_before_the_page_cut() {
         let mut req = Request::default();
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
         let page = |vrl: &str, hits: &[i64]| {
-            let resolved = resolved(
-                SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]),
-                None,
-            );
+            let resolved = resolved(SearchVrl::new(
+                Some(vrl),
+                "default",
+                vec!["logs".to_string()],
+            ));
             let emit = Emitter::new("t".to_string(), tx.clone());
             let mut run = PartitionedSearch::new(&input, emit, resolved);
             let fetched = hits
@@ -580,39 +518,6 @@ mod tests {
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         assert_eq!(page(array, &[1]), (vec![1, 9], 2));
         assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
-    }
-
-    #[tokio::test]
-    async fn the_row_cap_cuts_only_the_last_streaming_aggs_chunk() {
-        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
-        let (tx, mut rx) = mpsc::channel(2);
-        let resolved = resolved(None, Some(2));
-        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), resolved);
-        let state = StreamingAggsState::new("s".into(), String::new(), None, false);
-        run.streaming = Some(StreamingAggsRun {
-            state: Arc::new(state),
-            slices: Vec::new(),
-        });
-
-        let rows = |n: usize| Response {
-            hits: (0..n).map(|a| serde_json::json!({ "a": a })).collect(),
-            total: n,
-            ..Default::default()
-        };
-        assert!(run.send_chunk(rows(3), (0, 1), false).await);
-        assert!(run.send_chunk(rows(3), (1, 2), true).await);
-
-        let mut chunks = Vec::new();
-        for _ in 0..2 {
-            let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
-                panic!("expected a search response");
-            };
-            chunks.push(results);
-        }
-        assert_eq!(chunks[0].hits.len(), 3);
-        assert!(!chunks[0].is_partial);
-        assert_eq!(chunks[1].hits.len(), 2);
-        assert!(chunks[1].is_partial);
     }
 
     #[tokio::test]

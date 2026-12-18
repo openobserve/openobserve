@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use config::{
-    QUERY_WITH_NO_LIMIT, get_config,
+    get_config,
     meta::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
@@ -40,8 +40,6 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The row count a folded search is cut back to.
-    pub(crate) row_cap: Option<usize>,
 }
 
 impl ResolvedSearch {
@@ -55,7 +53,7 @@ impl ResolvedSearch {
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;
-        let (mut sql, row_cap) = resolve_sql(input).await?;
+        let mut sql = resolve_sql(input).await?;
 
         resolve_input(input).await;
         sql.raw_streams = input.raw_streams.clone().unwrap_or_default();
@@ -72,7 +70,6 @@ impl ResolvedSearch {
                 is_histogram_eligible,
                 clamp: range_warning.map(|warning| (warning, window)),
             },
-            row_cap,
         })
     }
 }
@@ -95,11 +92,8 @@ impl ChunkFinish {
     }
 }
 
-/// Resolves the SQL, filling in the search type, size and histogram interval, and returns it
-/// with the row cap the engine cuts the result to.
-async fn resolve_sql(
-    input: &mut SearchInput,
-) -> Result<(Sql, Option<usize>), infra::errors::Error> {
+/// Resolves the SQL, filling in the search type, size and histogram interval.
+async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = Sql::new(
@@ -115,22 +109,15 @@ async fn resolve_sql(
         req.query.histogram_interval = interval;
     }
 
-    let default_limit = get_config().limit.query_default_limit;
-    // The SQL's own LIMIT wins; every partition's size derives from this one.
-    let limit = sql.limit_clause.unwrap_or(req.query.size);
-    let unlimited = limit <= 0 && limit > QUERY_WITH_NO_LIMIT && default_limit > 0;
-    // A page of a partitioned search is the default limit; the next page reads on.
-    let is_page = input.mode == SearchMode::Partitions && limit == 0;
-    // Any other unlimited result fetches one row past the default, so the cut can be reported.
-    let row_cap = (unlimited && !is_page).then_some(default_limit as usize);
-    if limit > 0 {
+    // The SQL's own LIMIT wins; every partition's size derives from this one. A size of 0 or
+    // below stays, so the leader cuts the result to the default limit and reports the cut.
+    if let Some(limit) = sql.limit_clause {
         req.query.size = limit;
-    } else if let Some(cap) = row_cap {
-        req.query.size = cap as i64 + 1;
-    } else if unlimited {
-        req.query.size = default_limit;
+    } else if input.mode == SearchMode::Partitions && req.query.size == 0 {
+        // A page of a partitioned search is the default limit; the next page reads on.
+        req.query.size = get_config().limit.query_default_limit;
     }
-    Ok((sql, row_cap))
+    Ok(sql)
 }
 
 #[cfg(test)]
