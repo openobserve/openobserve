@@ -101,6 +101,11 @@ export function advisorLocation(
   return { name: "telemetryAdvisor", query: { org_identifier: org, ...clean } };
 }
 
+export const pipelineEditorLocation = (org: string, id: string): RouteLocationRaw => ({
+  name: "pipelineEditor",
+  query: { id, org_identifier: org },
+});
+
 export const streamLocation = (
   org: string,
   type: AdvisorStreamType,

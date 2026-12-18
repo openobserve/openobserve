@@ -42314,12 +42314,7 @@
       "pattern": "Padrão",
       "regex": "Expressão regular",
       "createsPattern": "Este padrão vem da lista do próprio Advisor. É adicionado primeiro aos padrões da sua organização.",
-      "policy": "Quando um valor corresponde",
-      "applyAt": "Aplicar",
-      "atSearch": "Na pesquisa",
-      "atIngestion": "Na ingestão",
-      "both": "Ambos",
-      "note": "Guardado nas definições do stream com a sua própria permissão. Na ingestão, altera os dados armazenados a partir de agora.",
+      "note": "Guardado nas definições do stream. A ingestão altera apenas os dados armazenados a partir de agora.",
       "done": "Ocultação guardada. O campo deixa de aparecer nos resultados na próxima execução.",
       "failed": "Não foi possível guardar a ocultação: {message}",
       "redact": "Ocultar"
@@ -42402,17 +42397,26 @@
       "countLine": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas e {bytes} por dia.",
       "countLineNoBytes": "{matched} de {total} linhas dos últimos 7 dias correspondem ({share}): cerca de {perDay} linhas por dia.",
       "countLinePartial": "{matched} de {total} linhas lidas até agora correspondem. A contagem foi interrompida, por isso não é mostrado um valor diário.",
-      "streamLine": "{bytes} e {rows} linha por dia. | {bytes} e {rows} linhas por dia.",
       "fieldLine": "Cerca de {bytes} por dia, {share} dos bytes armazenados da stream; vazio em {empty} das linhas.",
       "fieldNoSize": "A amostra mais recente não tem tamanho para este campo.",
       "periodCount": "Contado agora nos últimos {days} dias, com as suas permissões. Os bytes usam o tamanho médio das linhas da stream.",
       "periodSample": "Tamanho do campo estimado a partir da amostra de {time}.",
       "periodVolume": "Volume da stream à data da execução de {time}.",
-      "dependencies": "O que passaria a ver menos dados (últimos {days} dias)",
-      "dependenciesWarning": "Há objetos guardados ou consultas que leem o que esta regra descarta. Passam a ver menos dados quando for aplicada.",
-      "dependenciesNone": "Nada do que foi verificado lê o que esta regra descarta.",
-      "checked": "Verificados: dashboards, alertas, pipelines e consultas dos últimos {days} dias.",
-      "checkedObjects": "Verificados: dashboards, alertas e pipelines.",
+      "dependencies": {
+        "stream": "Alguma coisa usa esta métrica?",
+        "field": "Alguma coisa usa este campo?",
+        "rows": "Alguma coisa usa estas linhas?"
+      },
+      "dependenciesWarning": {
+        "one": "Sim. Estes itens vão ver menos dados depois de a descartar.",
+        "rows": "Sim. Estes itens vão ver menos dados depois de as descartar."
+      },
+      "dependenciesNone": {
+        "one": "Não. Não encontrámos nada que a use.",
+        "rows": "Não. Não encontrámos nada que as use."
+      },
+      "checked": "Verificámos: painéis, alertas, pipelines e pesquisas dos últimos {days} dias",
+      "checkedObjects": "Verificámos: painéis, alertas e pipelines",
       "why": "Porque é recomendado: {reason}",
       "reason": {
         "names_field": "Usa um campo da regra",
@@ -42436,17 +42440,16 @@
           "select": "{count} consulta selecionou o campo | {count} consultas selecionaram o campo"
         }
       },
-      "notChecked": "Não verificado: {kinds}",
+      "notChecked": {
+        "one": "Não foi possível verificar: {list}. Verifique isto por si antes de a descartar.",
+        "rows": "Não foi possível verificar: {list}. Verifique isto por si antes de as descartar."
+      },
       "queriesTruncated": "Só foram verificadas as pesquisas mais frequentes; as mais raras não.",
       "queryTextsMissing": "As pesquisas não foram verificadas: os dados de utilização não contêm o texto da pesquisa.",
       "pathTitle": "Onde descartar",
       "atSender": "No emissor",
       "inPipeline": "Numa pipeline",
-      "senderNote": "Poupa transferência e ingestão faturada. Adicione o bloco ao emissor, volte e clique em Já a apliquei.",
-      "keys": "Nomes no emissor",
-      "keysHelp": "O fragmento e a alteração do Fleet usam os nomes à direita. Um nome armazenado pode ser diferente do que o seu emissor usa; corrija-o se for o caso.",
-      "storedName": "Nome armazenado",
-      "senderName": "Nome no emissor",
+      "senderNote": "Adicione este bloco ao seu emissor e depois clique em «Já a apliquei».",
       "pipelineNote": "Adicione um nó de condição ao pipeline em tempo real do stream que mantém um registo quando qualquer um destes termos é verdadeiro e, em seguida, clique em Já o apliquei. A ingestão continua a ser medida.",
       "vrlNote": "Adicione esta função à pipeline em tempo real da stream e, depois, clique em Já a apliquei. A ingestão continua a ser faturada.",
       "tracked": "A regra está a ser acompanhada em Aplicadas",
@@ -42476,7 +42479,13 @@
         "countFailed": "A contagem não terminou. Tente de novo para continuar.",
         "noRows": "O stream não tem linhas nos últimos {days} dias, por isso a regra não pode ser verificada."
       },
-      "drop": "Descartar"
+      "drop": "Descartar",
+      "metricLine": "Os novos dados desta métrica deixam de ser armazenados. Isto poupa {bytes} ({samples} amostra) por dia. | Os novos dados desta métrica deixam de ser armazenados. Isto poupa {bytes} ({samples} amostras) por dia.",
+      "senderNameMetric": "Nome da métrica no emissor",
+      "senderNameField": "Nome de {field} no emissor",
+      "senderNameHelp": "Altere isto se o seu emissor usar outro nome, por exemplo um com pontos.",
+      "senderNoteCollector": "Depois, adicione {processor} a cada pipeline de métricas que exporta para o OpenObserve.",
+      "senderNotePrometheus": "Adicione a regra de relabel ao remote_write que envia para aqui."
     },
     "applied": {
       "kind": {
@@ -42497,11 +42506,16 @@
       "registeredAt": "Registada em",
       "empty": "Nenhuma regra acompanhada",
       "effect": "Efeito",
-      "stop": "Parar de acompanhar",
-      "stopTitle": "Parar de acompanhar esta regra?",
-      "stopMessage": "O Advisor esquece a regra. A alteração no emissor ou na pipeline mantém-se; desfaça-a aí.",
-      "stopped": "Deixou de se acompanhar a regra",
-      "stopFailed": "Não foi possível parar de acompanhar: {message}",
+      "stop": "Remover da lista",
+      "stopTitle": "Remover esta regra da lista?",
+      "stopMessage": {
+        "collector_manual": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, remova o bloco da configuração do emissor.",
+        "pipeline": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, abra a pipeline do Advisor e remova aí a regra.",
+        "pipeline_manual": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, remova a condição ou a função da pipeline do stream.",
+        "fleet": "Isto não desativa o descarte. Os dados continuarão a ser descartados. Para o desativar, publique no Fleet a versão anterior da configuração."
+      },
+      "stopped": "Regra removida da lista",
+      "stopFailed": "Não foi possível remover a regra da lista: {message}",
       "pending": "Pendente",
       "streamDeleted": "Stream eliminada",
       "emptyStart": "Comece com Descartar numa recomendação da Visão geral. Cada regra que aplicar aparece depois aqui.",
@@ -42547,7 +42561,7 @@
       },
       "openFleet": "Abrir no Fleet",
       "openPipeline": "Abrir a pipeline",
-      "streamDeleted": "A stream {stream} foi eliminada, pelo que não há nada para medir. Pare de acompanhar a regra quando já não precisar dela.",
+      "streamDeleted": "O stream {stream} foi eliminado, por isso não há nada para medir. Remova a regra da lista quando já não precisar dela.",
       "leftBehind": {
         "collector_manual": "O bloco permanece na configuração do emissor; remova-o aí se nenhum emissor escrever mais nesta stream.",
         "pipeline_manual": "A condição ou a função permanece na pipeline, que volta a atuar se for criada uma stream com este nome; remova-a aí se já não precisar dela.",

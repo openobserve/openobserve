@@ -42309,12 +42309,7 @@
       "pattern": "模式",
       "regex": "正規表示式",
       "createsPattern": "此模式來自 Advisor 本身的清單。它會先被加入您組織的模式中。",
-      "policy": "當值符合時",
-      "applyAt": "套用",
-      "atSearch": "搜尋時",
-      "atIngestion": "擷取時",
-      "both": "兩者",
-      "note": "儲存在串流的設定中，並受其獨立權限控管。「擷取時」會變更從現在起儲存的資料。",
+      "note": "儲存在串流的設定中。擷取時偵測只會變更從現在起儲存的資料。",
       "done": "遮蔽已儲存。該欄位會在下次執行時從發現項目中移除。",
       "failed": "無法儲存遮蔽設定：{message}",
       "redact": "遮蔽"
@@ -42397,17 +42392,26 @@
       "countLine": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列和 {bytes}。",
       "countLineNoBytes": "過去 7 天的 {total} 列中有 {matched} 列符合（{share}）：每天約 {perDay} 列。",
       "countLinePartial": "目前已讀取的 {total} 列中有 {matched} 列符合。計數被中途截斷，因此不顯示每日數據。",
-      "streamLine": "每天 {bytes} 和 {rows} 列。 | 每天 {bytes} 和 {rows} 列。",
       "fieldLine": "每天約 {bytes}，占該串流已儲存位元組的 {share}；{empty} 的列為空。",
       "fieldNoSize": "最新取樣中沒有此欄位的大小。",
       "periodCount": "已依您的權限即時統計過去 {days} 天。位元組數依串流的平均列大小計算。",
       "periodSample": "欄位大小根據 {time} 的取樣估算。",
       "periodVolume": "串流量截至 {time} 的執行。",
-      "dependencies": "將看到較少資料的對象（過去 {days} 天）",
-      "dependenciesWarning": "已儲存物件或查詢會讀取此規則捨棄的資料。規則生效後，它們看到的資料會減少。",
-      "dependenciesNone": "已檢查的內容均未讀取此規則捨棄的資料。",
-      "checked": "已檢查：儀表板、警示、管線，以及過去 {days} 天的查詢。",
-      "checkedObjects": "已檢查：儀表板、警示和管線。",
+      "dependencies": {
+        "stream": "有什麼在使用此指標嗎？",
+        "field": "有什麼在使用此欄位嗎？",
+        "rows": "有什麼在使用這些資料列嗎？"
+      },
+      "dependenciesWarning": {
+        "one": "有。捨棄後，這些項目取得的資料會減少。",
+        "rows": "有。捨棄後，這些項目取得的資料會減少。"
+      },
+      "dependenciesNone": {
+        "one": "沒有。我們沒有發現使用它的項目。",
+        "rows": "沒有。我們沒有發現使用它們的項目。"
+      },
+      "checked": "我們檢查了：儀表板、警示、管線以及最近 {days} 天的搜尋",
+      "checkedObjects": "我們檢查了：儀表板、警示和管線",
       "why": "建議原因：{reason}",
       "reason": {
         "names_field": "使用了規則的欄位",
@@ -42431,17 +42435,16 @@
           "select": "{count} 個查詢選取了該欄位 | {count} 個查詢選取了該欄位"
         }
       },
-      "notChecked": "未檢查：{kinds}",
+      "notChecked": {
+        "one": "我們無法檢查：{list}。捨棄前請自行檢查這些項目。",
+        "rows": "我們無法檢查：{list}。捨棄前請自行檢查這些項目。"
+      },
       "queriesTruncated": "只檢查了最常見的搜尋，較少見的搜尋未檢查。",
       "queryTextsMissing": "未檢查搜尋：用量資料中沒有搜尋文字。",
       "pathTitle": "在哪裡捨棄",
       "atSender": "在傳送端",
       "inPipeline": "在 Pipeline 中",
-      "senderNote": "節省傳輸和計量的擷取量。將該區塊加入傳送端，然後回來並點擊「我已套用」。",
-      "keys": "傳送端的名稱",
-      "keysHelp": "程式碼片段和 Fleet 變更使用右側的名稱。已儲存的名稱可能與傳送端使用的名稱不同；如有不同，請更正。",
-      "storedName": "已儲存的名稱",
-      "senderName": "傳送端的名稱",
+      "senderNote": "將此區塊新增到傳送端，然後按一下「我已套用」。",
       "pipelineNote": "在串流的即時管線中新增條件節點，當這些詞彙中任一為真時保留記錄，然後點擊「我已套用」。資料擷取仍會計量。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
       "tracked": "該規則已在「已套用」中追蹤",
@@ -42471,7 +42474,13 @@
         "countFailed": "計數未完成。重試後才能繼續。",
         "noRows": "串流在最近 {days} 天內沒有列，因此無法檢查規則。"
       },
-      "drop": "捨棄"
+      "drop": "捨棄",
+      "metricLine": "此指標的新資料將不再儲存。每天可節省 {bytes}（{samples} 個樣本）。 | 此指標的新資料將不再儲存。每天可節省 {bytes}（{samples} 個樣本）。",
+      "senderNameMetric": "傳送端的指標名稱",
+      "senderNameField": "傳送端的 {field} 名稱",
+      "senderNameHelp": "如果傳送端使用其他名稱（例如含點的名稱），請在此修改。",
+      "senderNoteCollector": "接著將 {processor} 新增到每個匯出至 OpenObserve 的指標管線。",
+      "senderNotePrometheus": "將 relabel 規則新增到向此處傳送資料的 remote_write。"
     },
     "applied": {
       "kind": {
@@ -42492,11 +42501,16 @@
       "registeredAt": "註冊時間",
       "empty": "沒有被追蹤的規則",
       "effect": "效果",
-      "stop": "停止追蹤",
-      "stopTitle": "停止追蹤此規則？",
-      "stopMessage": "Advisor 將忘記該規則。傳送端或 Pipeline 中的變更會保留；請在那裡復原。",
-      "stopped": "已停止追蹤該規則",
-      "stopFailed": "無法停止追蹤：{message}",
+      "stop": "從清單中移除",
+      "stopTitle": "要將此規則從清單中移除嗎？",
+      "stopMessage": {
+        "collector_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從傳送端的設定中移除該區塊。",
+        "pipeline": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請開啟 Advisor 的管線並在那裡移除該規則。",
+        "pipeline_manual": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請從串流的管線中移除條件或函式。",
+        "fleet": "這不會關閉捨棄。資料仍會被捨棄。 若要關閉，請在 Fleet 中發布該設定的上一個版本。"
+      },
+      "stopped": "已將規則從清單中移除",
+      "stopFailed": "無法將規則從清單中移除：{message}",
       "pending": "待處理",
       "streamDeleted": "串流已刪除",
       "emptyStart": "先在總覽中對某條建議選擇「捨棄」。您套用的每條規則隨後會顯示在這裡。",
@@ -42542,7 +42556,7 @@
       },
       "openFleet": "在 Fleet 中開啟",
       "openPipeline": "開啟管線",
-      "streamDeleted": "串流 {stream} 已刪除，因此沒有可測量的內容。不再需要時，請停止追蹤該規則。",
+      "streamDeleted": "串流 {stream} 已被刪除，因此沒有可測量的內容。不再需要時，請將該規則從清單中移除。",
       "leftBehind": {
         "collector_manual": "該區塊仍保留在傳送端的設定中；如果已沒有傳送端寫入此串流，請在那裡移除。",
         "pipeline_manual": "該條件或函式仍保留在 Pipeline 中，如果建立了同名串流，它會再次生效；如不再需要，請在那裡移除。",

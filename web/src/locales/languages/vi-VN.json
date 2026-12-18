@@ -42314,12 +42314,7 @@
       "pattern": "Mẫu",
       "regex": "Biểu thức chính quy",
       "createsPattern": "Mẫu này đến từ danh sách riêng của Advisor. Mẫu này được thêm vào danh sách mẫu của tổ chức bạn trước.",
-      "policy": "Khi một giá trị khớp",
-      "applyAt": "Áp dụng",
-      "atSearch": "Khi tìm kiếm",
-      "atIngestion": "Khi tiếp nhận dữ liệu",
-      "both": "Cả hai",
-      "note": "Được lưu trong cài đặt của stream theo quyền riêng của nó. Khi tiếp nhận dữ liệu sẽ thay đổi dữ liệu được lưu từ thời điểm này trở đi.",
+      "note": "Được lưu trong cài đặt của luồng. Tiếp nhận chỉ thay đổi dữ liệu được lưu từ bây giờ.",
       "done": "Đã lưu cấu hình che thông tin. Trường này sẽ không còn trong các phát hiện ở lần chạy tiếp theo.",
       "failed": "Không thể lưu cấu hình che thông tin: {message}",
       "redact": "Che thông tin"
@@ -42402,17 +42397,26 @@
       "countLine": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng và {bytes} mỗi ngày.",
       "countLineNoBytes": "{matched} trên {total} dòng trong 7 ngày qua khớp ({share}): khoảng {perDay} dòng mỗi ngày.",
       "countLinePartial": "{matched} trên {total} dòng đã đọc khớp. Việc đếm bị cắt ngang nên không hiển thị số liệu theo ngày.",
-      "streamLine": "{bytes} và {rows} dòng mỗi ngày. | {bytes} và {rows} dòng mỗi ngày.",
       "fieldLine": "Khoảng {bytes} mỗi ngày, chiếm {share} số byte đã lưu của stream; trống ở {empty} số dòng.",
       "fieldNoSize": "Mẫu mới nhất không có kích thước cho trường này.",
       "periodCount": "Được đếm ngay bây giờ trong {days} ngày qua, theo quyền của bạn. Số byte dùng kích thước dòng trung bình của stream.",
       "periodSample": "Kích thước trường được ước tính từ mẫu lúc {time}.",
       "periodVolume": "Khối lượng stream tính đến lần chạy lúc {time}.",
-      "dependencies": "Những gì sẽ thấy ít dữ liệu hơn ({days} ngày qua)",
-      "dependenciesWarning": "Các đối tượng đã lưu hoặc truy vấn đang đọc dữ liệu mà quy tắc này loại bỏ. Chúng sẽ thấy ít dữ liệu hơn khi quy tắc được áp dụng.",
-      "dependenciesNone": "Không có mục nào đã kiểm tra đọc dữ liệu mà quy tắc này loại bỏ.",
-      "checked": "Đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và truy vấn trong {days} ngày qua.",
-      "checkedObjects": "Đã kiểm tra: bảng điều khiển, cảnh báo và pipeline.",
+      "dependencies": {
+        "stream": "Có gì đang dùng chỉ số này không?",
+        "field": "Có gì đang dùng trường này không?",
+        "rows": "Có gì đang dùng các dòng này không?"
+      },
+      "dependenciesWarning": {
+        "one": "Có. Những mục này sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ.",
+        "rows": "Có. Những mục này sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ."
+      },
+      "dependenciesNone": {
+        "one": "Không. Chúng tôi không thấy gì đang dùng mục này.",
+        "rows": "Không. Chúng tôi không thấy gì đang dùng các mục này."
+      },
+      "checked": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo, pipeline và các lượt tìm kiếm trong {days} ngày qua",
+      "checkedObjects": "Chúng tôi đã kiểm tra: bảng điều khiển, cảnh báo và pipeline",
       "why": "Lý do được đề xuất: {reason}",
       "reason": {
         "names_field": "Dùng một trường của quy tắc",
@@ -42436,17 +42440,16 @@
           "select": "{count} truy vấn đã chọn trường | {count} truy vấn đã chọn trường"
         }
       },
-      "notChecked": "Chưa kiểm tra: {kinds}",
+      "notChecked": {
+        "one": "Chúng tôi không thể kiểm tra: {list}. Hãy tự kiểm tra trước khi loại bỏ.",
+        "rows": "Chúng tôi không thể kiểm tra: {list}. Hãy tự kiểm tra trước khi loại bỏ."
+      },
       "queriesTruncated": "Chỉ kiểm tra các truy vấn tìm kiếm thường gặp nhất; các truy vấn hiếm hơn thì không.",
       "queryTextsMissing": "Chưa kiểm tra các truy vấn tìm kiếm: dữ liệu sử dụng không có văn bản truy vấn.",
       "pathTitle": "Nơi loại bỏ",
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
-      "senderNote": "Tiết kiệm băng thông truyền và lượng ingest bị tính phí. Thêm khối này vào bên gửi, sau đó quay lại và nhấp Tôi đã áp dụng.",
-      "keys": "Tên tại bên gửi",
-      "keysHelp": "Đoạn mã và thay đổi Fleet dùng các tên ở bên phải. Tên đã lưu có thể khác với tên mà bên gửi của bạn dùng; nếu vậy, hãy sửa lại.",
-      "storedName": "Tên đã lưu",
-      "senderName": "Tên tại bên gửi",
+      "senderNote": "Thêm khối này vào bên gửi của bạn, rồi nhấp “Tôi đã áp dụng”.",
       "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng, sau đó nhấp vào Tôi đã áp dụng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
@@ -42476,7 +42479,13 @@
         "countFailed": "Việc đếm chưa hoàn tất. Hãy thử lại để tiếp tục.",
         "noRows": "Stream không có dòng nào trong {days} ngày qua, nên không thể kiểm tra quy tắc."
       },
-      "drop": "Loại bỏ"
+      "drop": "Loại bỏ",
+      "metricLine": "Dữ liệu mới của chỉ số này sẽ không còn được lưu trữ. Điều này tiết kiệm {bytes} ({samples} mẫu) mỗi ngày. | Dữ liệu mới của chỉ số này sẽ không còn được lưu trữ. Điều này tiết kiệm {bytes} ({samples} mẫu) mỗi ngày.",
+      "senderNameMetric": "Tên chỉ số ở bên gửi",
+      "senderNameField": "Tên của {field} ở bên gửi",
+      "senderNameHelp": "Hãy đổi tên này nếu bên gửi của bạn dùng tên khác, ví dụ tên có dấu chấm.",
+      "senderNoteCollector": "Sau đó thêm {processor} vào mỗi pipeline chỉ số xuất sang OpenObserve.",
+      "senderNotePrometheus": "Thêm quy tắc relabel vào remote_write đang gửi dữ liệu đến đây."
     },
     "applied": {
       "kind": {
@@ -42497,11 +42506,16 @@
       "registeredAt": "Đăng ký lúc",
       "empty": "Không có quy tắc nào được theo dõi",
       "effect": "Hiệu quả",
-      "stop": "Ngừng theo dõi",
-      "stopTitle": "Ngừng theo dõi quy tắc này?",
-      "stopMessage": "Advisor sẽ quên quy tắc. Thay đổi ở bên gửi hoặc trong pipeline vẫn giữ nguyên; hãy hoàn tác ở đó.",
-      "stopped": "Đã ngừng theo dõi quy tắc",
-      "stopFailed": "Không thể ngừng theo dõi: {message}",
+      "stop": "Xóa khỏi danh sách",
+      "stopTitle": "Xóa quy tắc này khỏi danh sách?",
+      "stopMessage": {
+        "collector_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa khối khỏi cấu hình của bên gửi.",
+        "pipeline": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy mở pipeline của Advisor và xóa quy tắc ở đó.",
+        "pipeline_manual": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xóa điều kiện hoặc hàm khỏi pipeline của luồng.",
+        "fleet": "Việc này không tắt việc loại bỏ. Dữ liệu vẫn sẽ bị loại bỏ. Để tắt, hãy xuất bản phiên bản trước của cấu hình trong Fleet."
+      },
+      "stopped": "Đã xóa quy tắc khỏi danh sách",
+      "stopFailed": "Không thể xóa quy tắc khỏi danh sách: {message}",
       "pending": "Đang chờ",
       "streamDeleted": "Đã xóa stream",
       "emptyStart": "Bắt đầu bằng Loại bỏ trên một đề xuất trong Tổng quan. Mỗi quy tắc bạn áp dụng sẽ xuất hiện ở đây.",
@@ -42547,7 +42561,7 @@
       },
       "openFleet": "Mở trong Fleet",
       "openPipeline": "Mở pipeline",
-      "streamDeleted": "Stream {stream} đã bị xóa nên không có gì để đo. Hãy ngừng theo dõi quy tắc khi bạn không còn cần đến nó.",
+      "streamDeleted": "Luồng {stream} đã bị xóa nên không có gì để đo. Hãy xóa quy tắc khỏi danh sách khi bạn không còn cần đến nó.",
       "leftBehind": {
         "collector_manual": "Khối vẫn nằm trong cấu hình của bên gửi; hãy xóa ở đó nếu không còn bên gửi nào ghi vào stream này.",
         "pipeline_manual": "Điều kiện hoặc hàm vẫn nằm trong pipeline, và sẽ hoạt động lại nếu một stream có tên này được tạo; hãy xóa ở đó nếu bạn không còn cần đến.",

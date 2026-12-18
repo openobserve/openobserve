@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-dependencies">
     <AdvisorSectionTitle :outdated="outdated">{{
-      t("telemetryAdvisor.rule.dependencies", { days: dependencies.window_days })
+      t(`telemetryAdvisor.rule.dependencies.${kind}`)
     }}</AdvisorSectionTitle>
     <OBanner
       v-if="affected"
@@ -25,10 +25,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       dense
       data-test="telemetry-advisor-rule-dependencies-warning"
     >
-      {{ t("telemetryAdvisor.rule.dependenciesWarning") }}
+      {{ t(`telemetryAdvisor.rule.dependenciesWarning.${kind === "rows" ? "rows" : "one"}`) }}
     </OBanner>
     <OText v-else variant="body" as="p" data-test="telemetry-advisor-rule-dependencies-none">
-      {{ t("telemetryAdvisor.rule.dependenciesNone") }}
+      {{ t(`telemetryAdvisor.rule.dependenciesNone.${kind === "rows" ? "rows" : "one"}`) }}
     </OText>
 
     <OTable
@@ -102,7 +102,7 @@ const props = defineProps<{
   outdated?: boolean;
 }>();
 
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
 const orgId = useOrgId();
 type ObjectRow = DependencyView["objects"][number];
 type CountKey =
@@ -199,8 +199,14 @@ const countLines = computed(() => {
   if (d.queries_truncated) lines.push(t("telemetryAdvisor.rule.queriesTruncated"));
   if (d.query_texts_missing) lines.push(t("telemetryAdvisor.rule.queryTextsMissing"));
   if (d.not_checked.length) {
-    const kinds = raw(d.not_checked.map(kindLabel).join(", "));
-    lines.push(t("telemetryAdvisor.rule.notChecked", { kinds }));
+    const list = new Intl.ListFormat(locale.value, { type: "conjunction" }).format(
+      d.not_checked.map((kind) => String(kindLabel(kind))),
+    );
+    lines.push(
+      t(`telemetryAdvisor.rule.notChecked.${props.kind === "rows" ? "rows" : "one"}`, {
+        list: raw(list),
+      }),
+    );
   }
   return lines;
 });
