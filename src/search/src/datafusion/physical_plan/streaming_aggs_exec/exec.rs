@@ -21,7 +21,7 @@ use datafusion::{
         tree_node::{TreeNode, TreeNodeRecursion},
     },
     execution::{SendableRecordBatchStream, TaskContext},
-    physical_expr::PhysicalExpr,
+    physical_expr::{EquivalenceProperties, PhysicalExpr},
     physical_plan::{
         DisplayAs, DisplayFormatType, ExecutionPlan, ExecutionPlanProperties, Partitioning,
         PlanProperties,
@@ -52,14 +52,16 @@ pub struct StreamingAggsExec {
 }
 
 impl StreamingAggsExec {
+    /// `eq_properties` are those of the cache point this node replaces.
     pub fn new(
         slice: StreamingAggsSlice,
         cached_files: Vec<String>,
         input: Arc<dyn ExecutionPlan>,
+        eq_properties: EquivalenceProperties,
     ) -> Self {
         let input_partitions = input.output_partitioning().partition_count();
         let cached_partitions = usize::from(slice.is_complete_hit() || !cached_files.is_empty());
-        let cache = Self::compute_properties(&input, cached_partitions + input_partitions);
+        let cache = Self::compute_properties(eq_properties, cached_partitions + input_partitions);
 
         Self {
             slice,
@@ -84,11 +86,10 @@ impl StreamingAggsExec {
     }
 
     fn compute_properties(
-        input: &Arc<dyn ExecutionPlan>,
+        mut eq_properties: EquivalenceProperties,
         n_partitions: usize,
     ) -> Arc<PlanProperties> {
-        // Cached partitions come from the same query, so the input's constants hold for them too
-        let mut eq_properties = input.equivalence_properties().clone();
+        // A complete hit has no input to read them from, and window files share the query's SQL.
         eq_properties.clear_orderings();
         eq_properties.clear_per_partition_constants();
         Arc::new(PlanProperties::new(
@@ -155,6 +156,7 @@ impl ExecutionPlan for StreamingAggsExec {
             self.slice.clone(),
             self.cached_files.clone(),
             Arc::clone(input),
+            self.cache.eq_properties.clone(),
         )))
     }
 
@@ -217,6 +219,7 @@ mod tests {
     };
     use datafusion::{
         datasource::memory::MemorySourceConfig,
+        physical_expr::{AcrossPartitions, ConstExpr, expressions::Column},
         physical_plan::{ChildrenPropertiesMode, ReplaceChildrenOptions, empty::EmptyExec},
     };
     use futures::StreamExt;
@@ -224,10 +227,21 @@ mod tests {
     use super::*;
     use crate::datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsState;
 
+    fn schema() -> Arc<Schema> {
+        Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]))
+    }
+
     fn exec(files: usize, complete_hit: bool) -> StreamingAggsExec {
-        let schema = Arc::new(Schema::new(vec![Field::new("c", DataType::Int64, false)]));
+        exec_with(files, complete_hit, EquivalenceProperties::new(schema()))
+    }
+
+    fn exec_with(
+        files: usize,
+        complete_hit: bool,
+        eq_properties: EquivalenceProperties,
+    ) -> StreamingAggsExec {
         let input_partitions = if complete_hit { 0 } else { 3 };
-        let input = Arc::new(EmptyExec::new(schema).with_partitions(input_partitions));
+        let input = Arc::new(EmptyExec::new(schema()).with_partitions(input_partitions));
         let files = (0..files).map(|i| format!("{i}.arrow")).collect::<Vec<_>>();
         let source = if complete_hit {
             SliceSource::Cached(files.clone())
@@ -245,7 +259,7 @@ mod tests {
             source,
             slice_only: false,
         };
-        StreamingAggsExec::new(slice, files, input)
+        StreamingAggsExec::new(slice, files, input, eq_properties)
     }
 
     #[test]
@@ -257,6 +271,28 @@ mod tests {
         assert_eq!(partitions(exec(2, false)), 4);
         assert_eq!(partitions(exec(2, true)), 1);
         assert_eq!(partitions(exec(0, true)), 1);
+    }
+
+    #[test]
+    fn test_complete_hit_keeps_its_constants_when_the_child_is_replaced() {
+        let column: Arc<dyn PhysicalExpr> = Arc::new(Column::new("c", 0));
+        let mut eq_properties = EquivalenceProperties::new(schema());
+        eq_properties
+            .add_constants([ConstExpr::new(column, AcrossPartitions::Uniform(None))])
+            .unwrap();
+        let complete_hit: Arc<dyn ExecutionPlan> = Arc::new(exec_with(0, true, eq_properties));
+        assert_eq!(complete_hit.equivalence_properties().constants().len(), 1);
+
+        let child = Arc::new(EmptyExec::new(schema()).with_partitions(0));
+        let options = ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute);
+        let replaced = complete_hit.replace_children(vec![child], options).unwrap();
+
+        let constants = replaced.equivalence_properties().constants();
+        assert_eq!(constants.len(), 1);
+        assert_eq!(
+            constants[0].across_partitions,
+            AcrossPartitions::Uniform(None)
+        );
     }
 
     #[tokio::test]
