@@ -16,10 +16,7 @@
 pub mod deferred;
 mod migrations;
 
-use std::{
-    cmp::Ordering,
-    time::{Duration, Instant},
-};
+use std::{cmp::Ordering, time::Duration};
 
 use config::{
     DEFAULT_ORG,
@@ -810,7 +807,6 @@ async fn sweep_default_folders_once(
 }
 
 async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) -> Vec<&'static str> {
-    let started = Instant::now();
     let orgs = match crate::organization::list_all_orgs(None).await {
         Ok(orgs) => orgs
             .into_iter()
@@ -827,49 +823,36 @@ async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) ->
         "[OFGA:Local] default folder sweep attempt {attempt} started: {folder_types:?} over {} orgs",
         orgs.len()
     );
-    let mut failed = Vec::new();
-    for folder_type in folder_types {
-        if !default_folder_type_pass(folder_type, &orgs, attempt).await {
-            failed.push(folder_type);
-        }
-    }
-    log::info!(
-        "[OFGA:Local] default folder sweep attempt {attempt} done in {:.1?}, failed: {failed:?}",
-        started.elapsed()
-    );
-    failed
-}
-
-/// Sweeps one folder type and logs its outcome; false when it failed.
-async fn default_folder_type_pass(
-    folder_type: &'static str,
-    orgs: &[String],
-    attempt: usize,
-) -> bool {
-    let started = Instant::now();
-    let pass = o2_openfga::authorizer::authz::sweep_default_folders(&[folder_type], orgs)
+    let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
         .await
-        .and_then(|mut passes| {
-            passes.pop().map_or_else(
-                || Err(anyhow::anyhow!("the sweep returned no result")),
-                |(_, pass)| pass,
-            )
-        });
-    let elapsed = started.elapsed();
-    match pass {
-        Ok(changed) => {
-            log::info!(
-                "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt}: {changed} tuples changed in {elapsed:.1?}"
-            );
-            true
-        }
+    {
+        Ok(passes) => passes,
         Err(e) => {
             log::error!(
-                "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed after {elapsed:.1?}: {e}"
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt} failed: {e}"
             );
-            false
+            return folder_types;
+        }
+    };
+    let mut failed = Vec::new();
+    for (folder_type, pass) in passes {
+        match pass {
+            Ok(0) => {}
+            Ok(changed) => {
+                log::info!(
+                    "[OFGA:Local] default folder sweep changed {changed} {folder_type} tuples"
+                )
+            }
+            Err(e) => {
+                log::error!(
+                    "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed: {e}"
+                );
+                failed.push(folder_type);
+            }
         }
     }
+    log::info!("[OFGA:Local] default folder sweep attempt {attempt} done, failed: {failed:?}");
+    failed
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
