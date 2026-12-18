@@ -4461,7 +4461,8 @@
     "memberAllChanged": "すでに {count} 人が {org} のメンバーです。現在は {count} 人全員が {role} です。",
     "memberShowList": "リストを表示",
     "notInvitedHeader": "{count} 人のユーザーは招待されませんでした | {count} 人のユーザーは招待されませんでした",
-    "notInvitedFreeOrgLimit": "すでに {limit} 個の無料組織に所属しています: {emails} | すでに {limit} 個の無料組織に所属しています: {emails}",
+    "notInvitedFreeOrgLimit": "別の無料組織には招待できません: {emails}",
+    "notInvitedFreeOrgLimitWhy": "1人が所属できる無料組織は最大{limit}個で、+タグや大文字小文字の違いだけのメールアドレスは同一人物として扱われます。無料組織からの退出を依頼するか、有料組織から招待してください。 | 1人が所属できる無料組織は最大{limit}個で、+タグや大文字小文字の違いだけのメールアドレスは同一人物として扱われます。無料組織からの退出を依頼するか、有料組織から招待してください。",
     "notInvitedDomain": "メールドメインが許可されていません: {emails} | メールドメインが許可されていません: {emails}",
     "notInvitedInvalid": "有効なメールアドレスではありません: {emails} | 有効なメールアドレスではありません: {emails}",
     "notInvitedOther": "招待されていません: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "指数"
     }
   },
+  "supportSessions": {
+    "title": "サポートセッション",
+    "navDesc": "承認者が設定する、トラブルシューティング用の期間限定ルートアクセス。",
+    "subtitle": "トラブルシューティング用の期間限定ルートアクセス。時間数は承認者が設定し、すべての操作はあなたのメールアドレスで記録されます。",
+    "actionFailed": "リクエストを完了できませんでした。もう一度お試しください。",
+    "request": {
+      "title": "サポートセッションをリクエスト",
+      "description": "承認者が設定した時間数(1〜8)で、すべての組織におけるルートアクセス。",
+      "org": "組織",
+      "orgPlaceholder": "組織を選択",
+      "orgHelp": "リクエストとともに記録されます。セッションはここで開始されます。",
+      "orgsFailed": "組織を読み込めませんでした。",
+      "orgsRetry": "再試行",
+      "orgRequired": "組織を選択してください。",
+      "reason": "理由",
+      "reasonPlaceholder": "実施したい内容とその理由(例: チケット番号と必要な時間)",
+      "reasonHelp": "承認者がこれを読みます。セッションストリップにも表示されます。",
+      "reasonShort": "10文字以上入力してください。",
+      "reasonLong": "500文字以内で入力してください。",
+      "footnote": "通知は送信されません。送信後、承認者に伝えてください。",
+      "send": "リクエストを送信",
+      "sent": "リクエストを送信しました。通知は送信されないため、承認者に伝えてください。"
+    },
+    "open": {
+      "title": "未完了のリクエスト",
+      "descEveryone": "全員の待機中・承認済み・実行中のリクエスト。",
+      "descOwn": "あなたの待機中・承認済み・実行中のリクエスト。",
+      "emptyEveryone": "待機中または実行中のものはありません。",
+      "emptyOwn": "未完了のリクエストはありません。上記から送信してください。"
+    },
+    "closed": {
+      "title": "過去24時間にクローズしたもの",
+      "descEveryone": "終了および期限切れのリクエスト(監査ログから)。",
+      "descOwn": "あなたの終了および期限切れのリクエスト(監査ログから)。",
+      "empty": "過去24時間にクローズしたものはありません。",
+      "loadFailed": "クローズしたリクエストを読み込めませんでした。",
+      "openAuditLog": "監査ログを開く",
+      "ended": "終了",
+      "expired": "期限切れ",
+      "endedBy": "{who} による、{time}",
+      "endedByYou": "あなたによる、{time}",
+      "notApproved": "時間内に承認されず、{time}",
+      "neverStarted": "承認済み、未開始、{time}",
+      "lastActive": "最終アクティブ {time}",
+      "requestAgain": "もう一度リクエスト"
+    },
+    "column": {
+      "requestedBy": "リクエスト元",
+      "organization": "組織",
+      "reason": "理由",
+      "state": "状態",
+      "time": "時刻",
+      "outcome": "結果"
+    },
+    "you": "あなた",
+    "state": {
+      "pending": "承認待ち",
+      "approved": "承認済み · {hours} 時間",
+      "active": "アクティブ"
+    },
+    "time": {
+      "pending": "{time}に期限切れ",
+      "pendingNote": "承認されない場合",
+      "ends": "{time}に終了",
+      "notStarted": "· 未開始",
+      "left": "· 残り{left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h}時間{m}分",
+      "minutes": "{m}分",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "承認",
+    "end": "終了",
+    "start": "セッションを開始",
+    "startDialog": {
+      "title": "サポートセッションを開始",
+      "body": "このブラウザーは、{time}までご自身のサインインからrootセッションに切り替わります。{org}に移動します。セッションが終了すると、再度サインインが必要です。",
+      "ends": "終了",
+      "endsValue": "{time} · 今から{left}"
+    },
+    "approveDialog": {
+      "title": "サポートセッションを承認",
+      "sent": "送信済み",
+      "sentValue": "{sent} · 承認されない場合{time}に期限切れ",
+      "hours": "時間",
+      "hoursOption": "{hours}時間",
+      "custom": "カスタム",
+      "customHours": "時間",
+      "hoursUnit": "時間",
+      "help": "時間は承認時点からカウントされ、セッションの開始が遅れても変わりません。",
+      "helpEnds": "{time}に終了します。時間は承認時点からカウントされ、セッションの開始が遅れても変わりません。",
+      "hoursInvalid": "1から8までの整数で時間を入力してください。",
+      "note": "セッションはすべての組織でroot権限を持ちます。早期終了は開始後にのみ可能です。",
+      "approved": "{hours}時間承認されました。{time}に終了します。 | {hours}時間承認されました。{time}に終了します。"
+    },
+    "endDialog": {
+      "title": "サポートセッションを終了",
+      "body": "{email}は次の操作時にrootアクセスを失います。すでにストリーミング中のレスポンスは完了します。この操作は元に戻せません。",
+      "confirm": "セッションを終了",
+      "ended": "{email}のセッションを終了しました。"
+    },
+    "notice": {
+      "unavailable": "サポートセッションは利用できません",
+      "loadFailed": "サポートセッションを読み込めませんでした",
+      "loadFailedText": "実行中のセッションには影響しません。",
+      "signOut": "サインアウト",
+      "endSession": "セッションを終了",
+      "retry": "再試行"
+    },
+    "strip": {
+      "rootAs": "{email}としてのroot",
+      "timeLeft": "残り{left}",
+      "underFive": "残り5分",
+      "endSession": "セッションを終了",
+      "details": "サポートセッション",
+      "actingAs": "代理実行",
+      "actingAsValue": "root、{email}として記録",
+      "organization": "組織",
+      "reason": "理由",
+      "ends": "終了",
+      "endsValue": "{time} · 残り{left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "サポートセッションが終了しました",
+      "endedShort": "終了",
+      "endedSub": "作業を続けるにはサインインしてください",
+      "endTitle": "サポートセッションを終了",
+      "endBody": "Root としての操作を停止し、サインアウトされます。戻るには、サインインして新しいリクエストを送信してください。"
+    },
+    "ended": {
+      "title": "サポートセッションが終了しました",
+      "body": "サポートセッションが終了しました。サインインして新しいリクエストを送信してください。",
+      "signIn": "サインイン"
+    }
+  },
   "passwordPolicy": {
     "complexity": "複雑さ",
     "complexityDesc": "新しいパスワードすべてに必要な条件です。",
@@ -28797,6 +28933,7 @@
     "reportDetail": "レポート",
     "sharedChat": "共有チャット",
     "passwordPolicy": "パスワードポリシー",
+    "supportSessions": "サポートセッション",
     "dashboardTvPlaylist": "TV プレイリスト",
     "loginCallback": "ログインコールバック",
     "slackOAuthCallback": "Slackに接続中",

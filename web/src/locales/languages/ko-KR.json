@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count}명은 이미 {org}의 멤버입니다. 이제 {count}명 모두 {role}입니다.",
     "memberShowList": "목록 표시",
     "notInvitedHeader": "{count}명의 사용자가 초대되지 않았습니다 | {count}명의 사용자가 초대되지 않았습니다",
-    "notInvitedFreeOrgLimit": "이미 {limit}개의 무료 조직에 속해 있음: {emails} | 이미 {limit}개의 무료 조직에 속해 있음: {emails}",
+    "notInvitedFreeOrgLimit": "다른 무료 조직에 초대할 수 없습니다: {emails}",
+    "notInvitedFreeOrgLimitWhy": "한 사람은 최대 {limit}개의 무료 조직에 속할 수 있으며, +태그나 대소문자만 다른 주소는 한 사람으로 간주됩니다. 해당 사용자에게 무료 조직에서 나가 달라고 요청하거나 유료 조직에서 초대하세요. | 한 사람은 최대 {limit}개의 무료 조직에 속할 수 있으며, +태그나 대소문자만 다른 주소는 한 사람으로 간주됩니다. 해당 사용자에게 무료 조직에서 나가 달라고 요청하거나 유료 조직에서 초대하세요.",
     "notInvitedDomain": "허용되지 않는 이메일 도메인: {emails} | 허용되지 않는 이메일 도메인: {emails}",
     "notInvitedInvalid": "유효하지 않은 이메일 주소: {emails} | 유효하지 않은 이메일 주소: {emails}",
     "notInvitedOther": "초대되지 않음: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "지수"
     }
   },
+  "supportSessions": {
+    "title": "지원 세션",
+    "navDesc": "승인자가 설정하는 문제 해결용 시간 제한 루트 액세스입니다.",
+    "subtitle": "문제 해결을 위한 시간 제한 루트 액세스입니다. 승인자가 시간을 설정하며, 모든 내용은 귀하의 이메일로 기록됩니다.",
+    "actionFailed": "요청을 완료할 수 없습니다. 다시 시도하세요.",
+    "request": {
+      "title": "지원 세션 요청",
+      "description": "승인자가 설정한 시간(1~8시간) 동안 모든 조직에 루트 액세스 권한이 부여됩니다.",
+      "org": "조직",
+      "orgPlaceholder": "조직 선택",
+      "orgHelp": "요청과 함께 기록됩니다. 세션은 여기에서 열립니다.",
+      "orgsFailed": "조직을 불러올 수 없습니다.",
+      "orgsRetry": "다시 시도",
+      "orgRequired": "조직을 선택하세요.",
+      "reason": "사유",
+      "reasonPlaceholder": "수행할 작업과 그 이유를 입력하세요. 예: 티켓 번호 및 필요한 시간",
+      "reasonHelp": "승인자가 이 내용을 읽습니다. 세션 스트립에도 표시됩니다.",
+      "reasonShort": "최소 10자를 입력하세요.",
+      "reasonLong": "500자 이하로 입력하세요.",
+      "footnote": "아무에게도 알림이 전송되지 않습니다. 요청을 보낸 후 승인자에게 알려주세요.",
+      "send": "요청 보내기",
+      "sent": "요청이 전송되었습니다. 아무에게도 알림이 전송되지 않으므로 승인자에게 알려주세요."
+    },
+    "open": {
+      "title": "진행 중인 요청",
+      "descEveryone": "모든 사용자의 대기, 승인 및 실행 중인 요청입니다.",
+      "descOwn": "내 대기 중, 승인됨, 실행 중인 요청입니다.",
+      "emptyEveryone": "대기 중이거나 실행 중인 요청이 없습니다.",
+      "emptyOwn": "진행 중인 요청이 없습니다. 위에서 요청을 보내세요."
+    },
+    "closed": {
+      "title": "최근 24시간 내 종료된 요청",
+      "descEveryone": "감사 로그의 종료 및 만료된 요청입니다.",
+      "descOwn": "감사 로그의 내 종료 및 만료된 요청입니다.",
+      "empty": "최근 24시간 내 종료된 요청이 없습니다.",
+      "loadFailed": "종료된 요청을 불러올 수 없습니다.",
+      "openAuditLog": "감사 로그 열기",
+      "ended": "종료됨",
+      "expired": "만료됨",
+      "endedBy": "{who}에 의한 종료, {time}",
+      "endedByYou": "내가 종료, {time}",
+      "notApproved": "시간 내에 승인되지 않음, {time}",
+      "neverStarted": "승인되었으나 시작되지 않음, {time}",
+      "lastActive": "마지막 활동 {time}",
+      "requestAgain": "다시 요청"
+    },
+    "column": {
+      "requestedBy": "요청자",
+      "organization": "조직",
+      "reason": "사유",
+      "state": "상태",
+      "time": "시간",
+      "outcome": "결과"
+    },
+    "you": "나",
+    "state": {
+      "pending": "승인 대기 중",
+      "approved": "승인됨 · {hours}시간",
+      "active": "활성"
+    },
+    "time": {
+      "pending": "{time}에 만료",
+      "pendingNote": "승인되지 않으면",
+      "ends": "{time}에 종료",
+      "notStarted": "· 시작 전",
+      "left": "· {left} 남음"
+    },
+    "duration": {
+      "hoursMinutes": "{h}시간 {m}분",
+      "minutes": "{m}분",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "승인",
+    "end": "종료",
+    "start": "세션 시작",
+    "startDialog": {
+      "title": "지원 세션 시작",
+      "body": "이 브라우저는 {time}까지 내 계정 로그인에서 루트 세션으로 전환됩니다. {org}에 진입하게 됩니다. 세션이 종료되면 다시 로그인해야 합니다.",
+      "ends": "종료",
+      "endsValue": "{time} · 지금부터 {left}"
+    },
+    "approveDialog": {
+      "title": "지원 세션 승인",
+      "sent": "전송됨",
+      "sentValue": "{sent} · 승인되지 않으면 {time}에 만료",
+      "hours": "시간",
+      "hoursOption": "{hours}시간",
+      "custom": "사용자 지정",
+      "customHours": "시간",
+      "hoursUnit": "시간",
+      "help": "시간은 세션이 나중에 시작되더라도 승인 시점부터 계산됩니다.",
+      "helpEnds": "{time}에 종료됩니다. 시간은 세션이 나중에 시작되더라도 승인 시점부터 계산됩니다.",
+      "hoursInvalid": "1에서 8 사이의 정수 시간을 입력하세요.",
+      "note": "이 세션은 모든 조직에서 루트 권한을 가집니다. 조기 종료는 세션이 시작된 후에만 가능합니다.",
+      "approved": "{hours}시간 동안 승인되었습니다. {time}에 종료됩니다. | {hours}시간 동안 승인되었습니다. {time}에 종료됩니다."
+    },
+    "endDialog": {
+      "title": "지원 세션 종료",
+      "body": "{email}의 루트 액세스는 다음 작업 시 해제됩니다. 이미 스트리밍 중인 응답은 완료됩니다. 이 작업은 되돌릴 수 없습니다.",
+      "confirm": "세션 종료",
+      "ended": "{email}의 세션을 종료했습니다."
+    },
+    "notice": {
+      "unavailable": "지원 세션을 사용할 수 없습니다",
+      "loadFailed": "지원 세션을 불러올 수 없습니다",
+      "loadFailedText": "실행 중인 세션은 영향을 받지 않습니다.",
+      "signOut": "로그아웃",
+      "endSession": "세션 종료",
+      "retry": "다시 시도"
+    },
+    "strip": {
+      "rootAs": "루트 권한 · {email}",
+      "timeLeft": "{left} 남음",
+      "underFive": "5분 남음",
+      "endSession": "세션 종료",
+      "details": "지원 세션",
+      "actingAs": "활동 계정",
+      "actingAsValue": "루트, {email}(으)로 기록됨",
+      "organization": "조직",
+      "reason": "사유",
+      "ends": "종료",
+      "endsValue": "{time} · {left} 남음",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "지원 세션이 종료되었습니다",
+      "endedShort": "종료됨",
+      "endedSub": "계속하려면 로그인하세요",
+      "endTitle": "지원 세션 종료",
+      "endBody": "루트 권한으로 작동하는 것이 중지되고 로그아웃됩니다. 다시 돌아오려면 로그인한 후 새 요청을 보내세요."
+    },
+    "ended": {
+      "title": "지원 세션이 종료되었습니다",
+      "body": "지원 세션이 종료되었습니다. 로그인한 후 새 요청을 보내세요.",
+      "signIn": "로그인"
+    }
+  },
   "passwordPolicy": {
     "complexity": "복잡도",
     "complexityDesc": "모든 새 비밀번호에 필요한 조건입니다.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "보고서",
     "sharedChat": "공유 채팅",
     "passwordPolicy": "비밀번호 정책",
+    "supportSessions": "지원 세션",
     "dashboardTvPlaylist": "TV 재생 목록",
     "loginCallback": "로그인 콜백",
     "slackOAuthCallback": "Slack 연결 중",

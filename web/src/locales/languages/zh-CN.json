@@ -4461,7 +4461,8 @@
     "memberAllChanged": "其中 {count} 位已是 {org} 的成员。现在全部 {count} 位均为 {role}。",
     "memberShowList": "显示列表",
     "notInvitedHeader": "{count} 位用户未被邀请 | {count} 位用户未被邀请",
-    "notInvitedFreeOrgLimit": "已加入 {limit} 个免费组织：{emails} | 已加入 {limit} 个免费组织：{emails}",
+    "notInvitedFreeOrgLimit": "无法受邀加入另一个免费组织：{emails}",
+    "notInvitedFreeOrgLimitWhy": "一个人最多可加入 {limit} 个免费组织，仅在 +tag 或字母大小写上不同的地址视为同一个人。请让对方退出一个免费组织，或从付费组织邀请对方。 | 一个人最多可加入 {limit} 个免费组织，仅在 +tag 或字母大小写上不同的地址视为同一个人。请让对方退出一个免费组织，或从付费组织邀请对方。",
     "notInvitedDomain": "不允许的邮箱域名：{emails} | 不允许的邮箱域名：{emails}",
     "notInvitedInvalid": "无效的邮箱地址：{emails} | 无效的邮箱地址：{emails}",
     "notInvitedOther": "未被邀请：{emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "指数"
     }
   },
+  "supportSessions": {
+    "title": "支持会话",
+    "navDesc": "用于故障排查的限时 root 访问权限，由审批人设置。",
+    "subtitle": "用于故障排查的限时 root 访问权限。时长由审批人设置；所有操作都会记录在您的邮箱名下。",
+    "actionFailed": "无法完成该请求。请重试。",
+    "request": {
+      "title": "申请支持会话",
+      "description": "在所有组织中拥有 root 访问权限，时长由审批人设置（1 至 8 小时）。",
+      "org": "组织",
+      "orgPlaceholder": "选择组织",
+      "orgHelp": "随请求一并记录。会话将在此处开启。",
+      "orgsFailed": "无法加载组织。",
+      "orgsRetry": "重试",
+      "orgRequired": "请选择组织。",
+      "reason": "原因",
+      "reasonPlaceholder": "您需要做什么以及原因，例如工单号以及需要多长时间",
+      "reasonHelp": "审批人会阅读此内容。它也会显示在您的会话栏中。",
+      "reasonShort": "请输入至少 10 个字符。",
+      "reasonLong": "请使用不超过 500 个字符。",
+      "footnote": "不会通知任何人。发送后请告知审批人。",
+      "send": "发送请求",
+      "sent": "请求已发送。不会通知任何人，因此请告知审批人。"
+    },
+    "open": {
+      "title": "未关闭请求",
+      "descEveryone": "所有人的等待中、已批准和运行中的请求。",
+      "descOwn": "您的等待中、已批准和运行中的请求。",
+      "emptyEveryone": "没有等待中或运行中的请求。",
+      "emptyOwn": "没有未关闭请求。请在上方发送请求。"
+    },
+    "closed": {
+      "title": "过去 24 小时内关闭的请求",
+      "descEveryone": "来自审计日志的已结束和已过期请求。",
+      "descOwn": "您的已结束和已过期请求，来自审计日志。",
+      "empty": "过去 24 小时内没有关闭的请求。",
+      "loadFailed": "无法加载已关闭的请求。",
+      "openAuditLog": "打开审计日志",
+      "ended": "已结束",
+      "expired": "已过期",
+      "endedBy": "由 {who} 结束，{time}",
+      "endedByYou": "由您结束，{time}",
+      "notApproved": "未及时批准，{time}",
+      "neverStarted": "已批准但从未开始，{time}",
+      "lastActive": "最后活跃于 {time}",
+      "requestAgain": "再次申请"
+    },
+    "column": {
+      "requestedBy": "申请人",
+      "organization": "组织",
+      "reason": "原因",
+      "state": "状态",
+      "time": "时间",
+      "outcome": "结果"
+    },
+    "you": "您",
+    "state": {
+      "pending": "等待批准",
+      "approved": "已批准 · {hours} 小时",
+      "active": "进行中"
+    },
+    "time": {
+      "pending": "过期时间 {time}",
+      "pendingNote": "如未批准",
+      "ends": "结束时间 {time}",
+      "notStarted": "· 未开始",
+      "left": "· 剩余 {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} 小时 {m} 分钟",
+      "minutes": "{m} 分钟",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "批准",
+    "end": "结束",
+    "start": "开始会话",
+    "startDialog": {
+      "title": "开始支持会话",
+      "body": "此浏览器将从您自己的登录切换为 root 会话，直到 {time}。您将进入 {org}。会话结束后，您需要重新登录。",
+      "ends": "结束时间",
+      "endsValue": "{time} · {left} 后"
+    },
+    "approveDialog": {
+      "title": "批准支持会话",
+      "sent": "发送时间",
+      "sentValue": "{sent} · 如未批准，将于 {time} 过期",
+      "hours": "小时",
+      "hoursOption": "{hours} 小时",
+      "custom": "自定义",
+      "customHours": "小时",
+      "hoursUnit": "小时",
+      "help": "时间从批准时开始计算，即使会话稍后开始。",
+      "helpEnds": "将于 {time} 结束。时间从批准时开始计算，即使会话稍后开始。",
+      "hoursInvalid": "请输入 1 到 8 之间的整数小时数。",
+      "note": "该会话在所有组织中均具有 root 权限。只有在会话开始后才能提前结束。",
+      "approved": "已批准 {hours} 小时。将于 {time} 结束。 | 已批准 {hours} 小时。将于 {time} 结束。"
+    },
+    "endDialog": {
+      "title": "结束支持会话",
+      "body": "{email} 将在其下一次操作时失去 root 访问权限。已在流式传输的响应会继续完成。此操作无法撤销。",
+      "confirm": "结束会话",
+      "ended": "已结束 {email} 的会话。"
+    },
+    "notice": {
+      "unavailable": "支持会话不可用",
+      "loadFailed": "无法加载支持会话",
+      "loadFailedText": "正在运行的会话不受影响。",
+      "signOut": "退出",
+      "endSession": "结束会话",
+      "retry": "重试"
+    },
+    "strip": {
+      "rootAs": "以 root 身份：{email}",
+      "timeLeft": "剩余 {left}",
+      "underFive": "剩余 5 分钟",
+      "endSession": "结束会话",
+      "details": "支持会话",
+      "actingAs": "操作身份",
+      "actingAsValue": "root，记录为 {email}",
+      "organization": "组织",
+      "reason": "原因",
+      "ends": "结束时间",
+      "endsValue": "{time} · 剩余 {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "支持会话已结束",
+      "endedShort": "已结束",
+      "endedSub": "登录以继续工作",
+      "endTitle": "结束支持会话",
+      "endBody": "您将停止以 root 身份操作并被退出。如需返回，请登录并发送新请求。"
+    },
+    "ended": {
+      "title": "支持会话已结束",
+      "body": "您的支持会话已结束。请登录并发送新请求。",
+      "signIn": "登录"
+    }
+  },
   "passwordPolicy": {
     "complexity": "复杂度",
     "complexityDesc": "每个新密码必须包含的内容。",
@@ -28797,6 +28933,7 @@
     "reportDetail": "报告",
     "sharedChat": "共享对话",
     "passwordPolicy": "密码策略",
+    "supportSessions": "支持会话",
     "dashboardTvPlaylist": "电视轮播",
     "loginCallback": "登录回调",
     "slackOAuthCallback": "正在连接 Slack",

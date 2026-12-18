@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} zijn al lid van {org}. Alle {count} zijn nu {role}.",
     "memberShowList": "Lijst tonen",
     "notInvitedHeader": "{count} gebruiker is niet uitgenodigd | {count} gebruikers zijn niet uitgenodigd",
-    "notInvitedFreeOrgLimit": "Al in {limit} gratis organisatie: {emails} | Al in {limit} gratis organisaties: {emails}",
+    "notInvitedFreeOrgLimit": "Kan niet worden uitgenodigd voor een andere gratis organisatie: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Iemand kan in maximaal {limit} gratis organisatie zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie. | Iemand kan in maximaal {limit} gratis organisaties zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie.",
     "notInvitedDomain": "E-maildomein niet toegestaan: {emails} | E-maildomeinen niet toegestaan: {emails}",
     "notInvitedInvalid": "Geen geldig e-mailadres: {emails} | Geen geldige e-mailadressen: {emails}",
     "notInvitedOther": "Niet uitgenodigd: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Ondersteuningssessies",
+    "navDesc": "Tijdelijke root-toegang voor probleemoplossing, ingesteld door een goedkeurder.",
+    "subtitle": "Tijdelijke root-toegang voor probleemoplossing. Een goedkeurder stelt de uren in; alles wordt vastgelegd onder je e-mailadres.",
+    "actionFailed": "De aanvraag kon niet worden voltooid. Probeer het opnieuw.",
+    "request": {
+      "title": "Ondersteuningssessie aanvragen",
+      "description": "Root-toegang in elke organisatie, voor de uren die een goedkeurder instelt (1 tot 8).",
+      "org": "Organisatie",
+      "orgPlaceholder": "Selecteer een organisatie",
+      "orgHelp": "Vastgelegd bij de aanvraag. De sessie wordt hier geopend.",
+      "orgsFailed": "Kon organisaties niet laden.",
+      "orgsRetry": "Opnieuw proberen",
+      "orgRequired": "Kies een organisatie.",
+      "reason": "Reden",
+      "reasonPlaceholder": "Wat je moet doen en waarom, bijvoorbeeld een ticketnummer en hoeveel tijd je nodig hebt",
+      "reasonHelp": "De goedkeurder leest dit. Het verschijnt ook in je sessiebalk.",
+      "reasonShort": "Voer minimaal 10 tekens in.",
+      "reasonLong": "Gebruik maximaal 500 tekens.",
+      "footnote": "Niemand wordt op de hoogte gesteld. Laat het na het versturen weten aan een goedkeurder.",
+      "send": "Aanvraag versturen",
+      "sent": "Aanvraag verstuurd. Niemand wordt op de hoogte gesteld, dus laat het een goedkeurder weten."
+    },
+    "open": {
+      "title": "Openstaande aanvragen",
+      "descEveryone": "Wachtende, goedgekeurde en lopende aanvragen van iedereen.",
+      "descOwn": "Je wachtende, goedgekeurde en lopende aanvragen.",
+      "emptyEveryone": "Er zijn geen wachtende of lopende aanvragen.",
+      "emptyOwn": "Geen openstaande aanvragen. Verstuur er hierboven een."
+    },
+    "closed": {
+      "title": "Gesloten in de afgelopen 24 uur",
+      "descEveryone": "Beëindigde en verlopen aanvragen, uit het auditlog.",
+      "descOwn": "Je beëindigde en verlopen aanvragen, uit het auditlog.",
+      "empty": "Er is niets gesloten in de afgelopen 24 uur.",
+      "loadFailed": "Kon gesloten aanvragen niet laden.",
+      "openAuditLog": "Auditlog openen",
+      "ended": "Beëindigd",
+      "expired": "Verlopen",
+      "endedBy": "door {who}, {time}",
+      "endedByYou": "door jou, {time}",
+      "notApproved": "niet op tijd goedgekeurd, {time}",
+      "neverStarted": "goedgekeurd, nooit gestart, {time}",
+      "lastActive": "laatst actief {time}",
+      "requestAgain": "Opnieuw aanvragen"
+    },
+    "column": {
+      "requestedBy": "Aangevraagd door",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "state": "Status",
+      "time": "Tijd",
+      "outcome": "Resultaat"
+    },
+    "you": "Jij",
+    "state": {
+      "pending": "In afwachting van goedkeuring",
+      "approved": "Goedgekeurd · {hours} u",
+      "active": "Actief"
+    },
+    "time": {
+      "pending": "Verloopt {time}",
+      "pendingNote": "indien niet goedgekeurd",
+      "ends": "Eindigt {time}",
+      "notStarted": "· nog niet gestart",
+      "left": "· nog {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} u {m} min",
+      "minutes": "{m} min",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Goedkeuren",
+    "end": "Beëindigen",
+    "start": "Sessie starten",
+    "startDialog": {
+      "title": "Ondersteuningssessie starten",
+      "body": "Deze browser schakelt over van je eigen aanmelding naar een rootsessie tot {time}. Je komt terecht in {org}. Wanneer de sessie eindigt, meld je je opnieuw aan.",
+      "ends": "Eindigt",
+      "endsValue": "{time} · over {left}"
+    },
+    "approveDialog": {
+      "title": "Ondersteuningssessie goedkeuren",
+      "sent": "Verzonden",
+      "sentValue": "{sent} · verloopt {time} indien niet goedgekeurd",
+      "hours": "Uren",
+      "hoursOption": "{hours} u",
+      "custom": "Aangepast",
+      "customHours": "Uren",
+      "hoursUnit": "uur",
+      "help": "De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "helpEnds": "Eindigt om {time}. De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "hoursInvalid": "Voer een geheel aantal uren in van 1 tot en met 8.",
+      "note": "De sessie is root in elke organisatie. Deze kan alleen voortijdig worden beëindigd nadat hij is gestart.",
+      "approved": "Goedgekeurd voor {hours} uur. Eindigt om {time}. | Goedgekeurd voor {hours} uur. Eindigt om {time}."
+    },
+    "endDialog": {
+      "title": "Ondersteuningssessie beëindigen",
+      "body": "{email} verliest roottoegang bij de volgende actie. Een antwoord dat al wordt gestreamd, wordt nog afgerond. Dit kan niet ongedaan worden gemaakt.",
+      "confirm": "Sessie beëindigen",
+      "ended": "De sessie van {email} is beëindigd."
+    },
+    "notice": {
+      "unavailable": "Ondersteuningssessies zijn niet beschikbaar",
+      "loadFailed": "Kon ondersteuningssessies niet laden",
+      "loadFailedText": "Lopende sessies worden niet beïnvloed.",
+      "signOut": "Uitloggen",
+      "endSession": "Sessie beëindigen",
+      "retry": "Opnieuw proberen"
+    },
+    "strip": {
+      "rootAs": "Root als {email}",
+      "timeLeft": "nog {left}",
+      "underFive": "5 minuten over",
+      "endSession": "Sessie beëindigen",
+      "details": "Ondersteuningssessie",
+      "actingAs": "Handelend als",
+      "actingAsValue": "root, geregistreerd als {email}",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "ends": "Eindigt",
+      "endsValue": "{time} · nog {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Supportsessie beëindigd",
+      "endedShort": "Beëindigd",
+      "endedSub": "Log in om verder te werken",
+      "endTitle": "Supportsessie beëindigen",
+      "endBody": "Je stopt met handelen als root en wordt uitgelogd. Om terug te komen, log je in en stuur je een nieuw verzoek."
+    },
+    "ended": {
+      "title": "Supportsessie beëindigd",
+      "body": "Je supportsessie is beëindigd. Log in en stuur een nieuw verzoek.",
+      "signIn": "Inloggen"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexiteit",
     "complexityDesc": "Waar elk nieuw wachtwoord aan moet voldoen.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Rapport",
     "sharedChat": "Gedeelde chat",
     "passwordPolicy": "Wachtwoordbeleid",
+    "supportSessions": "Supportsessies",
     "dashboardTvPlaylist": "TV-afspeellijst",
     "loginCallback": "Login-callback",
     "slackOAuthCallback": "Slack verbinden",

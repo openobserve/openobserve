@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} jest już członkami {org}. Wszyscy {count} mają teraz rolę {role}.",
     "memberShowList": "Pokaż listę",
     "notInvitedHeader": "{count} użytkownik nie został zaproszony | {count} użytkowników nie zostało zaproszonych",
-    "notInvitedFreeOrgLimit": "Należy już do {limit} darmowej organizacji: {emails} | Należy już do {limit} darmowych organizacji: {emails}",
+    "notInvitedFreeOrgLimit": "Nie można zaprosić do kolejnej darmowej organizacji: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Jedna osoba może należeć do maksymalnie {limit} darmowej organizacji, a adresy różniące się wyłącznie dodatkiem po znaku + lub wielkością liter są traktowane jako jedna osoba. Poproś tę osobę o opuszczenie darmowej organizacji lub zaproś ją z płatnej organizacji. | Jedna osoba może należeć do maksymalnie {limit} darmowych organizacji, a adresy różniące się wyłącznie dodatkiem po znaku + lub wielkością liter są traktowane jako jedna osoba. Poproś tę osobę o opuszczenie darmowej organizacji lub zaproś ją z płatnej organizacji.",
     "notInvitedDomain": "Domena e-mail niedozwolona: {emails} | Niedozwolone domeny e-mail: {emails}",
     "notInvitedInvalid": "Nieprawidłowy adres e-mail: {emails} | Nieprawidłowe adresy e-mail: {emails}",
     "notInvitedOther": "Nie zaproszono: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Wykładnik"
     }
   },
+  "supportSessions": {
+    "title": "Sesje wsparcia",
+    "navDesc": "Czasowy dostęp root do rozwiązywania problemów, ustawiany przez zatwierdzającego.",
+    "subtitle": "Czasowy dostęp root do rozwiązywania problemów. Zatwierdzający ustawia liczbę godzin; wszystko jest rejestrowane pod Twoim adresem e-mail.",
+    "actionFailed": "Nie udało się zrealizować wniosku. Spróbuj ponownie.",
+    "request": {
+      "title": "Złóż wniosek o sesję wsparcia",
+      "description": "Dostęp root w każdej organizacji na liczbę godzin ustaloną przez zatwierdzającego (od 1 do 8).",
+      "org": "Organizacja",
+      "orgPlaceholder": "Wybierz organizację",
+      "orgHelp": "Zapisywana wraz z wnioskiem. Sesja otwiera się tutaj.",
+      "orgsFailed": "Nie udało się wczytać organizacji.",
+      "orgsRetry": "Spróbuj ponownie",
+      "orgRequired": "Wybierz organizację.",
+      "reason": "Powód",
+      "reasonPlaceholder": "Co musisz zrobić i dlaczego, np. numer zgłoszenia i ile czasu potrzebujesz",
+      "reasonHelp": "Zatwierdzający to przeczyta. Wyświetla się też na Twoim pasku sesji.",
+      "reasonShort": "Wpisz co najmniej 10 znaków.",
+      "reasonLong": "Użyj maksymalnie 500 znaków.",
+      "footnote": "Nikt nie zostanie powiadomiony. Po wysłaniu powiadom zatwierdzającego.",
+      "send": "Wyślij wniosek",
+      "sent": "Wniosek wysłany. Nikt nie zostanie powiadomiony, więc powiadom zatwierdzającego."
+    },
+    "open": {
+      "title": "Otwarte wnioski",
+      "descEveryone": "Oczekujące, zatwierdzone i trwające wnioski wszystkich użytkowników.",
+      "descOwn": "Twoje oczekujące, zatwierdzone i trwające wnioski.",
+      "emptyEveryone": "Brak oczekujących lub trwających wniosków.",
+      "emptyOwn": "Brak otwartych wniosków. Wyślij wniosek powyżej."
+    },
+    "closed": {
+      "title": "Zamknięte w ciągu ostatnich 24 godzin",
+      "descEveryone": "Zakończone i wygasłe wnioski, z dziennika audytu.",
+      "descOwn": "Twoje zakończone i wygasłe wnioski, z dziennika audytu.",
+      "empty": "Brak zamkniętych wniosków w ciągu ostatnich 24 godzin.",
+      "loadFailed": "Nie udało się wczytać zamkniętych wniosków.",
+      "openAuditLog": "Otwórz dziennik audytu",
+      "ended": "Zakończono",
+      "expired": "Wygasło",
+      "endedBy": "przez {who}, {time}",
+      "endedByYou": "przez Ciebie, {time}",
+      "notApproved": "nie zatwierdzono na czas, {time}",
+      "neverStarted": "zatwierdzono, nie rozpoczęto, {time}",
+      "lastActive": "ostatnia aktywność {time}",
+      "requestAgain": "Złóż wniosek ponownie"
+    },
+    "column": {
+      "requestedBy": "Zgłaszający",
+      "organization": "Organizacja",
+      "reason": "Powód",
+      "state": "Stan",
+      "time": "Czas",
+      "outcome": "Wynik"
+    },
+    "you": "Ty",
+    "state": {
+      "pending": "Oczekuje na zatwierdzenie",
+      "approved": "Zatwierdzono · {hours} h",
+      "active": "Aktywna"
+    },
+    "time": {
+      "pending": "Wygasa {time}",
+      "pendingNote": "jeśli nie zostanie zatwierdzona",
+      "ends": "Kończy się {time}",
+      "notStarted": "· nie rozpoczęto",
+      "left": "· pozostało {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} godz. {m} min",
+      "minutes": "{m} min",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Zatwierdź",
+    "end": "Zakończ",
+    "start": "Rozpocznij sesję",
+    "startDialog": {
+      "title": "Rozpocznij sesję wsparcia",
+      "body": "Ta przeglądarka przełącza się z Twojego logowania na sesję roota do {time}. Trafisz do {org}. Po zakończeniu sesji zalogujesz się ponownie.",
+      "ends": "Koniec",
+      "endsValue": "{time} · za {left}"
+    },
+    "approveDialog": {
+      "title": "Zatwierdź sesję wsparcia",
+      "sent": "Wysłano",
+      "sentValue": "{sent} · wygasa {time}, jeśli nie zostanie zatwierdzona",
+      "hours": "Godziny",
+      "hoursOption": "{hours} godz.",
+      "custom": "Niestandardowy",
+      "customHours": "Godziny",
+      "hoursUnit": "godz.",
+      "help": "Czas jest liczony od zatwierdzenia, nawet jeśli sesja rozpocznie się później.",
+      "helpEnds": "Kończy się o {time}. Czas jest liczony od zatwierdzenia, nawet jeśli sesja rozpocznie się później.",
+      "hoursInvalid": "Wprowadź liczbę całkowitą godzin od 1 do 8.",
+      "note": "Sesja ma uprawnienia roota w każdej organizacji. Można ją zakończyć wcześniej dopiero po jej rozpoczęciu.",
+      "approved": "Zatwierdzono na {hours} godz. Kończy się o {time}. | Zatwierdzono na {hours} godz. Kończy się o {time}."
+    },
+    "endDialog": {
+      "title": "Zakończ sesję wsparcia",
+      "body": "{email} traci dostęp roota przy następnej akcji. Odpowiedź, która jest już przesyłana strumieniowo, zostanie dokończona. Tej operacji nie można cofnąć.",
+      "confirm": "Zakończ sesję",
+      "ended": "Zakończono sesję użytkownika {email}."
+    },
+    "notice": {
+      "unavailable": "Sesje wsparcia są niedostępne",
+      "loadFailed": "Nie udało się wczytać sesji wsparcia",
+      "loadFailedText": "Trwające sesje nie są dotknięte.",
+      "signOut": "Wyloguj się",
+      "endSession": "Zakończ sesję",
+      "retry": "Ponów"
+    },
+    "strip": {
+      "rootAs": "Root jako {email}",
+      "timeLeft": "pozostało {left}",
+      "underFive": "Pozostało 5 minut",
+      "endSession": "Zakończ sesję",
+      "details": "Sesja wsparcia",
+      "actingAs": "Działasz jako",
+      "actingAsValue": "root, rejestrowane jako {email}",
+      "organization": "Organizacja",
+      "reason": "Powód",
+      "ends": "Koniec",
+      "endsValue": "{time} · pozostało {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Sesja wsparcia zakończona",
+      "endedShort": "Zakończona",
+      "endedSub": "Zaloguj się, aby kontynuować pracę",
+      "endTitle": "Zakończ sesję wsparcia",
+      "endBody": "Przestajesz działać jako root i zostajesz wylogowany. Aby wrócić, zaloguj się i wyślij nowe żądanie."
+    },
+    "ended": {
+      "title": "Sesja wsparcia zakończona",
+      "body": "Twoja sesja wsparcia zakończyła się. Zaloguj się i wyślij nowe żądanie.",
+      "signIn": "Zaloguj się"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Złożoność",
     "complexityDesc": "Co musi zawierać każde nowe hasło.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Raport",
     "sharedChat": "Udostępniony czat",
     "passwordPolicy": "Polityka haseł",
+    "supportSessions": "Sesje wsparcia",
     "dashboardTvPlaylist": "Playlista TV",
     "loginCallback": "Callback logowania",
     "slackOAuthCallback": "Łączenie ze Slackiem",

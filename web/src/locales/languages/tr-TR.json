@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} kişi zaten {org} üyesi. {count} kişinin tamamı artık {role}.",
     "memberShowList": "Listeyi göster",
     "notInvitedHeader": "{count} kullanıcı davet edilmedi | {count} kullanıcı davet edilmedi",
-    "notInvitedFreeOrgLimit": "Zaten {limit} ücretsiz kuruluşta: {emails} | Zaten {limit} ücretsiz kuruluşta: {emails}",
+    "notInvitedFreeOrgLimit": "Başka bir ücretsiz kuruluşa davet edilemez: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Bir kişi en fazla {limit} ücretsiz kuruluşta bulunabilir ve yalnızca +etiket veya harf büyüklüğü bakımından farklı adresler aynı kişi sayılır. Bir ücretsiz kuruluştan ayrılmalarını isteyin ya da onları ücretli bir kuruluştan davet edin. | Bir kişi en fazla {limit} ücretsiz kuruluşta bulunabilir ve yalnızca +etiket veya harf büyüklüğü bakımından farklı adresler aynı kişi sayılır. Bir ücretsiz kuruluştan ayrılmalarını isteyin ya da onları ücretli bir kuruluştan davet edin.",
     "notInvitedDomain": "E-posta alan adına izin verilmiyor: {emails} | E-posta alan adlarına izin verilmiyor: {emails}",
     "notInvitedInvalid": "Geçerli bir e-posta adresi değil: {emails} | Geçerli e-posta adresleri değil: {emails}",
     "notInvitedOther": "Davet edilmedi: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Üs"
     }
   },
+  "supportSessions": {
+    "title": "Destek oturumları",
+    "navDesc": "Sorun giderme için onaylayanın belirlediği süre sınırlı root erişimi.",
+    "subtitle": "Sorun giderme için süre sınırlı root erişimi. Süreyi bir onaylayan belirler; her şey e-posta adresiniz altında kaydedilir.",
+    "actionFailed": "İstek tamamlanamadı. Tekrar deneyin.",
+    "request": {
+      "title": "Destek oturumu isteyin",
+      "description": "Her kuruluşta, onaylayanın belirlediği saatler boyunca root erişimi (1 ile 8 arası).",
+      "org": "Kuruluş",
+      "orgPlaceholder": "Bir kuruluş seçin",
+      "orgHelp": "İstekle birlikte kaydedilir. Oturum burada açılır.",
+      "orgsFailed": "Kuruluşlar yüklenemedi.",
+      "orgsRetry": "Yeniden dene",
+      "orgRequired": "Bir kuruluş seçin.",
+      "reason": "Gerekçe",
+      "reasonPlaceholder": "Ne yapmanız gerektiği ve nedeni, örneğin bir talep numarası ve ne kadar süreye ihtiyacınız olduğu",
+      "reasonHelp": "Onaylayan bunu okur. Oturum çubuğunuzda da görünür.",
+      "reasonShort": "En az 10 karakter girin.",
+      "reasonLong": "500 karakter veya daha az kullanın.",
+      "footnote": "Kimseye bildirim gitmez. Gönderdikten sonra bir onaylayana haber verin.",
+      "send": "İsteği gönder",
+      "sent": "İstek gönderildi. Kimseye bildirim gitmez, bu yüzden bir onaylayana haber verin."
+    },
+    "open": {
+      "title": "Açık istekler",
+      "descEveryone": "Herkesin beklemedeki, onaylanmış ve çalışan istekleri.",
+      "descOwn": "Beklemedeki, onaylanmış ve çalışan istekleriniz.",
+      "emptyEveryone": "Bekleyen veya çalışan bir şey yok.",
+      "emptyOwn": "Açık istek yok. Yukarıdan bir istek gönderin."
+    },
+    "closed": {
+      "title": "Son 24 saatte kapatılanlar",
+      "descEveryone": "Denetim günlüğünden sona eren ve süresi dolan istekler.",
+      "descOwn": "Denetim günlüğünden sona eren ve süresi dolan istekleriniz.",
+      "empty": "Son 24 saatte kapatılan bir şey yok.",
+      "loadFailed": "Kapatılan istekler yüklenemedi.",
+      "openAuditLog": "Denetim günlüğünü aç",
+      "ended": "Sona erdi",
+      "expired": "Süresi doldu",
+      "endedBy": "{who} tarafından, {time}",
+      "endedByYou": "sizin tarafınızdan, {time}",
+      "notApproved": "zamanında onaylanmadı, {time}",
+      "neverStarted": "onaylandı, hiç başlamadı, {time}",
+      "lastActive": "son etkinlik {time}",
+      "requestAgain": "Yeniden isteyin"
+    },
+    "column": {
+      "requestedBy": "İsteyen",
+      "organization": "Kuruluş",
+      "reason": "Gerekçe",
+      "state": "Durum",
+      "time": "Zaman",
+      "outcome": "Sonuç"
+    },
+    "you": "Siz",
+    "state": {
+      "pending": "Onay bekliyor",
+      "approved": "Onaylandı · {hours} sa",
+      "active": "Etkin"
+    },
+    "time": {
+      "pending": "Süre sonu: {time}",
+      "pendingNote": "onaylanmazsa",
+      "ends": "Bitiş: {time}",
+      "notStarted": "· başlamadı",
+      "left": "· {left} kaldı"
+    },
+    "duration": {
+      "hoursMinutes": "{h} sa {m} dk",
+      "minutes": "{m} dk",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Onayla",
+    "end": "Bitir",
+    "start": "Oturumu başlat",
+    "startDialog": {
+      "title": "Destek oturumu başlat",
+      "body": "Bu tarayıcı, {time} zamanına kadar kendi oturumunuzdan root oturumuna geçer. {org} içinde açılırsınız. Oturum sona erdiğinde yeniden oturum açarsınız.",
+      "ends": "Bitiş",
+      "endsValue": "{time} · {left} sonra"
+    },
+    "approveDialog": {
+      "title": "Destek oturumunu onayla",
+      "sent": "Gönderildi",
+      "sentValue": "{sent} · onaylanmazsa {time} tarihinde sona erer",
+      "hours": "Saat",
+      "hoursOption": "{hours} sa",
+      "custom": "Özel",
+      "customHours": "Saat",
+      "hoursUnit": "saat",
+      "help": "Süre, oturum daha sonra başlasa bile onaydan itibaren sayılır.",
+      "helpEnds": "Bitiş: {time}. Süre, oturum daha sonra başlasa bile onaydan itibaren sayılır.",
+      "hoursInvalid": "1 ile 8 arasında bir tam saat sayısı girin.",
+      "note": "Oturum, tüm kuruluşlarda root yetkisiyle çalışır. Yalnızca başladıktan sonra erken bitirilebilir.",
+      "approved": "{hours} saat için onaylandı. Bitiş: {time}. | {hours} saat için onaylandı. Bitiş: {time}."
+    },
+    "endDialog": {
+      "title": "Destek oturumunu bitir",
+      "body": "{email}, bir sonraki işleminde root erişimini kaybeder. Halihazırda akışı süren bir yanıt tamamlanır. Bu geri alınamaz.",
+      "confirm": "Oturumu bitir",
+      "ended": "{email} adlı kullanıcının oturumu bitirildi."
+    },
+    "notice": {
+      "unavailable": "Destek oturumları kullanılamıyor",
+      "loadFailed": "Destek oturumları yüklenemedi",
+      "loadFailedText": "Çalışan oturumlar etkilenmez.",
+      "signOut": "Oturumu Kapat",
+      "endSession": "Oturumu bitir",
+      "retry": "Yeniden dene"
+    },
+    "strip": {
+      "rootAs": "{email} olarak root",
+      "timeLeft": "{left} kaldı",
+      "underFive": "5 dakika kaldı",
+      "endSession": "Oturumu bitir",
+      "details": "Destek oturumu",
+      "actingAs": "Temsil edilen kimlik",
+      "actingAsValue": "root, {email} olarak kaydedilir",
+      "organization": "Kuruluş",
+      "reason": "Neden",
+      "ends": "Bitiş",
+      "endsValue": "{time} · {left} kaldı",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Destek oturumu sona erdi",
+      "endedShort": "Sona erdi",
+      "endedSub": "Çalışmaya devam etmek için oturum açın",
+      "endTitle": "Destek oturumunu sonlandır",
+      "endBody": "Root olarak işlem yapmayı bırakır ve oturumunuz kapatılır. Geri dönmek için oturum açın ve yeni bir istek gönderin."
+    },
+    "ended": {
+      "title": "Destek oturumu sona erdi",
+      "body": "Destek oturumunuz sona erdi. Oturum açın ve yeni bir istek gönderin.",
+      "signIn": "Oturum aç"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Karmaşıklık",
     "complexityDesc": "Her yeni parolanın içermesi gerekenler.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Rapor",
     "sharedChat": "Paylaşılan sohbet",
     "passwordPolicy": "Parola Politikası",
+    "supportSessions": "Destek oturumları",
     "dashboardTvPlaylist": "TV oynatma listesi",
     "loginCallback": "Giriş Geri Çağrısı",
     "slackOAuthCallback": "Slack'e bağlanılıyor",

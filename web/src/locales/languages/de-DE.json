@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} sind bereits Mitglieder von {org}. Alle {count} sind jetzt {role}.",
     "memberShowList": "Liste anzeigen",
     "notInvitedHeader": "{count} Benutzer wurde nicht eingeladen | {count} Benutzer wurden nicht eingeladen",
-    "notInvitedFreeOrgLimit": "Bereits in {limit} kostenlosen Organisation: {emails} | Bereits in {limit} kostenlosen Organisationen: {emails}",
+    "notInvitedFreeOrgLimit": "Einladung zu einer weiteren kostenlosen Organisation nicht möglich: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Eine Person kann Mitglied in bis zu {limit} kostenlosen Organisation sein, und Adressen, die sich nur durch ein +tag oder die Groß-/Kleinschreibung unterscheiden, zählen als eine Person. Bitten Sie die Person, eine kostenlose Organisation zu verlassen, oder laden Sie sie aus einer kostenpflichtigen Organisation ein. | Eine Person kann Mitglied in bis zu {limit} kostenlosen Organisationen sein, und Adressen, die sich nur durch ein +tag oder die Groß-/Kleinschreibung unterscheiden, zählen als eine Person. Bitten Sie die Person, eine kostenlose Organisation zu verlassen, oder laden Sie sie aus einer kostenpflichtigen Organisation ein.",
     "notInvitedDomain": "E-Mail-Domain nicht zulässig: {emails} | E-Mail-Domains nicht zulässig: {emails}",
     "notInvitedInvalid": "Keine gültige E-Mail-Adresse: {emails} | Keine gültigen E-Mail-Adressen: {emails}",
     "notInvitedOther": "Nicht eingeladen: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Support-Sitzungen",
+    "navDesc": "Zeitlich begrenzter Root-Zugriff zur Fehlerbehebung, festgelegt von einer genehmigenden Person.",
+    "subtitle": "Zeitlich begrenzter Root-Zugriff zur Fehlerbehebung. Eine genehmigende Person legt die Stunden fest; alles wird unter Ihrer E-Mail-Adresse protokolliert.",
+    "actionFailed": "Die Anfrage konnte nicht abgeschlossen werden. Versuchen Sie es erneut.",
+    "request": {
+      "title": "Support-Sitzung anfordern",
+      "description": "Root-Zugriff in jeder Organisation, für die Stunden, die eine genehmigende Person festlegt (1 bis 8).",
+      "org": "Organisation",
+      "orgPlaceholder": "Organisation auswählen",
+      "orgHelp": "Wird mit der Anfrage protokolliert. Die Sitzung beginnt hier.",
+      "orgsFailed": "Organisationen konnten nicht geladen werden.",
+      "orgsRetry": "Erneut versuchen",
+      "orgRequired": "Wählen Sie eine Organisation aus.",
+      "reason": "Grund",
+      "reasonPlaceholder": "Was Sie tun müssen und warum, z. B. eine Ticketnummer und wie lange Sie es benötigen",
+      "reasonHelp": "Die genehmigende Person liest dies. Es wird außerdem in Ihrer Sitzungsleiste angezeigt.",
+      "reasonShort": "Geben Sie mindestens 10 Zeichen ein.",
+      "reasonLong": "Verwenden Sie höchstens 500 Zeichen.",
+      "footnote": "Niemand wird benachrichtigt. Informieren Sie nach dem Senden eine genehmigende Person.",
+      "send": "Anfrage senden",
+      "sent": "Anfrage gesendet. Niemand wird benachrichtigt, informieren Sie also eine genehmigende Person."
+    },
+    "open": {
+      "title": "Offene Anfragen",
+      "descEveryone": "Wartende, genehmigte und laufende Anfragen aller Personen.",
+      "descOwn": "Ihre wartenden, genehmigten und laufenden Anfragen.",
+      "emptyEveryone": "Keine wartenden oder laufenden Anfragen.",
+      "emptyOwn": "Keine offenen Anfragen. Senden Sie oben eine."
+    },
+    "closed": {
+      "title": "In den letzten 24 Stunden geschlossen",
+      "descEveryone": "Beendete und abgelaufene Anfragen aus dem Audit-Log.",
+      "descOwn": "Ihre beendeten und abgelaufenen Anfragen aus dem Audit-Log.",
+      "empty": "In den letzten 24 Stunden wurde nichts geschlossen.",
+      "loadFailed": "Geschlossene Anfragen konnten nicht geladen werden.",
+      "openAuditLog": "Audit-Log öffnen",
+      "ended": "Beendet",
+      "expired": "Abgelaufen",
+      "endedBy": "von {who}, {time}",
+      "endedByYou": "von Ihnen, {time}",
+      "notApproved": "nicht rechtzeitig genehmigt, {time}",
+      "neverStarted": "genehmigt, nie gestartet, {time}",
+      "lastActive": "zuletzt aktiv {time}",
+      "requestAgain": "Erneut anfordern"
+    },
+    "column": {
+      "requestedBy": "Angefordert von",
+      "organization": "Organisation",
+      "reason": "Grund",
+      "state": "Status",
+      "time": "Zeit",
+      "outcome": "Ergebnis"
+    },
+    "you": "Sie",
+    "state": {
+      "pending": "Warten auf Genehmigung",
+      "approved": "Genehmigt · {hours} h",
+      "active": "Aktiv"
+    },
+    "time": {
+      "pending": "Läuft ab {time}",
+      "pendingNote": "wenn nicht genehmigt",
+      "ends": "Endet {time}",
+      "notStarted": "· nicht gestartet",
+      "left": "· {left} übrig"
+    },
+    "duration": {
+      "hoursMinutes": "{h} Std. {m} Min.",
+      "minutes": "{m} Min.",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Genehmigen",
+    "end": "Beenden",
+    "start": "Sitzung starten",
+    "startDialog": {
+      "title": "Support-Sitzung starten",
+      "body": "Dieser Browser wechselt von Ihrer eigenen Anmeldung zu einer Root-Sitzung bis {time}. Sie landen in {org}. Wenn die Sitzung endet, melden Sie sich erneut an.",
+      "ends": "Endet",
+      "endsValue": "{time} · in {left}"
+    },
+    "approveDialog": {
+      "title": "Support-Sitzung genehmigen",
+      "sent": "Gesendet",
+      "sentValue": "{sent} · läuft ab {time}, wenn nicht genehmigt",
+      "hours": "Stunden",
+      "hoursOption": "{hours} Std.",
+      "custom": "Benutzerdefiniert",
+      "customHours": "Stunden",
+      "hoursUnit": "Stunden",
+      "help": "Die Zeit läuft ab der Genehmigung, auch wenn die Sitzung später beginnt.",
+      "helpEnds": "Endet um {time}. Die Zeit läuft ab der Genehmigung, auch wenn die Sitzung später beginnt.",
+      "hoursInvalid": "Geben Sie eine ganze Stundenzahl zwischen 1 und 8 ein.",
+      "note": "Die Sitzung hat Root-Zugriff in jeder Organisation. Sie kann erst nach ihrem Start vorzeitig beendet werden.",
+      "approved": "Für {hours} Stunde genehmigt. Endet um {time}. | Für {hours} Stunden genehmigt. Endet um {time}."
+    },
+    "endDialog": {
+      "title": "Support-Sitzung beenden",
+      "body": "{email} verliert den Root-Zugriff bei der nächsten Aktion. Eine Antwort, die bereits gestreamt wird, läuft noch zu Ende. Dies kann nicht rückgängig gemacht werden.",
+      "confirm": "Sitzung beenden",
+      "ended": "Die Sitzung von {email} wurde beendet."
+    },
+    "notice": {
+      "unavailable": "Support-Sitzungen sind nicht verfügbar",
+      "loadFailed": "Support-Sitzungen konnten nicht geladen werden",
+      "loadFailedText": "Laufende Sitzungen sind nicht betroffen.",
+      "signOut": "Abmelden",
+      "endSession": "Sitzung beenden",
+      "retry": "Erneut versuchen"
+    },
+    "strip": {
+      "rootAs": "Root als {email}",
+      "timeLeft": "{left} übrig",
+      "underFive": "5 Minuten übrig",
+      "endSession": "Sitzung beenden",
+      "details": "Support-Sitzung",
+      "actingAs": "Handelt als",
+      "actingAsValue": "Root, protokolliert als {email}",
+      "organization": "Organisation",
+      "reason": "Grund",
+      "ends": "Endet",
+      "endsValue": "{time} · {left} übrig",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Support-Sitzung beendet",
+      "endedShort": "Beendet",
+      "endedSub": "Melden Sie sich an, um weiterzuarbeiten",
+      "endTitle": "Support-Sitzung beenden",
+      "endBody": "Sie agieren nicht mehr als Root und werden abgemeldet. Um zurückzukehren, melden Sie sich an und senden Sie eine neue Anfrage."
+    },
+    "ended": {
+      "title": "Support-Sitzung beendet",
+      "body": "Ihre Support-Sitzung wurde beendet. Melden Sie sich an und senden Sie eine neue Anfrage.",
+      "signIn": "Anmelden"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Komplexität",
     "complexityDesc": "Was jedes neue Passwort enthalten muss.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Bericht",
     "sharedChat": "Geteilter Chat",
     "passwordPolicy": "Passwortrichtlinie",
+    "supportSessions": "Support-Sitzungen",
     "dashboardTvPlaylist": "TV-Playlist",
     "loginCallback": "Anmelde-Rückruf",
     "slackOAuthCallback": "Slack wird verbunden",

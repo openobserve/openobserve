@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} 位已是 {org} 的成員。這 {count} 位現在都是 {role}。",
     "memberShowList": "顯示清單",
     "notInvitedHeader": "{count} 位使用者未受邀 | {count} 位使用者未受邀",
-    "notInvitedFreeOrgLimit": "已加入 {limit} 個免費組織：{emails} | 已加入 {limit} 個免費組織：{emails}",
+    "notInvitedFreeOrgLimit": "無法受邀加入其他免費組織：{emails}",
+    "notInvitedFreeOrgLimitWhy": "一個人最多可以加入 {limit} 個免費組織，且僅在 +tag 或字母大小寫上不同的地址會視為同一個人。請要求對方離開某個免費組織，或從付費組織邀請他們。 | 一個人最多可以加入 {limit} 個免費組織，且僅在 +tag 或字母大小寫上不同的地址會視為同一個人。請要求對方離開某個免費組織，或從付費組織邀請他們。",
     "notInvitedDomain": "電子郵件網域不允許：{emails} | 電子郵件網域不允許：{emails}",
     "notInvitedInvalid": "無效的電子郵件地址：{emails} | 無效的電子郵件地址：{emails}",
     "notInvitedOther": "未受邀：{emails}",
@@ -28677,6 +28678,141 @@
       "exponentName": "冪運算"
     }
   },
+  "supportSessions": {
+    "title": "支援工作階段",
+    "navDesc": "由核准者設定的限時 root 存取權，用於疑難排解。",
+    "subtitle": "用於疑難排解的限時 root 存取權。時數由核准者設定；所有內容都會記錄在您的電子郵件下。",
+    "actionFailed": "無法完成請求。請再試一次。",
+    "request": {
+      "title": "請求支援工作階段",
+      "description": "在每個組織中取得 root 存取權，時數由核准者設定（1 至 8 小時）。",
+      "org": "組織",
+      "orgPlaceholder": "選擇組織",
+      "orgHelp": "會隨請求一併記錄。工作階段會在這裡開啟。",
+      "orgsFailed": "無法載入組織。",
+      "orgsRetry": "重試",
+      "orgRequired": "請選擇組織。",
+      "reason": "原因",
+      "reasonPlaceholder": "您需要做什麼及原因，例如工單編號和所需時間",
+      "reasonHelp": "核准者會閱讀此內容。它也會顯示在您的工作階段列中。",
+      "reasonShort": "請輸入至少 10 個字元。",
+      "reasonLong": "請使用不超過 500 個字元。",
+      "footnote": "不會通知任何人。送出後，請告知核准者。",
+      "send": "送出請求",
+      "sent": "請求已送出。不會通知任何人，因此請告知核准者。"
+    },
+    "open": {
+      "title": "未結請求",
+      "descEveryone": "所有人等待中、已核准和執行中的請求。",
+      "descOwn": "您等待中、已核准和執行中的請求。",
+      "emptyEveryone": "沒有等待中或執行中的請求。",
+      "emptyOwn": "沒有未結請求。請在上方送出請求。"
+    },
+    "closed": {
+      "title": "過去 24 小時內已結案",
+      "descEveryone": "已結束和已過期的請求，來自稽核日誌。",
+      "descOwn": "您已結束和已過期的請求，來自稽核日誌。",
+      "empty": "過去 24 小時內沒有結案的請求。",
+      "loadFailed": "無法載入已結案的請求。",
+      "openAuditLog": "開啟稽核日誌",
+      "ended": "已結束",
+      "expired": "已過期",
+      "endedBy": "由 {who}，{time}",
+      "endedByYou": "由您，{time}",
+      "notApproved": "未在時限內核准，{time}",
+      "neverStarted": "已核准但從未開始，{time}",
+      "lastActive": "最後活躍 {time}",
+      "requestAgain": "再次請求"
+    },
+    "column": {
+      "requestedBy": "請求者",
+      "organization": "組織",
+      "reason": "原因",
+      "state": "狀態",
+      "time": "時間",
+      "outcome": "結果"
+    },
+    "you": "您",
+    "state": {
+      "pending": "等待核准",
+      "approved": "已核准 · {hours} 小時",
+      "active": "使用中"
+    },
+    "time": {
+      "pending": "於 {time} 到期",
+      "pendingNote": "若未核准",
+      "ends": "於 {time} 結束",
+      "notStarted": "· 尚未開始",
+      "left": "· 剩餘 {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} 小時 {m} 分",
+      "minutes": "{m} 分",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "核准",
+    "end": "結束",
+    "start": "開始工作階段",
+    "startDialog": {
+      "title": "開始支援工作階段",
+      "body": "此瀏覽器會從您自己的登入切換為 root 工作階段，直到 {time}。您會進入 {org}。工作階段結束後，請再次登入。",
+      "ends": "結束時間",
+      "endsValue": "{time} · 距今 {left}"
+    },
+    "approveDialog": {
+      "title": "核准支援工作階段",
+      "sent": "已傳送",
+      "sentValue": "{sent} · 若未核准，將於 {time} 到期",
+      "hours": "小時",
+      "hoursOption": "{hours} 小時",
+      "custom": "自訂",
+      "customHours": "小時",
+      "hoursUnit": "小時",
+      "help": "時間從核准時起算，即使工作階段稍後才開始。",
+      "helpEnds": "於 {time} 結束。時間從核准時起算，即使工作階段稍後才開始。",
+      "hoursInvalid": "請輸入 1 到 8 的整數小時。",
+      "note": "此工作階段在所有組織中皆為 root。僅能在開始後提前結束。",
+      "approved": "已核准 {hours} 小時。於 {time} 結束。 | 已核准 {hours} 小時。於 {time} 結束。"
+    },
+    "endDialog": {
+      "title": "結束支援工作階段",
+      "body": "{email} 會在下次操作時失去 root 存取權。已在串流中的回應會繼續完成。此操作無法復原。",
+      "confirm": "結束工作階段",
+      "ended": "已結束 {email} 的工作階段。"
+    },
+    "notice": {
+      "unavailable": "支援工作階段無法使用",
+      "loadFailed": "無法載入支援工作階段",
+      "loadFailedText": "執行中的工作階段不受影響。",
+      "signOut": "登出",
+      "endSession": "結束工作階段",
+      "retry": "重試"
+    },
+    "strip": {
+      "rootAs": "以 {email} 身分使用 root",
+      "timeLeft": "剩餘 {left}",
+      "underFive": "剩餘 5 分鐘",
+      "endSession": "結束工作階段",
+      "details": "支援工作階段",
+      "actingAs": "操作身分",
+      "actingAsValue": "root，記錄為 {email}",
+      "organization": "組織",
+      "reason": "原因",
+      "ends": "結束時間",
+      "endsValue": "{time} · 剩餘 {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "支援工作階段已結束",
+      "endedShort": "已結束",
+      "endedSub": "請登入以繼續操作",
+      "endTitle": "結束支援工作階段",
+      "endBody": "您將停止以 root 身分操作並登出。若要返回，請登入並傳送新的請求。"
+    },
+    "ended": {
+      "title": "支援工作階段已結束",
+      "body": "您的支援工作階段已結束。請登入並傳送新的請求。",
+      "signIn": "登入"
+    }
+  },
   "passwordPolicy": {
     "complexity": "複雜度",
     "complexityDesc": "每個新密碼必須包含的內容。",
@@ -28792,6 +28928,7 @@
     "reportDetail": "報告",
     "sharedChat": "已分享的對話",
     "passwordPolicy": "密碼原則",
+    "supportSessions": "支援工作階段",
     "dashboardTvPlaylist": "電視輪播",
     "loginCallback": "登入回呼",
     "slackOAuthCallback": "正在連線 Slack",

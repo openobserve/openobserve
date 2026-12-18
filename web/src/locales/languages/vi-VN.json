@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} người đã là thành viên của {org}. Tất cả {count} người giờ là {role}.",
     "memberShowList": "Hiện danh sách",
     "notInvitedHeader": "{count} người dùng chưa được mời | {count} người dùng chưa được mời",
-    "notInvitedFreeOrgLimit": "Đã ở trong {limit} tổ chức miễn phí: {emails} | Đã ở trong {limit} tổ chức miễn phí: {emails}",
+    "notInvitedFreeOrgLimit": "Không thể được mời vào tổ chức miễn phí khác: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Một người có thể tham gia tối đa {limit} tổ chức miễn phí, và các địa chỉ chỉ khác nhau bởi thẻ + hoặc chữ hoa/thường được tính là một người. Hãy yêu cầu họ rời khỏi một tổ chức miễn phí, hoặc mời họ từ một tổ chức trả phí. | Một người có thể tham gia tối đa {limit} tổ chức miễn phí, và các địa chỉ chỉ khác nhau bởi thẻ + hoặc chữ hoa/thường được tính là một người. Hãy yêu cầu họ rời khỏi một tổ chức miễn phí, hoặc mời họ từ một tổ chức trả phí.",
     "notInvitedDomain": "Miền email không được phép: {emails} | Miền email không được phép: {emails}",
     "notInvitedInvalid": "Địa chỉ email không hợp lệ: {emails} | Địa chỉ email không hợp lệ: {emails}",
     "notInvitedOther": "Chưa được mời: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Lũy thừa"
     }
   },
+  "supportSessions": {
+    "title": "Phiên hỗ trợ",
+    "navDesc": "Quyền truy cập root có thời hạn để khắc phục sự cố, do người phê duyệt đặt.",
+    "subtitle": "Quyền truy cập root có thời hạn để khắc phục sự cố. Người phê duyệt đặt số giờ; mọi hoạt động đều được ghi lại dưới email của bạn.",
+    "actionFailed": "Không thể hoàn tất yêu cầu. Hãy thử lại.",
+    "request": {
+      "title": "Yêu cầu phiên hỗ trợ",
+      "description": "Quyền truy cập root trong mọi tổ chức, với số giờ do người phê duyệt đặt (1 đến 8).",
+      "org": "Tổ chức",
+      "orgPlaceholder": "Chọn một tổ chức",
+      "orgHelp": "Được ghi lại cùng yêu cầu. Phiên sẽ mở tại đây.",
+      "orgsFailed": "Không thể tải tổ chức.",
+      "orgsRetry": "Thử lại",
+      "orgRequired": "Hãy chọn một tổ chức.",
+      "reason": "Lý do",
+      "reasonPlaceholder": "Bạn cần làm gì và tại sao, ví dụ mã ticket và thời gian bạn cần",
+      "reasonHelp": "Người phê duyệt sẽ đọc nội dung này. Nội dung cũng hiển thị trong thanh phiên của bạn.",
+      "reasonShort": "Nhập ít nhất 10 ký tự.",
+      "reasonLong": "Sử dụng tối đa 500 ký tự.",
+      "footnote": "Không ai được thông báo. Sau khi bạn gửi, hãy báo cho người phê duyệt.",
+      "send": "Gửi yêu cầu",
+      "sent": "Đã gửi yêu cầu. Không ai được thông báo, vì vậy hãy báo cho người phê duyệt."
+    },
+    "open": {
+      "title": "Yêu cầu đang mở",
+      "descEveryone": "Các yêu cầu đang chờ, đã được phê duyệt và đang chạy của mọi người.",
+      "descOwn": "Các yêu cầu đang chờ, đã được phê duyệt và đang chạy của bạn.",
+      "emptyEveryone": "Không có yêu cầu nào đang chờ hoặc đang chạy.",
+      "emptyOwn": "Không có yêu cầu đang mở. Hãy gửi một yêu cầu ở trên."
+    },
+    "closed": {
+      "title": "Đã đóng trong 24 giờ qua",
+      "descEveryone": "Các yêu cầu đã kết thúc và hết hạn, từ nhật ký kiểm toán.",
+      "descOwn": "Các yêu cầu đã kết thúc và hết hạn của bạn, từ nhật ký kiểm toán.",
+      "empty": "Không có yêu cầu nào được đóng trong 24 giờ qua.",
+      "loadFailed": "Không thể tải các yêu cầu đã đóng.",
+      "openAuditLog": "Mở nhật ký kiểm toán",
+      "ended": "Đã kết thúc",
+      "expired": "Đã hết hạn",
+      "endedBy": "bởi {who}, {time}",
+      "endedByYou": "bởi bạn, {time}",
+      "notApproved": "không được phê duyệt kịp thời, {time}",
+      "neverStarted": "đã được phê duyệt, chưa từng bắt đầu, {time}",
+      "lastActive": "hoạt động lần cuối {time}",
+      "requestAgain": "Yêu cầu lại"
+    },
+    "column": {
+      "requestedBy": "Người yêu cầu",
+      "organization": "Tổ chức",
+      "reason": "Lý do",
+      "state": "Trạng thái",
+      "time": "Thời gian",
+      "outcome": "Kết quả"
+    },
+    "you": "Bạn",
+    "state": {
+      "pending": "Đang chờ phê duyệt",
+      "approved": "Đã phê duyệt · {hours} giờ",
+      "active": "Đang hoạt động"
+    },
+    "time": {
+      "pending": "Hết hạn {time}",
+      "pendingNote": "nếu không được phê duyệt",
+      "ends": "Kết thúc lúc {time}",
+      "notStarted": "· chưa bắt đầu",
+      "left": "· còn {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} giờ {m} phút",
+      "minutes": "{m} phút",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Phê duyệt",
+    "end": "Kết thúc",
+    "start": "Bắt đầu phiên",
+    "startDialog": {
+      "title": "Bắt đầu phiên hỗ trợ",
+      "body": "Trình duyệt này chuyển từ đăng nhập của bạn sang phiên root cho đến {time}. Bạn sẽ vào {org}. Khi phiên kết thúc, bạn đăng nhập lại.",
+      "ends": "Kết thúc",
+      "endsValue": "{time} · còn {left} nữa"
+    },
+    "approveDialog": {
+      "title": "Phê duyệt phiên hỗ trợ",
+      "sent": "Đã gửi",
+      "sentValue": "{sent} · hết hạn {time} nếu không được phê duyệt",
+      "hours": "Giờ",
+      "hoursOption": "{hours} giờ",
+      "custom": "Tùy chỉnh",
+      "customHours": "Giờ",
+      "hoursUnit": "giờ",
+      "help": "Thời gian tính từ khi phê duyệt, kể cả khi phiên bắt đầu muộn hơn.",
+      "helpEnds": "Kết thúc lúc {time}. Thời gian tính từ khi phê duyệt, kể cả khi phiên bắt đầu muộn hơn.",
+      "hoursInvalid": "Nhập số giờ nguyên từ 1 đến 8.",
+      "note": "Phiên này có quyền root trong mọi tổ chức. Chỉ có thể kết thúc sớm sau khi phiên bắt đầu.",
+      "approved": "Đã phê duyệt trong {hours} giờ. Kết thúc lúc {time}. | Đã phê duyệt trong {hours} giờ. Kết thúc lúc {time}."
+    },
+    "endDialog": {
+      "title": "Kết thúc phiên hỗ trợ",
+      "body": "{email} sẽ mất quyền root ở hành động tiếp theo. Phản hồi đang truyền sẽ hoàn tất. Không thể hoàn tác.",
+      "confirm": "Kết thúc phiên",
+      "ended": "Đã kết thúc phiên của {email}."
+    },
+    "notice": {
+      "unavailable": "Phiên hỗ trợ không khả dụng",
+      "loadFailed": "Không thể tải phiên hỗ trợ",
+      "loadFailedText": "Các phiên đang chạy không bị ảnh hưởng.",
+      "signOut": "Đăng xuất",
+      "endSession": "Kết thúc phiên",
+      "retry": "Thử lại"
+    },
+    "strip": {
+      "rootAs": "Root với tư cách {email}",
+      "timeLeft": "còn {left}",
+      "underFive": "Còn 5 phút",
+      "endSession": "Kết thúc phiên",
+      "details": "Phiên hỗ trợ",
+      "actingAs": "Đang thao tác với tư cách",
+      "actingAsValue": "root, được ghi nhận là {email}",
+      "organization": "Tổ chức",
+      "reason": "Lý do",
+      "ends": "Kết thúc",
+      "endsValue": "{time} · còn {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Phiên hỗ trợ đã kết thúc",
+      "endedShort": "Đã kết thúc",
+      "endedSub": "Đăng nhập để tiếp tục làm việc",
+      "endTitle": "Kết thúc phiên hỗ trợ",
+      "endBody": "Bạn ngừng hoạt động với tư cách root và bị đăng xuất. Để quay lại, hãy đăng nhập và gửi yêu cầu mới."
+    },
+    "ended": {
+      "title": "Phiên hỗ trợ đã kết thúc",
+      "body": "Phiên hỗ trợ của bạn đã kết thúc. Hãy đăng nhập và gửi yêu cầu mới.",
+      "signIn": "Đăng nhập"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Độ phức tạp",
     "complexityDesc": "Nội dung bắt buộc của mỗi mật khẩu mới.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Báo cáo",
     "sharedChat": "Cuộc trò chuyện được chia sẻ",
     "passwordPolicy": "Chính sách mật khẩu",
+    "supportSessions": "Phiên hỗ trợ",
     "dashboardTvPlaylist": "Danh sách phát TV",
     "loginCallback": "Callback đăng nhập",
     "slackOAuthCallback": "Đang kết nối Slack",

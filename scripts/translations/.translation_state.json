@@ -31760,6 +31760,7 @@
     "sloDetail": "57aec1a2d96ca59b",
     "storageSettings": "054a2371a02b7446",
     "streamExplorer": "702bd9cbb822e0e8",
+    "supportSessions": "b9144532bf1146d2",
     "syntheticsLocations": "c65847152f8c3213",
     "traceDetails": "70cadc8fc0c68a4d",
     "viewDashboard": "78659197916bf4c5"
@@ -40322,6 +40323,141 @@
     "updatedAt": "74aa24d2fc9e7791",
     "usesOrgCredentials": "ba89fdb3675d752c"
   },
+  "supportSessions": {
+    "actionFailed": "e30158d32360727b",
+    "approve": "6007acbe30b2cd98",
+    "approveDialog": {
+      "approved": "c21318742364522c",
+      "custom": "494ca78f7374e46f",
+      "customHours": "21e8492938abc179",
+      "help": "5915f051981eca91",
+      "helpEnds": "7cd4378965a5e616",
+      "hours": "21e8492938abc179",
+      "hoursInvalid": "314f269db684e70b",
+      "hoursOption": "3348a9c82a658890",
+      "hoursUnit": "404314b1f4bd8fa2",
+      "note": "890f5a3e8735196f",
+      "sent": "c16bc82bf1f04ede",
+      "sentValue": "903242ea7eb6c1cf",
+      "title": "0a3adef46ce3bb62"
+    },
+    "closed": {
+      "descEveryone": "ebb0d03330cb3711",
+      "descOwn": "52903b084b5259d1",
+      "empty": "392a2b00e0395b18",
+      "ended": "7cdc804e6996997d",
+      "endedBy": "1a1e60c9965cb9a8",
+      "endedByYou": "0677bc81ffb17d2e",
+      "expired": "424a2551d356754c",
+      "lastActive": "a73a7c64b4beb606",
+      "loadFailed": "b88894f971ef1093",
+      "neverStarted": "16020d876e1a7d79",
+      "notApproved": "2f0e169941a81f61",
+      "openAuditLog": "8e21716a12ac9fd2",
+      "requestAgain": "23a3baf6231a9b5a",
+      "title": "75e61c2d19f325d9"
+    },
+    "column": {
+      "organization": "d764d42592fc9687",
+      "outcome": "4e80abb5b14656d4",
+      "reason": "f81ab834de5f8491",
+      "requestedBy": "9199a054972b1489",
+      "state": "a3b50c476732c740",
+      "time": "33b93476cf597a33"
+    },
+    "duration": {
+      "hoursMinutes": "6e4becee2767ccc9",
+      "minutes": "9f0621d5842bfca4",
+      "minutesSeconds": "e9c8511b61f735be"
+    },
+    "end": "f4db1e48476f6075",
+    "endDialog": {
+      "body": "c6e4a00af90a9c87",
+      "confirm": "f00b921ff35b9045",
+      "ended": "568a8a7a8dab59d3",
+      "title": "53aff53201f31055"
+    },
+    "ended": {
+      "body": "be7536289973eb78",
+      "signIn": "bfd402b2f6f38125",
+      "title": "e55c5659f7844afe"
+    },
+    "navDesc": "797f9c5d4710601f",
+    "notice": {
+      "endSession": "f00b921ff35b9045",
+      "loadFailed": "df5743e86730c439",
+      "loadFailedText": "2977febed577afe4",
+      "retry": "942087cc2d41e013",
+      "signOut": "48f0d3d397d49f13",
+      "unavailable": "485c4e1e465939dd"
+    },
+    "open": {
+      "descEveryone": "6d2e575ead1fbcc2",
+      "descOwn": "3e1135d25eeee138",
+      "emptyEveryone": "55456373775b1385",
+      "emptyOwn": "89f21a13002e450f",
+      "title": "d2d30e93af2d9de7"
+    },
+    "request": {
+      "description": "2f892ac66a357691",
+      "footnote": "c72e9fca10bd0c20",
+      "org": "d764d42592fc9687",
+      "orgHelp": "511de51c1d7f6dc4",
+      "orgPlaceholder": "48326f521f225d8f",
+      "orgRequired": "2848661420bd83a5",
+      "orgsFailed": "251624e187ab3d98",
+      "orgsRetry": "942087cc2d41e013",
+      "reason": "f81ab834de5f8491",
+      "reasonHelp": "25e739d4879c39a7",
+      "reasonLong": "d1021adaf84ccb11",
+      "reasonPlaceholder": "e73c95763771b2e5",
+      "reasonShort": "e6e2335a3d4b376e",
+      "send": "3a69f897298e727e",
+      "sent": "6fca1e43349771b4",
+      "title": "4d467056566d1df1"
+    },
+    "start": "b1c52ee3677debeb",
+    "startDialog": {
+      "body": "682a18043d8ee48d",
+      "ends": "e98982c9f2ba3332",
+      "endsValue": "3ba9dd739df7a412",
+      "title": "400cb11d932711af"
+    },
+    "state": {
+      "active": "92340695899bd2d8",
+      "approved": "5f72c1295f5c55dc",
+      "pending": "10c5739b95bdf361"
+    },
+    "strip": {
+      "actingAs": "262a098dffb5619f",
+      "actingAsValue": "2881539b50a6804b",
+      "details": "5f5a94732795d870",
+      "endBody": "66ddf1616064c3ef",
+      "endSession": "f00b921ff35b9045",
+      "endTitle": "53aff53201f31055",
+      "ended": "e55c5659f7844afe",
+      "endedShort": "7cdc804e6996997d",
+      "endedSub": "3fa5bd0b6ec1f404",
+      "ends": "e98982c9f2ba3332",
+      "endsValue": "d84c3bf51e1d346e",
+      "note": "e2822c76cccb4dd6",
+      "organization": "d764d42592fc9687",
+      "reason": "f81ab834de5f8491",
+      "rootAs": "a7036f31c0e98299",
+      "timeLeft": "4da28e248e8f5840",
+      "underFive": "53c6f4d8321ed232"
+    },
+    "subtitle": "96684be304113607",
+    "time": {
+      "ends": "0f2b1120e216e590",
+      "left": "42c59d149282c4bf",
+      "notStarted": "f53539c2c6de7eb9",
+      "pending": "da542d837f368fe4",
+      "pendingNote": "b37dab33a8918699"
+    },
+    "title": "b9144532bf1146d2",
+    "you": "08b041935798fbf6"
+  },
   "synthetics": {
     "authNetwork": {
       "addCookie": "9053be84b1db9e91",
@@ -44011,7 +44147,8 @@
     "newPasswordRequired": "1e1a49c16c534200",
     "noCustomRolesHint": "ea04bda8ba83265a",
     "notInvitedDomain": "87f7ed565a0b0a42",
-    "notInvitedFreeOrgLimit": "1855b5401959588b",
+    "notInvitedFreeOrgLimit": "f8801849cd33baea",
+    "notInvitedFreeOrgLimitWhy": "d7b8257a940eba26",
     "notInvitedHeader": "01dd526ff17a7d34",
     "notInvitedInvalid": "0dc0588bde69c088",
     "notInvitedMore": "5f4f590acbda8ee3",

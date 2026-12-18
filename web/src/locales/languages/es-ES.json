@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} ya son miembros de {org}. Ahora los {count} son {role}.",
     "memberShowList": "Mostrar lista",
     "notInvitedHeader": "{count} usuario no fue invitado | {count} usuarios no fueron invitados",
-    "notInvitedFreeOrgLimit": "Ya está en {limit} organización gratuita: {emails} | Ya están en {limit} organizaciones gratuitas: {emails}",
+    "notInvitedFreeOrgLimit": "No se puede invitar a otra organización gratuita: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Una persona puede estar en hasta {limit} organización gratuita, y las direcciones que solo difieren en una etiqueta +tag o en mayúsculas/minúsculas cuentan como una sola persona. Pídele que abandone una organización gratuita o envíale una invitación desde una organización de pago. | Una persona puede estar en hasta {limit} organizaciones gratuitas, y las direcciones que solo difieren en una etiqueta +tag o en mayúsculas/minúsculas cuentan como una sola persona. Pídele que abandone una organización gratuita o envíale una invitación desde una organización de pago.",
     "notInvitedDomain": "Dominio de correo no permitido: {emails} | Dominios de correo no permitidos: {emails}",
     "notInvitedInvalid": "Dirección de correo no válida: {emails} | Direcciones de correo no válidas: {emails}",
     "notInvitedOther": "No invitados: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Exponente"
     }
   },
+  "supportSessions": {
+    "title": "Sesiones de soporte",
+    "navDesc": "Acceso root limitado en el tiempo para resolución de problemas, configurado por un aprobador.",
+    "subtitle": "Acceso root limitado en el tiempo para resolución de problemas. Un aprobador establece las horas; todo queda registrado con tu correo electrónico.",
+    "actionFailed": "No se pudo completar la solicitud. Inténtalo de nuevo.",
+    "request": {
+      "title": "Solicitar una sesión de soporte",
+      "description": "Acceso root en todas las organizaciones, durante las horas que establezca un aprobador (1 a 8).",
+      "org": "Organización",
+      "orgPlaceholder": "Selecciona una organización",
+      "orgHelp": "Se registra con la solicitud. La sesión se abre aquí.",
+      "orgsFailed": "No se pudieron cargar las organizaciones.",
+      "orgsRetry": "Reintentar",
+      "orgRequired": "Elige una organización.",
+      "reason": "Motivo",
+      "reasonPlaceholder": "Qué necesitas hacer y por qué; por ejemplo, un número de ticket y cuánto tiempo necesitas",
+      "reasonHelp": "El aprobador lee esto. También se muestra en tu barra de sesión.",
+      "reasonShort": "Introduce al menos 10 caracteres.",
+      "reasonLong": "Usa 500 caracteres o menos.",
+      "footnote": "Nadie recibe notificación. Después de enviarla, avisa a un aprobador.",
+      "send": "Enviar solicitud",
+      "sent": "Solicitud enviada. Nadie recibe notificación, así que avisa a un aprobador."
+    },
+    "open": {
+      "title": "Solicitudes abiertas",
+      "descEveryone": "Solicitudes en espera, aprobadas y en ejecución de todos.",
+      "descOwn": "Tus solicitudes en espera, aprobadas y en ejecución.",
+      "emptyEveryone": "No hay nada en espera ni en ejecución.",
+      "emptyOwn": "No hay solicitudes abiertas. Envía una arriba."
+    },
+    "closed": {
+      "title": "Cerradas en las últimas 24 horas",
+      "descEveryone": "Solicitudes finalizadas y caducadas, del registro de auditoría.",
+      "descOwn": "Tus solicitudes finalizadas y caducadas, del registro de auditoría.",
+      "empty": "No se ha cerrado nada en las últimas 24 horas.",
+      "loadFailed": "No se pudieron cargar las solicitudes cerradas.",
+      "openAuditLog": "Abrir registro de auditoría",
+      "ended": "Finalizada",
+      "expired": "Caducada",
+      "endedBy": "por {who}, {time}",
+      "endedByYou": "por ti, {time}",
+      "notApproved": "no aprobada a tiempo, {time}",
+      "neverStarted": "aprobada, nunca iniciada, {time}",
+      "lastActive": "última actividad {time}",
+      "requestAgain": "Solicitar de nuevo"
+    },
+    "column": {
+      "requestedBy": "Solicitada por",
+      "organization": "Organización",
+      "reason": "Motivo",
+      "state": "Estado",
+      "time": "Tiempo",
+      "outcome": "Resultado"
+    },
+    "you": "Tú",
+    "state": {
+      "pending": "Pendiente de aprobación",
+      "approved": "Aprobada · {hours} h",
+      "active": "Activa"
+    },
+    "time": {
+      "pending": "Caduca {time}",
+      "pendingNote": "si no se aprueba",
+      "ends": "Finaliza {time}",
+      "notStarted": "· no iniciada",
+      "left": "· quedan {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Aprobar",
+    "end": "Finalizar",
+    "start": "Iniciar sesión de soporte",
+    "startDialog": {
+      "title": "Iniciar sesión de soporte",
+      "body": "Este navegador cambia de tu propio inicio de sesión a una sesión de root hasta {time}. Entrarás en {org}. Cuando finalice la sesión, volverás a iniciar sesión.",
+      "ends": "Finaliza",
+      "endsValue": "{time} · dentro de {left}"
+    },
+    "approveDialog": {
+      "title": "Aprobar sesión de soporte",
+      "sent": "Enviada",
+      "sentValue": "{sent} · caduca {time} si no se aprueba",
+      "hours": "Horas",
+      "hoursOption": "{hours} h",
+      "custom": "Personalizado",
+      "customHours": "Horas",
+      "hoursUnit": "horas",
+      "help": "El tiempo cuenta desde la aprobación, aunque la sesión se inicie más tarde.",
+      "helpEnds": "Finaliza a las {time}. El tiempo cuenta desde la aprobación, aunque la sesión se inicie más tarde.",
+      "hoursInvalid": "Introduce un número entero de horas de 1 a 8.",
+      "note": "La sesión es root en todas las organizaciones. Solo puede finalizarse antes de tiempo una vez iniciada.",
+      "approved": "Aprobada durante {hours} hora. Finaliza a las {time}. | Aprobada durante {hours} horas. Finaliza a las {time}."
+    },
+    "endDialog": {
+      "title": "Finalizar sesión de soporte",
+      "body": "{email} pierde el acceso root en su siguiente acción. Una respuesta que ya se está transmitiendo finalizará. Esto no se puede deshacer.",
+      "confirm": "Finalizar sesión",
+      "ended": "Se ha finalizado la sesión de {email}."
+    },
+    "notice": {
+      "unavailable": "Las sesiones de soporte no están disponibles",
+      "loadFailed": "No se pudieron cargar las sesiones de soporte",
+      "loadFailedText": "Las sesiones en curso no se ven afectadas.",
+      "signOut": "Cerrar sesión",
+      "endSession": "Finalizar sesión",
+      "retry": "Reintentar"
+    },
+    "strip": {
+      "rootAs": "Root como {email}",
+      "timeLeft": "quedan {left}",
+      "underFive": "Quedan 5 minutos",
+      "endSession": "Finalizar sesión",
+      "details": "Sesión de soporte",
+      "actingAs": "Actuando como",
+      "actingAsValue": "root, registrado como {email}",
+      "organization": "Organización",
+      "reason": "Motivo",
+      "ends": "Finaliza",
+      "endsValue": "{time} · quedan {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Sesión de soporte finalizada",
+      "endedShort": "Finalizada",
+      "endedSub": "Inicia sesión para seguir trabajando",
+      "endTitle": "Finalizar sesión de soporte",
+      "endBody": "Dejarás de actuar como root y se cerrará tu sesión. Para volver, inicia sesión y envía una nueva solicitud."
+    },
+    "ended": {
+      "title": "Sesión de soporte finalizada",
+      "body": "Tu sesión de soporte ha finalizado. Inicia sesión y envía una nueva solicitud.",
+      "signIn": "Iniciar sesión"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complejidad",
     "complexityDesc": "Lo que debe contener cada contraseña nueva.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Informe",
     "sharedChat": "Chat compartido",
     "passwordPolicy": "Política de contraseñas",
+    "supportSessions": "Sesiones de soporte",
     "dashboardTvPlaylist": "Lista de TV",
     "loginCallback": "Devolución de llamada de inicio de sesión",
     "slackOAuthCallback": "Conectando con Slack",

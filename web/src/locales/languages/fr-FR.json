@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} sont déjà membres de {org}. Tous les {count} sont désormais {role}.",
     "memberShowList": "Afficher la liste",
     "notInvitedHeader": "{count} utilisateur n'a pas été invité | {count} utilisateurs n'ont pas été invités",
-    "notInvitedFreeOrgLimit": "Déjà dans {limit} organisation gratuite : {emails} | Déjà dans {limit} organisations gratuites : {emails}",
+    "notInvitedFreeOrgLimit": "Impossible d'inviter dans une autre organisation gratuite : {emails}",
+    "notInvitedFreeOrgLimitWhy": "Une personne peut être membre de jusqu'à {limit} organisation gratuite, et les adresses qui ne diffèrent que par un +tag ou la casse comptent comme une seule personne. Demandez-lui de quitter une organisation gratuite ou invitez-la depuis une organisation payante. | Une personne peut être membre de jusqu'à {limit} organisations gratuites, et les adresses qui ne diffèrent que par un +tag ou la casse comptent comme une seule personne. Demandez-lui de quitter une organisation gratuite ou invitez-la depuis une organisation payante.",
     "notInvitedDomain": "Domaine de messagerie non autorisé : {emails} | Domaines de messagerie non autorisés : {emails}",
     "notInvitedInvalid": "Adresse e-mail non valide : {emails} | Adresses e-mail non valides : {emails}",
     "notInvitedOther": "Non invités : {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Exposant"
     }
   },
+  "supportSessions": {
+    "title": "Sessions d'assistance",
+    "navDesc": "Accès root à durée limitée pour le dépannage, défini par un approbateur.",
+    "subtitle": "Accès root à durée limitée pour le dépannage. Un approbateur définit la durée en heures ; tout est enregistré sous votre e-mail.",
+    "actionFailed": "La demande n'a pas pu être traitée. Réessayez.",
+    "request": {
+      "title": "Demander une session d'assistance",
+      "description": "Accès root dans toutes les organisations, pour la durée en heures définie par un approbateur (1 à 8).",
+      "org": "Organisation",
+      "orgPlaceholder": "Sélectionnez une organisation",
+      "orgHelp": "Consigné avec la demande. La session s'ouvre ici.",
+      "orgsFailed": "Impossible de charger les organisations.",
+      "orgsRetry": "Réessayer",
+      "orgRequired": "Choisissez une organisation.",
+      "reason": "Motif",
+      "reasonPlaceholder": "Ce que vous devez faire et pourquoi, par exemple un numéro de ticket et la durée nécessaire",
+      "reasonHelp": "L'approbateur lit ceci. Cela s'affiche aussi dans votre bandeau de session.",
+      "reasonShort": "Saisissez au moins 10 caractères.",
+      "reasonLong": "Utilisez 500 caractères ou moins.",
+      "footnote": "Personne n'est notifié. Après l'envoi, prévenez un approbateur.",
+      "send": "Envoyer la demande",
+      "sent": "Demande envoyée. Personne n'est notifié, alors prévenez un approbateur."
+    },
+    "open": {
+      "title": "Demandes ouvertes",
+      "descEveryone": "Demandes en attente, approuvées et en cours de tous.",
+      "descOwn": "Vos demandes en attente, approuvées et en cours.",
+      "emptyEveryone": "Rien n'est en attente ni en cours.",
+      "emptyOwn": "Aucune demande ouverte. Envoyez-en une ci-dessus."
+    },
+    "closed": {
+      "title": "Clôturées au cours des 24 dernières heures",
+      "descEveryone": "Demandes terminées et expirées, issues du journal d'audit.",
+      "descOwn": "Vos demandes terminées et expirées, issues du journal d'audit.",
+      "empty": "Rien de clôturé au cours des 24 dernières heures.",
+      "loadFailed": "Impossible de charger les demandes clôturées.",
+      "openAuditLog": "Ouvrir le journal d'audit",
+      "ended": "Terminée",
+      "expired": "Expirée",
+      "endedBy": "par {who}, {time}",
+      "endedByYou": "par vous, {time}",
+      "notApproved": "non approuvée à temps, {time}",
+      "neverStarted": "approuvée, jamais démarrée, {time}",
+      "lastActive": "dernière activité {time}",
+      "requestAgain": "Demander à nouveau"
+    },
+    "column": {
+      "requestedBy": "Demandé par",
+      "organization": "Organisation",
+      "reason": "Motif",
+      "state": "État",
+      "time": "Heure",
+      "outcome": "Résultat"
+    },
+    "you": "Vous",
+    "state": {
+      "pending": "En attente d'approbation",
+      "approved": "Approuvée · {hours} h",
+      "active": "Active"
+    },
+    "time": {
+      "pending": "Expire {time}",
+      "pendingNote": "si non approuvée",
+      "ends": "Se termine {time}",
+      "notStarted": "· non démarrée",
+      "left": "· {left} restantes"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approuver",
+    "end": "Terminer",
+    "start": "Démarrer la session",
+    "startDialog": {
+      "title": "Démarrer une session de support",
+      "body": "Ce navigateur passe de votre propre connexion à une session root jusqu'à {time}. Vous arrivez dans {org}. Lorsque la session se termine, vous vous reconnectez.",
+      "ends": "Fin",
+      "endsValue": "{time} · dans {left}"
+    },
+    "approveDialog": {
+      "title": "Approuver la session de support",
+      "sent": "Envoyée",
+      "sentValue": "{sent} · expire {time} si non approuvée",
+      "hours": "Heures",
+      "hoursOption": "{hours} h",
+      "custom": "Personnalisé",
+      "customHours": "Heures",
+      "hoursUnit": "heures",
+      "help": "Le décompte part de l'approbation, même si la session démarre plus tard.",
+      "helpEnds": "Se termine à {time}. Le décompte part de l'approbation, même si la session démarre plus tard.",
+      "hoursInvalid": "Saisissez un nombre entier d'heures compris entre 1 et 8.",
+      "note": "La session est root dans chaque organisation. Elle ne peut être terminée de manière anticipée qu'après son démarrage.",
+      "approved": "Approuvée pour {hours} heure. Se termine à {time}. | Approuvée pour {hours} heures. Se termine à {time}."
+    },
+    "endDialog": {
+      "title": "Terminer la session de support",
+      "body": "{email} perd l'accès root à sa prochaine action. Une réponse déjà en cours de streaming se termine. Cette action est irréversible.",
+      "confirm": "Terminer la session",
+      "ended": "La session de {email} a été terminée."
+    },
+    "notice": {
+      "unavailable": "Les sessions de support ne sont pas disponibles",
+      "loadFailed": "Impossible de charger les sessions de support",
+      "loadFailedText": "Les sessions en cours ne sont pas affectées.",
+      "signOut": "Se déconnecter",
+      "endSession": "Terminer la session",
+      "retry": "Réessayer"
+    },
+    "strip": {
+      "rootAs": "Root en tant que {email}",
+      "timeLeft": "{left} restantes",
+      "underFive": "5 minutes restantes",
+      "endSession": "Terminer la session",
+      "details": "Session de support",
+      "actingAs": "Agit en tant que",
+      "actingAsValue": "root, enregistré en tant que {email}",
+      "organization": "Organisation",
+      "reason": "Motif",
+      "ends": "Fin",
+      "endsValue": "{time} · {left} restantes",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Session d'assistance terminée",
+      "endedShort": "Terminée",
+      "endedSub": "Connectez-vous pour continuer à travailler",
+      "endTitle": "Mettre fin à la session d'assistance",
+      "endBody": "Vous cessez d'agir en tant que root et vous êtes déconnecté. Pour revenir, connectez-vous et envoyez une nouvelle demande."
+    },
+    "ended": {
+      "title": "Session d'assistance terminée",
+      "body": "Votre session d'assistance est terminée. Connectez-vous et envoyez une nouvelle demande.",
+      "signIn": "Se connecter"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexité",
     "complexityDesc": "Ce que chaque nouveau mot de passe doit contenir.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Rapport",
     "sharedChat": "Conversation partagée",
     "passwordPolicy": "Politique de mot de passe",
+    "supportSessions": "Sessions d'assistance",
     "dashboardTvPlaylist": "Playlist TV",
     "loginCallback": "Connexion en cours",
     "slackOAuthCallback": "Connexion à Slack",

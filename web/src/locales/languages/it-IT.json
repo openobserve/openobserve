@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} sono già membri di {org}. Tutti i {count} ora hanno il ruolo {role}.",
     "memberShowList": "Mostra elenco",
     "notInvitedHeader": "{count} utente non è stato invitato | {count} utenti non sono stati invitati",
-    "notInvitedFreeOrgLimit": "Già in {limit} organizzazione gratuita: {emails} | Già in {limit} organizzazioni gratuite: {emails}",
+    "notInvitedFreeOrgLimit": "Non può essere invitato in un'altra organizzazione gratuita: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Una persona può appartenere a un massimo di {limit} organizzazione gratuita e gli indirizzi che differiscono solo per un +tag o per le maiuscole/minuscole contano come una sola persona. Chiedi alla persona di lasciare un'organizzazione gratuita oppure invitala da un'organizzazione a pagamento. | Una persona può appartenere a un massimo di {limit} organizzazioni gratuite e gli indirizzi che differiscono solo per un +tag o per le maiuscole/minuscole contano come una sola persona. Chiedi alla persona di lasciare un'organizzazione gratuita oppure invitala da un'organizzazione a pagamento.",
     "notInvitedDomain": "Dominio email non consentito: {emails} | Domini email non consentiti: {emails}",
     "notInvitedInvalid": "Indirizzo email non valido: {emails} | Indirizzi email non validi: {emails}",
     "notInvitedOther": "Non invitati: {emails}",
@@ -28682,6 +28683,141 @@
       "exponentName": "Esponente"
     }
   },
+  "supportSessions": {
+    "title": "Sessioni di supporto",
+    "navDesc": "Accesso root con scadenza per la risoluzione dei problemi, impostato da un approvatore.",
+    "subtitle": "Accesso root con scadenza per la risoluzione dei problemi. Un approvatore imposta le ore; tutto viene registrato con la tua email.",
+    "actionFailed": "Impossibile completare la richiesta. Riprova.",
+    "request": {
+      "title": "Richiedi una sessione di supporto",
+      "description": "Accesso root in ogni organizzazione, per le ore impostate da un approvatore (da 1 a 8).",
+      "org": "Organizzazione",
+      "orgPlaceholder": "Seleziona un'organizzazione",
+      "orgHelp": "Registrata con la richiesta. La sessione si apre qui.",
+      "orgsFailed": "Impossibile caricare le organizzazioni.",
+      "orgsRetry": "Riprova",
+      "orgRequired": "Scegli un'organizzazione.",
+      "reason": "Motivo",
+      "reasonPlaceholder": "Cosa devi fare e perché, ad esempio un numero di ticket e quanto tempo ti serve",
+      "reasonHelp": "L'approvatore legge questo testo. Viene mostrato anche nella barra della sessione.",
+      "reasonShort": "Inserisci almeno 10 caratteri.",
+      "reasonLong": "Usa al massimo 500 caratteri.",
+      "footnote": "Nessuno viene notificato. Dopo l'invio, avvisa un approvatore.",
+      "send": "Invia richiesta",
+      "sent": "Richiesta inviata. Nessuno viene notificato, quindi avvisa un approvatore."
+    },
+    "open": {
+      "title": "Richieste aperte",
+      "descEveryone": "Richieste in attesa, approvate e in esecuzione di tutti.",
+      "descOwn": "Le tue richieste in attesa, approvate e in esecuzione.",
+      "emptyEveryone": "Nessuna richiesta in attesa o in esecuzione.",
+      "emptyOwn": "Nessuna richiesta aperta. Inviane una sopra."
+    },
+    "closed": {
+      "title": "Chiuse nelle ultime 24 ore",
+      "descEveryone": "Richieste terminate e scadute, dal log di audit.",
+      "descOwn": "Le tue richieste terminate e scadute, dal log di audit.",
+      "empty": "Nessuna richiesta chiusa nelle ultime 24 ore.",
+      "loadFailed": "Impossibile caricare le richieste chiuse.",
+      "openAuditLog": "Apri log di audit",
+      "ended": "Terminata",
+      "expired": "Scaduta",
+      "endedBy": "da {who}, {time}",
+      "endedByYou": "da te, {time}",
+      "notApproved": "non approvata in tempo, {time}",
+      "neverStarted": "approvata, mai avviata, {time}",
+      "lastActive": "ultima attività {time}",
+      "requestAgain": "Richiedi di nuovo"
+    },
+    "column": {
+      "requestedBy": "Richiesta da",
+      "organization": "Organizzazione",
+      "reason": "Motivo",
+      "state": "Stato",
+      "time": "Orario",
+      "outcome": "Esito"
+    },
+    "you": "Tu",
+    "state": {
+      "pending": "In attesa di approvazione",
+      "approved": "Approvata · {hours} h",
+      "active": "Attiva"
+    },
+    "time": {
+      "pending": "Scade {time}",
+      "pendingNote": "se non approvata",
+      "ends": "Termina {time}",
+      "notStarted": "· non avviata",
+      "left": "· {left} rimanenti"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approva",
+    "end": "Termina",
+    "start": "Avvia sessione",
+    "startDialog": {
+      "title": "Avvia sessione di supporto",
+      "body": "Questo browser passa dal tuo accesso a una sessione root fino a {time}. Vieni portato in {org}. Al termine della sessione, dovrai accedere di nuovo.",
+      "ends": "Termina",
+      "endsValue": "{time} · {left} da adesso"
+    },
+    "approveDialog": {
+      "title": "Approva sessione di supporto",
+      "sent": "Inviata",
+      "sentValue": "{sent} · scade {time} se non approvata",
+      "hours": "Ore",
+      "hoursOption": "{hours} h",
+      "custom": "Personalizzato",
+      "customHours": "Ore",
+      "hoursUnit": "ore",
+      "help": "Il tempo decorre dall'approvazione, anche se la sessione inizia più tardi.",
+      "helpEnds": "Termina alle {time}. Il tempo decorre dall'approvazione, anche se la sessione inizia più tardi.",
+      "hoursInvalid": "Inserisci un numero intero di ore da 1 a 8.",
+      "note": "La sessione è root in ogni organizzazione. Può essere terminata in anticipo solo dopo l'avvio.",
+      "approved": "Approvata per {hours} ora. Termina alle {time}. | Approvata per {hours} ore. Termina alle {time}."
+    },
+    "endDialog": {
+      "title": "Termina sessione di supporto",
+      "body": "{email} perde l'accesso root alla prossima azione. Una risposta già in streaming viene completata. L'operazione non può essere annullata.",
+      "confirm": "Termina sessione",
+      "ended": "Terminata la sessione di {email}."
+    },
+    "notice": {
+      "unavailable": "Le sessioni di supporto non sono disponibili",
+      "loadFailed": "Impossibile caricare le sessioni di supporto",
+      "loadFailedText": "Le sessioni in corso non sono interessate.",
+      "signOut": "Esci",
+      "endSession": "Termina sessione",
+      "retry": "Riprova"
+    },
+    "strip": {
+      "rootAs": "Root come {email}",
+      "timeLeft": "{left} rimanenti",
+      "underFive": "5 minuti rimanenti",
+      "endSession": "Termina sessione",
+      "details": "Sessione di supporto",
+      "actingAs": "Operi come",
+      "actingAsValue": "root, registrato come {email}",
+      "organization": "Organizzazione",
+      "reason": "Motivo",
+      "ends": "Termina",
+      "endsValue": "{time} · {left} rimanenti",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Sessione di supporto terminata",
+      "endedShort": "Terminata",
+      "endedSub": "Accedi per continuare a lavorare",
+      "endTitle": "Termina sessione di supporto",
+      "endBody": "Smetterai di agire come root e verrai disconnesso. Per tornare, accedi e invia una nuova richiesta."
+    },
+    "ended": {
+      "title": "Sessione di supporto terminata",
+      "body": "La tua sessione di supporto è terminata. Accedi e invia una nuova richiesta.",
+      "signIn": "Accedi"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complessità",
     "complexityDesc": "Cosa deve contenere ogni nuova password.",
@@ -28797,6 +28933,7 @@
     "reportDetail": "Report",
     "sharedChat": "Chat condivisa",
     "passwordPolicy": "Criteri password",
+    "supportSessions": "Sessioni di supporto",
     "dashboardTvPlaylist": "Playlist TV",
     "loginCallback": "Callback di accesso",
     "slackOAuthCallback": "Connessione a Slack",
