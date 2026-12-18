@@ -63,6 +63,9 @@ const RUN_BUDGET_WINDOWS: i64 = 6;
 const MAX_AUTO_LANES: usize = 16;
 // Rows per search page of a window read; more pages are read in order.
 const PAGE_SIZE: usize = 100_000;
+// The one trace read returns the rows of the T2 and T3 reads, so it pages at their summed size
+// and never sends more searches than the two reads did.
+const COMBINED_PAGE_SIZE: usize = 2 * PAGE_SIZE;
 const SPAN_COLUMNS: [&str; 4] = ["service_name", "span_kind", "span_status", "duration"];
 const SKIP_IDLE: &str = "no recent trace or RUM data and no verdict work";
 const SKIP_NOT_ALLOWED: &str = "org is being deleted, blocked or outside its trial";
@@ -332,10 +335,20 @@ pub(super) async fn query(
     start: i64,
     end: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
+    query_paged(org, kind, sql, start, end, PAGE_SIZE).await
+}
+
+async fn query_paged(
+    org: &str,
+    kind: StreamType,
+    sql: Option<String>,
+    start: i64,
+    end: i64,
+    page_size: usize,
+) -> Result<Vec<Value>, anyhow::Error> {
     let Some(sql) = sql else {
         return Ok(Vec::new());
     };
-    let page_size = PAGE_SIZE;
     let fetch = |sql: String, from: usize| async move {
         let request = Request::new(sql, start, end)
             .with_from(from as i64)
@@ -361,11 +374,24 @@ pub(super) async fn query(
             })
             .collect::<Result<Vec<_>, anyhow::Error>>()
     };
-    let first = fetch(sql.clone(), 0).await?;
+    read_pages(&sql, page_size, fetch).await
+}
+
+/// Reads one page; a full page means more rows, so the read restarts in a total order.
+async fn read_pages<F, Fut>(
+    sql: &str,
+    page_size: usize,
+    fetch: F,
+) -> Result<Vec<Value>, anyhow::Error>
+where
+    F: Fn(String, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Value>, anyhow::Error>>,
+{
+    let first = fetch(sql.to_string(), 0).await?;
     if first.len() < page_size {
         return Ok(first);
     }
-    let ordered = ordered_query(&sql, &first[0])?;
+    let ordered = ordered_query(sql, &first[0])?;
     collect_pages(page_size, |from| fetch(ordered.clone(), from)).await
 }
 
@@ -504,8 +530,17 @@ async fn trace_rows(
     let stream = ctx.source_stream.as_str();
     let (folded, pods) = match sql::build_t2_t3_sql(stream, start, end, cols, sql::T2_TOP_N) {
         Some(one) => {
-            let (t2, t3) =
-                sql::split_trace_rows(query(org, StreamType::Traces, Some(one), start, end).await?);
+            let (t2, t3) = sql::split_trace_rows(
+                query_paged(
+                    org,
+                    StreamType::Traces,
+                    Some(one),
+                    start,
+                    end,
+                    COMBINED_PAGE_SIZE,
+                )
+                .await?,
+            );
             (Some(t2), t3)
         }
         None => {
@@ -1414,6 +1449,48 @@ mod tests {
     use datafusion::prelude::SessionContext;
 
     use super::*;
+
+    /// Searches that `read_pages` sends for a result of `rows` rows at `page_size`.
+    fn searches_for(rows: usize, page_size: usize) -> usize {
+        let calls = std::cell::Cell::new(0);
+        let fetch = |_: String, from: usize| {
+            calls.set(calls.get() + 1);
+            let page = page_size.min(rows.saturating_sub(from));
+            async move {
+                // Only the first row is read for the order columns; the rest only count.
+                let mut rows = vec![Value::Null; page];
+                if let Some(first) = rows.first_mut() {
+                    *first = serde_json::json!({"service": "s"});
+                }
+                Ok::<_, anyhow::Error>(rows)
+            }
+        };
+        let read = read_pages("SELECT service FROM t GROUP BY service", page_size, fetch);
+        let rows_read = futures::executor::block_on(read).unwrap().len();
+        assert_eq!(rows_read, rows);
+        calls.get()
+    }
+
+    #[test]
+    fn the_one_trace_read_never_sends_more_searches_than_the_t2_and_t3_reads() {
+        let sizes = [
+            0, 1, 50_000, 60_000, 99_999, 100_000, 150_000, 250_000, 420_000,
+        ];
+        for t2 in sizes {
+            for t3 in sizes {
+                let two_reads = searches_for(t2, PAGE_SIZE) + searches_for(t3, PAGE_SIZE);
+                let one_read = searches_for(t2 + t3, COMBINED_PAGE_SIZE);
+                assert!(
+                    one_read <= two_reads,
+                    "t2={t2} t3={t3}: {one_read} > {two_reads}"
+                );
+            }
+        }
+        // 60,000 + 60,000 rows: one search, where the two reads took two.
+        assert_eq!(searches_for(120_000, COMBINED_PAGE_SIZE), 1);
+        // At the old page size the same read pages from the start: three searches.
+        assert_eq!(searches_for(120_000, PAGE_SIZE), 3);
+    }
 
     const RECORDED_POD: &str = r#"{"_timestamp": 1792774500000000, "cluster": "fixture-region", "env": "fixture-cluster", "k8s_cluster": "fixture-cluster", "k8s_container": "app", "k8s_namespace": "fixture-ns", "k8s_pod": "store-pod-2.0", "k8s_workload": "store-workload", "k8s_workload_kind": "deployment", "max_ts": 1792774700000000, "min_ts": 1792774501000000, "service": "store", "source_stream": "default", "spans": 200, "version": "2.0", "where_key": "k8s:fixture-cluster/fixture-ns", "window_secs": 300, "written_at": 1792778565492884}"#;
 
