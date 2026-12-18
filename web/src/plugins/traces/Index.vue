@@ -3228,6 +3228,7 @@ const onApplySavedView = async (view: TracesSavedView) => {
       sqlMode: v2 && view.sqlMode === true,
       scope: v2 && isTracesScope(view.scope) ? view.scope : "all",
       groupBy: v2 && typeof view.groupBy === "string" ? view.groupBy : "",
+      selectedFields: view.selectedFields ?? [],
     },
     true,
   );
@@ -3280,7 +3281,9 @@ const applyTracesView = async (view: TracesSavedView, run: boolean) => {
   searchObj.meta.resultGrid.sortOrder = view.sortOrder;
 
   // A zero-hit search never rebuilds the columns, so the view's columns are applied here.
-  searchObj.data.stream.selectedFields = [...(view.selectedFields ?? [])];
+  // A recent search records no columns, so its stream and view load their own.
+  if (view.selectedFields) searchObj.data.stream.selectedFields = [...view.selectedFields];
+  else loadLocalLogFilterField(searchMode);
   rebuildColumns();
   updatedLocalLogFilterField(searchMode);
 
@@ -3329,7 +3332,6 @@ const onRecentRestore = (entry: QueryHistoryEntry, when: RestoreTime, run: boole
       groupBy: "",
       sortBy: searchObj.meta.resultGrid.sortBy,
       sortOrder: searchObj.meta.resultGrid.sortOrder,
-      selectedFields: [...(searchObj.data.stream.selectedFields ?? [])],
     },
     run,
   );
@@ -3495,6 +3497,9 @@ const handleServiceGraphViewTraces = (data: any) => {
   // The handoff writes filter text, never SQL, and its intent replaces any SQL text kept for Spans.
   normalizeTracesView(data.mode, { kind: "handoff", filter: filterQuery || null });
   statementInTraces.value = false;
+  // As a link handoff does, the event lists every matching span, so a kept Scope or Group by would hide them.
+  searchObj.meta.scope = "all";
+  searchObj.meta.groupBy = "";
   searchBarRef.value?.setEditorValue?.(searchObj.data.editorValue);
 
   // Set the selected stream in dropdown
