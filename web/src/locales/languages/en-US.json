@@ -21049,7 +21049,7 @@
     "destructiveBody": "@:{'brand.autobot'} can call it when you ask in chat. This cannot be undone.",
     "keepOff": "Keep off",
     "allowInChat": "Allow in chat",
-    "notOnServer": "Not on the server",
+    "notOnServer": "Not offered by the server",
     "filterTools": "Search by name or what it does",
     "noToolsMatch": "No tools match. Clear the search or pick another filter.",
     "blockedEntry": "Blocked by a saved entry. Turn it on to remove the block.",

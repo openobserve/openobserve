@@ -329,7 +329,7 @@ mod tests {
                 "kubernetes"
             ]
         );
-        assert_eq!(loaded.revision, 5);
+        assert_eq!(loaded.revision, 6);
         assert!(
             loaded
                 .presets
