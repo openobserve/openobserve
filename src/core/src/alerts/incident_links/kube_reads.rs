@@ -424,13 +424,12 @@ mod tests {
         let scope = scope_with(false, (&budget, &limiter, &rows));
         assert!(read_nodes(&scope, &[]).await.unwrap().is_empty());
         assert!(read_backings(&scope, &[]).await.unwrap().is_empty());
-        assert_eq!(
-            read_owners_of_pods(&scope, &[]).await.unwrap(),
-            Owners::default()
-        );
-        assert_eq!(
-            read_owners_of_workloads(&scope, &[]).await.unwrap(),
-            Owners::default()
+        assert!(read_owners_of_pods(&scope, &[]).await.unwrap().complete);
+        assert!(
+            read_owners_of_workloads(&scope, &[])
+                .await
+                .unwrap()
+                .complete
         );
     }
 

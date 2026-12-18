@@ -264,6 +264,12 @@ async fn read_placement(
     scope: &ReadScope<'_>,
     query: &Query<'_>,
 ) -> Result<Vec<PlacementRow>, String> {
+    let (Query::Placement(lookup) | Query::Around(lookup)) = query else {
+        return Ok(Vec::new());
+    };
+    if lookup.is_empty() {
+        return Ok(Vec::new());
+    }
     Ok(placement_rows_of(&per_stream(scope, query).await?))
 }
 
@@ -614,6 +620,7 @@ mod tests {
     async fn stage_5_without_host_metrics_still_reads_pods_when_kubernetes_is_allowed() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
         let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
         scope.allowed.kubernetes = true;
         let facts = read_around_when(
@@ -647,6 +654,7 @@ mod tests {
     async fn stage_5_without_a_host_load_stream_but_with_kubernetes_still_scans_for_pods() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
         let mut scope = around_scope(&shared, &streams, (Reader::Request, true));
         scope.allowed.kubernetes = true;
         let facts = read_around_when(
