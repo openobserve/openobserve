@@ -11,6 +11,9 @@ import http from "./http";
 import analytics from "./product_analytics";
 import type { HarnessPatternRule, HarnessStripped } from "@/plugins/traces/harnessText";
 import { RETENTION_MS } from "@/plugins/traces/versionCompare/constants";
+import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { quantizeRange, queryClient } from "@/composables/query/queryClient";
+import { genAiAgentKeys } from "./gen-ai-agent-mapping.querykeys";
 
 /** One arm (A or B) of a version-compare request — mirrors the backend
  * `CompareArm` struct (`src/core/src/traces/agent_signals/api.rs`). Times are
@@ -272,7 +275,12 @@ const genAiAgentMappingService = {
     pageStartMicros?: number,
   ): Promise<GenAiAgentListItem[]> => {
     const start = Math.min(nowMicros - RETENTION_MS * 1000, pageStartMicros ?? Infinity);
-    const response = await genAiAgentMappingService.listAgents(orgIdentifier, start, nowMicros);
+    const { start: qStart, end: qEnd } = quantizeRange(start, nowMicros, MEDIUM_STALE_TIME);
+    const response = await queryClient.fetchQuery({
+      queryKey: genAiAgentKeys.agents(orgIdentifier, qStart, qEnd),
+      queryFn: () => genAiAgentMappingService.listAgents(orgIdentifier, start, nowMicros),
+      staleTime: MEDIUM_STALE_TIME,
+    });
     return response.agents.filter(
       (agent) =>
         agent.name === agentName &&

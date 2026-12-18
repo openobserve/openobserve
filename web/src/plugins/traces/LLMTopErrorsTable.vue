@@ -86,6 +86,7 @@ import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
+import { panelTableCache, selectionKey } from "./llmInsightsCache";
 import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -98,6 +99,7 @@ const props = defineProps<{
   endTime: number;
   /** Bare scope predicate (agent + search); "" for all. */
   agentFilter?: string;
+  refreshKey?: number;
 }>();
 const emit = defineEmits<{
   (e: "drill", drill: LLMPanelDrill): void;
@@ -121,6 +123,7 @@ const isEmpty = computed(
 );
 watch(isEmpty, (empty) => emit("empty", empty), { immediate: true });
 let seq = 0;
+let lastRefreshKey = props.refreshKey;
 
 const columns: OTableColumnDef[] = [
   {
@@ -178,8 +181,23 @@ function onRowClick(row: any) {
 }
 
 async function load() {
+  if (seq > 0) cancelAll();
   const mine = ++seq;
+  const forced = props.refreshKey !== lastRefreshKey;
+  lastRefreshKey = props.refreshKey;
   if (!props.streamName || !props.startTime || !props.endTime) return;
+  const orgId = store.state.selectedOrganization?.identifier ?? "";
+  const ck = `${props.panel.id}::${selectionKey(orgId, props.streamName, props.agentFilter ?? "", props.startTime, props.endTime)}`;
+  const cached = !forced ? panelTableCache.get(ck) : undefined;
+  if (cached !== undefined) {
+    rows.value = cached;
+    landed = true;
+    loading.value = false;
+    failed.value = false;
+    cancelled.value = false;
+    return;
+  }
+  const cacheGen = panelTableCache.getGeneration();
   loading.value = true;
   failed.value = false;
   cancelled.value = false;
@@ -191,8 +209,11 @@ async function load() {
       interval: "",
       agentFilter: props.agentFilter,
     });
-    const hits = (await executeQuery(sql, props.startTime, props.endTime)) as any[];
+    const hits = (await executeQuery(sql, props.startTime, props.endTime, "traces", {
+      rejectIncomplete: true,
+    })) as any[];
     if (mine !== seq) return;
+    panelTableCache.set(ck, hits, cacheGen);
     rows.value = hits;
     landed = true;
   } catch (e) {
@@ -205,10 +226,15 @@ async function load() {
   }
 }
 
-watch(() => [props.streamName, props.startTime, props.endTime, props.agentFilter], load, {
-  immediate: true,
+watch(
+  () => [props.streamName, props.startTime, props.endTime, props.agentFilter, props.refreshKey],
+  load,
+  { immediate: true },
+);
+onUnmounted(() => {
+  seq++;
+  cancelAll();
 });
-onUnmounted(cancelAll);
 // The page's Cancel keeps the rows already shown.
 useAiOnCancel(() => {
   seq++;

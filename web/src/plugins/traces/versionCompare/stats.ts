@@ -94,19 +94,33 @@ export function classifyVerdict(ci: DiffCI, dir: MetricDir, enoughSample: boolea
 }
 
 // stats.ts (part 2 — percentile/mean/bootstrap)
+export function sortedPercentile(sorted: ArrayLike<number>, q: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = q * (sorted.length - 1);
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
 export function percentile(xs: number[], q: number): number {
   if (xs.length === 0) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const idx = q * (s.length - 1);
-  const lo = Math.floor(idx),
-    hi = Math.ceil(idx);
-  if (lo === hi) return s[lo];
-  return s[lo] + (s[hi] - s[lo]) * (idx - lo);
+  return sortedPercentile(Float64Array.from(xs).sort(), q);
 }
+
 export function mean(xs: number[]): number {
   return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
 }
 export type Estimator = (xs: number[]) => number;
+
+function hasNonFinite(xs: ArrayLike<number>): boolean {
+  for (let i = 0; i < xs.length; i++) {
+    if (!Number.isFinite(xs[i])) return true;
+  }
+  return false;
+}
+
+const ZERO_CI: DiffCI = { delta: 0, lower: 0, upper: 0, straddlesZero: true };
 
 // deterministic LCG so tests are reproducible under a seed
 function lcg(seed: number) {
@@ -114,11 +128,139 @@ function lcg(seed: number) {
   return () => (s = (s * 1664525 + 1013904223) >>> 0) / 0x100000000;
 }
 
-function resampleEstimate(xs: number[], est: Estimator, rnd: () => number): number {
+function resampleEstimate(xs: number[], buf: number[], est: Estimator, rnd: () => number): number {
   const n = xs.length;
-  const r: number[] = new Array(n);
-  for (let i = 0; i < n; i++) r[i] = xs[(rnd() * n) | 0];
-  return est(r);
+  for (let i = 0; i < n; i++) buf[i] = xs[(rnd() * n) | 0];
+  return est(buf);
+}
+
+interface QuantilePlan {
+  ranks: Int32Array;
+  loIdx: Int32Array;
+  hiIdx: Int32Array;
+  frac: Float64Array;
+}
+
+function buildQuantilePlan(n: number, qs: readonly number[]): QuantilePlan {
+  const rawLo = new Int32Array(qs.length);
+  const rawHi = new Int32Array(qs.length);
+  const frac = new Float64Array(qs.length);
+  const rankSet = new Set<number>();
+  for (let k = 0; k < qs.length; k++) {
+    const idx = qs[k] * (n - 1);
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    rawLo[k] = lo;
+    rawHi[k] = hi;
+    frac[k] = idx - lo;
+    rankSet.add(lo);
+    rankSet.add(hi);
+  }
+  const ranks = Int32Array.from([...rankSet].sort((a, b) => a - b));
+  const rankPos = new Map<number, number>();
+  for (let r = 0; r < ranks.length; r++) rankPos.set(ranks[r], r);
+  const loIdx = new Int32Array(qs.length);
+  const hiIdx = new Int32Array(qs.length);
+  for (let k = 0; k < qs.length; k++) {
+    loIdx[k] = rankPos.get(rawLo[k])!;
+    hiIdx[k] = rankPos.get(rawHi[k])!;
+  }
+  return { ranks, loIdx, hiIdx, frac };
+}
+
+// Counting-sort distinct integer ranks first avoids losing shared lower ranks across overlapping quantiles.
+function sampleSortedRanks(
+  sorted: Float64Array,
+  counts: Int32Array,
+  ranks: Int32Array,
+  rankVals: Float64Array,
+  state: number,
+): number {
+  const n = sorted.length;
+  const scale = n / 0x100000000;
+  let s = state | 0;
+  counts.fill(0);
+  for (let i = 0; i < n; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) | 0;
+    counts[((s >>> 0) * scale) | 0]++;
+  }
+
+  let acc = 0;
+  let r = 0;
+  const rLen = ranks.length;
+  let need = ranks[0];
+  for (let i = 0; i < n; i++) {
+    acc += counts[i];
+    if (acc > need) {
+      const v = sorted[i];
+      do {
+        rankVals[r++] = v;
+        if (r === rLen) return s;
+        need = ranks[r];
+      } while (acc > need);
+    }
+  }
+  return s;
+}
+
+/** Exact deterministic bootstrap CIs for multiple quantiles via O(iters * (nA + nB)) index counting. */
+export function bootstrapPercentilesDiffCI(
+  sampleA: ArrayLike<number>,
+  sampleB: ArrayLike<number>,
+  qs: readonly number[],
+  iters: number,
+  level: number,
+  seed: number,
+  preSorted = false,
+): DiffCI[] {
+  if (qs.length === 0) return [];
+  if (
+    sampleA.length === 0 ||
+    sampleB.length === 0 ||
+    iters <= 0 ||
+    hasNonFinite(sampleA) ||
+    hasNonFinite(sampleB)
+  ) {
+    return qs.map(() => ({ ...ZERO_CI }));
+  }
+
+  const sortedA =
+    preSorted && sampleA instanceof Float64Array ? sampleA : Float64Array.from(sampleA).sort();
+  const sortedB =
+    preSorted && sampleB instanceof Float64Array ? sampleB : Float64Array.from(sampleB).sort();
+  const planA = buildQuantilePlan(sortedA.length, qs);
+  const planB = buildQuantilePlan(sortedB.length, qs);
+  const countsA = new Int32Array(sortedA.length);
+  const countsB = new Int32Array(sortedB.length);
+  const rankValsA = new Float64Array(planA.ranks.length);
+  const rankValsB = new Float64Array(planB.ranks.length);
+  const qLen = qs.length;
+  const diffsByQ = Array.from({ length: qLen }, () => new Float64Array(iters));
+  let state = seed | 0;
+
+  for (let i = 0; i < iters; i++) {
+    state = sampleSortedRanks(sortedA, countsA, planA.ranks, rankValsA, state);
+    state = sampleSortedRanks(sortedB, countsB, planB.ranks, rankValsB, state);
+    for (let k = 0; k < qLen; k++) {
+      const aLo = rankValsA[planA.loIdx[k]];
+      const aVal = aLo + (rankValsA[planA.hiIdx[k]] - aLo) * planA.frac[k];
+      const bLo = rankValsB[planB.loIdx[k]];
+      const bVal = bLo + (rankValsB[planB.hiIdx[k]] - bLo) * planB.frac[k];
+      diffsByQ[k][i] = aVal - bVal;
+    }
+  }
+
+  const alpha = (1 - level) / 2;
+  const results = new Array<DiffCI>(qLen);
+  for (let k = 0; k < qLen; k++) {
+    const diffs = diffsByQ[k];
+    diffs.sort();
+    const lower = sortedPercentile(diffs, alpha);
+    const upper = sortedPercentile(diffs, 1 - alpha);
+    const delta = sortedPercentile(sortedA, qs[k]) - sortedPercentile(sortedB, qs[k]);
+    results[k] = { delta, lower, upper, straddlesZero: lower <= 0 && upper >= 0 };
+  }
+  return results;
 }
 
 export function bootstrapDiffCI(
@@ -129,14 +271,50 @@ export function bootstrapDiffCI(
   level: number,
   seed: number,
 ): DiffCI {
-  const rnd = lcg(seed);
-  const diffs: number[] = new Array(iters);
-  for (let i = 0; i < iters; i++)
-    diffs[i] = resampleEstimate(sampleA, est, rnd) - resampleEstimate(sampleB, est, rnd);
-  diffs.sort((a, b) => a - b);
+  if (
+    sampleA.length === 0 ||
+    sampleB.length === 0 ||
+    iters <= 0 ||
+    hasNonFinite(sampleA) ||
+    hasNonFinite(sampleB)
+  ) {
+    return { ...ZERO_CI };
+  }
+  const diffs = new Float64Array(iters);
+  if (est === mean) {
+    const arrA = Float64Array.from(sampleA);
+    const arrB = Float64Array.from(sampleB);
+    const nA = arrA.length;
+    const nB = arrB.length;
+    const scaleA = nA / 0x100000000;
+    const scaleB = nB / 0x100000000;
+    let s = seed | 0;
+    for (let i = 0; i < iters; i++) {
+      let sumA = 0;
+      for (let j = 0; j < nA; j++) {
+        s = (Math.imul(s, 1664525) + 1013904223) | 0;
+        sumA += arrA[((s >>> 0) * scaleA) | 0];
+      }
+      let sumB = 0;
+      for (let j = 0; j < nB; j++) {
+        s = (Math.imul(s, 1664525) + 1013904223) | 0;
+        sumB += arrB[((s >>> 0) * scaleB) | 0];
+      }
+      diffs[i] = sumA / nA - sumB / nB;
+    }
+  } else {
+    const rnd = lcg(seed);
+    const bufA = new Array<number>(sampleA.length);
+    const bufB = new Array<number>(sampleB.length);
+    for (let i = 0; i < iters; i++) {
+      diffs[i] =
+        resampleEstimate(sampleA, bufA, est, rnd) - resampleEstimate(sampleB, bufB, est, rnd);
+    }
+  }
+  diffs.sort();
   const alpha = (1 - level) / 2;
-  const lower = percentile(diffs, alpha);
-  const upper = percentile(diffs, 1 - alpha);
+  const lower = sortedPercentile(diffs, alpha);
+  const upper = sortedPercentile(diffs, 1 - alpha);
   const delta = est(sampleA) - est(sampleB);
   return { delta, lower, upper, straddlesZero: lower <= 0 && upper >= 0 };
 }

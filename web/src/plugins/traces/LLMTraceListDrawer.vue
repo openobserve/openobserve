@@ -112,7 +112,7 @@ const { t } = useI18nTyped();
 const store = useStore();
 const timezone = computed(() => store.state.timezone || "UTC");
 const rowTimeFormat = computed(() => traceRowTimeFormat(props.selection, timezone.value));
-const { executeQuery, cancelAll } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
 
 const rows = ref<any[]>([]);
 const loading = ref(false);
@@ -173,6 +173,7 @@ function traceRows(sel: TraceListSelection, mine: number): Promise<any[]> {
 
 async function load() {
   const sel = props.selection;
+  if (seq > 0) cancelAll();
   const mine = ++seq;
   if (!props.open || !sel || !props.stream) {
     loading.value = false;
@@ -199,12 +200,8 @@ async function load() {
 }
 
 watch(() => [props.open, props.selection, props.scope, props.stream], load, { immediate: true });
-// A closed or unmounted drawer must start no further search for its last load.
-onBeforeUnmount(() => seq++);
-watch(
-  () => props.open,
-  (open) => {
-    if (!open) cancelAll();
-  },
-);
+onBeforeUnmount(() => {
+  seq++;
+  cancelAll();
+});
 </script>

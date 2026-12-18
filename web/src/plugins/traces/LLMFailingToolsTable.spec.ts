@@ -47,6 +47,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import LLMFailingToolsTable from "./LLMFailingToolsTable.vue";
 import { LLM_INSIGHTS_PANELS } from "./config/llmInsightsPanels";
+import { clearInsightsCaches } from "./llmInsightsCache";
 
 const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === "failing-tools")!;
 
@@ -58,7 +59,10 @@ async function mountTable(agentFilter = "") {
   return wrapper;
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  clearInsightsCaches();
+});
 
 describe("LLMFailingToolsTable", () => {
   it("shows each tool's share of failed calls and opens its failed traces on click", async () => {
@@ -99,7 +103,7 @@ describe("LLMFailingToolsTable", () => {
     ]);
     const wrapper = await mountTable();
     executeQuery.mockReturnValueOnce(new Promise(() => {}));
-    await wrapper.setProps({ endTime: 3 });
+    await wrapper.setProps({ endTime: 120_000 });
     cancelHandlers.at(-1)?.();
     await flushPromises();
     expect(wrapper.findAll('[data-test^="row-"]')).toHaveLength(1);

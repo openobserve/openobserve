@@ -17,6 +17,7 @@ import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service
 import { TRACE_ERRORED_SQL } from "@/plugins/traces/llmTraceOutcome";
 import { buildAgentTraceFilter } from "@/plugins/traces/llmAgentFilter";
 import { traceUsageSum } from "@/plugins/traces/llmAttribution";
+import { createSelectionCache } from "@/plugins/traces/llmInsightsCache";
 
 export const WATCH_WINDOW_US = 3 * 3_600_000_000;
 /** The card starts once the new version has this many sessions in its window. */
@@ -58,8 +59,8 @@ export function versionFailuresSql(
 ): string {
   if (!hasStatusMessage) return "";
   return (
-    `SELECT MAX(CASE WHEN span_status = 'ERROR' THEN status_message END) AS msg FROM "${stream}" ` +
-    `WHERE ${buildAgentTraceFilter(v, stream)} GROUP BY trace_id HAVING ${TRACE_ERRORED_SQL} = 1`
+    `SELECT MAX(status_message) AS msg FROM "${stream}" ` +
+    `WHERE ${buildAgentTraceFilter(v, stream)} AND span_status = 'ERROR' GROUP BY trace_id`
   );
 }
 
@@ -87,6 +88,14 @@ export interface WatchMetric {
   after: number;
   verdict: Verdict;
 }
+
+export interface ReleaseWatchSnapshot {
+  measures: { prev: WindowMeasures; next: WindowMeasures };
+  metrics: WatchMetric[];
+  introduced: Array<{ cls: string; traces: number }>;
+}
+
+export const releaseWatchCache = createSelectionCache<ReleaseWatchSnapshot>();
 
 /** Two-proportion z test: is the change in failure rate beyond noise at 95%? */
 function proportionsDiffer(f1: number, n1: number, f2: number, n2: number): boolean {

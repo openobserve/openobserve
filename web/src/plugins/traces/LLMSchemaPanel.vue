@@ -90,6 +90,7 @@ interface Props {
   folderId?: string;
   /** The agent in scope, for "Create alert" (none = every agent on the stream). */
   alertAgent?: string | null;
+  refreshKey?: number;
 }
 
 const props = defineProps<Props>();
@@ -168,8 +169,12 @@ const chartData = computed(() =>
 // expects. Do NOT divide by 1000: that yields a correct-looking Date whose
 // getTime() is in ms, which the backend then misreads as µs (→ a 1970 window
 // → empty results). Matches how PreviewAlert / dashboards build selectedTimeObj.
-const selectedTimeObj = computed(() => ({
-  start_time: new Date(props.startTime),
-  end_time: new Date(props.endTime),
-}));
+const selectedTimeObj = computed(() => {
+  void props.refreshKey;
+  return {
+    start_time: new Date(props.startTime),
+    end_time: new Date(props.endTime),
+    ...(props.refreshKey ? { refreshKey: props.refreshKey } : {}),
+  };
+});
 </script>

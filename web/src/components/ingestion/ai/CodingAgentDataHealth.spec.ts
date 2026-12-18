@@ -7,17 +7,19 @@ import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import i18n from "@/locales";
 import type { DataHealthCheck } from "@/services/gen-ai-data-health.service";
 
-const getDataHealth = vi.fn();
+const { getDataHealth, mockFlags } = vi.hoisted(() => ({
+  getDataHealth: vi.fn(),
+  mockFlags: { isEnterprise: "true" },
+}));
 vi.mock("@/services/gen-ai-data-health.service", () => ({
   getDataHealth: (...args: unknown[]) => getDataHealth(...args),
 }));
 
 // GenAI Agent Mapping is an enterprise/cloud setting; OSS locks it.
-let mockIsEnterprise = "true";
 vi.mock("@/aws-exports", () => ({
   default: {
     get isEnterprise() {
-      return mockIsEnterprise;
+      return mockFlags.isEnterprise;
     },
     isCloud: "false",
   },
@@ -72,7 +74,7 @@ const q = (id: string) => wrapper.find(`[data-test="${id}"]`);
 const state = () => q("ai-coding-agent-health").attributes("data-state");
 
 beforeEach(() => {
-  mockIsEnterprise = "true";
+  mockFlags.isEnterprise = "true";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
 });
@@ -88,14 +90,18 @@ describe("CodingAgentDataHealth", () => {
     getDataHealth.mockResolvedValue(allPassing());
     mountHealth({ agent: "support-bot" });
     await flushPromises();
-    expect(getDataHealth).toHaveBeenCalledWith("team1", {
-      stream_name: "ai_traces",
-      start_time: START_US,
-      end_time: NOW * 1000,
-      agent: "support-bot",
-      refresh: true,
-      include_samples: true,
-    });
+    expect(getDataHealth).toHaveBeenCalledWith(
+      "team1",
+      {
+        stream_name: "ai_traces",
+        start_time: START_US,
+        end_time: NOW * 1000,
+        agent: "support-bot",
+        refresh: true,
+        include_samples: true,
+      },
+      expect.any(AbortSignal),
+    );
     expect(q("ai-coding-agent-health-scope").text()).toBe(
       "Spans from agent support-bot in ai_traces since the check started",
     );
@@ -176,7 +182,7 @@ describe("CodingAgentDataHealth", () => {
   });
 
   it("offers no fix for a setting OSS locks, and keeps the pricing and docs fixes", async () => {
-    mockIsEnterprise = "false";
+    mockFlags.isEnterprise = "false";
     getDataHealth.mockResolvedValue({
       data: {
         checked_at: NOW * 1000,
