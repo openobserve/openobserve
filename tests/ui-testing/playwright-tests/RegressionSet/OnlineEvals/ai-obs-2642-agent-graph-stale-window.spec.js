@@ -22,7 +22,7 @@ test.describe('Agent Graph keeps the latest window\'s agents (ENT#2642)', { tag:
     let heldRequest = null;
     await page.route(/\/api\/[^/]+\/gen_ai\/agents(\?|$)/, async (route) => {
       const url = new URL(route.request().url());
-      windows.push(`${url.searchParams.get('start_time')}-${url.searchParams.get('end_time')}`);
+      windows.push(Number(url.searchParams.get('end_time')) - Number(url.searchParams.get('start_time')));
       if (windows.length === 1) {
         heldRequest = route.request();
         await held;
@@ -33,11 +33,14 @@ test.describe('Agent Graph keeps the latest window\'s agents (ENT#2642)', { tag:
 
     const scope = new AiAgentScopePage(page);
     await scope.gotoView('agent-graph', { org: orgIdentifier(), type: 'agent' });
-    await expect.poll(() => windows.length, { timeout: 30000 }).toBe(1);
+    // The date picker's mount replay can ask for the default window a second time.
+    await expect.poll(() => windows.length, { timeout: 30000 }).toBeGreaterThan(0);
+    expect(windows.every((span) => span === windows[0]), 'every mount request covers the default window').toBe(true);
 
     await new PageManager(page).dateTimePickerPage.pickRelativePeriodAndClose('1-h');
-    await expect.poll(() => windows.length, { timeout: 30000, message: 'the new range must ask for its own agents' }).toBeGreaterThan(1);
-    expect(new Set(windows).size, 'the two requests cover different windows').toBeGreaterThan(1);
+    await expect
+      .poll(() => windows.some((span) => span > windows[0]), { timeout: 30000, message: 'the new range must ask for its own agents' })
+      .toBe(true);
 
     const agentSel = scope.agentSelection('agent-graph');
     await expect(agentSel).toHaveAttribute('data-test-selected-value', fresh.name, { timeout: 30000 });
