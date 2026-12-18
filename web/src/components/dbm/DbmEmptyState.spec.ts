@@ -89,6 +89,15 @@ describe("DbmEmptyState", () => {
       expect(verdictOf(mountWith({ hasDbSpans: undefined }), "dbSpans")).toBe("absent");
     });
 
+    it("omits the database-span check when the prop is left off, as the pages do", () => {
+      const { hasDbSpans: _omitted, ...withoutProbe } = HEALTHY;
+      const wrapper = mount(DbmEmptyState, {
+        props: withoutProbe,
+        global: { plugins: [i18n] },
+      });
+      expect(verdictOf(wrapper, "dbSpans")).toBe("absent");
+    });
+
     it("adds the counting check only while counting is genuinely unfinished", () => {
       expect(verdictOf(mountWith({}), "counted")).toBe("absent");
       expect(verdictOf(mountWith({ neverAggregated: true }), "counted")).toBe("fail");
