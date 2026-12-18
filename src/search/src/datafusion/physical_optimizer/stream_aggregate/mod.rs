@@ -91,12 +91,6 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
 
         let slice = self.slice;
         let id = &slice.state.id;
-        if let SliceSource::Cached(files) = &slice.source {
-            for file in files {
-                slice.state.add_file(file, false);
-            }
-        }
-
         // The output of a slice-only slice is dropped, so it reads no earlier window.
         let cached_files = if slice.slice_only {
             vec![]
@@ -251,6 +245,7 @@ mod tests {
         let ctx = admission_ctx().await;
         let plan = physical_plan(&ctx, "SELECT x, count(*) FROM t GROUP BY x").await;
         let state = state("slice_only_complete_hit");
+        state.add_file("missing.arrow", false);
         let source = SliceSource::Cached(vec!["missing.arrow".to_string()]);
         let plan = rule(&state, source, true)
             .optimize(plan, &ConfigOptions::default())
@@ -259,7 +254,7 @@ mod tests {
         assert!(text.contains("cache_strategy=complete_hit"), "{text}");
         assert!(text.contains("slice_only=true"), "{text}");
         assert!(!text.contains("AggregateStateMergeExec"), "{text}");
-        // The last slice still finds the hit's file in the search state.
+        // Planning leaves the search state as the slice loop registered it.
         assert_eq!((exec_files(&plan), state.files().len()), (Some(0), 1));
 
         let batches = collect(plan, ctx.task_ctx()).await.unwrap();
