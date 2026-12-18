@@ -182,70 +182,6 @@ pub fn is_value(expr: &Arc<dyn PhysicalExpr>) -> bool {
     expr.downcast_ref::<Literal>().is_some()
 }
 
-pub fn is_only_timestamp_filter(expr: &[&Arc<dyn PhysicalExpr>]) -> bool {
-    expr.iter().all(|expr| is_timestamp_filter(expr))
-}
-
-/// Whether every expression is a `_timestamp` bound that keeps all of `[start, end)`.
-/// The index answers over the searched range only, so any narrower SQL bound must disable it.
-pub fn timestamp_filter_covers(expr: &[&Arc<dyn PhysicalExpr>], time_range: (i64, i64)) -> bool {
-    expr.iter()
-        .all(|expr| timestamp_bound_covers(expr, time_range))
-}
-
-fn timestamp_bound_covers(expr: &Arc<dyn PhysicalExpr>, (start, end): (i64, i64)) -> bool {
-    let Some(expr) = expr.downcast_ref::<BinaryExpr>() else {
-        return false;
-    };
-
-    let (op, value) = if is_timestamp_column(expr.left()) {
-        (Some(*expr.op()), expr.right())
-    } else if is_timestamp_column(expr.right()) {
-        (expr.op().swap(), expr.left())
-    } else {
-        return false;
-    };
-    let Ok(value) = extract_int64_literal(value) else {
-        return false;
-    };
-
-    match op {
-        Some(Operator::GtEq) => value <= start,
-        Some(Operator::Gt) => value < start,
-        Some(Operator::Lt) => value >= end,
-        Some(Operator::LtEq) => value >= end.saturating_sub(1),
-        _ => false,
-    }
-}
-
-fn is_timestamp_column(expr: &Arc<dyn PhysicalExpr>) -> bool {
-    is_column(expr) && get_column_name(expr) == TIMESTAMP_COL_NAME
-}
-
-fn is_timestamp_filter(expr: &Arc<dyn PhysicalExpr>) -> bool {
-    if let Some(expr) = expr.downcast_ref::<BinaryExpr>() {
-        match expr.op() {
-            Operator::Gt | Operator::GtEq | Operator::Lt | Operator::LtEq => {
-                let column = if is_value(expr.left()) && is_column(expr.right()) {
-                    get_column_name(expr.right())
-                } else if is_value(expr.right()) && is_column(expr.left()) {
-                    get_column_name(expr.left())
-                } else {
-                    return false;
-                };
-
-                if column != TIMESTAMP_COL_NAME {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    } else {
-        return false;
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use arrow::datatypes::{DataType, Field, Schema};
@@ -376,11 +312,5 @@ mod tests {
         let expr = utf8_literal("x");
         let result = disjunction(vec![expr.clone()]);
         assert!(is_value(&result));
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter_empty_slice() {
-        // all() on empty = true
-        assert!(is_only_timestamp_filter(&[]));
     }
 }
