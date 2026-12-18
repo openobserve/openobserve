@@ -940,7 +940,8 @@ function ownConditionAt(
   return at < 0 ? null : { whereTok: clause.whereTok, parts, at };
 }
 
-function containsSubquery(node: any): boolean {
+/** True when the AST node holds a subquery anywhere below it. */
+export function containsSubquery(node: any): boolean {
   if (!node || typeof node !== "object") return false;
   if (Array.isArray(node)) return node.some(containsSubquery);
   if (node.ast || node.type === "select") return true;

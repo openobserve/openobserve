@@ -18797,6 +18797,7 @@
       "countUnavailable": "Không có tổng số lượng",
       "spansColumnTooltip": "Tổng số span trong trace",
       "fieldValueCountsCaption": "Số đếm là số span có giá trị này, trong khoảng hiện tại",
+      "fieldValueCountsWholeStreamCaption": "Số đếm bỏ qua bộ lọc của bạn và bao gồm toàn bộ stream trong khoảng hiện tại",
       "errorColumn": "Lỗi",
       "eventsColumn": "Sự kiện",
       "eventExceptions": "{count} ngoại lệ | {count} ngoại lệ",

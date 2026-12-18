@@ -18795,6 +18795,7 @@
       "countUnavailable": "ไม่สามารถนับจำนวนทั้งหมดได้",
       "spansColumnTooltip": "สแปนทั้งหมดในเทรซ",
       "fieldValueCountsCaption": "จำนวนคือสแปนที่มีค่านี้ ในช่วงเวลาปัจจุบัน",
+      "fieldValueCountsWholeStreamCaption": "จำนวนจะไม่คำนึงถึงตัวกรองของคุณ และครอบคลุมทั้งสตรีมในช่วงเวลาปัจจุบัน",
       "errorColumn": "ข้อผิดพลาด",
       "eventsColumn": "เหตุการณ์",
       "eventExceptions": "{count} ข้อยกเว้น | {count} ข้อยกเว้น",

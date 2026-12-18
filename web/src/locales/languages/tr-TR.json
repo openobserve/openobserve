@@ -18797,6 +18797,7 @@
       "countUnavailable": "Toplam sayı kullanılamıyor",
       "spansColumnTooltip": "İzdeki toplam span",
       "fieldValueCountsCaption": "Sayımlar, geçerli aralıkta bu değere sahip span sayısıdır",
+      "fieldValueCountsWholeStreamCaption": "Sayımlar filtrelerinizi yok sayar ve geçerli aralıktaki akışın tamamını kapsar",
       "errorColumn": "Hata",
       "eventsColumn": "Olaylar",
       "eventExceptions": "{count} istisna | {count} istisna",

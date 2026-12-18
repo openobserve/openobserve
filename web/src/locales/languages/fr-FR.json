@@ -18797,6 +18797,7 @@
       "countUnavailable": "Nombre total indisponible",
       "spansColumnTooltip": "Total des spans dans la trace",
       "fieldValueCountsCaption": "Les décomptes correspondent aux spans ayant cette valeur, dans la plage actuelle",
+      "fieldValueCountsWholeStreamCaption": "Les décomptes ignorent vos filtres et couvrent l'ensemble du flux sur la plage actuelle",
       "errorColumn": "Erreur",
       "eventsColumn": "Événements",
       "eventExceptions": "{count} exception | {count} exceptions",
