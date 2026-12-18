@@ -173,9 +173,7 @@ async fn read_drawn_hosts(
     scope: &ReadScope<'_>,
     services: &[String],
 ) -> Result<Vec<HostService>, String> {
-    Ok(host_services_of(
-        &per_stream(scope, &Query::Around(services)).await?,
-    ))
+    read_placement(scope, &Query::Around(services)).await
 }
 
 async fn read_host_services(
@@ -185,9 +183,14 @@ async fn read_host_services(
     if hosts.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(host_services_of(
-        &per_stream(scope, &Query::HostServices(hosts)).await?,
-    ))
+    read_placement(scope, &Query::HostServices(hosts)).await
+}
+
+async fn read_placement(
+    scope: &ReadScope<'_>,
+    query: &Query<'_>,
+) -> Result<Vec<HostService>, String> {
+    Ok(host_services_of(&per_stream(scope, query).await?))
 }
 
 /// One SQL per readable trace stream under one deadline; once the rows or the budget run out no

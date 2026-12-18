@@ -40,8 +40,7 @@ pub(super) struct Viewer<'a> {
     pub user_id: &'a str,
 }
 
-/// What the request's two read steps read under: the viewer's allowances, then the budget, limiter
-/// and row allowances they spend together.
+/// The viewer's allowances, and the budget, limiter and row allowances both read steps share.
 pub(super) struct Reads {
     pub allowed: Allowed,
     pub shared: Shared,
@@ -108,7 +107,7 @@ pub(super) async fn read_live(
     read_anchors(&scope, &labels, (may_get, &fields), firings).await
 }
 
-/// Reads the hosts of the response graph's services, at most `max` of them; stage 5.
+/// Stage 5 for at most `max` of the response graph's services, the incidents' first.
 pub(super) async fn read_drawn(
     viewer: &Viewer<'_>,
     (ctx, settled, data): (&Context, &Settled, &ServiceGraphData),
