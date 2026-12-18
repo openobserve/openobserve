@@ -59,7 +59,7 @@ const PROMETHEUS_TOOLS: [&str; 3] = [
 ];
 
 /// Tools that give context but never count toward the band.
-const CONTEXT_TOOLS: [&str; 21] = [
+const CONTEXT_TOOLS: [&str; 20] = [
     "GetIncident",
     "GetAlert",
     "GetAlertHistory",
@@ -68,7 +68,6 @@ const CONTEXT_TOOLS: [&str; 21] = [
     "StreamSchema",
     "ListDashboards",
     "GetServiceStreamAnalytics",
-    "GetIncidentEvents",
     "GetAlertHistorySummary",
     "ListServiceStreams",
     "ListAnomalyConfigs",
@@ -821,10 +820,7 @@ pub fn signal_class(tool: &str, input: &serde_json::Value) -> SignalClass {
     if is_prometheus_tool(tool) || METRIC_READ_TOOLS.contains(&tool) {
         return SignalClass::Metrics;
     }
-    if matches!(
-        tool,
-        "GetLatestTraces" | "GetServiceGraphEdgeTrend" | "GetTraceDAG" | "GetTraceDetails"
-    ) {
+    if matches!(tool, "GetLatestTraces" | "GetTraceDAG" | "GetTraceDetails") {
         return SignalClass::Traces;
     }
     if tool == "ExecuteCode" || tool.starts_with("custom_") {
@@ -1907,7 +1903,6 @@ mod tests {
             ("PrometheusSeries", json!({}), Context),
             ("PrometheusLabelValues", json!({}), Context),
             ("GetServiceStreamAnalytics", json!({}), Context),
-            ("GetIncidentEvents", json!({}), Context),
             ("GetAlertHistorySummary", json!({}), Context),
             ("ListServiceStreams", json!({}), Context),
             ("ListAnomalyConfigs", json!({}), Context),
@@ -1921,7 +1916,6 @@ mod tests {
             ("PrometheusFormatQuery", json!({}), Unclassified),
             ("PrometheusLabels", json!({}), Unclassified),
             (TRACES, json!({}), Traces),
-            ("GetServiceGraphEdgeTrend", json!({}), Traces),
             ("GetTraceDAG", json!({}), Traces),
             ("GetTraceDetails", json!({}), Traces),
             (BASH, cmd("gh pr diff 812"), Change),
