@@ -2283,7 +2283,11 @@ mod tests {
         })
         .await;
         assert!(searches(SignalStep::VerdictEval) > eval);
-        let reads = || STEP_SECONDS.with_label_values(&["detect_read"]).get_sample_count();
+        let reads = || {
+            STEP_SECONDS
+                .with_label_values(&["detect_read"])
+                .get_sample_count()
+        };
         let before = reads();
         per_window(async {
             for _ in 0..3 {
