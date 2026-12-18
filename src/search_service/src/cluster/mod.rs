@@ -92,24 +92,8 @@ impl ClusterScope {
         Self::Local
     }
 
-    /// Leads in a task of its own, so admission and its release never stop mid-await; dropping
-    /// the caller's registration is what cancels it.
-    async fn lead(
-        self,
-        req: PartitionRequest,
-        query_tracker: &QueryTracker,
-        sql: Arc<Sql>,
-    ) -> Result<SearchResult, Error> {
-        let query_tracker = query_tracker.clone();
-        let task = tokio::spawn(
-            async move { self.search(req, &query_tracker, sql).await }
-                .instrument(tracing::Span::current()),
-        );
-        task.await.map_err(|e| Error::Message(e.to_string()))?
-    }
-
     /// Leads the planned query on the clusters this scope selects; register it with
-    /// `SEARCH_SERVER` first.
+    /// `SEARCH_SERVER` first, as dropping that registration is what cancels it.
     async fn search(
         self,
         mut req: PartitionRequest,
@@ -128,13 +112,22 @@ impl ClusterScope {
             .streaming_aggs
             .as_ref()
             .is_some_and(|s| s.is_complete_hit());
-        let mut res = match self {
-            Self::Local => flight::search(query_tracker, sql, req).await?,
-            #[cfg(feature = "enterprise")]
-            Self::SuperCluster { regions, clusters } => {
-                leader::search(query_tracker, sql, req, regions, clusters).await?
+
+        // Its own task, so admission and its release never stop mid-await when the caller drops.
+        let query_tracker = query_tracker.clone();
+        let task = tokio::spawn(
+            async move {
+                match self {
+                    Self::Local => flight::search(&query_tracker, sql, req).await,
+                    #[cfg(feature = "enterprise")]
+                    Self::SuperCluster { regions, clusters } => {
+                        leader::search(&query_tracker, sql, req, regions, clusters).await
+                    }
+                }
             }
-        };
+            .instrument(tracing::Span::current()),
+        );
+        let mut res = task.await.map_err(|e| Error::Message(e.to_string()))??;
         res.scan_stats.aggs_cache_ratio = if cache_hit { 100 } else { 0 };
         Ok(res)
     }
@@ -178,7 +171,7 @@ pub(crate) async fn search(
 
     let scope = ClusterScope::from_regions(req.regions.clone(), req.clusters.clone());
     let result = scope
-        .lead(request, registration.tracker(), sql.clone())
+        .search(request, registration.tracker(), sql.clone())
         .await;
     drop(registration);
 
@@ -225,7 +218,7 @@ pub async fn search_batches(
             search_event_context: None,
         },
     );
-    scope.lead(req, registration.tracker(), sql).await
+    scope.search(req, registration.tracker(), sql).await
 }
 
 /// The id a leader search runs under: the caller's, else the span's, else a fresh one.
