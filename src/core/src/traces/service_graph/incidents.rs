@@ -151,8 +151,6 @@ async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use o2_enterprise::enterprise::alerts::incident_map::reads::Windows;
-
     use super::*;
 
     #[test]

@@ -50,12 +50,12 @@ use crate::traces::service_graph::v4::read::{instant_fetched, q_host_reports};
 /// Stage 5: the hosts the drawn services run on, then those hosts' liveness; the linker reads
 /// nothing here, and `asked` are the hosts the anchor reads already looked up.
 pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, asked: &[String]) -> AroundFacts {
-    if scope.reader == Reader::Linker || drawn.names.is_empty() {
+    if scope.reader == Reader::Linker || !scope.allowed.host_metrics || drawn.names.is_empty() {
         return AroundFacts::default();
     }
     let host_services = read_drawn_hosts(scope, &drawn.names).await;
     let rows = host_services.as_deref().unwrap_or_default();
-    let (hosts, hosts_cut) = around_hosts(rows, asked);
+    let (hosts, hosts_cut) = around_hosts(rows, asked, &drawn.names);
     let liveness = read_liveness(scope, &hosts).await;
     around_facts(AroundReads {
         services_cut: drawn.cut,
@@ -462,13 +462,21 @@ mod tests {
         streams: &'a [String],
         (reader, allowed): (Reader, bool),
     ) -> ReadScope<'a> {
+        around_scope_with(shared, streams, (reader, allowed, allowed))
+    }
+
+    fn around_scope_with<'a>(
+        shared: &'a Shared,
+        streams: &'a [String],
+        (reader, traces, host_metrics): (Reader, bool, bool),
+    ) -> ReadScope<'a> {
         ReadScope {
             org: "acme",
             trace_streams: streams,
             windows: Windows::trailing_hour(1_000_000_000),
             allowed: Allowed {
-                traces: allowed,
-                host_metrics: allowed,
+                traces,
+                host_metrics,
             },
             budget: &shared.budget,
             limiter: &shared.limiter,
@@ -497,6 +505,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stage_5_without_host_metrics_runs_no_scan_and_adds_no_note() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
+        let facts = read_around(&scope, &drawn(&["orders"], true), &[]).await;
+        assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
+        assert!(facts.notes.is_empty());
+        let tally = scope.tally(&Query::Around(&[]));
+        assert_eq!(tally.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn stage_5_with_nothing_drawn_reads_nothing_and_says_nothing() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
@@ -509,7 +529,7 @@ mod tests {
     async fn an_unlicensed_stage_5_leaves_its_hosts_unknown_with_notes_and_the_cut_is_noted() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
-        let scope = around_scope(&shared, &streams, (Reader::Request, false));
+        let scope = around_scope_with(&shared, &streams, (Reader::Request, false, true));
         let facts = read_around(&scope, &drawn(&["orders"], true), &[]).await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert_eq!(
