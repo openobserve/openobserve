@@ -21,7 +21,11 @@ vi.mock("vue-i18n", () => ({
 }));
 
 import CheckAuthNetwork from "./CheckAuthNetwork.vue";
-import { mockMonitorHttp } from "@/test/unit/mockData/synthetics";
+import {
+  mockHttpConfig,
+  mockMonitorHttp,
+  mockProtocolCheckHttp,
+} from "@/test/unit/mockData/synthetics";
 
 // ── Stubs ───────────────────────────────────────────────────────────────────
 
@@ -35,9 +39,16 @@ const OSwitchStub = {
 };
 
 const OInputStub = {
-  props: ["modelValue", "type"],
+  inheritAttrs: false,
+  props: ["modelValue", "type", "helpText"],
   emits: ["update:modelValue"],
-  template: `<input v-bind="$attrs" :value="modelValue" :type="type || 'text'" @input="$emit('update:modelValue', $event.target.value)" />`,
+  template: `<span><input v-bind="$attrs" :value="modelValue" :type="type || 'text'" @input="$emit('update:modelValue', $event.target.value)" /><slot name="icon-right" /><small v-if="helpText">{{ helpText }}</small></span>`,
+};
+
+const SecretPickerStub = {
+  props: ["destinationUrl", "block", "suggestedName", "dataTest"],
+  emits: ["pick"],
+  template: `<button :data-test="dataTest + '-btn'" :data-dest="destinationUrl" @click="$emit('pick', 'site_password')" />`,
 };
 
 const OButtonStub = {
@@ -73,6 +84,7 @@ const STUBS = {
   OIcon: OIconStub,
   OSeparator: OSeparatorStub,
   OTooltip: OTooltipStub,
+  SecretPicker: SecretPickerStub,
 };
 
 // ── Mount factory ────────────────────────────────────────────────────────────
@@ -292,6 +304,61 @@ describe("CheckAuthNetwork", () => {
       wrapper = mountCheckAuthNetwork({ check: checkNoAuth });
 
       expect(wrapper.find("span.text-text-muted.text-xs").exists()).toBe(false);
+    });
+  });
+
+  describe("secret refs in the password", () => {
+    const auth = { type: "basic" as const, username: "ops", password: "" };
+    const checkWithPassword = {
+      ...mockProtocolCheckHttp,
+      url: "https://example.com/health",
+      http: { ...mockHttpConfig, follow_redirects: false },
+      auth,
+    };
+    const pickerBtn = '[data-test="synthetics-check-auth-network-password-picker-btn"]';
+
+    it("offers the picker aimed at the check URL", () => {
+      wrapper = mountCheckAuthNetwork({ check: checkWithPassword });
+      const btn = wrapper.find(pickerBtn);
+      expect(btn.exists()).toBe(true);
+      expect(btn.attributes("data-dest")).toBe("https://example.com/health");
+    });
+
+    it("writes a picked secret into the check as a ref", async () => {
+      wrapper = mountCheckAuthNetwork({ check: checkWithPassword });
+      await wrapper.find(pickerBtn).trigger("click");
+      const emitted = wrapper.emitted("update:check") as unknown[][];
+      const last = emitted[emitted.length - 1][0] as { auth: { password: string } };
+      expect(last.auth.password).toBe("{{secrets.site_password}}");
+    });
+
+    it.each([
+      ["a browser check", { ...mockMonitorHttp, auth }],
+      [
+        "an HTTP check that follows redirects",
+        { ...checkWithPassword, http: { ...mockHttpConfig, follow_redirects: true } },
+      ],
+    ])("offers no picker on %s and notes a typed ref is refused", (_label, check) => {
+      wrapper = mountCheckAuthNetwork({ check });
+      expect(wrapper.find(pickerBtn).exists()).toBe(false);
+      expect(wrapper.text()).not.toContain("secrets.ref.error.fieldRefused");
+      wrapper.unmount();
+      wrapper = mountCheckAuthNetwork({
+        check: { ...check, auth: { ...auth, password: "{{secrets.p}}" } },
+      });
+      expect(wrapper.text()).toContain("secrets.ref.error.fieldRefused");
+    });
+
+    it("shows a ref in clear text with where it is sent", () => {
+      wrapper = mountCheckAuthNetwork({
+        check: {
+          ...checkWithPassword,
+          auth: { ...checkWithPassword.auth, password: "{{secrets.p}}" },
+        },
+      });
+      const input = wrapper.find('[data-test="synthetics-check-auth-network-password-input"]');
+      expect(input.attributes("type")).toBe("text");
+      expect(wrapper.text()).toContain("secrets.ref.sentTo");
     });
   });
 

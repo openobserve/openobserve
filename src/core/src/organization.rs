@@ -37,8 +37,8 @@ use {
         OrganizationInviteResponse, OrganizationInviteResponseData, OrganizationInviteUserRecord,
         OrganizationInvites,
     },
-    config::{SMTP_CLIENT, get_config},
-    lettre::{AsyncTransport, Message, message::SinglePart},
+    config::get_config,
+    lettre::{Message, message::SinglePart},
     o2_enterprise::enterprise::cloud::{
         InvitationRecord, OrgInviteStatus, billing_group::add_as_billing_member,
         billings::get_billing_by_org_id, org_invites,
@@ -1603,7 +1603,7 @@ async fn send_invite_email(invite: &SentInvite<'_>, invitee: &str, token: &str) 
             return;
         }
     };
-    match SMTP_CLIENT.as_ref().unwrap().send(email).await {
+    match crate::mail::send(email).await {
         Ok(resp) => log::info!("sent invite email response code: {}", resp.code()),
         Err(e) => log::error!("Error sending email for invitation: {e}"),
     }

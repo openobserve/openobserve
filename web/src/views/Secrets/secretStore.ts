@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import type {
   AzureCloud,
   BackendProvider,
@@ -162,6 +163,12 @@ export const uncoveredHosts = (before: readonly string[], next: readonly string[
   });
 };
 
+/** Whether some pin of `entries` admits `host:port`, as the server's pin match decides. [pure] */
+export const hostAllowed = (entries: readonly string[], host: string, port: number): boolean => {
+  const target: Pin = { name: host.toLowerCase().replace(/\.$/, ""), wildcard: false, port };
+  return entries.map(parsePin).some((pin) => pin !== null && pinCovers(pin, target));
+};
+
 export interface StoreFailure {
   status: number;
   code: string;
@@ -190,6 +197,11 @@ export const isForbidden = (err: unknown): boolean => {
   const f = storeFailure(err);
   return f.status === 403 && f.code !== "store_disabled";
 };
+
+/** Built-in non-admin roles never create secrets; a custom role that may is not visible to the client. */
+export const mayCreateSecrets = (state: {
+  zoConfig?: { rbac_enabled?: boolean } | null;
+}): boolean => state?.zoConfig?.rbac_enabled === false || isOrgAdmin(state);
 
 export interface ProviderRefusal {
   lead: I18nText;

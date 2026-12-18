@@ -1,6 +1,6 @@
 use config::meta::synthetics::ReferenceState;
 use infra::db::{get_orm_client_ro, get_orm_client_rw};
-use sea_orm::DatabaseConnection;
+use sea_orm::{DatabaseConnection, TransactionTrait};
 
 use super::{composition, composition_lock, *};
 
@@ -184,6 +184,7 @@ pub async fn update_synthetic(
     org_id: &str,
     id: &str,
     mut body: Synthetic,
+    updated_by: &str,
 ) -> anyhow::Result<Synthetic> {
     let conn = get_orm_client_rw().await;
     let stored_type = keep_stored_type(conn, org_id, id, &mut body).await?;
@@ -197,10 +198,10 @@ pub async fn update_synthetic(
     validate_against_capabilities(org_id, id, &body, false).await?;
 
     let locked = stored_type.as_ref().is_some_and(needs_composition_lock);
-    let (org, check_id) = (org_id.to_owned(), id.to_owned());
+    let (org, check_id, by) = (org_id.to_owned(), id.to_owned(), updated_by.to_owned());
     let (old_folder_pk, new_folder_pk, mut check) =
         run_composition_mutation(org_id, locked, async move {
-            update_synthetic_under_lock(conn, &org, &check_id, body).await
+            update_synthetic_under_lock(conn, &org, &check_id, body, &by).await
         })
         .await?;
 
@@ -748,13 +749,25 @@ async fn create_synthetic_under_lock(
         .await
         .map_err(anyhow::Error::new)?;
 
+    let txn = conn.begin().await?;
+    let id = new_check_id(&mut body);
+    validate_secret_refs(&txn, org_id, created_by, &id, &body).await?;
     // Encrypt credential fields before persisting.
     body = encrypt_synthetic_auth(org_id, body).await?;
     body.owner = Some(created_by.to_owned());
 
-    synthetics_checks::create(conn, org_id, body, false)
+    let created = synthetics_checks::insert_row(&txn, org_id, &id, &body)
         .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    txn.commit().await?;
+    synthetics_checks::publish_saved(&created).await;
+    Ok(created)
+}
+
+/// A created check never takes the client's id: the ref check would read another check's refs.
+fn new_check_id(body: &mut Synthetic) -> String {
+    body.id = config::ider::ksuid();
+    body.id.clone()
 }
 
 /// Returns the old and new folder PKs, so the caller handles a move after the lock is released.
@@ -763,6 +776,7 @@ async fn update_synthetic_under_lock(
     org_id: &str,
     id: &str,
     mut body: Synthetic,
+    updated_by: &str,
 ) -> anyhow::Result<(Option<String>, Option<String>, Synthetic)> {
     // On the RW connection: a lagging read replica would reopen the race the lock closes.
     composition::validate_for_save(conn, org_id, Some(id), &body)
@@ -789,14 +803,43 @@ async fn update_synthetic_under_lock(
         None
     };
 
+    let txn = conn.begin().await?;
+    validate_secret_refs(&txn, org_id, updated_by, id, &body).await?;
     // Encrypt credential fields before persisting.
     body = encrypt_synthetic_auth(org_id, body).await?;
 
-    let check = synthetics_checks::update(conn, org_id, id, body)
+    let check = synthetics_checks::update_row(&txn, org_id, id, &body)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    txn.commit().await?;
+    synthetics_checks::publish_saved(&check).await;
 
     Ok((old_folder_pk, new_folder_pk, check))
+}
+
+/// The store's check of the refs `body` holds, on the transaction that writes it; a build without
+/// the store refuses every ref.
+async fn validate_secret_refs<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    user: &str,
+    id: &str,
+    body: &Synthetic,
+) -> anyhow::Result<()> {
+    if config::meta::synthetics::secret_ref_slots(body).is_empty() {
+        return Ok(());
+    }
+    #[cfg(feature = "enterprise")]
+    {
+        o2_enterprise::enterprise::synthetics::secret_refs::validate(conn, org_id, user, id, body)
+            .await
+            .map_err(anyhow::Error::new)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (conn, org_id, user, id);
+        anyhow::bail!("validation: secret refs need the secret store (store_disabled)")
+    }
 }
 
 /// Refuses a still-referenced check, then drains and deletes it.
@@ -911,7 +954,7 @@ mod tests {
     use super::{
         ChildFacts, composition_fields, create_synthetic_under_lock, delete_synthetic_under_lock,
         delete_synthetics_bulk_under_lock, holds_browser_check, keep_stored_settings,
-        keep_stored_type, needs_composition_lock, run_composition_mutation,
+        keep_stored_type, needs_composition_lock, new_check_id, run_composition_mutation,
     };
     use crate::service::{
         composition::{CompositionError, tests::db_with_synthetics_defaults, validate_for_save},
@@ -936,6 +979,14 @@ mod tests {
             config: serde_json::json!({ "steps": [] }),
             ..Synthetic::default()
         }
+    }
+
+    #[test]
+    fn a_created_check_is_validated_under_the_id_it_is_stored_with() {
+        let mut body = check("victim-check", SyntheticType::Http);
+        let id = new_check_id(&mut body);
+        assert_ne!(id, "victim-check");
+        assert_eq!(body.id, id);
     }
 
     #[tokio::test]

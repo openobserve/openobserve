@@ -645,6 +645,37 @@ pub async fn requeue_expired<C: ConnectionTrait>(
     Ok(res.rows_affected())
 }
 
+/// Hands back a job this claim (`claimed_by` at `claimed_at`) took but must not run, with its
+/// attempt unspent, so another agent leases it.
+pub async fn release_unrun<C: ConnectionTrait>(
+    conn: &C,
+    id: &str,
+    claimed_by: &str,
+    claimed_at: i64,
+) -> Result<(), errors::Error> {
+    Entity::update_many()
+        .col_expr(Column::Status, Expr::value(0i32))
+        .col_expr(Column::ClaimedBy, Expr::value(Option::<String>::None))
+        .col_expr(Column::ClaimedAt, Expr::value(Option::<i64>::None))
+        .col_expr(Column::LeaseExpiresAt, Expr::value(Option::<i64>::None))
+        .col_expr(
+            Column::LeaseTokenSha256,
+            Expr::value(Option::<String>::None),
+        )
+        .col_expr(Column::LeaseIssuer, Expr::value(Option::<String>::None))
+        .col_expr(
+            Column::DispatchAttempts,
+            Expr::col(Column::DispatchAttempts).sub(1i32),
+        )
+        .filter(Column::Id.eq(id))
+        .filter(Column::Status.eq(1i32))
+        .filter(Column::ClaimedBy.eq(claimed_by))
+        .filter(Column::ClaimedAt.eq(claimed_at))
+        .exec(conn)
+        .await?;
+    Ok(())
+}
+
 /// Marks every job that can no longer produce a probe result as Dead (status=2)
 /// and returns the rows the caller must now account for.
 ///
@@ -1248,6 +1279,28 @@ mod tests {
         .unwrap();
         assert_eq!(leased.len(), 1);
         leased.pop().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_released_job_is_leasable_again_with_its_attempt_unspent() {
+        let db = jobs_db().await;
+        enqueue(&db, browser_params(1)).await.unwrap();
+        let lease = lease_one(&db, "legacy", SCHEDULED_TS, None).await;
+        release_unrun(&db, &lease.row.id, "other", SCHEDULED_TS)
+            .await
+            .unwrap();
+        let held = Entity::find_by_id(lease.row.id.clone())
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.status, 1, "another claim's release changes nothing");
+        release_unrun(&db, &lease.row.id, "legacy", SCHEDULED_TS)
+            .await
+            .unwrap();
+        let again = lease_one(&db, "bound", SCHEDULED_TS + 1, None).await;
+        assert_eq!(again.row.id, lease.row.id);
+        assert_eq!(again.row.dispatch_attempts, 1);
     }
 
     /// A claimer without `runner_contract=1` gets no token and keeps today's ack.

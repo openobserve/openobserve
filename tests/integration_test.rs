@@ -1916,6 +1916,7 @@ mod tests {
             created_by: "root@example.com".to_string(),
             created_at: now,
             updated_at: now,
+            location_id: None,
         };
         synthetics_probe_tokens::add(&token).await.unwrap();
         let conn = infra::db::get_orm_client_rw().await;

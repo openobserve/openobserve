@@ -114,7 +114,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     tabindex="0"
                   />
 
+                  <!-- Other types keep only the origin of the URL on edit, so only custom can carry a ref. -->
+                  <SecretRefFormInput
+                    v-if="destinationType === 'custom'"
+                    name="url"
+                    kind="url"
+                    :label="t('alert_destinations.url')"
+                    required
+                    :help-text="
+                      hasRef(formUrl ?? '') ? undefined : t('alert_destinations.urlHelpText')
+                    "
+                    :skip-tls-verify="!!skipTlsVerify"
+                    :header-names="headerNames"
+                    :suggested-name="suggestSecretName(formName || 'pipeline', 'url')"
+                    data-test="add-destination-url-input"
+                  />
                   <OFormInput
+                    v-else
                     data-test="add-destination-url-input"
                     name="url"
                     :label="t('alert_destinations.url')"
@@ -302,11 +318,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         />
                       </div>
                       <div class="w-5/12">
-                        <OFormInput
-                          :data-test="`add-destination-header-${header['key']}-value-input`"
+                        <SecretRefFormInput
                           :name="`headers[${index}].value`"
+                          kind="text"
+                          :destination-url="requestUrl"
+                          :skip-tls-verify="!!skipTlsVerify"
+                          :header-names="headerNames"
                           :placeholder="t('alert_destinations.api_header_value')"
-                          tabindex="0"
+                          :aria-label="t('alert_destinations.api_header_value')"
+                          :suggested-name="
+                            suggestSecretName(formName || 'pipeline', header.key || 'header')
+                          "
+                          :data-test="`add-destination-header-${header['key']}-value-input`"
                         />
                       </div>
                       <div class="headers-btns w-1/6">
@@ -444,6 +467,9 @@ import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OFormSection from "@/lib/core/FormSection/OFormSection.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeDestinationSchema, type DestinationForm } from "./CreateDestinationForm.schema";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { hasRef, refErrorText } from "@/components/secrets/secretRefs";
 
 // Props
 const props = defineProps<{
@@ -689,6 +715,9 @@ const openobserveStream = form.useStore((s: any) => s.values.stream);
 // template v-for + the exposed test surface. Reading via form.useStore tracks
 // every add/remove/edit (a bare `form.state.values` read would NOT re-render).
 const apiHeaders = form.useStore((s: any) => (s.values.headers ?? []) as HeaderRow[]);
+const skipTlsVerify = form.useStore((s: any) => s.values.skip_tls_verify);
+const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boolean));
+const requestUrl = computed(() => (formUrl.value ?? "") + (formUrlEndpoint.value ?? ""));
 
 // ── Cross-field side effect: defaulting on a REAL destination_type change ──────
 // Sets method/output_format/esbulk_index/url_endpoint + resets headers. Guard
@@ -1186,6 +1215,11 @@ const createDestination = (value?: DestinationForm) => {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
           return;
         }
@@ -1204,6 +1238,11 @@ const createDestination = (value?: DestinationForm) => {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
           return;
         }

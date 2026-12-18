@@ -23,7 +23,14 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use common::infra::config::MAXMIND_DB_CLIENT;
-use config::{cluster::LOCAL_NODE, utils::json};
+use config::{
+    cluster::LOCAL_NODE,
+    meta::secret_refs::{Zeroizing, has_ref_marker},
+    utils::{
+        json,
+        ssrf_guard::{RedirectMode, build_secret_bearing_client},
+    },
+};
 use ingestion_common::{IngestUser, SystemJobType};
 use o2_enterprise::enterprise::common::{
     auditor::{self, AuditMessage, Pending},
@@ -34,6 +41,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use tokio::task::JoinSet;
 
 const AUDIT_REPORTING_TIMEOUT: Duration = Duration::from_secs(30);
+const CREDS_ENV: &str = "O2_AUDIT_REPORTING_CREDS";
 
 static REMOTE_POSTS: LazyLock<Mutex<JoinSet<()>>> = LazyLock::new(|| Mutex::new(JoinSet::new()));
 
@@ -159,17 +167,22 @@ fn lock_remote_posts() -> std::sync::MutexGuard<'static, JoinSet<()>> {
 
 async fn post_remote(settings: &ReportingSettings, body: Vec<u8>) -> Result<()> {
     let url = url::Url::parse(&settings.url)?;
-    let creds = if settings.creds.starts_with("Basic") {
-        settings.creds.to_string()
+    let value = crate::platform_secrets::resolve(CREDS_ENV, &settings.creds, &url).await?;
+    let creds = if value.starts_with("Basic") {
+        value
     } else {
-        format!("Basic {}", settings.creds)
+        Zeroizing::new(format!("Basic {}", value.as_str()))
     };
-    let resp = reqwest::Client::builder()
-        .timeout(settings.timeout)
-        .build()?
+    let builder = reqwest::Client::builder().timeout(settings.timeout);
+    let client = if has_ref_marker(&settings.creds) {
+        build_secret_bearing_client(builder.referer(false), RedirectMode::Deny)?
+    } else {
+        builder.build()?
+    };
+    let resp = client
         .post(url)
         .header(CONTENT_TYPE, "application/json")
-        .header(AUTHORIZATION, creds)
+        .header(AUTHORIZATION, creds.as_str())
         .body(body)
         .send()
         .await?;
@@ -599,6 +612,20 @@ mod tests {
         assert_eq!(hits[0].body, sent);
         assert!(hits[0].headers.contains("content-type: application/json"));
         assert!(hits[0].headers.contains("authorization: basic abc"));
+    }
+
+    #[tokio::test]
+    async fn a_creds_ref_is_never_sent_as_text() {
+        let stub = Stub::start(200).await;
+        let sent = post_remote(
+            &settings("remote", &stub.url, "{{secrets.AUDIT}}"),
+            b"[]".to_vec(),
+        )
+        .await;
+        assert!(sent.is_err());
+        assert!(!format!("{sent:?}").contains("{{"), "{sent:?}");
+        let hits = stub.hits.lock().unwrap();
+        assert!(hits.iter().all(|h| !h.headers.contains("secrets")));
     }
 
     #[tokio::test]

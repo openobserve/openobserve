@@ -1534,6 +1534,7 @@ struct EnterpriseOnCallPaths;
     o2_enterprise::enterprise::secret_store::handlers::update_backend,
     o2_enterprise::enterprise::secret_store::handlers::delete_backend,
     o2_enterprise::enterprise::secret_store::handlers::test_backend,
+    openobserve_api_management::request::alerts::destinations::move_to_secret,
 ))]
 struct EnterpriseAutoPaths;
 

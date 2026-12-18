@@ -302,7 +302,7 @@ struct ConfigResponse<'a> {
     oncall_enabled: bool,
     /// Whether the mobile app can be paged here; the web shows no mobile-app element while false.
     oncall_push_on: bool,
-    /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
+    /// Set once at startup: building the SMTP client here panics on a bad host.
     smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
     incidents_page_oncall: bool,
@@ -892,7 +892,7 @@ pub async fn zo_config(
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
         oncall_push_on,
-        smtp_enabled: cfg.smtp.smtp_enabled,
+        smtp_enabled: config::MAIL_READY.load(std::sync::atomic::Ordering::Relaxed),
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
         slack_disabled_reason,
@@ -3566,6 +3566,16 @@ mod tests {
             .filter(|k| k.contains("smtp"))
             .collect();
         assert_eq!(smtp_keys, vec!["smtp_enabled"]);
+    }
+
+    #[tokio::test]
+    async fn smtp_enabled_says_whether_mail_can_be_sent() {
+        use std::sync::atomic::Ordering;
+        config::MAIL_READY.store(true, Ordering::Relaxed);
+        let ready = zo_config_json().await["smtp_enabled"].clone();
+        config::MAIL_READY.store(false, Ordering::Relaxed);
+        assert_eq!(ready, true);
+        assert_eq!(zo_config_json().await["smtp_enabled"], false);
     }
 
     async fn zo_config_json() -> serde_json::Value {

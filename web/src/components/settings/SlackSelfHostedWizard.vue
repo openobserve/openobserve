@@ -29,6 +29,8 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
@@ -833,9 +835,9 @@ const nextBlocked = computed(() => {
 
           <template v-if="!manual">
             <div class="flex flex-col gap-1">
-              <OFormInput
+              <SecretValueFormInput
                 name="config_refresh_token"
-                type="password"
+                refuses-refs
                 revealable
                 autocomplete="off"
                 :label="t('slackApp.wizard.create.tokenLabel')"
@@ -905,29 +907,30 @@ const nextBlocked = computed(() => {
                 required
                 data-test="slack-wizard-client-id"
               />
-              <OFormInput
+              <SecretValueFormInput
                 name="client_secret"
-                type="password"
                 revealable
                 autocomplete="off"
                 :label="t('slackApp.wizard.create.clientSecret')"
                 required
+                destination-url="https://slack.com"
+                :suggested-name="suggestSecretName('slack', 'client_secret')"
                 data-test="slack-wizard-client-secret"
               />
-              <OFormInput
+              <SecretValueFormInput
                 v-if="mode === 'http'"
                 name="signing_secret"
-                type="password"
+                refuses-refs
                 revealable
                 autocomplete="off"
                 :label="t('slackApp.wizard.create.signingSecret')"
                 required
                 data-test="slack-wizard-signing-secret"
               />
-              <OFormInput
+              <SecretValueFormInput
                 v-else
                 name="app_token"
-                type="password"
+                refuses-refs
                 revealable
                 autocomplete="off"
                 :label="t('slackApp.wizard.create.appToken')"
@@ -1106,9 +1109,9 @@ const nextBlocked = computed(() => {
             data-test="slack-wizard-app-token-form"
             @submit="saveAppToken"
           >
-            <OFormInput
+            <SecretValueFormInput
               name="app_token"
-              type="password"
+              refuses-refs
               revealable
               autocomplete="off"
               :label="t('slackApp.wizard.create.appToken')"

@@ -24,6 +24,7 @@ use db::{
     org_users, user,
 };
 use infra::table::templates::NAME_MAX_CHARS;
+use sea_orm::TransactionTrait;
 
 use crate::{auth::is_ofga_unsupported, common::meta::authz::Authz};
 
@@ -186,6 +187,31 @@ async fn check_jira_conversion(
         Some(refusal) => Err(DestinationError::JiraAlertsUnsupported(refusal)),
         None => Ok(()),
     }
+}
+
+/// Writes the row in one transaction with the check of its refs, so a refused ref leaves the
+/// stored row as it was; the cluster hears of it only after the commit.
+async fn put_checked(destination: Destination, by: &str) -> Result<Destination, DestinationError> {
+    let txn = infra::db::get_orm_client_rw()
+        .await
+        .begin()
+        .await
+        .map_err(infra::errors::Error::from)?;
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::alerts::destination_refs::validate_saved(
+        &txn,
+        &destination.org_id,
+        by,
+        &destination,
+    )
+    .await
+    .map_err(|e| DestinationError::SecretRef(e.as_str()))?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = by;
+    let saved = infra::table::destinations::put_in(&txn, destination).await?;
+    txn.commit().await.map_err(infra::errors::Error::from)?;
+    db::alerts::destinations::announce(&saved).await?;
+    Ok(saved)
 }
 
 pub async fn save(
@@ -366,7 +392,7 @@ pub async fn save_in(
         }
     }
 
-    let saved = db::alerts::destinations::set(destination).await?;
+    let saved = put_checked(destination, by).await?;
     if name.is_empty() {
         set_ownership(&saved.org_id, "destinations", Authz::new(&saved.name)).await;
     }
@@ -374,6 +400,27 @@ pub async fn save_in(
         super::slack_destination::fill_channel_default(&saved.org_id, target, by).await;
     }
     Ok(saved)
+}
+
+/// Moves a literal of the saved destination into a new secret; `Err` is the refusal to send.
+#[cfg(feature = "enterprise")]
+pub async fn move_to_secret(
+    org_id: &str,
+    name: &str,
+    user: &str,
+    if_match: Option<&str>,
+    body: &[u8],
+) -> Result<o2_enterprise::enterprise::secret_store::moves::MovedToSecret, axum::response::Response>
+{
+    let (moved, saved) = o2_enterprise::enterprise::secret_store::moves::move_to_secret(
+        org_id, name, user, if_match, body,
+    )
+    .await?;
+    // Both rows are committed, so a failed broadcast must not report the move as refused.
+    if let Err(e) = db::alerts::destinations::announce(&saved).await {
+        log::error!("destination {org_id}/{name}: announcing the move to a secret failed: {e}");
+    }
+    Ok(moved)
 }
 
 /// Sends a test email after the same checks `save` runs on email destinations.
@@ -1009,6 +1056,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "enterprise"))]
     #[test]
     fn a_saved_secret_reference_header_goes_out_as_literal_bytes() {
         crate::ssrf_test_support::isolated(
@@ -1261,5 +1309,182 @@ mod tests {
             msg.contains("ingest-pipe"),
             "should name the pipeline: {msg}"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn webhook(org_id: &str, url: &str, headers: &[(&str, &str)]) -> Destination {
+        let headers = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Destination {
+            id: None,
+            org_id: org_id.to_string(),
+            name: "hook".to_string(),
+            module: Module::Alert {
+                template: None,
+                destination_type: DestinationType::Http(Endpoint {
+                    url: url.to_string(),
+                    method: HTTPType::POST,
+                    headers: Some(headers),
+                    ..Default::default()
+                }),
+            },
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_header_ref_saves_only_when_the_saver_may_use_it_and_a_refusal_writes_nothing() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, licensed, local_secret,
+        };
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("dr_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234", &["example.com"]).await;
+        local_secret(&org, "OTHER_KEY", "other-5678", &["example.com"]).await;
+        let url = "https://example.com/hook";
+        let dest = |text: &str| webhook(&org, url, &[("X-Api-Key", text), ("X-Team", "ops")]);
+        let stored = || infra::table::destinations::get(&org, "hook");
+        let key = "{{secrets.HOOK_KEY}}";
+
+        let denied = licensed(as_member(save_by("", dest(key), true, "u"))).await;
+        let response = crate::http::destination_error_response(denied.unwrap_err());
+        assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["secret_error"], "use_denied");
+        assert!(stored().await.unwrap().is_none(), "rolled back");
+
+        licensed(as_admin(save_by("", dest(key), true, "u")))
+            .await
+            .unwrap();
+        // A kept ref needs no use right; a new one does, and its refusal keeps the saved row.
+        licensed(as_member(save_by("hook", dest(key), false, "u")))
+            .await
+            .unwrap();
+        let added = licensed(as_member(save_by(
+            "hook",
+            dest("{{secrets.OTHER_KEY}}"),
+            false,
+            "u",
+        )))
+        .await;
+        assert!(matches!(
+            added,
+            Err(DestinationError::SecretRef("use_denied"))
+        ));
+        let mut insecure = dest(key);
+        if let Module::Alert {
+            destination_type: DestinationType::Http(endpoint),
+            ..
+        } = &mut insecure.module
+        {
+            endpoint.skip_tls_verify = true;
+        }
+        let refused = licensed(as_admin(save_by("hook", insecure, false, "u"))).await;
+        let response = crate::http::destination_error_response(refused.unwrap_err());
+        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        let Some(Destination {
+            module:
+                Module::Alert {
+                    destination_type: DestinationType::Http(saved),
+                    ..
+                },
+            ..
+        }) = stored().await.unwrap()
+        else {
+            panic!("the saved webhook");
+        };
+        assert!(!saved.skip_tls_verify);
+        assert_eq!(saved.headers.unwrap()["X-Api-Key"], key);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_send_resolves_each_header_ref_once_hides_its_echo_and_fails_closed_unlicensed() {
+        use o2_enterprise::enterprise::secret_store::test_utils::{
+            as_admin, as_member, fetch_audits, licensed, local_secret,
+        };
+
+        use crate::alerts::notifications::{notify, secret_headers, test_send};
+        if !o2_enterprise::enterprise::secret_store::test_utils::meta_store().await {
+            return;
+        }
+        let org = format!("ds_{}", config::ider::ksuid().to_lowercase());
+        local_secret(&org, "HOOK_KEY", "key-1234", &["example.com"]).await;
+        let dest = webhook(
+            &org,
+            "https://example.com/hook",
+            &[
+                ("Authorization", "Bearer {{secrets.HOOK_KEY}}"),
+                ("X-Team", "ops"),
+            ],
+        );
+        let saved = licensed(as_admin(save_by("", dest, true, "u")))
+            .await
+            .unwrap();
+        let Module::Alert {
+            destination_type, ..
+        } = saved.module
+        else {
+            panic!("an alert destination");
+        };
+
+        let seen = std::sync::Mutex::new(Vec::new());
+        let send = secret_headers::send_resolved(&org, "hook", &destination_type, async |sent| {
+            let DestinationType::Http(endpoint) = sent else {
+                panic!("an HTTP destination");
+            };
+            let headers = endpoint.headers.clone().unwrap();
+            seen.lock().unwrap().push(headers["X-Team"].clone());
+            let logged = secret_headers::loggable(&headers["Authorization"]);
+            seen.lock().unwrap().push(logged.into_owned());
+            Err(anyhow::anyhow!(
+                "401: {} rejected",
+                headers["Authorization"]
+            ))
+        });
+        let (sent, audits) = licensed(fetch_audits(send)).await;
+        assert_eq!(audits.len(), 1, "one fetch per ref per send: {audits:?}");
+        assert_eq!(audits[0]["consumer"], "destination");
+        assert_eq!(audits[0]["object_id"], "hook");
+        assert_eq!(audits[0]["slot"], "headers.Authorization");
+        assert_eq!(*seen.lock().unwrap(), ["ops", "[REDACTED]"]);
+        let echoed = format!("{:#}", sent.unwrap_err());
+        assert!(!echoed.contains("key-1234"), "{echoed}");
+        assert!(echoed.contains("[REDACTED]"), "{echoed}");
+
+        // Without the store a send with a ref stops before it reaches the receiver.
+        let mut ctx = crate::alerts::notifications::NotificationContext::default();
+        let off = notify::notify(&org, "hook", &[], None, &mut ctx).await;
+        let Err(notify::NotifyError::Blocked(why)) = off else {
+            panic!("an unlicensed send fails closed: {off:?}");
+        };
+        assert!(why.contains("store_disabled"), "{why}");
+
+        // A test-send by a member of a ref they never saved is refused before any fetch (D3).
+        let spec = config::meta::alerts::content_spec::ContentSpec {
+            title: "t".into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        let kind = config::meta::alerts::notification_kind::NotificationKind::Alert;
+        let tested = test_send(&org, "u", "", &destination_type, &spec, kind);
+        let (tested, audits) = licensed(fetch_audits(as_member(tested))).await;
+        assert!(
+            matches!(
+                tested,
+                Err(test_send::TestSendError::SecretRef(
+                    secret_headers::SecretRefused("use_denied")
+                ))
+            ),
+            "{tested:?}"
+        );
+        assert!(audits.is_empty(), "{audits:?}");
     }
 }

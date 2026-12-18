@@ -72,14 +72,9 @@ async fn test_storage_validity() {
                 provider.org_id
             );
             if let Err(e) = openobserve_org_storage::validate_provider(&provider).await {
-                // todo: bring error up to ui somehow
+                // The org keeps routing to its own storage: its data never lands in node storage.
                 log::error!(
-                    "error when validating provider for org {}, falling back to default storage : {e}",
-                    provider.org_id
-                );
-                infra::table::org_storage_providers::remove_from_cache(&provider.org_id);
-                log::warn!(
-                    "org {} has been removed from org storage cache, and will use default storage",
+                    "error when validating provider for org {}: {e}",
                     provider.org_id
                 );
                 usage_reporting::publish_error(ErrorData {

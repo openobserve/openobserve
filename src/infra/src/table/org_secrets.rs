@@ -100,6 +100,18 @@ pub async fn get_by_name<C: ConnectionTrait>(
     by_name(org_id, name).one(conn).await
 }
 
+/// Unlocked: one row holds value, locator and hosts, so a read during a PUT sees the old row whole.
+pub async fn get_by_names<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    names: &[&str],
+) -> Result<Vec<Model>, DbErr> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    by_names(org_id, names).all(conn).await
+}
+
 /// Taken by a save that references the secrets, so a delete under `FOR UPDATE` waits for it.
 pub async fn get_by_names_for_share<C: ConnectionTrait>(
     conn: &C,
@@ -109,13 +121,7 @@ pub async fn get_by_names_for_share<C: ConnectionTrait>(
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Name.is_in(names.iter().copied()))
-        .order_by_asc(Column::Name)
-        .lock_shared()
-        .all(conn)
-        .await
+    by_names(org_id, names).lock_shared().all(conn).await
 }
 
 /// Whether any secret points into this backend, for its delete; one indexed row at most.
@@ -210,6 +216,13 @@ fn by_name(org_id: &str, name: &str) -> sea_orm::Select<Entity> {
         .filter(Column::Name.eq(name))
 }
 
+fn by_names(org_id: &str, names: &[&str]) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.is_in(names.iter().copied()))
+        .order_by_asc(Column::Name)
+}
+
 #[cfg(test)]
 mod tests {
     use sea_orm::{ConnectOptions, Database, DatabaseConnection};
@@ -278,6 +291,9 @@ mod tests {
             .unwrap();
         assert_eq!(shared.len(), 1);
         assert_eq!(shared[0].id, "s2");
+        let read = get_by_names(&db, "o2", &["TOKEN", "OTHER"]).await.unwrap();
+        assert_eq!(read, shared);
+        assert!(get_by_names(&db, "o2", &[]).await.unwrap().is_empty());
 
         let mut foreign = row("o2", "s1", "TOKEN");
         foreign.description = "hijack".to_string();
