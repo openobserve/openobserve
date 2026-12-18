@@ -105,18 +105,6 @@ async fn read_around_when(
     around_facts(&before.kube, reads)
 }
 
-/// Stage 6: I3 for the pods stage 5 found that earlier stages did not read.
-async fn read_fresh_pods(
-    scope: &ReadScope<'_>,
-    rows: &[PlacementRow],
-    before: &KubeFacts,
-) -> Result<Pods, String> {
-    let (fresh, cut) = unread_pods(pod_placements_of(rows), before);
-    let mut pods = read_fresh(scope, &fresh).await?;
-    pods.complete &= !cut;
-    Ok(pods)
-}
-
 /// Reads firing labels, then I4 and I6, then I3 with liveness, then addresses with placement;
 /// `may_get` is whether the viewer may read firing labels.
 pub async fn read_anchors<R, Fut>(
@@ -187,6 +175,18 @@ async fn read_kube(
         unhealthy_nodes: nodes,
         found,
     })
+}
+
+/// Stage 6: I3 for the pods stage 5 found that earlier stages did not read.
+async fn read_fresh_pods(
+    scope: &ReadScope<'_>,
+    rows: &[PlacementRow],
+    before: &KubeFacts,
+) -> Result<Pods, String> {
+    let (fresh, cut) = unread_pods(pod_placements_of(rows), before);
+    let mut pods = read_fresh(scope, &fresh).await?;
+    pods.complete &= !cut;
+    Ok(pods)
 }
 
 async fn read_liveness(
