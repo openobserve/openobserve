@@ -122,6 +122,11 @@ impl Searcher {
         self.register_follower(org_id, trace_id)
     }
 
+    /// Without a query manager a query cannot be cancelled.
+    pub fn cancel(&self, _org_id: &str, _id: &str) -> usize {
+        0
+    }
+
     pub fn register_follower(&self, _org_id: &str, trace_id: &str) -> QueryRegistration {
         QueryRegistration(QueryTracker {
             trace_id: trace_id.to_string(),

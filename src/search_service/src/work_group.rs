@@ -226,9 +226,13 @@ struct HeldLock {
 
 #[cfg(feature = "enterprise")]
 impl HeldLock {
+    /// Unlocks in a task of its own, which finishes even when the caller is dropped meanwhile.
     async fn unlock(mut self) -> Result<()> {
         let lock = self.lock.take();
-        dist_lock::unlock_with_trace_id(&self.trace_id, &lock).await
+        let trace_id = std::mem::take(&mut self.trace_id);
+        let task = DATAFUSION_RUNTIME
+            .spawn(async move { dist_lock::unlock_with_trace_id(&trace_id, &lock).await });
+        task.await.map_err(|e| Error::Message(e.to_string()))?
     }
 }
 

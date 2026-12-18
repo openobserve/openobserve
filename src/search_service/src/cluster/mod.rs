@@ -34,6 +34,7 @@ use infra::errors::Error;
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use opentelemetry::trace::TraceContextExt;
 use proto::cluster_rpc::SearchQuery;
+use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use usage_reporting::report_request_usage_stats;
 
@@ -123,6 +124,19 @@ impl ClusterScope {
     }
 }
 
+/// Cancels a leader query when its caller is dropped; a finished query is already gone, so it
+/// only ever reaches one still running.
+struct CancelOnDrop {
+    org_id: String,
+    query_id: String,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        SEARCH_SERVER.cancel(&self.org_id, &self.query_id);
+    }
+}
+
 /// Leads one partition `req` of a search the engine prepared as `sql`, and writes its usage row
 /// when `input` asks for one; the engine already validated and authorized it.
 #[tracing::instrument(name = "service:search:enter", skip_all)]
@@ -159,11 +173,25 @@ pub(crate) async fn search(
         },
     );
 
+    // The leader runs to the end in its own task, so admission and its release are never cut
+    // short; a caller that leaves cancels it the way the cancel API does.
+    let _cancel = CancelOnDrop {
+        org_id: input.org_id.clone(),
+        query_id: registration.tracker().query_id().to_string(),
+    };
     let scope = ClusterScope::from_regions(req.regions.clone(), req.clusters.clone());
-    let result = scope
-        .search(request, registration.tracker(), sql.clone())
-        .await;
-    drop(registration);
+    let leader_sql = sql.clone();
+    let task = tokio::spawn(
+        async move {
+            let result = scope
+                .search(request, registration.tracker(), leader_sql)
+                .await;
+            drop(registration);
+            result
+        }
+        .instrument(tracing::Span::current()),
+    );
+    let result = task.await.map_err(|e| Error::Message(e.to_string()))?;
     log::info!(
         "{}",
         search_inspector_fields(

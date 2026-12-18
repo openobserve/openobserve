@@ -32,7 +32,6 @@ use infra::{
 };
 use itertools::Itertools;
 use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
-use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -116,10 +115,9 @@ pub async fn search(
         stream_name = json::to_string(&streams).unwrap_or_default(),
     );
     let task_trace_id = trace_id.to_string();
-    // Dropping the caller's future must stop the plan, not leave it running unadmitted.
-    let query_task = AbortOnDropHandle::new(DATAFUSION_RUNTIME.spawn(
+    let query_task = DATAFUSION_RUNTIME.spawn(
         async move { run_datafusion(&task_trace_id, req, sql, clusters).await }.instrument(span),
-    ));
+    );
     tokio::pin!(query_task);
     let res = tokio::select! {
         ret = &mut query_task => ret.map_err(|e| {

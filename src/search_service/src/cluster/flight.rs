@@ -43,7 +43,6 @@ use infra::{
     runtime::DATAFUSION_RUNTIME,
 };
 use itertools::Itertools;
-use tokio_util::task::AbortOnDropHandle;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 
@@ -110,12 +109,9 @@ pub async fn search(
     );
     let nodes = nodes.into_arc_vec();
     let task_trace_id = trace_id.to_string();
-    // Dropping the caller's future must stop the plan, not leave it running unadmitted.
-    let query_task = AbortOnDropHandle::new(
-        DATAFUSION_RUNTIME.spawn(
-            async move { run_datafusion(&task_trace_id, req, sql, nodes, assigned).await }
-                .instrument(span),
-        ),
+    let query_task = DATAFUSION_RUNTIME.spawn(
+        async move { run_datafusion(&task_trace_id, req, sql, nodes, assigned).await }
+            .instrument(span),
     );
     tokio::pin!(query_task);
     let res = tokio::select! {
