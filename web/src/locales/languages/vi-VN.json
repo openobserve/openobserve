@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} phải nằm trong khoảng từ {min} đến {max}",
       "configValueAbove": "{setting} phải lớn hơn {min}",
       "configValueNotNumeric": "{setting} phải là một số",
+      "seriesOverrideDecimalsOutOfRange": "Ghi đè chuỗi \"{series}\": số thập phân phải nằm trong khoảng từ 0 đến {max}",
       "yAxisHardRangeInverted": "Giá trị tối thiểu cố định trục Y phải nhỏ hơn giá trị tối đa cố định",
       "yAxisLogMinInvalid": "Trục Y logarit cần giá trị tối thiểu mềm trục Y lớn hơn 0",
       "markAreaIncomplete": "Vùng đánh dấu {index} cần một trục, giá trị bắt đầu và giá trị kết thúc",

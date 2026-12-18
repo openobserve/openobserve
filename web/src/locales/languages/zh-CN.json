@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} 必须介于 {min} 和 {max} 之间",
       "configValueAbove": "{setting} 必须大于 {min}",
       "configValueNotNumeric": "{setting} 必须是数字",
+      "seriesOverrideDecimalsOutOfRange": "系列覆盖 \"{series}\"：小数必须介于 0 和 {max} 之间",
       "yAxisHardRangeInverted": "Y 轴硬最小值必须小于硬最大值",
       "yAxisLogMinInvalid": "对数 Y 轴需要大于 0 的 Y 轴软最小值",
       "markAreaIncomplete": "标记区域 {index} 需要轴、起点值和终点值",

@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} {min} ile {max} arasında olmalıdır",
       "configValueAbove": "{setting}, {min} değerinden büyük olmalıdır",
       "configValueNotNumeric": "{setting} bir sayı olmalıdır",
+      "seriesOverrideDecimalsOutOfRange": "Seri geçersiz kılma \"{series}\": ondalık sayılar 0 ile {max} arasında olmalıdır",
       "yAxisHardRangeInverted": "Y ekseni sabit min, sabit maks değerinden küçük olmalıdır",
       "yAxisLogMinInvalid": "Logaritmik Y ekseni için Y ekseni esnek min 0'dan büyük olmalıdır",
       "markAreaIncomplete": "İşaret alanı {index} için bir eksen, başlangıç ve bitiş değeri gerekir",

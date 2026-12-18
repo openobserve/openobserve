@@ -3685,6 +3685,7 @@ import ConfigPanelSearch from "./ConfigPanelSearch.vue";
 import {
   getSeriesOverrideEntries,
   isDecimalsOutOfRange,
+  showClampedInputText,
 } from "@/composables/dashboard/useSeriesFormatting";
 import { MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
@@ -5013,8 +5014,7 @@ export default defineComponent({
     watchEffect(() => clearUnusableLegendSizes(dashboardPanelData.data.config));
 
     const decimalsInputRef = ref<any>(null);
-    // Typing past 100 (or below 0) snaps to the limit. A repeat 100 does not re-render the
-    // field, so its text is set directly; an emptied field is dropped, as the backend wants a number.
+    // Typing past 100 (or below 0) snaps to the limit; an emptied field is dropped, as the backend wants a number.
     const onDecimalsInput = (val: string | number) => {
       const config = dashboardPanelData.data.config;
       if (val === "" || val == null) {
@@ -5025,10 +5025,7 @@ export default defineComponent({
       const clamped = Math.min(Math.max(val, 0), MAX_DECIMALS);
       if (clamped === val) return;
       config.decimals = clamped;
-      nextTick(() => {
-        const input = decimalsInputRef.value?.$el?.querySelector?.("input");
-        if (input && input.value !== String(clamped)) input.value = String(clamped);
-      });
+      showClampedInputText(decimalsInputRef, String(clamped));
     };
 
     const distributionBucketSizeSet = computed(() =>

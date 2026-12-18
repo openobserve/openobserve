@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} muss zwischen {min} und {max} liegen",
       "configValueAbove": "{setting} muss größer als {min} sein",
       "configValueNotNumeric": "{setting} muss eine Zahl sein",
+      "seriesOverrideDecimalsOutOfRange": "Serienüberschreibung \"{series}\": Dezimalstellen müssen zwischen 0 und {max} liegen",
       "yAxisHardRangeInverted": "Das feste Minimum der Y-Achse muss kleiner als das feste Maximum sein",
       "yAxisLogMinInvalid": "Eine logarithmische Y-Achse braucht ein weiches Y-Achsen-Minimum über 0",
       "markAreaIncomplete": "Markierungsbereich {index} braucht eine Achse, einen Von- und einen Bis-Wert",

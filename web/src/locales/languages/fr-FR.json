@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} doit être compris entre {min} et {max}",
       "configValueAbove": "{setting} doit être supérieur à {min}",
       "configValueNotNumeric": "{setting} doit être un nombre",
+      "seriesOverrideDecimalsOutOfRange": "Remplacement de série \"{series}\" : les décimales doivent être comprises entre 0 et {max}",
       "yAxisHardRangeInverted": "Le min. fixe de l'axe Y doit être inférieur au max. fixe",
       "yAxisLogMinInvalid": "Un axe Y logarithmique nécessite un min. souple de l'axe Y supérieur à 0",
       "markAreaIncomplete": "La zone de repère {index} nécessite un axe, une valeur de début et une valeur de fin",

@@ -23,7 +23,12 @@ import {
 } from "@/utils/dashboard/cartesianOptions";
 import { TOOLTIP_SORT_VALUES } from "@/utils/dashboard/tooltipSort";
 import { TOOLTIP_TIME_FORMAT_VALUES } from "@/utils/dashboard/dateTimeUtils";
-import { isOneQueryChart, type OneQueryType } from "@/utils/dashboard/chartTypeGroups";
+import {
+  isOneQueryChart,
+  isRowTimeline,
+  type OneQueryType,
+} from "@/utils/dashboard/chartTypeGroups";
+import { SERIES_OVERRIDE_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isAdditiveSizeField, SUNBURST_MAX_LEVELS } from "@/utils/dashboard/convertSunburstData";
 import { STAT_TEXT_MODES } from "@/utils/dashboard/metricOptions";
 import {
@@ -1520,6 +1525,10 @@ const validateDecimals = (t: TranslateFn, panel: any, errors: string[]) => {
       }),
     );
   }
+  // Series overrides survive a chart type change, but only these editors show their Decimals.
+  const showsSeriesDecimals =
+    SERIES_OVERRIDE_CHART_TYPES.includes(panel.type) && !isRowTimeline(panel.type);
+  if (!showsSeriesDecimals) return;
   const overrides = Array.isArray(panel.config.override_config) ? panel.config.override_config : [];
   const seriesMatches: unknown[] = Object.values(SERIES_OVERRIDE_MATCH_BY);
   for (const entry of overrides) {

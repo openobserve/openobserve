@@ -375,7 +375,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, useId } from "vue";
+import { computed, ref, useId } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -400,6 +400,7 @@ import { THRESHOLD_CHART_TYPES } from "@/composables/dashboard/useConfigPanel";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import {
   isDecimalsOutOfRange,
+  showClampedInputText,
   parseDecimals,
   seriesPatternError,
   type SeriesOverrideDraft,
@@ -633,8 +634,7 @@ const effectiveUnitCustom = computed(() =>
 const decimalsOutOfRange = computed(() => isDecimalsOutOfRange(props.override.decimals));
 
 const decimalsInputRef = ref<any>(null);
-// Typing past 100 (or below 0) snaps to the limit, like the panel's Decimals. A repeat
-// 100 does not re-render the field, so its text is set directly.
+// Typing past 100 (or below 0) snaps to the limit, like the panel's Decimals.
 const onDecimalsInput = (value: string | number | null | undefined) => {
   const text = String(value ?? "");
   const typed = Number(text);
@@ -644,10 +644,7 @@ const onDecimalsInput = (value: string | number | null | undefined) => {
   }
   const clamped = String(Math.min(Math.max(typed, 0), MAX_DECIMALS));
   patch({ decimals: clamped });
-  nextTick(() => {
-    const input = decimalsInputRef.value?.$el?.querySelector?.("input");
-    if (input && input.value !== clamped) input.value = clamped;
-  });
+  showClampedInputText(decimalsInputRef, clamped);
 };
 
 const effectiveDecimals = computed(

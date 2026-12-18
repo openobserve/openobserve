@@ -866,6 +866,21 @@ describe("validatePanel on metric, gauge, pie, table, heatmap, state timeline an
     },
   );
 
+  it.each(["table", "heatmap", "sankey"])(
+    "does not block Save on %s for a series override left from another chart type",
+    (type) => {
+      const errors = run(type, {
+        override_config: [
+          {
+            field: { matchBy: "series", value: "cpu" },
+            config: [{ type: "decimals", value: 500 }],
+          },
+        ],
+      });
+      expect(errors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+    },
+  );
+
   it("ignores settings of another chart type", () => {
     expect(
       run("line", { stat_text_mode: "ratio", gauge_segments: 1, table_density: "huge" }),

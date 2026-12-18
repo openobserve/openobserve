@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "{setting} должно быть от {min} до {max}",
       "configValueAbove": "{setting} должно быть больше {min}",
       "configValueNotNumeric": "{setting} должно быть числом",
+      "seriesOverrideDecimalsOutOfRange": "Переопределение серии \"{series}\": десятичные знаки должны быть от 0 до {max}",
       "yAxisHardRangeInverted": "Жёсткий минимум оси Y должен быть меньше жёсткого максимума",
       "yAxisLogMinInvalid": "Логарифмической оси Y нужен мягкий минимум больше 0",
       "markAreaIncomplete": "Области отметки {index} нужны ось, начальное и конечное значения",

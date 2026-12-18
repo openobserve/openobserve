@@ -11337,6 +11337,7 @@
       "configValueOutOfRange": "يجب أن تكون قيمة {setting} بين {min} و{max}",
       "configValueAbove": "يجب أن يكون {setting} أكبر من {min}",
       "configValueNotNumeric": "يجب أن تكون قيمة {setting} رقمًا",
+      "seriesOverrideDecimalsOutOfRange": "تجاوز السلسلة \"{series}\": يجب أن تكون الأعداد العشرية بين 0 و{max}",
       "yAxisHardRangeInverted": "يجب أن يكون الحد الأدنى الثابت لمحور Y أقل من الحد الأقصى الثابت",
       "yAxisLogMinInvalid": "يحتاج محور Y اللوغاريتمي إلى حد أدنى مرن أكبر من 0",
       "markAreaIncomplete": "تحتاج منطقة التمييز {index} إلى محور وقيمة بداية وقيمة نهاية",

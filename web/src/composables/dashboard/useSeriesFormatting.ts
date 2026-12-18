@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch, type Ref } from "vue";
 import { useStore } from "vuex";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { clampDecimals, MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
@@ -205,6 +205,13 @@ export const isDecimalsOutOfRange = (text: string | number | null | undefined): 
   const parsed = Number(text);
   return !Number.isFinite(parsed) || parsed < 0 || parsed > MAX_DECIMALS;
 };
+
+/** Writes a clamped value into an OInput's field: a model left at the same value does not re-render it. */
+export const showClampedInputText = (inputRef: Ref<any>, text: string) =>
+  nextTick(() => {
+    const input = inputRef.value?.$el?.querySelector?.("input");
+    if (input && input.value !== text) input.value = text;
+  });
 
 /** Why a regex override can never match, or null when it compiles (name overrides never fail). */
 export const seriesPatternError = (draft: SeriesOverrideDraft): ValueMappingPatternError | null =>
