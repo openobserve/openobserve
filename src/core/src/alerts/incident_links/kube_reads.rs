@@ -26,9 +26,10 @@ use o2_enterprise::enterprise::alerts::incident_map::{
     },
     kube_facts::{KubeFound, PodAsk},
     pods::{
-        Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PodSelector, Pods, backing_series_within_cap,
-        parse_backings, parse_nodes, parse_owners, parse_pods, q_endpoint_addresses, q_node_info,
-        q_pod_info, q_pod_ips, q_pod_owners, q_pod_phase, q_replicaset_owners, q_service_info,
+        Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PODS_MAX, PodSelector, Pods,
+        backing_series_within_cap, parse_backings, parse_nodes, parse_owners, parse_pods,
+        q_endpoint_addresses, q_node_info, q_pod_info, q_pod_ips, q_pod_owners, q_pod_phase,
+        q_replicaset_owners, q_service_info,
     },
     reads::{KubeLookups, READ_TIMEOUT_SECS, ReadScope, within},
 };
@@ -200,6 +201,7 @@ async fn read_nodes(
         return Ok(Default::default());
     }
     let rows = instant(scope, &q_node_info(nodes, health_secs(scope))?).await?;
+    within_cap(&rows, "node info")?;
     Ok(parse_nodes(&rows))
 }
 
@@ -226,7 +228,9 @@ async fn read_backings(
                 &distinct(names.into_iter()),
                 placement_secs(scope),
             )?;
-            instant(scope, &query).await?
+            let rows = instant(scope, &query).await?;
+            within_cap(&rows, "service info")?;
+            rows
         }
     };
     Ok(parse_backings((&endpoints, &pod_ips), &info))
@@ -278,6 +282,14 @@ fn health_secs(scope: &ReadScope<'_>) -> i64 {
 fn placement_secs(scope: &ReadScope<'_>) -> i64 {
     let (start, end) = scope.windows.placement;
     (end - start) / 1_000_000
+}
+
+/// Fails past `PODS_MAX` rows: the source `topk` keeps one more than the cap to show the cut.
+fn within_cap(rows: &[InstantValue], what: &str) -> Result<(), String> {
+    match rows.len() > PODS_MAX {
+        true => Err(format!("{what} cut at the cap")),
+        false => Ok(()),
+    }
 }
 
 fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
