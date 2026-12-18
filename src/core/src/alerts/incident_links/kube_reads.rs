@@ -74,7 +74,11 @@ pub(super) async fn read_found(
         .map(|(pod, _)| pod.clone())
         .collect();
     let none = UnhealthyPods::default();
-    let ask = PodAsk::of(kube, (&members, &on_nodes), unhealthy.as_ref().unwrap_or(&none));
+    let ask = PodAsk::of(
+        kube,
+        (&members, &on_nodes),
+        unhealthy.as_ref().unwrap_or(&none),
+    );
     let mut pods = read_asked(scope, &ask).await?;
     pods.merge(on_nodes);
     let keys: Vec<PodKey> = pods.pods.keys().cloned().collect();
