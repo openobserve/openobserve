@@ -18796,7 +18796,7 @@
       "cancel": "Annuler",
       "changeStreamMessage": "Cela mettra également à jour le flux dans l'onglet Traces/Spans et réinitialisera la requête existante.",
       "errorGettingFunctions": "Erreur lors de la récupération des fonctions",
-      "errorPullingIndex": "Erreur lors de l'extraction de l'index pour l'organisation sélectionnée{message}",
+      "errorPullingIndex": "Erreur lors de la récupération de l'index pour l'organisation sélectionnée : {message}",
       "linkQueryUnreadable": "La requête de ce lien n'a pas pu être lue",
       "errorGettingStreams": "Erreur lors de la récupération des flux",
       "errorLoadingStreams": "Erreur lors du chargement des flux",

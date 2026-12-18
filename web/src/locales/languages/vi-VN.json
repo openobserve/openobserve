@@ -18796,7 +18796,7 @@
       "cancel": "Hủy",
       "changeStreamMessage": "Điều này cũng sẽ cập nhật stream trong tab Trace/Span và đặt lại truy vấn hiện có.",
       "errorGettingFunctions": "Lỗi khi lấy hàm",
-      "errorPullingIndex": "Lỗi khi kéo chỉ mục cho tổ chức đã chọn{message}",
+      "errorPullingIndex": "Lỗi khi lấy chỉ mục cho tổ chức đã chọn: {message}",
       "linkQueryUnreadable": "Không thể đọc truy vấn trong liên kết này",
       "errorGettingStreams": "Lỗi khi lấy stream",
       "errorLoadingStreams": "Lỗi khi tải stream",

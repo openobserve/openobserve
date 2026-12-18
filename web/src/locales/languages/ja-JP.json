@@ -18796,7 +18796,7 @@
       "cancel": "キャンセル",
       "changeStreamMessage": "これにより、トレース/スパンタブのストリームも更新され、既存のクエリがリセットされます。",
       "errorGettingFunctions": "関数の取得中にエラーが発生しました",
-      "errorPullingIndex": "選択した組織のインデックスをプル中にエラーが発生しました{message}",
+      "errorPullingIndex": "選択した組織のインデックスを取得中にエラーが発生しました: {message}",
       "linkQueryUnreadable": "このリンク内のクエリを読み取れませんでした",
       "errorGettingStreams": "ストリームの取得中にエラーが発生しました",
       "errorLoadingStreams": "ストリームの読み込み中にエラーが発生しました",

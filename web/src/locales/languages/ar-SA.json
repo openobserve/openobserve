@@ -18796,7 +18796,7 @@
       "cancel": "إلغاء",
       "changeStreamMessage": "سيقوم هذا أيضا بتحديث التدفق في تبويب Traces/Spans ويعيد ضبط الاستعلام الموجود.",
       "errorGettingFunctions": "خطأ أثناء الحصول على الدوال",
-      "errorPullingIndex": "خطأ أثناء سحب الفهرس ل organization{message}",
+      "errorPullingIndex": "حدث خطأ أثناء جلب الفهرس للمؤسسة المحددة: {message}",
       "linkQueryUnreadable": "تعذّرت قراءة الاستعلام الموجود في هذا الرابط",
       "errorGettingStreams": "خطأ أثناء الحصول على التدفقات",
       "errorLoadingStreams": "خطأ أثناء تحميل التدفقات",
