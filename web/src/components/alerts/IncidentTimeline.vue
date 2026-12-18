@@ -153,9 +153,7 @@ const eventsQuery = useQuery(() =>
     enabled: props.visible && !!props.incidentId,
   }),
 );
-const events = computed<any[]>(() =>
-  withoutUnranApprovals(eventsQuery.data.value ?? []),
-);
+const events = computed<any[]>(() => withoutUnranApprovals(eventsQuery.data.value ?? []));
 const loading = computed(() => eventsQuery.isLoading.value);
 // A failed read must not read as an incident with no activity.
 const loadFailed = computed(
