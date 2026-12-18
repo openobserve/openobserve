@@ -29,9 +29,8 @@ use datafusion::{
 
 use self::cache_point::{CachePoint, find_cache_point};
 use crate::datafusion::physical_plan::streaming_aggs_exec::{
-    exec::StreamingAggsExec,
-    merge::aggregate_state_merge_exec::merge_states,
-    state::{SliceSource, StreamingAggsSlice},
+    exec::StreamingAggsExec, merge::aggregate_state_merge_exec::merge_states,
+    state::StreamingAggsSlice,
 };
 
 #[derive(Debug)]
@@ -132,7 +131,7 @@ mod tests {
     };
     use crate::datafusion::{
         physical_optimizer::remote_scan::RemoteScanRule,
-        physical_plan::streaming_aggs_exec::state::{StreamingAggsState, WindowFile},
+        physical_plan::streaming_aggs_exec::state::{SliceSource, StreamingAggsState, WindowFile},
     };
 
     fn state(id: &str) -> Arc<StreamingAggsState> {
