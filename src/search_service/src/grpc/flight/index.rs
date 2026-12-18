@@ -90,6 +90,7 @@ pub(super) fn apply_index_rules(
         settings.fts_fields_indexed_since(time_range.0),
         fts_fields.to_vec(),
         index_condition_ref.clone(),
+        time_range,
     );
     if settings.fts_index_disabled {
         index_rule = index_rule.without_match_all();
@@ -503,6 +504,57 @@ mod tests {
         let (_plan, index) =
             plan_with_index("SELECT * FROM default WHERE service = 'auth'", true).await;
         assert_eq!(index.scan_condition(), index.condition);
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_respects_sql_timestamp_bounds() {
+        let settings = StreamSearchSettings {
+            index_fields: vec!["service".to_string()],
+            ..Default::default()
+        };
+        let start = BASE_TIME.timestamp_micros();
+        let end = start + 100;
+        let cases = [
+            (
+                format!("_timestamp >= {start} AND _timestamp < {end}"),
+                true,
+            ),
+            (
+                format!("_timestamp > {} AND _timestamp <= {}", start - 1, end - 1),
+                true,
+            ),
+            (
+                format!("{start} <= _timestamp AND {end} > _timestamp"),
+                true,
+            ),
+            (format!("_timestamp >= {}", start + 10), false),
+            (format!("_timestamp < {}", end - 10), false),
+            (format!("_timestamp <= {}", end - 2), false),
+            (
+                format!(
+                    "_timestamp >= {} AND _timestamp < {}",
+                    start - 1000,
+                    start - 500
+                ),
+                false,
+            ),
+            (
+                format!("service = 'auth' AND _timestamp < {}", end - 50),
+                false,
+            ),
+        ];
+
+        for (filter, fast_path) in cases {
+            let sql = format!("SELECT count(*) FROM default WHERE {filter}");
+            let (plan, index) =
+                plan_with_settings(&sql, (start, end), &settings, &index_on()).await;
+            let mode = fast_path.then_some(IndexOptimizeMode::SimpleCount);
+            assert_eq!(index.mode, mode, "{sql}");
+            assert_eq!(index.use_metadata_count(), fast_path, "{sql}");
+            if !fast_path {
+                assert!(plan_text(&plan).contains("_timestamp@"), "{sql}");
+            }
+        }
     }
 
     #[test]
