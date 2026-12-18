@@ -53,7 +53,7 @@ pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, asked: &[String])
     if scope.reader == Reader::Linker || !scope.allowed.host_metrics || drawn.names.is_empty() {
         return AroundFacts::default();
     }
-    let host_services = read_drawn_hosts(scope, &drawn.names).await;
+    let host_services = read_placement(scope, &Query::Around(&drawn.names)).await;
     let rows = host_services.as_deref().unwrap_or_default();
     let (hosts, hosts_cut) = around_hosts(rows, asked, &drawn.names);
     let liveness = read_liveness(scope, &hosts).await;
@@ -167,13 +167,6 @@ async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet
     Ok(answers_of(
         &per_stream(scope, &Query::Answers(heard)).await?,
     ))
-}
-
-async fn read_drawn_hosts(
-    scope: &ReadScope<'_>,
-    services: &[String],
-) -> Result<Vec<HostService>, String> {
-    read_placement(scope, &Query::Around(services)).await
 }
 
 async fn read_host_services(
@@ -523,7 +516,7 @@ mod tests {
     async fn stage_5_with_nothing_drawn_reads_nothing_and_says_nothing() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
-        let scope = around_scope(&shared, &streams, (Reader::Request, false));
+        let scope = around_scope_with(&shared, &streams, (Reader::Request, false, true));
         let facts = read_around(&scope, &drawn(&[], false), &[]).await;
         assert!(facts.host_services.is_empty() && facts.notes.is_empty());
     }
