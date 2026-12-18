@@ -311,29 +311,12 @@ pub async fn create_stream(
         ));
     }
     let schema = Schema::new(fields);
-    let min_ts = now_micros();
-    let new_schema =
-        match infra::schema::merge(org_id, stream_name, stream_type, &schema, Some(min_ts)).await {
-            Ok(Some((s, _))) => s,
-            Ok(None) => {
-                return Ok(MetaHttpResponse::error_with_header(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    "error in creating stream: created schema is empty",
-                ));
-            }
-            Err(e) => {
-                return Ok(MetaHttpResponse::error_with_header(
-                    http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("error in creating stream: {e}"),
-                ));
-            }
-        };
 
     // check if UDS is enabled, then need add the fields to UDS
     let cfg = get_config();
     if cfg.common.allow_user_defined_schemas {
         stream.settings.defined_schema_fields.extend(
-            new_schema
+            schema
                 .fields()
                 .iter()
                 .filter_map(|f| {
@@ -349,6 +332,33 @@ pub async fn create_stream(
 
     // the level of a day is only ever written from the next day on, a body could rewrite the past
     stream.settings.partition_time_level = Default::default();
+
+    if let Err(e) = schema::validate_stream_settings_with_schema(
+        org_id,
+        stream_name,
+        stream_type,
+        &schema,
+        &mut stream.settings,
+    ) {
+        return Ok(stream_settings_error_response(e));
+    }
+
+    let min_ts = now_micros();
+    match infra::schema::merge(org_id, stream_name, stream_type, &schema, Some(min_ts)).await {
+        Ok(Some(_)) => {}
+        Ok(None) => {
+            return Ok(MetaHttpResponse::error_with_header(
+                http::StatusCode::INTERNAL_SERVER_ERROR,
+                "error in creating stream: created schema is empty",
+            ));
+        }
+        Err(e) => {
+            return Ok(MetaHttpResponse::error_with_header(
+                http::StatusCode::INTERNAL_SERVER_ERROR,
+                format!("error in creating stream: {e}"),
+            ));
+        }
+    }
 
     // create the stream settings
     let resp = save_stream_settings(org_id, stream_name, stream_type, stream.settings).await?;
@@ -369,24 +379,23 @@ pub async fn save_stream_settings(
     let saved = match schema::save_stream_settings(org_id, stream_name, stream_type, settings).await
     {
         Ok(saved) => saved,
-        Err(schema::StreamSettingsError::StreamDeleting(message)) => {
-            return Ok(MetaHttpResponse::error_with_header(
-                http::StatusCode::BAD_REQUEST,
-                message,
-            ));
-        }
-        Err(schema::StreamSettingsError::BadRequest(message)) => {
-            return Ok(MetaHttpResponse::bad_request(message));
-        }
-        Err(schema::StreamSettingsError::NotFound(message)) => {
-            return Ok(MetaHttpResponse::not_found(message));
-        }
+        Err(e) => return Ok(stream_settings_error_response(e)),
     };
     let settings = saved.settings;
 
     sync_associated_metadata_stream_retention(org_id, stream_name, stream_type, &settings).await;
 
     Ok(MetaHttpResponse::ok(""))
+}
+
+fn stream_settings_error_response(err: schema::StreamSettingsError) -> HttpResponse {
+    match err {
+        schema::StreamSettingsError::StreamDeleting(message) => {
+            MetaHttpResponse::error_with_header(http::StatusCode::BAD_REQUEST, message)
+        }
+        schema::StreamSettingsError::BadRequest(message) => MetaHttpResponse::bad_request(message),
+        schema::StreamSettingsError::NotFound(message) => MetaHttpResponse::not_found(message),
+    }
 }
 
 /// Checks a stream against the caller's permitted object list, using the stream's own type.
@@ -1751,6 +1760,87 @@ mod tests {
         )
         .await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_create_stream_rejects_invalid_settings_without_creating_schema() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("invalid_settings_{}", now_micros());
+        let stream = StreamCreate {
+            fields: vec![],
+            settings: StreamSettings {
+                storage_type: config::meta::stream::StorageType::Compliance,
+                data_retention: 1,
+                ..Default::default()
+            },
+        };
+        let resp = create_stream("org1", &name, StreamType::Logs, stream)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        let schema = infra::schema::get_from_db("org1", &name, StreamType::Logs)
+            .await
+            .unwrap();
+        assert!(schema.fields().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_create_stream_rejects_conflicting_settings_without_creating_schema() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("conflicting_settings_{}", now_micros());
+        let stream = StreamCreate {
+            fields: vec![],
+            settings: StreamSettings {
+                full_text_search_keys: vec!["message".to_string()],
+                index_fields: vec!["message".to_string()],
+                ..Default::default()
+            },
+        };
+        let resp = create_stream("org1", &name, StreamType::Logs, stream)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        let schema = infra::schema::get_from_db("org1", &name, StreamType::Logs)
+            .await
+            .unwrap();
+        assert!(schema.fields().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_create_stream_is_rejected_while_deleting_and_retry_keeps_settings() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("deleting_settings_{}", now_micros());
+        db::compact::retention::delete_stream("org1", StreamType::Logs, &name, None)
+            .await
+            .unwrap();
+        let stream = || StreamCreate {
+            fields: vec![],
+            settings: StreamSettings {
+                data_retention: 45,
+                ..Default::default()
+            },
+        };
+        let resp = create_stream("org1", &name, StreamType::Logs, stream())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        let schema = infra::schema::get_from_db("org1", &name, StreamType::Logs)
+            .await
+            .unwrap();
+        assert!(schema.fields().is_empty());
+
+        db::compact::retention::delete_stream_done("org1", StreamType::Logs, &name, None)
+            .await
+            .unwrap();
+        let resp = create_stream("org1", &name, StreamType::Logs, stream())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        let schema = infra::schema::get_from_db("org1", &name, StreamType::Logs)
+            .await
+            .unwrap();
+        let settings = infra::schema::unwrap_stream_settings(&schema).unwrap();
+        assert_eq!(settings.data_retention, 45);
     }
 
     #[tokio::test]

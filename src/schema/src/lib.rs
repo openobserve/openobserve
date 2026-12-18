@@ -196,6 +196,67 @@ pub async fn save_stream_settings(
     Ok(saved)
 }
 
+/// Settings-level validation that does not need the stored schema. Runs before the schema fetch
+/// so invalid settings are rejected as bad-request even when the stream doesn't exist.
+pub fn validate_stream_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    settings: &mut StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    if db::compact::retention::is_deleting_stream(org_id, stream_type, stream_name, None) {
+        return Err(StreamSettingsError::StreamDeleting(format!(
+            "stream [{stream_name}] is being deleted"
+        )));
+    }
+
+    if !stream_type.support_uds() && !settings.defined_schema_fields.is_empty() {
+        return Err(StreamSettingsError::BadRequest(format!(
+            "stream type [{stream_type}] don't support user defined schema"
+        )));
+    }
+
+    if settings.data_retention > 0
+        && settings.data_retention < 30
+        && settings.storage_type.is_compliance()
+    {
+        return Err(StreamSettingsError::BadRequest(
+            "data_retention must be at least 30 days when storage_type is compliance".to_string(),
+        ));
+    }
+
+    let default_days = get_config().compact.data_retention.for_type(stream_type);
+    if config::meta::telemetry_advisor::retention_too_short(
+        stream_name,
+        settings.data_retention,
+        default_days,
+    ) {
+        return Err(StreamSettingsError::BadRequest(format!(
+            "data_retention of {stream_name} must be at least {} days, the longest Telemetry Advisor window plus a margin",
+            config::meta::telemetry_advisor::RETENTION_DAYS
+        )));
+    }
+
+    #[cfg(feature = "enterprise")]
+    if org_id == META_ORG_ID && stream_name == USAGE_STREAM && settings.data_retention < 32 {
+        settings.data_retention = 0;
+    }
+
+    Ok(())
+}
+
+/// Validate settings against a candidate schema before the stream is written.
+pub fn validate_stream_settings_with_schema(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    settings: &mut StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
+    validate_stream_settings(org_id, stream_name, stream_type, settings)?;
+    validate_schema_dependent_settings(stream_type, schema, settings)
+}
+
 /// Reload this node's latest-schema and settings caches for a stream from the DB after a settings
 /// write. The schema versions cache (`STREAM_SCHEMAS`) is left to the watcher.
 ///
@@ -245,75 +306,23 @@ async fn save_stream_settings_with_schema(
     persist_stream_settings(org_id, stream_name, stream_type, schema, settings).await
 }
 
-/// Settings-level validation that does not need the stored schema. Runs before the schema fetch
-/// so invalid settings are rejected as bad-request even when the stream doesn't exist.
-fn validate_stream_settings(
-    org_id: &str,
-    stream_name: &str,
-    stream_type: StreamType,
-    settings: &mut StreamSettings,
-) -> std::result::Result<(), StreamSettingsError> {
-    if db::compact::retention::is_deleting_stream(org_id, stream_type, stream_name, None) {
-        return Err(StreamSettingsError::StreamDeleting(format!(
-            "stream [{stream_name}] is being deleted"
-        )));
-    }
-
-    if !stream_type.support_uds() && !settings.defined_schema_fields.is_empty() {
-        return Err(StreamSettingsError::BadRequest(format!(
-            "stream type [{stream_type}] don't support user defined schema"
-        )));
-    }
-
-    if settings.data_retention > 0
-        && settings.data_retention < 30
-        && settings.storage_type.is_compliance()
-    {
-        return Err(StreamSettingsError::BadRequest(
-            "data_retention must be at least 30 days when storage_type is compliance".to_string(),
-        ));
-    }
-
-    let default_days = get_config().compact.data_retention.for_type(stream_type);
-    if config::meta::telemetry_advisor::retention_too_short(
-        stream_name,
-        settings.data_retention,
-        default_days,
-    ) {
-        return Err(StreamSettingsError::BadRequest(format!(
-            "data_retention of {stream_name} must be at least {} days, the longest Telemetry Advisor window plus a margin",
-            config::meta::telemetry_advisor::RETENTION_DAYS
-        )));
-    }
-
-    #[cfg(feature = "enterprise")]
-    if org_id == META_ORG_ID && stream_name == USAGE_STREAM && settings.data_retention < 32 {
-        settings.data_retention = 0;
-    }
-
-    Ok(())
-}
-
-async fn persist_stream_settings(
-    org_id: &str,
-    stream_name: &str,
+fn validate_schema_dependent_settings(
     stream_type: StreamType,
     schema: &Schema,
-    mut settings: StreamSettings,
-) -> std::result::Result<SavedStreamSettings, StreamSettingsError> {
+    settings: &mut StreamSettings,
+) -> std::result::Result<(), StreamSettingsError> {
     let cfg = get_config();
     let schema_fields = schema
         .fields()
         .iter()
         .map(|field| field.name())
         .collect::<HashSet<_>>();
-    let previous_settings = unwrap_stream_settings(schema);
 
-    normalize_stream_settings(&mut settings);
+    normalize_stream_settings(settings);
 
     let required_fields = required_uds_fields(stream_type);
     if !settings.defined_schema_fields.is_empty() {
-        settings.defined_schema_fields = uds_fields_to_save(stream_type, &settings, &schema_fields);
+        settings.defined_schema_fields = uds_fields_to_save(stream_type, settings, &schema_fields);
     }
 
     // required columns are product-mandated, so they never occupy user field slots
@@ -350,7 +359,7 @@ async fn persist_stream_settings(
         .map(|partition| partition.field.clone())
         .collect::<HashSet<_>>();
 
-    refuse_reserved_fields(&settings)?;
+    refuse_reserved_fields(settings)?;
 
     if let Some(name) = fts_set.intersection(&index_set).next() {
         return Err(StreamSettingsError::BadRequest(format!(
@@ -383,6 +392,29 @@ async fn persist_stream_settings(
         )));
     }
 
+    if settings
+        .extended_retention_days
+        .iter()
+        .any(|range| range.start > range.end)
+    {
+        return Err(StreamSettingsError::BadRequest(
+            "start day should be less than end day".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+async fn persist_stream_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    mut settings: StreamSettings,
+) -> std::result::Result<SavedStreamSettings, StreamSettingsError> {
+    let previous_settings = unwrap_stream_settings(schema);
+    validate_schema_dependent_settings(stream_type, schema, &mut settings)?;
+
     let mut old_partition_keys = previous_settings
         .as_ref()
         .map(|previous| previous.partition_keys.clone())
@@ -407,16 +439,6 @@ async fn persist_stream_settings(
         }
     }
     settings.partition_keys = old_partition_keys;
-
-    if settings
-        .extended_retention_days
-        .iter()
-        .any(|range| range.start > range.end)
-    {
-        return Err(StreamSettingsError::BadRequest(
-            "start day should be less than end day".to_string(),
-        ));
-    }
 
     let mut metadata = schema.metadata.clone();
     metadata.insert("settings".to_string(), json::to_string(&settings).unwrap());
