@@ -16,7 +16,10 @@
 pub mod deferred;
 mod migrations;
 
-use std::{cmp::Ordering, time::Duration};
+use std::{
+    cmp::Ordering,
+    time::{Duration, Instant},
+};
 
 use config::{
     DEFAULT_ORG,
@@ -758,6 +761,11 @@ where
     let mut ran = false;
     let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
     for (number, wait) in (1..).zip(waits) {
+        if number > 1 {
+            log::info!(
+                "[OFGA:Local] default folder sweep retries {pending:?} as attempt {number} in {wait:?}"
+            );
+        }
         tokio::time::sleep(wait).await;
         match attempt(pending.clone(), number).await {
             None if !ran => return vec![],
@@ -781,7 +789,12 @@ async fn sweep_default_folders_once(
 ) -> Option<Vec<&'static str>> {
     let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
         Ok(dist_lock::TryLock::Acquired(locker)) => locker,
-        Ok(dist_lock::TryLock::Held) => return None,
+        Ok(dist_lock::TryLock::Held) => {
+            log::info!(
+                "[OFGA:Local] default folder sweep attempt {attempt} skipped: another node holds the lock"
+            );
+            return None;
+        }
         Err(e) => {
             log::error!(
                 "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: lock failed: {e}"
@@ -797,6 +810,7 @@ async fn sweep_default_folders_once(
 }
 
 async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) -> Vec<&'static str> {
+    let started = Instant::now();
     let orgs = match crate::organization::list_all_orgs(None).await {
         Ok(orgs) => orgs
             .into_iter()
@@ -809,35 +823,53 @@ async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) ->
             return folder_types;
         }
     };
-    let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
-        .await
-    {
-        Ok(passes) => passes,
-        Err(e) => {
-            log::error!(
-                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt} failed: {e}"
-            );
-            return folder_types;
-        }
-    };
+    log::info!(
+        "[OFGA:Local] default folder sweep attempt {attempt} started: {folder_types:?} over {} orgs",
+        orgs.len()
+    );
     let mut failed = Vec::new();
-    for (folder_type, pass) in passes {
-        match pass {
-            Ok(0) => {}
-            Ok(changed) => {
-                log::info!(
-                    "[OFGA:Local] default folder sweep changed {changed} {folder_type} tuples"
-                )
-            }
-            Err(e) => {
-                log::error!(
-                    "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed: {e}"
-                );
-                failed.push(folder_type);
-            }
+    for folder_type in folder_types {
+        if !default_folder_type_pass(folder_type, &orgs, attempt).await {
+            failed.push(folder_type);
         }
     }
+    log::info!(
+        "[OFGA:Local] default folder sweep attempt {attempt} done in {:.1?}, failed: {failed:?}",
+        started.elapsed()
+    );
     failed
+}
+
+/// Sweeps one folder type and logs its outcome; false when it failed.
+async fn default_folder_type_pass(
+    folder_type: &'static str,
+    orgs: &[String],
+    attempt: usize,
+) -> bool {
+    let started = Instant::now();
+    let pass = o2_openfga::authorizer::authz::sweep_default_folders(&[folder_type], orgs)
+        .await
+        .and_then(|mut passes| {
+            passes.pop().map_or_else(
+                || Err(anyhow::anyhow!("the sweep returned no result")),
+                |(_, pass)| pass,
+            )
+        });
+    let elapsed = started.elapsed();
+    match pass {
+        Ok(changed) => {
+            log::info!(
+                "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt}: {changed} tuples changed in {elapsed:.1?}"
+            );
+            true
+        }
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed after {elapsed:.1?}: {e}"
+            );
+            false
+        }
+    }
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
