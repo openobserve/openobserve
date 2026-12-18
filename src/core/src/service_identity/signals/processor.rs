@@ -29,7 +29,7 @@ use config::{
     },
     metrics::service_signals::{
         SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
-        SERVICE_SIGNALS_STEPS,
+        SERVICE_SIGNALS_STEPS, SERVICE_SIGNALS_WINDOW_FAILURES,
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
@@ -88,14 +88,6 @@ static MISSING_COLUMNS: LazyLock<Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
 // Each org's failing window, so a window that keeps failing is tried less often (P1-1).
 static FAILURES: LazyLock<Mutex<HashMap<String, Failure>>> = LazyLock::new(Default::default);
-static WINDOW_FAILURES: LazyLock<prometheus::IntCounterVec> = LazyLock::new(|| {
-    prometheus::register_int_counter_vec!(
-        "o2_service_signals_window_failures_total",
-        "Failed service signals window attempts; reason source_read is a failed rollup read",
-        &["reason"]
-    )
-    .expect("service signals window failures metric")
-});
 
 #[derive(Default)]
 pub struct WindowOutput {
@@ -175,7 +167,7 @@ struct StepScope {
     nested: Cell<Duration>,
 }
 
-/// A rollup read (T1, T2, T3, R1 to R3) failed, before the window wrote anything; transparent.
+/// A rollup read (T1, T2, T3, R1 to R3) failed before the window wrote anything; transparent.
 #[derive(Debug)]
 struct SourceReadError(anyhow::Error);
 
@@ -576,6 +568,14 @@ async fn rum_rows(
         ownership.check().await?;
         db::service_versions::flush_org(org).await?;
     }
+    // After the flush wrote the registry and summary rows, a failed read is not a source read.
+    let read_error = |error| {
+        if outcome.should_flush {
+            error
+        } else {
+            source_read(error)
+        }
+    };
     let hits = query(
         org,
         kind,
@@ -584,7 +584,7 @@ async fn rum_rows(
         end,
     )
     .await
-    .map_err(source_read)?;
+    .map_err(read_error)?;
     out.detail.extend(mappers::map_r2(ctx, &hits, identity));
     let hits = query(
         org,
@@ -594,7 +594,7 @@ async fn rum_rows(
         end,
     )
     .await
-    .map_err(source_read)?;
+    .map_err(read_error)?;
     out.detail.extend(mappers::map_r3(ctx, &hits, identity));
     Ok(())
 }
@@ -648,11 +648,11 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
     let plans = {
         let mut failures = FAILURES.lock().expect("service signals failures");
         failures.retain(|org, _| known.contains(org));
-        due_plans(&mut failures, plans, now_micros())
+        plans
     };
     let behind = now - horizon;
     let sources = &sources;
-    let results = run_plans(
+    let results = run_backed_off(
         plans,
         RunLimits {
             concurrency: org_lanes(config::get_config().limit.cpu_num),
@@ -680,11 +680,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                     Err(error) => log::warn!("[ServiceSignals] org={org} not planned: {error}"),
                 }
             }
-            due_plans(
-                &mut FAILURES.lock().expect("service signals failures"),
-                found,
-                now_micros(),
-            )
+            found
         },
         |org: String, end: i64| {
             let streams = sources
@@ -697,8 +693,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
                 ownership.check().await?;
                 let (_, ring) =
                     process_org_window_owned(&org, &streams, end - interval, end, ownership)
-                        .await
-                        .inspect_err(|error| note_failure(&org, end, error))?;
+                        .await?;
                 Ok(ring)
             }
         },
@@ -706,13 +701,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
             let result = match step {
                 Step::Evaluate => evaluate_dirty(&org, &ring, ownership).await,
                 Step::Window | Step::Last => {
-                    let closed =
-                        close_window(&org, end, &ring, step == Step::Last, ownership).await;
-                    match &closed {
-                        Ok(()) => note_closed(&org, end),
-                        Err(error) => note_failure(&org, end, error),
-                    }
-                    closed
+                    close_window(&org, end, &ring, step == Step::Last, ownership).await
                 }
             };
             (ring, result)
@@ -991,6 +980,70 @@ async fn first_seen(org: &str) -> Option<i64> {
 }
 
 /// Runs the fresh lane first, then fewest pending windows first, and orgs found meanwhile.
+/// `run_plans` with the per-org back-off: an org whose next window failed waits until its retry
+/// time, and every window attempt and close updates the org's record.
+#[allow(clippy::too_many_arguments)]
+async fn run_backed_off<K, P, PF, D, DF, W, WF, T, C, CF>(
+    plans: Vec<OrgPlan>,
+    limits: RunLimits,
+    clock: &K,
+    pause: P,
+    discover: D,
+    window: W,
+    close: C,
+) -> Vec<(String, anyhow::Result<()>)>
+where
+    K: Fn() -> i64,
+    P: Fn() -> PF,
+    PF: std::future::Future<Output = ()>,
+    D: Fn(BTreeSet<String>) -> DF,
+    DF: std::future::Future<Output = Vec<OrgPlan>>,
+    W: Fn(String, i64) -> WF,
+    WF: std::future::Future<Output = anyhow::Result<T>>,
+    C: Fn(String, i64, T, Step) -> CF,
+    CF: std::future::Future<Output = (T, anyhow::Result<()>)>,
+{
+    let due = |plans| {
+        due_plans(
+            &mut FAILURES.lock().expect("service signals failures"),
+            plans,
+            clock(),
+        )
+    };
+    run_plans(
+        due(plans),
+        limits,
+        clock,
+        pause,
+        |seen| {
+            let found = discover(seen);
+            async move { due(found.await) }
+        },
+        |org: String, end: i64| {
+            let attempt = window(org.clone(), end);
+            async move {
+                attempt
+                    .await
+                    .inspect_err(|error| note_failure(&org, end, error, clock()))
+            }
+        },
+        |org: String, end: i64, ring: T, step: Step| {
+            let closing = close(org.clone(), end, ring, step);
+            async move {
+                let (ring, result) = closing.await;
+                if step != Step::Evaluate {
+                    match &result {
+                        Ok(()) => note_closed(&org, end),
+                        Err(error) => note_failure(&org, end, error, clock()),
+                    }
+                }
+                (ring, result)
+            }
+        },
+    )
+    .await
+}
+
 async fn run_plans<K, P, PF, D, DF, W, WF, T, C, CF>(
     plans: Vec<OrgPlan>,
     limits: RunLimits,
@@ -1251,12 +1304,12 @@ fn failure_reason(error: &anyhow::Error) -> &'static str {
     }
 }
 
-fn note_failure(org: &str, end: i64, error: &anyhow::Error) {
-    WINDOW_FAILURES
+fn note_failure(org: &str, end: i64, error: &anyhow::Error, now: i64) {
+    SERVICE_SIGNALS_WINDOW_FAILURES
         .with_label_values(&[failure_reason(error)])
         .inc();
     let mut failures = FAILURES.lock().expect("service signals failures");
-    let failure = Failure::next(failures.get(org).copied(), end, now_micros());
+    let failure = Failure::next(failures.get(org).copied(), end, now);
     log::warn!(
         "[ServiceSignals] org={org} window_end={end} failed attempt {}; next attempt after {}",
         failure.attempts,
@@ -2501,6 +2554,83 @@ mod tests {
         assert_eq!(FAILURES.lock().unwrap().get(org), Some(&failure));
         note_closed(org, 600);
         assert!(FAILURES.lock().unwrap().get(org).is_none());
+    }
+
+    #[test]
+    fn a_failing_org_waits_while_another_org_keeps_running() {
+        use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+        const MINUTE: i64 = 60 * SECOND_MICRO_SECS;
+        let (failing, healthy) = ("backoff_run_failing_org", "backoff_run_healthy_org");
+        let end = 300 * MINUTE;
+        let clock = AtomicI64::new(end);
+        let now = || clock.load(Ordering::SeqCst);
+        let failed = AtomicUsize::new(0);
+        let ran = Mutex::new(Vec::new());
+        let mut held = Vec::new();
+        // The job ticks every minute; the failing org's window fails 3 times, then succeeds.
+        for minute in 0..12 {
+            clock.store(end + minute * MINUTE, Ordering::SeqCst);
+            let plans = [failing, healthy]
+                .into_iter()
+                .map(|org| OrgPlan {
+                    org: org.to_string(),
+                    ends: vec![end],
+                    fresh: false,
+                })
+                .collect();
+            TEST_RUNTIME.block_on(run_backed_off(
+                plans,
+                RunLimits {
+                    concurrency: 2,
+                    budget: 6 * MINUTE,
+                    rescan: 60 * MINUTE,
+                },
+                &now,
+                std::future::pending::<()>,
+                |_| async { Vec::new() },
+                |org: String, end: i64| {
+                    ran.lock().unwrap().push((org.clone(), minute));
+                    let fails = org == failing && failed.fetch_add(1, Ordering::SeqCst) < 3;
+                    async move {
+                        anyhow::ensure!(!fails, "pool timed out");
+                        Ok(end)
+                    }
+                },
+                |_: String, _: i64, ring: i64, _: Step| async move { (ring, Ok(())) },
+            ));
+            if minute == 5 {
+                held = FAILURES
+                    .lock()
+                    .unwrap()
+                    .get(failing)
+                    .copied()
+                    .into_iter()
+                    .collect();
+            }
+        }
+        let minutes = |name: &str| -> Vec<i64> {
+            ran.lock()
+                .unwrap()
+                .iter()
+                .filter(|(org, _)| org == name)
+                .map(|(_, minute)| *minute)
+                .collect()
+        };
+        assert_eq!(minutes(failing), [0, 1, 3, 7, 8, 9, 10, 11]);
+        assert_eq!(minutes(healthy), (0..12).collect::<Vec<_>>());
+        assert_eq!(
+            held,
+            [Failure {
+                end,
+                attempts: 3,
+                retry_at: end + 7 * MINUTE,
+            }],
+            "the record after the third failure holds the org until minute 7"
+        );
+        assert!(
+            FAILURES.lock().unwrap().get(failing).is_none(),
+            "the closed window cleared the record"
+        );
     }
 
     #[test]
