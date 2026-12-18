@@ -435,6 +435,8 @@ async fn start_turn(
             Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
         };
         guard_case_history(&mut run, recorded_context.as_ref(), stored_session).await?;
+    } else {
+        block_case_history(&mut run).await?;
     }
     let prompt = prompt.render();
     // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
@@ -629,23 +631,8 @@ async fn guard_case_history(
     recorded: Option<&Value>,
     stored_session: Option<String>,
 ) -> Result<(), RcaTurnError> {
-    let incident_id = match &run.subject {
-        RunSubject::Incident(id) => id,
-        RunSubject::Alert {
-            incident_id: Some(id),
-            ..
-        } => id,
-        RunSubject::Alert { .. } => return Ok(()),
-    };
-    // The primary: a replica may not show a case marked a moment ago.
-    let cases = infra::table::alert_incidents::security_cases_of(
-        &run.org_id,
-        std::slice::from_ref(incident_id),
-    )
-    .await
-    .map_err(|e| RcaTurnError::Other(format!("cannot read the case marker: {e}")))?;
-    if cases.get(incident_id).copied().unwrap_or(false) {
-        super::rca_capabilities::block_history(&mut run.context);
+    if !block_case_history(run).await? {
+        return Ok(());
     }
     if history_newly_blocked(&run.context, recorded) {
         log::warn!(
@@ -660,6 +647,30 @@ async fn guard_case_history(
         stored_session,
     );
     Ok(())
+}
+
+/// Blocks history in the run's context when its incident is a security case now; false when the
+/// run has no incident.
+async fn block_case_history(run: &mut RcaTurnRun) -> Result<bool, RcaTurnError> {
+    let incident_id = match &run.subject {
+        RunSubject::Incident(id) => id,
+        RunSubject::Alert {
+            incident_id: Some(id),
+            ..
+        } => id,
+        RunSubject::Alert { .. } => return Ok(false),
+    };
+    // The primary: a replica may not show a case marked a moment ago.
+    let cases = infra::table::alert_incidents::security_cases_of(
+        &run.org_id,
+        std::slice::from_ref(incident_id),
+    )
+    .await
+    .map_err(|e| RcaTurnError::Other(format!("cannot read the case marker: {e}")))?;
+    if cases.get(incident_id).copied().unwrap_or(false) {
+        super::rca_capabilities::block_history(&mut run.context);
+    }
+    Ok(true)
 }
 
 /// Once the record blocks history, only its stored session is clean: a start that failed after
@@ -3319,6 +3330,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(run.session_id.as_deref(), Some("ses-old"));
+    }
+
+    /// A first turn built its context a moment before the incident became a case.
+    #[tokio::test]
+    async fn a_first_turn_on_a_new_case_gets_no_history() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let mut run = RcaTurnRun {
+            org_id: org.clone(),
+            run_id: "run".to_string(),
+            subject: RunSubject::Incident(inc.clone()),
+            trigger: RunTrigger::Manual,
+            mode: RunMode::Fresh,
+            context: json!({"past_causes": ["c"], "previous_analysis": "p"}),
+            session_id: None,
+        };
+        assert!(block_case_history(&mut run).await.unwrap());
+        assert_eq!(run.context["history_reads_allowed"], false);
+        assert!(run.context.get("past_causes").is_none());
+        assert!(run.context.get("previous_analysis").is_none());
     }
 
     /// A retry after a start saved the block and a fresh session must not go back to the old one.
