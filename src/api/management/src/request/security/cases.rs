@@ -765,7 +765,16 @@ mod tests {
                 offset: 0,
                 siem,
             };
-            let page = body(list_incidents(Path(org.clone()), Query(query), caller()).await).await;
+            let page = body(
+                list_incidents(
+                    Path(org.clone()),
+                    Query(query),
+                    caller(),
+                    Default::default(),
+                )
+                .await,
+            )
+            .await;
             for item in page["incidents"].as_array().unwrap() {
                 let id = item["id"].as_str().unwrap();
                 assert_eq!(
