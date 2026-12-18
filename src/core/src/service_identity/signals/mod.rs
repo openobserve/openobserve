@@ -18,8 +18,6 @@ pub mod aggregator;
 pub mod api;
 #[cfg(feature = "enterprise")]
 pub mod arms;
-#[cfg(all(test, feature = "enterprise"))]
-mod bench_alloc;
 #[cfg(feature = "enterprise")]
 pub mod deploys;
 #[cfg(feature = "enterprise")]

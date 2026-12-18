@@ -162,12 +162,19 @@ export function joinObjects(
     (inventory[INVENTORY_KEY[kind]] as AnyRow[]).map((row) => [row.key, row] as const),
   );
   for (const record of records) {
-    if (record.deleted) continue;
     const row = rows.get(rowKey(kind, cluster, record.namespace, record.name));
     if (!row) continue;
     // A pod object of another generation describes a pod that no longer exists.
     if (kind === "pod" && record.object.uid !== row.uid) continue;
+    if (record.deleted) {
+      // A deleted pod can still have a Running sample in the metrics lookback window.
+      if (kind === "pod" && row.uid) rows.delete(row.key);
+      continue;
+    }
     enrich(row, record.object);
+  }
+  if (kind === "pod" && rows.size < inventory.pods.length) {
+    inventory.pods = inventory.pods.filter((pod) => rows.has(pod.key));
   }
 }
 
