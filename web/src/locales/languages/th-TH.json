@@ -4715,7 +4715,7 @@
       "moduleGroupData": "Data",
       "moduleGroupDashboards": "Dashboards And Reports",
       "moduleGroupAlerting": "Alerting",
-      "moduleGroupPipelines": "Pipelines And Workflows",
+      "moduleGroupPipelines": "Pipelines",
       "moduleGroupMonitoring": "Monitoring",
       "moduleGroupAi": "AI",
       "moduleGroupAccess": "Access",
@@ -15437,7 +15437,7 @@
           "slos": "Every SLO in this organization"
         },
         "matchedNow": "{matched} today",
-        "outro": "Notifications, on-call pages and workflows stop for all of them inside the window.",
+        "outro": "Notifications and on-call pages stop for all of them inside the window.",
         "cancel": "ยกเลิก",
         "confirm": "Mute all",
         "titleOne": {
@@ -15457,7 +15457,7 @@
         "largeMatch": "{modules}: the downtime matches more than half of the items. Most of this org will not notify inside the window.",
         "whatHappens": "What happens",
         "keepRunning": "Evaluations and checks keep running and keep their history.",
-        "noNotifications": "Notifications, on-call pages and workflows stop.",
+        "noNotifications": "Notifications and on-call pages stop.",
         "mutedIncidents": "Incidents open muted and notify after the window."
       },
       "band": {
@@ -15514,7 +15514,7 @@
           "slos": "Mute {count} SLO | Mute {count} SLOs",
           "items": "Mute {count} item | Mute {count} items"
         },
-        "subtitle": "They keep running and keep their history. Notifications, pages and workflows stop until the window ends.",
+        "subtitle": "They keep running and keep their history. Notifications and pages stop until the window ends.",
         "muteFor": "Mute for",
         "fileIn": "File in",
         "presets": {
@@ -15540,7 +15540,7 @@
         "untilClearHint": "Ends when the alert recovers, or after 24 h at the latest.",
         "confirmUntilClear": "Mute until it clears",
         "titleOne": "Mute {name}",
-        "subtitleOne": "It keeps running and keeps its history. Notifications, pages and workflows stop until the window ends.",
+        "subtitleOne": "It keeps running and keeps its history. Notifications and pages stop until the window ends.",
         "untilTime": "Until {time}.",
         "groups": "Groups",
         "groupsThis": "This group",

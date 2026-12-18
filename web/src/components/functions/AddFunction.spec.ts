@@ -619,7 +619,6 @@ describe("AddFunction.vue Branch Coverage", () => {
       expect(await placeholder(defaultProps)).toBeTruthy();
     });
   });
-
 });
 
 // The first test pays the cold import of the assistant runtime; CI shards run it under load.

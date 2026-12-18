@@ -74,7 +74,6 @@ const privateLocationRouteGuard = withFeatureGate(
   },
 );
 
-
 // Same query entry as MainLayout's full-config load, so the guard's fetch is not repeated.
 const zoConfigSource = (org: string | undefined): ConfigSource => ({
   read: () => store.state.zoConfig,

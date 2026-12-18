@@ -309,4 +309,3 @@ describe("StepPickerDialog", () => {
     });
   });
 });
-

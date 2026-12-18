@@ -1803,8 +1803,10 @@ describe("ONavGroup", () => {
     it("on an OSS build names the missing edition, not a licence, in the tooltip and screen-reader text", async () => {
       buildConfig.isEnterprise = "false";
       await mountWithFeature("locked");
-      const item = flyout().get('[data-test="nav-group-item-workflows-license-lock"]');
-      expect(item.find(".sr-only").text()).toBe("workflows is available in OpenObserve Enterprise");
+      const item = flyout().get('[data-test="nav-group-item-synthetics-license-lock"]');
+      expect(item.find(".sr-only").text()).toBe(
+        "synthetics is available in OpenObserve Enterprise",
+      );
       expect(String(item.findComponent({ name: "OTooltip" }).props("content"))).toBe(
         "synthetics is available in OpenObserve Enterprise",
       );
