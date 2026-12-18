@@ -16,7 +16,6 @@
 use std::sync::Arc;
 
 use config::{
-    get_config,
     meta::{
         search::{Request, Response, SearchEventType},
         sql::{TableReferenceExt, resolve_stream_names},
@@ -26,10 +25,7 @@ use config::{
 
 use super::apply_range_warning;
 use crate::{
-    input::{SearchInput, SearchMode},
-    query_range::apply_range_limit,
-    raw_streams::resolve_input,
-    sql::Sql,
+    input::SearchInput, query_range::apply_range_limit, raw_streams::resolve_input, sql::Sql,
     vrl::SearchVrl,
 };
 
@@ -113,9 +109,6 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
     // below stays, so the engine cuts the page to the default limit and reports the cut.
     if let Some(limit) = sql.limit_clause {
         req.query.size = limit;
-    } else if input.mode == SearchMode::Partitions && req.query.size == 0 {
-        // A page of a partitioned search is the default limit; the next page reads on.
-        req.query.size = get_config().limit.query_default_limit;
     }
     Ok(sql)
 }
