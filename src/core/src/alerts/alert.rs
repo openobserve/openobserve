@@ -470,11 +470,7 @@ pub async fn save(
                 set_ownership(
                     org_id,
                     "alerts",
-                    Authz {
-                        obj_id: alert.id.unwrap().to_string(),
-                        parent_type: "alert_folders".to_owned(),
-                        parent: DEFAULT_FOLDER.to_owned(),
-                    },
+                    folder_ownership(&alert.id.unwrap().to_string(), DEFAULT_FOLDER),
                 )
                 .await;
             }
@@ -1574,11 +1570,7 @@ pub async fn create_stamped<C: TransactionTrait>(
     set_ownership(
         org_id,
         "alerts",
-        Authz {
-            obj_id: alert.id.unwrap().to_string(),
-            parent_type: "alert_folders".to_owned(),
-            parent: folder_id.to_owned(),
-        },
+        folder_ownership(&alert.id.unwrap().to_string(), folder_id),
     )
     .await;
     Ok(alert)
@@ -2017,10 +2009,7 @@ async fn delete_by_id_where<C: ConnectionTrait>(
     alert_id: Ksuid,
     written_us: Option<i64>,
 ) -> Result<bool, AlertError> {
-    if db::alerts::alert::get_by_id(conn, org_id, alert_id)
-        .await?
-        .is_none()
-    {
+    let Some((folder, _)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Ok(false);
     };
 
@@ -2028,7 +2017,8 @@ async fn delete_by_id_where<C: ConnectionTrait>(
     match db::alerts::alert::delete_by_id_where(conn, org_id, alert_id, written_us).await {
         Ok(false) => Ok(false),
         Ok(true) => {
-            after_row_deleted(org_id, &alert_id_str).await;
+            let owner = folder_ownership(&alert_id_str, &folder.folder_id);
+            after_row_deleted(org_id, owner).await;
             Ok(true)
         }
         Err(e) => Err(e.into()),
@@ -2039,13 +2029,14 @@ async fn delete_by_id_where<C: ConnectionTrait>(
 /// it.
 pub(crate) async fn forget_deleted(org_id: &str, alert_id: Ksuid) -> Result<(), AlertError> {
     db::alerts::alert::forget_deleted(org_id, alert_id).await?;
-    after_row_deleted(org_id, &alert_id.to_string()).await;
+    // The row is gone, so its folder is unknown and only the org tuple can be named.
+    after_row_deleted(org_id, Authz::new(&alert_id.to_string())).await;
     Ok(())
 }
 
-async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
-    let alert_id_str = alert_id_str.to_string();
-    remove_ownership(org_id, "alerts", Authz::new(&alert_id_str)).await;
+async fn after_row_deleted(org_id: &str, owner: Authz) {
+    let alert_id_str = owner.obj_id.clone();
+    remove_ownership(org_id, "alerts", owner).await;
     let firing = crate::alerts::lifecycle::firing_rows(&alert_id_str).await;
     let groups = infra::table::alert_states::list_groups(&alert_id_str)
         .await
@@ -2085,6 +2076,30 @@ async fn after_row_deleted(org_id: &str, alert_id_str: &str) {
         crate::alerts::alert_calibration::dismissals::delete_for_alert(org_id, &alert_id_str).await
     {
         log::warn!("failed to delete alert calibration dismissals for {alert_id_str}: {e}");
+    }
+}
+
+/// The OpenFGA object of an alert in `folder_id`, the same on create and delete. [pure]
+pub(crate) fn folder_ownership(alert_id: &str, folder_id: &str) -> Authz {
+    Authz {
+        obj_id: alert_id.to_owned(),
+        parent_type: "alert_folders".to_owned(),
+        parent: folder_id.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod folder_ownership_tests {
+    use super::*;
+
+    #[test]
+    fn names_the_folder_as_parent() {
+        for folder in [DEFAULT_FOLDER, "custom"] {
+            let owner = folder_ownership("alert-1", folder);
+            assert_eq!(owner.obj_id, "alert-1");
+            assert_eq!(owner.parent_type, "alert_folders");
+            assert_eq!(owner.parent, folder);
+        }
     }
 }
 
