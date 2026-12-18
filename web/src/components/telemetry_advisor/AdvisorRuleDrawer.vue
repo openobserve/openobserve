@@ -104,9 +104,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ metricLine }}
         </OText>
         <section v-else class="flex flex-col gap-2" data-test="telemetry-advisor-rule-figures">
-          <AdvisorSectionTitle :outdated="outdated">{{
-            t("telemetryAdvisor.rule.volume")
-          }}</AdvisorSectionTitle>
+          <AdvisorSectionTitle :outdated="outdated">
+            {{ t("telemetryAdvisor.rule.volume") }}
+            <template #info>
+              <OButton
+                variant="ghost"
+                size="icon-sm"
+                icon-left="info-outline"
+                :aria-label="t('telemetryAdvisor.rule.aboutFigures')"
+                data-test="telemetry-advisor-rule-period-info"
+              >
+                <OTooltip side="bottom" :content="periodLine" />
+              </OButton>
+            </template>
+          </AdvisorSectionTitle>
           <template v-if="target.kind === 'rows'">
             <OBanner v-if="!outdated && count.partial.value" variant="warning" dense>
               {{ t("telemetryAdvisor.live.partial") }}
@@ -153,7 +164,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText v-else variant="body" as="p" data-test="telemetry-advisor-rule-stored">
             {{ fieldLine }}
           </OText>
-          <OText variant="meta" as="p">{{ periodLine }}</OText>
+          <AdvisorRuleRows
+            v-if="target.kind === 'rows'"
+            :stream="target.stream_name"
+            :query="preview?.count ?? null"
+            :condition-columns="conditionColumns"
+            :fields="fieldsQuery.isPending.value ? null : fieldNames"
+            :outdated="outdated"
+            :active="dropRequest.open"
+            :days="PREVIEW_DAYS"
+          />
         </section>
 
         <AdvisorRuleDependencies
@@ -174,6 +194,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("telemetryAdvisor.rule.inPipeline") }}
             </OToggleGroupItem>
           </OToggleGroup>
+          <OBanner
+            v-if="path === 'collector_manual' && shown.collector.not_translatable"
+            variant="info"
+            dense
+            data-test="telemetry-advisor-rule-path-refusal"
+          >
+            {{
+              shown.pipeline.not_offered
+                ? raw(shown.collector.not_translatable)
+                : t("telemetryAdvisor.rule.senderRefused")
+            }}
+            <template v-if="offersPipeline" #actions>
+              <OButton
+                variant="outline"
+                size="sm"
+                data-test="telemetry-advisor-rule-use-pipeline"
+                @click="path = 'pipeline_manual'"
+              >
+                {{ t("telemetryAdvisor.rule.usePipeline") }}
+              </OButton>
+            </template>
+          </OBanner>
           <template v-if="path === 'collector_manual'">
             <template v-if="!shown.collector.not_translatable">
               <section
@@ -285,11 +327,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ autoBanner }}
               </OBanner>
-              <OText v-if="shown.pipeline.auto" variant="body" as="p">{{
-                target.kind === "field"
-                  ? t("telemetryAdvisor.rule.pipelineAutoNoteField")
-                  : t("telemetryAdvisor.rule.pipelineAutoNote")
-              }}</OText>
               <template v-else>
                 <OText
                   v-if="shown.pipeline.auto_blocked"
@@ -304,26 +341,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     ? t("telemetryAdvisor.rule.vrlNote")
                     : t("telemetryAdvisor.rule.pipelineNote")
                 }}</OText>
+                <OTable
+                  v-if="keptTerms.length"
+                  :data="keptTerms"
+                  :columns="keptColumns"
+                  row-key="key"
+                  :class="{ 'opacity-60': pathOutdated }"
+                  :fill-height="false"
+                  pagination="none"
+                  :show-global-filter="false"
+                  data-test="telemetry-advisor-rule-kept"
+                />
+                <OCodeBlock
+                  v-if="shown.pipeline.vrl"
+                  :code="shown.pipeline.vrl"
+                  padded
+                  class="my-0!"
+                  :copyable="!pathOutdated"
+                  data-test="telemetry-advisor-rule-vrl"
+                />
               </template>
-              <OTable
-                v-if="keptTerms.length"
-                :data="keptTerms"
-                :columns="keptColumns"
-                row-key="key"
-                :class="{ 'opacity-60': pathOutdated }"
-                :fill-height="false"
-                pagination="none"
-                :show-global-filter="false"
-                data-test="telemetry-advisor-rule-kept"
-              />
-              <OCodeBlock
-                v-if="shown.pipeline.vrl"
-                :code="shown.pipeline.vrl"
-                padded
-                class="my-0!"
-                :copyable="!pathOutdated"
-                data-test="telemetry-advisor-rule-vrl"
-              />
             </template>
           </template>
         </section>
@@ -331,34 +368,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
     <template #footer>
       <div class="flex items-center justify-between gap-4 max-md:flex-col max-md:items-stretch">
-        <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
-          <OText
+        <div class="flex h-8 min-w-0 flex-1 items-center max-md:flex-none">
+          <OTruncatedText
             v-if="blockedReason"
-            variant="body"
             as="p"
+            :lines="2"
+            class="text-text-secondary text-xs leading-4"
             role="status"
             data-test="telemetry-advisor-rule-blocked"
-            >{{ blockedReason }}</OText
+            >{{ blockedReason }}</OTruncatedText
           >
-          <OButton
-            v-if="offersPipeline"
-            variant="outline"
-            size="sm"
-            data-test="telemetry-advisor-rule-use-pipeline"
-            @click="path = 'pipeline_manual'"
-          >
-            {{ t("telemetryAdvisor.rule.usePipeline") }}
-          </OButton>
-          <OText
-            v-if="target && !existing"
-            variant="meta"
+          <OTruncatedText
+            v-else-if="target && !existing"
             as="p"
+            :lines="2"
+            class="text-text-secondary text-xs leading-4"
             data-test="telemetry-advisor-rule-permanent"
             >{{
               target.kind === "field" && path === "pipeline_manual"
                 ? t("telemetryAdvisor.rule.newDataOnlyField")
                 : t("telemetryAdvisor.rule.newDataOnly")
-            }}</OText
+            }}</OTruncatedText
           >
         </div>
         <div class="flex shrink-0 items-center justify-end gap-2">
@@ -406,6 +436,8 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -437,6 +469,7 @@ import { useAdvisorSearch } from "@/composables/telemetryAdvisor/useAdvisorLiveS
 import analytics from "@/services/product_analytics";
 import AdvisorConditionEditor from "./AdvisorConditionEditor.vue";
 import AdvisorFleetPicker from "./AdvisorFleetPicker.vue";
+import AdvisorRuleRows from "./AdvisorRuleRows.vue";
 import AdvisorRuleDependencies from "./AdvisorRuleDependencies.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import {
@@ -607,6 +640,9 @@ const fieldsQuery = useQuery(() =>
   ),
 );
 const fieldNames = computed(() => (fieldsQuery.data.value?.fields.items ?? []).map((f) => f.name));
+const conditionColumns = computed(() =>
+  (target.value?.condition?.conditions ?? []).map((c) => c.column).filter(Boolean),
+);
 
 const rerun = () => {
   if (!body.value) return;
@@ -801,10 +837,7 @@ const writes = computed<"fleet" | "pipeline" | "manual">(() => {
 const autoBanner = computed(() => {
   const auto = shown.value?.pipeline.auto;
   if (!auto) return null;
-  const params = {
-    name: raw(auto.pipeline_name),
-    function: raw(auto.function_name ?? ""),
-  };
+  const params = { name: raw(auto.pipeline_name) };
   if (auto.function_name) {
     return auto.action === "create"
       ? t("telemetryAdvisor.rule.pipelineCreateField", params)
@@ -856,7 +889,7 @@ const blockedReason = computed(() => {
     return t("telemetryAdvisor.rule.blocked.previewFailed");
   }
   if (!current.value) return t("telemetryAdvisor.rule.blocked.checking");
-  if (pathRefusal.value) return raw(pathRefusal.value);
+  if (pathRefusal.value) return null;
   if (target.value.kind === "rows" && !countComplete.value) {
     if (count.state.value === "error" || count.partial.value) {
       return t("telemetryAdvisor.rule.blocked.countFailed");

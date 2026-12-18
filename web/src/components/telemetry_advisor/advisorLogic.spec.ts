@@ -26,6 +26,7 @@ import {
   groupTotal,
   keepTop,
   mergeChange,
+  rowsSql,
   toGroups,
 } from "./advisorFormat";
 import { configureRedaction, patternNameFor, type OrgPattern } from "./advisorRedaction";
@@ -289,5 +290,17 @@ describe("openBreakdown", () => {
       { kind: "sensitive_field", count: 2, sub: "sensitive" },
       { kind: "index_add", count: 1, sub: "index" },
     ]);
+  });
+});
+
+describe("rowsSql", () => {
+  it("reads the rows a rule drops and the rows it keeps, newest first", () => {
+    const columns = ["message", "_timestamp", 'we"ird'];
+    expect(rowsSql("app", columns, "a = 1", false, "_timestamp")).toBe(
+      'SELECT "_timestamp", "message", "we""ird" FROM "app" WHERE (a = 1) ORDER BY "_timestamp" DESC',
+    );
+    expect(rowsSql("app", [], "a = 1", true, "_timestamp")).toBe(
+      'SELECT "_timestamp" FROM "app" WHERE (a = 1) IS NOT TRUE ORDER BY "_timestamp" DESC',
+    );
   });
 });

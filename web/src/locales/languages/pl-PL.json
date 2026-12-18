@@ -41915,8 +41915,6 @@
       "field": "Pole",
       "value": "Wartość",
       "listValue": "Wartości oddzielone przecinkami",
-      "removeTerm": "Usuń ten warunek",
-      "addTerm": "Dodaj warunek",
       "operators": {
         "in": "jest jedną z",
         "not_in": "nie jest żadną z",
@@ -41957,8 +41955,8 @@
         "rows": "Czy coś używa tych wierszy?"
       },
       "dependenciesWarning": {
-        "one": "Tak. Te elementy będą widzieć mniej danych po jej odrzuceniu.",
-        "rows": "Tak. Te elementy będą widzieć mniej danych po ich odrzuceniu."
+        "one": "Tak. Niektóre pulpity, alerty lub wyszukiwania będą widzieć mniej danych po jej odrzuceniu.",
+        "rows": "Tak. Niektóre pulpity, alerty lub wyszukiwania będą widzieć mniej danych po ich odrzuceniu."
       },
       "dependenciesNone": {
         "one": "Nie. Nie znaleziono niczego, co jej używa.",
@@ -41999,18 +41997,16 @@
       "atSender": "U nadawcy",
       "inPipeline": "W potoku",
       "senderNote": "Dodaj ten blok do nadawcy, a potem kliknij „Zastosowałem to”.",
-      "pipelineNote": "Dodaj węzeł warunku do potoku czasu rzeczywistego strumienia, który zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków, a następnie kliknij „Zastosowałem”. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineNote": "Dodaj do potoku czasu rzeczywistego strumienia węzeł warunku, który zachowuje rekord, gdy spełniony jest dowolny z tych warunków, a następnie kliknij Zastosowałem to. Pobieranie danych nadal jest liczone.",
       "vrlNote": "Dodaj tę funkcję do potoku czasu rzeczywistego strumienia, a następnie kliknij Zastosowałem to. Ingestia nadal jest rozliczana.",
       "tracked": "Reguła jest śledzona w Zastosowanych",
       "trackFailed": "Nie udało się zarejestrować reguły: {message}",
       "saveDraft": "Zapisz jako wersję roboczą Fleet",
       "otherSenders": "W przypadku nadawcy, którym Fleet nie zarządza, dodaj ten sam blok ręcznie.",
-      "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name} w tym strumieniu, aby odrzucić te wiersze. Zajmuje jedyny slot potoku tego strumienia.",
-      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
-      "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków. Pozyskiwanie danych jest nadal rozliczane.",
-      "pipelineCreateField": "Advisor zapisuje funkcję {function}, która usuwa to pole, a następnie tworzy potok w czasie rzeczywistym {name} w tym strumieniu, aby ją uruchomić. Zajmuje jedyny slot potoku tego strumienia.",
-      "pipelineExtendField": "Advisor usuwa to pole w swojej funkcji {function}, uruchamianej przez swój potok {name}.",
-      "pipelineAutoNoteField": "Advisor sam zapisuje tę funkcję: usuwa pole z każdego rekordu. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreate": "Advisor tworzy potok {name}, aby odrzucać te wiersze. Zajmuje on jedyne miejsce na potok w strumieniu. Pobieranie danych nadal jest liczone.",
+      "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}. Pobieranie danych nadal jest liczone.",
+      "pipelineCreateField": "Advisor tworzy potok {name}, aby odrzucać to pole. Zajmuje on jedyne miejsce na potok w strumieniu. Pobieranie danych nadal jest liczone.",
+      "pipelineExtendField": "Advisor odrzuca to pole w swoim potoku {name}. Pobieranie danych nadal jest liczone.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane",
       "outdated": "Nieaktualna",
@@ -42021,7 +42017,7 @@
       "newDataOnly": "Dotyczy tylko nowych danych. Odrzucone dane nie są przechowywane i nie można ich odzyskać.",
       "newDataOnlyField": "Dotyczy tylko nowych danych. Odrzuconego pola nie można odzyskać, chyba że strumień przechowuje oryginalne dane.",
       "blocked": {
-        "incomplete": "Wybierz pole i wprowadź wartość w każdym warunku, aby kontynuować.",
+        "incomplete": "Wybierz pole i wpisz wartość w każdym warunku, aby kontynuować.",
         "regex": "Popraw wyrażenie regularne, aby kontynuować.",
         "previewFailed": "Podgląd się nie powiódł. Ponów go, aby kontynuować.",
         "checking": "Sprawdzanie, co odrzuca ta reguła…",
@@ -42034,7 +42030,21 @@
       "senderNameField": "Nazwa pola {field} u nadawcy",
       "senderNameHelp": "Zmień to, jeśli nadawca używa innej nazwy, na przykład z kropkami.",
       "senderNoteCollector": "Następnie dodaj {processor} do każdego potoku metryk, który eksportuje do OpenObserve.",
-      "senderNotePrometheus": "Dodaj regułę relabel do remote_write, który wysyła tutaj."
+      "senderNotePrometheus": "Dodaj regułę relabel do remote_write, który wysyła tutaj.",
+      "rows": {
+        "time": "Czas",
+        "dropped": "Odrzucone wiersze",
+        "kept": "Zachowane wiersze",
+        "newest": "{count} najnowszy wiersz | {count} najnowszych wierszy",
+        "noneDropped": "Żaden wiersz nie spełnia tego warunku w ciągu ostatnich {days} dni.",
+        "noneKept": "Ten warunek odrzuca każdy wiersz z ostatnich {days} dni."
+      },
+      "addCondition": "Dodaj warunek",
+      "removeCondition": "Usuń ten warunek",
+      "showDetails": "Pokaż szczegóły",
+      "howUsed": "Jak jest używane",
+      "aboutFigures": "O tych liczbach",
+      "senderRefused": "Nadawca nie może zastosować tego warunku. Odrzuć te wiersze w potoku."
     },
     "applied": {
       "kind": {

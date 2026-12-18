@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="telemetry-advisor-section-outdated"
       >{{ t("telemetryAdvisor.rule.outdated") }}</OTag
     >
+    <slot name="info" />
   </h3>
 </template>
 

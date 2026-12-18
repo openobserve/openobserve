@@ -41915,8 +41915,6 @@
       "field": "Trường",
       "value": "Giá trị",
       "listValue": "Các giá trị, phân tách bằng dấu phẩy",
-      "removeTerm": "Xóa điều kiện này",
-      "addTerm": "Thêm một điều kiện",
       "operators": {
         "in": "là một trong",
         "not_in": "không là bất kỳ giá trị nào trong",
@@ -41957,8 +41955,8 @@
         "rows": "Có gì đang dùng các dòng này không?"
       },
       "dependenciesWarning": {
-        "one": "Có. Những mục này sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ.",
-        "rows": "Có. Những mục này sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ."
+        "one": "Có. Một số dashboard, cảnh báo hoặc tìm kiếm sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ.",
+        "rows": "Có. Một số dashboard, cảnh báo hoặc tìm kiếm sẽ nhận ít dữ liệu hơn sau khi bạn loại bỏ."
       },
       "dependenciesNone": {
         "one": "Không. Chúng tôi không thấy gì đang dùng mục này.",
@@ -41999,18 +41997,16 @@
       "atSender": "Tại bên gửi",
       "inPipeline": "Trong một pipeline",
       "senderNote": "Thêm khối này vào bên gửi của bạn, rồi nhấp “Tôi đã áp dụng”.",
-      "pipelineNote": "Thêm một nút điều kiện vào pipeline thời gian thực của stream để giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng, sau đó nhấp vào Tôi đã áp dụng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineNote": "Thêm vào pipeline thời gian thực của stream một nút điều kiện giữ lại bản ghi khi bất kỳ điều kiện nào sau đây đúng, rồi nhấp vào Tôi đã áp dụng. Dữ liệu thu nạp vẫn được tính phí.",
       "vrlNote": "Thêm hàm này vào pipeline thời gian thực của stream, rồi nhấp Tôi đã áp dụng. Ingest vẫn bị tính phí.",
       "tracked": "Quy tắc được theo dõi trong Đã áp dụng",
       "trackFailed": "Không thể đăng ký quy tắc: {message}",
       "saveDraft": "Lưu thành bản nháp Fleet",
       "otherSenders": "Với bộ gửi mà Fleet không quản lý, hãy thêm cùng khối này theo cách thủ công.",
-      "pipelineCreate": "Advisor tạo pipeline thời gian thực {name} trên stream này để loại bỏ các hàng này. Nó chiếm suất pipeline duy nhất của stream.",
-      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó, pipeline này sẽ loại bỏ các hàng này.",
-      "pipelineAutoNote": "Advisor tự viết điều kiện này: nó giữ lại bản ghi khi bất kỳ thuật ngữ nào trong số này là đúng. Việc tiếp nhận dữ liệu vẫn được tính phí.",
-      "pipelineCreateField": "Advisor lưu hàm {function}, hàm này xóa trường này, sau đó tạo pipeline thời gian thực {name} trên stream này để chạy nó. Nó chiếm vị trí pipeline duy nhất của stream.",
-      "pipelineExtendField": "Advisor xóa trường này trong hàm {function} của nó, được chạy bởi pipeline {name} của nó.",
-      "pipelineAutoNoteField": "Advisor tự viết hàm này: hàm sẽ xóa trường khỏi mọi bản ghi. Việc tiếp nhận dữ liệu vẫn được tính phí.",
+      "pipelineCreate": "Advisor tạo pipeline {name} để loại bỏ các hàng này. Pipeline này chiếm vị trí pipeline duy nhất của stream. Dữ liệu thu nạp vẫn được tính phí.",
+      "pipelineExtend": "Advisor thêm quy tắc này vào pipeline {name} của nó. Dữ liệu thu nạp vẫn được tính phí.",
+      "pipelineCreateField": "Advisor tạo pipeline {name} để loại bỏ trường này. Pipeline này chiếm vị trí pipeline duy nhất của stream. Dữ liệu thu nạp vẫn được tính phí.",
+      "pipelineExtendField": "Advisor loại bỏ trường này trong pipeline {name} của nó. Dữ liệu thu nạp vẫn được tính phí.",
       "draftSaved": "Đã lưu thành bản nháp Fleet và được theo dõi trong Đã áp dụng. Hãy xuất bản và triển khai trong Fleet.",
       "pipelineSaved": "Đã lưu pipeline và quy tắc được theo dõi trong Đã áp dụng",
       "outdated": "Đã lỗi thời",
@@ -42034,7 +42030,21 @@
       "senderNameField": "Tên của {field} ở bên gửi",
       "senderNameHelp": "Hãy đổi tên này nếu bên gửi của bạn dùng tên khác, ví dụ tên có dấu chấm.",
       "senderNoteCollector": "Sau đó thêm {processor} vào mỗi pipeline chỉ số xuất sang OpenObserve.",
-      "senderNotePrometheus": "Thêm quy tắc relabel vào remote_write đang gửi dữ liệu đến đây."
+      "senderNotePrometheus": "Thêm quy tắc relabel vào remote_write đang gửi dữ liệu đến đây.",
+      "rows": {
+        "time": "Thời gian",
+        "dropped": "Các dòng bị loại bỏ",
+        "kept": "Các dòng được giữ lại",
+        "newest": "{count} dòng mới nhất | {count} dòng mới nhất",
+        "noneDropped": "Không có dòng nào khớp điều kiện này trong {days} ngày qua.",
+        "noneKept": "Điều kiện này loại bỏ mọi dòng trong {days} ngày qua."
+      },
+      "addCondition": "Thêm điều kiện",
+      "removeCondition": "Xóa điều kiện này",
+      "showDetails": "Hiện chi tiết",
+      "howUsed": "Cách sử dụng",
+      "aboutFigures": "Về các số liệu này",
+      "senderRefused": "Trình gửi không thể áp dụng điều kiện này. Hãy loại bỏ các hàng này trong một pipeline."
     },
     "applied": {
       "kind": {

@@ -41915,8 +41915,6 @@
       "field": "Feld",
       "value": "Wert",
       "listValue": "Werte, durch Kommas getrennt",
-      "removeTerm": "Diesen Term entfernen",
-      "addTerm": "Term hinzufügen",
       "operators": {
         "in": "ist einer von",
         "not_in": "ist keiner von",
@@ -41957,8 +41955,8 @@
         "rows": "Nutzt etwas diese Zeilen?"
       },
       "dependenciesWarning": {
-        "one": "Ja. Diese sehen nach dem Verwerfen weniger Daten.",
-        "rows": "Ja. Diese sehen nach dem Verwerfen weniger Daten."
+        "one": "Ja. Einige Dashboards, Alerts oder Suchen sehen nach dem Verwerfen weniger Daten.",
+        "rows": "Ja. Einige Dashboards, Alerts oder Suchen sehen nach dem Verwerfen weniger Daten."
       },
       "dependenciesNone": {
         "one": "Nein. Wir haben nichts gefunden, das dies nutzt.",
@@ -41999,18 +41997,16 @@
       "atSender": "Beim Sender",
       "inPipeline": "In einer Pipeline",
       "senderNote": "Fügen Sie diesen Block Ihrem Sender hinzu und klicken Sie dann auf „Ich habe es angewendet“.",
-      "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn einer dieser Begriffe zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineNote": "Fügen Sie der Echtzeit-Pipeline des Streams einen Bedingungsknoten hinzu, der einen Datensatz behält, wenn eine dieser Bedingungen zutrifft, und klicken Sie dann auf „Ich habe es angewendet“. Die Datenerfassung wird weiterhin abgerechnet.",
       "vrlNote": "Fügen Sie diese Funktion der Realtime-Pipeline des Streams hinzu und klicken Sie dann auf Ich habe es angewendet. Die Ingestion wird weiterhin abgerechnet.",
       "tracked": "Die Regel wird unter Angewendet verfolgt",
       "trackFailed": "Regel konnte nicht registriert werden: {message}",
       "saveDraft": "Als Fleet-Entwurf speichern",
       "otherSenders": "Für einen Sender, den Fleet nicht verwaltet, fügen Sie denselben Block von Hand hinzu.",
-      "pipelineCreate": "Der Advisor erstellt die Echtzeit-Pipeline {name} auf diesem Stream, um diese Zeilen zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams.",
-      "pipelineExtend": "Der Advisor fügt diese Regel seiner Pipeline {name} hinzu, die diese Zeilen verwirft.",
-      "pipelineAutoNote": "Der Advisor schreibt diese Bedingung selbst: Sie behält einen Datensatz, wenn einer dieser Begriffe zutrifft. Die Datenerfassung wird weiterhin abgerechnet.",
-      "pipelineCreateField": "Der Advisor speichert die Funktion {function}, die dieses Feld löscht, und erstellt danach die Echtzeit-Pipeline {name} für diesen Stream, um sie auszuführen. Sie belegt den einzigen Pipeline-Slot des Streams.",
-      "pipelineExtendField": "Der Advisor löscht dieses Feld in seiner Funktion {function}, die von seiner Pipeline {name} ausgeführt wird.",
-      "pipelineAutoNoteField": "Der Advisor schreibt diese Funktion selbst: Sie löscht das Feld aus jedem Datensatz. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineCreate": "Der Advisor erstellt die Pipeline {name}, um diese Zeilen zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineExtend": "Der Advisor fügt diese Regel seiner Pipeline {name} hinzu. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineCreateField": "Der Advisor erstellt die Pipeline {name}, um dieses Feld zu verwerfen. Sie belegt den einzigen Pipeline-Slot des Streams. Die Datenerfassung wird weiterhin abgerechnet.",
+      "pipelineExtendField": "Der Advisor verwirft dieses Feld in seiner Pipeline {name}. Die Datenerfassung wird weiterhin abgerechnet.",
       "draftSaved": "Als Fleet-Entwurf gespeichert und unter Angewendet verfolgt. In Fleet veröffentlichen und ausrollen.",
       "pipelineSaved": "Die Pipeline ist gespeichert und die Regel wird unter Angewendet verfolgt",
       "outdated": "Veraltet",
@@ -42021,7 +42017,7 @@
       "newDataOnly": "Gilt nur für neue Daten. Verworfene Daten werden nicht gespeichert und können nicht wiederhergestellt werden.",
       "newDataOnlyField": "Gilt nur für neue Daten. Das verworfene Feld kann nicht wiederhergestellt werden, es sei denn, der Stream speichert die Originaldaten.",
       "blocked": {
-        "incomplete": "Wählen Sie ein Feld und geben Sie in jedem Term einen Wert ein, um fortzufahren.",
+        "incomplete": "Wählen Sie ein Feld und geben Sie in jeder Bedingung einen Wert ein, um fortzufahren.",
         "regex": "Korrigieren Sie den regulären Ausdruck, um fortzufahren.",
         "previewFailed": "Die Vorschau ist fehlgeschlagen. Wiederholen Sie sie, um fortzufahren.",
         "checking": "Es wird geprüft, was diese Regel verwirft …",
@@ -42034,7 +42030,21 @@
       "senderNameField": "Name von {field} beim Sender",
       "senderNameHelp": "Ändern Sie dies, wenn Ihr Sender einen anderen Namen verwendet, zum Beispiel einen mit Punkten.",
       "senderNoteCollector": "Fügen Sie dann {processor} jeder Metrik-Pipeline hinzu, die an OpenObserve exportiert.",
-      "senderNotePrometheus": "Fügen Sie die Relabel-Regel zum remote_write hinzu, das hierher sendet."
+      "senderNotePrometheus": "Fügen Sie die Relabel-Regel zum remote_write hinzu, das hierher sendet.",
+      "rows": {
+        "time": "Zeit",
+        "dropped": "Verworfene Zeilen",
+        "kept": "Behaltene Zeilen",
+        "newest": "{count} neueste Zeile | {count} neueste Zeilen",
+        "noneDropped": "Keine Zeile erfüllt diese Bedingung in den letzten {days} Tagen.",
+        "noneKept": "Diese Bedingung verwirft jede Zeile der letzten {days} Tage."
+      },
+      "addCondition": "Bedingung hinzufügen",
+      "removeCondition": "Diese Bedingung entfernen",
+      "showDetails": "Details anzeigen",
+      "howUsed": "Wie es verwendet wird",
+      "aboutFigures": "Zu diesen Zahlen",
+      "senderRefused": "Der Sender kann diese Bedingung nicht anwenden. Verwerfen Sie diese Zeilen stattdessen in einer Pipeline."
     },
     "applied": {
       "kind": {

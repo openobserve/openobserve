@@ -41910,8 +41910,6 @@
       "field": "欄位",
       "value": "值",
       "listValue": "值，以逗號分隔",
-      "removeTerm": "移除此條件項",
-      "addTerm": "新增條件項",
       "operators": {
         "in": "屬於",
         "not_in": "不屬於",
@@ -41952,8 +41950,8 @@
         "rows": "有什麼在使用這些資料列嗎？"
       },
       "dependenciesWarning": {
-        "one": "有。捨棄後，這些項目取得的資料會減少。",
-        "rows": "有。捨棄後，這些項目取得的資料會減少。"
+        "one": "有。捨棄後，部分儀表板、警示或搜尋取得的資料會減少。",
+        "rows": "有。捨棄後，部分儀表板、警示或搜尋取得的資料會減少。"
       },
       "dependenciesNone": {
         "one": "沒有。我們沒有發現使用它的項目。",
@@ -41994,18 +41992,16 @@
       "atSender": "在傳送端",
       "inPipeline": "在 Pipeline 中",
       "senderNote": "將此區塊新增到傳送端，然後按一下「我已套用」。",
-      "pipelineNote": "在串流的即時管線中新增條件節點，當這些詞彙中任一為真時保留記錄，然後點擊「我已套用」。資料擷取仍會計量。",
+      "pipelineNote": "在此串流的即時管線中加入一個條件節點，當以下任一條件成立時保留記錄，然後點選「我已套用」。資料擷取仍會計量。",
       "vrlNote": "將此函式加入該串流的即時 Pipeline，然後點擊「我已套用」。擷取仍會計量。",
       "tracked": "該規則已在「已套用」中追蹤",
       "trackFailed": "無法註冊規則：{message}",
       "saveDraft": "儲存為 Fleet 草稿",
       "otherSenders": "對於 Fleet 不管理的傳送端，請手動新增相同的區塊。",
-      "pipelineCreate": "遙測顧問在此串流上建立即時管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。",
-      "pipelineExtend": "遙測顧問將此規則加入其管線 {name}，該管線會丟棄這些資料列。",
-      "pipelineAutoNote": "遙測顧問會自行寫入此條件：當這些詞彙中任一為真時保留記錄。資料擷取仍會計量。",
-      "pipelineCreateField": "顧問會儲存函式 {function}，該函式會刪除此欄位，接著在此串流上建立即時管線 {name} 來執行它。它會佔用此串流唯一的管線槽位。",
-      "pipelineExtendField": "顧問會在其函式 {function} 中刪除此欄位，該函式由其管線 {name} 執行。",
-      "pipelineAutoNoteField": "顧問會自行撰寫此函式：它會從每筆記錄中刪除此欄位。資料擷取仍會計量。",
+      "pipelineCreate": "遙測顧問會建立管線 {name} 以丟棄這些資料列。它會佔用此串流唯一的管線名額。資料擷取仍會計量。",
+      "pipelineExtend": "遙測顧問會將此規則加入其管線 {name}。資料擷取仍會計量。",
+      "pipelineCreateField": "遙測顧問會建立管線 {name} 以丟棄此欄位。它會佔用此串流唯一的管線名額。資料擷取仍會計量。",
+      "pipelineExtendField": "遙測顧問會在其管線 {name} 中丟棄此欄位。資料擷取仍會計量。",
       "draftSaved": "已儲存為 Fleet 草稿，並在「已套用」中追蹤。請在 Fleet 中發佈並推出。",
       "pipelineSaved": "管線已儲存，規則已在「已套用」中追蹤",
       "outdated": "已過時",
@@ -42016,7 +42012,7 @@
       "newDataOnly": "僅適用於新資料。被捨棄的資料不會儲存，也無法還原。",
       "newDataOnlyField": "僅適用於新資料。除非串流儲存了原始資料，否則被捨棄的欄位無法還原。",
       "blocked": {
-        "incomplete": "選擇欄位並在每個條件中輸入值後才能繼續。",
+        "incomplete": "請選擇欄位，並在每個條件中輸入值後繼續。",
         "regex": "更正正規表示式後才能繼續。",
         "previewFailed": "預覽失敗。重試後才能繼續。",
         "checking": "正在檢查此規則會捨棄什麼…",
@@ -42029,7 +42025,21 @@
       "senderNameField": "傳送端的 {field} 名稱",
       "senderNameHelp": "如果傳送端使用其他名稱（例如含點的名稱），請在此修改。",
       "senderNoteCollector": "接著將 {processor} 新增到每個匯出至 OpenObserve 的指標管線。",
-      "senderNotePrometheus": "將 relabel 規則新增到向此處傳送資料的 remote_write。"
+      "senderNotePrometheus": "將 relabel 規則新增到向此處傳送資料的 remote_write。",
+      "rows": {
+        "time": "時間",
+        "dropped": "被捨棄的列",
+        "kept": "保留的列",
+        "newest": "最新 {count} 列 | 最新 {count} 列",
+        "noneDropped": "最近 {days} 天內沒有符合此條件的列。",
+        "noneKept": "此條件會捨棄最近 {days} 天的所有列。"
+      },
+      "addCondition": "新增條件",
+      "removeCondition": "移除此條件",
+      "showDetails": "顯示詳細資料",
+      "howUsed": "使用方式",
+      "aboutFigures": "關於這些數字",
+      "senderRefused": "傳送端無法套用此條件。請改在管線中丟棄這些資料列。"
     },
     "applied": {
       "kind": {

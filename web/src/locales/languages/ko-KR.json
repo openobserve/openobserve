@@ -41915,8 +41915,6 @@
       "field": "필드",
       "value": "값",
       "listValue": "쉼표로 구분된 값",
-      "removeTerm": "이 조건 제거",
-      "addTerm": "조건 추가",
       "operators": {
         "in": "다음 중 하나임",
         "not_in": "다음 중 어느 것도 아님",
@@ -41957,8 +41955,8 @@
         "rows": "이 행을 사용하는 항목이 있나요?"
       },
       "dependenciesWarning": {
-        "one": "예. 삭제하면 이 항목들이 받는 데이터가 줄어듭니다.",
-        "rows": "예. 삭제하면 이 항목들이 받는 데이터가 줄어듭니다."
+        "one": "예. 삭제하면 일부 대시보드, 알림 또는 검색이 받는 데이터가 줄어듭니다.",
+        "rows": "예. 삭제하면 일부 대시보드, 알림 또는 검색이 받는 데이터가 줄어듭니다."
       },
       "dependenciesNone": {
         "one": "아니요. 이를 사용하는 항목을 찾지 못했습니다.",
@@ -41999,18 +41997,16 @@
       "atSender": "전송 측",
       "inPipeline": "파이프라인",
       "senderNote": "이 블록을 전송 측에 추가한 다음 '적용했습니다'를 클릭하세요.",
-      "pipelineNote": "이 용어 중 하나라도 true이면 레코드를 유지하는 조건 노드를 스트림의 실시간 파이프라인에 추가한 다음 '적용했습니다'를 클릭하세요. 수집은 여전히 과금됩니다.",
+      "pipelineNote": "스트림의 실시간 파이프라인에 이 조건 중 하나라도 참이면 레코드를 유지하는 조건 노드를 추가한 다음 '적용했습니다'를 클릭하세요. 수집은 계속 과금됩니다.",
       "vrlNote": "스트림의 실시간 파이프라인에 이 함수를 추가한 다음 적용했습니다를 클릭하세요. 수집은 계속 과금됩니다.",
       "tracked": "이 규칙은 적용됨에서 추적됩니다",
       "trackFailed": "규칙을 등록할 수 없습니다: {message}",
       "saveDraft": "Fleet 초안으로 저장",
       "otherSenders": "Fleet이 관리하지 않는 전송자에는 같은 블록을 직접 추가하세요.",
-      "pipelineCreate": "어드바이저가 이 스트림에 실시간 파이프라인 {name}을 생성하여 해당 행들을 제거합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
-      "pipelineExtend": "어드바이저는 이 행들을 제거하는 자체 파이프라인 {name}에 이 규칙을 추가합니다.",
-      "pipelineAutoNote": "어드바이저는 이 조건을 직접 작성합니다. 이 용어 중 하나라도 true이면 레코드를 유지합니다. 수집은 여전히 과금됩니다.",
-      "pipelineCreateField": "어드바이저는 이 필드를 삭제하는 함수 {function}을(를) 저장한 다음, 이를 실행할 실시간 파이프라인 {name}을(를) 이 스트림에 생성합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
-      "pipelineExtendField": "어드바이저는 자체 함수 {function}에서 이 필드를 삭제하며, 이 함수는 자체 파이프라인 {name}에서 실행됩니다.",
-      "pipelineAutoNoteField": "어드바이저가 이 함수를 직접 작성합니다: 모든 레코드에서 해당 필드를 삭제합니다. 수집 사용량은 여전히 측정됩니다.",
+      "pipelineCreate": "어드바이저가 파이프라인 {name}을 생성하여 이 행들을 제거합니다. 스트림의 유일한 파이프라인 슬롯을 사용합니다. 수집은 계속 과금됩니다.",
+      "pipelineExtend": "어드바이저가 이 규칙을 자체 파이프라인 {name}에 추가합니다. 수집은 계속 과금됩니다.",
+      "pipelineCreateField": "어드바이저가 파이프라인 {name}을 생성하여 이 필드를 제거합니다. 스트림의 유일한 파이프라인 슬롯을 사용합니다. 수집은 계속 과금됩니다.",
+      "pipelineExtendField": "어드바이저가 자체 파이프라인 {name}에서 이 필드를 제거합니다. 수집은 계속 과금됩니다.",
       "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
       "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다",
       "outdated": "오래됨",
@@ -42034,7 +42030,21 @@
       "senderNameField": "전송 측의 {field} 이름",
       "senderNameHelp": "전송 측에서 다른 이름(예: 점이 들어간 이름)을 쓴다면 변경하세요.",
       "senderNoteCollector": "그다음 OpenObserve로 내보내는 각 메트릭 파이프라인에 {processor}를 추가하세요.",
-      "senderNotePrometheus": "여기로 전송하는 remote_write에 relabel 규칙을 추가하세요."
+      "senderNotePrometheus": "여기로 전송하는 remote_write에 relabel 규칙을 추가하세요.",
+      "rows": {
+        "time": "시간",
+        "dropped": "삭제되는 행",
+        "kept": "유지되는 행",
+        "newest": "최신 {count}개 행 | 최신 {count}개 행",
+        "noneDropped": "최근 {days}일 동안 이 조건에 맞는 행이 없습니다.",
+        "noneKept": "이 조건은 최근 {days}일의 모든 행을 삭제합니다."
+      },
+      "addCondition": "조건 추가",
+      "removeCondition": "이 조건 삭제",
+      "showDetails": "세부 정보 보기",
+      "howUsed": "사용 방식",
+      "aboutFigures": "이 수치에 대해",
+      "senderRefused": "발신기에서는 이 조건을 적용할 수 없습니다. 대신 파이프라인에서 이 행들을 제거하세요."
     },
     "applied": {
       "kind": {

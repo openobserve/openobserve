@@ -41915,8 +41915,6 @@
       "field": "字段",
       "value": "值",
       "listValue": "值，以逗号分隔",
-      "removeTerm": "移除此条件项",
-      "addTerm": "添加条件项",
       "operators": {
         "in": "属于",
         "not_in": "不属于",
@@ -41957,8 +41955,8 @@
         "rows": "有什么在使用这些行吗？"
       },
       "dependenciesWarning": {
-        "one": "有。丢弃后，这些内容获得的数据会减少。",
-        "rows": "有。丢弃后，这些内容获得的数据会减少。"
+        "one": "有。丢弃后，部分仪表板、告警或搜索获得的数据会减少。",
+        "rows": "有。丢弃后，部分仪表板、告警或搜索获得的数据会减少。"
       },
       "dependenciesNone": {
         "one": "没有。我们没有发现使用它的内容。",
@@ -41999,18 +41997,16 @@
       "atSender": "在发送端",
       "inPipeline": "在 Pipeline 中",
       "senderNote": "将此代码块添加到发送端，然后点击“我已应用”。",
-      "pipelineNote": "向数据流的实时流水线添加一个条件节点，当这些词项中的任意一项为 true 时保留记录，然后点击“我已应用”。摄取仍会计量。",
+      "pipelineNote": "在该数据流的实时流水线中添加一个条件节点，当以下任一条件成立时保留记录，然后点击“我已应用”。数据摄取仍会计量。",
       "vrlNote": "将此函数添加到该数据流的实时 Pipeline，然后点击“我已应用”。摄取仍会计量。",
       "tracked": "该规则已在“已应用”中跟踪",
       "trackFailed": "无法注册规则：{message}",
       "saveDraft": "保存为 Fleet 草稿",
       "otherSenders": "对于 Fleet 不管理的发送端，请手动添加同样的代码块。",
-      "pipelineCreate": "顾问会在该数据流上创建实时流水线 {name} 以丢弃这些行。它会占用该数据流唯一的流水线槽位。",
-      "pipelineExtend": "顾问会将此规则添加到其流水线 {name}，该流水线会丢弃这些行。",
-      "pipelineAutoNote": "顾问会自行编写此条件：当这些词项中的任意一项为 true 时保留记录。摄取仍会计量。",
-      "pipelineCreateField": "遥测顾问会保存函数 {function}（用于删除此字段），然后在此数据流上创建实时流水线 {name} 来运行它。它会占用该数据流唯一的流水线槽位。",
-      "pipelineExtendField": "遥测顾问会在其函数 {function} 中删除此字段，该函数由其流水线 {name} 运行。",
-      "pipelineAutoNoteField": "遥测顾问会自行编写此函数：它会从每条记录中删除该字段。数据摄取仍会计量。",
+      "pipelineCreate": "顾问会创建流水线 {name} 来丢弃这些行。它会占用该数据流唯一的流水线槽位。数据摄取仍会计量。",
+      "pipelineExtend": "顾问会将此规则添加到其流水线 {name}。数据摄取仍会计量。",
+      "pipelineCreateField": "顾问会创建流水线 {name} 来丢弃此字段。它会占用该数据流唯一的流水线槽位。数据摄取仍会计量。",
+      "pipelineExtendField": "顾问会在其流水线 {name} 中丢弃此字段。数据摄取仍会计量。",
       "draftSaved": "已保存为 Fleet 草稿，并在“已应用”中跟踪。请在 Fleet 中发布并上线。",
       "pipelineSaved": "流水线已保存，规则已在“已应用”中跟踪",
       "outdated": "已过时",
@@ -42021,7 +42017,7 @@
       "newDataOnly": "仅适用于新数据。被丢弃的数据不会存储，也无法恢复。",
       "newDataOnlyField": "仅适用于新数据。除非数据流存储了原始数据，否则被丢弃的字段无法恢复。",
       "blocked": {
-        "incomplete": "选择字段并在每个条件中输入值后才能继续。",
+        "incomplete": "请选择字段，并在每个条件中输入值后继续。",
         "regex": "更正正则表达式后才能继续。",
         "previewFailed": "预览失败。重试后才能继续。",
         "checking": "正在检查此规则会丢弃什么…",
@@ -42034,7 +42030,21 @@
       "senderNameField": "发送端的 {field} 名称",
       "senderNameHelp": "如果发送端使用其他名称（例如带点的名称），请在此修改。",
       "senderNoteCollector": "然后将 {processor} 添加到每个导出到 OpenObserve 的指标流水线。",
-      "senderNotePrometheus": "将 relabel 规则添加到向此处发送数据的 remote_write。"
+      "senderNotePrometheus": "将 relabel 规则添加到向此处发送数据的 remote_write。",
+      "rows": {
+        "time": "时间",
+        "dropped": "被丢弃的行",
+        "kept": "保留的行",
+        "newest": "最新 {count} 行 | 最新 {count} 行",
+        "noneDropped": "最近 {days} 天内没有符合此条件的行。",
+        "noneKept": "此条件会丢弃最近 {days} 天的所有行。"
+      },
+      "addCondition": "添加条件",
+      "removeCondition": "删除此条件",
+      "showDetails": "显示详情",
+      "howUsed": "使用方式",
+      "aboutFigures": "关于这些数字",
+      "senderRefused": "发送端无法应用此条件。请改在流水线中丢弃这些行。"
     },
     "applied": {
       "kind": {

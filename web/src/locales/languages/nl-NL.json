@@ -41915,8 +41915,6 @@
       "field": "Veld",
       "value": "Waarde",
       "listValue": "Waarden, gescheiden door komma's",
-      "removeTerm": "Deze term verwijderen",
-      "addTerm": "Een term toevoegen",
       "operators": {
         "in": "is een van",
         "not_in": "is geen van",
@@ -41957,8 +41955,8 @@
         "rows": "Gebruikt iets deze rijen?"
       },
       "dependenciesWarning": {
-        "one": "Ja. Deze zien minder gegevens nadat u ze verwijdert.",
-        "rows": "Ja. Deze zien minder gegevens nadat u ze verwijdert."
+        "one": "Ja. Sommige dashboards, meldingen of zoekopdrachten zien minder gegevens nadat u ze verwijdert.",
+        "rows": "Ja. Sommige dashboards, meldingen of zoekopdrachten zien minder gegevens nadat u ze verwijdert."
       },
       "dependenciesNone": {
         "one": "Nee. We hebben niets gevonden dat dit gebruikt.",
@@ -41999,18 +41997,16 @@
       "atSender": "Bij de verzender",
       "inPipeline": "In een pipeline",
       "senderNote": "Voeg dit blok toe aan uw verzender en klik dan op 'Ik heb het toegepast'.",
-      "pipelineNote": "Voeg een conditienode toe aan de realtime pipeline van de stream die een record behoudt wanneer een van deze termen waar is, en klik vervolgens op Ik heb het toegepast. Ingestie wordt nog steeds gemeten.",
+      "pipelineNote": "Voeg aan de realtime pipeline van de stream een voorwaardeknooppunt toe dat een record behoudt als een van deze voorwaarden waar is en klik daarna op Ik heb het toegepast. Ingestie wordt nog steeds gemeten.",
       "vrlNote": "Voeg deze functie toe aan de realtime pipeline van de stream en klik dan op Ik heb het toegepast. Ingest wordt nog steeds gemeten.",
       "tracked": "De regel wordt gevolgd onder Toegepast",
       "trackFailed": "Kon de regel niet registreren: {message}",
       "saveDraft": "Opslaan als Fleet-concept",
       "otherSenders": "Voeg voor een afzender die Fleet niet beheert hetzelfde blok handmatig toe.",
-      "pipelineCreate": "De Advisor maakt de realtime pipeline {name} op deze stream om deze rijen te verwijderen. Het gebruikt de enige pipeline-slot van de stream.",
-      "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}, die deze rijen verwijdert.",
-      "pipelineAutoNote": "De Advisor schrijft deze conditie zelf: het behoudt een record wanneer een van deze termen waar is. Ingestie wordt nog steeds gemeten.",
-      "pipelineCreateField": "De Advisor slaat de functie {function} op, die dit veld verwijdert, en maakt vervolgens de realtime pipeline {name} aan op deze stream om die uit te voeren. Hiermee wordt de enige pipeline-slot van de stream ingenomen.",
-      "pipelineExtendField": "De Advisor verwijdert dit veld in zijn functie {function}, uitgevoerd door zijn pipeline {name}.",
-      "pipelineAutoNoteField": "De Advisor schrijft deze functie zelf: deze verwijdert het veld uit elk record. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreate": "De Advisor maakt de pipeline {name} om deze rijen te verwijderen. Hij neemt de enige pipelineplek van de stream in. Ingestie wordt nog steeds gemeten.",
+      "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreateField": "De Advisor maakt de pipeline {name} om dit veld te verwijderen. Hij neemt de enige pipelineplek van de stream in. Ingestie wordt nog steeds gemeten.",
+      "pipelineExtendField": "De Advisor verwijdert dit veld in zijn pipeline {name}. Ingestie wordt nog steeds gemeten.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
       "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast",
       "outdated": "Verouderd",
@@ -42021,7 +42017,7 @@
       "newDataOnly": "Geldt alleen voor nieuwe gegevens. Verwijderde gegevens worden niet opgeslagen en kunnen niet worden hersteld.",
       "newDataOnlyField": "Geldt alleen voor nieuwe gegevens. Het verwijderde veld kan niet worden hersteld, tenzij de stream de oorspronkelijke gegevens opslaat.",
       "blocked": {
-        "incomplete": "Kies een veld en voer in elke term een waarde in om door te gaan.",
+        "incomplete": "Kies een veld en voer in elke voorwaarde een waarde in om door te gaan.",
         "regex": "Corrigeer de reguliere expressie om door te gaan.",
         "previewFailed": "De voorvertoning is mislukt. Probeer opnieuw om door te gaan.",
         "checking": "Controleren wat deze regel verwijdert…",
@@ -42034,7 +42030,21 @@
       "senderNameField": "Naam van {field} bij de verzender",
       "senderNameHelp": "Wijzig dit als uw verzender een andere naam gebruikt, bijvoorbeeld een naam met punten.",
       "senderNoteCollector": "Voeg daarna {processor} toe aan elke metrics-pipeline die naar OpenObserve exporteert.",
-      "senderNotePrometheus": "Voeg de relabel-regel toe aan de remote_write die hierheen verzendt."
+      "senderNotePrometheus": "Voeg de relabel-regel toe aan de remote_write die hierheen verzendt.",
+      "rows": {
+        "time": "Tijd",
+        "dropped": "Verwijderde rijen",
+        "kept": "Bewaarde rijen",
+        "newest": "{count} nieuwste rij | {count} nieuwste rijen",
+        "noneDropped": "Geen enkele rij voldoet aan deze voorwaarde in de afgelopen {days} dagen.",
+        "noneKept": "Deze voorwaarde verwijdert elke rij van de afgelopen {days} dagen."
+      },
+      "addCondition": "Voorwaarde toevoegen",
+      "removeCondition": "Deze voorwaarde verwijderen",
+      "showDetails": "Details tonen",
+      "howUsed": "Hoe het wordt gebruikt",
+      "aboutFigures": "Over deze cijfers",
+      "senderRefused": "De afzender kan deze voorwaarde niet toepassen. Verwijder deze rijen in plaats daarvan in een pipeline."
     },
     "applied": {
       "kind": {

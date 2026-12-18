@@ -41915,8 +41915,6 @@
       "field": "Champ",
       "value": "Valeur",
       "listValue": "Valeurs, séparées par des virgules",
-      "removeTerm": "Supprimer ce terme",
-      "addTerm": "Ajouter un terme",
       "operators": {
         "in": "est l'une de",
         "not_in": "n'est aucune de",
@@ -41957,8 +41955,8 @@
         "rows": "Quelque chose utilise-t-il ces lignes ?"
       },
       "dependenciesWarning": {
-        "one": "Oui. Ces éléments verront moins de données une fois la règle appliquée.",
-        "rows": "Oui. Ces éléments verront moins de données une fois les lignes écartées."
+        "one": "Oui. Certains tableaux de bord, alertes ou recherches verront moins de données une fois la règle appliquée.",
+        "rows": "Oui. Certains tableaux de bord, alertes ou recherches verront moins de données une fois les lignes écartées."
       },
       "dependenciesNone": {
         "one": "Non. Nous n'avons rien trouvé qui l'utilise.",
@@ -41999,18 +41997,16 @@
       "atSender": "Chez l'émetteur",
       "inPipeline": "Dans un pipeline",
       "senderNote": "Ajoutez ce bloc à votre émetteur, puis cliquez sur « Je l'ai appliquée ».",
-      "pipelineNote": "Ajoutez un nœud de condition au pipeline temps réel du flux qui conserve un enregistrement lorsqu'un de ces termes est vrai, puis cliquez sur « Je l'ai appliqué ». L'ingestion est toujours comptabilisée.",
-      "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur Je l'ai appliquée. L'ingestion reste facturée.",
+      "pipelineNote": "Ajoutez au pipeline temps réel du flux un nœud de condition qui conserve un enregistrement lorsqu'une de ces conditions est vraie, puis cliquez sur « Je l'ai appliquée ». L'ingestion est toujours comptabilisée.",
+      "vrlNote": "Ajoutez cette fonction au pipeline temps réel du flux, puis cliquez sur « Je l'ai appliquée ». L'ingestion reste facturée.",
       "tracked": "La règle est suivie sous Appliquées",
       "trackFailed": "Impossible d'enregistrer la règle : {message}",
       "saveDraft": "Enregistrer comme brouillon Fleet",
       "otherSenders": "Pour un émetteur que Fleet ne gère pas, ajoutez le même bloc à la main.",
-      "pipelineCreate": "Le Conseiller crée le pipeline temps réel {name} sur ce flux pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux.",
-      "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}, qui supprime ces lignes.",
-      "pipelineAutoNote": "Le Conseiller écrit lui-même cette condition : elle conserve un enregistrement lorsqu'un de ces termes est vrai. L'ingestion est toujours comptabilisée.",
-      "pipelineCreateField": "Le Conseiller enregistre la fonction {function}, qui supprime ce champ, puis crée le pipeline en temps réel {name} sur ce flux pour l'exécuter. Il occupe l'unique emplacement de pipeline du flux.",
-      "pipelineExtendField": "Le Conseiller supprime ce champ dans sa fonction {function}, exécutée par son pipeline {name}.",
-      "pipelineAutoNoteField": "Le Conseiller écrit lui-même cette fonction : elle supprime le champ de chaque enregistrement. L'ingestion reste mesurée.",
+      "pipelineCreate": "Le Conseiller crée le pipeline {name} pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux. L'ingestion est toujours comptabilisée.",
+      "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}. L'ingestion est toujours comptabilisée.",
+      "pipelineCreateField": "Le Conseiller crée le pipeline {name} pour supprimer ce champ. Il occupe le seul emplacement de pipeline du flux. L'ingestion est toujours comptabilisée.",
+      "pipelineExtendField": "Le Conseiller supprime ce champ dans son pipeline {name}. L'ingestion est toujours comptabilisée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées",
       "outdated": "Obsolète",
@@ -42021,7 +42017,7 @@
       "newDataOnly": "S'applique uniquement aux nouvelles données. Les données écartées ne sont pas stockées et ne peuvent pas être récupérées.",
       "newDataOnlyField": "S'applique uniquement aux nouvelles données. Le champ écarté ne peut pas être récupéré, sauf si le flux stocke les données d'origine.",
       "blocked": {
-        "incomplete": "Choisissez un champ et saisissez une valeur dans chaque terme pour continuer.",
+        "incomplete": "Choisissez un champ et saisissez une valeur dans chaque condition pour continuer.",
         "regex": "Corrigez l'expression régulière pour continuer.",
         "previewFailed": "L'aperçu a échoué. Relancez-le pour continuer.",
         "checking": "Vérification de ce que cette règle écarte…",
@@ -42034,7 +42030,21 @@
       "senderNameField": "Nom de {field} chez l'émetteur",
       "senderNameHelp": "Modifiez-le si votre émetteur utilise un autre nom, par exemple un nom avec des points.",
       "senderNoteCollector": "Ajoutez ensuite {processor} à chaque pipeline de métriques qui exporte vers OpenObserve.",
-      "senderNotePrometheus": "Ajoutez la règle de relabel au remote_write qui envoie ici."
+      "senderNotePrometheus": "Ajoutez la règle de relabel au remote_write qui envoie ici.",
+      "rows": {
+        "time": "Heure",
+        "dropped": "Lignes supprimées",
+        "kept": "Lignes conservées",
+        "newest": "{count} ligne la plus récente | {count} lignes les plus récentes",
+        "noneDropped": "Aucune ligne ne correspond à cette condition au cours des {days} derniers jours.",
+        "noneKept": "Cette condition supprime toutes les lignes des {days} derniers jours."
+      },
+      "addCondition": "Ajouter une condition",
+      "removeCondition": "Supprimer cette condition",
+      "showDetails": "Afficher les détails",
+      "howUsed": "Comment c'est utilisé",
+      "aboutFigures": "À propos de ces chiffres",
+      "senderRefused": "L'expéditeur ne peut pas appliquer cette condition. Écartez plutôt ces lignes dans un pipeline."
     },
     "applied": {
       "kind": {
