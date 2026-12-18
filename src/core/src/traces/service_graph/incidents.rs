@@ -16,13 +16,13 @@
 //! The reads of the incident part of a topology response: what the viewer may read, and the
 //! reads that anchor the incidents.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, future::Future, sync::Arc};
 
 use config::meta::{feature::Feature, service_graph::ServiceGraphData, stream::StreamType};
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
     incident_map::{
-        kube::KUBE_STREAMS,
+        kube::{KUBE_PRESENCE_STREAM, KUBE_STREAMS},
         layer::AroundFacts,
         reads::{
             Allowed, Anchored, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Shared,
@@ -127,9 +127,22 @@ async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
         traces: licensed(&[Feature::Traces]),
         host_metrics: licensed(&[Feature::Metrics, Feature::HostMonitoring])
             && host_load_readable(viewer).await,
-        kubernetes: licensed(&[Feature::Metrics, Feature::KubernetesMonitoring])
-            && metrics_readable(viewer, KUBE_STREAMS).await,
+        kubernetes: kubernetes_allowed(
+            licensed(&[Feature::Metrics, Feature::KubernetesMonitoring]),
+            metrics_readable(viewer, KUBE_STREAMS),
+            infra::schema::exists(viewer.org, StreamType::Metrics, KUBE_PRESENCE_STREAM),
+        )
+        .await,
     }
+}
+
+/// The cheap guards first: the stream lookup runs only for a licensed, permitted viewer.
+async fn kubernetes_allowed(
+    licensed: bool,
+    readable: impl Future<Output = bool>,
+    present: impl Future<Output = bool>,
+) -> bool {
+    licensed && readable.await && present.await
 }
 
 async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
@@ -216,5 +229,32 @@ mod tests {
         assert!(std::ptr::eq(anchors.limiter, around.limiter));
         assert!(std::ptr::eq(anchors.rows, around.rows));
         assert_eq!(around.windows, Windows::of((0, 1_000_000)));
+    }
+
+    #[tokio::test]
+    async fn the_stream_lookup_runs_only_after_the_licence_and_the_stream_permission() {
+        use std::cell::Cell;
+        let (readable_asked, present_asked) = (Cell::new(false), Cell::new(false));
+        let readable = |answer: bool| {
+            let asked = &readable_asked;
+            async move {
+                asked.set(true);
+                answer
+            }
+        };
+        let present = |answer: bool| {
+            let asked = &present_asked;
+            async move {
+                asked.set(true);
+                answer
+            }
+        };
+        assert!(!kubernetes_allowed(false, readable(true), present(true)).await);
+        assert!(!readable_asked.get() && !present_asked.get());
+        assert!(!kubernetes_allowed(true, readable(false), present(true)).await);
+        assert!(readable_asked.get() && !present_asked.get());
+        assert!(!kubernetes_allowed(true, readable(true), present(false)).await);
+        assert!(present_asked.get());
+        assert!(kubernetes_allowed(true, readable(true), present(true)).await);
     }
 }
