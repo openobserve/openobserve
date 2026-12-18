@@ -488,7 +488,8 @@ fn note_missing_columns(org: &str, stream: &str, missing: &[&str]) {
     }
 }
 
-/// One search gives T1 and endpoint detail (folded T2), a second the pods (T3).
+/// One scan gives T1, endpoint detail (folded T2) and the pods (T3); a stream without operation
+/// or pod columns reads the parts it has.
 async fn trace_rows(
     org: &str,
     cols: &HashSet<String>,
@@ -501,9 +502,27 @@ async fn trace_rows(
         ctx.window_start + ctx.window_secs * SECOND_MICRO_SECS,
     );
     let stream = ctx.source_stream.as_str();
-    let folded = sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N);
-    if folded.is_some() {
-        let hits = query(org, StreamType::Traces, folded, start, end).await?;
+    let (folded, pods) = match sql::build_t2_t3_sql(stream, start, end, cols, sql::T2_TOP_N) {
+        Some(one) => {
+            let (t2, t3) =
+                sql::split_trace_rows(query(org, StreamType::Traces, Some(one), start, end).await?);
+            (Some(t2), t3)
+        }
+        None => {
+            let folded = match sql::build_t2_folded_sql(stream, start, end, cols, sql::T2_TOP_N) {
+                Some(folded) => {
+                    Some(query(org, StreamType::Traces, Some(folded), start, end).await?)
+                }
+                None => None,
+            };
+            let t3 = sql::build_t3_sql(stream, start, end, cols);
+            (
+                folded,
+                query(org, StreamType::Traces, t3, start, end).await?,
+            )
+        }
+    };
+    if let Some(hits) = folded {
         let folded_ops: u64 = hits
             .iter()
             .filter(|hit| hit["operation"] == sql::OTHER_OPERATION)
@@ -528,15 +547,7 @@ async fn trace_rows(
         .await?;
         out.signals.extend(mappers::map_t1(ctx, &hits, identity));
     }
-    let hits = query(
-        org,
-        StreamType::Traces,
-        sql::build_t3_sql(stream, start, end, cols),
-        start,
-        end,
-    )
-    .await?;
-    out.pods.extend(mappers::map_t3(ctx, &hits));
+    out.pods.extend(mappers::map_t3(ctx, &pods));
     Ok(())
 }
 
