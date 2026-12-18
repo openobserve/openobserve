@@ -30,7 +30,8 @@ pub(crate) struct Pagination {
     hits_to_skip: i64,
     /// Every streaming aggs chunk holds all rows so far, so each one skips `from` again.
     from: i64,
-    /// The page is the default limit of a request that asked for no size, flagged once full.
+    /// The page is the default limit of a request that asked for no size, flagged when a fetch
+    /// comes back full.
     capped: bool,
 }
 
@@ -52,24 +53,21 @@ impl Pagination {
         }
     }
 
-    /// Flags `res` capped when it fills a page of the default limit; true when it did. `whole`
-    /// marks a result holding every row so far: a whole window or a streaming aggs chunk.
-    pub(crate) fn cap(&self, res: &mut Response, whole: bool) -> bool {
-        if !self.capped {
+    /// Flags `res` capped when its fetch of `asked` rows came back full, so more rows may exist;
+    /// true when it did. Runs before the VRL, which may drop rows.
+    pub(crate) fn cap(&self, res: &mut Response, asked: i64) -> bool {
+        if !self.capped || (res.hits.len() as i64) < asked {
             return false;
         }
 
-        // A page that holds exactly the limit is flagged too, as no row past it is fetched.
-        let full = if whole {
-            res.hits.len() as i64 >= self.req_size
-        } else {
-            self.is_full()
-        };
-        if full {
-            res.is_partial = true;
-            res.function_error.push(CAPPED_RESULTS_MSG.to_string());
-        }
-        full
+        res.is_partial = true;
+        res.function_error.push(CAPPED_RESULTS_MSG.to_string());
+        true
+    }
+
+    /// Rows a whole window fetches: the page, plus one past a capped page that shows more exist.
+    pub(crate) fn whole_window_rows(&self) -> i64 {
+        self.fetch_size + i64::from(self.capped)
     }
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
@@ -231,21 +229,15 @@ mod tests {
     }
 
     #[test]
-    fn a_capped_page_is_flagged_once_it_fills() {
-        let mut page = capped(5, 0);
+    fn a_capped_fetch_that_comes_back_full_is_flagged() {
+        let page = capped(5, 0);
         assert_eq!(page.rows_to_fetch(false), 5);
+        assert!(!page.cap(&mut rows(4), 5));
 
-        let mut first = rows(3);
-        page.take(&mut first);
-        assert!(!page.cap(&mut first, false));
-        assert!(!first.is_partial && !page.is_full());
-
-        let mut second = rows(2);
-        page.take(&mut second);
-        assert!(page.cap(&mut second, false));
-        assert!(second.is_partial);
-        assert_eq!(second.function_error, vec![CAPPED_RESULTS_MSG]);
-        assert!(page.is_full());
+        let mut full = rows(5);
+        assert!(page.cap(&mut full, 5));
+        assert!(full.is_partial);
+        assert_eq!(full.function_error, vec![CAPPED_RESULTS_MSG]);
     }
 
     #[test]
@@ -253,27 +245,32 @@ mod tests {
         let mut page = capped(5, 3);
         assert_eq!(page.rows_to_fetch(false), 8);
         let mut res = rows(8);
+        assert!(page.cap(&mut res, 8));
         page.skip(&mut res, false);
         page.take(&mut res);
-        assert!(page.cap(&mut res, false));
         assert_eq!(res.hits.len(), 5);
         assert_eq!(res.hits[0]["i"], 3);
+        assert!(page.is_full());
     }
 
     #[test]
-    fn a_whole_result_is_flagged_on_its_own() {
-        let page = capped(5, 0);
-        assert!(!page.cap(&mut rows(4), true));
-        assert!(page.cap(&mut rows(5), true));
+    fn a_whole_window_reads_one_row_past_a_capped_page() {
+        let mut page = capped(5, 0);
+        assert_eq!(page.whole_window_rows(), 6);
+        assert!(!page.cap(&mut rows(5), 6));
+
+        // A plan that ignores the limit still returns only the page.
+        let mut res = rows(9);
+        assert!(page.cap(&mut res, 6));
+        page.take(&mut res);
+        assert_eq!((res.hits.len(), res.total), (5, 5));
     }
 
     #[test]
     fn only_a_capped_page_is_flagged() {
-        for mut page in [page(5, 0), page(QUERY_WITH_NO_LIMIT, 0)] {
-            let mut res = rows(5);
-            page.take(&mut res);
-            assert!(!page.cap(&mut res, false));
-            assert!(!page.cap(&mut res, true));
+        for page in [page(5, 0), page(QUERY_WITH_NO_LIMIT, 0)] {
+            assert_eq!(page.whole_window_rows(), page.fetch_size);
+            assert!(!page.cap(&mut rows(5), 5));
         }
     }
 

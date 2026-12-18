@@ -105,8 +105,13 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut res = self.search(&input.trace_id, &input.req, None).await?;
-        self.cap(&mut res, true);
+        let mut req = input.req.clone();
+        req.query.size = self.pagination.whole_window_rows();
+        let mut res = self.search(&input.trace_id, &req, None).await?;
+        self.cap(&mut res, req.query.size);
+        // A LIMIT or OFFSET inside the SQL keeps the plan from adding the page's limit.
+        self.pagination.take(&mut res);
+        res.size = input.req.query.size;
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &input.req, &res, fetched)
             .await;
@@ -175,6 +180,7 @@ impl<'a> PartitionedSearch<'a> {
 
             // Sorted first, so the rows the page cut drops are the ones the chunk order puts last.
             sort_unordered_chunk(&mut res, input.fallback_order_by_col.as_deref());
+            self.cap(&mut res, part_req.query.size);
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
             self.cut_to_page(&mut res)?;
@@ -261,10 +267,10 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Flags a result capped once it fills a page of the default limit.
-    fn cap(&self, res: &mut Response, whole: bool) {
+    /// Flags a result capped when its fetch of `asked` rows came back full.
+    fn cap(&self, res: &mut Response, asked: i64) {
         let was_partial = res.is_partial;
-        if self.pagination.cap(res, whole) && !was_partial {
+        if self.pagination.cap(res, asked) && !was_partial {
             add_partial_error_message(res);
         }
     }
@@ -310,7 +316,6 @@ impl<'a> PartitionedSearch<'a> {
         if !streaming_aggs {
             self.pagination.take(res);
         }
-        self.cap(res, streaming_aggs);
         Ok(())
     }
 
@@ -578,14 +583,19 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_fills_the_default_limit_is_flagged_and_stops() {
+    fn a_full_fetch_stays_flagged_when_the_vrl_drops_rows() {
         let limit = config::get_config().limit.query_default_limit;
         let mut req = Request::default();
         req.query.size = limit;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
+        let drop_first = SearchVrl::new(
+            Some("if .a == 0 { abort }"),
+            "default",
+            vec!["logs".to_string()],
+        );
         let emit = Emitter::new("t".to_string(), tx);
-        let mut run = PartitionedSearch::new(&input, emit, resolved(None, true));
+        let mut run = PartitionedSearch::new(&input, emit, resolved(drop_first, true));
 
         let fetched = run.pagination.rows_to_fetch(false);
         let mut res = Response {
@@ -595,13 +605,14 @@ mod tests {
             total: fetched as usize,
             ..Default::default()
         };
+        run.cap(&mut res, fetched);
         run.cut_to_page(&mut res).unwrap();
-        assert_eq!(res.hits.len() as i64, limit);
+        assert_eq!(res.hits.len() as i64, limit - 1);
         assert_eq!(
             res.function_error,
             vec![CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE]
         );
-        assert!(res.is_partial && run.pagination.is_full());
+        assert!(res.is_partial && !run.pagination.is_full());
     }
 
     #[tokio::test]
