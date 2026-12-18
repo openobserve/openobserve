@@ -1869,7 +1869,16 @@ async fn write_update(
             }
         }
         match write_checked(user_id, org_id, id, read_updated_at, &updated).await {
-            Ok(Some(Some(saved))) => return Ok((saved, None)),
+            Ok(Some(Some((saved, dropped)))) => {
+                // As Disconnect does: the old connection's health says nothing of a toolset
+                // nobody has connected.
+                if dropped
+                    && let Err(e) = infra::table::org_ai_toolsets::clear_health(org_id, id).await
+                {
+                    log::warn!("[org_id:{org_id}] toolset {id} health not cleared: {e}");
+                }
+                return Ok((saved, None));
+            }
             Ok(Some(None)) => continue,
             Ok(None) => {
                 return Err(MetaHttpResponse::not_found(format!(
@@ -1885,18 +1894,21 @@ async fn write_update(
     )))
 }
 
-/// `data` with the locked row's server-owned connection fields when it is the same connection.
-fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> Option<String> {
-    let raw = data?;
+/// `data` with the locked row's server-owned connection fields when it is the same connection, and
+/// whether the update dropped a connection the locked row held.
+fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> (Option<String>, bool) {
+    let Some(raw) = data else {
+        return (None, false);
+    };
     let Ok(mut next) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Some(raw);
+        return (Some(raw), false);
     };
     let locked = locked
         .data
         .as_deref()
         .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
-    oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
-    Some(next.to_string())
+    let dropped = oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
+    (Some(next.to_string()), dropped)
 }
 
 /// Inserts a new toolset after its secret refs pass the save-time check in the same transaction.
@@ -1923,14 +1935,15 @@ async fn insert_checked(
 }
 
 /// Writes `entry` under the row lock if the row still has `read_updated_at`, after its secret refs
-/// pass the save-time check in the same transaction; `None` when the row is gone.
+/// pass the save-time check in the same transaction; `None` when the row is gone. The flag says
+/// the edit dropped a connection the locked row held.
 async fn write_checked(
     user_id: &str,
     org: &str,
     id: &str,
     read_updated_at: i64,
     entry: &OrgToolset,
-) -> Result<Option<Option<OrgToolset>>, SaveError> {
+) -> Result<Option<Option<(OrgToolset, bool)>>, SaveError> {
     let dek = infra::table::cipher::get_dek(org).await?;
     let txn = infra::db::get_orm_client_rw().await.begin().await?;
     let checked = validate_saved(&txn, org, user_id, id, &entry.kind, entry.data.as_deref());
@@ -1943,11 +1956,12 @@ async fn write_checked(
         if locked.updated_at != read_updated_at {
             return Edit::Keep(None);
         }
+        let (data, dropped) = with_locked_connection(locked, entry.data.clone());
         let next = OrgToolset {
-            data: with_locked_connection(locked, entry.data.clone()),
+            data,
             ..entry.clone()
         };
-        Edit::Write(Box::new(next.clone()), Some(next))
+        Edit::Write(Box::new(next.clone()), Some((next, dropped)))
     })
     .await;
     match edited? {
@@ -4089,15 +4103,26 @@ mod tests {
             json!({"url": "https://mcp.example.com/mcp", "auth": auth})
         };
         let locked = row("mcp", auth("c", Some("renewed")));
-        let kept = with_locked_connection(&locked, Some(auth("c", None).to_string())).unwrap();
-        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let (kept, dropped) = with_locked_connection(&locked, Some(auth("c", None).to_string()));
+        assert!(!dropped, "nothing connection-related changed");
+        let kept: serde_json::Value = serde_json::from_str(&kept.unwrap()).unwrap();
         assert_eq!(kept["auth"]["access_token"], "renewed");
         assert_eq!(kept["auth"]["connected_as"], "bot");
-        let forged =
+        let (forged, dropped) =
             with_locked_connection(&locked, Some(auth("other", Some("forged")).to_string()));
+        assert!(
+            dropped,
+            "a changed client drops the connection and so its health"
+        );
         let forged: serde_json::Value = serde_json::from_str(&forged.unwrap()).unwrap();
         assert!(forged["auth"].get("access_token").is_none(), "{forged}");
-        assert_eq!(with_locked_connection(&locked, None), None);
+        assert_eq!(with_locked_connection(&locked, None), (None, false));
+        // A scope change drops it too; an unconnected row has nothing to drop.
+        let mut scoped = auth("c", None);
+        scoped["auth"]["scope"] = "admin".into();
+        assert!(with_locked_connection(&locked, Some(scoped.to_string())).1);
+        let never = row("mcp", auth("c", None));
+        assert!(!with_locked_connection(&never, Some(scoped.to_string())).1);
     }
 
     #[test]
