@@ -1193,9 +1193,15 @@ export function useAlertForm(
 
     const run = ++streamFieldsRun;
     streamFieldsLoading.value = true;
-    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).finally(
-      () => {
-        if (run === streamFieldsRun) streamFieldsLoading.value = false;
+    const streamsData: any = await getStream(stream_name, formData.value.stream_type, true).catch(
+      (error: unknown) => {
+        // The last stream's fields would describe this one, such as a gauge read as a histogram.
+        if (run === streamFieldsRun) {
+          originalStreamFields.value = [];
+          filteredColumns.value = [];
+          streamFieldsLoading.value = false;
+        }
+        throw error;
       },
     );
     // A slower answer for a stream picked before this one is stale.
@@ -1230,6 +1236,8 @@ export function useAlertForm(
 
     originalStreamFields.value = [...streamCols];
     filteredColumns.value = [...streamCols];
+    // Not before the fields are in, or a waiting chip reads the last stream's.
+    streamFieldsLoading.value = false;
 
     // In SQL mode, generate a starter query when the editor is still empty
     if (

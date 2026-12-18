@@ -291,12 +291,9 @@ async fn provision_sso_user(
             }
         }
 
-        // Deduplicate source_orgs by org name to avoid duplicate key errors
-        // when user has multiple LDAP groups mapping to same org
-        if !source_orgs.is_empty() {
-            let mut seen_orgs = std::collections::HashSet::new();
-            source_orgs.retain(|org| seen_orgs.insert(org.name.clone()));
-        }
+        // Several LDAP groups can map to the same org: one entry per org, or the writes below
+        // hit duplicate keys.
+        let source_orgs = config::meta::sso::dedupe_claimed_orgs(source_orgs);
         let held = sso_user
             .as_ref()
             .map_or(&[][..], |user| &user.organizations);

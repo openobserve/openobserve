@@ -14,7 +14,10 @@ describe("useLibraryDryRun", () => {
     vi.mocked(alertsService.evaluate).mockReturnValue(
       new Promise((resolve) => (answer = resolve)) as never,
     );
-    const { verdicts, request } = useLibraryDryRun(computed(() => "org-timeout"));
+    const { verdicts, request } = useLibraryDryRun(
+      computed(() => "org-timeout"),
+      () => undefined,
+    );
     request("late", async () => ({}) as never);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(verdicts.value.late).toBeUndefined();
@@ -25,7 +28,10 @@ describe("useLibraryDryRun", () => {
     expect(verdicts.value.late).toEqual({ state: "notRun", timedOut: true });
 
     // The server ran out of time, which says nothing about the alert, so reopening asks again.
-    useLibraryDryRun(computed(() => "org-timeout")).request("late", async () => ({}) as never);
+    useLibraryDryRun(
+      computed(() => "org-timeout"),
+      () => undefined,
+    ).request("late", async () => ({}) as never);
     await vi.advanceTimersByTimeAsync(0);
     expect(alertsService.evaluate).toHaveBeenCalledTimes(2);
   });
@@ -34,7 +40,10 @@ describe("useLibraryDryRun", () => {
     vi.mocked(alertsService.evaluate)
       .mockReset()
       .mockReturnValue(new Promise(() => {}) as never);
-    const { request, keepQueued } = useLibraryDryRun(computed(() => "org-queue"));
+    const { request, keepQueued } = useLibraryDryRun(
+      computed(() => "org-queue"),
+      () => undefined,
+    );
     const asked: string[] = [];
     const ask = (key: string) =>
       request(key, async () => {
@@ -53,7 +62,10 @@ describe("useLibraryDryRun", () => {
 
   it("leaves the row blank-failed once well past the deadline", async () => {
     vi.mocked(alertsService.evaluate).mockReturnValue(new Promise(() => {}) as never);
-    const { verdicts, request } = useLibraryDryRun(computed(() => "org-hang"));
+    const { verdicts, request } = useLibraryDryRun(
+      computed(() => "org-hang"),
+      () => undefined,
+    );
     request("hung", async () => ({}) as never);
     await vi.advanceTimersByTimeAsync(80_000);
     expect(verdicts.value.hung?.state).toBe("failed");

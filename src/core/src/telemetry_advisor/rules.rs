@@ -22,7 +22,7 @@ use config::{
         alerts::{ConditionGroup, ConditionItem, LogicalOperator},
         pipeline::{
             Pipeline, PipelineKind,
-            components::{ConditionParams, Edge, Node, NodeData, PipelineSource},
+            components::{ConditionParams, Edge, FunctionParams, Node, NodeData, PipelineSource},
         },
         stream::{StreamParams, StreamType},
         telemetry_advisor::{LogPattern, RefRole, StreamSample},
@@ -38,8 +38,10 @@ use config::{
 use infra::table::advisor_rules::Model as Rule;
 use serde::Serialize;
 
-/// The name of the realtime pipeline the Advisor creates for one stream's `rows` rules.
+/// The name of the realtime pipeline the Advisor creates for one stream's drop rules.
 pub const ADVISOR_PIPELINE_PREFIX: &str = "advisor-drop-";
+/// The saved VRL function the Advisor's pipeline runs to delete one stream's dropped fields.
+pub const ADVISOR_FUNCTION_PREFIX: &str = "advisor_drop_fields_";
 /// The preview counts this many days back, the span the sample and the effect view use.
 pub const PREVIEW_DAYS: i64 = 7;
 /// The effect view compares the week before registering with the last day.
@@ -136,6 +138,15 @@ pub struct PipelinePlan {
     pub action: String,
     pub pipeline_id: Option<String>,
     pub pipeline_name: String,
+    /// The function a `field` rule's line goes into, which the pipeline runs.
+    pub function_name: Option<String>,
+}
+
+/// The Advisor's nodes in its pipeline: a keep condition, then a drop-fields function.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AdvisorShape {
+    pub condition: Option<ConditionGroup>,
+    pub function: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -434,38 +445,92 @@ pub fn pipeline_view(valid: &ValidTarget) -> PipelineView {
 /// One id per stream, so two first rules applied at once collide on the key instead of making two
 /// pipelines.
 pub fn advisor_pipeline_id(org: &str, stream: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(format!("{org}\n{stream}"));
-    let hex: String = digest.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("{ADVISOR_PIPELINE_PREFIX}{hex}")
+    format!("{ADVISOR_PIPELINE_PREFIX}{}", stream_hash(org, stream))
 }
 
-/// Source stream, one condition, the same stream: the only shape the Advisor writes or extends.
-pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionGroup) -> Pipeline {
+/// One function per stream; a stream name with a character a function name cannot hold is hashed.
+pub fn advisor_function_name(org: &str, stream: &str) -> String {
+    if stream
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        format!("{ADVISOR_FUNCTION_PREFIX}{stream}")
+    } else {
+        format!("{ADVISOR_FUNCTION_PREFIX}{}", stream_hash(org, stream))
+    }
+}
+
+/// The function body deleting `fields`, one `del` line each, in the order given.
+pub fn drop_fields_vrl(fields: &[String]) -> String {
+    fields
+        .iter()
+        .map(|f| format!("del(.{})", vrl_path(f)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The fields of a body the Advisor wrote; `None` once any line is not one of its `del` lines.
+pub fn drop_fields_of(body: &str) -> Option<Vec<String>> {
+    // The function save appends " \n ." to a VRL body lacking a trailing ".".
+    let body = body.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    let mut fields = Vec::new();
+    for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let field = del_field(line)?;
+        if !fields.contains(&field) {
+            fields.push(field);
+        }
+    }
+    (!fields.is_empty()).then_some(fields)
+}
+
+/// Source stream, then a keep condition and a drop-fields function as `shape` has them, then the
+/// same stream: the only shape the Advisor writes or extends.
+pub fn advisor_pipeline(id: &str, org: &str, stream: &str, shape: &AdvisorShape) -> Pipeline {
     let params = || NodeData::Stream(StreamParams::new(org, stream, StreamType::Logs));
-    let nodes = vec![
-        Node::new("advisor-source".into(), params(), 0.0, 0.0, "input".into()),
-        Node::new(
+    let mut nodes = vec![Node::new(
+        "advisor-source".into(),
+        params(),
+        0.0,
+        0.0,
+        "input".into(),
+    )];
+    let below = |nodes: &Vec<Node>| 150.0 * nodes.len() as f32;
+    if let Some(conditions) = &shape.condition {
+        nodes.push(Node::new(
             "advisor-keep".into(),
             NodeData::Condition(ConditionParams::V2 {
-                conditions: condition,
+                conditions: conditions.clone(),
             }),
             0.0,
-            150.0,
+            below(&nodes),
             "default".into(),
-        ),
-        Node::new(
-            "advisor-destination".into(),
-            params(),
+        ));
+    }
+    if let Some(name) = &shape.function {
+        nodes.push(Node::new(
+            "advisor-drop-fields".into(),
+            NodeData::Function(FunctionParams {
+                name: name.clone(),
+                after_flatten: true,
+                num_args: 0,
+                raw_fn: None,
+            }),
             0.0,
-            300.0,
-            "output".into(),
-        ),
-    ];
-    let edges = vec![
-        Edge::new("advisor-source".into(), "advisor-keep".into()),
-        Edge::new("advisor-keep".into(), "advisor-destination".into()),
-    ];
+            below(&nodes),
+            "default".into(),
+        ));
+    }
+    nodes.push(Node::new(
+        "advisor-destination".into(),
+        params(),
+        0.0,
+        below(&nodes),
+        "output".into(),
+    ));
+    let edges = nodes
+        .windows(2)
+        .map(|pair| Edge::new(pair[0].id.clone(), pair[1].id.clone()))
+        .collect();
     Pipeline {
         id: id.to_string(),
         version: 0,
@@ -473,7 +538,7 @@ pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionG
         org: org.to_string(),
         name: format!("{ADVISOR_PIPELINE_PREFIX}{stream}"),
         description:
-            "Created by the Telemetry Advisor: keeps the records its drop rules do not drop."
+            "Created by the Telemetry Advisor: keeps the records and fields its drop rules do not drop."
                 .to_string(),
         source: PipelineSource::default(),
         kind: PipelineKind::User,
@@ -482,37 +547,58 @@ pub fn advisor_pipeline(id: &str, org: &str, stream: &str, condition: ConditionG
     }
 }
 
-/// The condition of a pipeline that still has the Advisor's shape; `None` once a user changed it.
-pub fn advisor_condition(pipeline: &Pipeline, org: &str, stream: &str) -> Option<ConditionGroup> {
+/// The nodes of a pipeline that still has the Advisor's shape; `None` once a user changed it.
+pub fn advisor_shape(pipeline: &Pipeline, org: &str, stream: &str) -> Option<AdvisorShape> {
     let is_stream = |node: &Node| {
         matches!(&node.data, NodeData::Stream(p)
             if p.stream_name == stream && p.stream_type == StreamType::Logs
                 && (p.org_id.is_empty() || p.org_id == org))
     };
-    let [source, keep, destination] = pipeline.nodes.as_slice() else {
+    let nodes = pipeline.nodes.as_slice();
+    let (source, rest) = nodes.split_first()?;
+    let (destination, middle) = rest.split_last()?;
+    if middle.is_empty() || !is_stream(source) || !is_stream(destination) {
         return None;
-    };
-    let NodeData::Condition(ConditionParams::V2 { conditions }) = &keep.data else {
+    }
+    let chained = pipeline.edges.len() == nodes.len() - 1
+        && nodes.windows(2).all(|pair| {
+            pipeline
+                .edges
+                .iter()
+                .any(|e| e.source == pair[0].id && e.target == pair[1].id)
+        });
+    if !chained {
         return None;
-    };
-    let wired = |from: &Node, to: &Node| {
-        pipeline
-            .edges
-            .iter()
-            .any(|e| e.source == from.id && e.target == to.id)
-    };
-    let groups_only = conditions
-        .conditions
-        .iter()
-        .all(|c| matches!(c, ConditionItem::Group { logical_operator, .. } if *logical_operator == LogicalOperator::And));
-    (pipeline.edges.len() == 2
-        && is_stream(source)
-        && is_stream(destination)
-        && !keep.is_disabled
-        && wired(source, keep)
-        && wired(keep, destination)
-        && groups_only)
-        .then(|| conditions.clone())
+    }
+    let mut shape = AdvisorShape::default();
+    for node in middle {
+        if node.is_disabled {
+            return None;
+        }
+        match &node.data {
+            NodeData::Condition(ConditionParams::V2 { conditions })
+                if shape.condition.is_none() && shape.function.is_none() =>
+            {
+                let groups_only = conditions.conditions.iter().all(|c| {
+                    matches!(c, ConditionItem::Group { logical_operator, .. }
+                        if *logical_operator == LogicalOperator::And)
+                });
+                if !groups_only {
+                    return None;
+                }
+                shape.condition = Some(conditions.clone());
+            }
+            NodeData::Function(f)
+                if shape.function.is_none()
+                    && f.after_flatten
+                    && f.name == advisor_function_name(org, stream) =>
+            {
+                shape.function = Some(f.name.clone());
+            }
+            _ => return None,
+        }
+    }
+    Some(shape)
 }
 
 /// Searches that filter, group or select `field`; pattern and term markers already have `Filter`.
@@ -555,6 +641,29 @@ fn vrl_path(field: &str) -> String {
     } else {
         format!("\"{}\"", field.replace('\\', "\\\\").replace('"', "\\\""))
     }
+}
+
+/// The field of one `del` line exactly as [`drop_fields_vrl`] writes it.
+fn del_field(line: &str) -> Option<String> {
+    let path = line.strip_prefix("del(.")?.strip_suffix(')')?;
+    let field = match path.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+        Some(quoted) => {
+            let mut out = String::new();
+            let mut chars = quoted.chars();
+            while let Some(c) = chars.next() {
+                out.push(if c == '\\' { chars.next()? } else { c });
+            }
+            out
+        }
+        None => path.to_string(),
+    };
+    (!field.is_empty() && format!("del(.{})", vrl_path(&field)) == line).then_some(field)
+}
+
+fn stream_hash(org: &str, stream: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{org}\n{stream}"));
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -809,12 +918,16 @@ mod tests {
         let id = advisor_pipeline_id("acme", "app");
         assert_eq!(id, advisor_pipeline_id("acme", "app"));
         assert_ne!(id, advisor_pipeline_id("acme", "app2"));
-        let mut pipeline = advisor_pipeline(&id, "acme", "app", two.clone());
+        let keep_only = AdvisorShape {
+            condition: Some(two.clone()),
+            function: None,
+        };
+        let mut pipeline = advisor_pipeline(&id, "acme", "app", &keep_only);
         pipeline.validate().unwrap();
         assert_eq!(pipeline.name, "advisor-drop-app");
         assert_eq!(
-            advisor_condition(&pipeline, "acme", "app"),
-            Some(two.clone())
+            advisor_shape(&pipeline, "acme", "app"),
+            Some(keep_only.clone())
         );
         for (record, kept) in [
             (json!({}), true),
@@ -826,15 +939,85 @@ mod tests {
         ] {
             assert_eq!(two.evaluate(&record_of(record.clone())), kept, "{record}");
         }
-        assert_eq!(advisor_condition(&pipeline, "acme", "other"), None);
+        assert_eq!(advisor_shape(&pipeline, "acme", "other"), None);
         pipeline.nodes[1].is_disabled = true;
-        assert_eq!(advisor_condition(&pipeline, "acme", "app"), None);
+        assert_eq!(advisor_shape(&pipeline, "acme", "app"), None);
         pipeline.nodes[1].is_disabled = false;
         pipeline.edges.push(Edge::new(
             "advisor-source".into(),
             "advisor-destination".into(),
         ));
-        assert_eq!(advisor_condition(&pipeline, "acme", "app"), None);
+        assert_eq!(advisor_shape(&pipeline, "acme", "app"), None);
+    }
+
+    #[test]
+    fn the_advisor_pipeline_runs_its_drop_fields_function_after_the_keep_condition() {
+        let keep = advisor_pipeline_condition(
+            None,
+            &rows(vec![term("level", Operator::EqualTo, json!("debug"))]),
+        )
+        .unwrap();
+        let name = advisor_function_name("acme", "app");
+        assert_eq!(name, "advisor_drop_fields_app");
+        let colon = advisor_function_name("acme", "k8s:app");
+        assert!(colon.starts_with(ADVISOR_FUNCTION_PREFIX) && !colon.contains(':'));
+        for shape in [
+            AdvisorShape {
+                condition: None,
+                function: Some(name.clone()),
+            },
+            AdvisorShape {
+                condition: Some(keep.clone()),
+                function: Some(name.clone()),
+            },
+        ] {
+            let mut pipeline = advisor_pipeline("p1", "acme", "app", &shape);
+            pipeline.validate().unwrap();
+            assert_eq!(pipeline.edges.len(), pipeline.nodes.len() - 1);
+            assert_eq!(advisor_shape(&pipeline, "acme", "app"), Some(shape));
+        }
+        let both = AdvisorShape {
+            condition: Some(keep),
+            function: Some(name),
+        };
+        let mut swapped = advisor_pipeline("p1", "acme", "app", &both);
+        swapped.nodes.swap(1, 2);
+        assert_eq!(
+            advisor_shape(&swapped, "acme", "app"),
+            None,
+            "the function runs after the condition"
+        );
+        let mut other = advisor_pipeline("p1", "acme", "app", &both);
+        if let NodeData::Function(f) = &mut other.nodes[2].data {
+            f.name = "someone_elses".into();
+        }
+        assert_eq!(advisor_shape(&other, "acme", "app"), None);
+        let source_only = advisor_pipeline("p1", "acme", "app", &AdvisorShape::default());
+        assert_eq!(advisor_shape(&source_only, "acme", "app"), None);
+    }
+
+    #[test]
+    fn a_drop_fields_body_is_read_back_only_while_it_holds_nothing_but_the_advisors_lines() {
+        let fields = vec![
+            "trace_id".to_string(),
+            "request.headers".to_string(),
+            "a\\\"b".to_string(),
+        ];
+        let body = drop_fields_vrl(&fields);
+        assert_eq!(
+            body,
+            "del(.trace_id)\ndel(.\"request.headers\")\ndel(.\"a\\\\\\\"b\")"
+        );
+        assert_eq!(drop_fields_of(&body), Some(fields.clone()));
+        assert_eq!(
+            drop_fields_of(&format!("{body} \n .")),
+            Some(fields),
+            "the trailing dot the function save appends is not a line"
+        );
+        assert_eq!(drop_fields_of("del(.a)\n.b = 1"), None);
+        assert_eq!(drop_fields_of("del(.a) ?? null"), None);
+        assert_eq!(drop_fields_of("del(.\"plain\")"), None);
+        assert_eq!(drop_fields_of(" \n ."), None);
     }
 
     #[test]

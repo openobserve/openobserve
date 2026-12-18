@@ -438,7 +438,7 @@ fn not_found() -> ApproveError {
 }
 
 /// The org MCP connection to add, refused when the run has it, cannot take one more, or it is
-/// not an MCP connection of the org.
+/// not a turned-on MCP connection of the org.
 async fn new_connection(
     seams: &SavedSeams<'_>,
     run: &RunRow,
@@ -462,22 +462,17 @@ async fn new_connection(
         .connections
         .toolset(&run.org, connection_id)
         .await?;
-    match found {
-        Some((name, true)) => Ok(AutoResolveConnectionRef {
-            id: connection_id.to_string(),
-            name,
-            removed: false,
-        }),
-        Some((name, false)) => {
-            let connection = AutoResolveConnectionRef {
-                id: connection_id.to_string(),
-                name,
-                removed: false,
-            };
-            let refusal = super::ConnectionRefusal::NotMcp { connection };
-            Err(ApproveError::Refused(refusal.to_string()))
-        }
-        None => Err(ApproveError::Refused(GONE.to_string())),
+    let Some((name, fit)) = found else {
+        return Err(ApproveError::Refused(GONE.to_string()));
+    };
+    let connection = AutoResolveConnectionRef {
+        id: connection_id.to_string(),
+        name,
+        removed: false,
+    };
+    match super::ConnectionRefusal::unusable(connection.clone(), fit) {
+        Some(refusal) => Err(ApproveError::Refused(refusal.to_string())),
+        None => Ok(connection),
     }
 }
 

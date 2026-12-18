@@ -268,9 +268,9 @@ pub async fn set(
 
 /// Removes this node's cached metrics results of an org: the disk files, then their index entries.
 pub async fn remove_org_results(org_id: &str) -> Result<()> {
-    let dirs = infra::cache::file_data::disk::get_dirs().await;
+    let root = infra::cache::file_data::disk::get_dir().await;
     let org = org_id.to_string();
-    let files = tokio::task::spawn_blocking(move || org_result_files(&dirs, &org))
+    let files = tokio::task::spawn_blocking(move || org_result_files(&root, &org))
         .await
         .map_err(|e| Error::Message(format!("cache file scan task: {e}")))??;
     let mut keys = Vec::with_capacity(files.len());
@@ -721,25 +721,22 @@ fn key_size(key: &str, index: &MetricsIndexCache) -> usize {
 }
 
 /// `(path, cache key)` of each metrics result file of the org under any of the cache dirs.
-fn org_result_files(dirs: &[String], org_id: &str) -> Result<Vec<(String, String)>> {
-    let mut files = Vec::new();
-    for root in dirs {
-        let root = root.trim_end_matches('/');
-        let dir = format!("{root}/metrics_results/{org_id}");
-        let found = match config::utils::file::scan_files(&dir, "pb", None) {
-            Ok(found) => found,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(Error::Message(format!("scan {dir}: {e}"))),
-        };
-        let prefix = format!("{root}/");
-        for path in found {
-            if let Some(key) = path.strip_prefix(&prefix) {
-                let key = key.to_string();
-                files.push((path, key));
-            }
-        }
-    }
-    Ok(files)
+fn org_result_files(root: &str, org_id: &str) -> Result<Vec<(String, String)>> {
+    let root = root.trim_end_matches('/');
+    let dir = format!("{root}/metrics_results/{org_id}");
+    let found = match config::utils::file::scan_files(&dir, "pb", None) {
+        Ok(found) => found,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(Error::Message(format!("scan {dir}: {e}"))),
+    };
+    let prefix = format!("{root}/");
+    Ok(found
+        .into_iter()
+        .filter_map(|path| {
+            let key = path.strip_prefix(&prefix)?.to_string();
+            Some((path, key))
+        })
+        .collect())
 }
 
 fn remove_result_paths(paths: &[String]) -> Result<()> {
@@ -1403,7 +1400,7 @@ mod tests {
     }
 
     #[test]
-    fn test_org_result_files_covers_every_cache_subdirectory() {
+    fn test_org_result_files_finds_only_the_org() {
         let root = std::env::temp_dir().join(format!(
             "o2-metrics-org-files-{}-{}",
             std::process::id(),
@@ -1412,19 +1409,14 @@ mod tests {
         let root = root.to_str().unwrap().to_string();
         for file in [
             "metrics_results/t1/2026/01/01/00/a.pb",
-            "d2/metrics_results/t1/2026/01/01/00/b.pb",
-            "d2/metrics_results/t10/2026/01/01/00/c.pb",
+            "metrics_results/t1/2026/01/01/00/b.pb",
+            "metrics_results/t10/2026/01/01/00/c.pb",
         ] {
             let path = std::path::Path::new(&root).join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"x").unwrap();
         }
-        let dirs = [
-            format!("{root}/"),
-            format!("{root}/d2/"),
-            format!("{root}/d3/"),
-        ];
-        let found = org_result_files(&dirs, "t1");
+        let found = org_result_files(&format!("{root}/"), "t1");
         std::fs::remove_dir_all(&root).unwrap();
         let mut keys: Vec<String> = found.unwrap().into_iter().map(|(_, key)| key).collect();
         keys.sort();

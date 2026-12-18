@@ -4343,6 +4343,8 @@ export class AlertsPage {
      * @returns {Promise<string>}
      */
     async getMeasureColumnSelectedValue() {
+        // A new metrics alert opens on its sentence, which hides the measure row; showing the rows leaves the query as is.
+        await showAlertQueryRows(this.page);
         const trigger = this.page
             .locator('button[name="query_condition.aggregation.having.column"]:visible')
             .first();

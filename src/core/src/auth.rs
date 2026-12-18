@@ -506,7 +506,7 @@ where
             None => {
                 // Route not yet in ROUTE_PERMISSIONS table.
                 // Root users bypass in check_permissions; non-root users are denied
-                // via is_allowed with empty method/o2_type/org_id.
+                // via try_is_allowed with empty method/o2_type/org_id.
                 log::warn!(
                     "route missing from ROUTE_PERMISSIONS: {method} {path} — non-root users will be denied"
                 );

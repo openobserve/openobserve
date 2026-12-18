@@ -4,6 +4,17 @@ import { expect } from "@playwright/test";
 const {
   getOrgIdentifier,
 } = require("../../playwright-tests/utils/cloud-auth.js");
+import {
+  goToAlertSection,
+  openAlertAdvancedTab,
+  selectAlertStreamName,
+  selectAlertStreamType,
+  settleIntoView,
+} from "./alertSectionHelpers.js";
+import { selectOSelectOption } from "./oselectHelpers.js";
+
+const CHECK_EVERY_UNIT = '[data-test="alert-check-every-unit-select"]';
+const COMPARE_UNIT = '[data-test="multi-time-range-offset-unit"]';
 
 /**
  * AlertFormRegressionPage — the alert form fields the bug-fix regression specs drive (schedule, preview, save).
@@ -13,32 +24,25 @@ export class AlertFormRegressionPage {
     this.page = page;
     this.submit = page.locator('[data-test="add-alert-submit-btn"]');
     this.queryEditor = page.locator('[data-test="query-editor"]:visible');
-    this.checkEvery = page.getByRole("spinbutton", {
-      name: "Check every",
-      exact: true,
-    });
-    this.checkEveryUnit = page.getByRole("combobox", {
-      name: "Check every unit",
-    });
-    this.cron = page.getByRole("textbox", { name: "Cron", exact: true });
+    this.checkEvery = page.locator('[data-test="alert-check-every-input-field"]');
+    this.cron = page.locator('[data-test="alert-cron-input-field"]');
     this.streamTrigger = page.locator(
       '[data-test="add-alert-stream-name-select-dropdown-trigger"]',
     );
-    this.lookBack = page.locator(
-      '[data-test="alert-settings-period-input-field"]',
-    );
+    // A count alert opens on its sentence, whose look back replaces the hidden builder one.
+    this.lookBack = page
+      .locator(
+        '[data-test="add-alert-intent-slot-window-field"], [data-test="alert-settings-period-input-field"]',
+      )
+      .filter({ visible: true });
+    this.previewVerdict = page.locator('[data-test="add-alert-rail-verdict"]');
     this.previewQueryFailed = page.locator(
-      '[data-test="add-alert-preview-query-failed"]',
+      '[data-test="alert-preview-chart"] [data-test="query-error-state"]',
     );
-    this.advancedTab = page.locator('[data-test="add-alert-tab-advanced"]');
     this.addCompareWindow = page.locator(
       '[data-test="multi-time-range-alerts-add-btn"]',
     );
-    this.compareWindowButtons = page.locator('[data-test="date-time-btn"]');
-    this.customDuration = page.getByRole("spinbutton", {
-      name: "Duration",
-      exact: true,
-    });
+    this.compareWindows = page.locator('[data-test="add-alert-compare-window"]');
     this.importRenameInput = page.locator(
       '[data-test="alert-import-name-input"]',
     );
@@ -100,18 +104,22 @@ export class AlertFormRegressionPage {
     await expect(this.submit).toBeVisible();
   }
 
-  async openNewAlert({ folder = "default" } = {}) {
+  /** A new logs alert on `stream`; the schedule section stays locked until a stream is picked. */
+  async openNewAlert({ folder = "default", stream } = {}) {
     await this.page.goto(
       `/web/alerts?org_identifier=${getOrgIdentifier()}&action=add&folder=${folder}`,
     );
     await expect(this.submit).toBeVisible({ timeout: 30000 });
+    await selectAlertStreamType(this.page, "logs");
+    await selectAlertStreamName(this.page, stream);
+    await goToAlertSection(this.page, "condition");
     await expect(this.checkEvery).toBeVisible({ timeout: 30000 });
   }
 
-  async selectCheckEveryUnit(label) {
-    await this.checkEveryUnit.click();
-    await this.page.getByRole("option", { name: label, exact: true }).click();
-    await expect(this.checkEveryUnit).toContainText(label);
+  /** `unit` is the option label (Minutes, Hours, Cron); the option values are the same words in lower case. */
+  async selectCheckEveryUnit(unit) {
+    await settleIntoView(this.page, this.page.locator(CHECK_EVERY_UNIT));
+    await selectOSelectOption(this.page, CHECK_EVERY_UNIT, unit.toLowerCase());
   }
 
   async setCheckEvery(value, unit) {
@@ -133,11 +141,8 @@ export class AlertFormRegressionPage {
     await expect(this.lookBack).toHaveValue(String(minutes));
   }
 
-  /** The verdict is looked up page-wide so the check does not depend on the preview card's test id. */
   async expectPreviewVerdict() {
-    await expect(this.page.getByText(/WOULD (NOT )?TRIGGER/i)).toHaveCount(1, {
-      timeout: 60000,
-    });
+    await expect(this.previewVerdict).toHaveCount(1, { timeout: 60000 });
   }
 
   /** Resolves once the preview's streamed search for a query containing `fragment` has fully arrived. */
@@ -152,32 +157,37 @@ export class AlertFormRegressionPage {
   }
 
   async expectNoPreviewVerdict() {
-    await expect(this.page.getByText(/WOULD (NOT )?TRIGGER/i)).toHaveCount(0, {
-      timeout: 10000,
-    });
+    await expect(this.previewVerdict).toHaveCount(0, { timeout: 10000 });
   }
 
   async expectPreviewQueryFailed() {
     await expect(this.previewQueryFailed).toBeVisible({ timeout: 60000 });
   }
 
-  /** Adds a Compare with Past window and types `minutes` into its Custom box. */
+  /** Adds a Compare with Past window and sets it to `minutes` minutes (amount box plus the minute unit). */
   async addCompareWindowWithCustomMinutes(minutes) {
-    await this.advancedTab.click();
+    await openAlertAdvancedTab(this.page);
+    const before = await this.compareWindows.count();
     await expect(this.addCompareWindow).toBeVisible({ timeout: 20000 });
     await this.addCompareWindow.click();
-    const windowButton = this.compareWindowButtons.last();
-    await windowButton.click();
-    await this.customDuration.fill(String(minutes));
-    await this.page.keyboard.press("Escape");
-    await expect(windowButton).toContainText(`Past ${minutes} Minutes`);
+    await expect(this.compareWindows).toHaveCount(before + 1);
+    const row = this.compareWindows.last();
+    await selectOSelectOption(this.page, COMPARE_UNIT, "m", { scope: row });
+    const amount = row.locator('[data-test="multi-time-range-offset-input-field"]');
+    await amount.fill(String(minutes));
+    await amount.blur();
+    await this.expectCompareWindowMinutes(minutes);
   }
 
-  async expectCompareWindow(label) {
-    await this.advancedTab.click();
-    await expect(this.compareWindowButtons.last()).toContainText(label, {
-      timeout: 20000,
-    });
+  async expectCompareWindowMinutes(minutes) {
+    await openAlertAdvancedTab(this.page);
+    const row = this.compareWindows.last();
+    await expect(
+      row.locator('[data-test="multi-time-range-offset-input-field"]'),
+    ).toHaveValue(String(minutes), { timeout: 20000 });
+    await expect(
+      row.locator('[data-test="multi-time-range-offset-unit-trigger"]'),
+    ).toHaveAttribute("data-test-selected-value", "m");
   }
 
   async expectImportRenameBox() {
