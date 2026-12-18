@@ -180,12 +180,24 @@
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { defineComponent, watch, onMounted, inject, ref, computed, markRaw, PropType } from "vue";
+import {
+  defineComponent,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  inject,
+  ref,
+  computed,
+  markRaw,
+  toRaw,
+  PropType,
+} from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import { useLoading } from "@/composables/useLoading";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import StreamFieldSelect from "@/components/dashboards/addPanel/StreamFieldSelect.vue";
 import LeftJoinSvg from "@/components/icons/LeftJoinSvg.vue";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
@@ -304,6 +316,7 @@ export default defineComponent({
     const modelValueModel = computed(() => props.modelValue);
 
     const streamOptions = ref<StreamOption[]>([]);
+    let closed = false;
     const operationOptions = [...JOIN_OPERATIONS];
     const operationSelectOptions = operationOptions.map((op) => ({
       label: raw(op),
@@ -437,6 +450,7 @@ export default defineComponent({
     async function fetchStreamList(streamType: string): Promise<void> {
       try {
         const response = (await getStreams(streamType, false)) as GetStreamsResponse;
+        if (closed) return;
 
         streamOptions.value = response.list.map((stream: StreamListEntry): StreamOption => ({
           label: raw(stream.name),
@@ -525,12 +539,29 @@ export default defineComponent({
       loadStreamsListBasedOnType();
     });
 
+    // A list landing after the popup closed would switch the join unseen, with no watcher left to clear its clauses.
+    onBeforeUnmount(() => {
+      closed = true;
+    });
+
     /**
      * Watch stream type changes and reload stream list
      */
     watch(currentStreamType, async () => {
       await loadStreamsListBasedOnType();
     });
+
+    // Chart and clause fields name this stream by alias and may read columns the new one lacks.
+    // Its schema lands only after this change, so they all go, as when the join is removed.
+    watch(
+      () => [toRaw(props.modelValue), props.modelValue.stream, currentStreamType.value] as const,
+      ([join], [previousJoin]) => {
+        const alias = props.modelValue.streamAlias;
+        if (join !== previousJoin || !alias) return;
+        const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+        dropJoinAliasFields(query, alias);
+      },
+    );
 
     return {
       t,
