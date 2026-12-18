@@ -24,7 +24,7 @@ test.describe('Agent Graph keeps the latest window\'s agents (ENT#2642)', { tag:
     await page.route(/\/api\/[^/]+\/gen_ai\/agents(\?|$)/, async (route) => {
       const url = new URL(route.request().url());
       const span = Number(url.searchParams.get('end_time')) - Number(url.searchParams.get('start_time'));
-      // The stream picker's busiest-agent probe always reads the last 24 h, whatever range is picked.
+      // The default-stream lookup (busiest agent stream) always reads the last 24 h, whatever range is picked.
       if (span === busiestStreamProbeSpan) return route.fulfill({ json: { agents: [fresh], total: 1 } });
       windows.push(span);
       if (windows.length === 1) {
