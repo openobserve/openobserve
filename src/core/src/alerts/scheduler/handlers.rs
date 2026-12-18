@@ -3886,11 +3886,6 @@ async fn handle_alert_triggers(
         return Ok(());
     }
 
-    // Taken once per evaluation: every exit below stores it cleared unless its send reached
-    // nobody. AutoResolve starts no run on a firing that only retries such a send.
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
-    let retries_delivery = trigger_data.take_retrying_delivery();
-
     // The delay in processing the trigger from the time it was supposed to run
     let (processing_delay, _use_period) = if trigger.next_run_at == 0 {
         (0, true)
@@ -4143,6 +4138,11 @@ async fn handle_alert_triggers(
 
         return Err(err);
     }
+
+    // Taken once the query has answered, so a failed evaluation leaves it stored; every exit below
+    // stores it cleared unless its send reached nobody. AutoResolve starts no run on such a retry.
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    let retries_delivery = trigger_data.take_retrying_delivery();
 
     #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
     let mut trigger_results = result.unwrap();

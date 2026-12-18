@@ -264,8 +264,7 @@ async fn incident_readable(
 }
 
 /// What a person's run works on, from the ids a start body carries; blank ids count as absent.
-/// A run is told its incident's analysis or its alert's query, so it needs read on that subject;
-/// one the caller may not read is refused like a missing one.
+/// It needs read on that subject; one the caller may not read is refused like a missing one.
 async fn run_subject(
     org_id: &str,
     user_id: &str,

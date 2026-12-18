@@ -590,6 +590,11 @@ mod tests {
         let mut re_enabled = next(&first);
         re_enabled.clear_delivery();
         assert!(!re_enabled.take_retrying_delivery(), "a re-enabled alert");
+
+        // A query that kept failing checked no firing, so what it resets leaves the send owed.
+        let mut query_failed = next(&first);
+        query_failed.reset();
+        assert!(next(&query_failed).take_retrying_delivery());
     }
 
     #[test]
