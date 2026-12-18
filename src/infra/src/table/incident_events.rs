@@ -274,11 +274,8 @@ pub async fn reconstruct_if_empty(
 
     let txn = db.begin().await?;
 
-    let row = incident_events::Entity::find()
-        .filter(incident_events::Column::OrgId.eq(org_id))
-        .filter(incident_events::Column::IncidentId.eq(incident_id))
-        .one(&txn)
-        .await?;
+    // Locked like an append, so a comment landing mid-rebuild waits instead of being overwritten.
+    let row = locked_row(&txn, org_id, incident_id).one(&txn).await?;
 
     // Only touch rows that are genuinely empty. Anything with surviving events is left
     // alone — a partial rebuild must never displace real history.
