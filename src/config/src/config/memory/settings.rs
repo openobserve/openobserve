@@ -102,12 +102,6 @@ pub struct DataFusion {
         help = "Share of the memory budget for the DataFusion file statistics cache on queriers: an integer 0-100."
     )]
     pub file_stat_ratio: u32,
-    #[env_config(
-        name = "ZO_MEMORY_RATIO_STREAMING_AGGS_CACHE",
-        default = 1,
-        help = "Share of the memory budget for the streaming aggs cache metadata (cache file lists and partition plans) on queriers: an integer 0-100."
-    )]
-    pub streaming_aggs_ratio: u32,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -360,7 +354,6 @@ fn consumer_setting(
         MemoryConsumer::BloomFooterCache => memory.index.bloom_footer_ratio,
         MemoryConsumer::MetricsResultCache => memory.metrics.result_ratio,
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
-        MemoryConsumer::StreamingAggsCache => memory.datafusion.streaming_aggs_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
         MemoryConsumer::SelfReporting => memory.self_reporting.ratio,
         #[cfg(feature = "enterprise")]
@@ -617,7 +610,6 @@ mod tests {
             (BloomFooterCache, "1"),
             (MetricsResultCache, "1"),
             (IndexResultCache, "0"),
-            (StreamingAggsCache, "1"),
             (MemoryQueue, "1"),
             (SelfReporting, "5"),
             #[cfg(feature = "enterprise")]

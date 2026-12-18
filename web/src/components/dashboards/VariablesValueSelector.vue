@@ -180,11 +180,12 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODate from "@/lib/forms/Date/ODate.vue";
 import { isInvalidDate } from "@/utils/date";
 import { addLabelGroupToSQlQuery, addLabelsToSQlQuery } from "@/utils/query/sqlUtils";
-import { b64EncodeUnicode, escapeSingleQuotes, generateTraceContext } from "@/utils/zincutils";
+import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { escapeSqlLiteral, escapeSqlLiteralList } from "@/utils/queryUtils";
 import { buildVariablesDependencyGraph } from "@/utils/dashboard/variables/variablesDependencyUtils";
 import {
   normalizeVariableSyntax,
-  replaceVariablePlaceholders,
+  replaceSqlVariablePlaceholders,
   formatDateVariable,
 } from "@/utils/dashboard/variables/variablesUtils";
 import {
@@ -1183,7 +1184,12 @@ export default defineComponent({
         props.selectedTimeDate?.end_time?.getTime?.(),
       ],
       ([start, end], [prevStart, prevEnd]) => {
-        if (!start || !end || !prevStart || !prevEnd) return;
+        if (!start || !end) return;
+        // The first valid range starts the loads checkAndLoadPendingVariables held back.
+        if (!prevStart || !prevEnd) {
+          checkAndLoadPendingVariables();
+          return;
+        }
         if (start === prevStart && end === prevEnd) return;
         reloadQueryVariablesForTimeRange();
       },
@@ -2233,6 +2239,12 @@ export default defineComponent({
             return true;
           }
 
+          // With no field there is nothing to ask for, and no query can be built for a typed search.
+          if (!variableObject.query_data?.field) {
+            markLoadEnded(variableObject);
+            return true;
+          }
+
           try {
             const queryContext: any = await buildQueryContext(variableObject, searchText);
 
@@ -2292,6 +2304,13 @@ export default defineComponent({
     // Load variables that are marked as pending by the manager
     checkAndLoadPendingVariables = () => {
       if (!useManager) return;
+      // Loading now would skip and clear the pending flag; the range watcher loads it once the range is valid.
+      if (
+        isInvalidDate(props.selectedTimeDate?.start_time) ||
+        isInvalidDate(props.selectedTimeDate?.end_time)
+      ) {
+        return;
+      }
 
       variablesData.values.forEach((variable: any, index: number) => {
         // Only load query_values type that are marked as pending and not currently loading
@@ -2330,7 +2349,7 @@ export default defineComponent({
       let dummyQuery: string;
 
       if (searchText) {
-        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSingleQuotes(searchText.trim())}')`;
+        dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}" WHERE str_match(${resolvedField}, '${escapeSqlLiteral(searchText.trim())}')`;
       } else {
         dummyQuery = `SELECT ${timestamp_column} FROM "${resolvedStream}"`;
       }
@@ -2389,25 +2408,25 @@ export default defineComponent({
       // Normalize spaces inside variable syntax before replacement
       queryContext = normalizeVariableSyntax(queryContext);
 
-      queryContext = replaceVariablePlaceholders(
+      queryContext = replaceSqlVariablePlaceholders(
         queryContext,
         variablesByName.keys(),
-        ({ name, quoted, format }) => {
+        ({ name, quoted, format, sides }) => {
           const variable = variablesByName.get(name);
           // an unloaded variable keeps its placeholder rather than resolving as a shorter name
           if (!variable.isVariablePartialLoaded) return undefined;
 
           const resolved = resolveQueryVariableValue(variable);
           if (Array.isArray(resolved)) {
-            const values = resolved.map((value: string) => escapeSingleQuotes(value));
+            const values = resolved.map((value: string) => String(value ?? ""));
             // '$name' already supplies the outer quotes: '$name' -> 'a', 'b'
             return quoted
-              ? values.join("', '")
-              : values.map((value: any) => `'${value}'`).join(", ");
+              ? escapeSqlLiteralList(values, sides)
+              : values.map((value) => `'${escapeSqlLiteral(value)}'`).join(", ");
           }
           if (resolved === null || resolved === undefined) return undefined;
           // a date variable passes its effective format, like a scalar value
-          return `${escapeSingleQuotes(formatDateVariable(variable, format) ?? resolved)}`;
+          return escapeSqlLiteral(String(formatDateVariable(variable, format) ?? resolved), sides);
         },
       );
 

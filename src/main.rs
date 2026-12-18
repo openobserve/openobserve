@@ -58,9 +58,24 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
-async fn flush_audit() {
+/// Runs before the WAL flush and the cluster leave: usage and audit rows go to this node's WAL.
+async fn flush_usage_and_audit() {
+    let deadline = usage_reporting::SHUTDOWN_FLUSH_DEADLINE;
     #[cfg(feature = "enterprise")]
-    audit::flush().await;
+    {
+        let buffered = audit::buffered_len().await;
+        // Spawned so the deadline never cancels it: a dropped flush loses the batch it had taken.
+        let audit_flush = tokio::time::timeout(deadline, tokio::spawn(audit::flush()));
+        let ((), audit_flush) = tokio::join!(usage_reporting::flush(deadline), audit_flush);
+        if audit_flush.is_err() {
+            log::warn!(
+                "[AUDIT] shutdown flush did not finish in {}s, up to {buffered} audit rows may be unpublished",
+                deadline.as_secs()
+            );
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    usage_reporting::flush(deadline).await;
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -254,6 +269,12 @@ async fn run() -> Result<(), anyhow::Error> {
                         "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
                     );
                 }
+                let passthrough = &ai.passthrough_headers;
+                if let Some(warning) =
+                    o2_enterprise::enterprise::common::config::Ai::passthrough_warning(passthrough)
+                {
+                    log::warn!("[AI] {warning}");
+                }
                 openobserve_api_management::request::ai::grants::register_grant_check();
             }
 
@@ -287,8 +308,7 @@ async fn run() -> Result<(), anyhow::Error> {
             db::service_versions::wait_for_active_flushes().await;
             job_stopped_tx.send(()).ok();
 
-            // local usage rows must land in the WAL before it is flushed
-            usage_reporting::flush(usage_reporting::SHUTDOWN_FLUSH_DEADLINE).await;
+            flush_usage_and_audit().await;
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
             #[cfg(feature = "enterprise")]
@@ -429,8 +449,6 @@ async fn run() -> Result<(), anyhow::Error> {
         let result = tracer_provider.shutdown();
         log::info!("Tracer provider shutdown result: {result:?}");
     }
-
-    flush_audit().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]

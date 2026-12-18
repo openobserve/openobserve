@@ -595,8 +595,8 @@ pub struct InstallationCaError {
     pub message: String,
 }
 
-/// The installation status root users read. Every key is always present: only `enabled` and `tls`
-/// are filled unless built-in TLS is on, and `listeners` is then empty.
+/// Every key is always present: only `enabled` and `tls` are filled unless built-in TLS is on, and
+/// `listeners` is then empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DomainInstallationView {
     /// Custom domains are on, in either mode.
@@ -617,6 +617,32 @@ pub struct DomainInstallationView {
     pub visitor_addresses_visible: Option<bool>,
     pub probe_mode: Option<String>,
     pub next_check_at: Option<i64>,
+}
+
+/// `can_act` is false for readers other than root and `_meta` admins, whose view blanks what names
+/// OpenObserve's servers or other orgs: listener nodes and addresses, the lease, the CA error text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DomainInstallationResponse {
+    #[serde(flatten)]
+    pub view: DomainInstallationView,
+    pub can_act: bool,
+}
+
+impl DomainInstallationResponse {
+    pub fn new(mut view: DomainInstallationView, can_act: bool) -> Self {
+        if !can_act {
+            for listener in &mut view.listeners {
+                listener.node.clear();
+                listener.address.clear();
+            }
+            view.lease = None;
+            // Raw ACME text, such as a rate-limit error, can name other orgs' hostnames.
+            if let Some(error) = &mut view.last_ca_error {
+                error.message.clear();
+            }
+        }
+        Self { view, can_act }
+    }
 }
 
 fn default_snooze_hours() -> i64 {
@@ -1480,5 +1506,63 @@ mod tests {
             );
         }
         assert_eq!(json["listeners"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_caller_who_cannot_act_reads_the_same_keys_without_servers_or_ca_text() {
+        let view = DomainInstallationView {
+            enabled: true,
+            tls: "built_in".to_string(),
+            target: Some("domains.example.com".to_string()),
+            not_ready_reason: Some("no_listener".to_string()),
+            target_resolves: Some(true),
+            wildcard_resolves: Some(false),
+            target_certificate_expires_at: Some(5),
+            key_check: Some(InstallationKeyCheck::Ok),
+            epoch: Some(InstallationEpoch {
+                configured: 1,
+                stored: 1,
+            }),
+            listeners: vec![InstallationListener {
+                node: "o2-router-0".to_string(),
+                address: "10.0.0.7".to_string(),
+                last_seen_at: 2,
+                certs_loaded: 3,
+                last_sync_at: 4,
+                private_peers_only: false,
+            }],
+            lease: Some(InstallationLease {
+                owner: Some("o2-router-0".to_string()),
+                expires_at: Some(9),
+            }),
+            last_validation_at: Some(6),
+            last_ca_error: Some(InstallationCaError {
+                at: 7,
+                message: "too many certificates for other-org.example.net".to_string(),
+            }),
+            visitor_addresses_visible: Some(true),
+            probe_mode: Some("dns".to_string()),
+            next_check_at: Some(8),
+        };
+
+        let full =
+            serde_json::to_value(DomainInstallationResponse::new(view.clone(), true)).unwrap();
+        let reduced = serde_json::to_value(DomainInstallationResponse::new(view, false)).unwrap();
+
+        assert_eq!(full["can_act"], true);
+        assert_eq!(full["listeners"][0]["address"], "10.0.0.7");
+        assert_eq!(reduced["can_act"], false);
+        let keys =
+            |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&full), keys(&reduced));
+        assert_eq!(keys(&full).len(), 17);
+        let text = reduced.to_string();
+        for secret in ["o2-router-0", "10.0.0.7", "other-org.example.net"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+        assert_eq!(reduced["lease"], serde_json::Value::Null);
+        assert_eq!(reduced["last_ca_error"]["at"], 7);
+        assert_eq!(reduced["listeners"][0]["last_sync_at"], 4);
+        assert_eq!(reduced["not_ready_reason"], "no_listener");
     }
 }

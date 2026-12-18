@@ -6,10 +6,12 @@
        (OForm*); the parent AddFunction.vue provides the <OForm> context they
        inject — which is what lets the title live in the #title slot. -->
   <!-- Embedded (workflow NDV): the host panel owns the title, close (×) and
-       navigation, so drop this component's own back chevron + "Add Function"
+       navigation, so drop this component's own back chevron + Add/Edit Function
        subtitle — they read as a competing, mid-flow page header. -->
   <OPageHeader
-    :subtitle="embedded ? undefined : t('function.addFunction')"
+    :subtitle="
+      embedded ? undefined : t(disableName ? 'function.editFunction' : 'function.addFunction')
+    "
     title-overflow="visible"
     :tabs-below="narrow"
     :back="

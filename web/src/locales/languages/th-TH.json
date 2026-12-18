@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "บางส่วนของหน้านี้ดาวน์โหลดไม่สำเร็จ โหลดหน้านี้ใหม่อีกครั้งเพื่อลองอีกครั้ง",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Showing records around a line: run the query to return to results",
     "autoRunStaleTooltip": "Run the query to update results",
     "searchCancelledNotice": "Search cancelled.",
+    "invalidQueryInLink": "ไม่สามารถอ่านคิวรีของลิงก์นี้ได้ จึงไม่ได้นำมาใช้ โปรดขอลิงก์ใหม่จากผู้ส่ง",
     "linePermalink": {
       "disabledFunction": "Turn off the function to link a single line",
       "disabledTimestampRewrite": "This query rewrites the timestamp",
@@ -2116,7 +2118,31 @@
     "freeTextNoTextFields": "This stream has no text fields to search.",
     "freeTextNoTextFieldsNamed": "Not searched: {streams} (no text fields).",
     "freeTextBuildNotice": "This filter has text search; edit it in SQL.",
-    "filterNotChartableNotice": "ตัวกรองนี้ไม่สามารถสร้างกราฟในตัวสร้างได้ ตัวกรองการค้นหาของคุณไม่เปลี่ยนแปลง สลับไปที่ {custom} เพื่อสร้างกราฟ"
+    "filterNotChartableNotice": "ตัวกรองนี้ไม่สามารถสร้างกราฟในตัวสร้างได้ ตัวกรองการค้นหาของคุณไม่เปลี่ยนแปลง สลับไปที่ {custom} เพื่อสร้างกราฟ",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "ฐานข้อมูล",
+      "net": "เครือข่าย",
+      "trace": "การติดตาม",
+      "messaging": "การส่งข้อความ",
+      "k8s": "Kubernetes",
+      "container": "คอนเทนเนอร์",
+      "cloud": "คลาวด์",
+      "process": "โพรเซส",
+      "runtime": "รันไทม์",
+      "host": "โฮสต์",
+      "system": "ระบบ",
+      "app": "แอปพลิเคชัน",
+      "service": "บริการ",
+      "server": "เซิร์ฟเวอร์",
+      "client": "ไคลเอนต์",
+      "error": "ข้อผิดพลาด",
+      "code": "โค้ด",
+      "node": "โหนด",
+      "body": "เนื้อหา",
+      "common": "ทั่วไป",
+      "observability": "ความสามารถในการสังเกต"
+    }
   },
   "menu": {
     "alertCalibration": "การปรับเทียบการแจ้งเตือน",
@@ -5500,6 +5526,8 @@
     "add": "New stream",
     "dataRetention": "Data Retention (in days)",
     "streamNameRequired": "Stream name is required",
+    "streamNameTooLong": "ชื่อสตรีมมีได้สูงสุด {max} อักขระ",
+    "noStatsYet": "ยังไม่มีสถิติ",
     "streamTypeRequired": "Please select a stream type",
     "dataRetentionMin": "Data retention must be at least 1 day",
     "indexType": "Index Type",
@@ -6751,6 +6779,7 @@
     "uploadFile": "Upload File",
     "fromUrl": "From URL",
     "addFunction": "Add Function",
+    "editFunction": "แก้ไขฟังก์ชัน",
     "import": {
       "title": "Import Function",
       "outputMessages": "Output Messages",
@@ -13457,6 +13486,7 @@
       "createFailed": "Alert - {index}: \"{name}\" creation failed --> \n Reason: {reason}",
       "unknownError": "Unknown Error",
       "jsonStringEmpty": "JSON string is empty",
+      "nothingToImport": "เลือกไฟล์ JSON ที่ถูกต้องหรือวาง JSON เพื่อนำเข้า",
       "invalidJsonFormat": "Invalid JSON format",
       "invalidSemanticGroupFormat": "Invalid semantic group format",
       "v2ConditionFieldsRequired": "Alert - {index}: V2 condition must have column, operator, and value.",
@@ -17029,6 +17059,7 @@
       "alsoMatch": "ตรงกับ {values} ด้วย",
       "lead": "สิ่งที่ควรทราบ",
       "loading": {
+        "metric": "กำลังอ่านป้ายกำกับของ {stream}",
         "field": "กำลังอ่านเหตุการณ์ล่าสุดใน {stream} เพื่อแนะนำฟิลด์ คุณสามารถเลือกได้เลยตอนนี้",
         "label": "กำลังอ่านชุดข้อมูลล่าสุดของ {stream} เพื่อแนะนำป้ายกำกับ คุณสามารถเลือกได้เลยตอนนี้",
         "value": "กำลังอ่านค่าล่าสุดของ {field} เพื่อแนะนำค่า คุณสามารถเลือกได้เลยตอนนี้"
@@ -17055,6 +17086,7 @@
         "waitsFieldValue": "เลือกฟิลด์และค่าใน {row} ก่อน",
         "waitsLabelValue": "เลือกเลเบลและค่าใน {row} ก่อน",
         "waitsValue": "เลือกค่าใน {row} ก่อน",
+        "fieldsFailed": "ไม่สามารถโหลดป้ายกำกับของ {stream} ได้ เลือก {chip} อีกครั้งเพื่อลองใหม่",
         "waitsMeasure": "เลือกฟิลด์ใน {row} ก่อน",
         "aggOfMeasure": "{agg} ของ {measure}",
         "aggOfRate": "{agg} ของ {metric} ต่อวินาที"
@@ -19974,7 +20006,6 @@
       "empty": "ไม่มีสแปนใดตรงกับตัวกรองนี้ในช่วงเวลาที่เลือก",
       "loadFailed": "ไม่สามารถโหลดกลุ่มได้"
     },
-    "nlNeedsSql": "คำถามนี้ต้องใช้ SQL โปรดเปิดในล็อก",
     "scope": {
       "label": "ขอบเขต",
       "all": "สแปนทั้งหมด",
@@ -20099,7 +20130,9 @@
       "unreadable": "แผนภูมิไม่สามารถอ่านได้ว่าคิวรีของคุณเลือกสแปนใด",
       "shape": "แผนภูมิไม่สามารถระบุได้ว่าคิวรีนี้เลือกสแปนใด",
       "noData": "ไม่มีข้อมูล",
-      "showAllSpans": "แสดงสแปนทั้งหมดใน {stream}"
+      "showAllSpans": "แสดงสแปนทั้งหมดใน {stream}",
+      "rate": "อัตรา",
+      "errors": "ข้อผิดพลาด"
     },
     "latencyHeatmap": {
       "title": "ระยะเวลา",
@@ -20506,7 +20539,7 @@
       "cancel": "ยกเลิก",
       "changeStreamMessage": "This will also update the stream in the Traces/Spans tab and reset existing query.",
       "errorGettingFunctions": "Error while getting functions",
-      "errorPullingIndex": "Error while pulling index for selected organization{message}",
+      "errorPullingIndex": "เกิดข้อผิดพลาดขณะดึงดัชนีสำหรับองค์กรที่เลือก: {message}",
       "linkQueryUnreadable": "ไม่สามารถอ่านคิวรีในลิงก์นี้ได้",
       "errorGettingStreams": "Error while getting streams",
       "errorLoadingStreams": "Error while loading streams",
@@ -20912,7 +20945,14 @@
         "time": "ช่วงเวลา"
       }
     },
-    "drillDownShowSpans": "แสดง span"
+    "drillDownShowSpans": "แสดง span",
+    "syntaxGuide": {
+      "service": "หากต้องการค้นหาสแปนของบริการหนึ่ง ให้ใช้",
+      "duration": "หากต้องการค้นหาสแปนที่ใช้เวลา 200 มิลลิวินาทีขึ้นไป ให้ใช้",
+      "durationSql": "ระยะเวลาจัดเก็บเป็นไมโครวินาที หากต้องการค้นหาสแปนที่ใช้เวลา 1 วินาทีขึ้นไป ให้ใช้",
+      "errors": "หากต้องการค้นหาสแปนที่ล้มเหลว ให้ใช้",
+      "countByService": "หากต้องการนับสแปนต่อบริการ ให้ใช้"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} Toolsets",
@@ -21001,8 +21041,10 @@
     "groupReadsHelp": "อ่านข้อมูลเท่านั้น ไม่เปลี่ยนแปลงข้อมูล",
     "groupChanges": "เครื่องมือที่เปลี่ยนแปลงข้อมูล",
     "groupChangesHelp": "สามารถสร้าง แก้ไข หรือลบในบริการที่เชื่อมต่อได้ จึงใช้ได้เฉพาะในแชท",
-    "groupSaved": "เครื่องมือที่บันทึกไว้",
-    "groupSavedHelp": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ จึงแสดงเครื่องมือที่บันทึกไว้ครั้งล่าสุด ปิดเครื่องมือใดเพื่อหยุดใช้งาน รายการจะยังคงอยู่ที่นี่เพื่อให้เปิดกลับได้",
+    "groupSaved": "เครื่องมือที่เลือก",
+    "groupSavedHelp": "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ รายการเหล่านี้จึงเป็นเครื่องมือที่เลือกไว้จนถึงขณะนี้ ปิดใช้งานรายการใดรายการหนึ่งเพื่อหยุดใช้งาน รายการนั้นจะยังคงอยู่ที่นี่เพื่อให้คุณเปิดใช้งานอีกครั้ง",
+    "groupSavedHelpUnlisted": "ยังไม่ได้ตรวจสอบกับเซิร์ฟเวอร์ เชื่อมต่อเพื่อดูเครื่องมือทั้งหมดและสิ่งที่เครื่องมือแต่ละรายการทำ",
+    "groupSavedHelpListed": "ไม่มีเครื่องมือที่เซิร์ฟเวอร์ระบุไว้ตรงกับรายการเหล่านี้ เช่น แพตเทิร์น หรือเครื่องมือที่เซิร์ฟเวอร์นำออกไป ปิดใช้งานรายการใดรายการหนึ่งเพื่อหยุดใช้งาน รายการนั้นจะยังคงอยู่ที่นี่เพื่อให้คุณเปิดใช้งานอีกครั้ง",
     "groupOnOf": "{on} จาก {total} เปิดอยู่",
     "setAll": "ตั้งค่าทั้งหมด",
     "cannotUndo": "ไม่สามารถยกเลิกได้",
@@ -21027,6 +21069,86 @@
     "skillDefinition": "คำจำกัดความของสกิล",
     "presetParamRequired": "ต้องระบุฟิลด์นี้",
     "oauthClientCredentials": "ข้อมูลรับรองไคลเอนต์ OAuth (ไม่บังคับ)",
+    "authMethod": {
+      "label": "วิธีการยืนยันตัวตน",
+      "token": "โทเค็น",
+      "apiKey": "คีย์ API",
+      "oauthCode": "OAuth (ลงชื่อเข้าใช้ด้วย {vendor})",
+      "oauthClientCredentials": "ข้อมูลรับรองไคลเอนต์ OAuth",
+      "clientCredentialsHint": "เอเจนต์จะลงชื่อเข้าใช้ด้วย Client ID และซีเคร็ตนี้ และต่ออายุโทเค็นของตนโดยอัตโนมัติ",
+      "reconnectHint": "เมื่อผู้ให้บริการปฏิเสธรีเฟรชโทเค็นที่บันทึกไว้ ชุดเครื่องมือจะแสดง \"ต้องเชื่อมต่อใหม่\" จนกว่าคุณจะเชื่อมต่ออีกครั้ง"
+    },
+    "oauth": {
+      "title": "การเชื่อมต่อ OAuth",
+      "hint": "เชื่อมต่อด้วยแอป OAuth ที่คุณลงทะเบียนไว้กับผู้ให้บริการ เอเจนต์จะทำงานในฐานะบัญชีที่เชื่อมต่อสำหรับทุกคนในองค์กรนี้ ดังนั้นควรใช้บัญชีบริการหรือบัญชีบอทโดยเฉพาะที่มีเฉพาะสิทธิ์ที่เครื่องมือจำเป็นต้องใช้",
+      "authorizeUrl": "URL การอนุญาต",
+      "authorizeUrlRequired": "ต้องระบุ URL การอนุญาต",
+      "authorizeUrlHttps": "URL การอนุญาตต้องเป็น URL https:// ที่ถูกต้อง",
+      "tokenUrlRequired": "ต้องระบุ URL โทเค็น",
+      "clientIdRequired": "ต้องระบุ Client ID",
+      "redirectUri": "URI การเปลี่ยนเส้นทาง",
+      "redirectUriHelp": "ลงทะเบียน URL นี้เป็น URL การเปลี่ยนเส้นทาง (callback) ของแอป OAuth ของคุณ URI นี้เป็นของภูมิภาคนี้",
+      "redirectUriCopy": "คัดลอก",
+      "redirectUriFailed": "ไม่สามารถโหลด URI การเปลี่ยนเส้นทางได้",
+      "connect": "เชื่อมต่อ",
+      "reconnect": "เชื่อมต่อใหม่",
+      "disconnect": "ยกเลิกการเชื่อมต่อ",
+      "connectedAs": "เชื่อมต่อในฐานะ {name}",
+      "connected": "เชื่อมต่อแล้ว",
+      "notConnected": "ยังไม่ได้เชื่อมต่อ",
+      "reconnectRequired": "ต้องเชื่อมต่อใหม่: ผู้ให้บริการปฏิเสธการเชื่อมต่อที่บันทึกไว้",
+      "regionNote": "สถานะการเชื่อมต่อเป็นรายภูมิภาค การเชื่อมต่อและการยกเลิกการเชื่อมต่อใช้กับภูมิภาคนี้เท่านั้น ต้องเชื่อมต่อแต่ละภูมิภาคแยกกัน",
+      "changeDisconnects": "การบันทึก MCP URL, Client ID, ขอบเขต, URL การอนุญาต หรือ URL โทเค็นที่แตกต่างจากเดิมจะยกเลิกการเชื่อมต่อชุดเครื่องมือนี้",
+      "saveFirst": "บันทึกชุดเครื่องมือ แล้วเปิดอีกครั้งเพื่อเชื่อมต่อ",
+      "saveChangesFirst": "บันทึกการเปลี่ยนแปลงก่อนเชื่อมต่อ",
+      "popupBlocked": "เบราว์เซอร์ของคุณบล็อกหน้าต่างการอนุญาต โปรดอนุญาตป๊อปอัปสำหรับไซต์นี้แล้วลองอีกครั้ง",
+      "startFailed": "ไม่สามารถเริ่มการเชื่อมต่อได้ ตรวจสอบ URL การอนุญาต, Client ID และซีเคร็ต แล้วลองอีกครั้ง",
+      "authorizationDenied": "ไม่ได้รับการอนุญาตให้เข้าถึง เลือกเชื่อมต่อเพื่อลองอีกครั้ง",
+      "exchangeFailed": "ไม่สามารถดำเนินการอนุญาตให้เสร็จสมบูรณ์ได้ โปรดลองอีกครั้ง",
+      "connectedToast": "เชื่อมต่อชุดเครื่องมือแล้ว",
+      "disconnectedToast": "ยกเลิกการเชื่อมต่อชุดเครื่องมือในภูมิภาคนี้แล้ว",
+      "reloadFailed": "การเปลี่ยนแปลงเสร็จสิ้น แต่ไม่สามารถโหลดชุดเครื่องมือใหม่ได้ โปรดรีเฟรชหน้า",
+      "disconnectFailed": "ไม่สามารถยกเลิกการเชื่อมต่อชุดเครื่องมือได้ โปรดลองอีกครั้ง",
+      "callbackTitle": "กำลังเชื่อมต่อชุดเครื่องมือ",
+      "callbackWorking": "กำลังเสร็จสิ้นการเชื่อมต่อ…",
+      "callbackError": "ไม่สามารถทำการเชื่อมต่อนี้ให้เสร็จสมบูรณ์ได้ ปิดหน้าต่างนี้แล้วลองอีกครั้ง"
+    },
+    "sharedApps": {
+      "tab": "แอป OAuth ที่แชร์",
+      "tabToolsets": "ชุดเครื่องมือ",
+      "description": "ลงทะเบียนแอป OAuth หนึ่งแอปต่อผู้ให้บริการสำหรับการติดตั้งทั้งหมด จากนั้นทุกองค์กรจะเชื่อมต่อเวิร์กสเปซของตนเองผ่านแอปนี้ โดยไม่ต้องลงทะเบียนแอปของตนเอง โทเค็นจะยังคงอยู่ในแต่ละองค์กร",
+      "redirectUri": "URI การเปลี่ยนเส้นทางของภูมิภาคนี้",
+      "regionNote": "ลงทะเบียน URL นี้เป็น URL การเปลี่ยนเส้นทาง (callback) ของแอปผู้ให้บริการแต่ละราย แต่ละภูมิภาคกำหนดค่าแยกกัน: บันทึกแอปในทุกภูมิภาคด้วย URL ของภูมิภาคนั้น",
+      "allowOverride": "อนุญาตให้องค์กรใช้แอปของตนเอง",
+      "allowOverrideHint": "เมื่อปิดไว้ องค์กรจะไม่สามารถบันทึกชุดเครื่องมือด้วยแอปของตนเองสำหรับผู้ให้บริการรายใดก็ตามในรายการนี้ที่ใช้ที่อยู่เริ่มต้น แม้จะยังไม่ได้ตั้งค่าแอปของผู้ให้บริการรายนั้น ที่อยู่แบบกำหนดเองยังสามารถใช้แอปของตนเองได้ ชุดเครื่องมือที่เชื่อมต่ออยู่จะยังทำงานต่อไป",
+      "configured": "กำหนดค่าแล้ว",
+      "notConfigured": "ยังไม่ได้กำหนดค่า",
+      "setUp": "ตั้งค่า",
+      "secretKeepHint": "*** จะคงรหัสลับไคลเอ็นต์ที่จัดเก็บไว้ พิมพ์ค่าใหม่เพื่อแทนที่",
+      "saved": "บันทึกแอป {name} แล้ว",
+      "saveFailed": "ไม่สามารถบันทึกแอปได้ โปรดลองอีกครั้ง",
+      "changedSinceEdit": "แอปนี้ถูกเปลี่ยนแปลงหลังจากที่คุณเปิดไว้ ยกเลิกแล้วแก้ไขอีกครั้งเพื่อโหลดค่าล่าสุด",
+      "deleteTitle": "ลบแอป {name} หรือไม่?",
+      "deleteMessage": "ชุดเครื่องมือที่ใช้แอปนี้จะแสดงว่าต้องเชื่อมต่อใหม่ และจะไม่ส่งคำขอไปยังผู้ให้บริการใดๆ จนกว่าจะมีการตั้งค่าแอปอีกครั้งและเชื่อมต่อใหม่",
+      "deleted": "ลบแอป {name} แล้ว",
+      "deleteFailed": "ไม่สามารถลบแอปได้ โปรดลองอีกครั้ง",
+      "settingFailed": "ไม่สามารถเปลี่ยนการตั้งค่าได้ โปรดลองอีกครั้ง",
+      "loadFailed": "ไม่สามารถโหลดแอป OAuth ที่แชร์ได้",
+      "use": {
+        "shared": "ใช้แอปของการติดตั้งนี้",
+        "own": "ใช้แอปของเราเอง",
+        "sharedNote": "เชื่อมต่อผ่านแอป {vendor} ของการติดตั้งนี้",
+        "needsAdmin": "ผู้ดูแลระบบต้องตั้งค่าแอป {vendor} สำหรับการติดตั้งนี้",
+        "sharedHelp": "แอป {vendor} ของการติดตั้งนี้ตั้งค่าแล้ว เลือกเชื่อมต่อและลงชื่อเข้าใช้ด้วยบัญชีเฉพาะ",
+        "ownRefused": "การติดตั้งนี้ไม่อนุญาตให้ใช้แอป {vendor} ของตนเองที่ URL เริ่มต้น จึงปฏิเสธการบันทึก ใช้แอปของการติดตั้งนี้",
+        "customUrl": "URL MCP แบบกำหนดเองต้องใช้แอป {vendor} ของคุณเอง แอปของการติดตั้งนี้ให้บริการเฉพาะ URL เริ่มต้นเท่านั้น",
+        "noShared": "การติดตั้งนี้ยังไม่มีแอป {vendor} ดังนั้นโปรดใช้แอปของคุณเอง ผู้ดูแลระบบสามารถตั้งค่าไว้ครั้งเดียวสำหรับทุกองค์กร"
+      },
+      "errors": {
+        "not_set_up": "การติดตั้งนี้ยังไม่มีแอปสำหรับผู้ให้บริการรายนี้ ผู้ดูแลระบบต้องตั้งค่า",
+        "override_disabled": "การติดตั้งนี้ไม่อนุญาตให้ใช้แอปของตนเองที่นี่ ใช้แอปของการติดตั้งนี้"
+      }
+    },
     "oauthHint": "กรอก Client ID เพื่อใช้ข้อมูลเหล่านี้แทน Authorization header",
     "tokenUrl": "URL ของโทเค็น",
     "tokenUrlRequired": "ต้องระบุ URL ของโทเค็นเมื่อมี Client ID",
@@ -21037,9 +21159,10 @@
     "clientSecretRequired": "ต้องระบุ Client secret เมื่อมี Client ID",
     "scope": "ขอบเขต",
     "authorizationWithOauth": "ลบ Authorization header ออก เพราะข้อมูลรับรองไคลเอนต์จะกำหนดค่าให้",
-    "reenterSecretForUrl": "กรอกข้อมูลนี้อีกครั้ง: URL ที่จะส่งข้อมูลไปมีการเปลี่ยนแปลง",
+    "reenterSecretForUrl": "ป้อนค่านี้อีกครั้ง: มีการแก้ไขช่องป้อนข้อมูลที่เกี่ยวข้องหลายรายการ",
     "regionOnly": "เฉพาะภูมิภาคนี้",
     "regionOnlyHint": "ห้ามคัดลอกชุดเครื่องมือนี้ไปยังภูมิภาคอื่น หรือนำการเปลี่ยนแปลงของภูมิภาคอื่นมาใช้กับชุดนี้",
+    "setupGuide": "คู่มือการตั้งค่า",
     "resync": "ซิงค์การตั้งค่า AI ใหม่",
     "resyncMessage": "ส่งชุดเครื่องมือ @:{'brand.autobot'} และรายการที่ลบล่าสุดขององค์กรนี้ไปยังภูมิภาคอื่นอีกครั้งหรือไม่? ระบบจะไม่ลบสิ่งที่ภูมิภาคอื่นยังมีอยู่",
     "resynced": "ส่งการอัปเดต {count} รายการไปยังภูมิภาคอื่นแล้ว",
@@ -28676,6 +28799,7 @@
     "dashboardTvPlaylist": "TV playlist",
     "loginCallback": "Login Callback",
     "slackOAuthCallback": "Connecting Slack",
+    "aiToolsetOAuthCallback": "กำลังเชื่อมต่อชุดเครื่องมือ",
     "emptyStateDemo": "Empty State Demo",
     "searchScheduler": "Search Scheduler",
     "traceDetails": "Trace Details",
@@ -40801,7 +40925,11 @@
         "failingSince": "ล้มเหลวตั้งแต่ {when}",
         "never": "ไม่เคยใช้งาน",
         "ok": "ปกติ",
-        "okIn": "ปกติ · {ms} มิลลิวินาที"
+        "okIn": "ปกติ · {ms} มิลลิวินาที",
+        "reconnectRequired": "ต้องเชื่อมต่อใหม่",
+        "refreshFailed": "ล้มเหลว",
+        "refreshRetrying": "รีเฟรชล้มเหลว - กำลังลองใหม่แบบเว้นระยะเพิ่มขึ้น",
+        "refreshing": "กำลังรีเฟรช"
       },
       "test": "ทดสอบ",
       "testFailed": "การทดสอบสำหรับ {name} ล้มเหลว: {cause}",
@@ -42206,6 +42334,8 @@
       "lastRun": "การทำงานล่าสุดเสร็จสิ้น {time} ใช้เวลา {took} ครอบคลุม {covered} จาก {total} สตรีม",
       "storedNote": "ผลลัพธ์ถูกจัดเก็บไว้ในสตรีมขององค์กรนี้เอง Advisor จะไม่ส่งการแจ้งเตือนและจะไม่เปลี่ยนแปลงสิ่งใดด้วยตัวเอง",
       "rulesHeading": "เกณฑ์การตัดสินข้อค้นพบ",
+      "patternRuleLabel": "รูปแบบล็อก",
+      "patternRule": "ล็อก. 20 กลุ่มที่ใหญ่ที่สุดในฟิลด์การค้นหาข้อความเต็มแบบสุ่มตัวอย่างที่มีข้อความมากที่สุด จะแสดงเมื่อเงื่อนไขของกลุ่มตรงกับแถวที่สุ่มตัวอย่างทั้งหมดของกลุ่มนั้น และแถวอื่น ๆ มีไม่เกิน 5% ของจำนวนรายการที่ตรงกัน",
       "rulesNote": "กฎเหล่านี้เหมือนกันสำหรับทุกองค์กร หากข้อค้นพบใดไม่ตรงกับกรณีของคุณ ให้เพิกเฉยต่อข้อค้นพบนั้น"
     },
     "rule": {
@@ -42302,6 +42432,9 @@
       "pipelineCreate": "ที่ปรึกษาเทเลเมทรีจะสร้างไปป์ไลน์เรียลไทม์ {name} บนสตรีมนี้เพื่อทิ้งแถวเหล่านี้ โดยจะใช้ช่องไปป์ไลน์เดียวของสตรีม",
       "pipelineExtend": "ที่ปรึกษาเทเลเมทรีจะเพิ่มกฎนี้ลงในไปป์ไลน์ {name} ซึ่งจะทิ้งแถวเหล่านี้",
       "pipelineAutoNote": "ที่ปรึกษาเทเลเมทรีจะเขียนเงื่อนไขนี้เอง โดยจะเก็บเรกคอร์ดเมื่อคำใดคำหนึ่งเหล่านี้เป็นจริง การนำเข้าข้อมูลยังคงถูกคิดตามปริมาณ",
+      "pipelineCreateField": "ที่ปรึกษาเทเลเมทรีจะบันทึกฟังก์ชัน {function} ซึ่งลบฟิลด์นี้ แล้วสร้างไปป์ไลน์แบบเรียลไทม์ {name} บนสตรีมนี้เพื่อเรียกใช้ฟังก์ชันดังกล่าว โดยใช้ช่องไปป์ไลน์เพียงช่องเดียวของสตรีม",
+      "pipelineExtendField": "ที่ปรึกษาเทเลเมทรีจะลบฟิลด์นี้ในฟังก์ชัน {function} ซึ่งทำงานโดยไปป์ไลน์ {name}",
+      "pipelineAutoNoteField": "ที่ปรึกษาเทเลเมทรีเขียนฟังก์ชันนี้เอง โดยจะลบฟิลด์ออกจากทุกเรกคอร์ด การนำเข้าข้อมูลยังคงถูกคิดค่าบริการตามปริมาณ",
       "draftSaved": "บันทึกเป็นฉบับร่าง Fleet และติดตามภายใต้ที่ใช้แล้ว เผยแพร่และโรลเอาต์ใน Fleet",
       "pipelineSaved": "บันทึกไปป์ไลน์แล้ว และติดตามกฎภายใต้ที่ใช้แล้ว"
     },

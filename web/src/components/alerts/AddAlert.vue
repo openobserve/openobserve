@@ -413,7 +413,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             :dropdown-style="STREAM_MENU"
                             class="w-80! max-w-full min-w-0"
                             :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
-                            @update:model-value="updateStreamFields($event)"
+                            @update:model-value="onStreamPick"
                           >
                             <template #option="{ option }">
                               <AlertStreamOption :option="option" />
@@ -459,6 +459,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :sentence="showsSentence"
                   @apply="applyIntent"
                   @pending="onIntentPending"
+                  @reload-columns="reloadStreamFields"
                   @scratch="startFromScratch"
                   @update:period="setLookBack"
                   @threshold="onSentenceThreshold"
@@ -1014,7 +1015,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       >
                         <OIcon name="edit" size="lg" class="opacity-20" />
                         <span class="text-text-secondary text-center text-sm font-medium">
-                          {{ intentStartRef?.loadingText ?? t("alerts.intent.previewWaits") }}
+                          {{
+                            intentStartRef?.loadingText ??
+                            intentStartRef?.fieldsFailedText ??
+                            t("alerts.intent.previewWaits")
+                          }}
                         </span>
                       </div>
                       <PreviewAlert
@@ -1235,6 +1240,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :selected="[]"
       pick-only
       fill-here
+      :folder="activeFolderId as string"
       :note-to="libraryDetail ? null : libraryNote"
       v-model:scope="libraryScope"
       @pick="pickFromLibrary"
@@ -1684,11 +1690,13 @@ export default defineComponent({
         if (!queryHeld.value) return undefined;
         toast({
           variant: "error",
-          message: alertForm.t(
-            pendingIntent.value || intentStartRef.value?.needsChoice
-              ? "alerts.messages.finishChoiceBeforeSaving"
-              : "alerts.messages.fixPromqlErrorBeforeSaving",
-          ),
+          message:
+            intentStartRef.value?.fieldsFailedText ??
+            alertForm.t(
+              pendingIntent.value || intentStartRef.value?.needsChoice
+                ? "alerts.messages.finishChoiceBeforeSaving"
+                : "alerts.messages.fixPromqlErrorBeforeSaving",
+            ),
         });
         return "watch";
       },
@@ -2886,9 +2894,10 @@ export default defineComponent({
     });
 
     const showSql = ref(false);
-    // A realtime alert checks each event as it arrives and runs no SQL.
+    // A realtime alert checks each event as it arrives and runs no SQL; without a stream there is none yet.
     const showsSqlPeek = computed(
       () =>
+        !!alertForm.formData.value.stream_name &&
         alertForm.formData.value.is_real_time !== "true" &&
         !alertForm.isAnomalyMode.value &&
         !isCompositeMode.value &&
@@ -3065,8 +3074,9 @@ export default defineComponent({
       pendingIntent.value = intent;
     };
     const intentStartRef = ref<{
-      choose: (id: IntentId) => Promise<void>;
+      choose: (id: IntentId, restored?: boolean) => Promise<void>;
       loadingText: I18nText | null;
+      fieldsFailedText: I18nText | null;
       needsChoice: boolean;
     } | null>(null);
     // Each event and Count events watch the same filter, so a new Alert Type moves the pick to its own starter.
@@ -3153,6 +3163,34 @@ export default defineComponent({
         alertForm.setF("query_condition.sql", starterSql);
       },
     );
+    // The chip the user pressed, while the form is still the query it wrote; a query of the user's own has none.
+    const pressedIntent = (): IntentId | null => {
+      if (pendingIntent.value) return pendingIntent.value;
+      const fill = showsSentence.value ? currentIntent.value?.fill : undefined;
+      const query = alertForm.formData.value.query_condition;
+      return fill && holdsFill(fill, { query, aggregated: alertForm.isAggregationEnabled.value })
+        ? fill.intent
+        : null;
+    };
+    // Another stream picked in the list keeps the chip and fills it afresh; the watcher above drops the old picks.
+    const onStreamPick = async (stream: unknown) => {
+      const chip = pressedIntent();
+      const byHand = builtByHand.value;
+      const fields = alertForm.updateStreamFields(stream);
+      const keepChip = async () => {
+        await nextTick();
+        if (!chip) {
+          builtByHand.value = byHand || builtByHand.value;
+          return;
+        }
+        // The fields decide the query, so the chip waits for them and stays waiting if they fail.
+        await intentStartRef.value?.choose(chip, true);
+      };
+      await Promise.all([fields, keepChip()]);
+    };
+    // The chip says when this fails too, so nothing is left to report here.
+    const reloadStreamFields = () =>
+      alertForm.updateStreamFields(alertForm.formData.value.stream_name).catch(() => undefined);
     // Whether a metric is a counter or a histogram decides what its query reads as, so an edit waits for both lists.
     const savedQueryReady = computed(() => {
       const fd = alertForm.formData.value;
@@ -3228,6 +3266,8 @@ export default defineComponent({
       setLookBack,
       onIntentPending,
       onAlertTypePick,
+      onStreamPick,
+      reloadStreamFields,
       startFromScratch,
       openExistingAlert,
       ...alertForm,

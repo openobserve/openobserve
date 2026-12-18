@@ -350,6 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <SyntaxGuide
             :sqlmode="searchObj.meta.sqlMode"
             :menuItem="true"
+            :stream="searchObj.data.stream.selectedStream.value"
             data-test="traces-search-bar-syntax-guide-btn"
           />
         </ODropdown>
@@ -628,6 +629,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="header"
               :loading="refreshLoading"
               :last-run-at="refreshLastRunAt"
+              :disabled="noStreamsInOrg"
+              :tooltip="noStreamsInOrg ? t('search.sendDataFirst') : undefined"
               @click="$emit('service-graph-refresh')"
             />
             <OToggleGroup
@@ -1106,11 +1109,16 @@ export default defineComponent({
     const isAiEnabled = computed(
       () => config.isEnterprise === "true" && Boolean(store.state.zoConfig.ai_enabled),
     );
-    const toTracesFilter = (sql: string): string | null => {
+    const toTracesFilter = (sql: string): string => {
       if (searchObj.meta.sqlMode) return sql;
       const filter = nlSqlToTracesFilter(sql, tracesParser.value);
-      if (filter === null) toast({ message: t("traces.nlNeedsSql"), variant: "warning" });
-      return filter;
+      if (filter !== null) return filter;
+      // The assistant wrote this statement, so the checks that tell typed SQL from prose do not apply.
+      if (searchObj.meta.searchMode === "spans") {
+        noteFilterText(searchObj.data.editorValue);
+        takeTypedSql(sql);
+      }
+      return sql;
     };
 
     const {

@@ -444,13 +444,12 @@ describe("SearchResult", () => {
     it("split the header into two rows from a wider results pane while they show", async () => {
       const header = () => wrapper.get('[data-test="traces-section-header"]');
       const rowBreak = () => wrapper.get('[data-test="traces-search-result-header-break"]');
-      expect(header().classes()).toContain("@max-[64rem]/results:flex-wrap");
+      expect(header().classes()).toContain("flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[64rem]/results:block");
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
-      expect(header().classes()).toContain("@max-[58rem]/results:flex-wrap");
-      expect(header().classes()).not.toContain("@max-[64rem]/results:flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[58rem]/results:block");
+      expect(rowBreak().classes()).not.toContain("@max-[64rem]/results:block");
     });
 
     it("ask the page to apply a picked scope or Group by", () => {
@@ -495,6 +494,15 @@ describe("SearchResult", () => {
       (mockSearchObj.data as any).groupsRequest = null;
       delete results.countPending;
       clearAnnouncements();
+    });
+
+    it("tells the page when the groups rows start and stop loading", async () => {
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      const groups = wrapper.findComponent({ name: "TracesGroupsTable" });
+      groups.vm.$emit("update:fetching", true);
+      groups.vm.$emit("update:fetching", false);
+      expect(wrapper.emitted("groups-fetching")).toEqual([[true], [false]]);
     });
 
     it("pass the Groups table's count to the chip while the groups are shown", async () => {
@@ -632,6 +640,22 @@ describe("SearchResult", () => {
       wrapper.vm.cancelDrillDown();
       expect(openDrillDown).toHaveBeenCalledTimes(1);
       expect(cancelDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not throw when the metrics dashboard has not loaded its methods yet", () => {
+      // While the async chunk loads, the ref holds a placeholder with no exposed methods.
+      wrapper.vm.metricsDashboardRef = {};
+      expect(() => wrapper.vm.getDashboardData()).not.toThrow();
+      expect(() => wrapper.vm.openDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.cancelDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.closeDrillDown()).not.toThrow();
+    });
+
+    it("should load the metrics dashboard once its methods are available", () => {
+      const loadDashboard = vi.fn();
+      wrapper.vm.metricsDashboardRef = { loadDashboard };
+      wrapper.vm.getDashboardData();
+      expect(loadDashboard).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -842,6 +866,7 @@ describe("SearchResult", () => {
         "metrics:show-spans",
         "metrics:group-by",
         "request:stream-change",
+        "groups-fetching",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);
@@ -1884,7 +1909,7 @@ describe("SearchResult header through a re-run (T-3)", () => {
     const dataAge = wrapper.find('[data-test="traces-search-result-data-age"]');
 
     expect(header.element.parentElement?.classList).toContain("@container/results");
-    expect(header.classes()).toContain("@max-[64rem]/results:flex-wrap");
+    expect(header.classes()).toContain("flex-wrap");
     expect(rowBreak.classes()).toEqual(
       expect.arrayContaining(["hidden", "basis-full", "@max-[64rem]/results:block"]),
     );

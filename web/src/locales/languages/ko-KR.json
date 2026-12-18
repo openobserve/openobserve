@@ -396,6 +396,7 @@
     "loadError": {
       "title": "뭔가 잘못됐어",
       "description": "이 데이터를 로드할 수 없습니다.보통은 일시적입니다. 잠시 후 다시 시도해 보세요.",
+      "reloadPage": "이 페이지의 일부가 다운로드되지 않았습니다. 페이지를 새로고침하여 다시 시도하세요.",
       "action": "재시도",
       "actionDesc": "데이터를 다시 로드해 보십시오."
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "특정 라인 주변의 레코드를 표시 중입니다: 쿼리를 실행하여 결과로 돌아가세요",
     "autoRunStaleTooltip": "쿼리를 실행하여 결과를 업데이트하세요",
     "searchCancelledNotice": "검색이 취소되었습니다.",
+    "invalidQueryInLink": "이 링크의 쿼리를 읽을 수 없어 제외했습니다. 보낸 사람에게 새 링크를 요청하세요.",
     "linePermalink": {
       "disabledFunction": "단일 라인을 링크하려면 함수를 끄세요",
       "disabledTimestampRewrite": "이 쿼리는 타임스탬프를 재작성합니다",
@@ -2116,7 +2118,31 @@
     "freeTextNoTextFields": "이 스트림에는 검색할 텍스트 필드가 없습니다.",
     "freeTextNoTextFieldsNamed": "검색하지 않음: {streams}(텍스트 필드 없음).",
     "freeTextBuildNotice": "이 필터에는 텍스트 검색이 있습니다. SQL에서 편집하세요.",
-    "filterNotChartableNotice": "이 필터는 빌더에서 차트로 만들 수 없습니다. 검색 필터는 변경되지 않았습니다. 차트로 만들려면 {custom}로 전환하세요."
+    "filterNotChartableNotice": "이 필터는 빌더에서 차트로 만들 수 없습니다. 검색 필터는 변경되지 않았습니다. 차트로 만들려면 {custom}로 전환하세요.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "데이터베이스",
+      "net": "네트워크",
+      "trace": "트레이싱",
+      "messaging": "메시징",
+      "k8s": "Kubernetes",
+      "container": "컨테이너",
+      "cloud": "클라우드",
+      "process": "프로세스",
+      "runtime": "런타임",
+      "host": "호스트",
+      "system": "시스템",
+      "app": "애플리케이션",
+      "service": "서비스",
+      "server": "서버",
+      "client": "클라이언트",
+      "error": "오류",
+      "code": "코드",
+      "node": "노드",
+      "body": "본문",
+      "common": "공통",
+      "observability": "관측 가능성"
+    }
   },
   "menu": {
     "alertCalibration": "알림 캘리브레이션",
@@ -5500,6 +5526,8 @@
     "add": "스트림 추가",
     "dataRetention": "데이터 보존 (일 단위)",
     "streamNameRequired": "스트림 이름은 필수입니다",
+    "streamNameTooLong": "스트림 이름은 최대 {max}자까지 입력할 수 있습니다",
+    "noStatsYet": "아직 통계가 없습니다",
     "streamTypeRequired": "스트림 유형을 선택하세요",
     "dataRetentionMin": "데이터 보존 기간은 최소 1일이어야 합니다",
     "indexType": "색인 유형",
@@ -6751,6 +6779,7 @@
     "uploadFile": "파일 업로드",
     "fromUrl": "URL에서",
     "addFunction": "함수 추가",
+    "editFunction": "함수 편집",
     "import": {
       "title": "함수 가져오기",
       "outputMessages": "출력 메시지",
@@ -13459,6 +13488,7 @@
       "createFailed": "알림 - {index}: \"{name}\" 생성 실패 --> \n 이유: {reason}",
       "unknownError": "알 수 없는 오류",
       "jsonStringEmpty": "JSON 문자열이 비어 있습니다.",
+      "nothingToImport": "가져올 유효한 JSON 파일을 선택하거나 JSON을 붙여넣으세요",
       "invalidJsonFormat": "잘못된 JSON 형식",
       "invalidSemanticGroupFormat": "잘못된 시맨틱 그룹 형식",
       "v2ConditionFieldsRequired": "알림 - {index}: V2 조건에는 열, 연산자 및 값이 있어야 합니다.",
@@ -17031,6 +17061,7 @@
       "alsoMatch": "{values}도 일치",
       "lead": "알아둘 사항",
       "loading": {
+        "metric": "{stream}의 레이블을 읽는 중입니다.",
         "field": "필드를 제안하기 위해 {stream}의 최근 이벤트를 읽는 중입니다. 지금 직접 선택할 수도 있습니다.",
         "label": "레이블을 제안하기 위해 {stream}의 최근 시계열을 읽는 중입니다. 지금 직접 선택할 수도 있습니다.",
         "value": "값을 제안하기 위해 {field}의 최근 값을 읽는 중입니다. 지금 직접 선택할 수도 있습니다."
@@ -17057,6 +17088,7 @@
         "waitsFieldValue": "먼저 {row}에서 필드와 값을 선택하세요",
         "waitsLabelValue": "먼저 {row}에서 레이블과 값을 선택하세요",
         "waitsValue": "먼저 {row}에서 값을 선택하세요",
+        "fieldsFailed": "{stream}의 레이블을 불러올 수 없습니다. 다시 시도하려면 {chip}을(를) 다시 선택하세요.",
         "waitsMeasure": "먼저 {row}에서 필드를 선택하세요",
         "aggOfMeasure": "{agg} ({measure} 기준)",
         "aggOfRate": "{agg} ({metric} 기준, 초당)"
@@ -19976,7 +20008,6 @@
       "empty": "선택한 시간 범위에서 이 필터와 일치하는 스팬이 없습니다",
       "loadFailed": "그룹을 불러오지 못했습니다"
     },
-    "nlNeedsSql": "이 질문에는 SQL이 필요합니다. 로그에서 여세요.",
     "scope": {
       "label": "범위",
       "all": "모든 스팬",
@@ -20101,7 +20132,9 @@
       "unreadable": "차트는 쿼리가 선택하는 스팬을 읽을 수 없습니다.",
       "shape": "차트는 이 쿼리가 선택하는 스팬을 알 수 없습니다.",
       "noData": "데이터 없음",
-      "showAllSpans": "{stream}의 모든 스팬 표시"
+      "showAllSpans": "{stream}의 모든 스팬 표시",
+      "rate": "속도",
+      "errors": "오류"
     },
     "latencyHeatmap": {
       "title": "지속 시간",
@@ -20508,7 +20541,7 @@
       "cancel": "취소",
       "changeStreamMessage": "이렇게 하면 트레이스/스팬 탭의 스트림도 업데이트되고 기존 쿼리가 재설정됩니다.",
       "errorGettingFunctions": "함수를 가져오는 중 오류 발생",
-      "errorPullingIndex": "선택한 조직의 인덱스를 가져오는 중 오류 발생{message}",
+      "errorPullingIndex": "선택한 조직의 인덱스를 가져오는 중 오류가 발생했습니다: {message}",
       "linkQueryUnreadable": "이 링크의 쿼리를 읽을 수 없습니다",
       "errorGettingStreams": "스트림을 가져오는 중 오류 발생",
       "errorLoadingStreams": "스트림을 로드하는 중 오류 발생",
@@ -20914,7 +20947,14 @@
         "time": "시간 범위"
       }
     },
-    "drillDownShowSpans": "스팬 보기"
+    "drillDownShowSpans": "스팬 보기",
+    "syntaxGuide": {
+      "service": "한 서비스의 스팬을 찾으려면 다음을 사용하세요.",
+      "duration": "200ms 이상 걸린 스팬을 찾으려면 다음을 사용하세요.",
+      "durationSql": "지속 시간은 마이크로초 단위로 저장됩니다. 1초 이상 걸린 스팬을 찾으려면 다음을 사용하세요.",
+      "errors": "실패한 스팬을 찾으려면 다음을 사용하세요.",
+      "countByService": "서비스별 스팬 수를 세려면 다음을 사용하세요."
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} 툴셋",
@@ -21003,8 +21043,10 @@
     "groupReadsHelp": "데이터만 읽고 변경하지 않습니다.",
     "groupChanges": "변경을 수행하는 도구",
     "groupChangesHelp": "연결된 서비스에서 생성, 편집 또는 삭제할 수 있으므로 채팅에서만 실행됩니다.",
-    "groupSaved": "저장된 도구",
-    "groupSavedHelp": "서버에 연결할 수 없어 마지막으로 저장된 도구입니다. 하나를 끄면 중지되며, 다시 켤 수 있도록 여기에 유지됩니다.",
+    "groupSaved": "선택한 도구",
+    "groupSavedHelp": "서버에 연결할 수 없어 지금까지 선택된 도구입니다. 도구를 끄면 중지되며, 다시 켤 수 있도록 여기에 남아 있습니다.",
+    "groupSavedHelpUnlisted": "아직 서버와 확인하지 않았습니다. 연결하면 모든 도구와 각 도구의 기능을 볼 수 있습니다.",
+    "groupSavedHelpListed": "서버가 나열한 도구 중 이와 일치하는 것이 없습니다(예: 패턴 또는 서버가 제거한 도구). 도구를 끄면 중지되며, 다시 켤 수 있도록 여기에 남아 있습니다.",
     "groupOnOf": "{total}개 중 {on}개 켜짐",
     "setAll": "모두 설정",
     "cannotUndo": "되돌릴 수 없음",
@@ -21029,6 +21071,86 @@
     "skillDefinition": "스킬 정의",
     "presetParamRequired": "이 필드는 필수입니다",
     "oauthClientCredentials": "OAuth 클라이언트 자격 증명(선택 사항)",
+    "authMethod": {
+      "label": "인증 방법",
+      "token": "토큰",
+      "apiKey": "API 키",
+      "oauthCode": "OAuth ({vendor}(으)로 로그인)",
+      "oauthClientCredentials": "OAuth 클라이언트 자격 증명",
+      "clientCredentialsHint": "에이전트는 이 클라이언트 ID와 시크릿으로 로그인하고 자체적으로 토큰을 갱신합니다.",
+      "reconnectHint": "공급자가 저장된 리프레시 토큰을 거부하면 다시 연결할 때까지 도구 모음에 \"재연결 필요\"가 표시됩니다."
+    },
+    "oauth": {
+      "title": "OAuth 연결",
+      "hint": "공급자에 등록한 OAuth 앱으로 연결하세요. 에이전트는 이 조직의 모든 사용자를 위해 연결된 계정으로 동작하므로, 도구에 필요한 권한만 가진 전용 서비스 또는 봇 계정을 사용하세요.",
+      "authorizeUrl": "권한 부여 URL",
+      "authorizeUrlRequired": "권한 부여 URL은 필수입니다",
+      "authorizeUrlHttps": "권한 부여 URL은 유효한 https:// URL이어야 합니다",
+      "tokenUrlRequired": "토큰 URL은 필수입니다",
+      "clientIdRequired": "클라이언트 ID는 필수입니다",
+      "redirectUri": "리디렉션 URI",
+      "redirectUriHelp": "이 URL을 OAuth 앱의 리디렉션(콜백) URL로 등록하세요. 이 URL은 이 리전에 속합니다.",
+      "redirectUriCopy": "복사",
+      "redirectUriFailed": "리디렉션 URI를 불러올 수 없습니다",
+      "connect": "연결",
+      "reconnect": "다시 연결",
+      "disconnect": "연결 해제",
+      "connectedAs": "{name}(으)로 연결됨",
+      "connected": "연결됨",
+      "notConnected": "연결되지 않음",
+      "reconnectRequired": "재연결 필요: 공급자가 저장된 연결을 거부했습니다.",
+      "regionNote": "연결 상태는 리전별로 관리됩니다. 연결 및 연결 해제는 이 리전에만 적용되며, 각 리전을 개별적으로 연결해야 합니다.",
+      "changeDisconnects": "다른 MCP URL, 클라이언트 ID, 범위, 권한 부여 URL 또는 토큰 URL을 저장하면 이 도구 모음의 연결이 해제됩니다.",
+      "saveFirst": "도구 모음을 저장한 후 다시 열어 연결하세요.",
+      "saveChangesFirst": "연결하기 전에 변경 사항을 저장하세요.",
+      "popupBlocked": "브라우저가 인증 창을 차단했습니다. 이 사이트의 팝업을 허용한 후 다시 시도하세요.",
+      "startFailed": "연결을 시작할 수 없습니다. 권한 부여 URL, 클라이언트 ID 및 시크릿을 확인한 후 다시 시도하세요.",
+      "authorizationDenied": "액세스가 허용되지 않았습니다. 연결을 선택하여 다시 시도하세요.",
+      "exchangeFailed": "인증을 완료할 수 없습니다. 다시 시도하세요.",
+      "connectedToast": "도구 모음이 연결되었습니다",
+      "disconnectedToast": "이 리전에서 도구 모음 연결이 해제되었습니다",
+      "reloadFailed": "변경 사항은 적용되었지만 도구 모음을 다시 불러올 수 없습니다. 페이지를 새로 고침하세요.",
+      "disconnectFailed": "도구 모음의 연결을 해제할 수 없습니다. 다시 시도하세요.",
+      "callbackTitle": "도구 모음 연결 중",
+      "callbackWorking": "연결을 완료하는 중…",
+      "callbackError": "이 연결을 완료할 수 없습니다. 이 창을 닫고 다시 시도하세요."
+    },
+    "sharedApps": {
+      "tab": "공유 OAuth 앱",
+      "tabToolsets": "도구 모음",
+      "description": "전체 설치에 대해 공급자당 하나의 OAuth 앱을 등록하세요. 그러면 모든 조직이 자체 앱을 등록하지 않고도 이 앱을 통해 자체 워크스페이스를 연결할 수 있습니다. 토큰은 각 조직에 보관됩니다.",
+      "redirectUri": "이 리전의 리디렉션 URI",
+      "regionNote": "이 URL을 각 공급자 앱의 리디렉션(콜백) URL로 등록하세요. 각 리전은 개별적으로 구성됩니다. 모든 리전에서 해당 리전의 URL로 앱을 저장하세요.",
+      "allowOverride": "조직이 자체 앱을 사용하도록 허용",
+      "allowOverrideHint": "끄면 조직은 여기에 나열된 공급업체의 기본 주소에서 해당 공급업체 앱이 설정되기 전이라도 자체 앱을 사용하는 툴셋을 저장할 수 없습니다. 사용자 지정 주소에서는 자체 앱을 계속 사용할 수 있습니다. 연결된 툴셋은 계속 작동합니다.",
+      "configured": "구성됨",
+      "notConfigured": "구성되지 않음",
+      "setUp": "설정",
+      "secretKeepHint": "***는 저장된 클라이언트 시크릿을 유지합니다. 교체하려면 새 시크릿을 입력하세요.",
+      "saved": "{name} 앱이 저장되었습니다",
+      "saveFailed": "앱을 저장하지 못했습니다. 다시 시도하세요.",
+      "changedSinceEdit": "이 앱은 연 뒤에 변경되었습니다. 취소하고 다시 편집하여 최신 값을 불러오세요.",
+      "deleteTitle": "{name} 앱을 삭제하시겠습니까?",
+      "deleteMessage": "이 앱을 사용하는 툴셋은 다시 연결 필요로 표시되며, 앱이 다시 설정되고 다시 연결될 때까지 공급업체 호출을 하지 않습니다.",
+      "deleted": "{name} 앱이 삭제되었습니다",
+      "deleteFailed": "앱을 삭제하지 못했습니다. 다시 시도하세요.",
+      "settingFailed": "설정을 변경하지 못했습니다. 다시 시도하세요.",
+      "loadFailed": "공유 OAuth 앱을 불러오지 못했습니다.",
+      "use": {
+        "shared": "이 설치의 앱 사용",
+        "own": "자체 앱 사용",
+        "sharedNote": "이 설치의 {vendor} 앱을 통해 연결합니다.",
+        "needsAdmin": "이 설치의 {vendor} 앱은 관리자가 설정해야 합니다.",
+        "sharedHelp": "이 설치의 {vendor} 앱은 이미 설정되어 있습니다. 연결을 선택하고 전용 계정으로 로그인하세요.",
+        "ownRefused": "이 설치는 기본 URL에서 자체 {vendor} 앱을 허용하지 않으므로 저장이 거부됩니다. 이 설치의 앱을 사용하세요.",
+        "customUrl": "사용자 지정 MCP URL에는 자체 {vendor} 앱이 필요합니다. 이 설치의 앱은 기본 URL만 제공합니다.",
+        "noShared": "이 설치에는 아직 {vendor} 앱이 없으므로 자체 앱을 사용하세요. 관리자가 모든 조직에 대해 한 번 설정할 수 있습니다."
+      },
+      "errors": {
+        "not_set_up": "이 설치에는 이 공급업체의 앱이 아직 없습니다. 관리자가 설정해야 합니다.",
+        "override_disabled": "이 설치는 여기서 자체 앱을 허용하지 않습니다. 이 설치의 앱을 사용하세요."
+      }
+    },
     "oauthHint": "Authorization 헤더 대신 이 자격 증명을 사용하려면 클라이언트 ID를 입력하세요.",
     "tokenUrl": "토큰 URL",
     "tokenUrlRequired": "클라이언트 ID가 있으면 토큰 URL이 필요합니다",
@@ -21039,9 +21161,10 @@
     "clientSecretRequired": "클라이언트 ID가 있으면 클라이언트 시크릿이 필요합니다",
     "scope": "스코프",
     "authorizationWithOauth": "Authorization 헤더를 제거하세요. 클라이언트 자격 증명이 이 헤더를 설정합니다.",
-    "reenterSecretForUrl": "다시 입력하세요: 전송되는 URL이 변경되었습니다",
+    "reenterSecretForUrl": "관련 입력이 여러 개 변경되었으므로 이 항목을 다시 입력하세요.",
     "regionOnly": "이 리전에만",
     "regionOnlyHint": "이 도구 세트를 다른 리전에 복사하거나 다른 리전의 변경 사항을 이 도구 세트에 적용하지 마세요",
+    "setupGuide": "설정 가이드",
     "resync": "AI 설정 다시 동기화",
     "resyncMessage": "이 조직의 @:{'brand.autobot'} 도구 세트와 최근 삭제 내역을 다른 리전으로 다시 보낼까요? 다른 리전에 아직 남아 있는 항목은 삭제되지 않습니다.",
     "resynced": "다른 리전에 업데이트 {count}개를 보냈습니다",
@@ -28678,6 +28801,7 @@
     "dashboardTvPlaylist": "TV 재생 목록",
     "loginCallback": "로그인 콜백",
     "slackOAuthCallback": "Slack 연결 중",
+    "aiToolsetOAuthCallback": "툴셋 연결 중",
     "emptyStateDemo": "빈 상태 데모",
     "searchScheduler": "검색 스케줄러",
     "traceDetails": "트레이스 상세",
@@ -40803,7 +40927,11 @@
         "failingSince": "{when}부터 실패 중",
         "never": "사용된 적 없음",
         "ok": "정상",
-        "okIn": "정상 · {ms} ms"
+        "okIn": "정상 · {ms} ms",
+        "reconnectRequired": "다시 연결 필요",
+        "refreshFailed": "실패",
+        "refreshRetrying": "새로 고침 실패 - 백오프로 재시도 중",
+        "refreshing": "새로 고침 중"
       },
       "test": "테스트",
       "testFailed": "{name} 테스트 실패: {cause}",
@@ -42208,6 +42336,8 @@
       "lastRun": "마지막 실행은 {time}에 완료되었으며, {took}이 걸렸고 {total}개 스트림 중 {covered}개를 다뤘습니다.",
       "storedNote": "결과는 이 조직의 자체 스트림에 저장됩니다. Advisor는 알림을 보내지 않으며 스스로 아무것도 변경하지 않습니다.",
       "rulesHeading": "발견 항목 판정 방식",
+      "patternRuleLabel": "로그 패턴",
+      "patternRule": "로그. 텍스트를 가장 많이 담고 있는 샘플링된 전체 텍스트 검색 필드의 상위 20개 그룹입니다. 조건이 자체 샘플링된 모든 행과 일치하고 다른 행이 해당 일치 항목의 5% 이하일 때 표시됩니다.",
       "rulesNote": "이 규칙은 모든 조직에 동일하게 적용됩니다. 특정 발견 항목이 사용자의 상황에 맞지 않으면 해당 항목은 무시하세요."
     },
     "rule": {
@@ -42304,6 +42434,9 @@
       "pipelineCreate": "어드바이저가 이 스트림에 실시간 파이프라인 {name}을 생성하여 해당 행들을 제거합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
       "pipelineExtend": "어드바이저는 이 행들을 제거하는 자체 파이프라인 {name}에 이 규칙을 추가합니다.",
       "pipelineAutoNote": "어드바이저는 이 조건을 직접 작성합니다. 이 용어 중 하나라도 true이면 레코드를 유지합니다. 수집은 여전히 과금됩니다.",
+      "pipelineCreateField": "어드바이저는 이 필드를 삭제하는 함수 {function}을(를) 저장한 다음, 이를 실행할 실시간 파이프라인 {name}을(를) 이 스트림에 생성합니다. 이는 스트림의 유일한 파이프라인 슬롯을 차지합니다.",
+      "pipelineExtendField": "어드바이저는 자체 함수 {function}에서 이 필드를 삭제하며, 이 함수는 자체 파이프라인 {name}에서 실행됩니다.",
+      "pipelineAutoNoteField": "어드바이저가 이 함수를 직접 작성합니다: 모든 레코드에서 해당 필드를 삭제합니다. 수집 사용량은 여전히 측정됩니다.",
       "draftSaved": "Fleet 초안으로 저장되어 적용됨에서 추적됩니다. Fleet에서 게시하고 롤아웃하세요.",
       "pipelineSaved": "파이프라인이 저장되었고 규칙이 적용됨에서 추적됩니다"
     },

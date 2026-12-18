@@ -81,14 +81,121 @@ describe("explorerTarget", () => {
     expect(b64DecodeUnicode(route.query!.query)).toBe("rate(x[5m])");
   });
 
-  it("opens Traces with only the WHERE clause, since its editor holds a filter", () => {
+  it("opens Traces with only the WHERE clause when the SQL is a plain filter", () => {
     const route = explorerTarget(
-      { ...sql, streamType: "traces", text: "SELECT * FROM t WHERE duration > 10 ORDER BY 1" },
+      { ...sql, streamType: "traces", text: "SELECT * FROM t WHERE duration > 10;" },
       "traces",
       "1",
     );
     expect(route.name).toBe("traces");
     expect(b64DecodeUnicode(route.query!.query)).toBe("duration > 10");
+    expect(route.query).not.toHaveProperty("sql_mode");
+    expect(route.query).not.toHaveProperty("tab");
+  });
+
+  it.each([
+    "SELECT * FROM t WHERE duration > 10 ORDER BY 1",
+    "SELECT service_name, count(*) FROM t GROUP BY service_name",
+    "SELECT * FROM t LIMIT 5",
+    "SELECT * FROM t WHERE a = 1 UNION SELECT * FROM t WHERE a = 2",
+    "SELECT * FROM t JOIN u ON t.x = u.x WHERE t.y = 1",
+    "SELECT * FROM (SELECT * FROM t) WHERE a = 1",
+    "SELECT trace_id FROM t WHERE a = 1",
+    "WITH x AS (SELECT * FROM t) SELECT * FROM x",
+  ])(
+    "opens Spans in SQL Mode with the full statement when it is more than a filter: %s",
+    (text) => {
+      const { stream: _s, ...noStream } = sql;
+      const route = explorerTarget({ ...noStream, streamType: "traces", text }, "traces", "1");
+      expect(route.query).toMatchObject({ tab: "spans", sql_mode: "true", stream: "t" });
+      expect(b64DecodeUnicode(route.query!.query)).toBe(text);
+    },
+  );
+
+  it("keeps the link's own stream over the one the SQL reads", () => {
+    const text = "SELECT service_name, count(*) FROM t GROUP BY service_name";
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ stream: "default", sql_mode: "true", tab: "spans" });
+  });
+
+  it("names a plain filter's stream from its FROM when the link carries none", () => {
+    const { stream: _s, ...noStream } = sql;
+    const route = explorerTarget(
+      { ...noStream, streamType: "traces", text: '/* hi */ SELECT * FROM "t" WHERE a = 1 -- x' },
+      "traces",
+      "1",
+    );
+    expect(route.query).toMatchObject({ stream: "t" });
+    expect(route.query).not.toHaveProperty("sql_mode");
+    expect(b64DecodeUnicode(route.query!.query)).toBe("a = 1");
+  });
+
+  it("never names the stream from a FROM inside a comment", () => {
+    const { stream: _s, ...noStream } = sql;
+    const route = explorerTarget(
+      { ...noStream, streamType: "traces", text: '/* from x */ SELECT * FROM "t" WHERE a = 1' },
+      "traces",
+      "1",
+    );
+    expect(route.query).toMatchObject({ stream: "t" });
+  });
+
+  it.each([
+    'SELECT extract(hour FROM _timestamp) AS h, count(*) FROM "t" GROUP BY h',
+    "SELECT trim(both ' ' FROM service_name) AS s FROM t",
+    "SELECT substring(lower(service_name) FROM 1 FOR 2) AS s FROM t",
+    "SELECT 'from x' AS a, count(*) FROM t GROUP BY a",
+    "SELECT n FROM (SELECT extract(hour FROM _timestamp) AS n FROM t)",
+    "WITH a AS (SELECT * FROM t) SELECT * FROM a",
+  ])("names the stream from the FROM that reads it: %s", (text) => {
+    const { stream: _s, ...noStream } = sql;
+    const route = explorerTarget({ ...noStream, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ stream: "t" });
+  });
+
+  it.each([
+    "OFFSET 5",
+    "FETCH FIRST 5 ROWS ONLY",
+    "EXCEPT SELECT * FROM u",
+    "INTERSECT ALL SELECT * FROM u",
+    "WINDOW w AS (PARTITION BY b)",
+  ])("opens a WHERE followed by %s in SQL Mode", (tail) => {
+    const text = `SELECT * FROM t WHERE a = 1 ${tail}`;
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ sql_mode: "true" });
+    expect(b64DecodeUnicode(route.query!.query)).toBe(text);
+  });
+
+  it("keeps a filter on fields named like clauses", () => {
+    const filter = "offset > 5 AND window = 'w' AND qualify IS NULL";
+    const text = `SELECT * FROM t WHERE ${filter}`;
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).not.toHaveProperty("sql_mode");
+    expect(b64DecodeUnicode(route.query!.query)).toBe(filter);
+  });
+
+  it.each(["union_id = 5", "SELECT * FROM t WHERE union_id = 5"])(
+    "keeps a filter on a field that starts with union: %s",
+    (text) => {
+      const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+      expect(route.query).not.toHaveProperty("sql_mode");
+      expect(b64DecodeUnicode(route.query!.query)).toBe("union_id = 5");
+    },
+  );
+
+  it("opens a WHERE that holds a subquery in SQL Mode, since a filter cannot run one", () => {
+    const text =
+      'SELECT * FROM "t" WHERE trace_id IN (SELECT trace_id FROM "t" WHERE duration > 9)';
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ tab: "spans", sql_mode: "true" });
+    expect(b64DecodeUnicode(route.query!.query)).toBe(text);
+  });
+
+  it("opens two statements in SQL Mode, never as one filter", () => {
+    const text = 'SELECT * FROM "t" WHERE a = 1; SELECT * FROM "u"';
+    const route = explorerTarget({ ...sql, streamType: "traces", text }, "traces", "1");
+    expect(route.query).toMatchObject({ tab: "spans", sql_mode: "true" });
+    expect(b64DecodeUnicode(route.query!.query)).toBe(text);
   });
 
   it("opens Traces with a bare filter as written, since it already is the editor's filter", () => {

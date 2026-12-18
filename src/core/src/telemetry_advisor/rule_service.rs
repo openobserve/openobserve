@@ -251,16 +251,19 @@ pub async fn effect(org: &str, user: &str, id: &str) -> Result<EffectView, ReadE
     })
 }
 
-/// Adds what the Advisor would write itself for a `rows` rule: a pipeline, new or its own.
+/// Adds what the Advisor would write itself for a `rows` or `field` rule: its pipeline.
 async fn with_plan(
     org: &str,
     valid: &ValidTarget,
     mut view: PipelineView,
 ) -> Result<PipelineView, ReadError> {
-    if valid.target.kind == RuleKind::Rows {
+    if matches!(valid.target.kind, RuleKind::Rows | RuleKind::Field) {
         let slot = rule_apply::pipeline_slot(org, valid).await?;
-        (view.auto, view.auto_blocked) = rule_apply::plan_of(&slot, &valid.target.stream_name);
-        if view.kept_condition.is_none() && view.auto.is_none() {
+        (view.auto, view.auto_blocked) = rule_apply::plan_of(&slot, org, valid);
+        if valid.target.kind == RuleKind::Rows
+            && view.kept_condition.is_none()
+            && view.auto.is_none()
+        {
             view.not_offered = Some(
                 "A pipeline condition cannot write the opposite of a range test without also dropping records whose field is not a number, and the Advisor cannot write its own pipeline for this rule, so drop these rows at the sender."
                     .to_string(),

@@ -23,12 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="showHeader"
         data-test="traces-section-header"
-        class="border-border-default relative flex h-9 shrink-0 items-center border-b px-[0.4rem]! max-md:h-auto max-md:min-h-9 max-md:flex-wrap max-md:gap-y-1 max-md:py-0.5"
-        :class="
-          spanControlsShown
-            ? '@max-[64rem]/results:h-auto @max-[64rem]/results:min-h-9 @max-[64rem]/results:flex-wrap @max-[64rem]/results:gap-y-1 @max-[64rem]/results:py-0.5'
-            : '@max-[58rem]/results:h-auto @max-[58rem]/results:min-h-9 @max-[58rem]/results:flex-wrap @max-[58rem]/results:gap-y-1 @max-[58rem]/results:py-0.5'
-        "
+        class="border-border-default relative flex min-h-9 shrink-0 flex-wrap items-center gap-y-1 border-b px-[0.4rem]! py-0.5"
       >
         <!-- Field panel toggle — same style as logs page -->
         <OButton
@@ -233,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <div
           v-if="pagerShown && !groupsShown"
-          class="flex items-center transition-opacity"
+          class="ms-auto flex shrink-0 items-center transition-opacity"
           :class="{ 'opacity-60': pagerInert }"
           :aria-disabled="regionBusy ? 'true' : undefined"
           data-test="traces-search-result-pager-group"
@@ -375,6 +370,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
           @update:loading="(busy: boolean) => (groupsLoading = busy)"
+          @update:fetching="$emit('groups-fetching', $event)"
         />
         <TracesSearchResultList
           v-else
@@ -577,6 +573,7 @@ export default defineComponent({
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
+    "groups-fetching",
   ],
   methods: {
     toggleErrorOnly() {
@@ -789,7 +786,7 @@ export default defineComponent({
     };
 
     const getDashboardData = () => {
-      metricsDashboardRef?.value?.loadDashboard();
+      metricsDashboardRef?.value?.loadDashboard?.();
     };
 
     // -----------------------------------------------------------------------
@@ -1071,15 +1068,15 @@ export default defineComponent({
     }
 
     function openDrillDown() {
-      metricsDashboardRef.value?.openDrillDown();
+      metricsDashboardRef.value?.openDrillDown?.();
     }
 
     function cancelDrillDown() {
-      metricsDashboardRef.value?.cancelDrillDown();
+      metricsDashboardRef.value?.cancelDrillDown?.();
     }
 
     function closeDrillDown() {
-      metricsDashboardRef.value?.closeDrillDown();
+      metricsDashboardRef.value?.closeDrillDown?.();
     }
 
     const toggleFieldList = () => {

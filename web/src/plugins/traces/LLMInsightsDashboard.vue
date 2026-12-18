@@ -635,7 +635,11 @@ import {
   aiIntegrationByRoute,
   referredAiIntegration,
 } from "./llmInsightsEmptyState";
-import { LLM_INSIGHTS_PANELS, autoHistogramBucketMicros } from "./config/llmInsightsPanels";
+import {
+  LLM_INSIGHTS_PANELS,
+  LLM_SPAN_FILTER,
+  autoHistogramBucketMicros,
+} from "./config/llmInsightsPanels";
 import { kpiCache, selectionKey } from "./llmInsightsCache";
 import {
   largeStreamThreshold,
@@ -1403,6 +1407,7 @@ function onDrill(d: LLMPanelDrill) {
       seriesValue: bySeries ? (d.series ?? undefined) : undefined,
       errored: measure?.errored ?? drill.errored,
       ...(agentOnly ? { agentOnly: true } : {}),
+      llmSpans: drill.llmSpans,
     },
     t("llmInsightsDrill.title", { panel: t(d.panel.titleKey), series }),
   );
@@ -1416,13 +1421,17 @@ function onFilterToModel(model: string) {
 function openTraceListInTraces() {
   const sel = traceListSelection.value;
   if (!sel) return;
-  const where = [
-    scopeClause.value,
+  const series =
     sel.seriesSql && sel.seriesValue !== undefined
       ? `${sel.seriesSql} = ${sqlLiteral(sel.seriesValue)}`
-      : "",
-    // A span filter cannot say "no errored span in the trace", so OK traces open unfiltered.
+      : "";
+  const where = [
+    scopeClause.value,
+    series,
+    // A span filter cannot say "no errored span in the trace", so an OK bar opens its errored traces too.
     sel.errored ? "span_status = 'ERROR'" : "",
+    // The panel counted LLM spans only, so the series or errored span must be one.
+    sel.llmSpans ? LLM_SPAN_FILTER : "",
     // Nor "usage only on the agent span": the agent spans are where that usage is.
     sel.agentOnly ? "gen_ai_operation_name = 'invoke_agent'" : "",
   ]

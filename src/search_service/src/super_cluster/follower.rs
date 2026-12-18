@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use config::{
     cluster::LOCAL_NODE,
-    datafusion::request::{FlightSearchRequest, Request},
     meta::{
         cluster::{IntoArcVec, RoleGroup},
         search::{ScanStats, SearchEventType},
@@ -53,6 +52,7 @@ use crate::{
         exec::{DataFusionContextBuilder, register_udf},
         physical_optimizer::remote_scan::wrap_partial_reduce_for_aggregate,
         physical_plan::{aggregate_topk_exec::AggregateTopkExec, empty_exec::NewEmptyExecVisitor},
+        request::{FlightSearchRequest, Request},
     },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     work_group::DeferredLock,

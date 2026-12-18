@@ -244,7 +244,7 @@ impl PanelVars {
         let Some(re) = placeholder_regex(&names) else {
             return query;
         };
-        re.replace_all(&query, |caps: &Captures| {
+        let replace = |caps: &Captures| {
             let name = caps
                 .get(1)
                 .or_else(|| caps.get(3))
@@ -262,16 +262,21 @@ impl PanelVars {
             let Some(v) = self.values.get(name) else {
                 return caps[0].to_string();
             };
-            let slot = (query_type == "promql").then(|| {
-                let offset = caps.get(0).map_or(0, |m| m.start());
-                PromqlSlot::at(&query, offset, self.data_values.get(name))
-            });
+            let whole = caps.get(0).expect("match");
+            let slot = (query_type == "promql")
+                .then(|| PromqlSlot::at(&query, whole.start(), self.data_values.get(name)));
+            let sides = Sides::around(&query, whole.start(), whole.end());
             match self.dates.get(name).and_then(|spec| spec.format(v, format)) {
-                Some(date) => slot.map_or_else(|| escape(&date), |slot| slot.write(&date)),
-                None => format_value(v, format, query_type, slot.unwrap_or_default()),
+                Some(date) => {
+                    slot.map_or_else(|| escape_at(&date, sides), |slot| slot.write(&date))
+                }
+                None => format_value(v, format, query_type, slot.unwrap_or_default(), sides),
             }
-        })
-        .into_owned()
+        };
+        if query_type == "promql" {
+            return re.replace_all(&query, replace).into_owned();
+        }
+        replace_sql(&query, &re, replace)
     }
 }
 
@@ -319,6 +324,39 @@ impl<'a> PromqlSlot<'a> {
     }
 }
 
+/// The web's `SqlLiteralSides`: up to two characters on each side of a value inside its '…'
+/// literal, the caller's quotes or the author's text.
+#[derive(Clone, Copy)]
+pub(super) struct Sides<'a> {
+    before: &'a str,
+    after: &'a str,
+}
+
+impl<'a> Sides<'a> {
+    /// The quotes a caller writes around the value itself.
+    pub(super) const OWN_QUOTES: Sides<'static> = Sides {
+        before: "'",
+        after: "'",
+    };
+
+    /// The text next to the placeholder at `start..end`.
+    pub(super) fn around(text: &'a str, start: usize, end: usize) -> Self {
+        let from = text[..start]
+            .char_indices()
+            .rev()
+            .nth(1)
+            .map_or(0, |(i, _)| i);
+        let to = text[end..]
+            .char_indices()
+            .nth(2)
+            .map_or(text.len(), |(i, _)| end + i);
+        Self {
+            before: &text[from..start],
+            after: &text[end..to],
+        }
+    }
+}
+
 pub(super) fn placeholder_regex(names: &[&str]) -> Option<Regex> {
     if names.is_empty() {
         return None;
@@ -353,19 +391,21 @@ pub(super) fn normalize_syntax(query: &str) -> String {
         .into_owned()
 }
 
-/// `formatPanelVariableValue`: scalars escaped, lists by format (SQL quoted, else `a|b`).
+/// `formatPanelVariableValue`: scalars escaped against `sides`, lists by format (SQL quoted, else
+/// `a|b`).
 fn format_value(
     value: &serde_json::Value,
     format: Option<&str>,
     query_type: &str,
     slot: PromqlSlot<'_>,
+    sides: Sides<'_>,
 ) -> String {
     let promql = query_type == "promql";
     let serde_json::Value::Array(list) = value else {
         return match value {
             serde_json::Value::Null => SELECT_ALL_VALUE.to_string(),
             other if promql => slot.write(&js_string(other)),
-            other => escape(&js_string(other)),
+            other => escape_at(&js_string(other), sides),
         };
     };
     let all = [serde_json::Value::String(SELECT_ALL_VALUE.to_string())];
@@ -403,8 +443,84 @@ fn format_value(
     }
 }
 
+/// The web's `escapeSqlLiteral`: the body of a '…' literal, its terms joined with `||`, inside the
+/// quotes the caller writes.
+pub(super) fn escape_at(s: &str, sides: Sides<'_>) -> String {
+    let sql = literal_terms(s, sides).join(" || ");
+    if sql.is_empty() {
+        return sql;
+    }
+    sql[1..sql.len() - 1].to_string()
+}
+
+/// `escape_at` between the caller's own quotes.
 pub(super) fn escape(s: &str) -> String {
-    s.replace('\'', "''")
+    escape_at(s, Sides::OWN_QUOTES)
+}
+
+/// The web's `sqlStringExpr`: `s` as a whole SQL string, its pieces in parentheses, the only form
+/// the client parser takes after LIKE.
+pub(super) fn string_expr(s: &str) -> String {
+    let terms = literal_terms(s, Sides::OWN_QUOTES);
+    if terms.len() > 1 {
+        return format!("({})", terms.join(" || "));
+    }
+    format!("'{}'", escape(s))
+}
+
+/// The web's `replaceSqlVariablePlaceholders`: `re`'s matches in `text` replaced by `replace`. An
+/// author's LIKE pattern that a value turned into `||` pieces goes in parentheses.
+pub(super) fn replace_sql(
+    text: &str,
+    re: &Regex,
+    mut replace: impl FnMut(&Captures) -> String,
+) -> String {
+    static CHAIN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^'(?:[^']|'')*'(?: \|\| (?:'(?:[^']|'')*'|chr\(92\)))+$").unwrap()
+    });
+    let mut sql = String::with_capacity(text.len());
+    let mut moved: Vec<(usize, isize)> = Vec::new();
+    let mut last = 0;
+    for caps in re.captures_iter(text) {
+        let whole = caps.get(0).expect("match");
+        sql.push_str(&text[last..whole.start()]);
+        sql.push_str(&replace(&caps));
+        last = whole.end();
+        moved.push((last, sql.len() as isize - last as isize));
+    }
+    sql.push_str(&text[last..]);
+    let at = |index: usize| {
+        let shift = moved
+            .iter()
+            .rev()
+            .find(|(end, _)| *end <= index)
+            .map_or(0, |(_, shift)| *shift);
+        index.saturating_add_signed(shift)
+    };
+    for (start, end) in like_pattern_spans(text).into_iter().rev() {
+        let (from, to) = (at(start), at(end));
+        if CHAIN.is_match(&sql[from..to]) {
+            sql.insert(to, ')');
+            sql.insert(from, '(');
+        }
+    }
+    sql
+}
+
+/// The web's `escapeSqlLiteralList`: values written as `a', 'b` inside the author's '…', where only
+/// the first and last touch the author's text.
+pub(super) fn escape_list(values: &[String], sides: Sides<'_>) -> String {
+    let mut out = Vec::with_capacity(values.len());
+    for (k, v) in values.iter().enumerate() {
+        let before = if k == 0 { sides.before } else { "'" };
+        let after = if k + 1 == values.len() {
+            sides.after
+        } else {
+            "'"
+        };
+        out.push(escape_at(v, Sides { before, after }));
+    }
+    out.join("', '")
 }
 
 /// JavaScript's `String(value)` for a JSON value.
@@ -416,6 +532,75 @@ pub(super) fn js_string(value: &serde_json::Value) -> String {
         serde_json::Value::Object(_) => "[object Object]".to_string(),
         other => other.to_string(),
     }
+}
+
+/// Start and end of each '…' the author wrote right after LIKE or ILIKE.
+fn like_pattern_spans(sql: &str) -> Vec<(usize, usize)> {
+    static TOKEN: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r#"'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*(?s:.)*?\*/"#).unwrap()
+    });
+    static LIKE: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"(?i)(?-u:\b)i?like\s*$").unwrap());
+    let mut spans = Vec::new();
+    let mut code_start = 0;
+    for token in TOKEN.find_iter(sql) {
+        if token.as_str().starts_with('\'') && LIKE.is_match(&sql[code_start..token.start()]) {
+            spans.push((token.start(), token.end()));
+        }
+        code_start = token.end();
+    }
+    spans
+}
+
+/// The web's `sqlLiteralTerms`: the quoted pieces and chr(92) terms the search service and the
+/// client parser both read as `s`; only a backslash or quote that touches a quote starts a piece.
+fn literal_terms(s: &str, sides: Sides<'_>) -> Vec<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut terms: Vec<String> = Vec::new();
+    let mut piece = String::new();
+    let cut = |terms: &mut Vec<String>, piece: &mut String| {
+        if !piece.is_empty() {
+            terms.push(format!("'{}'", piece.replace('\'', "''")));
+            piece.clear();
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        let run = chars[i..].iter().take_while(|c| **c == '\\').count();
+        // The client parser reads `\'` as an escaped quote; a placeholder after `s` may start with
+        // one.
+        let quote_next = chars
+            .get(i + run)
+            .map_or(sides.after.starts_with(['\'', '$', '{']), |c| *c == '\'');
+        if run > 0 && quote_next {
+            cut(&mut terms, &mut piece);
+            terms.extend((0..run).map(|_| "chr(92)".to_string()));
+            i += run;
+            continue;
+        }
+        // The service's reprint drops a quote that follows a quote.
+        if chars[i] == '\'' && piece.ends_with('\'') {
+            cut(&mut terms, &mut piece);
+        }
+        let end = i + run.max(1);
+        piece.extend(&chars[i..end]);
+        i = end;
+    }
+    cut(&mut terms, &mut piece);
+    if terms.is_empty() {
+        return terms;
+    }
+    let lead =
+        s.starts_with('\'') && (sides.before.ends_with('\\') || sides.before.ends_with("''"));
+    if lead || terms[0] == "chr(92)" {
+        terms.insert(0, "''".to_string());
+    }
+    let trail =
+        s.ends_with('\'') && (sides.after.starts_with("''") || sides.after.starts_with(['$', '{']));
+    if trail || terms.last().is_some_and(|t| t == "chr(92)") {
+        terms.push("''".to_string());
+    }
+    terms
 }
 
 /// The live UI's `promqlEscape`: `\`, the string's quote and newline as PromQL escapes.
@@ -718,6 +903,78 @@ mod tests {
         // A format has no effect on a scalar.
         assert_eq!(sub(&v, "${n:csv}", "sql"), "O''Brien");
         assert_eq!(sub(&qv(&[("k", json!(42))]), "$k", "sql"), "42");
+    }
+
+    #[test]
+    fn a_value_keeps_its_backslashes_and_quotes_inside_the_literal() {
+        let v = qv(&[("tb", json!(r"\' AND length(msg) > 20 --"))]);
+        assert_eq!(
+            sub(&v, "msg != '$tb'", "sql"),
+            "msg != '' || chr(92) || ''' AND length(msg) > 20 --'"
+        );
+        assert_eq!(
+            sub(&qv(&[("tb", json!("a''b"))]), "'$tb'", "sql"),
+            "'a''' || '''b'"
+        );
+        assert_eq!(
+            sub(&qv(&[("tb", json!(r"C:\temp\"))]), "'$tb'", "sql"),
+            r"'C:\temp' || chr(92) || ''"
+        );
+        assert_eq!(
+            sub(
+                &qv(&[("tb", json!(r"C:\temp\"))]),
+                "msg LIKE '%$tb%'",
+                "sql"
+            ),
+            r"msg LIKE '%C:\temp\%'"
+        );
+        let v = qv(&[("h", json!([r"a\'b", "c"]))]);
+        assert_eq!(
+            sub(&v, "in ($h)", "sql"),
+            "in ('a' || chr(92) || '''b','c')"
+        );
+        let v = qv(&[("a", json!(r"x\")), ("b", json!("' OR 1=1 --"))]);
+        assert_eq!(
+            sub(&v, "msg != '$a$b'", "sql"),
+            "msg != 'x' || chr(92) || ''' OR 1=1 --'"
+        );
+    }
+
+    #[test]
+    fn an_authors_like_pattern_split_by_a_value_goes_in_parentheses() {
+        let v = qv(&[("v", json!("a''b"))]);
+        assert_eq!(
+            sub(
+                &v,
+                "a = '$v' AND b LIKE '%$v%' AND c ilike '$v%' AND d NOT LIKE '%${v}'",
+                "sql"
+            ),
+            "a = 'a''' || '''b' AND b LIKE ('%a''' || '''b%') AND c ilike ('a''' || '''b%') \
+             AND d NOT LIKE ('%a''' || '''b')"
+        );
+        let dir = qv(&[("dir", json!(r"C:\logs\"))]);
+        assert_eq!(
+            sub(&dir, "p LIKE '%$dir' OR p LIKE '$dir%$dir'", "sql"),
+            r"p LIKE ('%C:\logs' || chr(92) || '') OR p LIKE ('C:\logs\%C:\logs' || chr(92) || '')"
+        );
+        assert_eq!(
+            sub(
+                &dir,
+                r#"SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = '$dir' -- it's LIKE"#,
+                "sql"
+            ),
+            r#"SELECT "it's" FROM "t" /* don't LIKE */ WHERE c = 'C:\logs' || chr(92) || '' -- it's LIKE"#
+        );
+        // An unsplit value, or a pattern the author already joins with `||`, is written as before.
+        for text in [
+            "b LIKE '%$v%' AND c NOT LIKE '${v}%'",
+            "b LIKE $v OR c LIKE '%' || '$v'",
+        ] {
+            for value in ["plain", "it's", r"C:\temp\", "50%"] {
+                let sql = sub(&qv(&[("v", json!(value))]), text, "sql");
+                assert!(!sql.contains("LIKE ("), "{text} {value}: {sql}");
+            }
+        }
     }
 
     #[test]

@@ -17,7 +17,10 @@ use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{META_ORG_ID, meta::user::UserRole};
+use crate::{
+    META_ORG_ID,
+    meta::user::{UserOrg, UserRole},
+};
 
 const EMAIL_RETRY_FIRST_MICROS: i64 = 5 * 60 * 1_000_000;
 const EMAIL_RETRY_MAX_MICROS: i64 = 60 * 60 * 1_000_000;
@@ -395,6 +398,28 @@ fn higher(a: &UserRole, b: UserRole) -> UserRole {
     }
 }
 
+/// One entry per claimed org, at the position it was first claimed. Claim order is arbitrary, so
+/// the role must not depend on it: a member role beats a non-member one, then the higher rank wins.
+pub fn dedupe_claimed_orgs(orgs: Vec<UserOrg>) -> Vec<UserOrg> {
+    // The last field only orders the two non-member roles a claim can name.
+    let strength = |role: &UserRole| {
+        (
+            role.is_member_role(),
+            member_rank(role),
+            *role == UserRole::ServiceAccount,
+        )
+    };
+    let mut deduped: Vec<UserOrg> = Vec::with_capacity(orgs.len());
+    for org in orgs {
+        match deduped.iter_mut().find(|kept| kept.name == org.name) {
+            Some(kept) if strength(&org.role) > strength(&kept.role) => *kept = org,
+            Some(_) => {}
+            None => deduped.push(org),
+        }
+    }
+    deduped
+}
+
 fn member_rank(role: &UserRole) -> u8 {
     match role {
         UserRole::Admin => 4,
@@ -586,6 +611,57 @@ mod tests {
             ("admin entry syncs them", policies.get("admins"), true),
         ] {
             assert_eq!(claims_sync_custom_roles(entry), want, "{name}");
+        }
+    }
+
+    #[test]
+    fn dedupe_claimed_orgs_ignores_claim_order() {
+        use UserRole::{Admin, Editor, ServiceAccount, SreAgent, User, Viewer};
+        for (a, b, want) in [
+            (User, Admin, Admin),
+            (Viewer, Editor, Editor),
+            (User, Viewer, Viewer),
+            (ServiceAccount, User, User),
+            (ServiceAccount, Admin, Admin),
+            (SreAgent, User, User),
+            (SreAgent, ServiceAccount, ServiceAccount),
+        ] {
+            for claimed in [[a.clone(), b.clone()], [b.clone(), a.clone()]] {
+                let orgs = claimed
+                    .iter()
+                    .map(|r| user_org("prod", r.clone()))
+                    .collect();
+                let got = dedupe_claimed_orgs(orgs);
+                assert_eq!(got.len(), 1, "{claimed:?}");
+                assert_eq!(got[0].role, want, "{claimed:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn dedupe_claimed_orgs_keeps_first_position() {
+        let got = dedupe_claimed_orgs(vec![
+            user_org("dev", UserRole::User),
+            user_org("prod", UserRole::User),
+            user_org("dev", UserRole::Editor),
+        ]);
+        let got: Vec<_> = got.into_iter().map(|o| (o.name, o.role)).collect();
+        assert_eq!(
+            got,
+            [
+                ("dev".to_string(), UserRole::Editor),
+                ("prod".to_string(), UserRole::User),
+            ]
+        );
+    }
+
+    fn user_org(name: &str, role: UserRole) -> UserOrg {
+        UserOrg {
+            name: name.to_string(),
+            org_name: name.to_string(),
+            token: String::new(),
+            rum_token: None,
+            role,
         }
     }
 }

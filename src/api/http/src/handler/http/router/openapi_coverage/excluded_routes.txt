@@ -128,12 +128,19 @@ PATCH /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and
 DELETE /api/{org_id}/ai/shares/{share_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_discover | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/_resync | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/oauth/redirect_uri | backend of the AI assistant pages and chat panel, not a public API
+GET /api/{org_id}/ai/toolsets/shared_apps/available | backend of the AI assistant pages and chat panel, not a public API
+PUT /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
+DELETE /api/{org_id}/ai/toolsets/shared_apps/{preset_id} | backend of the AI assistant pages and chat panel, not a public API
 PUT /api/{org_id}/ai/toolsets/{id}/memory | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revert | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id} | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/accept | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}/discard | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/disconnect | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/exchange | backend of the AI assistant pages and chat panel, not a public API
+POST /api/{org_id}/ai/toolsets/{id}/oauth/start | backend of the AI assistant pages and chat panel, not a public API
 POST /api/{org_id}/ai/toolsets/{id}/test | backend of the AI assistant pages and chat panel, not a public API
 GET /api/{org_id}/ai_factory/attribution | hidden single-customer feature (AI Factory), not a public API
 GET /api/{org_id}/ai_factory/dashboards/{name} | hidden single-customer feature (AI Factory), not a public API

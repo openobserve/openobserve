@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Coś poszło nie tak",
       "description": "Nie udało się załadować tych danych. Zwykle jest to tymczasowe — spróbuj ponownie za chwilę.",
+      "reloadPage": "Nie udało się pobrać części tej strony. Odśwież stronę, aby spróbować ponownie.",
       "action": "Spróbuj ponownie",
       "actionDesc": "Spróbuj załadować dane ponownie"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Wyświetlanie rekordów wokół linii: uruchom zapytanie, aby wrócić do wyników",
     "autoRunStaleTooltip": "Uruchom zapytanie, aby zaktualizować wyniki",
     "searchCancelledNotice": "Wyszukiwanie anulowane.",
+    "invalidQueryInLink": "Nie udało się odczytać zapytania z tego linku, więc zostało pominięte. Poproś nadawcę o nowy link.",
     "linePermalink": {
       "disabledFunction": "Wyłącz funkcję, aby połączyć pojedynczą linię",
       "disabledTimestampRewrite": "To zapytanie przepisuje znacznik czasu",
@@ -2116,7 +2118,31 @@
     "freeTextNoTextFields": "Ten strumień nie ma pól tekstowych do przeszukania.",
     "freeTextNoTextFieldsNamed": "Nie przeszukano: {streams} (brak pól tekstowych).",
     "freeTextBuildNotice": "Ten filtr zawiera wyszukiwanie tekstowe; edytuj go w SQL.",
-    "filterNotChartableNotice": "Tego filtra nie można przedstawić na wykresie w kreatorze. Filtr wyszukiwania pozostał bez zmian; przełącz na {custom}, aby go przedstawić na wykresie."
+    "filterNotChartableNotice": "Tego filtra nie można przedstawić na wykresie w kreatorze. Filtr wyszukiwania pozostał bez zmian; przełącz na {custom}, aby go przedstawić na wykresie.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Baza danych",
+      "net": "Sieć",
+      "trace": "Śledzenie",
+      "messaging": "Komunikacja",
+      "k8s": "Kubernetes",
+      "container": "Kontener",
+      "cloud": "Chmura",
+      "process": "Proces",
+      "runtime": "Środowisko uruchomieniowe",
+      "host": "Host",
+      "system": "System",
+      "app": "Aplikacja",
+      "service": "Usługa",
+      "server": "Serwer",
+      "client": "Klient",
+      "error": "Błąd",
+      "code": "Kod",
+      "node": "Węzeł",
+      "body": "Treść",
+      "common": "Wspólne",
+      "observability": "Obserwowalność"
+    }
   },
   "menu": {
     "alertCalibration": "Kalibracja alertów",
@@ -5500,6 +5526,8 @@
     "add": "Nowy strumień",
     "dataRetention": "Przechowywanie danych (w dniach)",
     "streamNameRequired": "Nazwa strumienia jest wymagana",
+    "streamNameTooLong": "Nazwa strumienia może mieć maksymalnie {max} znaków",
+    "noStatsYet": "Brak statystyk",
     "streamTypeRequired": "Wybierz typ strumienia",
     "dataRetentionMin": "Przechowywanie danych musi wynosić co najmniej 1 dzień",
     "indexType": "Typ indeksu",
@@ -6751,6 +6779,7 @@
     "uploadFile": "Prześlij plik",
     "fromUrl": "Z URL",
     "addFunction": "Dodaj funkcję",
+    "editFunction": "Edytuj funkcję",
     "import": {
       "title": "Importuj funkcję",
       "outputMessages": "Komunikaty wyjściowe",
@@ -13459,6 +13488,7 @@
       "createFailed": "Alert - {index}: Tworzenie \"{name}\" nie powiodło się --> \n Powód: {reason}",
       "unknownError": "Nieznany błąd",
       "jsonStringEmpty": "Ciąg JSON jest pusty.",
+      "nothingToImport": "Wybierz prawidłowy plik JSON lub wklej JSON do zaimportowania",
       "invalidJsonFormat": "Nieprawidłowy format JSON.",
       "invalidSemanticGroupFormat": "Nieprawidłowy format grupy semantycznej.",
       "v2ConditionFieldsRequired": "Alert - {index}: Warunek V2 musi zawierać kolumnę, operator i wartość.",
@@ -17031,6 +17061,7 @@
       "alsoMatch": "Dopasuj też {values}",
       "lead": "Co warto wiedzieć",
       "loading": {
+        "metric": "Odczytywanie etykiet {stream}.",
         "field": "Odczytywanie ostatnich zdarzeń w strumieniu {stream} w celu zasugerowania pola. Możesz też wybrać jedno teraz.",
         "label": "Odczytywanie ostatnich serii w strumieniu {stream} w celu zasugerowania etykiety. Możesz też wybrać jedną teraz.",
         "value": "Odczytywanie ostatnich wartości {field} w celu zasugerowania jednej. Możesz też wybrać jedną teraz."
@@ -17057,6 +17088,7 @@
         "waitsFieldValue": "Najpierw wybierz pole i wartość w {row}",
         "waitsLabelValue": "Najpierw wybierz etykietę i wartość w {row}",
         "waitsValue": "Najpierw wybierz wartość w {row}",
+        "fieldsFailed": "Nie udało się wczytać etykiet {stream}. Wybierz ponownie {chip}, aby spróbować jeszcze raz.",
         "waitsMeasure": "Najpierw wybierz pole w {row}",
         "aggOfMeasure": "{agg} dla {measure}",
         "aggOfRate": "{agg} dla {metric} na sekundę"
@@ -19976,7 +20008,6 @@
       "empty": "Brak spanów pasujących do tego filtra w wybranym zakresie czasu",
       "loadFailed": "Nie udało się wczytać grup"
     },
-    "nlNeedsSql": "To pytanie wymaga SQL; otwórz je w Logach",
     "scope": {
       "label": "Zakres",
       "all": "Wszystkie spany",
@@ -20101,7 +20132,9 @@
       "unreadable": "Wykresy nie potrafią odczytać, które spany wybiera Twoje zapytanie.",
       "shape": "Wykresy nie potrafią ustalić, które spany wybiera to zapytanie.",
       "noData": "Brak danych",
-      "showAllSpans": "Pokaż wszystkie spany w {stream}"
+      "showAllSpans": "Pokaż wszystkie spany w {stream}",
+      "rate": "Częstotliwość",
+      "errors": "Błędy"
     },
     "latencyHeatmap": {
       "title": "Czas trwania",
@@ -20508,7 +20541,7 @@
       "cancel": "Anuluj",
       "changeStreamMessage": "Spowoduje to również aktualizację strumienia w zakładce Trace/Spany i zresetowanie istniejącego zapytania.",
       "errorGettingFunctions": "Błąd podczas pobierania funkcji",
-      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji{message}",
+      "errorPullingIndex": "Błąd podczas pobierania indeksu dla wybranej organizacji: {message}",
       "linkQueryUnreadable": "Nie udało się odczytać zapytania z tego linku",
       "errorGettingStreams": "Błąd podczas pobierania strumieni",
       "errorLoadingStreams": "Błąd podczas ładowania strumieni",
@@ -20914,7 +20947,14 @@
         "time": "Zakres czasu"
       }
     },
-    "drillDownShowSpans": "Pokaż spany"
+    "drillDownShowSpans": "Pokaż spany",
+    "syntaxGuide": {
+      "service": "Aby znaleźć spany jednej usługi, użyj",
+      "duration": "Aby znaleźć spany trwające 200 ms lub dłużej, użyj",
+      "durationSql": "Czas trwania jest zapisywany w mikrosekundach. Aby znaleźć spany trwające 1 s lub dłużej, użyj",
+      "errors": "Aby znaleźć nieudane spany, użyj",
+      "countByService": "Aby policzyć spany na usługę, użyj"
+    }
   },
   "aiToolset": {
     "header": "Zestawy narzędzi @:{'brand.autobot'}",
@@ -21003,8 +21043,10 @@
     "groupReadsHelp": "Tylko odczytują dane, nigdy ich nie zmieniają.",
     "groupChanges": "Narzędzia wprowadzające zmiany",
     "groupChangesHelp": "Mogą tworzyć, edytować lub usuwać w połączonej usłudze, więc tylko na czacie.",
-    "groupSaved": "Zapisane narzędzia",
-    "groupSavedHelp": "Nie udało się połączyć z serwerem, więc są to narzędzia zapisane ostatnim razem. Wyłącz jedno, aby przestało działać; pozostaje tutaj, więc możesz je ponownie włączyć.",
+    "groupSaved": "Wybrane narzędzia",
+    "groupSavedHelp": "Nie udało się połączyć z serwerem, więc są to narzędzia wybrane do tej pory. Wyłącz jedno, aby je zatrzymać; pozostaje tutaj, aby można je było ponownie włączyć.",
+    "groupSavedHelpUnlisted": "Jeszcze niezweryfikowane na serwerze. Połącz się, aby zobaczyć wszystkie narzędzia i ich działanie.",
+    "groupSavedHelpListed": "Żadne narzędzie wymienione przez serwer nie pasuje do tych, np. wzorzec lub narzędzie usunięte przez serwer. Wyłącz jedno, aby je zatrzymać; pozostaje tutaj, aby można je było ponownie włączyć.",
     "groupOnOf": "{on} z {total} włączonych",
     "setAll": "Ustaw wszystkie",
     "cannotUndo": "Nie można cofnąć",
@@ -21029,6 +21071,86 @@
     "skillDefinition": "Definicja umiejętności",
     "presetParamRequired": "To pole jest wymagane",
     "oauthClientCredentials": "Poświadczenia klienta OAuth (opcjonalnie)",
+    "authMethod": {
+      "label": "Metoda uwierzytelniania",
+      "token": "Token",
+      "apiKey": "Klucz API",
+      "oauthCode": "OAuth (zaloguj się przez {vendor})",
+      "oauthClientCredentials": "Poświadczenia klienta OAuth",
+      "clientCredentialsHint": "Agent loguje się tym identyfikatorem klienta i sekretem oraz samodzielnie odnawia token.",
+      "reconnectHint": "Gdy dostawca odrzuci zapisany token odświeżania, zestaw narzędzi wyświetla \"Wymagane ponowne połączenie\", dopóki nie połączysz się ponownie."
+    },
+    "oauth": {
+      "title": "Połączenie OAuth",
+      "hint": "Połącz się za pomocą aplikacji OAuth zarejestrowanej u dostawcy. Agent działa jako połączone konto dla wszystkich w tej organizacji, więc użyj dedykowanego konta usługi lub bota z wyłącznie uprawnieniami potrzebnymi narzędziom.",
+      "authorizeUrl": "Adres URL autoryzacji",
+      "authorizeUrlRequired": "Adres URL autoryzacji jest wymagany",
+      "authorizeUrlHttps": "Adres URL autoryzacji musi być poprawnym adresem https:// URL",
+      "tokenUrlRequired": "Adres URL tokenu jest wymagany",
+      "clientIdRequired": "Identyfikator klienta jest wymagany",
+      "redirectUri": "URI przekierowania",
+      "redirectUriHelp": "Zarejestruj ten adres URL jako adres przekierowania (callback) swojej aplikacji OAuth. Należy on do tego regionu.",
+      "redirectUriCopy": "Kopiuj",
+      "redirectUriFailed": "Nie można wczytać URI przekierowania",
+      "connect": "Połącz",
+      "reconnect": "Połącz ponownie",
+      "disconnect": "Rozłącz",
+      "connectedAs": "Połączono jako {name}",
+      "connected": "Połączono",
+      "notConnected": "Nie połączono",
+      "reconnectRequired": "Wymagane ponowne połączenie: dostawca odrzucił zapisane połączenie.",
+      "regionNote": "Stan połączenia jest osobny dla każdego regionu. Połącz i Rozłącz dotyczą tylko tego regionu; połącz każdy region osobno.",
+      "changeDisconnects": "Zapisanie innego adresu URL MCP, identyfikatora klienta, zakresu, adresu URL autoryzacji lub adresu URL tokenu rozłącza ten zestaw narzędzi.",
+      "saveFirst": "Zapisz zestaw narzędzi, a następnie otwórz go ponownie, aby połączyć.",
+      "saveChangesFirst": "Zapisz zmiany przed połączeniem.",
+      "popupBlocked": "Przeglądarka zablokowała okno autoryzacji. Zezwól na wyskakujące okna dla tej witryny i spróbuj ponownie.",
+      "startFailed": "Nie udało się rozpocząć połączenia. Sprawdź adres URL autoryzacji, identyfikator klienta i sekret, a następnie spróbuj ponownie.",
+      "authorizationDenied": "Nie przyznano dostępu. Wybierz Połącz, aby spróbować ponownie.",
+      "exchangeFailed": "Nie udało się zakończyć autoryzacji. Spróbuj ponownie.",
+      "connectedToast": "Połączono zestaw narzędzi",
+      "disconnectedToast": "Rozłączono zestaw narzędzi w tym regionie",
+      "reloadFailed": "Zmiana została wprowadzona, ale nie udało się ponownie wczytać zestawu narzędzi. Odśwież stronę.",
+      "disconnectFailed": "Nie udało się rozłączyć zestawu narzędzi. Spróbuj ponownie.",
+      "callbackTitle": "Łączenie zestawu narzędzi",
+      "callbackWorking": "Kończenie połączenia…",
+      "callbackError": "Nie można ukończyć tego połączenia. Zamknij to okno i spróbuj ponownie."
+    },
+    "sharedApps": {
+      "tab": "Współdzielone aplikacje OAuth",
+      "tabToolsets": "Zestawy narzędzi",
+      "description": "Zarejestruj jedną aplikację OAuth na dostawcę dla całej instalacji. Każda organizacja łączy następnie swój obszar roboczy za jej pośrednictwem, bez rejestrowania własnej aplikacji. Tokeny pozostają w każdej organizacji.",
+      "redirectUri": "URI przekierowania tego regionu",
+      "regionNote": "Zarejestruj ten adres URL jako adres przekierowania (callback) każdej aplikacji dostawcy. Każdy region jest konfigurowany osobno: zapisz aplikację w każdym regionie, z adresem URL tego regionu.",
+      "allowOverride": "Zezwalaj organizacjom na używanie własnej aplikacji",
+      "allowOverrideHint": "Po wyłączeniu organizacja nie może zapisać zestawu narzędzi z własną aplikacją dla żadnego z wymienionych tutaj dostawców pod jego domyślnym adresem, nawet zanim aplikacja tego dostawcy zostanie skonfigurowana. Niestandardowy adres nadal może korzystać z własnej aplikacji. Połączone zestawy narzędzi nadal działają.",
+      "configured": "Skonfigurowano",
+      "notConfigured": "Nie skonfigurowano",
+      "setUp": "Skonfiguruj",
+      "secretKeepHint": "*** zachowuje zapisany sekret klienta. Wpisz nowy, aby go zastąpić.",
+      "saved": "Zapisano aplikację {name}",
+      "saveFailed": "Nie można zapisać aplikacji. Spróbuj ponownie.",
+      "changedSinceEdit": "Ta aplikacja została zmieniona po otwarciu. Anuluj i otwórz ją ponownie do edycji, aby wczytać najnowsze wartości.",
+      "deleteTitle": "Usunąć aplikację {name}?",
+      "deleteMessage": "Zestawy narzędzi korzystające z tej aplikacji wyświetlają status „Wymagane ponowne połączenie” i nie wykonują żadnych wywołań do dostawcy, dopóki aplikacja nie zostanie ponownie skonfigurowana i nie zostaną one ponownie połączone.",
+      "deleted": "Usunięto aplikację {name}",
+      "deleteFailed": "Nie można usunąć aplikacji. Spróbuj ponownie.",
+      "settingFailed": "Nie można zmienić ustawienia. Spróbuj ponownie.",
+      "loadFailed": "Nie można wczytać wspólnych aplikacji OAuth.",
+      "use": {
+        "shared": "Użyj aplikacji tej instalacji",
+        "own": "Użyj naszej własnej aplikacji",
+        "sharedNote": "Łączy się przez aplikację {vendor} tej instalacji.",
+        "needsAdmin": "Administrator musi skonfigurować aplikację {vendor} dla tej instalacji.",
+        "sharedHelp": "Aplikacja {vendor} tej instalacji jest już skonfigurowana; wybierz Połącz i zaloguj się na dedykowane konto.",
+        "ownRefused": "Ta instalacja nie zezwala na używanie własnej aplikacji {vendor} pod domyślnym adresem URL, więc zapis zostaje odrzucony. Użyj aplikacji tej instalacji.",
+        "customUrl": "Niestandardowy adres URL MCP wymaga własnej aplikacji {vendor}. Aplikacja tej instalacji obsługuje tylko domyślny adres URL.",
+        "noShared": "Ta instalacja nie ma jeszcze aplikacji {vendor}, więc użyj własnej. Administrator może skonfigurować taką aplikację raz dla wszystkich organizacji."
+      },
+      "errors": {
+        "not_set_up": "Ta instalacja nie ma jeszcze aplikacji dla tego dostawcy. Administrator musi ją skonfigurować.",
+        "override_disabled": "Ta instalacja nie zezwala tutaj na własną aplikację. Użyj aplikacji tej instalacji."
+      }
+    },
     "oauthHint": "Wypełnij identyfikator klienta, aby użyć ich zamiast nagłówka Authorization.",
     "tokenUrl": "Adres URL tokenu",
     "tokenUrlRequired": "Adres URL tokenu jest wymagany wraz z identyfikatorem klienta",
@@ -21039,9 +21161,10 @@
     "clientSecretRequired": "Klucz tajny klienta jest wymagany wraz z identyfikatorem klienta",
     "scope": "Zakres",
     "authorizationWithOauth": "Usuń nagłówek Authorization; ustawiają go poświadczenia klienta",
-    "reenterSecretForUrl": "Wprowadź to ponownie: adres URL, na który jest wysyłane, uległ zmianie",
+    "reenterSecretForUrl": "Wpisz to ponownie: kilka powiązanych pól zostało zmienionych",
     "regionOnly": "Tylko ten region",
     "regionOnlyHint": "Nie kopiuj tego zestawu narzędzi do innych regionów ani nie przenoś do niego ich zmian",
+    "setupGuide": "Przewodnik konfiguracji",
     "resync": "Ponownie zsynchronizuj ustawienia AI",
     "resyncMessage": "Wysłać ponownie zestawy narzędzi @:{'brand.autobot'} tej organizacji i ostatnie usunięcia do innych regionów? Nie zostanie usunięte nic, co nadal ma inny region.",
     "resynced": "Wysłano {count} aktualizacji do innych regionów",
@@ -28678,6 +28801,7 @@
     "dashboardTvPlaylist": "Playlista TV",
     "loginCallback": "Callback logowania",
     "slackOAuthCallback": "Łączenie ze Slackiem",
+    "aiToolsetOAuthCallback": "Łączenie zestawu narzędzi",
     "emptyStateDemo": "Demo pustego stanu",
     "searchScheduler": "Harmonogram wyszukiwania",
     "traceDetails": "Szczegóły trace",
@@ -40803,7 +40927,11 @@
         "failingSince": "Błąd od {when}",
         "never": "Nigdy nie używano",
         "ok": "OK",
-        "okIn": "OK · {ms} ms"
+        "okIn": "OK · {ms} ms",
+        "reconnectRequired": "Wymagane ponowne połączenie",
+        "refreshFailed": "Niepowodzenie",
+        "refreshRetrying": "Niepowodzenie odświeżania — ponawianie z opóźnieniem",
+        "refreshing": "Odświeżanie"
       },
       "test": "Testuj",
       "testFailed": "Test nie powiódł się dla {name}: {cause}",
@@ -42208,6 +42336,8 @@
       "lastRun": "Ostatnie uruchomienie zakończyło się {time}, trwało {took} i objęło {covered} z {total} strumieni.",
       "storedNote": "Wyniki są przechowywane we własnych strumieniach tej organizacji. Doradca nie wysyła powiadomień i sam niczego nie zmienia.",
       "rulesHeading": "Jak powstają ustalenia",
+      "patternRuleLabel": "Wzorzec logów",
+      "patternRule": "Logi. 20 największych grup w próbkowanym polu wyszukiwania pełnotekstowego zawierającym najwięcej tekstu. Wyświetlane, gdy jego warunek pasuje do wszystkich jego własnych próbkowanych wierszy, a inne wiersze stanowią co najwyżej 5% jego dopasowań",
       "rulesNote": "Te reguły są takie same dla każdej organizacji. Jeśli jedno ustalenie nie pasuje do Twojego przypadku, zignoruj to ustalenie."
     },
     "rule": {
@@ -42304,6 +42434,9 @@
       "pipelineCreate": "Advisor tworzy potok czasu rzeczywistego {name} w tym strumieniu, aby odrzucić te wiersze. Zajmuje jedyny slot potoku tego strumienia.",
       "pipelineExtend": "Advisor dodaje tę regułę do swojego potoku {name}, który odrzuca te wiersze.",
       "pipelineAutoNote": "Advisor sam zapisuje ten warunek: zachowuje rekord, gdy spełniony jest którykolwiek z tych warunków. Pozyskiwanie danych jest nadal rozliczane.",
+      "pipelineCreateField": "Advisor zapisuje funkcję {function}, która usuwa to pole, a następnie tworzy potok w czasie rzeczywistym {name} w tym strumieniu, aby ją uruchomić. Zajmuje jedyny slot potoku tego strumienia.",
+      "pipelineExtendField": "Advisor usuwa to pole w swojej funkcji {function}, uruchamianej przez swój potok {name}.",
+      "pipelineAutoNoteField": "Advisor sam zapisuje tę funkcję: usuwa pole z każdego rekordu. Pozyskiwanie danych jest nadal rozliczane.",
       "draftSaved": "Zapisano jako wersję roboczą Fleet i śledzono w Zastosowane. Opublikuj i wdróż ją w Fleet.",
       "pipelineSaved": "Potok został zapisany, a reguła jest śledzona w Zastosowane"
     },

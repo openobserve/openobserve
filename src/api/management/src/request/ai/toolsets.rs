@@ -22,7 +22,7 @@ use std::{
 use axum::{
     Json,
     body::Bytes,
-    extract::{Path, Query},
+    extract::{Path, Query, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -35,18 +35,23 @@ use config::{
 };
 use infra::table::{
     ai_memory::{ToolsetDelete, ToolsetRename},
-    org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
+    org_ai_toolsets::{Edit, HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
     ai::{
         client::{DiscoverError, DiscoveredTool, McpEntry, get_agent_client},
         toolsets::{
-            DestinationChanged, McpAuth, McpData, ToolsetCreateRequest, ToolsetKind,
-            ToolsetListResponse, ToolsetResponse, ToolsetState, ToolsetStatus,
-            ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
-            merge_update_data, needs_credentials,
-            oauth::{TokenError, tokens},
+            DestinationChanged, McpAuth, McpData, REENTER_FOR_NEW_APP, REENTER_FOR_NEW_URL,
+            ToolsetCreateRequest, ToolsetKind, ToolsetListResponse, ToolsetResponse, ToolsetState,
+            ToolsetStatus, ToolsetUpdateRequest, drop_write_header_names,
+            keep_stored_write_headers, merge_update_data, needs_credentials,
+            oauth::{TokenError, admit_oauth_url, tokens},
+            oauth_code::{self, CodeError},
             push::{agent_names, normalize_tool_name, rename_needed},
+            shared_app::{
+                self, SharedAppError, SharedAppInput, SharedAppsSettings, SharedAppsView,
+                ToolsetRefusal,
+            },
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
     },
@@ -91,6 +96,9 @@ const TEST_INVALID: &str = "The toolset's configuration is not valid";
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
+                                 metadata address, or a private one the operator has not allowed";
+const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -282,6 +290,16 @@ impl DiscoverFailure {
     }
 }
 
+impl From<CodeError> for DiscoverFailure {
+    fn from(e: CodeError) -> Self {
+        match e {
+            CodeError::Token(e) => e.into(),
+            CodeError::NotFound => Self::not_found("the toolset is not connected"),
+            other => Self::refused(other.to_string()),
+        }
+    }
+}
+
 impl From<TokenError> for DiscoverFailure {
     fn from(e: TokenError) -> Self {
         Self {
@@ -442,6 +460,7 @@ pub struct AgentToolsetPreset {
 pub enum ToolsetCredentialType {
     Headers,
     OauthClientCredentials,
+    OauthAuthorizationCode,
 }
 
 impl From<&McpAuth> for ToolsetCredentialType {
@@ -449,6 +468,7 @@ impl From<&McpAuth> for ToolsetCredentialType {
         match auth {
             McpAuth::Headers => Self::Headers,
             McpAuth::OauthClientCredentials(_) => Self::OauthClientCredentials,
+            McpAuth::OauthAuthorizationCode(_) => Self::OauthAuthorizationCode,
         }
     }
 }
@@ -591,10 +611,14 @@ pub(crate) async fn create_toolset(
     if let Err(refusal) = admit_url(kind, body.data.as_ref()).await {
         return refusal;
     }
+    if let Err(refusal) = admit_app(kind, body.data.as_ref()).await {
+        return refusal;
+    }
     if kind == ToolsetKind::Mcp
         && let Some(data) = body.data.as_mut()
     {
         drop_write_header_names(data);
+        oauth_code::keep_locked_auth(None, data);
     }
 
     let data_str = body
@@ -899,7 +923,7 @@ pub async fn list_for_agent(
                    unless it carries `\"schema\": 2`, which replaces the config wholesale. \
                    A secret value of `***` keeps the stored value; when the MCP URL \
                    changes every secret must be sent again, and so must `auth`'s when \
-                   `auth.token_url` does, and when a `headers` entry is added or removed next to a \
+                   `auth.token_url` or `auth.client_id` does, and when a `headers` entry is added or removed next to a \
                    kept `***` (400 `invalid_request`, `error_code: destination_changed`, `fields`). \
                    `auth` is replaced whole when sent. A merge update that omits the MCP \
                    limits (`allowed_tools`, `blocked_tools`, `write_tools`) keeps the stored ones; \
@@ -919,7 +943,7 @@ pub async fn list_for_agent(
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "Toolset updated", content_type = "application/json", body = ToolsetResponse),
-        (status = 400, description = "Invalid request, or a `***` secret kept while the URL or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
+        (status = 400, description = "Invalid request, or a `***` secret kept while the URL, the OAuth app or a `headers` entry changed (`invalid_request`, `error_code: destination_changed`, `fields`)", content_type = "application/json"),
         (status = 404, description = "Toolset not found", content_type = "application/json"),
         (status = 409, description = "`base_updated_at` no longer matches the stored toolset's `updated_at`", content_type = "application/json"),
     ),
@@ -1046,8 +1070,9 @@ pub async fn test(
         None => HealthOutcome::Ok,
         Some(error) => HealthOutcome::Failing(&error.message),
     };
-    if let Err(e) =
-        infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
+    if records_health(error.as_ref())
+        && let Err(e) =
+            infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
     {
         log::warn!("[org_id:{org_id}] toolset {id} test result not stored: {e}");
     }
@@ -1071,7 +1096,7 @@ pub async fn test(
     operation_id = "ListPrebuiltAiToolsets",
     summary = "List Autobot toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
-                   URL template, header names, tool lists and tool classes. A toolset saved from a \
+                   URL template, `auth_options` (the ways to authenticate: header names and OAuth defaults), tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
                    Only available in enterprise deployments.",
     params(
@@ -1221,12 +1246,433 @@ pub async fn resync(
     }
 }
 
+// ---------------------------------------------------------------------------
+// OAuth authorization code
+// ---------------------------------------------------------------------------
+
+/// `POST .../oauth/start`: where to send the caller's browser to authorize the vendor app.
+#[derive(Debug, Serialize)]
+pub struct OAuthStartResponse {
+    pub authorize_url: String,
+}
+
+/// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
+#[derive(Deserialize)]
+pub struct OAuthExchangeRequest {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OAuthExchangeResponse {
+    /// The vendor account the agent now acts as, when the vendor names one.
+    pub connected_as: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OAuthDisconnectResponse {}
+
+#[derive(Debug, Serialize)]
+pub struct OAuthRedirectUri {
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SharedAppDeleteResponse {}
+
+pub async fn oauth_start(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match oauth_code::start(&org_id, user, &id).await {
+            Ok(authorize_url) => {
+                WriteOutcome::Done(Json(OAuthStartResponse { authorize_url }).into_response())
+            }
+            Err(e) => WriteOutcome::OAuth(e),
+        }
+    };
+    audited_oauth(&org_id, user, &id, "start", outcome).await
+}
+
+pub async fn oauth_exchange(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    body: Result<Json<OAuthExchangeRequest>, JsonRejection>,
+) -> Response {
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match body {
+            Err(rejection) => WriteOutcome::BadBody(rejection),
+            Ok(Json(body)) => {
+                match oauth_code::exchange(&org_id, user, &id, &body.code, &body.state).await {
+                    Ok(connected_as) => WriteOutcome::Done(
+                        Json(OAuthExchangeResponse { connected_as }).into_response(),
+                    ),
+                    Err(e) => WriteOutcome::OAuth(e),
+                }
+            }
+        }
+    };
+    audited_oauth(&org_id, user, &id, "exchange", outcome).await
+}
+
+pub async fn oauth_disconnect(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    let user = &user_email.user_id;
+    let outcome = if !capabilities::may_manage_autobot(&org_id, user).await {
+        WriteOutcome::Refused(manage_refused())
+    } else {
+        match oauth_code::disconnect(&org_id, &id).await {
+            Ok(()) => WriteOutcome::Done(Json(OAuthDisconnectResponse {}).into_response()),
+            Err(e) => WriteOutcome::OAuth(e),
+        }
+    };
+    audited_oauth(&org_id, user, &id, "disconnect", outcome).await
+}
+
+pub async fn oauth_redirect_uri(Path(_org_id): Path<String>) -> Response {
+    Json(OAuthRedirectUri {
+        redirect_uri: oauth_code::redirect_uri(),
+    })
+    .into_response()
+}
+
+fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
+    if let CodeError::Store(detail) = &error {
+        log::error!("[org_id:{org_id}] toolset {id} OAuth failed: {detail}");
+    }
+    let (status, code) = oauth_status(&error);
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+/// The HTTP status and outcome code of a failed sign-in step.
+fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
+    match error {
+        CodeError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        CodeError::NotAuthorizationCode => (StatusCode::BAD_REQUEST, "not_oauth"),
+        CodeError::InvalidState => (StatusCode::BAD_REQUEST, "invalid_state"),
+        CodeError::Changed => (StatusCode::CONFLICT, "connection_changed"),
+        CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
+        CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
+        CodeError::NotSetUp => (StatusCode::BAD_REQUEST, "not_set_up"),
+        CodeError::Renewing | CodeError::BackingOff => {
+            (StatusCode::SERVICE_UNAVAILABLE, "renewing")
+        }
+        CodeError::RefreshFailed => (StatusCode::BAD_REQUEST, "refresh_failed"),
+        CodeError::Token(_) => (StatusCode::BAD_REQUEST, "token_request_failed"),
+        CodeError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/shared_apps",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsetSharedApps",
+    summary = "List the installation's OAuth apps for AI toolsets",
+    description = "Meta organization admins and root only; any other org is a 404. One entry per \
+                   preset that can use an installation-level app, configured or not, with the \
+                   preset's URLs and scope as defaults. The client secret is only ever `***`. \
+                   Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The shared apps", content_type = "application/json", body = SharedAppsView),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::list().await {
+        Ok(apps) => Json(apps).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+pub async fn save_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    body: Result<Json<SharedAppInput>, JsonRejection>,
+) -> Response {
+    let outcome = match (meta_admin(&org_id, &user_email).await, body) {
+        (Err(refused), _) => WriteOutcome::Refused(refused),
+        (Ok(()), Err(rejection)) => WriteOutcome::BadBody(rejection),
+        (Ok(()), Ok(Json(body))) => match shared_app::save(&preset_id, body).await {
+            Ok(app) => WriteOutcome::Done(Json(app).into_response()),
+            Err(e) => WriteOutcome::SharedApp(e),
+        },
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps/{preset_id}");
+    let target = serde_json::json!({ "preset_id": preset_id });
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        &preset_id,
+        "PUT",
+        path,
+        target,
+        outcome,
+    )
+    .await
+}
+
+pub async fn delete_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    let outcome = match meta_admin(&org_id, &user_email).await {
+        Err(refused) => WriteOutcome::Refused(refused),
+        Ok(()) => match shared_app::remove(&preset_id).await {
+            Ok(()) => WriteOutcome::Done(Json(SharedAppDeleteResponse {}).into_response()),
+            Err(e) => WriteOutcome::SharedApp(e),
+        },
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps/{preset_id}");
+    let target = serde_json::json!({ "preset_id": preset_id });
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        &preset_id,
+        "DELETE",
+        path,
+        target,
+        outcome,
+    )
+    .await
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/ai/toolsets/shared_apps_settings",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SetAiToolsetSharedAppsSettings",
+    summary = "Allow or refuse an org's own OAuth app",
+    description = "Meta organization admins and root only; any other org is a 404. With \
+                   `allow_org_override` off, saving a toolset on its own app for a preset that \
+                   can share an app, at its default MCP URL, is refused whether or not the \
+                   shared app is configured yet, and so is any later save of such a toolset; a \
+                   custom MCP URL, and Test, Discover, Connect and refresh of toolsets already \
+                   saved, are not refused. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    request_body(content = SharedAppsSettings, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The saved setting", content_type = "application/json", body = SharedAppsSettings),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps_settings(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+    body: Result<Json<SharedAppsSettings>, JsonRejection>,
+) -> Response {
+    let mut target = serde_json::json!({});
+    let outcome = match (meta_admin(&org_id, &user_email).await, body) {
+        (Err(refused), _) => WriteOutcome::Refused(refused),
+        (Ok(()), Err(rejection)) => WriteOutcome::BadBody(rejection),
+        (Ok(()), Ok(Json(body))) => {
+            target["allow_org_override"] = body.allow_org_override.into();
+            match shared_app::set_allow_override(body.allow_org_override).await {
+                Ok(settings) => WriteOutcome::Done(Json(settings).into_response()),
+                Err(e) => WriteOutcome::SharedApp(e),
+            }
+        }
+    };
+    let path = format!("/api/{org_id}/ai/toolsets/shared_apps_settings");
+    audited_write(
+        &org_id,
+        &user_email.user_id,
+        "",
+        "PUT",
+        path,
+        target,
+        outcome,
+    )
+    .await
+}
+
+pub async fn available_shared_apps(Path(_org_id): Path<String>) -> Response {
+    match shared_app::available().await {
+        Ok(available) => Json(available).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+/// The shared-app admin routes are `_meta`'s alone, for org admins and root.
+async fn meta_admin(org_id: &str, user: &UserEmail) -> Result<(), Response> {
+    if org_id != config::META_ORG_ID {
+        return Err(MetaHttpResponse::not_found("not found"));
+    }
+    if !capabilities::is_org_admin(org_id, &user.user_id).await {
+        return Err(error::permission_denied(
+            "Only organization administrators can manage the installation's OAuth apps",
+        ));
+    }
+    Ok(())
+}
+
+fn shared_app_failure(error: SharedAppError) -> Response {
+    if let SharedAppError::Store(detail) = &error {
+        log::error!("[AI_TOOLSETS] shared app store failed: {detail}");
+    }
+    let (status, code) = shared_app_status(&error);
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+fn shared_app_status(error: &SharedAppError) -> (StatusCode, &'static str) {
+    match error {
+        SharedAppError::NotShareable => (StatusCode::NOT_FOUND, "not_found"),
+        SharedAppError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
+        SharedAppError::Store(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
+}
+
+/// How a sign-in step or shared-app write ended: its response and its audit entry's outcome.
+enum WriteOutcome {
+    Done(Response),
+    /// Refused before it ran: not an admin, or a shared-app route outside `_meta`.
+    Refused(Response),
+    BadBody(JsonRejection),
+    OAuth(CodeError),
+    SharedApp(SharedAppError),
+}
+
+impl WriteOutcome {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Done(_) => "ok",
+            Self::Refused(r) if r.status() == StatusCode::NOT_FOUND => "not_found",
+            Self::Refused(_) => "forbidden",
+            Self::BadBody(_) => "invalid_body",
+            Self::OAuth(e) => oauth_status(e).1,
+            Self::SharedApp(e) => shared_app_status(e).1,
+        }
+    }
+
+    fn into_response(self, org_id: &str, target_id: &str) -> Response {
+        match self {
+            Self::Done(r) | Self::Refused(r) => r,
+            Self::BadBody(rejection) => rejection.into_response(),
+            Self::OAuth(e) => oauth_failure(org_id, target_id, e),
+            Self::SharedApp(e) => shared_app_failure(e),
+        }
+    }
+}
+
+/// The audit body of a sign-in step or shared-app write: what it acted on and how it ended. A
+/// token endpoint's refusal adds its HTTP status and `error` code, never its description; the
+/// code, state, verifier, tokens and secrets never reach this function.
+fn write_audit_body(mut target: serde_json::Value, outcome: &WriteOutcome) -> String {
+    target["outcome"] = outcome.code().into();
+    if let WriteOutcome::OAuth(CodeError::Token(TokenError::Refused { status, detail })) = outcome {
+        target["vendor_status"] = (*status).into();
+        if let Some(code) = vendor_error_code(detail) {
+            target["vendor_error"] = code.into();
+        }
+    }
+    target.to_string()
+}
+
+/// The token endpoint's `error` (`invalid_grant`): a lowercase word, or nothing.
+fn vendor_error_code(detail: &str) -> Option<&str> {
+    let code = detail.split(':').next()?.trim();
+    (!code.is_empty()
+        && code.len() <= 64
+        && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+    .then_some(code)
+}
+
+async fn audited_oauth(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    step: &str,
+    outcome: WriteOutcome,
+) -> Response {
+    let path = format!("/api/{org_id}/ai/toolsets/{id}/oauth/{step}");
+    let target = serde_json::json!({ "toolset_id": id });
+    audited_write(org_id, user_id, id, "POST", path, target, outcome).await
+}
+
+/// The router skips these writes (`audits_itself`), so every outcome is recorded here.
+async fn audited_write(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+    method: &str,
+    path: String,
+    target: serde_json::Value,
+    outcome: WriteOutcome,
+) -> Response {
+    let body = write_audit_body(target, &outcome);
+    let response = outcome.into_response(org_id, id);
+    audit_entry(org_id, user_id, method, path, response.status(), body).await;
+    response
+}
+
+/// A toolset on the installation's app must use a shareable preset's own URL; an own app may be
+/// turned off by the operator.
+async fn admit_app(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Result<(), Response> {
+    let (ToolsetKind::Mcp, Some(data)) = (kind, data) else {
+        return Ok(());
+    };
+    shared_app::check_toolset(data)
+        .await
+        .map_err(|refusal| match refusal {
+            ToolsetRefusal::Invalid(why) => MetaHttpResponse::bad_request(why),
+            ToolsetRefusal::OverrideDisabled => DiscoverFailure {
+                status: StatusCode::BAD_REQUEST,
+                code: "override_disabled",
+                message: "this installation's operator requires the shared app for this preset"
+                    .to_string(),
+            }
+            .into_response(),
+            ToolsetRefusal::Store(detail) => {
+                log::error!("[AI_TOOLSETS] shared app check failed: {detail}");
+                MetaHttpResponse::internal_error("the shared apps could not be read")
+            }
+        })
+}
+
 // Preset metadata from older forms may hold the template's values, which can be the URL itself.
 fn hide_mcp_url(toolset: &mut ToolsetResponse) {
     let Some(data) = toolset.data.as_mut() else {
         return;
     };
-    for pointer in ["/url", "/auth/token_url"] {
+    for pointer in ["/url", "/auth/token_url", "/auth/authorize_url"] {
         if let Some(url) = data.pointer_mut(pointer)
             && let Some(raw) = url.as_str()
         {
@@ -1299,6 +1745,7 @@ async fn write_update(
                 .as_deref()
                 .and_then(|d| serde_json::from_str(d).ok());
             admit_url(kind, parsed.as_ref()).await?;
+            admit_app(kind, parsed.as_ref()).await?;
         }
         if !(update.kept.is_empty() && update.replaced.is_empty()) {
             log::info!(
@@ -1341,17 +1788,46 @@ async fn write_update(
                 Err(e) => return Err(MetaHttpResponse::internal_error(e)),
             }
         }
-        match infra::table::org_ai_toolsets::update_if_unchanged(updated.clone(), read_updated_at)
-            .await
-        {
-            Ok(true) => return Ok((updated, None)),
-            Ok(false) => continue,
+        // Under the row lock, so a token renewal between the read and this write is not lost.
+        let written = infra::table::org_ai_toolsets::edit_locked(org_id, id, |locked| {
+            if locked.updated_at != read_updated_at {
+                return Edit::Keep(None);
+            }
+            let next = OrgToolset {
+                data: with_locked_connection(locked, updated.data),
+                ..updated
+            };
+            Edit::Write(Box::new(next.clone()), Some(next))
+        })
+        .await;
+        match written {
+            Ok(Some(Some(saved))) => return Ok((saved, None)),
+            Ok(Some(None)) => continue,
+            Ok(None) => {
+                return Err(MetaHttpResponse::not_found(format!(
+                    "toolset '{id}' not found"
+                )));
+            }
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         }
     }
     Err(MetaHttpResponse::conflict(format!(
         "toolset '{id}' kept changing while it was being updated; reload it and retry"
     )))
+}
+
+/// `data` with the locked row's server-owned connection fields when it is the same connection.
+fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> Option<String> {
+    let raw = data?;
+    let Ok(mut next) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return Some(raw);
+    };
+    let locked = locked
+        .data
+        .as_deref()
+        .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
+    oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
+    Some(next.to_string())
 }
 
 /// Sets each toolset's agent name, and flags the ones an older toolset's name pushed to a
@@ -1451,8 +1927,10 @@ impl From<String> for UpdateRefusal {
     fn from(message: String) -> Self {
         let fields = if message.contains("gains or loses an entry") {
             vec!["headers"]
-        } else if message.starts_with("re-enter secrets when the URL changes") {
+        } else if message.starts_with(REENTER_FOR_NEW_URL) {
             vec!["url"]
+        } else if message.starts_with(REENTER_FOR_NEW_APP) {
+            vec!["auth"]
         } else {
             Vec::new()
         };
@@ -1506,10 +1984,7 @@ async fn run_discovery(
         None => None,
     };
     let (mut entry, auth) = discover_entry(stored.as_ref(), body)?;
-    if let McpAuth::OauthClientCredentials(oauth_client) = &auth {
-        // Past the cache: this is the form's connection test.
-        entry.authorize(&tokens().fresh(oauth_client).await?);
-    }
+    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
             "the agent client is not initialized".to_string(),
@@ -1519,6 +1994,31 @@ async fn run_discovery(
         .discover_toolset(org_id, &entry)
         .await
         .map_err(DiscoverFailure::from)
+}
+
+/// Gives the discovery request the credential the saved toolset would use.
+async fn authorize_discovery(
+    entry: &mut McpEntry,
+    auth: &McpAuth,
+    stored: Option<&OrgToolset>,
+) -> Result<(), DiscoverFailure> {
+    match (auth, stored) {
+        (McpAuth::OauthClientCredentials(oauth_client), _) => {
+            // Past the cache: this is the form's connection test.
+            entry.authorize(&tokens().fresh(oauth_client).await?);
+        }
+        (McpAuth::OauthAuthorizationCode(code), Some(row)) => {
+            let token = oauth_code::discover_token(row, code, &entry.url, TEST_TIMEOUT).await?;
+            entry.authorize(&token);
+        }
+        (McpAuth::OauthAuthorizationCode(_), None) => {
+            return Err(DiscoverFailure::refused(
+                "Save the toolset and connect it before listing its tools",
+            ));
+        }
+        (McpAuth::Headers, _) => {}
+    }
+    Ok(())
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -1630,6 +2130,25 @@ async fn audit_discovery(
     outcome: &str,
     tool_count: Option<usize>,
 ) {
+    audit_entry(
+        org_id,
+        user_id,
+        "POST",
+        format!("/api/{org_id}/ai/toolsets/_discover"),
+        status,
+        discover_audit_body(target, outcome, tool_count),
+    )
+    .await;
+}
+
+async fn audit_entry(
+    org_id: &str,
+    user_id: &str,
+    method: &str,
+    path: String,
+    status: StatusCode,
+    body: String,
+) {
     if !get_o2_config().common.audit_enabled {
         return;
     }
@@ -1641,10 +2160,10 @@ async fn audit_discovery(
         _timestamp: now_micros(),
         protocol: Protocol::Http,
         response_meta: ResponseMeta {
-            http_method: "POST".to_string(),
-            http_path: format!("/api/{org_id}/ai/toolsets/_discover"),
+            http_method: method.to_string(),
+            http_path: path,
             http_query_params: String::new(),
-            http_body: discover_audit_body(target, outcome, tool_count),
+            http_body: body,
             http_response_code: status.as_u16(),
             error_msg: None,
             trace_id: None,
@@ -1669,7 +2188,18 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
         .map_err(|e| {
             log::info!("[toolset] URL refused: {e}");
             error::invalid_request(refusal_sentence(&e))
+        })?;
+    let Some(token_url) = data.and_then(|d| d.pointer("/auth/token_url")?.as_str()) else {
+        return Ok(());
+    };
+    admit_oauth_url(token_url).await.map_err(|e| {
+        log::info!("[toolset] token URL refused: {e}");
+        error::invalid_request(if refusal_sentence(&e) == URL_UNRESOLVED {
+            TOKEN_URL_UNRESOLVED
+        } else {
+            TOKEN_URL_REFUSED
         })
+    })
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -1740,8 +2270,22 @@ async fn check_toolset(toolset: &OrgToolset) -> Option<ToolsetTestError> {
 
 /// An OAuth toolset is tested with the token a turn would send; a refused token fails the test.
 async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), ToolsetTestError> {
-    let McpAuth::OauthClientCredentials(client) = &mcp.auth else {
-        return Ok(());
+    let client = match &mcp.auth {
+        McpAuth::Headers => return Ok(()),
+        McpAuth::OauthClientCredentials(client) => client,
+        McpAuth::OauthAuthorizationCode(_) => {
+            let token = oauth_code::row_token(toolset, TEST_TIMEOUT)
+                .await
+                .map_err(|e| {
+                    log::info!("[toolset test] token not available: {}", e.reason());
+                    token_test_error(e)
+                })?;
+            mcp.headers
+                .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
+            mcp.headers
+                .insert("Authorization".to_string(), token.bearer());
+            return Ok(());
+        }
     };
     let token = tokens()
         .token(&toolset.org, &toolset.id, client, TEST_TIMEOUT)
@@ -1755,6 +2299,28 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
     mcp.headers
         .insert("Authorization".to_string(), token.bearer());
     Ok(())
+}
+
+/// Test error codes for a state the background refresh records itself.
+const REFRESH_OWNED: [&str; 2] = ["refreshing", "refresh_failed"];
+
+/// A Test's result for an authorization-code token it did not get.
+fn token_test_error(e: CodeError) -> ToolsetTestError {
+    match e {
+        CodeError::ReconnectRequired => ToolsetTestError::new("reconnect_required", e.reason()),
+        CodeError::NotConnected => ToolsetTestError::new("not_connected", e.reason()),
+        CodeError::Renewing | CodeError::BackingOff => {
+            ToolsetTestError::new("refreshing", e.reason())
+        }
+        CodeError::RefreshFailed => ToolsetTestError::new("refresh_failed", e.reason()),
+        _ => ToolsetTestError::new("failed", TEST_FAILED),
+    }
+}
+
+/// Whether a Test stores its result: a toolset nobody connected is not failing, as on a turn,
+/// and a running, retrying or failed refresh records its own state, not the Test that waited.
+fn records_health(error: Option<&ToolsetTestError>) -> bool {
+    error.is_none_or(|e| e.code != "not_connected" && !REFRESH_OWNED.contains(&e.code.as_str()))
 }
 
 /// [`list_tools_with`] after the SSRF policy admits the URL; private addresses need the allowlist.
@@ -2047,6 +2613,47 @@ mod tests {
         serde_json::from_str(&update.data.unwrap()).unwrap()
     }
 
+    fn a_member() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "member@acme.test".to_string(),
+        })
+    }
+
+    fn shared_input() -> SharedAppInput {
+        serde_json::from_value(json!({"client_id": "c", "client_secret": "s"})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_shared_app_admin_routes_are_not_found_outside_meta_and_refuse_a_member() {
+        let org = || Path("acme".to_string());
+        let slack = || Path(("acme".to_string(), "slack".to_string()));
+        let settings = || {
+            Ok(Json(SharedAppsSettings {
+                allow_org_override: false,
+            }))
+        };
+        let outside = [
+            shared_apps(org(), a_member()).await,
+            save_shared_app(slack(), a_member(), Ok(Json(shared_input()))).await,
+            delete_shared_app(slack(), a_member()).await,
+            shared_apps_settings(org(), a_member(), settings()).await,
+        ];
+        for resp in outside {
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        }
+        let meta = || Path(config::META_ORG_ID.to_string());
+        let in_meta = || Path((config::META_ORG_ID.to_string(), "slack".to_string()));
+        let inside = [
+            shared_apps(meta(), a_member()).await,
+            save_shared_app(in_meta(), a_member(), Ok(Json(shared_input()))).await,
+            delete_shared_app(in_meta(), a_member()).await,
+            shared_apps_settings(meta(), a_member(), settings()).await,
+        ];
+        for resp in inside {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
     #[tokio::test]
     async fn create_rejects_a_name_that_is_not_already_normalized() {
         for name in [
@@ -2288,9 +2895,28 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["datadog", "dynatrace", "github", "grafana", "kubernetes"]
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "github",
+                "gitlab",
+                "linear",
+                "jira",
+                "confluence",
+                "argocd",
+                "slack",
+                "pagerduty",
+                "servicenow",
+                "kubernetes"
+            ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
+        for preset in body["presets"].as_array().unwrap() {
+            assert!(!preset["auth_options"].as_array().unwrap().is_empty());
+            assert!(preset.get("auth").is_none() && preset.get("headers").is_none());
+        }
+        assert_eq!(body["presets"][3]["auth_options"][1]["scope"], "repo");
     }
 
     #[test]
@@ -2961,8 +3587,34 @@ mod tests {
     fn client_of(auth: McpAuth) -> o2_enterprise::enterprise::ai::toolsets::oauth::OAuthClient {
         match auth {
             McpAuth::OauthClientCredentials(client) => client,
-            McpAuth::Headers => panic!("an OAuth toolset"),
+            McpAuth::Headers | McpAuth::OauthAuthorizationCode(_) => panic!("an OAuth client"),
         }
+    }
+
+    #[test]
+    fn an_update_keeps_the_locked_row_s_connection_only_for_the_same_connection() {
+        let auth = |client_id: &str, token: Option<&str>| {
+            let mut auth = json!({
+                "type": "oauth_authorization_code",
+                "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+                "client_id": client_id, "client_secret": "s"
+            });
+            if let Some(token) = token {
+                auth["access_token"] = token.into();
+                auth["connected_as"] = "bot".into();
+            }
+            json!({"url": "https://mcp.example.com/mcp", "auth": auth})
+        };
+        let locked = row("mcp", auth("c", Some("renewed")));
+        let kept = with_locked_connection(&locked, Some(auth("c", None).to_string())).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["auth"]["access_token"], "renewed");
+        assert_eq!(kept["auth"]["connected_as"], "bot");
+        let forged =
+            with_locked_connection(&locked, Some(auth("other", Some("forged")).to_string()));
+        let forged: serde_json::Value = serde_json::from_str(&forged.unwrap()).unwrap();
+        assert!(forged["auth"].get("access_token").is_none(), "{forged}");
+        assert_eq!(with_locked_connection(&locked, None), None);
     }
 
     #[test]
@@ -2974,7 +3626,7 @@ mod tests {
         let mut auth = json!({
             "type": "oauth_client_credentials",
             "token_url": "https://SSO.example.com:443/token",
-            "client_id": "id-2",
+            "client_id": "id-1",
             "client_secret": "***"
         });
         let overrides = json!({"auth": auth});
@@ -2983,10 +3635,13 @@ mod tests {
 
         let mut other_path = auth.clone();
         other_path["token_url"] = json!("https://sso.example.com/v2/token");
+        let mut other_client = auth.clone();
+        other_client["client_id"] = json!("id-2");
         auth["token_url"] = json!("https://attacker.example/token");
         for overrides in [
             json!({"auth": auth}),
             json!({"auth": other_path}),
+            json!({"auth": other_client}),
             json!({"url": "https://attacker.example/mcp"}),
         ] {
             let err = discover_entry(Some(&stored), by_id(Some(overrides))).unwrap_err();
@@ -3199,6 +3854,60 @@ mod tests {
         assert!(body_of(other).await.get("error_code").is_none());
     }
 
+    #[tokio::test]
+    async fn a_kept_client_secret_for_another_oauth_app_is_a_typed_400() {
+        let stored = json!({
+            "url": "https://mcp.example.com/mcp",
+            "auth": {
+                "type": "oauth_client_credentials",
+                "token_url": "https://sso.example.com/token",
+                "client_id": "id-1",
+                "client_secret": "c-secret"
+            }
+        })
+        .to_string();
+        let kept = |change: Value| {
+            let mut incoming = json!({
+                "url": "https://mcp.example.com/mcp",
+                "auth": {
+                    "type": "oauth_client_credentials",
+                    "token_url": "https://sso.example.com/token",
+                    "client_id": "id-1",
+                    "client_secret": "***"
+                }
+            });
+            for (key, value) in change.as_object().unwrap() {
+                incoming["auth"][key] = value.clone();
+            }
+            incoming
+        };
+        for change in [
+            json!({"token_url": "https://other.example.com/token"}),
+            json!({"client_id": "id-2"}),
+        ] {
+            let error = merge_secrets(Some(&stored), kept(change.clone())).unwrap_err();
+            assert!(
+                error.message.starts_with(REENTER_FOR_NEW_APP),
+                "{change}: {error:?}"
+            );
+            let body = body_of(update_refused("o", "t1", error)).await;
+            assert_eq!(body["error_code"], "destination_changed", "{change}");
+            assert_eq!(body["fields"], json!(["auth"]), "{change}");
+            assert!(!body.to_string().contains("c-secret"), "{change}");
+        }
+        let mut moved = kept(json!({}));
+        moved["url"] = json!("https://other.example.com/mcp");
+        let body = body_of(update_refused(
+            "o",
+            "t1",
+            merge_secrets(Some(&stored), moved).unwrap_err(),
+        ))
+        .await;
+        assert_eq!(body["fields"], json!(["url"]));
+        let same = merge_secrets(Some(&stored), kept(json!({}))).unwrap();
+        assert_eq!(same["auth"]["client_secret"], "c-secret");
+    }
+
     /// Answers each request in turn with the next of `replies`, then closes.
     async fn mcp_server(replies: Vec<&'static str>) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -3227,6 +3936,40 @@ mod tests {
             json!({"url": url, "headers": {"Authorization": "Bearer real-token"}}),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_test_records_no_state_the_refresh_owns() {
+        let code = |e: CodeError| token_test_error(e).code;
+        for (error, expected) in [
+            (CodeError::Renewing, "refreshing"),
+            (CodeError::BackingOff, "refreshing"),
+            (CodeError::RefreshFailed, "refresh_failed"),
+            (CodeError::NotConnected, "not_connected"),
+            (CodeError::ReconnectRequired, "reconnect_required"),
+            (CodeError::Token(TokenError::TimedOut), "failed"),
+        ] {
+            assert_eq!(code(error.clone()), expected, "{error:?}");
+        }
+        let held = token_test_error(CodeError::BackingOff);
+        assert_eq!(held.message, CodeError::BackingOff.reason());
+        for owned in [
+            CodeError::Renewing,
+            CodeError::BackingOff,
+            CodeError::RefreshFailed,
+            CodeError::NotConnected,
+        ] {
+            let error = token_test_error(owned.clone());
+            assert!(!records_health(Some(&error)), "{owned:?}");
+        }
+        for recorded in [
+            CodeError::ReconnectRequired,
+            CodeError::Token(TokenError::TimedOut),
+        ] {
+            let error = token_test_error(recorded.clone());
+            assert!(records_health(Some(&error)), "{recorded:?}");
+        }
+        assert!(records_health(None));
     }
 
     #[tokio::test]
@@ -3286,6 +4029,31 @@ mod tests {
         let public = json!({"url": "https://8.8.8.8/mcp", "headers": {}});
         assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
         assert!(admit_url(ToolsetKind::Mcp, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_toolset_is_never_saved_with_a_private_token_url() {
+        let with = |url| {
+            json!({
+                "url": "https://8.8.8.8/mcp",
+                "auth": {"type": "oauth_client_credentials", "token_url": url}
+            })
+        };
+        for url in ["https://10.0.0.5/token", "https://169.254.169.254/token"] {
+            let refusal = admit_url(ToolsetKind::Mcp, Some(&with(url)))
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{url}");
+            let bytes = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains("auth.token_url"),
+                "{url}"
+            );
+        }
+        let public = with("https://8.8.8.8/token");
+        assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
     }
 
     #[tokio::test]
@@ -3484,6 +4252,13 @@ mod tests {
     }
 
     #[test]
+    fn test_a_non_admin_with_update_on_the_toolset_passes_the_connect_gate_with_rbac_on() {
+        // The OAuth routes already require Update on the toolset; no admin rule on top.
+        assert!(capabilities::may_manage(true, false));
+        assert!(!capabilities::may_manage(false, false));
+    }
+
+    #[test]
     fn test_may_discover_needs_update_on_a_saved_toolset_or_create() {
         // (case, rbac_on, is_admin, names_saved, holds_put_on_id, holds_post, want)
         #[rustfmt::skip]
@@ -3565,9 +4340,195 @@ mod tests {
             prebuilt(Path(org.clone()), member()).await,
             resync(Path(org.clone()), member()).await,
             test(path(), member()).await,
+            oauth_start(path(), member()).await,
+            oauth_exchange(
+                path(),
+                member(),
+                Ok(Json(OAuthExchangeRequest {
+                    code: "c".to_string(),
+                    state: "s".to_string(),
+                })),
+            )
+            .await,
+            oauth_disconnect(path(), member()).await,
         ];
         for resp in responses {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
+    }
+
+    #[test]
+    fn a_viewer_sees_only_the_authorize_url_s_origin() {
+        let mut toolset = ToolsetResponse::from_toolset(stored_oauth());
+        toolset.data.as_mut().unwrap()["auth"]["authorize_url"] =
+            json!("https://vendor.example.com/authorize?client_key=q-secret");
+        hide_mcp_url(&mut toolset);
+        let auth = &toolset.data.unwrap()["auth"];
+        assert_eq!(auth["authorize_url"], "https://vendor.example.com");
+    }
+
+    #[tokio::test]
+    async fn an_oauth_failure_is_the_toolset_error_shape_with_a_fixed_status() {
+        for (error, status, code, message) in [
+            (
+                CodeError::NotFound,
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::NotAuthorizationCode,
+                StatusCode::BAD_REQUEST,
+                "not_oauth",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::InvalidState,
+                StatusCode::BAD_REQUEST,
+                "invalid_state",
+                "the authorization session is invalid or expired",
+            ),
+            (
+                CodeError::Changed,
+                StatusCode::CONFLICT,
+                "connection_changed",
+                "the connection settings changed; save them and connect again",
+            ),
+            (
+                CodeError::Token(TokenError::TimedOut),
+                StatusCode::BAD_REQUEST,
+                "token_request_failed",
+                "the token request timed out",
+            ),
+            (
+                CodeError::Store("secret detail".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the connection could not be read",
+            ),
+        ] {
+            let response = oauth_failure("acme", "t1", error);
+            assert_eq!(response.status(), status, "{code}");
+            assert_eq!(
+                body_of(response).await,
+                json!({"code": code, "message": message})
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_sign_in_is_audited_with_its_outcome_and_no_code_state_token_or_secret() {
+        let (code, state) = ("auth-code-123", "state-xyz");
+        let toolset = || json!({ "toolset_id": "t1" });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(CodeError::InvalidState));
+        assert_eq!(
+            serde_json::from_str::<Value>(&audited).unwrap(),
+            json!({"toolset_id": "t1", "outcome": "invalid_state"})
+        );
+        // The vendor's description may echo what was sent; only its `error` code is kept.
+        let refused = CodeError::Token(TokenError::Refused {
+            status: 400,
+            detail: format!("invalid_grant: code {code} for state {state}, token tok-1, secret s3"),
+        });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(refused));
+        assert_eq!(
+            serde_json::from_str::<Value>(&audited).unwrap(),
+            json!({
+                "toolset_id": "t1", "outcome": "token_request_failed",
+                "vendor_status": 400, "vendor_error": "invalid_grant"
+            })
+        );
+        for leaked in [code, state, "tok-1", "s3"] {
+            assert!(!audited.contains(leaked), "{audited}");
+        }
+        let unusable = CodeError::Token(TokenError::Refused {
+            status: 401,
+            detail: format!("{code}: {state}"),
+        });
+        let audited = write_audit_body(toolset(), &WriteOutcome::OAuth(unusable));
+        assert!(
+            !audited.contains(code) && !audited.contains(state),
+            "{audited}"
+        );
+        let preset = json!({ "preset_id": "slack" });
+        let invalid = WriteOutcome::SharedApp(SharedAppError::Invalid("bad".into()));
+        assert_eq!(
+            serde_json::from_str::<Value>(&write_audit_body(preset, &invalid)).unwrap(),
+            json!({"preset_id": "slack", "outcome": "invalid_request"})
+        );
+    }
+
+    #[test]
+    fn the_credential_type_names_the_authorization_code_variant() {
+        let auth: McpAuth = serde_json::from_value(json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s"
+        }))
+        .unwrap();
+        let shown = serde_json::to_value(ToolsetCredentialType::from(&auth)).unwrap();
+        assert_eq!(shown, "oauth_authorization_code");
+    }
+
+    #[tokio::test]
+    async fn discovery_refuses_an_unsaved_authorization_code_config() {
+        let body = DiscoverRequest {
+            url: Some("https://mcp.example.com/mcp".into()),
+            auth: Some(json!({
+                "type": "oauth_authorization_code",
+                "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+                "client_id": "c", "client_secret": "s"
+            })),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(None, body).unwrap();
+        assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
+        let refused = authorize_discovery(&mut entry, &auth, None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connect it"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_never_sends_a_stored_token_to_an_overridden_url() {
+        let auth = json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s", "access_token": "tok-stored"
+        });
+        let mut row = stored_oauth();
+        row.data =
+            Some(json!({"url": "https://mcp.example.com/mcp", "auth": auth.clone()}).to_string());
+        let mut overridden = auth;
+        overridden["access_token"] = "***".into();
+        overridden["client_secret"] = "s".into();
+        let body = DiscoverRequest {
+            id: Some(row.id.clone()),
+            overrides: Some(
+                json!({"url": "https://elsewhere.example.com/mcp", "auth": overridden}),
+            ),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(Some(&row), body).unwrap();
+        assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
+        let refused = authorize_discovery(&mut entry, &auth, Some(&row))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connection settings changed"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
     }
 }
