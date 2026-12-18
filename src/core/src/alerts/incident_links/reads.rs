@@ -138,7 +138,7 @@ async fn read_calls(scope: &ReadScope<'_>, lists: &AddressLists) -> Result<Vec<C
     if lists.is_empty() && !lists.rds {
         return Ok(Vec::new());
     }
-    calls_of(per_stream(scope, &Query::Calls(lists)).await?, scope.reader)
+    calls_of(per_stream(scope, &Query::Calls(lists)).await?)
 }
 
 async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet<String>, String> {
@@ -287,6 +287,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -329,6 +330,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -405,6 +407,7 @@ mod tests {
                 allowed: Allowed {
                     traces: false,
                     host_metrics: false,
+                    kubernetes: false,
                 },
                 budget: &budget,
                 limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -440,6 +443,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -464,6 +468,7 @@ mod tests {
             allowed: Allowed {
                 traces: true,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),

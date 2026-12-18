@@ -21,9 +21,12 @@ use std::{collections::HashSet, sync::Arc};
 use config::meta::{feature::Feature, stream::StreamType};
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
-    incident_map::reads::{
-        Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
-        STREAMS_IN_FLIGHT, Windows,
+    incident_map::{
+        kube::KUBE_STREAMS,
+        reads::{
+            Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader,
+            Rows, STREAMS_IN_FLIGHT, Windows,
+        },
     },
     incident_membership::evidence::GroupFields,
 };
@@ -89,12 +92,22 @@ async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
         traces: licensed(&[Feature::Traces]),
         host_metrics: licensed(&[Feature::Metrics, Feature::HostMonitoring])
             && host_load_readable(viewer).await,
+        kubernetes: licensed(&[Feature::Metrics, Feature::KubernetesMonitoring])
+            && metrics_readable(viewer, KUBE_STREAMS).await,
     }
 }
 
 async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
+    metrics_readable(viewer, &[M_HOST_LOAD]).await
+}
+
+/// Whether the viewer can read every one of these metric streams.
+async fn metrics_readable(viewer: &Viewer<'_>, names: &[&str]) -> bool {
     let checker = crate::authz::active_checker();
-    let wanted = HashSet::from([(StreamType::Metrics, M_HOST_LOAD.to_string())]);
+    let wanted: HashSet<_> = names
+        .iter()
+        .map(|name| (StreamType::Metrics, name.to_string()))
+        .collect();
     let readable = crate::authz::list::readable_streams(
         checker.as_ref(),
         crate::authz::list::SITE_SERVICE_GRAPH,
@@ -104,9 +117,45 @@ async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
         &crate::authz::list::Scope::every(),
     )
     .await;
+    all_readable(readable, &wanted)
+}
+
+/// `None` means RBAC lets the viewer read every stream; an outage reads none.
+fn all_readable<E>(
+    readable: Result<Option<crate::authz::list::StreamSet>, E>,
+    wanted: &crate::authz::list::StreamSet,
+) -> bool {
     match readable {
         Ok(None) => true,
-        Ok(Some(streams)) => streams.is_subset(&wanted) && !streams.is_empty(),
+        Ok(Some(streams)) => !streams.is_empty() && streams == *wanted,
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn streams(names: &[&str]) -> crate::authz::list::StreamSet {
+        let named = names.iter();
+        named
+            .map(|n| (StreamType::Metrics, n.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_viewer_reads_a_set_of_streams_only_when_every_one_is_readable() {
+        let wanted = streams(&["kube_pod_info", "kube_node_info"]);
+        let answer = |some: Option<&[&str]>| Ok::<_, ()>(some.map(streams));
+        assert!(all_readable(answer(None), &wanted));
+        assert!(all_readable(
+            answer(Some(&["kube_pod_info", "kube_node_info"])),
+            &wanted
+        ));
+        assert!(!all_readable(answer(Some(&["kube_pod_info"])), &wanted));
+        assert!(!all_readable(answer(Some(&[])), &wanted));
+        assert!(!all_readable(Err::<Option<_>, _>(()), &wanted));
+        let one = streams(&[M_HOST_LOAD]);
+        assert!(all_readable(answer(Some(&[M_HOST_LOAD])), &one));
     }
 }

@@ -16,6 +16,7 @@
 //! Links between incidents on services one call apart, drawn from the service graph's calls.
 
 mod job;
+mod kube_reads;
 mod reads;
 mod view;
 
