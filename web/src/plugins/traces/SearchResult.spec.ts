@@ -633,6 +633,22 @@ describe("SearchResult", () => {
       expect(openDrillDown).toHaveBeenCalledTimes(1);
       expect(cancelDrillDown).toHaveBeenCalledTimes(1);
     });
+
+    it("should not throw when the metrics dashboard has not loaded its methods yet", () => {
+      // While the async chunk loads, the ref holds a placeholder with no exposed methods.
+      wrapper.vm.metricsDashboardRef = {};
+      expect(() => wrapper.vm.getDashboardData()).not.toThrow();
+      expect(() => wrapper.vm.openDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.cancelDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.closeDrillDown()).not.toThrow();
+    });
+
+    it("should load the metrics dashboard once its methods are available", () => {
+      const loadDashboard = vi.fn();
+      wrapper.vm.metricsDashboardRef = { loadDashboard };
+      wrapper.vm.getDashboardData();
+      expect(loadDashboard).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("loadMore / infinite scroll", () => {
