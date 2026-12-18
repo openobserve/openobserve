@@ -1550,6 +1550,24 @@ describe("SecurityCases", () => {
     expect(options[1].label).toBe("Ira Responder");
   });
 
+  it("lists the org's people only to a triager; a reader filters on the loaded cases' owners", async () => {
+    const w = await mountView();
+    expect(securityCases.listAssignees).toHaveBeenCalledWith("default");
+    w.unmount();
+    vi.mocked(securityCases.listAssignees).mockClear();
+    readOnly();
+    vi.mocked(securityCases.searchCases).mockImplementation(
+      listWithTotals([incident({ assigned_to: "dave@acme.io" }), okta]) as never,
+    );
+    const reader = await mountView();
+    expect(securityCases.listAssignees).not.toHaveBeenCalled();
+    const filter = reader
+      .findAllComponents({ name: "OSelect" })
+      .find((s) => s.attributes("data-test") === "security-cases-filter-assignee");
+    const values = (filter?.props("options") as any[]).map((o) => o.value);
+    expect(values).toEqual(["none", "dave@acme.io"]);
+  });
+
   it("tells namesakes apart by email in the bulk assign menu", async () => {
     vi.mocked(securityCases.listAssignees).mockResolvedValue(
       okResponse([

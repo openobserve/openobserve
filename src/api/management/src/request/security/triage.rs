@@ -567,13 +567,13 @@ pub async fn merge_cases(
     }
 }
 
-/// The org's people a case can be assigned to, for anyone who may read Security cases; the users
-/// API shows a Security role only the caller.
+/// The org's people a case can be assigned to, for those who may triage Security cases; the
+/// users API shows a Security role only the caller.
 pub async fn list_assignees(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "GET", true).await {
+    if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "PUT", true).await {
         return resp;
     }
     let prefix = format!("{org_id}/");
