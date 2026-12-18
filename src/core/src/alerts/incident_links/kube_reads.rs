@@ -220,7 +220,7 @@ async fn read_backings(
             let query = q_service_info(
                 &distinct(namespaces.into_iter()),
                 &distinct(names.into_iter()),
-                health_secs(scope),
+                placement_secs(scope),
             )?;
             instant(scope, &query).await?
         }
@@ -267,6 +267,12 @@ fn named_workload(name: &WorkloadName, pod: &PodKey, owner: &WorkloadKey) -> boo
 
 fn health_secs(scope: &ReadScope<'_>) -> i64 {
     let (start, end) = scope.windows.health;
+    (end - start) / 1_000_000
+}
+
+/// The placement window's length; it shares its end with the health window's.
+fn placement_secs(scope: &ReadScope<'_>) -> i64 {
+    let (start, end) = scope.windows.placement;
     (end - start) / 1_000_000
 }
 
