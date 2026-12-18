@@ -7,7 +7,7 @@
 // multipart / agentic injection text) so a future SDK rev doesn't
 // silently break the chat view.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   getOp,
   getModel,
@@ -169,6 +169,37 @@ describe("classifyCacheUse", () => {
 // ===========================================================================
 
 describe("hasLLMPayload", () => {
+  it("checks presence without parsing the conversation", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const raw of ["", "[]", "{}", " null ", "[ ]", "{  }"])
+        expect(hasLLMPayload({ llm_input: raw })).toBe(false);
+      expect(hasLLMPayload({ llm_input: '[{"content":"large"}]' })).toBe(true);
+      expect(hasLLMPayload({ llm_input: '"nonempty"' })).toBe(true);
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("shares decoded values across projections, including null", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const raw of ['[{"role":"user","content":"decode-once"}]', "  null  "]) {
+        messagesFromInput(raw);
+        messagesFromOutput(raw);
+        expect(parse.mock.calls.filter(([input]) => input === raw.trim())).toHaveLength(1);
+      }
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("distinguishes a JSON encoded blank string from plain text", () => {
+    expect(hasLLMPayload({ llm_input: '"  "' })).toBe(false);
+    expect(hasLLMPayload({ llm_input: '"\\n"' })).toBe(false);
+  });
+
   // String payloads need to be more than just "{}" or "[]" to count —
   // the trim length > 2 check catches empty stringified objects/arrays.
   it("returns true for a non-empty JSON-string input", () => {

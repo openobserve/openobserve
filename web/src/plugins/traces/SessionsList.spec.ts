@@ -20,6 +20,11 @@ const mockHasLoadedOnce = ref(false);
 // component reads/mutates them directly, so the mock must supply real refs.
 const mockLastRunAt = ref<number | null>(null);
 const mockLoadedOrg = ref<string | null>(null);
+const mockLoadedStartTime = ref(1000);
+const mockLoadedEndTime = ref(2000);
+const mockLoadedRangeKey = ref<string | null>("absolute:1000-2000");
+const mockLoadedStream = ref("test-stream");
+const mockLoadedAgentFilter = ref("");
 const mockCurrentPage = ref(1);
 const mockRowsPerPage = ref(20);
 const mockSortBy = ref("end_time");
@@ -48,6 +53,11 @@ vi.mock("./composables/useSessions", () => ({
     hasLoadedOnce: mockHasLoadedOnce,
     lastRunAt: mockLastRunAt,
     loadedOrg: mockLoadedOrg,
+    loadedStartTime: mockLoadedStartTime,
+    loadedEndTime: mockLoadedEndTime,
+    loadedRangeKey: mockLoadedRangeKey,
+    loadedStream: mockLoadedStream,
+    loadedAgentFilter: mockLoadedAgentFilter,
     currentPage: mockCurrentPage,
     rowsPerPage: mockRowsPerPage,
     searchFilter: mockSearchFilter,
@@ -115,6 +125,8 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       "columns",
       "loading",
       "rowKey",
+      "virtualScroll",
+      "overscan",
       "totalCount",
       "totalCountExact",
       "sorting",
@@ -221,6 +233,7 @@ vi.mock("./llmInsightsDashboard.utils", () => ({
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import SessionsList from "./SessionsList.vue";
+import { buildAgentSessionFilter } from "./llmAgentFilter";
 import { COL } from "@/lib/core/Table/OTable.types";
 import AiScopeBar from "@/enterprise/components/AIObservability/AiScopeBar.vue";
 import config from "@/aws-exports";
@@ -268,6 +281,11 @@ beforeEach(() => {
   mockHasLoadedOnce.value = false;
   mockLastRunAt.value = null;
   mockLoadedOrg.value = null;
+  mockLoadedStartTime.value = 1000;
+  mockLoadedEndTime.value = 2000;
+  mockLoadedRangeKey.value = "absolute:1000-2000";
+  mockLoadedStream.value = "test-stream";
+  mockLoadedAgentFilter.value = "";
   mockCurrentPage.value = 1;
   mockRowsPerPage.value = 20;
   mockSearchFilter.value = "";
@@ -305,7 +323,9 @@ afterEach(() => {
 // each test (below) is what makes that safe.
 const mountedWrappers: ReturnType<typeof mount>[] = [];
 
-async function mountComponent(props = defaultProps) {
+async function mountComponent(
+  props: typeof defaultProps & { rangeKey?: string; detailRouteName?: string } = defaultProps,
+) {
   const wrapper = mount(SessionsList, {
     props,
     global: {
@@ -807,6 +827,8 @@ describe("SessionsList — agent selection survives a back-navigation remount", 
     mockAgentsOrg.value = "test-org";
     mockHasLoadedOnce.value = true;
     mockLoadedOrg.value = "test-org";
+    mockLoadedStream.value = agentB.source_stream;
+    mockLoadedAgentFilter.value = buildAgentSessionFilter(agentB, agentB.source_stream);
     mockError.value = null;
 
     const wrapper = await mountComponent({ streamName: "", startTime: 1000, endTime: 2000 });
@@ -832,6 +854,11 @@ describe("SessionsList — agent selection survives a back-navigation remount", 
     mockAgentsOrg.value = "test-org";
     mockHasLoadedOnce.value = true;
     mockLoadedOrg.value = "test-org";
+    mockLoadedStream.value = agentBStaging.source_stream;
+    mockLoadedAgentFilter.value = buildAgentSessionFilter(
+      agentBStaging,
+      agentBStaging.source_stream,
+    );
     mockError.value = null;
 
     const wrapper = await mountComponent({ streamName: "", startTime: 1000, endTime: 2000 });
@@ -1119,6 +1146,7 @@ describe("SessionsList — filters", () => {
     mockHasLoadedOnce.value = true;
     mockLoadedOrg.value = "test-org";
     mockSearchFilter.value = USER_FILTER;
+    mockLoadedAgentFilter.value = USER_FILTER;
     mockSessions.value = [makeSession({ sessionId: "sess-luis", userId: "luis@example.com" })];
     mockTotal.value = 1;
     mockRouteQuery = { type: "stream", filter: USER_FILTER };
@@ -1139,6 +1167,7 @@ describe("SessionsList — filters", () => {
     mockHasLoadedOnce.value = true;
     mockLoadedOrg.value = "test-org";
     mockSearchFilter.value = USER_FILTER;
+    mockLoadedAgentFilter.value = USER_FILTER;
     mockSessions.value = [makeSession({ sessionId: "sess-luis", userId: "luis@example.com" })];
     mockRouteQuery = { type: "stream", filter: USER_FILTER };
 
@@ -1162,6 +1191,15 @@ describe("SessionsList — AI Observability columns", () => {
     mockTotal.value = rows.length;
     return mountComponent(aiProps);
   }
+
+  it("virtualizes fixed-height AI rows with overscan 15 and leaves classic harness rows unmeasured", async () => {
+    const ai = await mountAi([]);
+    const aiTable = ai.findComponent({ name: "OTable" });
+    expect(aiTable.props("virtualScroll")).toBe(true);
+    expect(aiTable.props("overscan")).toBe(15);
+    const classic = await mountComponent();
+    expect(classic.findComponent({ name: "OTable" }).props("virtualScroll")).toBe(false);
+  });
 
   it("leads with the user and the first message; the session id is not a column", async () => {
     const wrapper = await mountAi([]);
@@ -1263,6 +1301,50 @@ describe("SessionsList — cancel and the back-navigation cache", () => {
     window.history.replaceState(null, "");
     return wrapper;
   }
+
+  it.each(["start", "end", "stream", "agent", "relative-period"])(
+    "reloads a cached page with another %s",
+    async (changed) => {
+      const wrapper = await mountCached();
+      if (changed === "start") mockLoadedRangeKey.value = "absolute:900-2000";
+      if (changed === "end") mockLoadedRangeKey.value = "absolute:1000-1900";
+      if (changed === "stream") mockLoadedStream.value = "other";
+      if (changed === "agent") mockLoadedAgentFilter.value = "gen_ai_agent_name = 'other'";
+      if (changed === "relative-period") mockLoadedRangeKey.value = "relative:1h";
+      await wrapper.vm.refresh(1000, 2000, false);
+      expect(mockFetchPage).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("keeps cached rows on back-navigation when a relative period re-anchors to a newer clock", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+      mockHasLoadedOnce.value = true;
+      mockLoadedOrg.value = "test-org";
+      mockLoadedStartTime.value = 1000;
+      mockLoadedEndTime.value = 2000;
+      mockLoadedRangeKey.value = "relative:15m";
+      mockLoadedStream.value = "test-stream";
+      mockLoadedAgentFilter.value = "";
+      mockError.value = null;
+
+      vi.advanceTimersByTime(60_000);
+      const wrapper = await mountComponent({
+        streamName: "test-stream",
+        startTime: 61_000,
+        endTime: 62_000,
+        rangeKey: "relative:15m",
+      });
+      await wrapper.vm.refresh(61_000, 62_000, false);
+      expect(mockFetchPage).not.toHaveBeenCalled();
+
+      await wrapper.vm.refresh(61_000, 62_000, true);
+      expect(mockFetchPage).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("re-fetches on return after a load was cancelled mid-flight", async () => {
     const wrapper = await mountCached();

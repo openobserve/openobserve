@@ -99,6 +99,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="loading"
         row-key="sessionId"
         :show-index="!isAiMode"
+        :virtual-scroll="isAiMode"
+        :overscan="15"
         pagination="server"
         sorting="server"
         :sort-by="sortBy"
@@ -334,7 +336,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { ref, computed, onMounted, onBeforeUnmount, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { isLeavingRoute, trackPendingNavigation } from "@/utils/pendingNavigation";
@@ -386,6 +388,7 @@ interface Props {
   streamName: string;
   startTime: number; // microseconds
   endTime: number; // microseconds
+  rangeKey?: string;
   // Route to open on row click. Defaults to the Traces session-details route;
   // the AI/LLM Sessions page passes its own route so it stays in the AI menu.
   detailRouteName?: string;
@@ -412,6 +415,11 @@ const {
   hasLoadedOnce,
   lastRunAt,
   loadedOrg,
+  loadedStartTime,
+  loadedEndTime,
+  loadedRangeKey,
+  loadedStream,
+  loadedAgentFilter,
   currentPage,
   rowsPerPage,
   searchFilter,
@@ -543,6 +551,7 @@ const sessionSortFieldMap: Record<string, SessionSortField> = {
 // module scoping is unchanged.
 const {
   loadAgents,
+  cancelAgents,
   agentsLoadFailed,
   noAgentIdentity,
   streamSelectOptions,
@@ -772,6 +781,8 @@ const aiTableColumns = computed(() => [
   },
 ]);
 
+const hasTitle = computed(() => sessions.value.some((s) => Boolean(s.title)));
+
 const classicColumns = computed(() =>
   [
     {
@@ -784,7 +795,7 @@ const classicColumns = computed(() =>
       hideable: true,
       meta: { align: "left" },
     },
-    ...(sessions.value.some((s) => s.title)
+    ...(hasTitle.value
       ? [
           {
             id: "title",
@@ -952,6 +963,11 @@ function syncFilterUrl() {
 }
 
 function clearSessionRows() {
+  loadedStartTime.value = null;
+  loadedEndTime.value = null;
+  loadedRangeKey.value = null;
+  loadedStream.value = null;
+  loadedAgentFilter.value = null;
   sessions.value = [];
   total.value = 0;
   hasMore.value = false;
@@ -978,19 +994,40 @@ async function loadSessions(
   // an explicit refresh or a real date change passes `force`. A prior error or
   // an org switch invalidates the cache so those still re-fetch.
   const orgId = currentOrg();
+  const range = props.rangeKey || `absolute:${start}-${end}`;
   if (
     !force &&
     !searchChangedByUrl &&
     hasLoadedOnce.value &&
     !error.value &&
-    loadedOrg.value === orgId
+    !loading.value &&
+    loadedOrg.value === orgId &&
+    loadedRangeKey.value === range &&
+    loadedStream.value === effectiveStream.value &&
+    loadedAgentFilter.value === sessionFilter.value
   ) {
+    if (
+      filterMode.value === "stream" &&
+      modeExplicit.value &&
+      genAiAgentMappingAccess.allowed &&
+      !agentsLoaded.value
+    ) {
+      const cachedStart = loadedStartTime.value ?? start;
+      const cachedEnd = loadedEndTime.value ?? end;
+      void ensureStreamsLoaded().then(() => {
+        if (availableStreams.value.length > 0 && !agentsLoaded.value && currentOrg() === orgId) {
+          void loadAgents(cachedStart, cachedEnd, false);
+        }
+      });
+    }
     return;
   }
+  if (loading.value) cancelAll();
   searchChangedByUrl = false;
   // An org switch invalidates the list (see the guard above); the search
   // belonged to the previous org's data, so it goes with it.
   if (loadedOrg.value && loadedOrg.value !== orgId) {
+    clearSessionRows();
     searchFilter.value = "";
   }
 
@@ -1061,14 +1098,26 @@ async function loadSessions(
     loading.value = false; // nothing to fetch — release the held skeleton
     return;
   }
-  await fetchPage(
-    stream,
-    start,
-    end,
-    currentPage.value - 1,
-    rowsPerPage.value,
-    sessionFilter.value,
-  );
+  if (props.rangeKey) {
+    await fetchPage(
+      stream,
+      start,
+      end,
+      currentPage.value - 1,
+      rowsPerPage.value,
+      sessionFilter.value,
+      range,
+    );
+  } else {
+    await fetchPage(
+      stream,
+      start,
+      end,
+      currentPage.value - 1,
+      rowsPerPage.value,
+      sessionFilter.value,
+    );
+  }
 }
 
 watch([searchFilter, envFilterClause], () => {
@@ -1122,7 +1171,16 @@ function onPaginationChange({ page, size }: { page: number; size: number }) {
   } else {
     currentPage.value = page;
   }
-  loadSessions(undefined, undefined, true);
+  const reuseCachedBounds =
+    props.rangeKey?.startsWith("relative:") &&
+    loadedRangeKey.value === props.rangeKey &&
+    loadedStartTime.value !== null &&
+    loadedEndTime.value !== null;
+  loadSessions(
+    reuseCachedBounds ? loadedStartTime.value! : undefined,
+    reuseCachedBounds ? loadedEndTime.value! : undefined,
+    true,
+  );
 }
 
 function onSortChange({ column, order }: { column: string; order: SessionSortOrder }) {
@@ -1142,8 +1200,8 @@ function handleRowClick(row: SessionRow) {
     query: {
       stream: effectiveStream.value,
       session_id: row.sessionId,
-      from: props.startTime,
-      to: props.endTime,
+      from: loadedStartTime.value ?? props.startTime,
+      to: loadedEndTime.value ?? props.endTime,
       org_identifier: store.state.selectedOrganization?.identifier,
       user_id: row.userId || undefined,
     },
@@ -1164,8 +1222,12 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
 
 function cancel() {
   loadGen++;
+  cancelAgents();
   // The dropped load's rows belong to the previous query, so the cache guard must not serve them on return.
-  if (loading.value) hasLoadedOnce.value = false;
+  if (loading.value) {
+    hasLoadedOnce.value = false;
+    loading.value = false;
+  }
   cancelAll();
 }
 
@@ -1178,7 +1240,7 @@ onMounted(() => {
   ensureStreamsLoaded();
 });
 
-onUnmounted(cancel);
+onBeforeUnmount(cancel);
 
 useShortcuts([
   {

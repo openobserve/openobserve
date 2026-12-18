@@ -255,6 +255,84 @@ describe("llmQueuesService Workbench contracts", () => {
 });
 
 describe("llmQueuesService Score Config version contracts", () => {
+  it("uses the catalog row for latest-only annotations without requesting versions", async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        list: [
+          {
+            id: "row-v3",
+            entityId: "config-1",
+            version: 3,
+            name: "quality",
+            dataType: "numeric",
+            numericRange: { min: 1, max: 5 },
+          },
+        ],
+      },
+    });
+    const options = await llmQueuesService.listScoreConfigOptions("acme", { latestOnly: true });
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith("/api/acme/score_configs");
+    expect(options).toMatchObject([
+      {
+        id: "config-1",
+        latestVersion: 3,
+        versions: [3],
+        versionDetails: { 3: { rowId: "row-v3", numericRange: { min: 1, max: 5 } } },
+      },
+    ]);
+  });
+
+  it("only requests history for catalog rows missing a version", async () => {
+    mockGet
+      .mockResolvedValueOnce({
+        data: {
+          list: [
+            { id: "a1", entityId: "a", name: "A", version: 1 },
+            { id: "b2", entityId: "b", name: "B" },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({ data: { versions: [{ id: "b2", version: 2 }] } });
+    const options = await llmQueuesService.listScoreConfigOptions("acme", { latestOnly: true });
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenLastCalledWith("/api/acme/score_configs/b/versions");
+    expect(options.map((option) => option.latestVersion)).toEqual([1, 2]);
+  });
+
+  it("scopes version lookups to requested entityIds and skips versions already at latest", async () => {
+    expect(await llmQueuesService.listScoreConfigOptions("acme", { entityIds: [] })).toEqual([]);
+    expect(mockGet).not.toHaveBeenCalled();
+
+    mockGet
+      .mockResolvedValueOnce({
+        data: {
+          list: [
+            { id: "a2", entityId: "a", name: "A", version: 2 },
+            { id: "b3", entityId: "b", name: "B", version: 3 },
+            { id: "c1", entityId: "c", name: "C", version: 1 },
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          versions: [
+            { id: "b1", version: 1, name: "B" },
+            { id: "b3", version: 3, name: "B" },
+          ],
+        },
+      });
+    const options = await llmQueuesService.listScoreConfigOptions("acme", {
+      entityIds: ["a", "b"],
+      versionsByEntity: { a: [2], b: [1] },
+    });
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockGet).toHaveBeenLastCalledWith("/api/acme/score_configs/b/versions");
+    expect(options.map((option) => option.id)).toEqual(["a", "b"]);
+    expect(options[0].versions).toEqual([2]);
+    expect(options[1].versions).toEqual([1, 3]);
+  });
+
   it("loads version rows and creates a queue with physical row IDs", async () => {
     mockGet.mockImplementation((url: string) => {
       if (url === "/api/acme/score_configs") {

@@ -555,6 +555,11 @@ describe("TraceDetails", () => {
 
     it("should render trace details sidebar when span is selected", async () => {
       wrapper.vm.searchObj.data.traceDetails.showSpanDetails = true;
+      wrapper.vm.searchObj.data.traceDetails.selectedSpanId = "missing-span-id";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="trace-details-sidebar"]').exists()).toBe(false);
+
+      wrapper.vm.spanMap = { "test-span-id": { span_id: "test-span-id" } };
       wrapper.vm.searchObj.data.traceDetails.selectedSpanId = "test-span-id";
       await wrapper.vm.$nextTick();
 
@@ -1109,6 +1114,13 @@ describe("TraceDetails", () => {
         chat({ gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hi" }]) }),
       ]);
       expect(wrapper.vm.activeTab).toBe("thread");
+      expect(wrapper.vm.spanMap.chat.span_id).toBe("chat");
+      expect(wrapper.vm.traceTree[0].spanId).toBe("chat");
+      expect(wrapper.vm.spanPositionList).toHaveLength(0);
+      wrapper.vm.activeTab = "waterfall";
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.spanPositionList).toHaveLength(1);
+      expect(wrapper.vm.spanPositionList[0].spanId).toBe("chat");
     });
 
     // Message capture off: tokens and model only, nothing for the Thread to show.
