@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
@@ -34,7 +34,7 @@ use config::{
     },
 };
 use infra::table::{
-    ai_memory::ToolsetDelete,
+    ai_memory::{ToolsetDelete, ToolsetRename},
     org_ai_toolsets::{HealthOutcome, OrgToolset, STATE_FAILING},
 };
 use o2_enterprise::enterprise::{
@@ -46,7 +46,7 @@ use o2_enterprise::enterprise::{
             ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
             merge_update_data, needs_credentials,
             oauth::{TokenError, tokens},
-            push::{colliding_names, normalize_tool_name},
+            push::{agent_names, normalize_tool_name, rename_needed},
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
     },
@@ -57,8 +57,9 @@ use o2_enterprise::enterprise::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
+    ai_chat::grants::{TOOLSET_OBJECT_TYPE, permitted_toolsets},
     auth::{UserEmail, check_permissions, is_ofga_object_visible},
-    autoresolve::approve::{APPROVE_OBJECT_TYPE, permitted_connections, rbac_on},
+    authz::rbac_on,
 };
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
@@ -71,7 +72,6 @@ use super::{
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const UNREADABLE: &str = "its settings can't be read";
-const SAME_AGENT_NAME: &str = "another toolset has the same agent name";
 const TURNED_OFF: &str = "it is turned off";
 const TEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PENDING_LINE: usize = 1 << 20;
@@ -130,7 +130,7 @@ impl ToolsetTestError {
 #[derive(Debug, Default)]
 pub(crate) struct ToolsetUse {
     org_id: String,
-    /// `(id, normalized name)`, longest name first so a prefix never shadows a longer one.
+    /// `(id, agent name)`, longest name first so a prefix never shadows a longer one.
     names: Vec<(String, String)>,
     // The unterminated tail of the last chunk; a frame split across chunks is joined here.
     partial: Mutex<Vec<u8>>,
@@ -148,11 +148,12 @@ impl ToolsetUse {
         Self::new(org_id, names)
     }
 
-    fn new(org_id: &str, toolsets: Vec<(String, String, bool)>) -> Self {
+    fn new(org_id: &str, toolsets: Vec<OrgToolset>) -> Self {
+        let mut by_id = agent_names(&toolsets);
         let mut names: Vec<(String, String)> = toolsets
             .into_iter()
-            .filter(|(_, _, enabled)| *enabled)
-            .map(|(id, name, _)| (id, normalize_tool_name(&name)))
+            .filter(|t| t.enabled)
+            .filter_map(|t| Some((t.id.clone(), by_id.remove(&t.id)?)))
             .collect();
         names.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
         Self {
@@ -357,22 +358,21 @@ pub struct AgentToolset {
 }
 
 impl AgentToolset {
-    /// The rows `query` asks for, judged against all of the org's `rows`; a row of a kind this node
-    /// doesn't know is left out and, as in a turn, doesn't count against another's name.
+    /// The rows `query` asks for, named as a turn names them among all of the org's `rows`; a row
+    /// of a kind this node doesn't know is left out.
     fn from_rows(rows: Vec<OrgToolset>, query: &AgentListQuery) -> Vec<Self> {
-        let known: Vec<(ToolsetKind, OrgToolset)> = rows
-            .into_iter()
-            .filter_map(|row| Some((row.kind.parse().ok()?, row)))
-            .collect();
-        let colliding = colliding_names(known.iter().map(|(_, row)| row.name.as_str()));
-        known
-            .into_iter()
-            .filter(|(_, row)| query.matches(row))
-            .map(|(kind, row)| Self::from_row(kind, row, &colliding))
+        let names = agent_names(&rows);
+        rows.into_iter()
+            .filter(|row| query.matches(row))
+            .filter_map(|row| {
+                let kind = row.kind.parse().ok()?;
+                let agent_name = names.get(&row.id)?.clone();
+                Some(Self::from_row(kind, row, &agent_name))
+            })
             .collect()
     }
 
-    fn from_row(kind: ToolsetKind, row: OrgToolset, colliding: &HashSet<String>) -> Self {
+    fn from_row(kind: ToolsetKind, row: OrgToolset, agent_name: &str) -> Self {
         let health = AgentToolsetHealth::of(&row, now_micros());
         let enabled = row.enabled;
         let mut toolset = Self {
@@ -394,10 +394,7 @@ impl AgentToolset {
         // Another kind's `data` has no field the agent may see, and no calls of its own.
         if kind == ToolsetKind::Mcp {
             toolset.health = health;
-            toolset.fill_mcp(row.data.as_deref());
-        }
-        if colliding.contains(&normalize_tool_name(&toolset.name)) {
-            toolset.unavailable = Some(SAME_AGENT_NAME);
+            toolset.fill_mcp(agent_name, row.data.as_deref());
         }
         if !enabled {
             toolset.unavailable = Some(TURNED_OFF);
@@ -408,8 +405,7 @@ impl AgentToolset {
         toolset
     }
 
-    fn fill_mcp(&mut self, data: Option<&str>) {
-        let agent_name = normalize_tool_name(&self.name);
+    fn fill_mcp(&mut self, agent_name: &str, data: Option<&str>) {
         self.tool_prefix = Some(format!("{agent_name}_"));
         let data = data.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
         let Some((mcp, data)) =
@@ -627,11 +623,7 @@ pub(crate) async fn create_toolset(
     match infra::table::org_ai_toolsets::add_checked(entry, clash).await {
         Ok(None) => {}
         Ok(Some(existing)) => {
-            return MetaHttpResponse::conflict(format!(
-                "toolset '{existing}' already has the name '{}' once normalized; a second one \
-                 would disable both",
-                body.name
-            ));
+            return MetaHttpResponse::conflict(name_clash(&existing, &body.name));
         }
         Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
             return MetaHttpResponse::conflict(name_taken(&body.name));
@@ -756,7 +748,7 @@ pub async fn list(
     let Some(permission) = list_permission(params.permission.as_deref()) else {
         return MetaHttpResponse::bad_request("permission must be list, update or delete");
     };
-    let permitted = match permitted_connections(&org_id, &user_email.user_id, permission).await {
+    let permitted = match permitted_toolsets(&org_id, &user_email.user_id, permission).await {
         Ok(permitted) => permitted,
         Err(e) => return MetaHttpResponse::forbidden(e),
     };
@@ -813,7 +805,8 @@ impl AgentListQuery {
     tag = "AI",
     operation_id = "list_toolsets",
     summary = "List Autobot toolsets for the agent",
-    description = "Lists each Autobot toolset's tool limits, credential type and health status, without \
+    description = "Lists each Autobot toolset the caller holds Get on, with its tool limits, credential \
+                   type and health status, without \
                    URLs, credentials, skill content or error texts; a turned-off toolset is \
                    `unavailable`. \
                    Only available in enterprise deployments.",
@@ -825,7 +818,7 @@ impl AgentListQuery {
     security(("Authorization" = [])),
     responses(
         (status = 200, description = "List of toolsets", content_type = "application/json", body = AgentToolsetList),
-        (status = 403, description = "Feature not supported", content_type = "application/json"),
+        (status = 403, description = "Feature not supported, or the permissions could not be read", content_type = "application/json"),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})),
@@ -841,14 +834,25 @@ impl AgentListQuery {
 pub async fn list_for_agent(
     Path(org_id): Path<String>,
     Query(params): Query<AgentListQuery>,
+    Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    // GET, as a turn loads only the toolsets the caller holds GET on.
+    let permitted = match permitted_toolsets(&org_id, &user_email.user_id, "GET").await {
+        Ok(permitted) => permitted,
+        Err(e) => return MetaHttpResponse::forbidden(e),
+    };
     // Unfiltered: a row the filter hides can still share a listed row's agent name.
     let all = infra::table::org_ai_toolsets::ListFilter::default();
     let rows = match infra::table::org_ai_toolsets::list(&org_id, all, None).await {
         Ok(rows) => rows,
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    let toolsets = AgentToolset::from_rows(rows, &params);
+    let toolsets = AgentToolset::from_rows(rows, &params)
+        .into_iter()
+        .filter(|t| {
+            is_ofga_object_visible(&org_id, TOOLSET_OBJECT_TYPE, &t.id, permitted.as_deref())
+        })
+        .collect();
     Json(AgentToolsetList { toolsets }).into_response()
 }
 
@@ -904,12 +908,16 @@ pub async fn update(
         return manage_refused();
     }
 
-    let updated = match write_update(&org_id, &id, body.update, body.base_updated_at).await {
-        Ok(t) => t,
-        Err(resp) => return resp,
-    };
+    let (updated, previous_name) =
+        match write_update(&org_id, &id, body.update, body.base_updated_at).await {
+            Ok(t) => t,
+            Err(resp) => return resp,
+        };
     tokens().forget(&org_id, &id);
-    db::ai_toolsets::published_put(&updated).await;
+    match previous_name {
+        Some(previous_name) => db::ai_toolsets::published_rename(&updated, &previous_name).await,
+        None => db::ai_toolsets::published_put(&updated).await,
+    }
 
     let mut toolsets = [ToolsetResponse::from_toolset(updated)];
     flag_renames(&org_id, &mut toolsets).await;
@@ -1170,7 +1178,7 @@ pub async fn discover(
     tag = "AI",
     operation_id = "DeleteAiToolset",
     summary = "Delete an Autobot toolset",
-    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset has the same normalized name. Only available in enterprise deployments.",
+    description = "Permanently deletes an Autobot toolset and an MCP one's Autobot memory, which stays while another MCP toolset now has the same agent name. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("id" = String, Path, description = "Toolset id (KSUID)"),
@@ -1201,8 +1209,8 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
         Ok(None) => return MetaHttpResponse::not_found(format!("toolset '{id}' not found")),
         Err(e) => return MetaHttpResponse::internal_error(e),
     };
-    // Deletes an MCP toolset's AI memory too, which stays while another MCP one shares its name.
-    match ::db::ai_memory::delete_toolset(&org_id, &id, normalize_tool_name).await {
+    // Deletes an MCP toolset's AI memory too, which stays while another MCP one now has its name.
+    match ::db::ai_memory::delete_toolset(&org_id, &id, agent_names).await {
         Ok(ToolsetDelete::Deleted { .. }) => {}
         Ok(ToolsetDelete::NotFound) => {
             return MetaHttpResponse::not_found(format!("toolset '{id}' not found"));
@@ -1213,7 +1221,7 @@ pub(crate) async fn delete_toolset(org_id: String, id: String) -> Response {
     // A later toolset can never reuse the id, so a failed cleanup only leaves unreachable grants.
     if o2_openfga::config::get_config().enabled {
         use o2_openfga::authorizer::authz::{remove_object_grants, remove_ownership};
-        let object = openobserve_core::autoresolve::approve::connection_object(&id);
+        let object = openobserve_core::ai_chat::grants::toolset_object(&id);
         remove_object_grants(&org_id, &object).await;
         remove_ownership(&org_id, &object, "", "").await;
     }
@@ -1309,14 +1317,21 @@ fn name_taken(name: &str) -> String {
     format!("a toolset named '{name}' already exists")
 }
 
+fn name_clash(existing: &str, name: &str) -> String {
+    format!(
+        "toolset '{existing}' already has the name '{name}' once normalized; a second one would \
+         disable both"
+    )
+}
+
 /// Merges and writes an update against the primary's current row, re-reading when another update
-/// lands first.
+/// lands first; a rename also returns the name it replaced.
 async fn write_update(
     org_id: &str,
     id: &str,
     body: ToolsetUpdateRequest,
     base_updated_at: Option<i64>,
-) -> Result<OrgToolset, Response> {
+) -> Result<(OrgToolset, Option<String>), Response> {
     const ATTEMPTS: usize = 3;
     let primary = infra::db::get_orm_client_rw().await;
     for _ in 0..ATTEMPTS {
@@ -1331,6 +1346,10 @@ async fn write_update(
         };
         if is_stale_edit(base_updated_at, existing.updated_at) {
             return Err(MetaHttpResponse::conflict(STALE_EDIT));
+        }
+        let rename = body.name.as_deref().filter(|name| *name != existing.name);
+        if let Some(name) = rename {
+            rename_refused(primary, &existing, name).await?;
         }
         let update = updated_data(&existing.kind, existing.data.as_deref(), body.data.clone())
             .map_err(|e| update_refused(org_id, id, e))?;
@@ -1350,7 +1369,9 @@ async fn write_update(
         }
         let data = update.data;
         let read_updated_at = existing.updated_at;
+        let previous_name = rename.map(|_| existing.name.clone());
         let updated = OrgToolset {
+            name: rename.map_or(existing.name, str::to_string),
             description: body.description.clone().or(existing.description),
             data,
             updated_at: now_micros().max(read_updated_at + 1),
@@ -1358,10 +1379,32 @@ async fn write_update(
             origin_region: None,
             ..existing
         };
+        if let Some(name) = rename {
+            let clash = |names: &[String]| normalized_clash(names, name).map(str::to_string);
+            match ::db::ai_memory::rename_toolset(&updated, read_updated_at, clash, agent_names)
+                .await
+            {
+                Ok(ToolsetRename::Renamed { .. }) => return Ok((updated, previous_name)),
+                Ok(ToolsetRename::Stale) => continue,
+                Ok(ToolsetRename::Clash(existing)) => {
+                    return Err(MetaHttpResponse::conflict(name_clash(&existing, name)));
+                }
+                Ok(ToolsetRename::MemoryTaken) => {
+                    return Err(MetaHttpResponse::conflict(format!(
+                        "a memory is already kept under the name '{name}'; delete it or choose \
+                         another name"
+                    )));
+                }
+                Err(infra::errors::Error::DbError(infra::errors::DbError::UniqueViolation)) => {
+                    return Err(MetaHttpResponse::conflict(name_taken(name)));
+                }
+                Err(e) => return Err(MetaHttpResponse::internal_error(e)),
+            }
+        }
         match infra::table::org_ai_toolsets::update_if_unchanged(updated.clone(), read_updated_at)
             .await
         {
-            Ok(true) => return Ok(updated),
+            Ok(true) => return Ok((updated, None)),
             Ok(false) => continue,
             Err(e) => return Err(MetaHttpResponse::internal_error(e)),
         }
@@ -1371,12 +1414,31 @@ async fn write_update(
     )))
 }
 
-/// Flags toolsets whose normalized name another row of the org shares; the agent is sent neither.
+/// Sets each toolset's agent name, and flags the ones an older toolset's name pushed to a
+/// numbered one.
 async fn flag_renames(org_id: &str, toolsets: &mut [ToolsetResponse]) {
-    match infra::table::org_ai_toolsets::list_raw_names(org_id).await {
-        Ok(names) => mark_renames(&names, toolsets),
+    match infra::table::org_ai_toolsets::list_names(org_id).await {
+        Ok(rows) => mark_renames(&rows, toolsets),
         Err(e) => log::warn!("failed to list toolset names for org={org_id}: {e}"),
     }
+}
+
+/// Refuses a rename with 400 unless the name is valid and the toolset has a numbered agent name.
+async fn rename_refused(
+    primary: &impl sea_orm::ConnectionTrait,
+    existing: &OrgToolset,
+    name: &str,
+) -> Result<(), Response> {
+    validate_name(name).map_err(MetaHttpResponse::bad_request)?;
+    let rows = infra::table::org_ai_toolsets::list_names_with(primary, &existing.org)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?;
+    if !rename_needed(&rows, &agent_names(&rows)).contains(&existing.id) {
+        return Err(MetaHttpResponse::bad_request(
+            "only a toolset whose name collides with another can be renamed",
+        ));
+    }
+    Ok(())
 }
 
 /// Another raw name that normalizes to `name`; the row named `name` itself is the unique index's
@@ -1388,10 +1450,15 @@ fn normalized_clash<'a>(org_names: &'a [String], name: &str) -> Option<&'a str> 
         .find(|existing| *existing != name && normalize_tool_name(existing) == name)
 }
 
-fn mark_renames(org_names: &[String], toolsets: &mut [ToolsetResponse]) {
-    let colliding = colliding_names(org_names.iter().map(String::as_str));
+fn mark_renames(rows: &[OrgToolset], toolsets: &mut [ToolsetResponse]) {
+    let names = agent_names(rows);
+    let renamed = rename_needed(rows, &names);
     for toolset in toolsets {
-        toolset.rename_needed = colliding.contains(&normalize_tool_name(&toolset.name));
+        toolset.rename_needed = renamed.contains(&toolset.id);
+        toolset.agent_name = names
+            .get(&toolset.id)
+            .cloned()
+            .unwrap_or_else(|| normalize_tool_name(&toolset.name));
     }
 }
 
@@ -1882,7 +1949,7 @@ fn permitted_page(
     let limit = limit.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
     toolsets
         .into_iter()
-        .filter(|t| is_ofga_object_visible(org_id, APPROVE_OBJECT_TYPE, &t.id, permitted))
+        .filter(|t| is_ofga_object_visible(org_id, TOOLSET_OBJECT_TYPE, &t.id, permitted))
         .take(limit)
         .collect()
 }
@@ -1999,6 +2066,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             rename_needed: false,
+            agent_name: String::new(),
             region_only: false,
             needs_credentials: false,
             enabled: true,
@@ -2104,8 +2172,9 @@ mod tests {
     #[test]
     fn an_existing_row_with_a_colliding_name_is_listed_and_updated_as_before() {
         let mut toolsets = [response("record")];
-        mark_renames(&["record".to_string()], &mut toolsets);
+        mark_renames(&[named_row("record", "record", true)], &mut toolsets);
         assert!(!toolsets[0].rename_needed);
+        assert_eq!(toolsets[0].agent_name, "record");
         let stored = stored_mcp();
         assert!(updated_data("mcp", Some(&stored), Some(json!({"timeout_seconds": 9}))).is_ok());
     }
@@ -2299,16 +2368,102 @@ mod tests {
     }
 
     #[test]
-    fn rename_needed_is_set_on_every_row_sharing_a_normalized_name() {
-        let org_names = ["Datadog Prod", "datadog-prod", "github"].map(String::from);
+    fn rename_needed_is_set_only_on_the_later_rows_sharing_a_normalized_name() {
+        // Same created_at, so the id orders them: "Datadog Prod" < "datadog-prod".
+        let rows = ["Datadog Prod", "datadog-prod", "github"].map(|n| named_row(n, n, true));
         let mut toolsets = [
             response("Datadog Prod"),
             response("datadog-prod"),
             response("github"),
         ];
-        mark_renames(&org_names, &mut toolsets);
+        mark_renames(&rows, &mut toolsets);
         let flags: Vec<bool> = toolsets.iter().map(|t| t.rename_needed).collect();
-        assert_eq!(flags, [true, true, false]);
+        assert_eq!(flags, [false, true, false]);
+        let names: Vec<&str> = toolsets.iter().map(|t| t.agent_name.as_str()).collect();
+        assert_eq!(names, ["datadog-prod", "datadog-prod-type-1", "github"]);
+    }
+
+    #[tokio::test]
+    async fn only_a_numbered_toolset_can_be_renamed_and_its_memory_moves_with_it() {
+        use ::db::ai_memory::{self as memory_db, Submission, Submitted};
+        use config::meta::ai::memory::{Author, MemorySettings};
+        use infra::table::ai_memory::{Change, MemoryKey};
+        if !crate::request::ai::memory::tests::meta_store().await {
+            return;
+        }
+        let org = format!("toolsets_rename_{}", config::ider::uuid());
+        let mut ids = Vec::new();
+        for (name, created_at) in [("datadog-prod", 1), ("Datadog Prod", 2), ("github", 3)] {
+            // A public IP literal, so the URL check on update needs no DNS.
+            let mut entry = row("mcp", json!({"url": "https://1.1.1.1/mcp"}));
+            entry.id = Ksuid::new(None, None).to_string();
+            entry.org = org.clone();
+            entry.name = name.to_string();
+            entry.created_at = created_at;
+            entry.updated_at = created_at;
+            ids.push(entry.id.clone());
+            infra::table::org_ai_toolsets::add(entry).await.unwrap();
+        }
+        let (oldest, later, github) = (&ids[0], &ids[1], &ids[2]);
+        let numbered = MemoryKey::toolset(&org, "datadog-prod-type-1");
+        let written = memory_db::submit(Submission {
+            key: numbered.clone(),
+            toolset_id: Some(later.clone()),
+            base_rev: 0,
+            change: Change::Content("## Later\n".to_string()),
+            settings: MemorySettings::default(),
+            author: Author::User("u".to_string()),
+            is_memory_admin: true,
+            reason: None,
+            evidence: None,
+        })
+        .await
+        .unwrap();
+        assert!(matches!(written, Submitted::Written(_)), "{written:?}");
+        let rename = |name: &str| ToolsetUpdateRequest {
+            description: None,
+            data: None,
+            region_only: None,
+            name: Some(name.to_string()),
+        };
+        let refused = |result: Result<(OrgToolset, Option<String>), Response>| {
+            result.err().map(|resp| resp.status())
+        };
+
+        for id in [oldest, github] {
+            let result = write_update(&org, id, rename("datadog-eu"), None).await;
+            assert_eq!(refused(result), Some(StatusCode::BAD_REQUEST));
+        }
+        let same = write_update(&org, oldest, rename("datadog-prod"), None).await;
+        assert_eq!(same.ok().map(|(_, previous)| previous), Some(None));
+        for (name, status) in [
+            ("Datadog_EU", StatusCode::BAD_REQUEST),
+            ("datadog-prod", StatusCode::CONFLICT),
+            ("github", StatusCode::CONFLICT),
+        ] {
+            let result = write_update(&org, later, rename(name), None).await;
+            assert_eq!(refused(result), Some(status), "{name}");
+        }
+        assert!(memory_db::get(&numbered).await.unwrap().is_some());
+
+        let (renamed, previous) = write_update(&org, later, rename("datadog-eu"), None)
+            .await
+            .ok()
+            .unwrap();
+        assert_eq!(
+            (renamed.name.as_str(), previous.as_deref()),
+            ("datadog-eu", Some("Datadog Prod"))
+        );
+        assert!(memory_db::get(&numbered).await.unwrap().is_none());
+        let moved = memory_db::get(&MemoryKey::toolset(&org, "datadog-eu"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(moved.content, "## Later\n");
+        let mut toolsets = [ToolsetResponse::from_toolset(renamed)];
+        flag_renames(&org, &mut toolsets).await;
+        assert!(!toolsets[0].rename_needed);
+        assert_eq!(toolsets[0].agent_name, "datadog-eu");
     }
 
     fn row(kind: &str, data: Value) -> OrgToolset {
@@ -2329,6 +2484,15 @@ mod tests {
             status_since: None,
             last_error: None,
             last_used_at: None,
+        }
+    }
+
+    fn named_row(id: &str, name: &str, enabled: bool) -> OrgToolset {
+        OrgToolset {
+            id: id.to_string(),
+            name: name.to_string(),
+            enabled,
+            ..row("mcp", json!({"url": "https://mcp.example.com/mcp"}))
         }
     }
 
@@ -2494,8 +2658,10 @@ mod tests {
     }
 
     #[test]
-    fn rows_that_share_an_agent_name_are_unavailable_even_when_the_filter_hides_one() {
+    fn rows_that_share_an_agent_name_are_numbered_even_when_the_filter_hides_one() {
+        // Same created_at, so the id (`<kind>-<name>`) orders them.
         let named = |name: &str, kind: &str| OrgToolset {
+            id: format!("{kind}-{name}"),
             name: name.to_string(),
             ..row(
                 kind,
@@ -2510,13 +2676,33 @@ mod tests {
             name: None,
             kind: Some(kind.to_string()),
         };
-        // (the other row, the query, whether `Datadog Prod` is unavailable)
-        for (other, query, unavailable) in [
-            (named("datadog_prod", "mcp"), by_name("datadog p"), true),
-            (named("datadog_prod", "skill"), by_kind("mcp"), true),
-            (named("datadog_prod", "generic"), by_kind("mcp"), true),
-            (named("datadog_prod", "cli"), by_kind("mcp"), false),
-            (named("datadog-eu", "mcp"), by_name("DATADOG P"), false),
+        // (the other row, the query, `Datadog Prod`'s tool prefix)
+        for (other, query, prefix) in [
+            (
+                named("datadog_prod", "mcp"),
+                by_name("datadog p"),
+                "datadog-prod_",
+            ),
+            (
+                named("datadog_prod", "skill"),
+                by_kind("mcp"),
+                "datadog-prod_",
+            ),
+            (
+                named("datadog_prod", "generic"),
+                by_kind("mcp"),
+                "datadog-prod-type-1_",
+            ),
+            (
+                named("datadog_prod", "cli"),
+                by_kind("mcp"),
+                "datadog-prod_",
+            ),
+            (
+                named("datadog-eu", "mcp"),
+                by_name("DATADOG P"),
+                "datadog-prod_",
+            ),
         ] {
             let label = format!("{} {} {query:?}", other.name, other.kind);
             let rows = vec![named("Datadog Prod", "mcp"), other];
@@ -2524,20 +2710,16 @@ mod tests {
             assert_eq!(listed.len(), 1, "{label}");
             let item = &listed[0];
             assert_eq!(item["name"], "Datadog Prod", "{label}");
-            if unavailable {
-                assert_eq!(
-                    item["unavailable"], "another toolset has the same agent name",
-                    "{label}"
-                );
-                assert!(item.get("tool_prefix").is_none(), "{label}");
-            } else {
-                assert!(item.get("unavailable").is_none(), "{label}");
-                assert_eq!(item["tool_prefix"], "datadog-prod_", "{label}");
-            }
+            assert!(item.get("unavailable").is_none(), "{label}");
+            assert_eq!(item["tool_prefix"], prefix, "{label}");
         }
-        let both = vec![named("Datadog Prod", "mcp"), named("datadog_prod", "skill")];
+        let both = vec![named("Datadog Prod", "mcp"), named("datadog_prod", "mcp")];
         let listed = agent_list(both, &AgentListQuery::default());
-        assert!(listed.iter().all(|t| t["unavailable"].is_string()));
+        let prefixes: Vec<&Value> = listed.iter().map(|t| &t["tool_prefix"]).collect();
+        assert_eq!(
+            prefixes,
+            [&json!("datadog-prod_"), &json!("datadog-prod-type-1_")]
+        );
     }
 
     #[test]
@@ -2677,7 +2859,10 @@ mod tests {
                 name: name.map(str::to_string),
                 kind: kind.map(str::to_string),
             };
-            let resp = list_for_agent(Path(org.clone()), Query(query)).await;
+            let caller = Headers(UserEmail {
+                user_id: "u@example.com".to_string(),
+            });
+            let resp = list_for_agent(Path(org.clone()), Query(query), caller).await;
             assert_eq!(resp.status(), StatusCode::OK);
             let body = body_of(resp).await;
             assert!(!body.to_string().contains("s3cret"), "{body}");
@@ -3226,10 +3411,10 @@ mod tests {
     #[test]
     fn a_tool_frame_is_credited_to_its_enabled_toolset_only() {
         let names = vec![
-            ("t1".to_string(), "GitHub".to_string(), true),
-            ("t2".to_string(), "GitHub Enterprise".to_string(), true),
-            ("t3".to_string(), "kubectl".to_string(), true),
-            ("t4".to_string(), "Old".to_string(), false),
+            named_row("t1", "GitHub", true),
+            named_row("t2", "GitHub Enterprise", true),
+            named_row("t3", "kubectl", true),
+            named_row("t4", "Old", false),
         ];
         let usage = ToolsetUse::new("o", names);
         let frames = concat!(
@@ -3253,8 +3438,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_frame_of_a_numbered_toolset_is_credited_to_that_toolset() {
+        let usage = ToolsetUse::new(
+            "o",
+            vec![
+                named_row("t1", "Metrics Prod", true),
+                named_row("t2", "metrics-prod", true),
+            ],
+        );
+        let frames = concat!(
+            "data: {\"type\":\"tool_result\",\"tool\":\"metrics-prod-type-1_query\",\"success\":true}\n",
+            "data: {\"type\":\"tool_result\",\"tool\":\"metrics-prod_query\",\"success\":true}\n",
+        );
+        assert_eq!(
+            usage.results(frames.as_bytes()),
+            vec![("t2".to_string(), true), ("t1".to_string(), true)]
+        );
+    }
+
+    #[test]
     fn a_tool_frame_split_across_chunks_is_still_credited() {
-        let usage = ToolsetUse::new("o", vec![("t1".to_string(), "GitHub".to_string(), true)]);
+        let usage = ToolsetUse::new("o", vec![named_row("t1", "GitHub", true)]);
         let frame =
             "data: {\"type\":\"tool_result\",\"tool\":\"github_search\",\"success\":true}\n\n";
         let (head, tail) = frame.split_at(20);

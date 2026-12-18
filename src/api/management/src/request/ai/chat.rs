@@ -59,6 +59,7 @@ use {
         },
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
+    openobserve_core::ai_chat::grants::turn_grants,
     std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -739,6 +740,9 @@ struct StreamTurn {
 #[cfg(feature = "enterprise")]
 struct TurnTools {
     mode: Option<ChatMode>,
+    org_id: String,
+    /// The chatting user, whose `ai_toolsets` and `ai_memory` grants in `org_id` bound the turn.
+    user_id: String,
     memory_owner: Option<String>,
     delegated: bool,
     persisted: bool,
@@ -746,13 +750,16 @@ struct TurnTools {
 
 #[cfg(feature = "enterprise")]
 impl TurnTools {
-    async fn load_into(self, org_id: &str, query: &mut QueryRequest) {
-        let mut tools = load_agent_tools(org_id).await;
+    async fn load_into(self, query: &mut QueryRequest) {
+        let org_id = self.org_id.as_str();
+        let grants = turn_grants(org_id, &self.user_id).await;
+        let mut tools = load_agent_tools(org_id, |id| grants.may_use(org_id, id)).await;
         tools.mcps = turn_tools(self.mode, tools.mcps);
         tools.unavailable = turn_tools(self.mode, tools.unavailable);
         let memory = load_turn_memory(
             org_id,
             self.memory_owner.as_deref(),
+            grants.shared_memory,
             self.delegated,
             self.persisted,
             &mut tools.mcps,
@@ -769,14 +776,13 @@ impl TurnTools {
     /// before reaching o2-ai.
     async fn load_stoppable(
         self,
-        org_id: &str,
         query: &mut QueryRequest,
         mut stop: o2_enterprise::enterprise::ai::chat::registry::CancelSignal,
     ) {
         tokio::select! {
             biased;
             _ = stop.cancelled() => {}
-            () = self.load_into(org_id, query) => {}
+            () = self.load_into(query) => {}
         }
     }
 }
@@ -3729,7 +3735,8 @@ async fn chat_turn(
                 .collect()
         });
 
-        let mut tools = load_agent_tools(org_id_str).await;
+        let grants = turn_grants(org_id_str, user_id).await;
+        let mut tools = load_agent_tools(org_id_str, |id| grants.may_use(org_id_str, id)).await;
         tools.mcps = turn_tools(prompt_body.mode, tools.mcps);
         tools.unavailable = turn_tools(prompt_body.mode, tools.unavailable);
         let given_toolsets = tools.mcps.iter().map(|m| m.name.clone()).collect();
@@ -3738,6 +3745,7 @@ async fn chat_turn(
         let memory = load_turn_memory(
             org_id_str,
             owner.as_deref(),
+            grants.shared_memory,
             delegated,
             false,
             &mut tools.mcps,
@@ -4157,6 +4165,8 @@ async fn stream_turn(
         let persisted = o2_enterprise::enterprise::ai::chat::is_enabled() && !prompt_body.ephemeral;
         let tools = TurnTools {
             mode: prompt_body.mode,
+            org_id: org_id_str.clone(),
+            user_id: user_id.clone(),
             memory_owner: memory_owner(&user_id, agent_type).await,
             delegated,
             persisted,
@@ -4349,7 +4359,7 @@ async fn persisted_turn(turn: StreamTurn) -> Response {
         registration,
     } = admitted;
     tools
-        .load_stoppable(&org_id, &mut query_req, registration.signal())
+        .load_stoppable(&mut query_req, registration.signal())
         .await;
     audit.report(StatusCode::OK, None).await;
     let session_id = row.session_id.clone();
@@ -4595,9 +4605,9 @@ async fn direct_turn(turn: StreamTurn) -> Response {
     match &ephemeral_registration {
         Some(registration) => {
             let stop = registration.signal();
-            tools.load_stoppable(&org_id, &mut query, stop).await;
+            tools.load_stoppable(&mut query, stop).await;
         }
-        None => tools.load_into(&org_id, &mut query).await,
+        None => tools.load_into(&mut query).await,
     }
     // The upstream accepts before headers or usage go out, so startup errors keep statuses.
     let response = match client

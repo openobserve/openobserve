@@ -322,7 +322,7 @@ pub async fn run_saved(
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
     let connections = saved_connections(&row).map_err(SavedError::Run)?;
     // A person runs it as themselves, so only over the MCPs they may list, as a new run checks.
-    let permitted = approve::permitted_connections(org, email, "LIST")
+    let permitted = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST")
         .await
         .map_err(SavedError::Db)?;
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
@@ -364,7 +364,7 @@ fn first_unlisted<'a>(
 ) -> Option<&'a AutoResolveConnectionRef> {
     connections
         .iter()
-        .find(|c| !approve::is_permitted(org, &c.id, permitted))
+        .find(|c| !crate::ai_chat::grants::is_toolset_permitted(org, &c.id, permitted))
 }
 
 /// Whether triggered runs can ask for approval in Slack on this deployment.
@@ -792,6 +792,7 @@ mod tests {
             Ok(Some(AutoResolveConnection {
                 id: id.to_string(),
                 name: name.to_string(),
+                key: name.to_string(),
                 url: format!("https://{name}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),

@@ -5139,6 +5139,7 @@
       "descriptions": {
         "ai": "Chat with @:{'brand.autobot'}, use AI query help and run incident analysis.",
         "ai_chat_share": "Deel chats binnen de organisatie en open chats die anderen hebben gedeeld. Alleen voor beheerders totdat dit is toegekend.",
+        "ai_memory": "Read the organization's and toolsets' memory @:{'brand.autobot'} uses. Create proposes an edit for approval; Update applies edits and approves proposals.",
         "ai_toolsets": "Add and change the tools @:{'brand.autobot'} can use.",
         "llmObservability": "Tracing, evaluatie en prompts voor je eigen LLM-applicaties. Niet {product}.",
         "mcp": "Verbind externe AI-clients ({clients}) via MCP met deze organisatie."
@@ -5150,6 +5151,7 @@
       "labels": {
         "ai": "@:{'brand.autobot'}",
         "ai_chat_share": "Chat delen",
+        "ai_memory": "@:{'brand.autobot'} memory",
         "ai_toolsets": "Toolsets",
         "mcp": "MCP-toegang"
       }
@@ -38406,7 +38408,7 @@
     "toolsets": {
       "add": "Nieuwe toolset",
       "clash": "Naamconflict",
-      "clashTip": "Both reach @:{'brand.autobot'} as {agent}; one hides the other.",
+      "clashTip": "toolset name collisions, rename toolset. @:{'brand.autobot'} memory can't be updated from agent until resolved",
       "columns": {
         "actions": "Acties",
         "kind": "Soort",
@@ -38437,6 +38439,7 @@
         "maskValue": "*** is hoe een bewaard geheim wordt verzonden. Voer de werkelijke waarde in.",
         "mcpSection": "MCP-server",
         "nameClash": "Another toolset already reaches @:{'brand.autobot'} as {agent}",
+        "renameWarning": "Renaming moves this toolset's @:{'brand.autobot'} memory to the new name. Memories might need to be updated, since any references to the old name might be broken.",
         "newTitle": "Nieuwe toolset",
         "reenterDestination": "Voer elk geheim opnieuw in voordat u een gewijzigde URL opslaat.",
         "reenterRefused": "De server heeft de opgeslagen geheimen voor deze wijziging verwijderd. Voer elk geheim opnieuw in en sla daarna op.",
