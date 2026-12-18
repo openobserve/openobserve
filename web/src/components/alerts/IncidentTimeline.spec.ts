@@ -112,6 +112,26 @@ describe("IncidentTimeline - fetchEvents", () => {
     expect(w.vm.events).toHaveLength(2);
   });
 
+  it("drops a standing approval whose run never started a change", async () => {
+    (incidentsService.getEvents as any).mockResolvedValue({
+      data: {
+        events: [
+          makeEvent({
+            type: "autoresolve_decided",
+            data: { run_id: "r1", reason: "standing_approval" },
+          }),
+          makeEvent({
+            type: "autoresolve_ended",
+            data: { run_id: "r1", change_started: false },
+          }),
+        ],
+      },
+    });
+    const w = await mountComp();
+    await flushPromises();
+    expect(w.vm.events.map((e: any) => e.type)).toEqual(["autoresolve_ended"]);
+  });
+
   it("folds each analysis run into one badge with its step count, steps open on demand", async () => {
     const at = (min: number) => 1700000000000000 + min * 60_000_000;
     const ai = (type: string, min: number, user_id?: string) =>
