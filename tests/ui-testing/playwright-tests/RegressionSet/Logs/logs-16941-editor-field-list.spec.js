@@ -85,7 +85,6 @@ test.describe("Logs editor and field list keep the user's query (#16941)", () =>
     { tag: ["@bug-16941", "@P2", "@regression", "@logsRegression"] },
     async ({ page }) => {
       await pm.logsPage.openLogsWithQueryText(STREAM, "order = 'o1'");
-      await pm.logsPage.ensureQueryEditorMode();
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount()).toBe(
         SERVICES.length * ROWS_PER_PAIR,
@@ -120,7 +119,6 @@ test.describe("Logs editor and field list keep the user's query (#16941)", () =>
         sql_mode: "false",
         quick_mode: "false",
       });
-      await pm.logsPage.ensureQueryEditorMode();
       await pm.logsPage.waitForSearchResultRows(60000);
       await pm.logsPage.expectNoQueryInFlight(60000);
       await pm.logsPage.fillQueryEditor(recent);

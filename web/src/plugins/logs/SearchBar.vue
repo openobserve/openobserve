@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="logs-search-bar-component" id="searchBarComponent">
+  <div ref="rootRef" class="logs-search-bar-component" id="searchBarComponent">
     <div
       class="solid border-border-default lg:h-toolbar-row m-0! flex w-full items-center! overflow-hidden border-b p-1.5! max-md:flex-wrap max-md:gap-y-1 max-md:overflow-visible"
     >
@@ -1321,27 +1321,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 'fn-editor-open': showFunctionEditor,
               }"
             >
-              <OButton
-                v-if="
-                  !searchObj.meta.sqlMode &&
-                  !searchObj.meta.nlpMode &&
-                  searchObj.meta.logsVisualizeToggle === 'logs'
-                "
-                :icon-left="filterBuilderOn ? 'code' : 'filter-list'"
-                data-test="logs-search-bar-filter-builder-toggle"
-                :aria-pressed="filterBuilderOn"
-                variant="ghost"
-                size="icon-toolbar"
-                @click="toggleFilterBuilder"
-                class="rounded-default border-card-glass-border! absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
-                :style="{ right: filterBuilderToggleRight }"
-              >
-                <OTooltip
-                  :content="
-                    filterBuilderOn ? t('filterBar.queryTooltip') : t('filterBar.builderTooltip')
-                  "
-                />
-              </OButton>
               <CorrelationPlaceNote
                 v-if="relatedNote"
                 class="absolute! top-1.5 z-51 max-w-3/5!"
@@ -1349,62 +1328,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :scope="relatedNote.scope"
                 :semantic-groups="relatedNote.groups"
               />
-              <div
-                v-if="showFilterBuilder"
-                class="h-full overflow-y-auto py-0.75 ps-1.5"
-                :class="aiButtonShown ? 'pe-26.5' : 'pe-18'"
-                @pointerdown.self.prevent="activateFilterBuilder"
-              >
-                <SqlFilterBuilder
-                  ref="filterBuilderRef"
-                  :query="searchObj.data.query"
-                  :fields="filterBuilderFields"
-                  :load-values="loadFilterBuilderValues"
-                  :fields-loading="searchObj.loadingStream"
-                  :free-text="streamsSearchFullText"
-                  :extra-suggestions="recentFilterSection"
-                  :max-rows="isFocused ? 0 : 3"
-                  data-test="logs-search-bar-filter-builder"
-                  @update:query="onFilterBuilderQuery"
-                  @submit="handleRunQueryFn()"
-                  @enter-commit="onFilterBuilderEnterCommit"
-                  @exit="toggleFilterBuilder"
-                  @focus="onFilterBuilderFocus"
-                  @extra-select="pickRecentFilterRow"
-                />
-              </div>
-              <OButton
-                v-if="showFilterBuilder && aiButtonShown"
-                data-test="logs-search-bar-filter-builder-ai-btn"
-                variant="ai-subtle"
-                size="icon-toolbar"
-                :disabled="!searchObj.data.stream.selectedStream.length"
-                @click="openAiFromBuilder"
-                :aria-label="t('search.aiModeIconAlt')"
-                class="rounded-default absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
-                :style="{ right: aiButtonRight }"
-              >
-                <AssistantSpark :size="16" :muted="!searchObj.data.stream.selectedStream.length" />
-                <span
-                  v-if="!aiAccess.allowed"
-                  aria-hidden="true"
-                  class="bg-surface-overlay border-surface-base absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border shadow-sm"
-                >
-                  <OIcon name="lock" size="xs" class="text-icon-locked size-2.5!" />
-                </span>
-                <OTooltip
-                  v-if="aiAccess.allowed"
-                  :content="
-                    searchObj.data.stream.selectedStream.length
-                      ? t('nlMode.toggle')
-                      : t('search.selectStreamForAI')
-                  "
-                />
-              </OButton>
               <!-- Unified Query Editor (with built-in AI bar) -->
               <UnifiedQueryEditor
                 v-if="router.currentRoute.value.name === 'logs'"
-                v-show="!showFilterBuilder"
                 ref="queryEditorRef"
                 :query="searchObj.data.query"
                 :keywords="effectiveKeywords"
@@ -1431,6 +1357,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   searchObj.meta.sqlMode ? null : searchObj.data.freeTextDecorations
                 "
                 :filter-mode="!searchObj.meta.sqlMode"
+                filter-assist
+                :filter-text-fields="filterTextFields"
+                :grow-rows="4"
                 editor-height="100%"
                 :style="editorWidthToggleFunction"
                 language="sql"
@@ -1442,6 +1371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @user-edit="onEditorUserEdit"
                 @update:nlp-mode="(val) => (searchObj.meta.nlpMode = val)"
                 @run-query="handleRunQueryFn"
+                @fit-height="onQueryFitHeight"
                 @keydown="handleKeyDown"
                 @focus="onQueryEditorFocus"
                 @blur="handleQueryEditorBlur"
@@ -1849,7 +1779,6 @@ import { useTheme } from "@/composables/useTheme";
 import useBreakpoint from "@/composables/useBreakpoint";
 import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
-import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -1860,7 +1789,6 @@ import {
   useRecentSearches,
   useRecentSearchesList,
 } from "@/composables/queryHistory/useRecentSearches";
-import { useRecentFilterSuggestions } from "@/composables/queryHistory/useRecentFilterSuggestions";
 import { useLogsHistoryRecorder } from "@/composables/queryHistory/useLogsHistoryRecorder";
 import {
   recentQueryList,
@@ -1895,12 +1823,8 @@ const RECENT_SEARCHES_LAYERS =
 const EDITOR_POINTER_FOCUS_MS = 1000;
 
 import AutoRefreshInterval from "@/components/AutoRefreshInterval.vue";
-import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
 import CorrelationPlaceNote from "@/plugins/correlation/CorrelationPlaceNote.vue";
 import { relatedLogsNote, relatedNoteFor } from "@/plugins/correlation/correlationHeader";
-import { useFilterBuilderPreference } from "@/components/filterBar/useFilterBuilderPreference";
-import { useFilterBarGrowth } from "@/components/filterBar/useFilterBarGrowth";
-import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
@@ -1931,6 +1855,7 @@ import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { isExplainQuery } from "@/utils/query/sqlUtils";
+import { mixedTypeFields } from "@/utils/query/filterBar";
 import {
   applyDownloadRange,
   downloadRangeWindow,
@@ -2042,10 +1967,8 @@ const loadQueryPlanDialog = () =>
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
-    AssistantSpark,
     OPageHeaderStatus,
     CreateAlertAction,
-    SqlFilterBuilder,
     CorrelationPlaceNote,
     OSeparator,
     OSplitter,
@@ -2085,7 +2008,6 @@ export default defineComponent({
   },
   emits: [
     "searchdata",
-    "filterBuilderGrowth",
     "onChangeInterval",
     "onChangeTimezone",
     "handleQuickModeChange",
@@ -2095,6 +2017,7 @@ export default defineComponent({
     "extractPatterns",
     "buildModeToggle",
     "cancelDrillDown",
+    "queryFitHeight",
   ],
   methods: {
     searchData() {
@@ -2412,40 +2335,15 @@ export default defineComponent({
     const recentDrawerRef = ref<InstanceType<typeof RecentSearchesDrawer> | null>(null);
     const recentFocusOpen = ref(false);
 
-    const { builderOn: filterBuilderOn, toggle: toggleFilterBuilder } =
-      useFilterBuilderPreference("o2.logs.queryInput");
-    const filterBuilderRef = ref<InstanceType<typeof SqlFilterBuilder> | null>(null);
-    // The query pane grows with the builder's lines (it caps itself at three), so nothing in it is cut.
-    const filterBuilderGrowth = useFilterBarGrowth(filterBuilderRef);
-    // The pane is taller than the bar, so a press on its blank part must still start a filter.
-    const activateFilterBuilder = () => filterBuilderRef.value?.activate();
-    watch(filterBuilderGrowth, (growth) => emit("filterBuilderGrowth", growth), {
-      immediate: true,
-    });
-    // SQL mode and the visualize/build views keep the editor: the builder writes filter-mode WHERE text only.
-    const showFilterBuilder = computed(
-      () =>
-        filterBuilderOn.value &&
-        !searchObj.meta.sqlMode &&
-        !searchObj.meta.nlpMode &&
-        searchObj.meta.logsVisualizeToggle === "logs",
-    );
     const aiAccess = computed(() =>
       checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );
-    // Mirrors QueryEditor's floating AI button; the builder shows its own copy in the same corner slot.
+    // Mirrors QueryEditor's floating AI button, which the related note sits beside.
     const aiButtonShown = computed(
       () =>
         aiAccess.value.visible &&
         (!aiAccess.value.allowed || Boolean(store.state.zoConfig.ai_enabled)),
     );
-    const aiButtonRight = computed(() =>
-      searchObj.meta.showTransformEditor ? "0.25rem" : "2.375rem",
-    );
-    const filterBuilderToggleRight = computed(() => {
-      const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
-      return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
-    });
     // It describes the search it came with; any other query, stream or time range is the user's own.
     const relatedNote = computed(() => {
       if (searchObj.meta.sqlMode || searchObj.meta.logsVisualizeToggle !== "logs") return null;
@@ -2459,24 +2357,10 @@ export default defineComponent({
         to: absolute ? Number(datetime.endTime) : NaN,
       });
     });
-    const relatedNoteRight = computed(() => `calc(${filterBuilderToggleRight.value} + 2.375rem)`);
-    // The query editor loads async, so a click that beats it opens AI mode through the flag the editor reads.
-    const openAiFromBuilder = () => {
-      const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
-      if (editor?.openAiMode) editor.openAiMode();
-      else if (!aiAccess.value.allowed) openUpgradeDialog();
-      else searchObj.meta.nlpMode = true;
-    };
-    const filterBuilderFields = computed(() =>
-      toFilterFields(
-        searchObj.data.stream.selectedStreamFields ?? [],
-        (searchObj.data.streamResults?.list ?? [])
-          .filter((stream: { name: string }) =>
-            searchObj.data.stream.selectedStream.includes(stream.name),
-          )
-          .map((stream: { schema?: { name: string; type: string }[] }) => stream.schema ?? []),
-      ),
-    );
+    const relatedNoteRight = computed(() => {
+      const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
+      return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
+    });
     // match_all fails on any selected stream that has no full-text search field.
     const streamsSearchFullText = computed(() => {
       const selected: string[] = searchObj.data.stream.selectedStream ?? [];
@@ -2485,18 +2369,16 @@ export default defineComponent({
       });
       return selected.length > 0 && selected.every((name) => targets[name]?.mode === "fts");
     });
-    const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValuesDetailed(field, { prefix: search });
-    const onFilterBuilderQuery = (sql: string) => {
-      searchObj.data.query = sql;
-      searchObj.data.editorValue = sql;
-      (queryEditorRef.value as { setValue?: (v: string) => void } | null)?.setValue?.(sql);
-      autoRun.request("filter");
-    };
-    // With auto-run off nothing else follows the new chip, so the Enter that made it also runs.
-    const onFilterBuilderEnterCommit = () => {
-      if (!isAutoRunActive(store.state.zoConfig ?? {}, searchObj.meta)) handleRunQueryFn();
-    };
+    // The merged field row carries one stream's type, so a mixed field's values stay quoted (#16941).
+    const filterTextFields = computed(() => [
+      ...mixedTypeFields(
+        (searchObj.data.streamResults?.list ?? [])
+          .filter((stream: { name: string }) =>
+            searchObj.data.stream.selectedStream.includes(stream.name),
+          )
+          .map((stream: { schema?: { name: string; type: string }[] }) => stream.schema ?? []),
+      ),
+    ]);
     const syntaxGuideRef = ref(null);
 
     const {
@@ -2633,6 +2515,13 @@ export default defineComponent({
       }
     };
 
+    const rootRef = ref<HTMLElement | null>(null);
+    // The pane also holds the toolbar, so it needs the editor's wanted height plus the rest; fullscreen asks nothing.
+    const onQueryFitHeight = (fit: number, box: number) => {
+      const pane = rootRef.value?.getBoundingClientRect().height;
+      if (pane && !isFocused.value) emit("queryFitHeight", Math.ceil(pane - box + fit));
+    };
+
     const confirmDialogVisible: boolean = ref(false);
     const confirmSavedViewDialogVisible: boolean = ref(false);
     const searchSchedulerJob = ref(false);
@@ -2661,7 +2550,6 @@ export default defineComponent({
       updateFunctionKeywords,
       updateStreamKeywords,
       resolveFieldValues,
-      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -4917,22 +4805,6 @@ export default defineComponent({
       focusEditor();
     };
 
-    const { section: recentFilterSection, pick: pickRecentFilterRow } = useRecentFilterSuggestions(
-      "logs",
-      {
-        active: recentListActive,
-        examples: recentExamples,
-        run: (entry, when) => restoreRecent(entry, when, true),
-        load: (entry, when) => restoreRecent(entry, when, false),
-        viewAll: openRecentSearches,
-        example: applyRecentExample,
-      },
-    );
-
-    const onFilterBuilderFocus = () => {
-      if (recentSearchesEnabled.value) recentListActive.value = true;
-    };
-
     const cancelRun = () => {
       // Drill down's own queries run outside the search engine, so they are cancelled by the page.
       if (isDrillDownAnalyzing.value) {
@@ -5497,7 +5369,6 @@ export default defineComponent({
         searchObj.data.editorValue == "" &&
         searchObj.meta.queryEditorPlaceholderFlag &&
         !searchObj.meta.nlpMode &&
-        !showFilterBuilder.value &&
         !recentFocusOpen.value,
     );
     const { placeholder: editorPlaceholder } = useQueryPlaceholder(
@@ -5586,11 +5457,9 @@ export default defineComponent({
       recentFocusRef,
       recentDrawerRef,
       recentFocusOpen,
-      recentFilterSection,
-      pickRecentFilterRow,
-      onFilterBuilderFocus,
       recentQueries,
       streamsSearchFullText,
+      filterTextFields,
       valuesWindow,
       recentExamples,
       onRecentEditorKeydown,
@@ -5603,22 +5472,10 @@ export default defineComponent({
       effectiveKeywords,
       resolveFieldValues,
       effectiveSuggestions,
-      filterBuilderOn,
-      toggleFilterBuilder,
-      showFilterBuilder,
       aiAccess,
       aiButtonShown,
-      aiButtonRight,
       relatedNote,
       relatedNoteRight,
-      openAiFromBuilder,
-      filterBuilderToggleRight,
-      filterBuilderFields,
-      filterBuilderRef,
-      activateFilterBuilder,
-      loadFilterBuilderValues,
-      onFilterBuilderQuery,
-      onFilterBuilderEnterCommit,
       onRefreshIntervalUpdate,
       updateTimezone,
       dateTimeRef,
@@ -5696,6 +5553,8 @@ export default defineComponent({
       cancelVisualizeQueries,
       isFocused,
       editorContainerRef,
+      rootRef,
+      onQueryFitHeight,
       editorFullscreenStyle,
       toggleEditorFullscreen,
 
