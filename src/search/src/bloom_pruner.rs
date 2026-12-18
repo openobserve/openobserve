@@ -14,27 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! Search-side bloom prune layer — transposed (block-major) read.
-//!
-//! Given a candidate `Vec<FileKey>` and the query's tantivy `IndexCondition`,
-//! this module pulls the bloom-decidable predicates out of it
-//! ([`collect_decidable`]) and then:
-//!
-//! 1. Splits files into "has bloom" (`bloom_ver != 0`) and "no bloom" (`bloom_ver == 0`). The
-//!    latter pass through untouched.
-//! 2. Groups "has bloom" files by `(date, bloom_ver)` so all files sharing a `.bf` are tested with
-//!    one footer fetch.
-//! 3. For each group, fetches **one block row per `(predicate, value)`** — a single contiguous `M ×
-//!    32`-byte range (M = files in the group) that holds every file's SBBF block for that value
-//!    (see the transposed layout in `infra::bloom`). So the per-group remote cost is
-//!    O(predicate×value) reads, not O(files): a single trace_id lookup is **one read per group**.
-//! 4. For each file, slices its column out of the fetched row and runs the SBBF point check. A file
-//!    is kept iff every predicate's bloom returns *maybe* for at least one of its values (OR within
-//!    a predicate, AND across predicates).
-//!
-//! Any failure (fetch, parse, schema mismatch) **falls back to "keep
-//! all"** for the affected group — bloom is performance, not correctness.
+//! Any fetch, parse, or missing-field error falls back to keeping the affected files.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use config::meta::stream::{FileKey, StreamType};
 use futures::stream::{self, StreamExt};
@@ -47,31 +32,54 @@ use object_store::{GetOptions, GetRange};
 
 use super::index::{Condition, IndexCondition};
 
-/// One bloom-decidable predicate: a field plus the candidate values to test.
-/// Passes if **any** candidate's bloom check returns "maybe" (OR within a
-/// predicate; predicates are AND'd across).
+/// Initial tail probe size; larger footers trigger a second exact read.
+const BLOOM_SUFFIX_PROBE_BYTES: u64 = 16 * 1024;
+/// Past this term count, combined SBBF FPP approaches 1 and range fetches scan most of the matrix.
+const MAX_BLOOM_PREDICATE_TERMS: usize = 128;
+
+/// Disjunction of `field = value` terms; files pass if any term is "maybe" or has no bloom info.
 struct Predicate {
-    field: String,
-    values: Vec<String>,
+    terms: Vec<Term>,
 }
 
-/// Bytes pulled from the tail of a `.bf` on footer-cache miss. Big
-/// enough to cover the footer payload for hour buckets up to ~150 indexed
-/// (file, field) pairs (footer ≈ 24 B per file × few fields + per-field
-/// header ≈ 7.5 KB at the high end). When the actual footer overflows
-/// this probe, the group falls back to "keep all".
-const BLOOM_SUFFIX_PROBE_BYTES: u64 = 16 * 1024;
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Term {
+    field: Arc<str>,
+    value: String,
+}
 
-/// Outcome of running one (date, bloom_ver) bucket. The `Ok` variant carries
-/// one tuple per resolvable `(file_idx, pred_idx, value_idx)`; missing
-/// entries imply "no info" for that target and are handled by the caller.
+struct TermCheck {
+    field_idx: usize,
+    fetch_idx: usize,
+    mask: [u32; 8],
+}
+
+struct ResolvedTerm {
+    field_idx: usize,
+    range: std::ops::Range<u64>,
+    mask: [u32; 8],
+}
+
+struct GroupPlan {
+    ranges: Vec<std::ops::Range<u64>>,
+    fields: Vec<Arc<str>>,
+    predicates: Vec<Vec<TermCheck>>,
+    had_skipped_predicate: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileVerdict {
+    Hit,
+    NoInfo,
+    Drop,
+}
+
 enum GroupResult {
-    Ok(Vec<(usize, usize, usize, bool)>),
+    Ok(Vec<(usize, FileVerdict)>),
     Err(String, FetchError),
 }
 
-/// Errors observable by the per-group fetch helper. Folded into a `log::warn`
-/// + "keep all" in the prune loop — never surfaced to the query caller.
+/// Folded into a warning and keep-all in `prune`; bloom failures never fail a query.
 #[derive(Debug, thiserror::Error)]
 enum FetchError {
     #[error("object store: {0}")]
@@ -82,22 +90,8 @@ enum FetchError {
     RowMismatch { expected: usize, got: usize },
 }
 
-/// Outer concurrency cap on `.bf` buckets processed in parallel.
-///
-/// Mirrors the tantivy search path (`storage.rs`): use the same
-/// `query_thread_num` knob (defaults to `cpu_num * 4` in cluster mode,
-/// `cpu_num` in local). No hardcoded constant — large multi-day
-/// trace_id lookups need to fan out far beyond 32 buckets.
-fn bloom_prefetch_concurrency() -> usize {
-    config::get_config().limit.query_thread_num.max(1)
-}
-
-/// Prune `files` against the bloom-decidable parts of `index_condition`,
-/// returning the surviving subset. Files with `bloom_ver == 0` are always
-/// kept (no bloom info). If no condition is bloom-decidable, `files` is
-/// returned unchanged without touching any `.bf`.
-///
-/// `trace_id` is threaded through purely for logging.
+/// Prunes `files` using bloom-decidable parts of `index_condition`.
+/// Files with `bloom_ver == 0` or missing bloom info are always kept.
 pub async fn prune(
     trace_id: &str,
     org_id: &str,
@@ -143,7 +137,7 @@ pub async fn prune(
         without_bloom.len(),
         predicates
             .iter()
-            .map(|p| format!("{}({})", p.field, p.values.len()))
+            .map(describe_predicate)
             .collect::<Vec<_>>()
             .join(", ")
     );
@@ -207,43 +201,18 @@ pub async fn prune(
         .collect()
         .await;
 
-    // 5. Fold per-group outcomes into a per-file "did every predicate match?" table. Default = keep
-    //    (no info = conservative).
-    let mut per_file_match: HashMap<usize, Vec<Vec<bool>>> = HashMap::new();
+    let mut verdicts: Vec<Option<FileVerdict>> = vec![None; with_bloom.len()];
     for (_, result) in &results {
         match result {
-            GroupResult::Ok(outcomes) => {
-                for (file_idx, pred_idx, value_idx, hit) in outcomes {
-                    let entry = per_file_match.entry(*file_idx).or_insert_with(|| {
-                        predicates
-                            .iter()
-                            .map(|p| vec![false; p.values.len()])
-                            .collect()
-                    });
-                    entry[*pred_idx][*value_idx] = *hit;
+            GroupResult::Ok(group_verdicts) => {
+                for &(file_idx, verdict) in group_verdicts {
+                    verdicts[file_idx] = Some(verdict);
                 }
             }
             GroupResult::Err(path, e) => {
                 log::warn!(
                     "[trace_id {trace_id}] search->bloom: group `{path}` failed: {e}; keeping its files"
                 );
-            }
-        }
-    }
-
-    // Also fold "checked successfully but some predicate had no info" — those
-    // files default to keep. We track this by recording which (file_idx, pred_idx)
-    // pairs produced at least one checked block (i.e. `row_range` resolved a row
-    // and the file had a column in it). If a pair has no checked block at all for
-    // any of its values, we treat that predicate as "unknown" → keep file.
-    let mut has_info: HashMap<usize, Vec<bool>> = HashMap::new();
-    for (_, result) in &results {
-        if let GroupResult::Ok(outcomes) = result {
-            for (file_idx, pred_idx, ..) in outcomes {
-                let entry = has_info
-                    .entry(*file_idx)
-                    .or_insert_with(|| vec![false; predicates.len()]);
-                entry[*pred_idx] = true;
             }
         }
     }
@@ -260,38 +229,21 @@ pub async fn prune(
             kept.push(f);
             continue;
         }
-        let matches = match per_file_match.get(&idx) {
-            Some(m) => m,
-            None => {
-                // Bucket failed entirely → keep.
-                kept_bucket_failed += 1;
-                kept.push(f);
-                continue;
-            }
-        };
-        let info = has_info
-            .get(&idx)
-            .cloned()
-            .unwrap_or_else(|| vec![false; predicates.len()]);
-
-        // AND across predicates, OR within each predicate's values. A predicate
-        // with no info (unknown field / unknown file_id) counts as "match".
-        let any_pred_lacks_info = info.iter().any(|i| !*i);
-        let all_match = predicates.iter().enumerate().all(|(pi, _)| {
-            if !info[pi] {
-                return true; // unknown → conservatively true
-            }
-            matches[pi].iter().any(|hit| *hit)
-        });
-        if all_match {
-            if any_pred_lacks_info {
-                kept_no_info += 1;
-            } else {
-                kept_predicate_hit += 1;
-            }
+        let Some(verdict) = verdicts[idx] else {
+            kept_bucket_failed += 1;
             kept.push(f);
-        } else {
-            dropped += 1;
+            continue;
+        };
+        match verdict {
+            FileVerdict::Hit => {
+                kept_predicate_hit += 1;
+                kept.push(f);
+            }
+            FileVerdict::NoInfo => {
+                kept_no_info += 1;
+                kept.push(f);
+            }
+            FileVerdict::Drop => dropped += 1,
         }
     }
     log::info!(
@@ -306,6 +258,10 @@ pub async fn prune(
     kept
 }
 
+fn bloom_prefetch_concurrency() -> usize {
+    config::get_config().limit.query_thread_num.max(1)
+}
+
 async fn run_group(
     trace_id: &str,
     account: &str,
@@ -314,8 +270,6 @@ async fn run_group(
     predicates: &[Predicate],
     with_bloom: &[FileKey],
 ) -> GroupResult {
-    // Step 1: footer (cache → suffix GET on miss). `.bf` is immutable so the
-    // footer cache entry is valid for the file's lifetime.
     let (total_size, suffix) = match get_footer_suffix(account, path).await {
         Ok(x) => x,
         Err(e) => return GroupResult::Err(path.to_string(), e),
@@ -325,36 +279,13 @@ async fn run_group(
         Err(e) => return GroupResult::Err(path.to_string(), FetchError::Parse(e)),
     };
 
-    // Step 2: one block-ROW per (predicate, value) — shared across all files
-    // in this group. This is the transposed-layout win: O(predicate×value)
-    // reads per group instead of O(files).
-    struct RowPlan {
-        pred_idx: usize,
-        value_idx: usize,
-        range: std::ops::Range<u64>,
-        /// SBBF bit-mask for this value, computed once and reused for every
-        /// file's block in the row (the mask depends only on the hash, which
-        /// is identical across all files in the group).
-        mask: [u32; 8],
-    }
-    let mut rows: Vec<RowPlan> = Vec::new();
-    for (pi, pred) in predicates.iter().enumerate() {
-        for (vi, value) in pred.values.iter().enumerate() {
-            if let Some((range, hash)) = reader.row_range(&pred.field, value.as_bytes()) {
-                rows.push(RowPlan {
-                    pred_idx: pi,
-                    value_idx: vi,
-                    range,
-                    mask: mask_from_hash(hash),
-                });
-            }
-            // field absent in this .bf → no row → those (file, pred) pairs
-            // stay "no info" and are conservatively kept by the caller.
-        }
-    }
-    if rows.is_empty() {
+    let plan = plan_group(&reader, predicates);
+    if plan.ranges.is_empty() {
         let footer_fields: Vec<&str> = reader.fields().collect();
-        let requested_fields: Vec<&str> = predicates.iter().map(|p| p.field.as_str()).collect();
+        let requested_fields: Vec<&str> = predicates
+            .iter()
+            .flat_map(|p| p.terms.iter().map(|t| t.field.as_ref()))
+            .collect();
         log::warn!(
             "[trace_id {trace_id}] search->bloom: group `{path}`: no rows resolved — \
              footer fields=[{}], requested=[{}]. Likely cause: stream \
@@ -363,50 +294,165 @@ async fn run_group(
             footer_fields.join(", "),
             requested_fields.join(", "),
         );
-        return GroupResult::Ok(Vec::new());
+        return GroupResult::Ok(
+            file_idxs
+                .iter()
+                .map(|&idx| (idx, FileVerdict::NoInfo))
+                .collect(),
+        );
     }
 
-    // Step 3: fetch the rows. One contiguous range each (M×32 bytes), batched
-    // into a single `get_ranges` call. For the canonical single-value query
-    // this is exactly ONE remote read for the whole group.
-    let ranges: Vec<std::ops::Range<u64>> = rows.iter().map(|r| r.range.clone()).collect();
-    let fetched = match infra::cache::storage::get_ranges(account, &path.into(), &ranges).await {
+    let fetched = match infra::cache::storage::get_ranges(account, &path.into(), &plan.ranges).await
+    {
         Ok(v) => v,
         Err(e) => return GroupResult::Err(path.to_string(), FetchError::Store(e)),
     };
-    if fetched.len() != rows.len() {
+    if fetched.len() != plan.ranges.len() {
         return GroupResult::Err(
             path.to_string(),
             FetchError::RowMismatch {
-                expected: rows.len(),
+                expected: plan.ranges.len(),
                 got: fetched.len(),
             },
         );
     }
 
-    // Step 4: for each file, slice its column out of each fetched row and run
-    // the 8-bit check. A file whose column is absent from a row's field stays
-    // "no info" for that predicate.
-    let mut outcomes: Vec<(usize, usize, usize, bool)> = Vec::new();
-    for (r, row_bytes) in rows.iter().zip(fetched.iter()) {
-        let field = &predicates[r.pred_idx].field;
-        for &file_idx in file_idxs {
-            let file_id = with_bloom[file_idx].id as u64;
-            let Some(col) = reader.column_index(field, file_id) else {
-                continue; // file not a column for this field → no info
+    GroupResult::Ok(evaluate_group(
+        &reader, &plan, &fetched, file_idxs, with_bloom,
+    ))
+}
+
+/// Drops predicates with any field absent from `reader` (always `NoInfo`) and sorts/dedups ranges
+/// so storage can coalesce reads without duplicate fetches.
+fn plan_group(reader: &BloomReader, predicates: &[Predicate]) -> GroupPlan {
+    let mut fields: Vec<Arc<str>> = Vec::new();
+    let mut field_to_idx: HashMap<Arc<str>, usize> = HashMap::new();
+    let mut ranges: Vec<std::ops::Range<u64>> = Vec::new();
+    let mut pred_specs: Vec<Vec<ResolvedTerm>> = Vec::new();
+    let mut had_skipped_predicate = false;
+
+    for pred in predicates {
+        let mut resolved = Vec::with_capacity(pred.terms.len());
+        let mut all_present = true;
+        for term in &pred.terms {
+            let Some((range, hash)) = reader.row_range(&term.field, term.value.as_bytes()) else {
+                all_present = false;
+                break;
             };
-            let off = col * BLOCK_BYTES;
-            if off + BLOCK_BYTES > row_bytes.len() {
-                // Shouldn't happen if footer + body agree; treat as no info.
-                continue;
-            }
-            let block: &[u8; BLOCK_BYTES] = row_bytes[off..off + BLOCK_BYTES].try_into().unwrap();
-            let hit = check_block_with_mask(block, &r.mask);
-            outcomes.push((file_idx, r.pred_idx, r.value_idx, hit));
+            resolved.push((term.field.clone(), range, mask_from_hash(hash)));
         }
+        if !all_present {
+            had_skipped_predicate = true;
+            continue;
+        }
+        let mut spec = Vec::with_capacity(resolved.len());
+        for (field, range, mask) in resolved {
+            let field_idx = *field_to_idx.entry(field.clone()).or_insert_with(|| {
+                let idx = fields.len();
+                fields.push(field);
+                idx
+            });
+            ranges.push(range.clone());
+            spec.push(ResolvedTerm {
+                field_idx,
+                range,
+                mask,
+            });
+        }
+        pred_specs.push(spec);
     }
 
-    GroupResult::Ok(outcomes)
+    ranges.sort_unstable_by_key(|r| (r.start, r.end));
+    ranges.dedup();
+    let predicates = pred_specs
+        .into_iter()
+        .map(|spec| {
+            spec.into_iter()
+                .map(|term| {
+                    // Every `range` was pushed into `ranges` before sorting/deduping.
+                    let fetch_idx = ranges
+                        .binary_search_by_key(&(term.range.start, term.range.end), |r| {
+                            (r.start, r.end)
+                        })
+                        .unwrap();
+                    TermCheck {
+                        field_idx: term.field_idx,
+                        fetch_idx,
+                        mask: term.mask,
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    GroupPlan {
+        ranges,
+        fields,
+        predicates,
+        had_skipped_predicate,
+    }
+}
+
+fn evaluate_group<B: AsRef<[u8]>>(
+    reader: &BloomReader,
+    plan: &GroupPlan,
+    fetched: &[B],
+    file_idxs: &[usize],
+    with_bloom: &[FileKey],
+) -> Vec<(usize, FileVerdict)> {
+    let mut verdicts = Vec::with_capacity(file_idxs.len());
+    let mut cols: Vec<Option<usize>> = Vec::with_capacity(plan.fields.len());
+    for &file_idx in file_idxs {
+        let file_id = with_bloom[file_idx].id as u64;
+        cols.clear();
+        for field in &plan.fields {
+            cols.push(reader.column_index(field, file_id));
+        }
+        let mut saw_no_info = plan.had_skipped_predicate;
+        let mut dropped = false;
+        for pred in &plan.predicates {
+            let mut matched_or_unknown = false;
+            for term in pred {
+                let Some(col) = cols[term.field_idx] else {
+                    saw_no_info = true;
+                    matched_or_unknown = true;
+                    break;
+                };
+                let off = col * BLOCK_BYTES;
+                let Some(block) = fetched[term.fetch_idx].as_ref().get(off..off + BLOCK_BYTES)
+                else {
+                    saw_no_info = true;
+                    matched_or_unknown = true;
+                    break;
+                };
+                // `get` returned exactly BLOCK_BYTES bytes, so the conversion cannot fail.
+                let block: &[u8; BLOCK_BYTES] = block.try_into().unwrap();
+                if check_block_with_mask(block, &term.mask) {
+                    matched_or_unknown = true;
+                    break;
+                }
+            }
+            if !matched_or_unknown {
+                dropped = true;
+                break;
+            }
+        }
+        let verdict = if dropped {
+            FileVerdict::Drop
+        } else if saw_no_info {
+            FileVerdict::NoInfo
+        } else {
+            FileVerdict::Hit
+        };
+        verdicts.push((file_idx, verdict));
+    }
+    verdicts
+}
+
+fn describe_predicate(p: &Predicate) -> String {
+    let mut fields: Vec<&str> = p.terms.iter().map(|t| t.field.as_ref()).collect();
+    fields.dedup();
+    format!("{}({})", fields.join("|"), p.terms.len())
 }
 
 /// Footer suffix retrieval: footer cache → suffix-range GET on miss.
@@ -486,51 +532,44 @@ fn collect_decidable(
         .collect()
 }
 
-/// Try to convert a single `Condition` into one bloom-decidable `Predicate`.
-///
-/// A bloom can prove a value is definitely *absent* from a file, never that
-/// it's present — so we only fold **positive equality / IN** shapes on a
-/// `bloom_indexed_fields` field:
-///
-/// - `Equal(f, v)` → `Predicate { f, [v] }`.
-/// - `In(f, vs, false)` with non-empty `vs` → `Predicate { f, vs }`.
-/// - `Or(l, r)` whose every leaf folds to the **same** field → one `Predicate` whose `values` is
-///   the deduped union of leaves' values (semantically `f IN (...)`). Handles arbitrarily nested
-///   `Or`s by recursion.
-///
-/// Returns `None` on anything else — `NotEqual` / `Not` / `Regex` / `StrMatch`
-/// / `MatchAll` / `FuzzyMatchAll`, nested `And`, negated or empty `In`, an
-/// `Or` whose leaves don't all fold or don't share a field, or any condition
-/// on a non-bloom-indexed field.
+/// Drops an `Or` if any branch is undecidable, since partial OR pruning would drop matching files.
 fn try_predicate(cond: &Condition, bloom_indexed_fields: &HashSet<String>) -> Option<Predicate> {
+    let mut terms = Vec::new();
+    collect_terms(cond, bloom_indexed_fields, &mut terms)?;
+    terms.sort();
+    terms.dedup();
+    if terms.len() > MAX_BLOOM_PREDICATE_TERMS {
+        return None;
+    }
+    Some(Predicate { terms })
+}
+
+fn collect_terms(
+    cond: &Condition,
+    bloom_indexed_fields: &HashSet<String>,
+    terms: &mut Vec<Term>,
+) -> Option<()> {
     match cond {
-        Condition::Equal(field, value) if bloom_indexed_fields.contains(field) => Some(Predicate {
-            field: field.clone(),
-            values: vec![value.clone()],
-        }),
+        Condition::Equal(field, value) if bloom_indexed_fields.contains(field) => {
+            terms.push(Term {
+                field: Arc::from(field.as_str()),
+                value: value.clone(),
+            });
+            Some(())
+        }
         Condition::In(field, values, false)
             if bloom_indexed_fields.contains(field) && !values.is_empty() =>
         {
-            Some(Predicate {
+            let field: Arc<str> = Arc::from(field.as_str());
+            terms.extend(values.iter().map(|value| Term {
                 field: field.clone(),
-                values: values.clone(),
-            })
+                value: value.clone(),
+            }));
+            Some(())
         }
-        Condition::Or(items) => {
-            let mut iter = items.iter();
-            let mut acc = try_predicate(iter.next()?, bloom_indexed_fields)?;
-            for item in iter {
-                let p = try_predicate(item, bloom_indexed_fields)?;
-                if p.field != acc.field {
-                    return None;
-                }
-                acc.values.extend(p.values);
-            }
-            // Dedup so e.g. `f = a OR f IN (a, b)` doesn't fetch the same row twice.
-            acc.values.sort();
-            acc.values.dedup();
-            Some(acc)
-        }
+        Condition::Or(items) if !items.is_empty() => items
+            .iter()
+            .try_for_each(|item| collect_terms(item, bloom_indexed_fields, terms)),
         _ => None,
     }
 }
@@ -541,6 +580,8 @@ mod tests {
     use infra::bloom::{BloomBuilder, BloomReader, BloomWriter};
 
     use super::*;
+
+    const TRACE_AND_CONVERSATION: [&str; 2] = ["trace_id", "gen_ai_conversation_id"];
 
     fn fk(key: &str, bloom_ver: i64) -> FileKey {
         let mut k = FileKey::new(0, "default".into(), key.into(), FileMeta::default(), false);
@@ -560,6 +601,26 @@ mod tests {
         c
     }
 
+    fn single_field_values(p: &Predicate, field: &str) -> Vec<String> {
+        assert!(
+            p.terms.iter().all(|t| t.field.as_ref() == field),
+            "{:?}",
+            p.terms
+        );
+        p.terms.iter().map(|t| t.value.clone()).collect()
+    }
+
+    fn eq(field: &str, value: &str) -> Condition {
+        Condition::Equal(field.into(), value.into())
+    }
+
+    fn term(field: &str, value: &str) -> Term {
+        Term {
+            field: Arc::from(field),
+            value: value.into(),
+        }
+    }
+
     // ---- collect_decidable dispatch ----
 
     #[test]
@@ -567,8 +628,10 @@ mod tests {
         let c = cond(vec![Condition::Equal("trace_id".into(), "abc".into())]);
         let p = collect_decidable(&c, &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].field, "trace_id");
-        assert_eq!(p[0].values, vec!["abc".to_string()]);
+        assert_eq!(
+            single_field_values(&p[0], "trace_id"),
+            vec!["abc".to_string()]
+        );
     }
 
     #[test]
@@ -586,7 +649,10 @@ mod tests {
         )]);
         let p = collect_decidable(&c, &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].values, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            single_field_values(&p[0], "trace_id"),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 
     #[test]
@@ -622,8 +688,10 @@ mod tests {
         ])]);
         let p = collect_decidable(&c, &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].field, "trace_id");
-        assert_eq!(p[0].values, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            single_field_values(&p[0], "trace_id"),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 
     #[test]
@@ -636,7 +704,7 @@ mod tests {
         let p = collect_decidable(&c, &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
         assert_eq!(
-            p[0].values,
+            single_field_values(&p[0], "trace_id"),
             vec!["a".to_string(), "b".to_string(), "c".to_string()]
         );
     }
@@ -652,7 +720,7 @@ mod tests {
         let p = collect_decidable(&cond(vec![outer]), &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
         assert_eq!(
-            p[0].values,
+            single_field_values(&p[0], "trace_id"),
             vec!["1".to_string(), "2".to_string(), "3".to_string()]
         );
     }
@@ -666,18 +734,96 @@ mod tests {
         ])]);
         let p = collect_decidable(&c, &fields(&["trace_id"]));
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].values, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(
+            single_field_values(&p[0], "trace_id"),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 
     #[test]
-    fn test_collect_cross_field_or_skipped() {
-        // `trace_id = a OR service = x` — joining across fields would weaken
-        // the filter, so the whole Or is dropped.
+    fn test_collect_cross_field_or_folds_into_one_predicate() {
         let c = cond(vec![Condition::Or(vec![
-            Condition::Equal("trace_id".into(), "a".into()),
-            Condition::Equal("service".into(), "x".into()),
+            eq("trace_id", "a"),
+            Condition::Or(vec![
+                eq("service", "x"),
+                Condition::In("trace_id".into(), vec!["b".into()], false),
+            ]),
         ])]);
-        assert!(collect_decidable(&c, &fields(&["trace_id", "service"])).is_empty());
+        let p = collect_decidable(&c, &fields(&["trace_id", "service"]));
+        assert_eq!(p.len(), 1);
+        assert_eq!(
+            p[0].terms,
+            vec![
+                term("service", "x"),
+                term("trace_id", "a"),
+                term("trace_id", "b")
+            ]
+        );
+    }
+
+    #[test]
+    fn test_collect_or_with_an_undecidable_branch_is_dropped() {
+        // Pruning on the decidable branches alone would drop files only the other branch matches.
+        let undecidable = [
+            eq("body", "unindexed"),
+            Condition::NotEqual("service".into(), "x".into()),
+            Condition::Not(Box::new(eq("service", "x"))),
+            Condition::StrMatch("service".into(), "x".into(), true),
+            Condition::In("service".into(), vec!["x".into()], true),
+            Condition::In("service".into(), vec![], false),
+            Condition::And(vec![eq("service", "x"), eq("trace_id", "b")]),
+            Condition::MatchAll("x".into()),
+            Condition::Or(vec![]),
+        ];
+        for branch in undecidable {
+            let c = cond(vec![Condition::Or(vec![
+                eq("trace_id", "a"),
+                branch.clone(),
+            ])]);
+            assert!(
+                collect_decidable(&c, &fields(&["trace_id", "service"])).is_empty(),
+                "{branch:?}"
+            );
+        }
+        assert!(
+            collect_decidable(&cond(vec![Condition::Or(vec![])]), &fields(&["trace_id"]))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn test_collect_skips_predicate_above_max_terms() {
+        let exact: Vec<String> = (0..MAX_BLOOM_PREDICATE_TERMS)
+            .map(|i| format!("t-{i}"))
+            .collect();
+        let mut over = exact.clone();
+        over.push("t-overflow".to_string());
+        let mut deduped = exact.clone();
+        deduped.extend(exact.clone());
+
+        assert_eq!(
+            collect_decidable(
+                &cond(vec![Condition::In("trace_id".into(), exact, false)]),
+                &fields(&["trace_id"])
+            )
+            .len(),
+            1
+        );
+        assert!(
+            collect_decidable(
+                &cond(vec![Condition::In("trace_id".into(), over, false)]),
+                &fields(&["trace_id"])
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            collect_decidable(
+                &cond(vec![Condition::In("trace_id".into(), deduped, false)]),
+                &fields(&["trace_id"])
+            )
+            .len(),
+            1
+        );
     }
 
     #[test]
@@ -714,10 +860,22 @@ mod tests {
         ]);
         let p = collect_decidable(&c, &fields(&["trace_id", "user_id"]));
         assert_eq!(p.len(), 2);
-        let trace = p.iter().find(|p| p.field == "trace_id").unwrap();
-        assert_eq!(trace.values, vec!["a".to_string(), "b".to_string()]);
-        let user = p.iter().find(|p| p.field == "user_id").unwrap();
-        assert_eq!(user.values, vec!["u-1".to_string()]);
+        let trace = p
+            .iter()
+            .find(|p| p.terms[0].field.as_ref() == "trace_id")
+            .unwrap();
+        assert_eq!(
+            single_field_values(trace, "trace_id"),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        let user = p
+            .iter()
+            .find(|p| p.terms[0].field.as_ref() == "user_id")
+            .unwrap();
+        assert_eq!(
+            single_field_values(user, "user_id"),
+            vec!["u-1".to_string()]
+        );
     }
 
     #[test]
@@ -731,76 +889,186 @@ mod tests {
         ]);
         let p = collect_decidable(&c, &fields(&["trace_id", "user_id"]));
         assert_eq!(p.len(), 2);
-        assert!(p.iter().any(|x| x.field == "trace_id"));
-        assert!(p.iter().any(|x| x.field == "user_id"));
+        assert!(p.iter().any(|x| x.terms[0].field.as_ref() == "trace_id"));
+        assert!(p.iter().any(|x| x.terms[0].field.as_ref() == "user_id"));
     }
 
-    /// End-to-end: writer produces a `.bf`, reader's single-block API resolves
-    /// the same membership the prune logic expects.
-    #[test]
-    fn test_writer_reader_predicate_contract() {
-        let id_a: u64 = 101;
-        let id_b: u64 = 102;
-
-        // Both files share a uniform B (transposed layout requirement).
+    fn sample_bf() -> (Vec<u8>, BloomReader, Vec<FileKey>) {
         let nb = infra::bloom::num_blocks_for(100, 0.01);
         let mut bb = BloomBuilder::new();
-        let i_a = bb.begin_with_blocks(id_a, "trace_id", nb);
-        bb.insert(i_a, b"present-A");
-        let i_b = bb.begin_with_blocks(id_b, "trace_id", nb);
-        bb.insert(i_b, b"present-B");
+        let rows: [(u64, &str, Option<&str>); 4] = [
+            (1, "t1", Some("s-other-1")),
+            (2, "t-other-2", Some("s1")),
+            (3, "t-other-3", Some("s-other-3")),
+            (4, "t-other-4", None),
+        ];
+        for (id, trace, conversation) in rows {
+            let i = bb.begin_with_blocks(id, "trace_id", nb);
+            bb.insert(i, trace.as_bytes());
+            if let Some(conversation) = conversation {
+                let i = bb.begin_with_blocks(id, "gen_ai_conversation_id", nb);
+                bb.insert(i, conversation.as_bytes());
+            }
+        }
         let blob = BloomWriter::serialize(bb.finish()).unwrap();
-        let r = BloomReader::parse(&blob).unwrap();
-
-        let check = |field: &str, file_id: u64, v: &[u8]| {
-            let (range, h) = r.row_range(field, v).unwrap();
-            let col = r.column_index(field, file_id).unwrap();
-            let row = &blob[range.start as usize..range.end as usize];
-            let off = col * BLOCK_BYTES;
-            let block: &[u8; BLOCK_BYTES] = row[off..off + BLOCK_BYTES].try_into().unwrap();
-            BloomReader::check_block_with_hash(block, h)
-        };
-
-        let pred = Predicate {
-            field: "trace_id".into(),
-            values: vec!["present-A".into()],
-        };
-        // file A: any value matches → kept
-        assert!(
-            pred.values
-                .iter()
-                .any(|v| check(&pred.field, id_a, v.as_bytes()))
-        );
-        // file B: no value matches → would be dropped
-        assert!(
-            !pred
-                .values
-                .iter()
-                .any(|v| check(&pred.field, id_b, v.as_bytes()))
-        );
-
-        // IN list with one present + one absent → still kept (OR within)
-        let pred_in = Predicate {
-            field: "trace_id".into(),
-            values: vec!["present-A".into(), "absent-X".into()],
-        };
-        assert!(
-            pred_in
-                .values
-                .iter()
-                .any(|v| check(&pred_in.field, id_a, v.as_bytes()))
-        );
-
-        // AND across predicates: any all-miss drops
-        let pred_other = Predicate {
-            field: "trace_id".into(),
-            values: vec!["absent-Z".into()],
-        };
-        let preds = [pred, pred_other];
-        let kept = preds
+        let reader = BloomReader::parse(&blob).unwrap();
+        let files: Vec<FileKey> = rows
             .iter()
-            .all(|p| p.values.iter().any(|v| check(&p.field, id_a, v.as_bytes())));
-        assert!(!kept);
+            .map(|(id, ..)| {
+                FileKey::new(
+                    *id as i64,
+                    "default".into(),
+                    String::new(),
+                    FileMeta::default(),
+                    false,
+                )
+            })
+            .collect();
+        (blob, reader, files)
+    }
+
+    fn evaluate_sample(
+        conditions: Vec<Condition>,
+        bloom_fields: &[&str],
+    ) -> (GroupPlan, Vec<FileVerdict>) {
+        let (blob, reader, files) = sample_bf();
+        let predicates = collect_decidable(&cond(conditions), &fields(bloom_fields));
+        let plan = plan_group(&reader, &predicates);
+        let fetched: Vec<&[u8]> = plan
+            .ranges
+            .iter()
+            .map(|r| &blob[r.start as usize..r.end as usize])
+            .collect();
+        let idxs: Vec<usize> = (0..files.len()).collect();
+        let verdicts = if plan.ranges.is_empty() {
+            vec![FileVerdict::NoInfo; files.len()]
+        } else {
+            evaluate_group(&reader, &plan, &fetched, &idxs, &files)
+                .into_iter()
+                .map(|(_, v)| v)
+                .collect()
+        };
+        (plan, verdicts)
+    }
+
+    fn kept_files(conditions: Vec<Condition>, bloom_fields: &[&str]) -> Vec<bool> {
+        evaluate_sample(conditions, bloom_fields)
+            .1
+            .into_iter()
+            .map(|v| v != FileVerdict::Drop)
+            .collect()
+    }
+
+    #[test]
+    fn test_prune_single_field_equality_and_in() {
+        assert_eq!(
+            kept_files(vec![eq("trace_id", "t1")], &TRACE_AND_CONVERSATION),
+            [true, false, false, false]
+        );
+        let any_of = Condition::In("trace_id".into(), vec!["t1".into(), "absent".into()], false);
+        assert_eq!(
+            kept_files(vec![any_of], &TRACE_AND_CONVERSATION),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn test_prune_cross_field_or_keeps_every_file_any_branch_may_match() {
+        let or = Condition::Or(vec![
+            eq("trace_id", "t1"),
+            eq("gen_ai_conversation_id", "s1"),
+        ]);
+        // File 4 has no conversation column, so its branch cannot be ruled out.
+        let (_, verdicts) = evaluate_sample(vec![or], &TRACE_AND_CONVERSATION);
+        assert_eq!(
+            verdicts,
+            [
+                FileVerdict::Hit,
+                FileVerdict::Hit,
+                FileVerdict::Drop,
+                FileVerdict::NoInfo
+            ]
+        );
+    }
+
+    #[test]
+    fn test_prune_nested_or_and_top_level_and() {
+        let nested = Condition::Or(vec![
+            Condition::Or(vec![
+                eq("trace_id", "t1"),
+                eq("gen_ai_conversation_id", "s1"),
+            ]),
+            Condition::In("trace_id".into(), vec!["t-other-3".into()], false),
+        ]);
+        assert_eq!(
+            kept_files(vec![nested], &TRACE_AND_CONVERSATION),
+            [true, true, true, true]
+        );
+        let both = vec![
+            Condition::Or(vec![
+                eq("gen_ai_conversation_id", "s1"),
+                eq("trace_id", "t1"),
+            ]),
+            eq("trace_id", "t-other-2"),
+        ];
+        assert_eq!(
+            kept_files(both, &TRACE_AND_CONVERSATION),
+            [false, true, false, false]
+        );
+    }
+
+    #[test]
+    fn test_prune_or_branch_on_field_missing_from_bf_skips_fetch_and_keeps_all() {
+        let or = Condition::Or(vec![eq("trace_id", "t1"), eq("user_id", "u1")]);
+        let (plan, verdicts) = evaluate_sample(vec![or], &["trace_id", "user_id"]);
+        assert!(plan.ranges.is_empty());
+        assert!(plan.had_skipped_predicate);
+        assert_eq!(verdicts, [FileVerdict::NoInfo; 4]);
+
+        // An AND'd predicate whose field is present still prunes non-matching files.
+        let combined = vec![
+            Condition::Or(vec![eq("trace_id", "t1"), eq("user_id", "u1")]),
+            eq("gen_ai_conversation_id", "s1"),
+        ];
+        let (plan, verdicts) =
+            evaluate_sample(combined, &["trace_id", "gen_ai_conversation_id", "user_id"]);
+        assert_eq!(plan.ranges.len(), 1);
+        assert!(plan.had_skipped_predicate);
+        assert_eq!(
+            verdicts,
+            [
+                FileVerdict::Drop,
+                FileVerdict::NoInfo,
+                FileVerdict::Drop,
+                FileVerdict::NoInfo,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_plan_group_sorts_and_dedups_ranges() {
+        let values: Vec<String> = (0..64).map(|i| format!("v-{i}")).collect();
+        let c = Condition::Or(vec![
+            Condition::In("trace_id".into(), values.clone(), false),
+            Condition::In("gen_ai_conversation_id".into(), values, false),
+        ]);
+        let (plan, _) = evaluate_sample(vec![c], &TRACE_AND_CONVERSATION);
+        assert!(!plan.ranges.is_empty());
+        assert!(plan.ranges.windows(2).all(|w| w[0].end <= w[1].start));
+        // Duplicate block hashes across 128 terms collapse into fewer unique ranges.
+        assert!(plan.ranges.len() < 128);
+    }
+
+    #[test]
+    fn test_prune_or_with_undecidable_branch_keeps_all() {
+        let or = Condition::Or(vec![
+            eq("trace_id", "t1"),
+            Condition::Not(Box::new(eq("gen_ai_conversation_id", "s1"))),
+        ]);
+        assert_eq!(
+            kept_files(vec![or], &TRACE_AND_CONVERSATION),
+            [true, true, true, true]
+        );
     }
 
     #[tokio::test]

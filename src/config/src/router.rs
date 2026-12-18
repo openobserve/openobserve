@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 57] = [
+const QUERIER_ROUTES: [(&str, usize); 59] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -32,21 +32,23 @@ const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("details", 5),              // /api/{org_id}/{stream_name}/traces/{trace_id}/details
     ("traces/time_range", 3),    // /api/{org_id}/{stream_name}/traces/time_range
     ("traces/time_range", 2),    // /api/{org_id}/traces/time_range
-    ("profiles/meta", 3),        // /api/{org_id}/{stream_name}/profiles/meta
-    ("profiles/tag_values", 3),  // /api/{org_id}/{stream_name}/profiles/tag_values
-    ("profiles/series", 3),      // /api/{org_id}/{stream_name}/profiles/series
-    ("profiles/merge", 3),       // /api/{org_id}/{stream_name}/profiles/merge
-    ("profiles/diff", 3),        // /api/{org_id}/{stream_name}/profiles/diff
-    ("rum/lookup", 2),           // /api/{org_id}/rum/lookup
-    ("clusters", 1),             // /api/clusters
-    ("query_manager", 2),        // /api/{org_id}/query_manager/...
-    ("_search", 2),              // /api/{org_id}/_search
-    ("_search_stream", 2),       // /api/{org_id}/_search_stream
-    ("_values_stream", 2),       // /api/{org_id}/_values_stream
-    ("_around", 3),              // /api/{org_id}/{stream_name}/_around
-    ("_values", 3),              // /api/{org_id}/{stream_name}/_values
-    ("patterns/extract", 3),     /* /api/{org_id}/streams/{stream_name}/patterns/
-                                  * extract */
+    ("traces/agent_signals", 2),
+    ("traces/agent_signals/compare", 2),
+    ("profiles/meta", 3),       // /api/{org_id}/{stream_name}/profiles/meta
+    ("profiles/tag_values", 3), // /api/{org_id}/{stream_name}/profiles/tag_values
+    ("profiles/series", 3),     // /api/{org_id}/{stream_name}/profiles/series
+    ("profiles/merge", 3),      // /api/{org_id}/{stream_name}/profiles/merge
+    ("profiles/diff", 3),       // /api/{org_id}/{stream_name}/profiles/diff
+    ("rum/lookup", 2),          // /api/{org_id}/rum/lookup
+    ("clusters", 1),            // /api/clusters
+    ("query_manager", 2),       // /api/{org_id}/query_manager/...
+    ("_search", 2),             // /api/{org_id}/_search
+    ("_search_stream", 2),      // /api/{org_id}/_search_stream
+    ("_values_stream", 2),      // /api/{org_id}/_values_stream
+    ("_around", 3),             // /api/{org_id}/{stream_name}/_around
+    ("_values", 3),             // /api/{org_id}/{stream_name}/_values
+    ("patterns/extract", 3),    /* /api/{org_id}/streams/{stream_name}/patterns/
+                                 * extract */
     ("functions?page_num=", 2),               // /api/{org_id}/functions
     ("prometheus/api/v1/series", 2),          // /api/{org_id}/prometheus/api/v1/series
     ("prometheus/api/v1/query", 2),           // /api/{org_id}/prometheus/api/v1/query
@@ -79,7 +81,12 @@ const QUERIER_ROUTES: [(&str, usize); 57] = [
     ("alerts/evaluate", 3),                   // /api/v2/{org_id}/alerts/evaluate
 ];
 /// Entries that match their whole remaining path, so `overview_x/...` stays unrouted.
-const EXACT_QUERIER_ROUTES: [&str; 2] = ["overview", "resources/_search"];
+const EXACT_QUERIER_ROUTES: [&str; 4] = [
+    "overview",
+    "resources/_search",
+    "traces/agent_signals",
+    "traces/agent_signals/compare",
+];
 const QUERIER_ROUTES_BY_BODY: [&str; 7] = [
     "/_search",
     "/_search_stream",
@@ -294,6 +301,14 @@ mod tests {
         ));
         assert!(is_querier_route(
             "/api/org1/traces/time_range?trace_id=a,b,c"
+        ));
+        assert!(is_querier_route(
+            "/api/org1/traces/agent_signals?agent_name=a"
+        ));
+        assert!(is_querier_route("/api/org1/traces/agent_signals/compare"));
+        assert!(!is_querier_route("/api/org1/traces/agent_signals_extra"));
+        assert!(!is_querier_route(
+            "/api/org1/traces/agent_signals/compare_extra"
         ));
         // Built-in catalogue status and refresh read the querier's sync state.
         assert!(is_querier_route(

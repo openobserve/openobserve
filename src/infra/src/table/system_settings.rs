@@ -70,45 +70,18 @@ pub async fn get(
     key: &str,
 ) -> Result<Option<SystemSetting>, anyhow::Error> {
     let client = get_orm_client_ro().await;
+    get_with_client(client, scope, org_id, user_id, key).await
+}
 
-    let mut query = Entity::find()
-        .filter(Column::Scope.eq(scope.as_str()))
-        .filter(Column::SettingKey.eq(key));
-
-    match scope {
-        SettingScope::System => {
-            query = query
-                .filter(Column::OrgId.is_null())
-                .filter(Column::UserId.is_null());
-        }
-        SettingScope::Org => {
-            if let Some(org) = org_id {
-                query = query.filter(Column::OrgId.eq(org));
-            } else {
-                return Err(anyhow!("org_id required for org scope"));
-            }
-            query = query.filter(Column::UserId.is_null());
-        }
-        SettingScope::User => {
-            if let Some(org) = org_id {
-                query = query.filter(Column::OrgId.eq(org));
-            } else {
-                return Err(anyhow!("org_id required for user scope"));
-            }
-            if let Some(user) = user_id {
-                query = query.filter(Column::UserId.eq(user));
-            } else {
-                return Err(anyhow!("user_id required for user scope"));
-            }
-        }
-    }
-
-    let result = query
-        .one(client)
-        .await
-        .map_err(|e| anyhow!("DbError# {e}"))?;
-
-    Ok(result.map(model_to_setting))
+/// Reads from the primary so watch reloads cannot miss a write behind read-replica lag.
+pub async fn get_rw(
+    scope: &SettingScope,
+    org_id: Option<&str>,
+    user_id: Option<&str>,
+    key: &str,
+) -> Result<Option<SystemSetting>, anyhow::Error> {
+    let client = get_orm_client_rw().await;
+    get_with_client(client, scope, org_id, user_id, key).await
 }
 
 /// Get a resolved setting value by checking all levels (user -> org -> system)
@@ -144,31 +117,18 @@ pub async fn list(
     category: Option<&str>,
 ) -> Result<Vec<SystemSetting>, anyhow::Error> {
     let client = get_orm_client_ro().await;
+    list_with_client(client, scope, org_id, user_id, category).await
+}
 
-    let mut query = Entity::find().order_by_asc(Column::SettingKey);
-
-    if let Some(scope) = scope {
-        query = query.filter(Column::Scope.eq(scope.as_str()));
-    }
-
-    if let Some(org) = org_id {
-        query = query.filter(Column::OrgId.eq(org));
-    }
-
-    if let Some(user) = user_id {
-        query = query.filter(Column::UserId.eq(user));
-    }
-
-    if let Some(cat) = category {
-        query = query.filter(Column::SettingCategory.eq(cat));
-    }
-
-    let results = query
-        .all(client)
-        .await
-        .map_err(|e| anyhow!("DbError# {e}"))?;
-
-    Ok(results.into_iter().map(model_to_setting).collect())
+/// Reads from the primary so startup cache hydration cannot miss writes behind replica lag.
+pub async fn list_rw(
+    scope: Option<&SettingScope>,
+    org_id: Option<&str>,
+    user_id: Option<&str>,
+    category: Option<&str>,
+) -> Result<Vec<SystemSetting>, anyhow::Error> {
+    let client = get_orm_client_rw().await;
+    list_with_client(client, scope, org_id, user_id, category).await
 }
 
 /// `(org_id, value)` of every org scoped row of `key`.
@@ -414,6 +374,86 @@ pub async fn delete_user_settings(org_id: &str, user_id: &str) -> Result<u64, an
         .map_err(|e| anyhow!("DbError# {e}"))?;
 
     Ok(result.rows_affected)
+}
+
+async fn get_with_client(
+    client: &sea_orm::DatabaseConnection,
+    scope: &SettingScope,
+    org_id: Option<&str>,
+    user_id: Option<&str>,
+    key: &str,
+) -> Result<Option<SystemSetting>, anyhow::Error> {
+    let mut query = Entity::find()
+        .filter(Column::Scope.eq(scope.as_str()))
+        .filter(Column::SettingKey.eq(key));
+
+    match scope {
+        SettingScope::System => {
+            query = query
+                .filter(Column::OrgId.is_null())
+                .filter(Column::UserId.is_null());
+        }
+        SettingScope::Org => {
+            if let Some(org) = org_id {
+                query = query.filter(Column::OrgId.eq(org));
+            } else {
+                return Err(anyhow!("org_id required for org scope"));
+            }
+            query = query.filter(Column::UserId.is_null());
+        }
+        SettingScope::User => {
+            if let Some(org) = org_id {
+                query = query.filter(Column::OrgId.eq(org));
+            } else {
+                return Err(anyhow!("org_id required for user scope"));
+            }
+            if let Some(user) = user_id {
+                query = query.filter(Column::UserId.eq(user));
+            } else {
+                return Err(anyhow!("user_id required for user scope"));
+            }
+        }
+    }
+
+    let result = query
+        .one(client)
+        .await
+        .map_err(|e| anyhow!("DbError# {e}"))?;
+
+    Ok(result.map(model_to_setting))
+}
+
+async fn list_with_client(
+    client: &sea_orm::DatabaseConnection,
+    scope: Option<&SettingScope>,
+    org_id: Option<&str>,
+    user_id: Option<&str>,
+    category: Option<&str>,
+) -> Result<Vec<SystemSetting>, anyhow::Error> {
+    let mut query = Entity::find().order_by_asc(Column::SettingKey);
+
+    if let Some(scope) = scope {
+        query = query.filter(Column::Scope.eq(scope.as_str()));
+    }
+
+    if let Some(org) = org_id {
+        query = query.filter(Column::OrgId.eq(org));
+    }
+
+    if let Some(user) = user_id {
+        query = query.filter(Column::UserId.eq(user));
+    }
+
+    if let Some(cat) = category {
+        query = query.filter(Column::SettingCategory.eq(cat));
+    }
+
+    let results = query
+        .all(client)
+        .await
+        .map_err(|e| anyhow!("DbError# {e}"))?;
+
+    Ok(results.into_iter().map(model_to_setting).collect())
 }
 
 /// Convert DB model to domain type
