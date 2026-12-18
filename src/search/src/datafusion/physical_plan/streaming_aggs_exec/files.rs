@@ -22,7 +22,8 @@ use std::{
 use arrow::{
     array::{ArrayRef, RecordBatch, RecordBatchOptions},
     compute::cast,
-    datatypes::{DataType, Field, SchemaRef},
+    datatypes::{DataType, SchemaRef},
+    error::ArrowError,
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
 use config::utils::record_batch_ext::RecordBatchExt;
@@ -198,22 +199,18 @@ pub fn get_record_batches(
     let mut batches = Vec::new();
     for batch in reader {
         let batch = batch.map_err(|e| std::io::Error::other(format!("Arrow error: {e}")))?;
-        let new_columns: Vec<ArrayRef> = batch
+        let new_columns = batch
             .columns()
             .iter()
             .zip(batch.schema().fields().iter())
-            .map(|(c, f)| {
-                let file_datatype = f.data_type();
-                let need_datatype = *schema_field_map.get(f.name()).unwrap_or(&&DataType::Null);
-
-                // Use the recursive cast function
-                if let Some(casted) = cast_array_recursive(c, file_datatype, need_datatype) {
-                    casted
-                } else {
-                    Arc::clone(c)
-                }
+            .map(|(column, field)| match schema_field_map.get(field.name()) {
+                Some(to_type) => cast_string_encoding(column, to_type),
+                None => Ok(Arc::clone(column)),
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| {
+                std::io::Error::other(format!("cached file does not match the schema: {e}"))
+            })?;
         let mut options = RecordBatchOptions::new();
         options = options.with_row_count(Some(batch.num_rows()));
         let batch = RecordBatch::try_new_with_options(schema.clone(), new_columns, &options)
@@ -235,123 +232,34 @@ pub fn get_record_batches(
     Ok(batches)
 }
 
-/// Casts a cached column to the type the plan now expects, through lists and structs; `None`
-/// when the types already match.
-fn cast_array_recursive(
-    array: &ArrayRef,
-    from_type: &DataType,
-    to_type: &DataType,
-) -> Option<ArrayRef> {
-    // If types are identical, no cast needed
-    if from_type == to_type {
-        return None;
-    }
-
-    match (from_type, to_type) {
-        // Handle string type conversions
-        (
-            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
-            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
-        ) => {
-            // Cast between string types
-            cast(array, to_type).ok()
-        }
-
-        // Handle List types recursively
-        (DataType::List(from_field), DataType::List(to_field)) => {
-            let from_inner = from_field.data_type();
-            let to_inner = to_field.data_type();
-
-            // If inner types need casting, create a new List type with the target inner type
-            if needs_recursive_cast(from_inner, to_inner) {
-                // Create a new field with the target data type
-                let new_field = Arc::new(Field::new(
-                    to_field.name(),
-                    to_inner.clone(),
-                    to_field.is_nullable(),
-                ));
-                let new_list_type = DataType::List(new_field);
-                cast(array, &new_list_type).ok()
-            } else {
-                None
-            }
-        }
-
-        // Handle LargeList types recursively
-        (DataType::LargeList(from_field), DataType::LargeList(to_field)) => {
-            let from_inner = from_field.data_type();
-            let to_inner = to_field.data_type();
-
-            if needs_recursive_cast(from_inner, to_inner) {
-                let new_field = Arc::new(Field::new(
-                    to_field.name(),
-                    to_inner.clone(),
-                    to_field.is_nullable(),
-                ));
-                let new_list_type = DataType::LargeList(new_field);
-                cast(array, &new_list_type).ok()
-            } else {
-                None
-            }
-        }
-
-        // Handle Struct types recursively
-        (DataType::Struct(from_fields), DataType::Struct(to_fields)) => {
-            // Check if any field needs casting
-            let needs_cast =
-                from_fields
-                    .iter()
-                    .zip(to_fields.iter())
-                    .any(|(from_field, to_field)| {
-                        needs_recursive_cast(from_field.data_type(), to_field.data_type())
-                    });
-
-            if needs_cast {
-                cast(array, to_type).ok()
-            } else {
-                None
-            }
-        }
-
-        // For all other type combinations, no cast is performed
-        _ => None,
+/// Casts a cached column that differs from the plan only in string encoding, at any depth;
+/// any other difference is left for the schema check to reject.
+fn cast_string_encoding(column: &ArrayRef, to_type: &DataType) -> Result<ArrayRef, ArrowError> {
+    if column.data_type() != to_type && same_but_string_encoding(column.data_type(), to_type) {
+        cast(column, to_type)
+    } else {
+        Ok(Arc::clone(column))
     }
 }
 
-fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
-    if from_type == to_type {
-        return false;
-    }
-
-    match (from_type, to_type) {
-        // String types can be cast between each other
+fn same_but_string_encoding(from: &DataType, to: &DataType) -> bool {
+    match (from, to) {
         (
             DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
             DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
         ) => true,
-
-        // Recursively check List types
-        (DataType::List(from_field), DataType::List(to_field)) => {
-            needs_recursive_cast(from_field.data_type(), to_field.data_type())
+        (DataType::List(from), DataType::List(to))
+        | (DataType::LargeList(from), DataType::LargeList(to)) => {
+            same_but_string_encoding(from.data_type(), to.data_type())
         }
-
-        // Recursively check LargeList types
-        (DataType::LargeList(from_field), DataType::LargeList(to_field)) => {
-            needs_recursive_cast(from_field.data_type(), to_field.data_type())
+        (DataType::Struct(from), DataType::Struct(to)) => {
+            from.len() == to.len()
+                && from.iter().zip(to.iter()).all(|(from, to)| {
+                    from.name() == to.name()
+                        && same_but_string_encoding(from.data_type(), to.data_type())
+                })
         }
-
-        // Recursively check Struct types
-        (DataType::Struct(from_fields), DataType::Struct(to_fields)) => {
-            from_fields.len() == to_fields.len()
-                && from_fields
-                    .iter()
-                    .zip(to_fields.iter())
-                    .any(|(from_field, to_field)| {
-                        needs_recursive_cast(from_field.data_type(), to_field.data_type())
-                    })
-        }
-
-        _ => false,
+        _ => from == to,
     }
 }
 
@@ -438,7 +346,7 @@ mod tests {
             StructArray,
         },
         buffer::OffsetBuffer,
-        datatypes::{Fields, Schema},
+        datatypes::{Field, Fields, Schema},
     };
 
     use super::*;
@@ -589,188 +497,74 @@ mod tests {
     }
 
     #[test]
-    fn test_cast_array_recursive_string_types() {
-        // Test Utf8 to Utf8View
+    fn test_cast_string_encoding_converts_strings() {
         let array: ArrayRef = Arc::new(StringArray::from(vec!["hello", "world"]));
-        let result = cast_array_recursive(&array, &DataType::Utf8, &DataType::Utf8View);
-        assert!(result.is_some());
-        let casted = result.unwrap();
-        assert_eq!(casted.data_type(), &DataType::Utf8View);
-
-        // Test Utf8View to LargeUtf8
-        let array: ArrayRef = Arc::new(StringArray::from(vec!["foo", "bar"]));
-        let result = cast_array_recursive(&array, &DataType::Utf8View, &DataType::LargeUtf8);
-        assert!(result.is_some());
-
-        // Test LargeUtf8 to Utf8
-        let array: ArrayRef = Arc::new(StringArray::from(vec!["test"]));
-        let result = cast_array_recursive(&array, &DataType::LargeUtf8, &DataType::Utf8);
-        assert!(result.is_some());
-    }
-
-    #[test]
-    fn test_cast_array_recursive_identical_types() {
-        // Test that identical types return None (no cast needed)
-        let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
-        let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Int32);
-        assert!(result.is_none());
-
-        // Test string types
-        let array: ArrayRef = Arc::new(StringArray::from(vec!["test"]));
-        let result = cast_array_recursive(&array, &DataType::Utf8, &DataType::Utf8);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn test_cast_array_recursive_list_with_string() {
-        // Create a List<Utf8> array
-        let values = StringArray::from(vec!["a", "b", "c", "d"]);
-        let offsets = OffsetBuffer::new(vec![0, 2, 4].into());
-        let field = Arc::new(Field::new("item", DataType::Utf8, true));
-        let list_array = ListArray::new(field.clone(), offsets, Arc::new(values), None);
-        let array: ArrayRef = Arc::new(list_array);
-
-        // Cast from List<Utf8> to List<Utf8View>
-        let from_type = DataType::List(Arc::new(Field::new("item", DataType::Utf8, true)));
-        let to_type = DataType::List(Arc::new(Field::new("item", DataType::Utf8View, true)));
-
-        let result = cast_array_recursive(&array, &from_type, &to_type);
-        assert!(result.is_some());
-
-        let casted = result.unwrap();
-        if let DataType::List(inner_field) = casted.data_type() {
-            assert_eq!(inner_field.data_type(), &DataType::Utf8View);
-        } else {
-            panic!("Expected List type");
+        for to_type in [DataType::Utf8View, DataType::LargeUtf8, DataType::Utf8] {
+            let casted = cast_string_encoding(&array, &to_type).unwrap();
+            assert_eq!(casted.data_type(), &to_type);
         }
     }
 
     #[test]
-    fn test_cast_array_recursive_nested_list() {
-        // Create a List<List<Utf8>> structure
-        let inner_values = StringArray::from(vec!["x", "y"]);
-        let inner_offsets = OffsetBuffer::new(vec![0, 1, 2].into());
-        let inner_field = Arc::new(Field::new("item", DataType::Utf8, true));
-        let inner_list = ListArray::new(
-            inner_field.clone(),
-            inner_offsets,
-            Arc::new(inner_values),
+    fn test_cast_string_encoding_converts_nested_strings() {
+        let item = |data_type| Arc::new(Field::new("item", data_type, true));
+        let values = StringArray::from(vec!["x", "y"]);
+        let inner = ListArray::new(
+            item(DataType::Utf8),
+            OffsetBuffer::new(vec![0, 1, 2].into()),
+            Arc::new(values),
             None,
         );
-
-        let outer_offsets = OffsetBuffer::new(vec![0, 2].into());
-        let outer_field = Arc::new(Field::new(
-            "item",
-            DataType::List(inner_field.clone()),
-            true,
-        ));
-        let outer_list = ListArray::new(outer_field, outer_offsets, Arc::new(inner_list), None);
-        let array: ArrayRef = Arc::new(outer_list);
-
-        // Cast from List<List<Utf8>> to List<List<LargeUtf8>>
-        let from_type = DataType::List(Arc::new(Field::new(
-            "item",
-            DataType::List(Arc::new(Field::new("item", DataType::Utf8, true))),
-            true,
-        )));
-        let to_type = DataType::List(Arc::new(Field::new(
-            "item",
-            DataType::List(Arc::new(Field::new("item", DataType::LargeUtf8, true))),
-            true,
-        )));
-
-        let result = cast_array_recursive(&array, &from_type, &to_type);
-        assert!(result.is_some());
-    }
-
-    #[test]
-    fn test_cast_array_recursive_struct_with_string() {
-        // Create a Struct with (name: Utf8, age: Int32)
-        let name_array = Arc::new(StringArray::from(vec!["Alice", "Bob"]));
-        let age_array = Arc::new(Int32Array::from(vec![30, 25]));
-
-        let from_fields = Fields::from(vec![
-            Field::new("name", DataType::Utf8, false),
-            Field::new("age", DataType::Int32, false),
-        ]);
-        let struct_array = StructArray::new(
-            from_fields.clone(),
-            vec![name_array as ArrayRef, age_array as ArrayRef],
+        let outer: ArrayRef = Arc::new(ListArray::new(
+            item(inner.data_type().clone()),
+            OffsetBuffer::new(vec![0, 2].into()),
+            Arc::new(inner),
             None,
-        );
-        let array: ArrayRef = Arc::new(struct_array);
-
-        // Cast to Struct with (name: Utf8View, age: Int32)
-        let from_type = DataType::Struct(from_fields);
-        let to_fields = Fields::from(vec![
-            Field::new("name", DataType::Utf8View, false),
-            Field::new("age", DataType::Int32, false),
-        ]);
-        let to_type = DataType::Struct(to_fields.clone());
-
-        let result = cast_array_recursive(&array, &from_type, &to_type);
-        assert!(result.is_some());
-
-        let casted = result.unwrap();
-        if let DataType::Struct(fields) = casted.data_type() {
-            assert_eq!(fields[0].data_type(), &DataType::Utf8View);
-            assert_eq!(fields[1].data_type(), &DataType::Int32);
-        } else {
-            panic!("Expected Struct type");
-        }
-    }
-
-    #[test]
-    fn test_needs_recursive_cast_string_types() {
-        // String type variations should return true
-        assert!(needs_recursive_cast(&DataType::Utf8, &DataType::Utf8View));
-        assert!(needs_recursive_cast(&DataType::LargeUtf8, &DataType::Utf8));
-        assert!(needs_recursive_cast(
-            &DataType::Utf8View,
-            &DataType::LargeUtf8
         ));
+        let to_type = DataType::List(item(DataType::List(item(DataType::LargeUtf8))));
+        let casted = cast_string_encoding(&outer, &to_type).unwrap();
+        assert_eq!(casted.data_type(), &to_type);
 
-        // Same string type should return false
-        assert!(!needs_recursive_cast(&DataType::Utf8, &DataType::Utf8));
+        let fields = |name_type| {
+            Fields::from(vec![
+                Field::new("name", name_type, false),
+                Field::new("age", DataType::Int32, false),
+            ])
+        };
+        let columns = vec![
+            Arc::new(StringArray::from(vec!["Alice", "Bob"])) as ArrayRef,
+            Arc::new(Int32Array::from(vec![30, 25])) as ArrayRef,
+        ];
+        let array: ArrayRef = Arc::new(StructArray::new(fields(DataType::Utf8), columns, None));
+        let to_type = DataType::Struct(fields(DataType::Utf8View));
+        let casted = cast_string_encoding(&array, &to_type).unwrap();
+        assert_eq!(casted.data_type(), &to_type);
     }
 
     #[test]
-    fn test_needs_recursive_cast_list_types() {
-        // List with different inner types
-        let from_list = DataType::List(Arc::new(Field::new("item", DataType::Utf8, true)));
-        let to_list = DataType::List(Arc::new(Field::new("item", DataType::Utf8View, true)));
-        assert!(needs_recursive_cast(&from_list, &to_list));
-
-        // List with same inner types
-        let same_list = DataType::List(Arc::new(Field::new("item", DataType::Int32, true)));
-        assert!(!needs_recursive_cast(&same_list, &same_list));
-    }
-
-    #[test]
-    fn test_needs_recursive_cast_struct_types() {
-        // Struct with different field types
-        let from_fields = Fields::from(vec![Field::new("name", DataType::Utf8, false)]);
-        let to_fields = Fields::from(vec![Field::new("name", DataType::Utf8View, false)]);
-        let from_struct = DataType::Struct(from_fields);
-        let to_struct = DataType::Struct(to_fields);
-        assert!(needs_recursive_cast(&from_struct, &to_struct));
-
-        // Struct with same field types
-        let same_fields = Fields::from(vec![Field::new("id", DataType::Int32, false)]);
-        let same_struct = DataType::Struct(same_fields);
-        assert!(!needs_recursive_cast(&same_struct, &same_struct));
-    }
-
-    #[test]
-    fn test_cast_array_recursive_incompatible_types() {
-        // Test that incompatible types return None
+    fn test_cast_string_encoding_keeps_other_differences() {
         let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
-        let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Float64);
-        assert!(result.is_none());
+        let kept = cast_string_encoding(&array, &DataType::Float64).unwrap();
+        assert_eq!(kept.data_type(), &DataType::Int32);
 
-        // Test string to int (should return None as we don't handle this)
-        let array: ArrayRef = Arc::new(StringArray::from(vec!["test"]));
-        let result = cast_array_recursive(&array, &DataType::Utf8, &DataType::Int32);
-        assert!(result.is_none());
+        // A string change next to another change must not cast the other one silently.
+        let fields = |name_type, age_type| {
+            DataType::Struct(Fields::from(vec![
+                Field::new("name", name_type, false),
+                Field::new("age", age_type, false),
+            ]))
+        };
+        assert!(!same_but_string_encoding(
+            &fields(DataType::Utf8, DataType::Int32),
+            &fields(DataType::Utf8View, DataType::Int64),
+        ));
+        let renamed = DataType::Struct(Fields::from(vec![
+            Field::new("nick", DataType::Utf8View, false),
+            Field::new("age", DataType::Int32, false),
+        ]));
+        assert!(!same_but_string_encoding(
+            &fields(DataType::Utf8, DataType::Int32),
+            &renamed
+        ));
     }
 }
