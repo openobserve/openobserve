@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "Part of this page did not download. Reload the page to try again.",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Showing records around a line: run the query to return to results",
     "autoRunStaleTooltip": "Run the query to update results",
     "searchCancelledNotice": "Search cancelled.",
+    "invalidQueryInLink": "This link's query could not be read and was left out. Ask the sender for a new link.",
     "linePermalink": {
       "disabledFunction": "Turn off the function to link a single line",
       "disabledTimestampRewrite": "This query rewrites the timestamp",
