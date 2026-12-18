@@ -36,7 +36,7 @@ tokio::task_local! {
 /// The search handlers take this header as the search's trace id.
 pub(crate) const TRACE_ID_HEADER: &str = "x-openobserve-trace-id";
 
-static IN_FLIGHT: LazyLock<Mutex<HashMap<CallKey, Entry>>> = LazyLock::new(Default::default);
+static IN_FLIGHT: LazyLock<Mutex<HashMap<CallKey, Vec<Entry>>>> = LazyLock::new(Default::default);
 static NEXT_SERIAL: AtomicU64 = AtomicU64::new(0);
 static SEARCH_CANCEL: OnceLock<SearchCancel> = OnceLock::new();
 
@@ -67,7 +67,7 @@ impl InFlight {
             serial,
             cancel: Arc::clone(&cancel),
         };
-        lock().insert(key.clone(), entry);
+        lock().entry(key.clone()).or_default().push(entry);
         Self {
             key,
             serial,
@@ -97,12 +97,11 @@ impl Drop for InFlight {
     fn drop(&mut self) {
         {
             let mut calls = lock();
-            // A reused id may have registered a newer call under the same key.
-            if calls
-                .get(&self.key)
-                .is_some_and(|e| e.serial == self.serial)
-            {
-                calls.remove(&self.key);
+            if let Some(entries) = calls.get_mut(&self.key) {
+                entries.retain(|e| e.serial != self.serial);
+                if entries.is_empty() {
+                    calls.remove(&self.key);
+                }
             }
         }
         if self.finished {
@@ -149,7 +148,7 @@ struct Entry {
     cancel: Arc<Notify>,
 }
 
-/// Cancel the client's in-flight request `request_id`; false when none is running.
+/// Cancel the client's in-flight request `request_id`; false when none or more than one is running.
 pub(crate) fn cancel(
     org_id: &str,
     auth_token: Option<&str>,
@@ -157,13 +156,14 @@ pub(crate) fn cancel(
     request_id: &Value,
 ) -> bool {
     let key = CallKey::new(org_id, auth_token, session, request_id);
-    match lock().get(&key) {
-        Some(entry) => {
+    match lock().get(&key).map(Vec::as_slice) {
+        // Clients never reuse a live id, so two live calls are clients this key cannot tell apart.
+        Some([entry]) => {
             // `notify_one` keeps a permit, so a cancel that lands before the wait still counts.
             entry.cancel.notify_one();
             true
         }
-        None => false,
+        _ => false,
     }
 }
 
@@ -179,7 +179,7 @@ pub(crate) fn search_trace_id() -> Option<String> {
     SEARCH_TRACE_ID.try_with(Clone::clone).ok()
 }
 
-fn lock() -> std::sync::MutexGuard<'static, HashMap<CallKey, Entry>> {
+fn lock() -> std::sync::MutexGuard<'static, HashMap<CallKey, Vec<Entry>>> {
     IN_FLIGHT
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -240,6 +240,22 @@ mod tests {
             cancel("acme", token, Some("session-a"), &json!(1)),
             "a is still known"
         );
+    }
+
+    #[tokio::test]
+    async fn two_live_calls_under_one_key_cancel_neither() {
+        let first = InFlight::register("acme", Some("Bearer twin"), None, &json!(3));
+        let second = InFlight::register("acme", Some("Bearer twin"), None, &json!(3));
+        assert!(!cancel("acme", Some("Bearer twin"), None, &json!(3)));
+        for call in [&first, &second] {
+            let waits = tokio::time::timeout(Duration::from_millis(100), call.cancelled()).await;
+            assert!(waits.is_err(), "neither call is stopped");
+        }
+        drop(second);
+        assert!(cancel("acme", Some("Bearer twin"), None, &json!(3)));
+        tokio::time::timeout(Duration::from_millis(200), first.cancelled())
+            .await
+            .expect("the remaining call is cancelled");
     }
 
     #[tokio::test]
