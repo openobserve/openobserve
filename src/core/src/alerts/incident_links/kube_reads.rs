@@ -110,19 +110,8 @@ pub(super) async fn read_found(
         pods,
         owners,
         nodes,
-        backings: backings?,
+        backings,
     })
-}
-
-/// The pods running on the named Kubernetes nodes.
-async fn read_on_nodes(scope: &ReadScope<'_>, nodes: &[String]) -> Result<Pods, String> {
-    if nodes.is_empty() {
-        return Ok(Pods {
-            complete: true,
-            ..Default::default()
-        });
-    }
-    read_pods(scope, PodSelector::OnNodes(nodes)).await
 }
 
 /// Stage 6: the pods the placement rows named that no earlier stage read.
@@ -135,32 +124,6 @@ pub(super) async fn read_fresh(scope: &ReadScope<'_>, fresh: &[PodKey]) -> Resul
         cut: false,
     };
     read_asked(scope, &ask).await
-}
-
-/// The pods an ask names, from a namespace-and-name superset read.
-async fn read_asked(scope: &ReadScope<'_>, ask: &PodAsk) -> Result<Pods, String> {
-    if ask.pairs.is_empty() {
-        return Ok(Pods {
-            complete: true,
-            ..Default::default()
-        });
-    }
-    let (namespaces, names) = (ask.namespaces(), ask.names());
-    let selector = PodSelector::Named {
-        namespaces: &namespaces,
-        names: &names,
-    };
-    let mut found = ask.keep(read_pods(scope, selector).await?);
-    found.complete &= !ask.cut;
-    Ok(found)
-}
-
-/// Whether `pod`, owned by `owner`, belongs to the workload a firing named.
-fn named_workload(name: &WorkloadName, pod: &PodKey, owner: &WorkloadKey) -> bool {
-    owner.kind == name.kind
-        && owner.name == name.name
-        && pod.namespace == name.namespace
-        && name.cluster.as_ref().is_none_or(|c| *c == owner.cluster)
 }
 
 /// I3: the pods a selector names, with whether `kube_pod_status_phase` reported for each.
@@ -272,6 +235,43 @@ pub(super) async fn read_backings(
         }
     };
     Ok(parse_backings((&endpoints, &pod_ips), &info))
+}
+
+/// The pods running on the named Kubernetes nodes.
+async fn read_on_nodes(scope: &ReadScope<'_>, nodes: &[String]) -> Result<Pods, String> {
+    if nodes.is_empty() {
+        return Ok(Pods {
+            complete: true,
+            ..Default::default()
+        });
+    }
+    read_pods(scope, PodSelector::OnNodes(nodes)).await
+}
+
+/// The pods an ask names, from a namespace-and-name superset read.
+async fn read_asked(scope: &ReadScope<'_>, ask: &PodAsk) -> Result<Pods, String> {
+    if ask.pairs.is_empty() {
+        return Ok(Pods {
+            complete: true,
+            ..Default::default()
+        });
+    }
+    let (namespaces, names) = (ask.namespaces(), ask.names());
+    let selector = PodSelector::Named {
+        namespaces: &namespaces,
+        names: &names,
+    };
+    let mut found = ask.keep(read_pods(scope, selector).await?);
+    found.complete &= !ask.cut;
+    Ok(found)
+}
+
+/// Whether `pod`, owned by `owner`, belongs to the workload a firing named.
+fn named_workload(name: &WorkloadName, pod: &PodKey, owner: &WorkloadKey) -> bool {
+    owner.kind == name.kind
+        && owner.name == name.name
+        && pod.namespace == name.namespace
+        && name.cluster.as_ref().is_none_or(|c| *c == owner.cluster)
 }
 
 fn health_secs(scope: &ReadScope<'_>) -> i64 {
@@ -457,5 +457,17 @@ mod tests {
         assert!(take(&scope, 1024).is_ok());
         assert!(take(&scope, usize::MAX).is_err());
         assert!(scope.budget.is_spent());
+    }
+
+    #[tokio::test]
+    async fn i3_with_nothing_to_look_up_succeeds_with_its_service_addresses_as_their_own_result() {
+        let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
+        let scope = scope_with(false, (&budget, &limiter, &rows));
+        let unhealthy = Ok(UnhealthyPods::default());
+        let found = read_found(&scope, &KubeLookups::default(), &unhealthy)
+            .await
+            .unwrap();
+        assert!(found.backings.unwrap().is_empty());
+        assert!(found.pods.complete && found.owners.complete);
     }
 }
