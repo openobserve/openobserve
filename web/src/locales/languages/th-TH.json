@@ -2101,7 +2101,31 @@
     "freeTextNoTextFields": "This stream has no text fields to search.",
     "freeTextNoTextFieldsNamed": "Not searched: {streams} (no text fields).",
     "freeTextBuildNotice": "This filter has text search; edit it in SQL.",
-    "filterNotChartableNotice": "ตัวกรองนี้ไม่สามารถสร้างกราฟในตัวสร้างได้ ตัวกรองการค้นหาของคุณไม่เปลี่ยนแปลง สลับไปที่ {custom} เพื่อสร้างกราฟ"
+    "filterNotChartableNotice": "ตัวกรองนี้ไม่สามารถสร้างกราฟในตัวสร้างได้ ตัวกรองการค้นหาของคุณไม่เปลี่ยนแปลง สลับไปที่ {custom} เพื่อสร้างกราฟ",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "ฐานข้อมูล",
+      "net": "เครือข่าย",
+      "trace": "การติดตาม",
+      "messaging": "การส่งข้อความ",
+      "k8s": "Kubernetes",
+      "container": "คอนเทนเนอร์",
+      "cloud": "คลาวด์",
+      "process": "โพรเซส",
+      "runtime": "รันไทม์",
+      "host": "โฮสต์",
+      "system": "ระบบ",
+      "app": "แอปพลิเคชัน",
+      "service": "บริการ",
+      "server": "เซิร์ฟเวอร์",
+      "client": "ไคลเอนต์",
+      "error": "ข้อผิดพลาด",
+      "code": "โค้ด",
+      "node": "โหนด",
+      "body": "เนื้อหา",
+      "common": "ทั่วไป",
+      "observability": "ความสามารถในการสังเกต"
+    }
   },
   "menu": {
     "alertCalibration": "การปรับเทียบการแจ้งเตือน",
@@ -18359,7 +18383,9 @@
       "unreadable": "แผนภูมิไม่สามารถอ่านได้ว่าคิวรีของคุณเลือกสแปนใด",
       "shape": "แผนภูมิไม่สามารถระบุได้ว่าคิวรีนี้เลือกสแปนใด",
       "noData": "ไม่มีข้อมูล",
-      "showAllSpans": "แสดงสแปนทั้งหมดใน {stream}"
+      "showAllSpans": "แสดงสแปนทั้งหมดใน {stream}",
+      "rate": "อัตรา",
+      "errors": "ข้อผิดพลาด"
     },
     "latencyHeatmap": {
       "title": "ระยะเวลา",
@@ -19166,7 +19192,14 @@
         "time": "ช่วงเวลา"
       }
     },
-    "drillDownShowSpans": "แสดง span"
+    "drillDownShowSpans": "แสดง span",
+    "syntaxGuide": {
+      "service": "หากต้องการค้นหาสแปนของบริการหนึ่ง ให้ใช้",
+      "duration": "หากต้องการค้นหาสแปนที่ใช้เวลา 200 มิลลิวินาทีขึ้นไป ให้ใช้",
+      "durationSql": "ระยะเวลาจัดเก็บเป็นไมโครวินาที หากต้องการค้นหาสแปนที่ใช้เวลา 1 วินาทีขึ้นไป ให้ใช้",
+      "errors": "หากต้องการค้นหาสแปนที่ล้มเหลว ให้ใช้",
+      "countByService": "หากต้องการนับสแปนต่อบริการ ให้ใช้"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'} Toolsets",

@@ -2101,7 +2101,31 @@
     "freeTextNoTextFields": "Ce flux n'a aucun champ texte à rechercher.",
     "freeTextNoTextFieldsNamed": "Non recherché : {streams} (aucun champ texte).",
     "freeTextBuildNotice": "Ce filtre comporte une recherche textuelle ; modifiez-le en SQL.",
-    "filterNotChartableNotice": "Ce filtre ne peut pas être représenté dans le générateur. Votre filtre de recherche est inchangé ; passez à {custom} pour le représenter."
+    "filterNotChartableNotice": "Ce filtre ne peut pas être représenté dans le générateur. Votre filtre de recherche est inchangé ; passez à {custom} pour le représenter.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Base de données",
+      "net": "Réseau",
+      "trace": "Traçage",
+      "messaging": "Messagerie",
+      "k8s": "Kubernetes",
+      "container": "Conteneur",
+      "cloud": "Cloud",
+      "process": "Processus",
+      "runtime": "Environnement d'exécution",
+      "host": "Hôte",
+      "system": "Système",
+      "app": "Application",
+      "service": "Service",
+      "server": "Serveur",
+      "client": "Client",
+      "error": "Erreur",
+      "code": "Code",
+      "node": "Nœud",
+      "body": "Corps",
+      "common": "Commun",
+      "observability": "Observabilité"
+    }
   },
   "menu": {
     "alertCalibration": "Calibration des alertes",
@@ -18361,7 +18385,9 @@
       "unreadable": "Les graphiques ne peuvent pas déterminer quels spans votre requête sélectionne.",
       "shape": "Les graphiques ne peuvent pas déterminer quels spans cette requête sélectionne.",
       "noData": "Aucune donnée",
-      "showAllSpans": "Afficher tous les spans dans {stream}"
+      "showAllSpans": "Afficher tous les spans dans {stream}",
+      "rate": "Débit",
+      "errors": "Erreurs"
     },
     "latencyHeatmap": {
       "title": "Durée",
@@ -19168,7 +19194,14 @@
         "time": "Plage temporelle"
       }
     },
-    "drillDownShowSpans": "Afficher les spans"
+    "drillDownShowSpans": "Afficher les spans",
+    "syntaxGuide": {
+      "service": "Pour trouver les spans d'un service, utilisez",
+      "duration": "Pour trouver les spans ayant duré 200 ms ou plus, utilisez",
+      "durationSql": "La durée est stockée en microsecondes. Pour trouver les spans ayant duré 1 s ou plus, utilisez",
+      "errors": "Pour trouver les spans en échec, utilisez",
+      "countByService": "Pour compter les spans par service, utilisez"
+    }
   },
   "aiToolset": {
     "header": "Ensembles d'outils @:{'brand.autobot'}",

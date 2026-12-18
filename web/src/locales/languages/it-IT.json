@@ -2101,7 +2101,31 @@
     "freeTextNoTextFields": "Questo stream non ha campi di testo da cercare.",
     "freeTextNoTextFieldsNamed": "Non cercati: {streams} (nessun campo di testo).",
     "freeTextBuildNotice": "Questo filtro contiene una ricerca testuale; modificalo in SQL.",
-    "filterNotChartableNotice": "Questo filtro non può essere rappresentato in un grafico nel builder. Il filtro di ricerca è invariato; passa a {custom} per visualizzarlo."
+    "filterNotChartableNotice": "Questo filtro non può essere rappresentato in un grafico nel builder. Il filtro di ricerca è invariato; passa a {custom} per visualizzarlo.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Database",
+      "net": "Rete",
+      "trace": "Tracing",
+      "messaging": "Messaggistica",
+      "k8s": "Kubernetes",
+      "container": "Container",
+      "cloud": "Cloud",
+      "process": "Processo",
+      "runtime": "Runtime",
+      "host": "Host",
+      "system": "Sistema",
+      "app": "Applicazione",
+      "service": "Servizio",
+      "server": "Server",
+      "client": "Client",
+      "error": "Errore",
+      "code": "Codice",
+      "node": "Nodo",
+      "body": "Corpo",
+      "common": "Comune",
+      "observability": "Osservabilità"
+    }
   },
   "menu": {
     "alertCalibration": "Calibrazione avvisi",
@@ -18361,7 +18385,9 @@
       "unreadable": "I grafici non riescono a determinare quali span seleziona la tua query.",
       "shape": "I grafici non riescono a determinare quali span seleziona questa query.",
       "noData": "Nessun dato",
-      "showAllSpans": "Mostra tutti gli span in {stream}"
+      "showAllSpans": "Mostra tutti gli span in {stream}",
+      "rate": "Frequenza",
+      "errors": "Errori"
     },
     "latencyHeatmap": {
       "title": "Durata",
@@ -19168,7 +19194,14 @@
         "time": "Intervallo di tempo"
       }
     },
-    "drillDownShowSpans": "Mostra span"
+    "drillDownShowSpans": "Mostra span",
+    "syntaxGuide": {
+      "service": "Per trovare gli span di un servizio usa",
+      "duration": "Per trovare gli span durati 200 ms o più usa",
+      "durationSql": "La durata è memorizzata in microsecondi. Per trovare gli span durati 1 s o più usa",
+      "errors": "Per trovare gli span non riusciti usa",
+      "countByService": "Per contare gli span per servizio usa"
+    }
   },
   "aiToolset": {
     "header": "Set di strumenti @:{'brand.autobot'}",

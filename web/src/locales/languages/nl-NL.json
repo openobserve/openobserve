@@ -2101,7 +2101,31 @@
     "freeTextNoTextFields": "Deze stream heeft geen tekstvelden om te doorzoeken.",
     "freeTextNoTextFieldsNamed": "Niet doorzocht: {streams} (geen tekstvelden).",
     "freeTextBuildNotice": "Dit filter heeft tekstzoekopdracht; bewerk het in SQL.",
-    "filterNotChartableNotice": "Dit filter kan niet in de builder worden weergegeven in een grafiek. Uw zoekfilter is ongewijzigd; schakel over naar {custom} om het weer te geven."
+    "filterNotChartableNotice": "Dit filter kan niet in de builder worden weergegeven in een grafiek. Uw zoekfilter is ongewijzigd; schakel over naar {custom} om het weer te geven.",
+    "fieldGroup": {
+      "http": "HTTP",
+      "db": "Database",
+      "net": "Netwerk",
+      "trace": "Tracing",
+      "messaging": "Messaging",
+      "k8s": "Kubernetes",
+      "container": "Container",
+      "cloud": "Cloud",
+      "process": "Proces",
+      "runtime": "Runtime",
+      "host": "Host",
+      "system": "Systeem",
+      "app": "Applicatie",
+      "service": "Service",
+      "server": "Server",
+      "client": "Client",
+      "error": "Fout",
+      "code": "Code",
+      "node": "Node",
+      "body": "Body",
+      "common": "Algemeen",
+      "observability": "Observability"
+    }
   },
   "menu": {
     "alertCalibration": "Alarmkalibratie",
@@ -18361,7 +18385,9 @@
       "unreadable": "Grafieken kunnen niet aflezen welke spans je query selecteert.",
       "shape": "Grafieken kunnen niet bepalen welke spans deze query selecteert.",
       "noData": "Geen gegevens",
-      "showAllSpans": "Toon alle spans in {stream}"
+      "showAllSpans": "Toon alle spans in {stream}",
+      "rate": "Snelheid",
+      "errors": "Fouten"
     },
     "latencyHeatmap": {
       "title": "Duur",
@@ -19168,7 +19194,14 @@
         "time": "Tijdbereik"
       }
     },
-    "drillDownShowSpans": "Spans tonen"
+    "drillDownShowSpans": "Spans tonen",
+    "syntaxGuide": {
+      "service": "Gebruik om de spans van één service te vinden",
+      "duration": "Gebruik om spans van 200 ms of langer te vinden",
+      "durationSql": "De duur wordt opgeslagen in microseconden. Gebruik om spans van 1 s of langer te vinden",
+      "errors": "Gebruik om mislukte spans te vinden",
+      "countByService": "Gebruik om spans per service te tellen"
+    }
   },
   "aiToolset": {
     "header": "@:{'brand.autobot'}-toolsets",
