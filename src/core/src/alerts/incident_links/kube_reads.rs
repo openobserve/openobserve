@@ -21,15 +21,16 @@ use std::collections::{BTreeSet, HashMap};
 use config::meta::promql::value::{InstantValue, LabelsExt, RangeValue};
 use o2_enterprise::enterprise::alerts::incident_map::{
     kube::{
-        NodeKey, PodKey, UnhealthyNodes, UnhealthyPods, WorkloadName, parse_unhealthy_nodes,
-        parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
+        NodeKey, PodKey, UnhealthyNodes, UnhealthyPods, WorkloadKey, WorkloadName,
+        parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
     },
+    kube_facts::{KubeFound, PodAsk},
     pods::{
         Backing, ENDPOINT_STEP_SECS, OwnerBy, Owners, PodSelector, Pods, parse_backings,
         parse_nodes, parse_owners, parse_pods, q_endpoint_addresses, q_node_info, q_pod_info,
         q_pod_ips, q_pod_owners, q_pod_phase, q_replicaset_owners, q_service_info,
     },
-    reads::{READ_TIMEOUT_SECS, ReadScope, within},
+    reads::{KubeLookups, READ_TIMEOUT_SECS, ReadScope, within},
 };
 use promql_service::search::CallerKind;
 
@@ -48,6 +49,101 @@ pub(super) async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<Unhealt
 pub(super) async fn read_unhealthy_nodes(scope: &ReadScope<'_>) -> Result<UnhealthyNodes, String> {
     let rows = instant(scope, &q_unhealthy_nodes(health_secs(scope))).await?;
     Ok(parse_unhealthy_nodes(&rows))
+}
+
+/// Stage 1's I4 and I6 together, when this reader may read Kubernetes.
+pub(super) async fn read_unhealthy(
+    scope: &ReadScope<'_>,
+) -> (
+    Result<UnhealthyPods, String>,
+    Result<UnhealthyNodes, String>,
+) {
+    tokio::join!(read_unhealthy_pods(scope), read_unhealthy_nodes(scope))
+}
+
+/// Stage 2's I3: the named pods, workloads and nodes, then I4's pods, with their owners and the
+/// Services they backed.
+pub(super) async fn read_found(
+    scope: &ReadScope<'_>,
+    kube: &KubeLookups,
+    unhealthy: &Result<UnhealthyPods, String>,
+) -> Result<KubeFound, String> {
+    let wanted: Vec<WorkloadName> = kube.workloads.clone();
+    let by_workload = read_owners_of_workloads(scope, &wanted).await?;
+    let members: BTreeSet<PodKey> = wanted
+        .iter()
+        .flat_map(|w| {
+            by_workload
+                .by_pod
+                .iter()
+                .filter(|(p, o)| named_workload(w, p, o))
+        })
+        .map(|(pod, _)| pod.clone())
+        .collect();
+    let none = UnhealthyPods::default();
+    let ask = PodAsk::of(kube, &members, unhealthy.as_ref().unwrap_or(&none));
+    let mut pods = read_asked(scope, &ask).await?;
+    let nodes: Vec<String> = kube.nodes.iter().map(|n| n.name.clone()).collect();
+    if !nodes.is_empty() {
+        let on_nodes = read_pods(scope, PodSelector::OnNodes(&nodes)).await?;
+        pods.complete &= on_nodes.complete;
+        pods.pods.extend(on_nodes.pods);
+    }
+    let keys: Vec<PodKey> = pods.pods.keys().cloned().collect();
+    let mut owners = read_owners_of_pods(scope, &keys).await?;
+    owners.complete &= by_workload.complete;
+    owners.by_pod.extend(by_workload.by_pod);
+    let ips: Vec<String> = pods
+        .pods
+        .values()
+        .flat_map(|p| p.incarnations.iter().filter_map(|i| i.ip.clone()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(KubeFound {
+        nodes: read_nodes(scope, &nodes).await?,
+        backings: read_backings(scope, &ips).await?,
+        pods,
+        owners,
+    })
+}
+
+/// Stage 6: the pods the placement rows named that no earlier stage read.
+pub(super) async fn read_fresh(scope: &ReadScope<'_>, fresh: &[PodKey]) -> Result<Pods, String> {
+    let ask = PodAsk {
+        pairs: fresh
+            .iter()
+            .map(|p| (p.namespace.clone(), p.name.clone()))
+            .collect(),
+        cut: false,
+    };
+    read_asked(scope, &ask).await
+}
+
+/// The pods an ask names, from a namespace-and-name superset read.
+async fn read_asked(scope: &ReadScope<'_>, ask: &PodAsk) -> Result<Pods, String> {
+    if ask.pairs.is_empty() {
+        return Ok(Pods {
+            complete: true,
+            ..Default::default()
+        });
+    }
+    let (namespaces, names) = (ask.namespaces(), ask.names());
+    let selector = PodSelector::Named {
+        namespaces: &namespaces,
+        names: &names,
+    };
+    let mut found = ask.keep(read_pods(scope, selector).await?);
+    found.complete &= !ask.cut;
+    Ok(found)
+}
+
+/// Whether `pod`, owned by `owner`, belongs to the workload a firing named.
+fn named_workload(name: &WorkloadName, pod: &PodKey, owner: &WorkloadKey) -> bool {
+    owner.kind == name.kind
+        && owner.name == name.name
+        && pod.namespace == name.namespace
+        && name.cluster.as_ref().is_none_or(|c| *c == owner.cluster)
 }
 
 /// I3: the pods a selector names, with whether `kube_pod_status_phase` reported for each.
@@ -76,7 +172,10 @@ pub(super) async fn read_owners_of_pods(
     let secs = health_secs(scope);
     let (namespaces, names) = names_of(pods.iter());
     if names.is_empty() {
-        return Ok(Owners::default());
+        return Ok(Owners {
+            complete: true,
+            ..Default::default()
+        });
     }
     let owned = instant(
         scope,
@@ -104,7 +203,10 @@ pub(super) async fn read_owners_of_workloads(
     let namespaces = distinct(workloads.iter().map(|w| w.namespace.clone()));
     let names = distinct(workloads.iter().map(|w| w.name.clone()));
     if names.is_empty() {
-        return Ok(Owners::default());
+        return Ok(Owners {
+            complete: true,
+            ..Default::default()
+        });
     }
     let query = q_replicaset_owners(&namespaces, (OwnerBy::OwnerName, &names), secs)?;
     let owners = instant(scope, &query).await?;
