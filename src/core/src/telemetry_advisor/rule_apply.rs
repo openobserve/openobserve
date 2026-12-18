@@ -54,9 +54,10 @@ use super::{
     rule_service::{PENDING_STALE_MICROS, collector_for, condition_sql, stream_schema},
     rules::{
         ADVISOR_PIPELINE_PREFIX, AdvisorShape, FleetConfigView, FleetDiffView, FleetEffectView,
-        FleetTargetView, FleetTargetsQuery, FleetTargetsView, PipelinePlan, RuleView,
+        FleetTargetView, FleetTargetsQuery, FleetTargetsView, PipelinePlan, PipelineSlot, RuleView,
         advisor_function_name, advisor_pipeline, advisor_pipeline_id, advisor_shape,
-        drop_fields_of, drop_fields_vrl, is_rule_id,
+        another_is_applying, drop_fields_of, drop_fields_vrl, is_rule_id, next_drop_fields,
+        slot_of,
     },
     service::require_readable,
 };
@@ -75,13 +76,6 @@ pub struct Rights {
     pub pipeline_update: bool,
     pub function_create: bool,
     pub function_update: bool,
-}
-
-/// What the Advisor can write for the stream's `rows` and `field` rules: a new pipeline or its own.
-pub enum PipelineSlot {
-    Create,
-    Extend(Box<Pipeline>, AdvisorShape),
-    Blocked(String),
 }
 
 /// The Advisor's drop-fields function of a stream, as read before a `field` rule is added.
@@ -278,36 +272,12 @@ pub async fn pipeline_slot(org: &str, valid: &ValidTarget) -> Result<PipelineSlo
         return Ok(PipelineSlot::Blocked(reason));
     }
     let change = if field { "function" } else { "condition" };
-    let params = StreamParams::new(org, stream, StreamType::Logs);
-    let pipelines = infra::pipeline::get_by_stream(&params)
-        .await
-        .map_err(anyhow::Error::from)?;
-    let Some(pipeline) = pipelines.into_iter().find(Pipeline::is_user) else {
-        return Ok(PipelineSlot::Create);
-    };
-    let ours = !advisor_rules::list_by_pipeline(get_orm_client_ro().await, org, &pipeline.id)
-        .await?
-        .is_empty();
-    if ours && !pipeline.enabled {
-        return Ok(PipelineSlot::Blocked(format!(
-            "the Advisor's pipeline {} is paused; resume it in Pipelines, or add the {change} by hand",
-            pipeline.name
-        )));
-    }
-    if ours && let Some(shape) = advisor_shape(&pipeline, org, stream) {
-        return Ok(PipelineSlot::Extend(Box::new(pipeline), shape));
-    }
-    Ok(PipelineSlot::Blocked(if ours {
-        format!(
-            "the Advisor's pipeline {} was changed by hand, so the Advisor no longer edits it",
-            pipeline.name
-        )
-    } else {
-        format!(
-            "the stream already has the pipeline {}; add the {change} to it by hand",
-            pipeline.name
-        )
-    }))
+    Ok(slot_of(
+        user_pipeline(org, stream).await?,
+        org,
+        stream,
+        change,
+    ))
 }
 
 /// What a plan shows the user before they choose the pipeline path.
@@ -532,11 +502,12 @@ async fn apply_pipeline(
             FunctionWrite::Keep
         }
         (RuleKind::Field, Some(field)) => {
-            next.function = Some(advisor_function_name(org, stream));
+            let name = advisor_function_name(org, stream);
+            next.function = Some(name.clone());
             let slot = function_slot(org, stream)
                 .await?
                 .map_err(ReadError::Invalid)?;
-            function_write(org, stream, field, slot, rights)?
+            function_write(name, field, slot, shape.function.is_some(), rights)?
         }
         _ => {
             return Err(ReadError::Invalid(
@@ -552,6 +523,9 @@ async fn apply_pipeline(
     })?;
     add_pending(org, rule).await?;
     let written = async {
+        if next.function.is_some() && shape.function.is_none() {
+            refuse_racing_apply(org, stream, id, &pipeline_id, existing.as_ref()).await?;
+        }
         save_function(org, function).await?;
         write_pipeline(org, stream, &pipeline_id, existing, &shape, &next).await
     };
@@ -562,6 +536,39 @@ async fn apply_pipeline(
             Err(e)
         }
     }
+}
+
+async fn user_pipeline(org: &str, stream: &str) -> Result<Option<Pipeline>, ReadError> {
+    let params = StreamParams::new(org, stream, StreamType::Logs);
+    Ok(infra::pipeline::get_by_stream(&params)
+        .await
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .find(Pipeline::is_user))
+}
+
+/// Refuses to reset a leftover function that another apply may be putting into use.
+/// Runs after this rule's pending row is saved, so of two applies at least one sees the other.
+async fn refuse_racing_apply(
+    org: &str,
+    stream: &str,
+    id: &str,
+    pipeline_id: &str,
+    read: Option<&Pipeline>,
+) -> Result<(), ReadError> {
+    let rules =
+        advisor_rules::list_by_pipeline(get_orm_client_rw().await, org, pipeline_id).await?;
+    let racing = another_is_applying(&rules, id, now_micros() - PENDING_STALE_MICROS);
+    // Read after the rules: an apply confirmed by then has already saved its pipeline.
+    let stored = user_pipeline(org, stream).await?;
+    let version = |p: &Pipeline| (p.id.clone(), p.version);
+    if racing || stored.as_ref().map(version) != read.map(version) {
+        return Err(ReadError::Conflict(
+            "another drop rule of this stream is being applied; preview again in a moment"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The function is written first, because a pipeline can only name a saved function.
@@ -619,23 +626,22 @@ async fn function_slot(org: &str, stream: &str) -> Result<Result<FunctionSlot, S
 }
 
 fn function_write(
-    org: &str,
-    stream: &str,
+    name: String,
     field: &str,
     slot: FunctionSlot,
+    in_use: bool,
     rights: Rights,
 ) -> Result<FunctionWrite, ReadError> {
-    let (mut fields, read) = match slot {
-        FunctionSlot::Ours(fields, _) if fields.iter().any(|f| f == field) => {
-            return Ok(FunctionWrite::Keep);
-        }
+    let (stored, read) = match slot {
         FunctionSlot::Ours(fields, read) => (fields, Some(read)),
         FunctionSlot::Missing => (Vec::new(), None),
     };
-    fields.push(field.to_string());
+    let Some(fields) = next_drop_fields(&stored, in_use, field) else {
+        return Ok(FunctionWrite::Keep);
+    };
     let transform = Transform {
         function: drop_fields_vrl(&fields),
-        name: advisor_function_name(org, stream),
+        name,
         params: "row".to_string(),
         num_args: 0,
         trans_type: Some(0),
