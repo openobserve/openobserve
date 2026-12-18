@@ -383,6 +383,18 @@ pub async fn fetch_topology(
     Ok(Fetched { value, warnings })
 }
 
+#[cfg(any(feature = "enterprise", test))]
+pub(in crate::traces::service_graph) fn service_identity_complete(
+    meta: &TopologyMeta,
+    warnings: &[String],
+) -> bool {
+    warnings.is_empty()
+        && !meta
+            .degraded
+            .iter()
+            .any(|name| name == PLAN_NAMES[IDX_SERVER_COUNT])
+}
+
 /// The edges touching `services` that carried calls in the day before `at`, from `source`'s
 /// series. Past `budget.max_series` rows it fails with [TooManySeries].
 pub async fn fetch_neighbourhood(
@@ -2645,6 +2657,32 @@ mod tests {
         assert_eq!(input.nodes[0].errors_server, None);
         let (input, ..) = read(Ok(Some(0.0))).await;
         assert_eq!(input.nodes[0].errors_server, Some(0.0));
+    }
+
+    #[tokio::test]
+    async fn test_service_identity_requires_server_counts_and_no_warnings() {
+        for (failed, key, complete) in [
+            (q_server_quantiles(V4_ONLY, 60_001), "server_p95", true),
+            (q_server_count(V4_ONLY, 60_001), "server_count", false),
+        ] {
+            let failed = &failed;
+            let (input, meta, _) =
+                fetch_topology_with(&ReadFilter::default(), 0, 60_000_000, |q, _| async move {
+                    if &q == failed {
+                        anyhow::bail!("query failed");
+                    }
+                    if q == q_requests(V4_ONLY, false, 60_001) {
+                        return Ok(vec![edge("api", "orders", "database", 1.0)]);
+                    }
+                    Ok(vec![])
+                })
+                .await
+                .unwrap();
+            assert_eq!(input.edges.len(), 1);
+            assert!(meta.degraded.iter().any(|name| name == key));
+            assert_eq!(service_identity_complete(&meta, &[]), complete, "{key}");
+            assert!(!service_identity_complete(&meta, &["truncated".into()]));
+        }
     }
 
     #[test]

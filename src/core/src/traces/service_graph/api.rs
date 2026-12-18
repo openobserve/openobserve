@@ -43,7 +43,7 @@ use serde::Deserialize;
 #[cfg(feature = "enterprise")]
 use super::{
     incidents,
-    v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries},
+    v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries, service_identity_complete},
 };
 #[cfg(feature = "enterprise")]
 use crate::alerts::incident_links::{listed_in_window, listed_with_subject};
@@ -620,9 +620,9 @@ async fn incident_response(
             Err(e) => return read_failed(org_id, e),
         };
         let read = GraphRead {
+            complete: service_identity_complete(&meta, &warnings),
             input,
             meta,
-            complete: warnings.is_empty(),
         };
         let built = build(&ctx, read);
         let quiet = match &built.seeds {
