@@ -904,65 +904,41 @@ pub async fn update_setting_with_change(
     metadata: impl Into<Metadata>,
 ) -> Result<bool> {
     let metadata = metadata.into();
-    let stream_name = stream_name.trim();
-    if stream_name.is_empty() {
-        return Ok(false);
-    }
-    let key = mk_key(org_id, stream_type, stream_name);
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let db = infra_db::get_db().await;
-    db.get_for_update(
-        &key.clone(),
-        infra_db::NEED_WATCH,
-        None,
-        Box::new(move |value| {
-            let (latest_schema, not_exists) = match value {
-                None => (Schema::empty(), true),
-                Some(value) => {
-                    let mut schemas: Vec<Schema> = json::from_slice(&value)?;
-                    if schemas.is_empty() {
-                        (Schema::empty(), false)
-                    } else {
-                        (schemas.remove(schemas.len() - 1), false)
-                    }
-                }
-            };
-            let mut schema_metadata = latest_schema.metadata().clone();
-            for (k, v) in metadata.iter() {
-                schema_metadata.insert(k.clone(), v.clone());
+    Ok(update_latest_metadata(
+        org_id,
+        stream_name,
+        stream_type,
+        move |_, schema_metadata, not_exists| {
+            for (k, v) in metadata {
+                schema_metadata.insert(k, v);
             }
-            let start_dt = schema_metadata
-                .get("created_at")
-                .and_then(|created_at| created_at.parse::<i64>().ok())
-                .filter(|created_at| *created_at > 0)
-                .unwrap_or_else(|| Utc::now().timestamp_micros());
-            if !schema_metadata.contains_key("created_at") {
-                schema_metadata.insert("created_at".to_string(), start_dt.to_string());
-            }
-            if !schema_metadata.contains_key("start_dt") {
-                schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
-            }
-            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
-            tx.send(not_exists).ok();
-            if not_exists {
-                Ok(Some((
-                    None,
-                    Some((
-                        key,
-                        json::to_vec(&new_schema).unwrap().into(),
-                        Some(start_dt),
-                    )),
-                )))
-            } else {
-                Ok(Some((
-                    Some(json::to_vec(&new_schema).unwrap().into()),
-                    None,
-                )))
-            }
-        }),
+            not_exists
+        },
     )
-    .await?;
-    rx.await.map_err(|e| Error::Message(e.to_string()))
+    .await?
+    .unwrap_or(false))
+}
+
+/// Changes the latest stored settings under the row lock and returns what was stored.
+pub async fn mutate_settings(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    mutate: impl FnOnce(&mut StreamSettings) + Send + 'static,
+) -> Result<Option<String>> {
+    update_latest_metadata(
+        org_id,
+        stream_name,
+        stream_type,
+        move |latest_schema, schema_metadata, _| {
+            let mut settings = unwrap_stream_settings(latest_schema).unwrap_or_default();
+            mutate(&mut settings);
+            let serialized = json::to_string(&settings).unwrap();
+            schema_metadata.insert("settings".to_string(), serialized.clone());
+            serialized
+        },
+    )
+    .await
 }
 
 pub async fn delete_fields(
@@ -1267,6 +1243,73 @@ pub fn is_widening_conversion(from: &DataType, to: &DataType) -> bool {
         _ => vec![DataType::Utf8],
     };
     allowed_type.contains(to)
+}
+
+/// `None` when `stream_name` is blank.
+async fn update_latest_metadata<T: Send + 'static>(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    update: impl FnOnce(&Schema, &mut Metadata, bool) -> T + Send + 'static,
+) -> Result<Option<T>> {
+    let stream_name = stream_name.trim();
+    if stream_name.is_empty() {
+        return Ok(None);
+    }
+    let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let db = infra_db::get_db().await;
+    db.get_for_update(
+        &key.clone(),
+        infra_db::NEED_WATCH,
+        None,
+        Box::new(move |value| {
+            let (latest_schema, not_exists) = match value {
+                None => (Schema::empty(), true),
+                Some(value) => {
+                    let mut schemas: Vec<Schema> = json::from_slice(&value)?;
+                    if schemas.is_empty() {
+                        (Schema::empty(), false)
+                    } else {
+                        (schemas.remove(schemas.len() - 1), false)
+                    }
+                }
+            };
+            let mut schema_metadata = latest_schema.metadata().clone();
+            let result = update(&latest_schema, &mut schema_metadata, not_exists);
+            let start_dt = schema_metadata
+                .get("created_at")
+                .and_then(|created_at| created_at.parse::<i64>().ok())
+                .filter(|created_at| *created_at > 0)
+                .unwrap_or_else(|| Utc::now().timestamp_micros());
+            if !schema_metadata.contains_key("created_at") {
+                schema_metadata.insert("created_at".to_string(), start_dt.to_string());
+            }
+            if !schema_metadata.contains_key("start_dt") {
+                schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
+            }
+            let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
+            tx.send(result).ok();
+            if not_exists {
+                Ok(Some((
+                    None,
+                    Some((
+                        key,
+                        json::to_vec(&new_schema).unwrap().into(),
+                        Some(start_dt),
+                    )),
+                )))
+            } else {
+                Ok(Some((
+                    Some(json::to_vec(&new_schema).unwrap().into()),
+                    None,
+                )))
+            }
+        }),
+    )
+    .await?;
+    let result = rx.await.map_err(|e| Error::Message(e.to_string()))?;
+    Ok(Some(result))
 }
 
 fn insert_counted(
