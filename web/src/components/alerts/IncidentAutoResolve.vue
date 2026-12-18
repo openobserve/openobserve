@@ -400,11 +400,12 @@ const props = withDefaults(
     entityCount?: number | null;
     /** The case's detections, offered in its empty state. */
     detections?: readonly { id: string; name: string }[];
-    /** A count of the page's requests to open the new-run box; each rise opens it. */
-    compose?: number;
+    /** The page asks to open the new-run box; it stays asked until `composed`. */
+    compose?: boolean;
   }>(),
-  { record: "incident", entityCount: null, detections: () => [], compose: 0 },
+  { record: "incident", entityCount: null, detections: () => [], compose: false },
 );
+const emit = defineEmits<{ composed: [] }>();
 
 const { t } = useI18nTyped();
 const router = useRouter();
@@ -543,21 +544,21 @@ const openComposer = () => {
 };
 
 // A request can come before the incident is read, so it waits for the read; a live run refuses it.
+// It is read on mount too: the section remounts when the analysis arrives after the request.
 const composer = ref<HTMLElement | null>(null);
-const composeAsked = ref(false);
 watch(
-  () => props.compose,
-  () => (composeAsked.value = true),
+  [() => props.compose, () => incident.data.value],
+  async ([asked, data]) => {
+    if (!asked || !data) return;
+    emit("composed");
+    if (live.value) return;
+    openComposer();
+    await nextTick();
+    // To the top: the box grows once its MCPs load, and it must stay in view down to Start.
+    composer.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  },
+  { immediate: true },
 );
-watch([composeAsked, () => incident.data.value], async ([asked, data]) => {
-  if (!asked || !data) return;
-  composeAsked.value = false;
-  if (live.value) return;
-  openComposer();
-  await nextTick();
-  // To the top: the box grows once its MCPs load, and it must stay in view down to Start.
-  composer.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-});
 
 const onStart = (v: { goal: string; connectionIds: string[] }) => {
   startError.value = null;

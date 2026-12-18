@@ -284,28 +284,45 @@ describe("IncidentAutoResolve", () => {
     mockComposerReads();
     const w = await mountSection();
 
-    await w.setProps({ compose: 1 });
+    await w.setProps({ compose: true });
     expect(w.find(sel("composer")).exists()).toBe(false);
+    expect(w.emitted("composed")).toBeUndefined();
     read.resolve(incident({ suggested_goal: "Roll back checkout" }));
     await flushPromises();
 
     const input = w.find('[data-test="autoresolve-goal-box-input"] textarea');
     expect((input.element as HTMLTextAreaElement).value).toBe("Roll back checkout");
+    expect(w.emitted("composed")).toHaveLength(1);
 
     await w.find('[data-test="autoresolve-goal-box-cancel"]').trigger("click");
-    await w.setProps({ compose: 2 });
+    await w.setProps({ compose: false });
+    await w.setProps({ compose: true });
     await flushPromises();
     expect(w.find(sel("composer")).exists()).toBe(true);
+  });
+
+  it("a section that mounts while the page's request is pending opens the new-run box", async () => {
+    service.getIncident.mockResolvedValue(incident());
+    mockComposerReads();
+    wrapper = mount(IncidentAutoResolve, {
+      props: { orgId: "default", incidentId: "inc-1", compose: true },
+      global: { plugins: [i18n, store, router], provide: { store } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find(sel("composer")).exists()).toBe(true);
+    expect(wrapper.emitted("composed")).toHaveLength(1);
   });
 
   it("the page's request does nothing while the incident's run is live", async () => {
     service.getIncident.mockResolvedValue(incident({ run: LIVE_RUN }));
     const w = await mountSection();
 
-    await w.setProps({ compose: 1 });
+    await w.setProps({ compose: true });
     await flushPromises();
 
     expect(w.find(sel("composer")).exists()).toBe(false);
+    expect(w.emitted("composed")).toHaveLength(1);
     expect(aiToolsets.list).not.toHaveBeenCalled();
   });
 

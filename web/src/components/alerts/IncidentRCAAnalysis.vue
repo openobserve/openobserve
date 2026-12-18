@@ -96,7 +96,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="max-w-215"
       :org-id="orgId"
       :incident-id="incidentId"
-      :compose="autoresolveCompose"
+      :compose="autoresolveComposing"
+      @composed="autoresolveComposing = false"
     />
   </div>
 
@@ -313,7 +314,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
-        :compose="autoresolveCompose"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
       />
       <template v-if="recordSummary">
         <RcaWhatHappened
@@ -416,7 +418,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="incidentId"
         :org-id="orgId"
         :incident-id="incidentId"
-        :compose="autoresolveCompose"
+        :compose="autoresolveComposing"
+        @composed="autoresolveComposing = false"
       />
       <slot name="after-record" />
     </div>
@@ -692,6 +695,14 @@ const emit = defineEmits<{
   /** Read the case again after its analysis failed to load. */
   "retry-case": [];
 }>();
+
+// A request to open the AutoResolve new-run box waits here until a section opens it, so the
+// section that mounts when the analysis arrives still opens it.
+const autoresolveComposing = ref(false);
+watch(
+  () => props.autoresolveCompose,
+  () => (autoresolveComposing.value = true),
+);
 
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
