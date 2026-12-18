@@ -89,7 +89,7 @@ impl MonitorStream {
                 "[streaming_id: {}] a remote node returned a partial error, not caching the window for other queries",
                 self.state.id
             );
-            window = window.without_remote_data();
+            window = window.with_partial_data();
         }
         if window == WindowFile::Skip {
             return Ok(());
@@ -122,7 +122,7 @@ impl MonitorStream {
         match written {
             Ok(()) => self.state.add_file(&file_path, !persistent),
             // Later slices merge every window, so a lost one would silently undercount them.
-            Err(e) if window.read_later() => {
+            Err(e) if window.read_by_later_slices() => {
                 return Err(DataFusionError::Execution(format!(
                     "[streaming_id: {}] failed to write the window {file_path}: {e}",
                     self.state.id
@@ -208,7 +208,9 @@ mod tests {
         ));
         let mut stream = MonitorStream::new(
             state("failed-partition", "failed-partition"),
-            WindowFile::Persistent { read_later: true },
+            WindowFile::Persistent {
+                read_by_later_slices: true,
+            },
             [0, 1],
             cache.clone(),
             input,
@@ -224,7 +226,7 @@ mod tests {
     async fn test_remote_partial_err_keeps_window_query_local() {
         async fn run(
             label: &str,
-            read_later: bool,
+            read_by_later_slices: bool,
             partial_err: &str,
         ) -> (Arc<StreamingAggsState>, String, String) {
             let schema = Arc::new(Schema::empty());
@@ -243,7 +245,9 @@ mod tests {
             let errs = vec![Arc::new(Mutex::new(partial_err.to_string()))];
             let mut stream = MonitorStream::new(
                 Arc::clone(&state),
-                WindowFile::Persistent { read_later },
+                WindowFile::Persistent {
+                    read_by_later_slices,
+                },
                 [start, end],
                 cache,
                 input,
@@ -293,7 +297,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_lost_window_fails_only_when_read_later() {
+    async fn test_lost_window_fails_only_when_read_by_later_slices() {
         async fn run(window: WindowFile) -> Option<Result<RecordBatch>> {
             // The disk cache refuses a key that escapes its root, so the write fails.
             let state = state("monitor_lost_window", "../escapes");
@@ -306,13 +310,18 @@ mod tests {
 
         assert!(matches!(run(WindowFile::QueryLocal).await, Some(Err(_))));
         assert!(matches!(
-            run(WindowFile::Persistent { read_later: true }).await,
+            run(WindowFile::Persistent {
+                read_by_later_slices: true
+            })
+            .await,
             Some(Err(_))
         ));
         assert!(
-            run(WindowFile::Persistent { read_later: false })
-                .await
-                .is_none()
+            run(WindowFile::Persistent {
+                read_by_later_slices: false
+            })
+            .await
+            .is_none()
         );
     }
 }

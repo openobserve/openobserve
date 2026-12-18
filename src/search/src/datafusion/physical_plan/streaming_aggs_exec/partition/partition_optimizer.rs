@@ -35,7 +35,9 @@ pub fn plan_slices(
         .map(|range| {
             let whole = range[1] - range[0] == interval_micros;
             let window = if whole && range[1] < settled_before {
-                WindowFile::Persistent { read_later: true }
+                WindowFile::Persistent {
+                    read_by_later_slices: true,
+                }
             } else {
                 WindowFile::QueryLocal
             };
@@ -52,7 +54,12 @@ pub fn plan_slices(
     // No later slice reads the last slice's window.
     match slices.last_mut() {
         Some((_, SliceSource::Run(window @ WindowFile::QueryLocal))) => *window = WindowFile::Skip,
-        Some((_, SliceSource::Run(WindowFile::Persistent { read_later }))) => *read_later = false,
+        Some((
+            _,
+            SliceSource::Run(WindowFile::Persistent {
+                read_by_later_slices,
+            }),
+        )) => *read_by_later_slices = false,
         _ => {}
     }
     slices
@@ -136,8 +143,10 @@ mod tests {
         SliceSource::Cached(names.iter().map(|name| name.to_string()).collect())
     }
 
-    fn persistent(read_later: bool) -> SliceSource {
-        SliceSource::Run(WindowFile::Persistent { read_later })
+    fn persistent(read_by_later_slices: bool) -> SliceSource {
+        SliceSource::Run(WindowFile::Persistent {
+            read_by_later_slices,
+        })
     }
 
     #[test]
