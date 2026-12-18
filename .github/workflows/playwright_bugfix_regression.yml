@@ -528,6 +528,14 @@ jobs:
           printf 'flaky=%s\n' "$FLAKY" >> "$GITHUB_OUTPUT"
           echo "report flaky count: $(printf '%s' "$FLAKY" | jq 'length' 2>/dev/null || echo '?')"
 
+      - name: Show failed regression cases in the run summary
+        if: ${{ !cancelled() && fromJSON(steps.report_stats.outputs.stats || '{}').unexpected > 0 }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: tests/ui-testing/playwright-results/report.json
+          token: ''
+
       - name: Upload merged report
         if: always()
         uses: actions/upload-artifact@v4
