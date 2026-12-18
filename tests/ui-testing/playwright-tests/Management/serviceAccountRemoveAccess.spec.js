@@ -51,7 +51,8 @@ test.describe("Service account remove access", () => {
 
         await iam.verifyServiceAccountInList(email);
         await iam.expectNoToast(DELETED_TOAST);
-        expect(deletes.count).toBe(0);
+        await expect.poll(() => deletes.count, { timeout: 2000 }).toBe(0);
+        deletes.dispose();
         expect(await listServiceAccountEmails()).toContain(email);
         expect(await statusAsServiceAccount(email, token)).toBe(200);
     });

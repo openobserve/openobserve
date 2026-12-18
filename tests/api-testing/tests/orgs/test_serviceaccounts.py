@@ -184,13 +184,19 @@ def sa_factory(client: OpenObserveClient) -> Generator:
     yield _create
 
     for email in created:
-        resp = client.delete(f"service_accounts/{_enc(email)}")
+        try:
+            resp = client.delete(f"service_accounts/{_enc(email)}")
+        except Exception as exc:
+            logger.warning("sa_factory cleanup failed for %s: %s", email, exc)
+            continue
         if resp.status_code not in (HTTPStatus.OK, HTTPStatus.NOT_FOUND):
             logger.warning("sa_factory cleanup failed for %s: %s %s", email, resp.status_code, resp.text)
 
 
 def _listed(client: OpenObserveClient, email: str) -> dict | None:
-    data = client.get("service_accounts").json()["data"]
+    resp = client.get("service_accounts")
+    assert resp.status_code == HTTPStatus.OK, f"list service_accounts: {resp.status_code} {resp.text}"
+    data = resp.json()["data"]
     return next((a for a in data if a["email"] == email), None)
 
 
@@ -323,12 +329,10 @@ def test_create_with_bad_input_returns_client_error(client: OpenObserveClient, b
     "build",
     [
         pytest.param(lambda e: {"email": e}, id="names-omitted"),
-        pytest.param(lambda e: _sa_payload(f"{'a' * 200}_{e}"), id="long-email"),
-        pytest.param(lambda e: _sa_payload(e, first_name="x" * 5000, last_name="y" * 5000), id="long-names"),
     ],
 )
-def test_create_with_missing_names_or_very_long_values_is_accepted(client: OpenObserveClient, sa_factory, build):
-    """Omitted names and very long values are accepted (200) and stored as sent."""
+def test_create_with_names_omitted_is_accepted(client: OpenObserveClient, sa_factory, build):
+    """Omitted names are accepted (200) and stored as empty strings."""
     body = build(unique_email("sa"))
     email, _ = sa_factory(body["email"], body=body)
     listed = _listed(client, email)

@@ -35,7 +35,9 @@ async function listServiceAccountEmails() {
 async function deleteServiceAccountViaApi(email) {
     return withApi(getAuthHeaders(), async (ctx) => {
         const resp = await ctx.delete(`${apiBase()}/service_accounts/${encodeURIComponent(email)}`);
-        return resp.status();
+        const status = resp.status();
+        if (status !== 200 && status !== 404) throw new Error(`delete ${email}: unexpected status ${status} ${await resp.text()}`);
+        return status;
     });
 }
 
@@ -45,7 +47,6 @@ async function statusAsServiceAccount(email, token) {
     return withApi({ Authorization: `Basic ${basic}` }, async (ctx) => (await ctx.get(`${apiBase()}/users`)).status());
 }
 
-// Seeds accounts via the API and deletes exactly those it created, newest first.
 function createServiceAccountTracker() {
     let created = [];
     return {
@@ -57,7 +58,7 @@ function createServiceAccountTracker() {
         },
         async cleanup() {
             for (const email of [...created].reverse()) {
-                await deleteServiceAccountViaApi(email).catch(() => {});
+                await deleteServiceAccountViaApi(email);
             }
             created = [];
         },
@@ -66,9 +67,6 @@ function createServiceAccountTracker() {
 
 module.exports = {
     createServiceAccountTracker,
-    uniqueServiceAccountEmail,
-    createServiceAccountViaApi,
     listServiceAccountEmails,
-    deleteServiceAccountViaApi,
     statusAsServiceAccount,
 };

@@ -410,16 +410,16 @@ export class IamPage {
         await expect(this.deleteDialogOkButton).toBeHidden();
     }
 
-    // Returns a live counter of DELETE requests the UI sends for this account.
     trackDeleteRequests(emailName) {
         const tracker = { count: 0 };
-        this.page.on('request', (r) => {
+        const onRequest = (r) => {
             if (r.method() === 'DELETE' && r.url().includes(`/service_accounts/${emailName}`)) tracker.count++;
-        });
+        };
+        this.page.on('request', onRequest);
+        tracker.dispose = () => this.page.off('request', onRequest);
         return tracker;
     }
 
-    // Answers the account's DELETE with a 500 and returns a live counter of intercepted calls.
     async failDeleteRequests(emailName, message) {
         const tracker = { count: 0 };
         await this.page.route(`**/service_accounts/${emailName}`, (route) => {
