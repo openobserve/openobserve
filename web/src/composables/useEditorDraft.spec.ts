@@ -166,6 +166,17 @@ describe("useEditorDraft", () => {
   });
 
   describe("baseline and autosave", () => {
+    it("rebaseline takes setup the user did not type as the baseline", async () => {
+      const draft = await startHost();
+      window.dispatchEvent(new Event("pointerdown"));
+      form.name = "preset-default";
+      expect(draft.hasUnsavedChanges()).toBe(true);
+      draft.rebaseline();
+      expect(draft.hasUnsavedChanges()).toBe(false);
+      form.name = "typed";
+      expect(draft.hasUnsavedChanges()).toBe(true);
+    });
+
     it("applyProgrammaticChange counts a change made before any input", async () => {
       const draft = await startHost();
       await draft.applyProgrammaticChange(() => {

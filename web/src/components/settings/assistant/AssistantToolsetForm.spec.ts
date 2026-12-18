@@ -977,6 +977,22 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
+  it("keeps no draft of a preset form that was opened and left untouched", async () => {
+    localStorage.clear();
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [PAGERDUTY] },
+    } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-pagerduty"]').trigger("click");
+    // The click on Continue takes the draft baseline before the preset fills the form.
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-mcp-url"] input').exists()).toBe(true);
+    wrapper.unmount();
+    wrapper = null;
+    expect(Object.keys(localStorage).filter((key) => key.includes("draft"))).toEqual([]);
+  });
+
   it("never offers the authorization-code fields on a custom MCP", async () => {
     const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
     expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);
