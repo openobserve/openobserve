@@ -15,7 +15,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="scroll h-full w-full overflow-auto" data-test="html-renderer-scroll-container">
+  <div
+    class="scroll h-full w-full overflow-auto [anchor-scope:all]"
+    data-test="html-renderer-scroll-container"
+  >
     <div
       ref="contentRef"
       class="min-h-full shrink-0"
@@ -28,7 +31,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="info"
         dense
         icon="block"
-        :content="t('dashboard.htmlPanelEmbedBlocked')"
+        :content="
+          t(
+            embed.guarded
+              ? 'dashboard.htmlPanelEmbedBlockedDataPanel'
+              : 'dashboard.htmlPanelEmbedBlocked',
+          )
+        "
         data-test="html-renderer-blocked-embed"
       />
     </Teleport>
@@ -36,7 +45,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, computed, onMounted, ref, shallowRef, watch } from "vue";
+import { defineComponent, computed, inject, onMounted, ref, shallowRef, watch } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import { useI18nTyped } from "@/types/i18n";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -44,11 +53,23 @@ import {
   escapeHtmlValue,
   processVariableContent,
 } from "@/utils/dashboard/variables/variablesUtils";
-import { sanitizeHtmlPanel } from "@/utils/dashboard/htmlPanelSanitizer";
+import {
+  hasAuthorStyle,
+  PANEL_SCOPE_PREFIX,
+  sanitizeHtmlPanel,
+} from "@/utils/dashboard/htmlPanelSanitizer";
+import {
+  GUARDED_DASHBOARD_KEY,
+  fillMasked,
+  guardPanelResources,
+  randomHex,
+  referencesDataVariable,
+  type DataVariableMask,
+} from "@/utils/dashboard/panelResourceGuard";
 
-// fallback scope suffix for panels rendered without a panelId
-let htmlPanelSeq = 0;
 let refusedEmbedSeq = 0;
+
+type RefusedEmbed = { key: number; slot: HTMLElement; guarded: boolean };
 
 export default defineComponent({
   name: "HTMLRenderer",
@@ -75,38 +96,41 @@ export default defineComponent({
     const { isDark } = useTheme();
     const { t } = useI18nTyped();
     const contentRef = ref<HTMLElement | null>(null);
-    const refusedEmbeds = shallowRef<{ key: number; slot: HTMLElement }[]>([]);
+    const refusedEmbeds = shallowRef<RefusedEmbed[]>([]);
+    const guardedDashboard = inject(GUARDED_DASHBOARD_KEY, null);
+    const scopeId = `${PANEL_SCOPE_PREFIX}${randomHex()}`;
 
-    const instanceSeq = ++htmlPanelSeq;
-    const scopeId = computed(() => {
-      const raw = props.panelId ? String(props.panelId) : `i${instanceSeq}`;
-      return `o2-html-panel-${raw.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-    });
-
-    const processedContent = computed(() => {
-      const context = {
-        tabId: props.tabId,
-        panelId: props.panelId,
-      };
+    const fillVariables = (mask?: DataVariableMask) =>
       // No allLabel: html panels keep the raw sentinel so hand-built var-x=_o2_all_ links round-trip.
-      return processVariableContent(props.htmlContent, props.variablesData, context, {
-        escapeValue: escapeHtmlValue,
-      });
-    });
+      processVariableContent(
+        props.htmlContent,
+        props.variablesData,
+        { tabId: props.tabId, panelId: props.panelId },
+        { escapeValue: escapeHtmlValue, mask },
+      );
+
+    const processedContent = computed(() => fillVariables());
 
     // re-serializing through v-html would let CSSOM-decoded text re-parse as markup
     const renderContent = () => {
-      const slots: { key: number; slot: HTMLElement }[] = [];
-      contentRef.value?.replaceChildren(
-        sanitizeHtmlPanel(processedContent.value ?? "", `#${scopeId.value}`, (slot) =>
-          slots.push({ key: ++refusedEmbedSeq, slot }),
-        ),
-      );
+      const slots: RefusedEmbed[] = [];
+      const refuse = (guarded: boolean) => (slot: HTMLElement) =>
+        slots.push({ key: ++refusedEmbedSeq, slot, guarded });
+      const prefix = `#${scopeId}`;
+      const fragment = sanitizeHtmlPanel(processedContent.value ?? "", prefix, refuse(false));
+      // a style rule can read page state and toggle this panel's own loads, so a styled panel is guarded too
+      const guardAll = guardedDashboard?.value === true || hasAuthorStyle(fragment);
+      if (guardAll || referencesDataVariable(props.htmlContent, props.variablesData)) {
+        const { masked, usesData } = fillMasked(fillVariables);
+        if (guardAll || usesData)
+          guardPanelResources(fragment, sanitizeHtmlPanel(masked, prefix), refuse(true));
+      }
+      contentRef.value?.replaceChildren(fragment);
       refusedEmbeds.value = slots;
     };
 
     onMounted(renderContent);
-    watch([processedContent, scopeId], renderContent, { flush: "post" });
+    watch([processedContent, () => guardedDashboard?.value], renderContent, { flush: "post" });
 
     return {
       t,

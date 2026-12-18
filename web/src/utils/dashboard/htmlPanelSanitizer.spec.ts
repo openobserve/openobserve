@@ -77,6 +77,10 @@ describe("htmlPanelSanitizer", () => {
   });
 
   describe("sanitizeHtmlPanel", () => {
+    it("returns an empty fragment for a frameset document", () => {
+      expect(render('<frameset><frame src="https://x.example/"></frameset>').innerHTML).toBe("");
+    });
+
     it("scopes author CSS and strips scripts", () => {
       const out = render("<style>.big { color: red; }</style><script>alert(1)</script><p>ok</p>");
 
@@ -126,6 +130,32 @@ describe("htmlPanelSanitizer", () => {
       expect(css).toContain("#o2-html-panel-p1 .a");
       expect(css).toContain("#o2-html-panel-p1 .b");
       expect(css).not.toMatch(/\{\s*\.(a|b)\s*\{/);
+    });
+
+    it("drops every rule nested in a style rule and keeps its own declarations", () => {
+      const css = render(
+        "<style>.a{color:red; :root:has([data-x]):has(&) .b{display:block!important}" +
+          " & .c{color:blue} @media all{ :has(&) .d{display:block} } padding:1px}" +
+          " @media all{ .e{ color:green; .f{color:red} } }</style>",
+      ).querySelector("style")?.textContent;
+
+      expect(css).toContain("#o2-html-panel-p1 .a");
+      expect(css).toContain("color: red");
+      expect(css).toContain("#o2-html-panel-p1 .e");
+      expect(css).toContain("color: green");
+      expect(css).not.toMatch(/:root|:has|&|\.b|\.c|\.d|\.f/);
+    });
+
+    it("keeps top-level @media and @supports rules scoped", () => {
+      const css = render(
+        "<style>@media (min-width: 1px) { .m { color: red; } } " +
+          "@supports (display: grid) { .s { display: grid; } }</style>",
+      ).querySelector("style")?.textContent;
+
+      expect(css).toContain("@media (min-width: 1px)");
+      expect(css).toContain("#o2-html-panel-p1 .m");
+      expect(css).toContain("@supports (display: grid)");
+      expect(css).toContain("#o2-html-panel-p1 .s");
     });
 
     it("renders an HTML-escaped variable value as text, never as a form", () => {

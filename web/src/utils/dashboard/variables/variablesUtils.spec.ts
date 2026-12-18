@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   DATE_VARIABLE_FORMATS,
   formatDateVariable,
@@ -938,6 +938,49 @@ describe("Variables Utils", () => {
       expect(processVariableContent("${h:csv}", data, undefined, options)).toBe("a,b");
       expect(processVariableContent("${h:pipe}", data, undefined, options)).toBe("a|b");
       expect(processVariableContent("$h", data)).toBe("a,b");
+    });
+  });
+
+  describe("processVariableContent mask", () => {
+    const data = {
+      values: [
+        { name: "q", type: "query_values", value: "alice" },
+        { name: "c", type: "custom", value: "logo" },
+        { name: "s", type: "custom", scope: "global", value: "g" },
+        { name: "s", type: "query_values", scope: "panels", panelId: "p1", value: "bob" },
+      ],
+    };
+
+    it("prints the token for masked types in every format and fills the rest", () => {
+      const options = { mask: { types: ["query_values"], token: "T" } };
+      expect(
+        processVariableContent(
+          "$q ${q:percentencode} ${q:queryparam} $c",
+          data,
+          undefined,
+          options,
+        ),
+      ).toBe("T T T logo");
+    });
+
+    it("calls onUse only when a masked placeholder is substituted", () => {
+      const onUse = vi.fn();
+      const mask = { types: ["query_values"], token: "T", onUse };
+      processVariableContent("$c q", data, undefined, { mask });
+      expect(onUse).not.toHaveBeenCalled();
+      processVariableContent("$q ${q}", data, undefined, { mask });
+      expect(onUse).toHaveBeenCalledTimes(2);
+    });
+
+    it("masks a name when any scope's variable has a masked type", () => {
+      expect(
+        processVariableContent(
+          "$s",
+          data,
+          { panelId: "p1" },
+          { mask: { types: ["query_values"], token: "T" } },
+        ),
+      ).toBe("T");
     });
   });
 
