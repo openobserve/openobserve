@@ -110,7 +110,7 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
     }
 
     // The SQL's own LIMIT wins; every partition's size derives from this one. A size of 0 or
-    // below stays, so the leader cuts the result to the default limit and reports the cut.
+    // below stays, so the engine cuts the page to the default limit and reports the cut.
     if let Some(limit) = sql.limit_clause {
         req.query.size = limit;
     } else if input.mode == SearchMode::Partitions && req.query.size == 0 {

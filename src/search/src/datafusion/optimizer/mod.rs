@@ -117,7 +117,7 @@ pub fn generate_optimizer_rules(
         if req.limit > 0 {
             Some(req.limit as usize)
         } else {
-            // The engine always sizes a search; this bounds a plan built without it.
+            // A few rows past the default limit, so the engine's cut can tell more rows exist.
             Some(cfg.limit.query_default_limit as usize + 5)
         }
     } else {

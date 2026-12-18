@@ -19,16 +19,7 @@ mod response;
 use std::{sync::Arc, time::Instant};
 
 use arrow::array::RecordBatch;
-use config::{
-    cluster::LOCAL_NODE,
-    get_config, ider,
-    meta::{
-        search,
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::TableReferenceExt,
-    },
-    utils::time::now_micros,
-};
+use config::{cluster::LOCAL_NODE, get_config, ider, meta::search};
 use infra::errors::Error;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
@@ -36,7 +27,6 @@ use opentelemetry::trace::TraceContextExt;
 use proto::cluster_rpc::SearchQuery;
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use usage_reporting::report_request_usage_stats;
 
 #[cfg(feature = "enterprise")]
 use crate::super_cluster::leader;
@@ -133,8 +123,8 @@ impl ClusterScope {
     }
 }
 
-/// Leads one partition `req` of a search the engine prepared as `sql`, and writes its usage row
-/// when `input` asks for one; the engine already validated and authorized it.
+/// Leads one partition `req` of a search the engine prepared as `sql`; the engine already
+/// validated and authorized it, and cuts and reports the result.
 #[tracing::instrument(name = "service:search:enter", skip_all)]
 pub(crate) async fn search(
     input: &SearchInput,
@@ -144,7 +134,6 @@ pub(crate) async fn search(
     streaming: Option<StreamingAggsSlice>,
 ) -> Result<search::Response, Error> {
     let start = Instant::now();
-    let started_at = now_micros();
     let query = &req.query;
     let window = (query.start_time, query.end_time);
     let sql = Arc::new(sql.for_partition(window));
@@ -189,11 +178,7 @@ pub(crate) async fn search(
         )
     );
 
-    let res = response::build(trace_id, result?, &sql, req, start)?;
-    if input.usage.should_report(req.search_type) {
-        report_search_usage(input, trace_id, req, &sql, &res, started_at).await;
-    }
-    Ok(res)
+    response::build(trace_id, result?, &sql, req, start)
 }
 
 /// Leads `query` outside the engine, for a caller that reads the record batches itself.
@@ -247,31 +232,6 @@ pub(crate) fn search_role() -> String {
     "leader".to_string()
 }
 
-/// The usage row fields every search of `input` fills, from its request and response.
-pub(crate) fn request_stats(
-    input: &SearchInput,
-    trace_id: &str,
-    req: &search::Request,
-    res: &search::Response,
-) -> RequestStats {
-    let query = &req.query;
-    RequestStats {
-        records: res.hits.len() as i64,
-        response_time: res.took as f64,
-        request_body: Some(query.sql.clone()),
-        function: query.query_fn.clone().filter(|f| !f.is_empty()),
-        user_email: input.user_id.clone(),
-        min_ts: Some(query.start_time),
-        max_ts: Some(query.end_time),
-        search_type: req.search_type,
-        search_event_context: req.search_event_context.clone(),
-        trace_id: Some(trace_id.to_string()),
-        result_cache_ratio: Some(res.result_cache_ratio),
-        dashboard_info: input.dashboard_info.clone(),
-        ..Default::default()
-    }
-}
-
 /// The request a leader sends its nodes for one partition `req` of `sql`.
 fn partition_request(
     input: &SearchInput,
@@ -300,38 +260,6 @@ fn partition_request(
     request.limit = req.query.size;
     request.offset = req.query.from;
     request
-}
-
-async fn report_search_usage(
-    input: &SearchInput,
-    trace_id: &str,
-    req: &search::Request,
-    sql: &Sql,
-    res: &search::Response,
-    started_at: i64,
-) {
-    let streams = sql.stream_names.iter().map(|s| s.stream_name());
-    let streams = streams.collect::<Vec<_>>().join(",");
-    let stats = RequestStats {
-        size: res.scan_size as f64,
-        scan_files: (res.scan_files > 0).then_some(res.scan_files as i64),
-        cached_ratio: Some(res.cached_ratio),
-        took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-        work_group: res.work_group.clone(),
-        peak_memory_usage: res.peak_memory_usage,
-        ..request_stats(input, trace_id, req, res)
-    };
-    let num_fn = u16::from(stats.function.is_some());
-    report_request_usage_stats(
-        stats,
-        &input.org_id,
-        &streams,
-        input.stream_type,
-        UsageType::Search,
-        num_fn,
-        started_at,
-    )
-    .await;
 }
 
 #[cfg(test)]

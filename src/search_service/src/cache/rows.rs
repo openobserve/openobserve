@@ -174,7 +174,7 @@ impl RowsCacheKey {
         for range in ordered {
             let full = joined
                 .as_ref()
-                .is_some_and(|res| shown >= 0 && res.hits.len() as i64 >= shown);
+                .is_some_and(|res| shown > 0 && res.hits.len() as i64 >= shown);
             if full {
                 break;
             }
@@ -200,10 +200,11 @@ impl RowsCacheKey {
         Some(res)
     }
 
-    /// Cuts a cell search's rows to what a search for `need` rows returns.
+    /// Cuts a cell search's rows to what a search for `need` rows returns; one that asks for no
+    /// size keeps them all, as the engine cuts it to the default limit.
     pub fn fit(&self, res: &mut Response, need: i64) {
         let shown = self.rows_shown(need);
-        if shown >= 0 {
+        if shown > 0 {
             res.hits.truncate(shown as usize);
         }
         res.total = res.hits.len();
@@ -414,6 +415,10 @@ mod tests {
         let mut all = rows(40);
         key.fit(&mut all, -1);
         assert_eq!((all.hits.len(), all.size), (40, -1));
+
+        let mut no_size = rows(40);
+        key.fit(&mut no_size, 0);
+        assert_eq!(no_size.hits.len(), 40);
     }
 
     #[test]

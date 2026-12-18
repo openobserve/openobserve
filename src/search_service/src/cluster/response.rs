@@ -16,8 +16,7 @@
 use std::time::Instant;
 
 use config::{
-    QUERY_WITH_NO_LIMIT, get_config,
-    meta::search::{self, CAPPED_RESULTS_MSG, Response},
+    meta::search::{self, Response},
     metrics::QUERY_PARQUET_CACHE_RATIO,
     utils::{arrow::record_batches_to_json_rows, json},
 };
@@ -25,7 +24,7 @@ use infra::errors::{Error, ErrorCodes, Result};
 
 use crate::{cluster::SearchResult, sql::Sql};
 
-/// Shapes a leader result into a response, cut to the default limit when it asked for no size.
+/// Shapes a leader result into a response; the engine cuts it to the page.
 pub(super) fn build(
     trace_id: &str,
     result: SearchResult,
@@ -54,10 +53,6 @@ pub(super) fn build(
     let took = start.elapsed().as_millis() as usize;
     res.set_histogram_interval(sql.histogram_interval);
     res.set_partial(!partial_err.is_empty(), partial_err);
-    // Cut before the engine's VRL and the usage row, which must both see only the rows returned.
-    if let Some(cap) = default_cap(req.query.size) {
-        cap_rows(&mut res, cap);
-    }
     res.set_total(res.hits.len());
     res.set_took(took);
     res.set_wait_in_queue(wait_in_queue);
@@ -96,56 +91,4 @@ pub(super) fn build(
         res.took,
     );
     Ok(res)
-}
-
-/// The default limit a search of `size` rows is cut to: one that asked for no size, unless it
-/// asked for no limit at all.
-fn default_cap(size: i64) -> Option<usize> {
-    let default_limit = get_config().limit.query_default_limit;
-    (size <= 0 && size > QUERY_WITH_NO_LIMIT && default_limit > 0).then_some(default_limit as usize)
-}
-
-/// Cuts the rows past `cap` and reports the cut; the plan fetches a few more to detect one.
-fn cap_rows(res: &mut Response, cap: usize) {
-    if res.hits.len() <= cap {
-        return;
-    }
-    res.hits.truncate(cap);
-    res.is_partial = true;
-    res.function_error.push(CAPPED_RESULTS_MSG.to_string());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rows(n: usize) -> Response {
-        Response {
-            hits: (0..n).map(|i| json::json!({ "i": i })).collect(),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn only_a_search_without_a_size_is_capped() {
-        let default_limit = get_config().limit.query_default_limit as usize;
-        assert_eq!(default_cap(0), Some(default_limit));
-        assert_eq!(default_cap(-1), Some(default_limit));
-        assert_eq!(default_cap(QUERY_WITH_NO_LIMIT), None);
-        assert_eq!(default_cap(10), None);
-    }
-
-    #[test]
-    fn cap_rows_cuts_only_the_rows_past_the_cap() {
-        let mut under = rows(2);
-        cap_rows(&mut under, 2);
-        assert_eq!(under.hits.len(), 2);
-        assert!(!under.is_partial && under.function_error.is_empty());
-
-        let mut over = rows(3);
-        cap_rows(&mut over, 2);
-        assert_eq!(over.hits.len(), 2);
-        assert!(over.is_partial);
-        assert_eq!(over.function_error, vec![CAPPED_RESULTS_MSG]);
-    }
 }

@@ -30,7 +30,7 @@ use config::{
     cluster::LOCAL_NODE,
     meta::{
         search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response, StreamResponses},
-        self_reporting::usage::UsageType,
+        self_reporting::usage::{RequestStats, UsageType},
     },
     utils::time::now_micros,
 };
@@ -48,7 +48,7 @@ use self::{
 pub use crate::vrl::is_result_array_skip_vrl;
 use crate::{
     cache::rows::RowsCacheKey,
-    cluster::{self, request_stats, search_role},
+    cluster::{self, search_role},
     datafusion::physical_plan::streaming_aggs_exec::state::StreamingAggsSlice,
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -104,7 +104,12 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
+        let started_at = now_micros();
         let mut res = self.search_once(&input.trace_id, &input.req, None).await?;
+        self.cap(&mut res);
+        let fetched = Fetched::Searched(started_at);
+        self.report_usage(&input.trace_id, &input.req, &res, fetched)
+            .await;
         self.run_vrl(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
@@ -164,17 +169,17 @@ impl<'a> PartitionedSearch<'a> {
                 .streaming
                 .as_ref()
                 .map(|run| run.slice(idx, folded && !last));
-            let (mut res, cache_hit_at) = self
+            let (mut res, fetched) = self
                 .fetch_partition(part, &part_trace_id, &part_req, streaming)
                 .await?;
 
+            // Sorted first, so the rows the cap and the page cut drop are the ones the chunk
+            // order puts last.
+            sort_unordered_chunk(&mut res, input.fallback_order_by_col.as_deref());
+            self.cap(&mut res);
+            self.report_usage(&part_trace_id, &part_req, &res, fetched)
+                .await;
             self.cut_to_page(&mut res)?;
-            if let Some(started_at) = cache_hit_at
-                && input.usage.should_report(part_req.search_type)
-            {
-                let streams = &self.finish.all_streams;
-                report_cache_hit(input, streams, &part_trace_id, &part_req, &res, started_at).await;
-            }
             if !self.send_chunk(res, (start_time, end_time)).await {
                 break;
             }
@@ -207,32 +212,32 @@ impl<'a> PartitionedSearch<'a> {
         Ok(())
     }
 
-    /// Reads a cached cell, else searches the partition and caches it when it is whole cells; a
-    /// cell read from the cache also returns when its read started, for its usage row.
+    /// Reads a cached cell, else searches the partition and caches it when it is whole cells.
     async fn fetch_partition(
         &self,
         part: &RowsPartition,
         trace_id: &str,
         req: &Request,
         streaming: Option<StreamingAggsSlice>,
-    ) -> Result<(Response, Option<i64>), infra::errors::Error> {
+    ) -> Result<(Response, Fetched), infra::errors::Error> {
+        let started_at = now_micros();
+        let searched = Fetched::Searched(started_at);
         let Some(key) = &self.rows_cache else {
-            return Ok((self.search_once(trace_id, req, streaming).await?, None));
+            return Ok((self.search_once(trace_id, req, streaming).await?, searched));
         };
 
         let need = req.query.size;
         if let RowsSource::Cached(cells) = &part.source {
-            let started_at = now_micros();
             let start = Instant::now();
             if let Some(mut res) = key.read_cells(cells, need).await {
                 res.set_took(start.elapsed().as_millis() as usize);
                 res.set_trace_id(trace_id.to_string());
-                return Ok((res, Some(started_at)));
+                return Ok((res, Fetched::CacheHit(started_at)));
             }
         }
 
         if part.source == RowsSource::Uncached {
-            return Ok((self.search_once(trace_id, req, streaming).await?, None));
+            return Ok((self.search_once(trace_id, req, streaming).await?, searched));
         }
 
         // Cached cells that miss are searched again as one cell that supersedes them.
@@ -241,10 +246,10 @@ impl<'a> PartitionedSearch<'a> {
         let mut res = self.search_once(trace_id, &cell_req, streaming).await?;
         key.write(part.range, &res);
         key.fit(&mut res, need);
-        Ok((res, None))
+        Ok((res, searched))
     }
 
-    /// Searches one partition; the search writes its usage row.
+    /// Searches one partition.
     async fn search_once(
         &self,
         trace_id: &str,
@@ -258,14 +263,50 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Cuts a partition result down to its share of the requested page.
+    /// Cuts a result past the default limit, before its usage row and the VRL see the rows.
+    fn cap(&mut self, res: &mut Response) {
+        let was_partial = res.is_partial;
+        if self.pagination.cap(res, self.streaming.is_some()) && !was_partial {
+            add_partial_error_message(res);
+        }
+    }
+
+    /// Writes the Search usage row of a result, counting the rows the cap let through.
+    async fn report_usage(&self, trace_id: &str, req: &Request, res: &Response, fetched: Fetched) {
+        let input = self.input;
+        if !input.usage.should_report(req.search_type) {
+            return;
+        }
+
+        let stats = match fetched {
+            Fetched::Searched(_) => RequestStats {
+                size: res.scan_size as f64,
+                scan_files: (res.scan_files > 0).then_some(res.scan_files as i64),
+                cached_ratio: Some(res.cached_ratio),
+                took_wait_in_queue: Some(res.took_detail.wait_in_queue),
+                work_group: res.work_group.clone(),
+                peak_memory_usage: res.peak_memory_usage,
+                ..request_stats(input, trace_id, req, res)
+            },
+            Fetched::CacheHit(_) => request_stats(input, trace_id, req, res),
+        };
+        let num_fn = u16::from(stats.function.is_some());
+        report_request_usage_stats(
+            stats,
+            &input.org_id,
+            &self.finish.all_streams,
+            input.stream_type,
+            UsageType::Search,
+            num_fn,
+            fetched.started_at(),
+        )
+        .await;
+    }
+
+    /// Cuts a partition result down to its share of the requested page. The VRL sees only the
+    /// rows this partition fetched, so the rows it drops are refilled by later partitions alone.
     fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
         let streaming_aggs = self.streaming.is_some();
-
-        // Sorted first, so the cut rows are the ones the chunk order puts last. The VRL sees only
-        // the rows this partition fetched, so the rows it drops are refilled by later partitions
-        // alone.
-        sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
         self.run_vrl(res)?;
         self.pagination.skip(res, streaming_aggs);
         if !streaming_aggs {
@@ -305,6 +346,21 @@ impl<'a> PartitionedSearch<'a> {
                 window,
             )
             .await
+    }
+}
+
+/// Where a partition's result came from, and when reading it started, for its usage row.
+#[derive(Clone, Copy, Debug)]
+enum Fetched {
+    Searched(i64),
+    CacheHit(i64),
+}
+
+impl Fetched {
+    fn started_at(self) -> i64 {
+        match self {
+            Self::Searched(at) | Self::CacheHit(at) => at,
+        }
     }
 }
 
@@ -397,27 +453,29 @@ fn add_partial_error_message(res: &mut Response) {
     }
 }
 
-/// Writes the Search usage row of a partition the row cache served, counting the rows it sent.
-async fn report_cache_hit(
+/// The usage row fields every search of `input` fills, from its request and response.
+fn request_stats(
     input: &SearchInput,
-    all_streams: &str,
     trace_id: &str,
     req: &Request,
     res: &Response,
-    started_at: i64,
-) {
-    let stats = request_stats(input, trace_id, req, res);
-    let num_fn = u16::from(stats.function.is_some());
-    report_request_usage_stats(
-        stats,
-        &input.org_id,
-        all_streams,
-        input.stream_type,
-        UsageType::Search,
-        num_fn,
-        started_at,
-    )
-    .await;
+) -> RequestStats {
+    let query = &req.query;
+    RequestStats {
+        records: res.hits.len() as i64,
+        response_time: res.took as f64,
+        request_body: Some(query.sql.clone()),
+        function: query.query_fn.clone().filter(|f| !f.is_empty()),
+        user_email: input.user_id.clone(),
+        min_ts: Some(query.start_time),
+        max_ts: Some(query.end_time),
+        search_type: req.search_type,
+        search_event_context: req.search_event_context.clone(),
+        trace_id: Some(trace_id.to_string()),
+        result_cache_ratio: Some(res.result_cache_ratio),
+        dashboard_info: input.dashboard_info.clone(),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -425,7 +483,7 @@ mod tests {
     use std::sync::Arc;
 
     use config::meta::{
-        search::{Request, Response, StreamResponses},
+        search::{CAPPED_RESULTS_MSG, Request, Response, StreamResponses},
         stream::StreamType,
     };
     use tokio::sync::mpsc;
@@ -518,6 +576,33 @@ mod tests {
         let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
         assert_eq!(page(array, &[1]), (vec![1, 9], 2));
         assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
+    }
+
+    #[test]
+    fn the_vrl_sees_only_the_rows_the_default_limit_lets_through() {
+        let limit = config::get_config().limit.query_default_limit as usize;
+        let mut req = Request::default();
+        req.query.size = 0;
+        let input = SearchInput::new("t", "org", StreamType::Logs, req);
+        let (tx, _rx) = mpsc::channel(1);
+        let array = "#ResultArray#\n. = append(array!(.), [{\"a\": -1}])";
+        let vrl = SearchVrl::new(Some(array), "default", vec!["logs".to_string()]);
+        let emit = Emitter::new("t".to_string(), tx);
+        let mut run = PartitionedSearch::new(&input, emit, resolved(vrl));
+
+        let mut res = Response {
+            hits: (0..limit + 3)
+                .map(|a| serde_json::json!({ "a": a }))
+                .collect(),
+            ..Default::default()
+        };
+        run.cap(&mut res);
+        run.cut_to_page(&mut res).unwrap();
+        assert_eq!(res.hits.len(), limit + 1);
+        assert_eq!(res.hits[limit]["a"], -1);
+        assert!(res.is_partial);
+        assert!(res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG));
+        assert!(run.pagination.is_full());
     }
 
     #[tokio::test]
