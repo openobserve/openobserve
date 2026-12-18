@@ -15,10 +15,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use config::{
-    datafusion::request::Request,
-    meta::search::{HavingNode, LogicalOperator},
-};
+use config::meta::search::{HavingNode, LogicalOperator};
 use datafusion::{
     common::tree_node::{TreeNode, TreeNodeRecursion, TreeNodeVisitor},
     error::DataFusionError,
@@ -28,7 +25,10 @@ use datafusion::{
 use hashbrown::HashSet;
 
 use crate::{
-    datafusion::context::{SearchContextBuilder, register_table},
+    datafusion::{
+        context::{SearchContextBuilder, register_table},
+        request::Request,
+    },
     sql::{Sql, histogram::handle_histogram},
 };
 

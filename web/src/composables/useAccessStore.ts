@@ -1203,8 +1203,13 @@ function anchorCandidates(): Element[] {
     .reverse();
 }
 
+// A hover-only row control is still in the page once its menu closes, but a card on it never shows.
 function isAnchorable(el: Element): boolean {
-  return el.isConnected && !el.closest(CLOSING_OVERLAY);
+  return (
+    el.isConnected &&
+    !el.closest(CLOSING_OVERLAY) &&
+    (typeof el.checkVisibility !== "function" || el.checkVisibility())
+  );
 }
 
 // Requests from one action share its control: they join the open card; a card for another control sends the open one to the section notice.

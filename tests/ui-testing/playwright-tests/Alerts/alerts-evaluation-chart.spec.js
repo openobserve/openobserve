@@ -284,9 +284,10 @@ test.describe('Alert detail — Evaluation chart query', {
     // Exact shape, because a looser assertion passes on the corrupted output:
     // the comment's tail leaks in as `zo_sql_num from column\nFROM "<stream>"`,
     // which still "contains" the stream and still balances its parens.
+    // One point per 10-minute window over 1h, plus one part-filled window at each end.
     expect(chartSql).toBe(
-      'SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num ' +
-      `FROM "${STREAM}" GROUP BY 1`,
+      "SELECT histogram(_timestamp, '10 minute') AS zo_sql_key, count(*) AS zo_sql_num " +
+      `FROM "${STREAM}" GROUP BY 1 ORDER BY zo_sql_key DESC LIMIT 8`,
     );
     await pm.alertDetailPage.expectNoChartError();
   });

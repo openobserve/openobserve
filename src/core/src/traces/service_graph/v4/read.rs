@@ -19,6 +19,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     future::Future,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 use config::meta::{
@@ -28,6 +29,7 @@ use config::meta::{
         slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     },
 };
+use promql_parser::util::display_duration;
 use promql_service::search::CallerKind;
 
 use super::{
@@ -819,18 +821,25 @@ fn edge_by(by_env: bool) -> &'static str {
     if by_env { EDGE_BY_ENV } else { EDGE_BY }
 }
 
+/// A bare `<n>ms` range stops parsing past `u32::MAX` ms (~49 days); larger units do not.
+fn range_selector(range_ms: i64) -> String {
+    display_duration(&Duration::from_millis(range_ms.unsigned_abs()))
+}
+
 /// Grouped by `trace_stream` too so the per-stream split can pick a node's stream.
 fn q_requests(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by ({}, {LABEL_TRACE_STREAM}) (increase({}[{range_ms}ms]))",
+        "sum by ({}, {LABEL_TRACE_STREAM}) (increase({}[{range}]))",
         edge_by(by_env),
         selector(M_REQUEST_TOTAL, edge_matcher)
     )
 }
 
 fn q_failed(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by ({}) (increase({}[{range_ms}ms]))",
+        "sum by ({}) (increase({}[{range}]))",
         edge_by(by_env),
         selector(M_REQUEST_FAILED_TOTAL, edge_matcher)
     )
@@ -843,37 +852,42 @@ fn quantiles_of(buckets: &str) -> String {
 }
 
 fn q_client_quantiles(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     quantiles_of(&format!(
-        "sum by (le, {}) (rate({}[{range_ms}ms]))",
+        "sum by (le, {}) (rate({}[{range}]))",
         edge_by(by_env),
         selector(&format!("{M_CLIENT_SECONDS}_bucket"), edge_matcher)
     ))
 }
 
 fn q_server_quantiles(node_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     quantiles_of(&format!(
-        "sum by (le, server) (rate({}[{range_ms}ms]))",
+        "sum by (le, server) (rate({}[{range}]))",
         selector(&format!("{M_SERVER_SECONDS}_bucket"), node_matcher)
     ))
 }
 
 fn q_server_count(node_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by (server, {LABEL_TRACE_STREAM}) (increase({}[{range_ms}ms]))",
+        "sum by (server, {LABEL_TRACE_STREAM}) (increase({}[{range}]))",
         selector(&format!("{M_SERVER_SECONDS}_count"), node_matcher)
     )
 }
 
 fn q_server_failed(node_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by (server) (increase({}[{range_ms}ms]))",
+        "sum by (server) (increase({}[{range}]))",
         selector(M_SERVER_FAILED_TOTAL, node_matcher)
     )
 }
 
 fn q_unresolved(node_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by (reason) (increase({}[{range_ms}ms]))",
+        "sum by (reason) (increase({}[{range}]))",
         selector(M_UNRESOLVED_TOTAL, node_matcher)
     )
 }
@@ -887,28 +901,31 @@ fn q_processed(node_matcher: &str) -> String {
 
 /// The gauge's `server` is the agent of the Q4 edge it rides on.
 fn q_instances(edge_matcher: &str, by_env: bool, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     let by = if by_env {
         "server, agent_env"
     } else {
         "server"
     };
     format!(
-        "sum by ({by}) (max_over_time({}[{range_ms}ms]))",
+        "sum by ({by}) (max_over_time({}[{range}]))",
         selector(M_AGENT_INSTANCES, edge_matcher)
     )
 }
 
 /// Grouped, not matched: the writer omits an empty `connection_type` and `=""` skips null rows.
 fn q_org_inbound(org_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by (server, connection_type) (increase({}[{range_ms}ms]))",
+        "sum by (server, connection_type) (increase({}[{range}]))",
         selector(M_REQUEST_TOTAL, org_matcher)
     )
 }
 
 fn q_org_server_count(org_matcher: &str, range_ms: i64) -> String {
+    let range = range_selector(range_ms);
     format!(
-        "sum by (server) (increase({}[{range_ms}ms]))",
+        "sum by (server) (increase({}[{range}]))",
         selector(&format!("{M_SERVER_SECONDS}_count"), org_matcher)
     )
 }
@@ -1825,27 +1842,27 @@ mod tests {
     fn test_builders_without_matcher() {
         assert_eq!(
             q_requests("", false, 60_000),
-            "sum by (client, client_type, server, connection_type, trace_stream) (increase(traces_service_graph_request_total[60000ms]))"
+            "sum by (client, client_type, server, connection_type, trace_stream) (increase(traces_service_graph_request_total[1m]))"
         );
         assert_eq!(
             q_failed("", false, 60_000),
-            "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total[60000ms]))"
+            "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total[1m]))"
         );
         assert_eq!(
             q_client_quantiles("", false, 60_000),
-            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket[1m])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_quantiles("", 60_000),
-            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket[1m])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_count("", 60_000),
-            "sum by (server, trace_stream) (increase(traces_service_graph_request_server_seconds_count[60000ms]))"
+            "sum by (server, trace_stream) (increase(traces_service_graph_request_server_seconds_count[1m]))"
         );
         assert_eq!(
             q_unresolved("", 60_000),
-            "sum by (reason) (increase(traces_service_graph_unresolved_total[60000ms]))"
+            "sum by (reason) (increase(traces_service_graph_unresolved_total[1m]))"
         );
         assert_eq!(
             q_processed(""),
@@ -1853,19 +1870,19 @@ mod tests {
         );
         assert_eq!(
             q_instances("", false, 60_000),
-            "sum by (server) (max_over_time(traces_service_graph_agent_instances[60000ms]))"
+            "sum by (server) (max_over_time(traces_service_graph_agent_instances[1m]))"
         );
         assert_eq!(
             q_org_inbound("", 60_000),
-            "sum by (server, connection_type) (increase(traces_service_graph_request_total[60000ms]))"
+            "sum by (server, connection_type) (increase(traces_service_graph_request_total[1m]))"
         );
         assert_eq!(
             q_org_server_count("", 60_000),
-            "sum by (server) (increase(traces_service_graph_request_server_seconds_count[60000ms]))"
+            "sum by (server) (increase(traces_service_graph_request_server_seconds_count[1m]))"
         );
         assert_eq!(
             q_org_server_count(V4_ONLY, 60_000),
-            "sum by (server) (increase(traces_service_graph_request_server_seconds_count{trace_stream!=\"\"}[60000ms]))"
+            "sum by (server) (increase(traces_service_graph_request_server_seconds_count{trace_stream!=\"\"}[1m]))"
         );
     }
 
@@ -1873,27 +1890,27 @@ mod tests {
     fn test_builders_with_trace_stream_matcher() {
         assert_eq!(
             q_requests(M, false, 3_600_000),
-            "sum by (client, client_type, server, connection_type, trace_stream) (increase(traces_service_graph_request_total{trace_stream=\"default\"}[3600000ms]))"
+            "sum by (client, client_type, server, connection_type, trace_stream) (increase(traces_service_graph_request_total{trace_stream=\"default\"}[1h]))"
         );
         assert_eq!(
             q_failed(M, false, 3_600_000),
-            "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\"}[3600000ms]))"
+            "sum by (client, client_type, server, connection_type) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\"}[1h]))"
         );
         assert_eq!(
             q_client_quantiles(M, false, 3_600_000),
-            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\"}[3600000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\"}[1h])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_quantiles(M, 3_600_000),
-            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket{trace_stream=\"default\"}[3600000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, server) (rate(traces_service_graph_request_server_seconds_bucket{trace_stream=\"default\"}[1h])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_server_count(M, 3_600_000),
-            "sum by (server, trace_stream) (increase(traces_service_graph_request_server_seconds_count{trace_stream=\"default\"}[3600000ms]))"
+            "sum by (server, trace_stream) (increase(traces_service_graph_request_server_seconds_count{trace_stream=\"default\"}[1h]))"
         );
         assert_eq!(
             q_unresolved(M, 3_600_000),
-            "sum by (reason) (increase(traces_service_graph_unresolved_total{trace_stream=\"default\"}[3600000ms]))"
+            "sum by (reason) (increase(traces_service_graph_unresolved_total{trace_stream=\"default\"}[1h]))"
         );
         assert_eq!(
             q_processed(M),
@@ -1901,43 +1918,53 @@ mod tests {
         );
         assert_eq!(
             q_instances(M, false, 3_600_000),
-            "sum by (server) (max_over_time(traces_service_graph_agent_instances{trace_stream=\"default\"}[3600000ms]))"
+            "sum by (server) (max_over_time(traces_service_graph_agent_instances{trace_stream=\"default\"}[1h]))"
         );
+    }
+
+    #[test]
+    fn test_range_past_u32_millis_parses() {
+        for ms in [60_001, 96_635_712_786] {
+            let parsed = promql_parser::util::parse_duration(&range_selector(ms));
+            assert_eq!(parsed, Ok(Duration::from_millis(ms as u64)));
+            let q = q_requests("", false, ms);
+            assert!(promql_parser::parser::parse(&q).is_ok(), "{q}");
+        }
     }
 
     #[test]
     fn test_edge_builders_with_agent_env_and_both_matchers() {
         assert_eq!(
             q_requests(ENV, true, 60_000),
-            "sum by (client, client_type, server, connection_type, agent_env, trace_stream) (increase(traces_service_graph_request_total{agent_env=\"prod\"}[60000ms]))"
+            "sum by (client, client_type, server, connection_type, agent_env, trace_stream) (increase(traces_service_graph_request_total{agent_env=\"prod\"}[1m]))"
         );
         assert_eq!(
             q_failed(ENV, true, 60_000),
-            "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{agent_env=\"prod\"}[60000ms]))"
+            "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{agent_env=\"prod\"}[1m]))"
         );
         assert_eq!(
             q_client_quantiles(ENV, true, 60_000),
-            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{agent_env=\"prod\"}[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{agent_env=\"prod\"}[1m])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_instances(ENV, true, 60_000),
-            "sum by (server, agent_env) (max_over_time(traces_service_graph_agent_instances{agent_env=\"prod\"}[60000ms]))"
+            "sum by (server, agent_env) (max_over_time(traces_service_graph_agent_instances{agent_env=\"prod\"}[1m]))"
         );
         assert_eq!(
             q_requests(BOTH, true, 60_000),
-            "sum by (client, client_type, server, connection_type, agent_env, trace_stream) (increase(traces_service_graph_request_total{trace_stream=\"default\",agent_env=\"prod\"}[60000ms]))"
+            "sum by (client, client_type, server, connection_type, agent_env, trace_stream) (increase(traces_service_graph_request_total{trace_stream=\"default\",agent_env=\"prod\"}[1m]))"
         );
         assert_eq!(
             q_failed(BOTH, true, 60_000),
-            "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\",agent_env=\"prod\"}[60000ms]))"
+            "sum by (client, client_type, server, connection_type, agent_env) (increase(traces_service_graph_request_failed_total{trace_stream=\"default\",agent_env=\"prod\"}[1m]))"
         );
         assert_eq!(
             q_client_quantiles(BOTH, true, 60_000),
-            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\",agent_env=\"prod\"}[60000ms])), \"quantile\", 0.5, 0.95, 0.99)"
+            "histogram_quantiles(sum by (le, client, client_type, server, connection_type, agent_env) (rate(traces_service_graph_request_client_seconds_bucket{trace_stream=\"default\",agent_env=\"prod\"}[1m])), \"quantile\", 0.5, 0.95, 0.99)"
         );
         assert_eq!(
             q_instances(BOTH, true, 60_000),
-            "sum by (server, agent_env) (max_over_time(traces_service_graph_agent_instances{trace_stream=\"default\",agent_env=\"prod\"}[60000ms]))"
+            "sum by (server, agent_env) (max_over_time(traces_service_graph_agent_instances{trace_stream=\"default\",agent_env=\"prod\"}[1m]))"
         );
     }
 
@@ -2105,7 +2132,7 @@ mod tests {
         assert_eq!(plan[IDX_SERVER_FAILED].0, q_server_failed(M, 60_000));
         assert_eq!(
             q_server_failed("", 60_000),
-            "sum by (server) (increase(traces_service_graph_request_server_failed_total[60000ms]))"
+            "sum by (server) (increase(traces_service_graph_request_server_failed_total[1m]))"
         );
         assert_eq!(plan[IDX_UNRESOLVED].0, q_unresolved(M, 60_000));
         assert_eq!(plan[IDX_INSTANCES].0, q_instances(BOTH, true, 60_000));
@@ -2144,7 +2171,7 @@ mod tests {
         assert_eq!(queries.len(), ISSUED_UNFILTERED);
         assert!(input.node_only_services);
         assert!(queries.iter().all(|(q, _)| q.contains(V4_ONLY)));
-        assert!(queries.iter().all(|(q, _)| !q.contains("[60000ms]")));
+        assert!(queries.iter().all(|(q, _)| !q.contains("[1m]")));
         assert_eq!(
             queries
                 .iter()
@@ -3167,7 +3194,7 @@ mod tests {
         );
         let collector = q_neighbourhood(&filter(None, None), &services, false).unwrap();
         assert!(collector.iter().all(|q| !q.contains(V4_ONLY)));
-        assert!(collector[0].contains("{trace_stream=\"\",client=~\"b\"}[86400001ms]"));
+        assert!(collector[0].contains("{trace_stream=\"\",client=~\"b\"}[1d1ms]"));
         let by_env = q_neighbourhood(&filter(None, Some("prod")), &services, true).unwrap();
         assert!(by_env[1].starts_with(&format!("sum by ({EDGE_BY_ENV}, trace_stream)")));
     }

@@ -590,7 +590,7 @@ pub async fn move_to_folder(
     )
     .await;
     for ((moved, _), from) in moves.iter().zip(&froms).take(written) {
-        access::reparent(&moved.id, from, &folder_id).await;
+        access::reparent(org, &moved.id, from, &folder_id).await;
     }
     outcome
 }

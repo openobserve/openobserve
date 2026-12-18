@@ -436,6 +436,8 @@ const hoveredCellKey = ref<string | null>(null);
 const activeCellKey = computed(() => (staleDimmed.value ? null : hoveredCellKey.value));
 let cellActionTimer: ReturnType<typeof setTimeout> | null = null;
 function setActiveCell(key: string | null): void {
+  // Scroll events repeat the clear; restarting its timer would keep the bar up for the whole scroll.
+  if (key === null && cellActionTimer) return;
   if (cellActionTimer) {
     clearTimeout(cellActionTimer);
     cellActionTimer = null;

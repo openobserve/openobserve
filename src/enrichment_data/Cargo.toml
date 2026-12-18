@@ -35,6 +35,7 @@ multer.workspace = true
 o2_enterprise = { workspace = true, optional = true, default-features = false }
 parquet.workspace = true
 proto.workspace = true
+search.workspace = true
 rayon.workspace = true
 reqwest.workspace = true
 schema.workspace = true
