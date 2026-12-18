@@ -1868,26 +1868,6 @@ pub async fn get_incident_rca_live_stream(
 
 /// Get incident events timeline
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentEvents",
-    summary = "Get the event timeline of an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get the event timeline of an incident", "category": "alerts"}))
-    )
-)]
 pub async fn get_incident_events(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1944,26 +1924,6 @@ pub async fn get_incident_events(
 
 /// Get incident events timeline (OSS)
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentEvents",
-    summary = "Get the event timeline of an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_incident_events(_path: Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
