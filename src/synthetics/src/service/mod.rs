@@ -89,10 +89,24 @@ pub(crate) async fn remove_ownership(_org: &str, _obj: &str, _parent: &str, _par
 pub(crate) async fn remove_object_grants(_org: &str, _object: &str) {}
 
 #[cfg(not(feature = "enterprise"))]
-pub(crate) async fn set_parent_relation(_id: &str, _ty: &str, _parent: &str, _parent_ty: &str) {}
+pub(crate) async fn set_parent_relation(
+    _org: &str,
+    _id: &str,
+    _ty: &str,
+    _parent: &str,
+    _parent_ty: &str,
+) {
+}
 
 #[cfg(not(feature = "enterprise"))]
-pub(crate) async fn remove_parent_relation(_id: &str, _ty: &str, _parent: &str, _parent_ty: &str) {}
+pub(crate) async fn remove_parent_relation(
+    _org: &str,
+    _id: &str,
+    _ty: &str,
+    _parent: &str,
+    _parent_ty: &str,
+) {
+}
 
 pub mod checks;
 pub mod composition;

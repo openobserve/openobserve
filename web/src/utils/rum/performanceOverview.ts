@@ -420,12 +420,13 @@ const kpiAggs = (ctx: QueryCtx): string[] => {
 // Totals and frustration for both windows, plus per-version release sessions when withRelease, in one scan.
 export const kpiSql = (ctx: QueryCtx, splitAtUs: number, withRelease: boolean): string => {
   const rel = withRelease && has(ctx, "version");
+  const relCols = [...(has(ctx, "service") ? ["service"] : []), "version"];
   const cols = [
     "_timestamp",
     "type",
     "session_id",
     ...["error_id", "error_handling", "action_frustration_type"].filter((c) => has(ctx, c)),
-    ...(rel ? ["version"] : []),
+    ...(rel ? relCols : []),
   ];
   const aggs = [
     ...kpiAggs(ctx),
@@ -434,7 +435,7 @@ export const kpiSql = (ctx: QueryCtx, splitAtUs: number, withRelease: boolean): 
   return (
     `WITH e AS (SELECT ${windowFlag(splitAtUs)} AS w, ${cols.join(", ")} FROM "_rumdata" WHERE ${scopeWhere(ctx)}) ` +
     (rel
-      ? `SELECT w, version, GROUPING(version) AS gv, ${aggs.join(", ")} FROM e GROUP BY GROUPING SETS ((w), (w, version)) ORDER BY gv DESC, w DESC, first_seen DESC LIMIT 1000`
+      ? `SELECT w, ${relCols.join(", ")}, GROUPING(version) AS gv, ${aggs.join(", ")} FROM e GROUP BY GROUPING SETS ((w), (w, ${relCols.join(", ")})) ORDER BY gv DESC, w DESC, first_seen DESC LIMIT 1000`
       : `SELECT w, ${aggs.join(", ")} FROM e GROUP BY w ORDER BY w DESC LIMIT 2`)
   );
 };
@@ -446,19 +447,36 @@ export const windowRow = (
 ): Record<string, unknown> | undefined =>
   rows.find((r) => toNum(r.w) === w && (r.gv === undefined || toNum(r.gv) === 1));
 
-// The two latest versions in the current window, as releaseSessionsSql would return them.
+// Versions only compare within one service: the busiest one that has two versions, else the busiest.
+const pickRelease = (rows: Record<string, unknown>[]): Record<string, unknown>[] => {
+  const byService = new Map<string, Record<string, unknown>[]>();
+  rows.forEach((r) => {
+    const key = String(r.service ?? "");
+    byService.set(key, [...(byService.get(key) ?? []), r]);
+  });
+  const sessionsOf = (group: Record<string, unknown>[]) =>
+    group.reduce((sum, r) => sum + toNum(r.sessions), 0);
+  const groups = [...byService.values()].sort((a, b) => sessionsOf(b) - sessionsOf(a));
+  const chosen = groups.find((g) => g.length >= 2) ?? groups[0] ?? [];
+  return [...chosen].sort((a, b) => toNum(b.first_seen) - toNum(a.first_seen)).slice(0, 2);
+};
+
+// The two latest versions of one service in the current window, as releaseSessionsSql would return them.
 export const releaseRowsFromKpi = (rows: Record<string, unknown>[]): Record<string, unknown>[] =>
-  rows
-    .filter(
+  pickRelease(
+    rows.filter(
       (r) =>
         toNum(r.gv) === 0 &&
         toNum(r.w) === 1 &&
         String(r.version ?? "") !== "" &&
         r.first_seen !== null &&
         r.first_seen !== undefined,
-    )
-    .sort((a, b) => toNum(b.first_seen) - toNum(a.first_seen))
-    .slice(0, 2);
+    ),
+  );
+
+export const releaseRowsFromSessions = (
+  rows: Record<string, unknown>[],
+): Record<string, unknown>[] => pickRelease(rows.filter((r) => String(r.version ?? "") !== ""));
 
 export const seriesSql = (ctx: QueryCtx, interval: string): string => {
   const errId = has(ctx, "error_id") ? "error_id" : "CAST(NULL AS VARCHAR)";
@@ -486,13 +504,16 @@ export const chartSql = (ctx: QueryCtx, interval: string): string => {
 export const intervalFromKey = (key: string | null | undefined): string | null =>
   /histogram\(_timestamp, '([^']+)'\)/.exec(key ?? "")?.[1] ?? null;
 
-export const releaseSessionsSql = (ctx: QueryCtx): string | null =>
-  has(ctx, "version")
-    ? `SELECT version, MIN(_timestamp) AS first_seen, COUNT(DISTINCT session_id) AS sessions, ` +
-      `COUNT(DISTINCT CASE WHEN type = 'error' THEN session_id END) AS err_sessions ` +
-      `FROM "_rumdata" WHERE version IS NOT NULL AND version <> '' AND session_id IS NOT NULL AND ${scopeWhere({ ...ctx, filters: { ...ctx.filters, version: [] } })} ` +
-      `GROUP BY version ORDER BY first_seen DESC LIMIT 2`
-    : null;
+export const releaseSessionsSql = (ctx: QueryCtx): string | null => {
+  if (!has(ctx, "version")) return null;
+  const keys = has(ctx, "service") ? "service, version" : "version";
+  return (
+    `SELECT ${keys}, MIN(_timestamp) AS first_seen, COUNT(DISTINCT session_id) AS sessions, ` +
+    `COUNT(DISTINCT CASE WHEN type = 'error' THEN session_id END) AS err_sessions ` +
+    `FROM "_rumdata" WHERE version IS NOT NULL AND version <> '' AND session_id IS NOT NULL AND ${scopeWhere({ ...ctx, filters: { ...ctx.filters, version: [] } })} ` +
+    `GROUP BY ${keys} ORDER BY first_seen DESC LIMIT 500`
+  );
+};
 
 export const releaseVitalsSql = (ctx: QueryCtx, versions: string[]): string | null =>
   has(ctx, "version") && versions.length
@@ -596,6 +617,8 @@ export const pageFilter = (path: string, schema: Set<string>, column = "view_url
   `${urlPrefilter(path, column)} AND ${pageKeyExpr(column, schemaRecord(schema))} = ${sqlLiteral(path)}`;
 
 export const versionFilter = (version: string): string => `version=${sqlLiteral(version)}`;
+
+export const serviceFilter = (service: string): string => `service=${sqlLiteral(service)}`;
 
 export const andFilters = (...parts: (string | null | undefined)[]): string =>
   parts.filter(Boolean).join(" AND ");

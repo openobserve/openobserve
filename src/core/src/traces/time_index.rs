@@ -331,9 +331,10 @@ mod tests {
             infra::file_list::stream_key_violation(org_id, StreamType::Traces, &source).is_none()
         );
         let index_stream = get_trace_time_index_stream_name(&source);
-        let bounded =
+        assert!(
             infra::file_list::stream_key_violation(org_id, StreamType::Metadata, &index_stream)
-                .is_some();
+                .is_some()
+        );
 
         write(
             org_id,
@@ -342,10 +343,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            infra::schema::exists(org_id, StreamType::Metadata, &index_stream).await,
-            !bounded
-        );
+        assert!(!infra::schema::exists(org_id, StreamType::Metadata, &index_stream).await);
     }
 
     #[test]

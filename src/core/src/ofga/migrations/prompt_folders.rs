@@ -107,6 +107,7 @@ pub async fn migrate_prompt_folders<C: ConnectionTrait>(db: &C) -> Result<(), an
                 continue;
             };
             authorizer::authz::get_parent_tuple(
+                &prompt.org_id,
                 folder_slug,
                 prompt_folders_type,
                 &object,

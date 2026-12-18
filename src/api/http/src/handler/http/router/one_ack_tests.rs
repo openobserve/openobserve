@@ -1594,12 +1594,13 @@ async fn openfga_edit_on_any_alert_of_an_incident_admits() {
     let only = |id: String| {
         move |t: ack::AckTarget| {
             let id = id.clone();
-            async move { t.alert_id == id }
+            async move { Ok(t.alert_id == id) }
         }
     };
-    assert!(ack::may_edit_any_alert_with(&problem, only(second.clone())).await);
-    assert!(ack::may_edit_any_alert_with(&problem, only(first.clone())).await);
-    assert!(!ack::may_edit_any_alert_with(&problem, only("none".into())).await);
+    let admits = |id: String| ack::try_may_edit_any_alert_with(&problem, only(id));
+    assert!(matches!(admits(second.clone()).await, Ok(true)));
+    assert!(matches!(admits(first.clone()).await, Ok(true)));
+    assert!(matches!(admits("none".into()).await, Ok(false)));
 }
 
 /// Presses Resolve as an admin on the page route (UI, bulk, Slack), incident PATCH or phone key 6.
