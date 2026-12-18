@@ -1125,6 +1125,8 @@ export default defineComponent({
           refresh: "0",
           query: "",
           type: "stream_explorer",
+          // An enrichment table's only interesting field is _timestamp, so quick mode would select just that.
+          quick_mode: "false",
           org_identifier: store.state.selectedOrganization.identifier,
           ...timestamps,
         },
