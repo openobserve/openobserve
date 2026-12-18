@@ -45,12 +45,27 @@ use o2_enterprise::enterprise::alerts::{
 use search_service::input::SearchInput;
 use serde_json::Value;
 
-use crate::traces::service_graph::v4::read::{instant_fetched, q_host_reports};
+use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
 /// Stage 5: the hosts the drawn services run on, then those hosts' liveness; the linker reads
 /// nothing here, and `asked` are the hosts the anchor reads already looked up.
 pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, asked: &[String]) -> AroundFacts {
+    let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
+    read_around_when(scope, drawn, asked, present).await
+}
+
+/// `host_load_present` is only awaited after the cheap guards, so the lookup runs when a scan
+/// would.
+async fn read_around_when(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    asked: &[String],
+    host_load_present: impl Future<Output = bool>,
+) -> AroundFacts {
     if scope.reader == Reader::Linker || !scope.allowed.host_metrics || drawn.names.is_empty() {
+        return AroundFacts::default();
+    }
+    if !host_load_present.await {
         return AroundFacts::default();
     }
     let host_services = read_placement(scope, &Query::Around(&drawn.names)).await;
@@ -505,7 +520,13 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
-        let facts = read_around(&scope, &drawn(&["orders"], true), &[]).await;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], true),
+            &[],
+            std::future::ready(true),
+        )
+        .await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert!(facts.notes.is_empty());
         let tally = scope.tally(&Query::Around(&[]));
@@ -513,11 +534,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stage_5_without_a_host_load_stream_runs_no_scan_and_adds_no_note() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Request, true));
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], true),
+            &[],
+            std::future::ready(false),
+        )
+        .await;
+        assert!(facts.host_services.is_empty() && facts.notes.is_empty());
+        let tally = scope.tally(&Query::Around(&[]));
+        assert_eq!(tally.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!shared.budget.is_spent());
+    }
+
+    #[tokio::test]
+    async fn the_host_load_lookup_waits_for_the_cheap_guards() {
+        let asked = std::cell::Cell::new(false);
+        let lookup = async {
+            asked.set(true);
+            true
+        };
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope(&shared, &streams, (Reader::Linker, true));
+        read_around_when(&scope, &drawn(&["orders"], false), &[], lookup).await;
+        assert!(!asked.get());
+    }
+
+    #[tokio::test]
     async fn stage_5_with_nothing_drawn_reads_nothing_and_says_nothing() {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope_with(&shared, &streams, (Reader::Request, false, true));
-        let facts = read_around(&scope, &drawn(&[], false), &[]).await;
+        let facts =
+            read_around_when(&scope, &drawn(&[], false), &[], std::future::ready(true)).await;
         assert!(facts.host_services.is_empty() && facts.notes.is_empty());
     }
 
@@ -526,7 +580,13 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope_with(&shared, &streams, (Reader::Request, false, true));
-        let facts = read_around(&scope, &drawn(&["orders"], true), &[]).await;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], true),
+            &[],
+            std::future::ready(true),
+        )
+        .await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert_eq!(
             facts.notes,
@@ -540,7 +600,13 @@ mod tests {
         assert!(!shared.budget.take(usize::MAX));
         let streams = vec!["default".to_string()];
         let scope = around_scope(&shared, &streams, (Reader::Request, true));
-        let facts = read_around(&scope, &drawn(&["orders"], false), &[]).await;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &[],
+            std::future::ready(true),
+        )
+        .await;
         assert!(facts.host_services.is_empty());
         assert_eq!(facts.notes, ["infra:host_services_partial"]);
     }
