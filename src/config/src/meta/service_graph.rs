@@ -207,7 +207,7 @@ pub struct TopologyInput {
 }
 
 /// One time-series data point in an edge latency trend
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct EdgeTrendDataPoint {
     pub timestamp: i64,
     pub p50_latency_ns: u64,
@@ -218,7 +218,7 @@ pub struct EdgeTrendDataPoint {
 }
 
 /// Response for the edge latency history endpoint.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct EdgeTrendResponse {
     pub data_points: Vec<EdgeTrendDataPoint>,
 }
