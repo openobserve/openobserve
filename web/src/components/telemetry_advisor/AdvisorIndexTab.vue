@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        {{ t(`telemetryAdvisor.kind.${row.kind}`) }}
       </template>
       <template #cell-field="{ row }">
         <OText variant="mono">{{ row.field }}</OText>
@@ -72,6 +72,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="text-text-secondary">
           {{ effects[row.kind] }}
         </span>
+      </template>
+      <template #cell-open="{ row }">
+        <OButton
+          variant="outline"
+          size="xs"
+          :data-test="`telemetry-advisor-index-open-${row.field}`"
+          @click="openAdvice(row)"
+        >
+          {{
+            isQueryAdvice(row)
+              ? t("telemetryAdvisor.actions.openLogs")
+              : t("telemetryAdvisor.index.openSettings")
+          }}
+        </OButton>
       </template>
       <template #empty>
         <OEmptyState size="inline" icon="info" :title="t('telemetryAdvisor.index.empty')" />
@@ -93,7 +107,6 @@ import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/O
 import OText from "@/lib/core/Typography/OText.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -165,6 +178,7 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   { id: "field", header: t("telemetryAdvisor.columns.field"), size: 180 },
   { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 380 },
   { id: "effect", header: t("telemetryAdvisor.columns.effect"), size: 220 },
+  { id: "open", header: raw(""), size: 180 },
   { id: "actions", header: raw(""), isAction: true },
 ]);
 
@@ -172,22 +186,13 @@ const ignoring = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
 const isQueryAdvice = (row: FindingView) =>
   row.kind === "query_use_str_match" || row.kind === "query_use_match_all";
+const openAdvice = (row: FindingView) =>
+  router.push(
+    isQueryAdvice(row)
+      ? logsLocation(orgId.value, props.stream)
+      : streamSettingsLocation(orgId.value, props.streamType, props.stream),
+  );
 const rowActions = computed(() => [
-  {
-    id: "settings",
-    label: t("telemetryAdvisor.actions.streamSettings"),
-    icon: "tune" as const,
-    visible: (row: FindingView) => !isQueryAdvice(row),
-    onSelect: () =>
-      router.push(streamSettingsLocation(orgId.value, props.streamType, props.stream)),
-  },
-  {
-    id: "logs",
-    label: t("telemetryAdvisor.actions.openLogs"),
-    icon: "search" as const,
-    visible: isQueryAdvice,
-    onSelect: () => router.push(logsLocation(orgId.value, props.stream)),
-  },
   {
     id: "ignore",
     label: t("telemetryAdvisor.actions.ignore"),

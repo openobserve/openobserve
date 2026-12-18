@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <OPopover v-model:open="open" side="bottom" align="end" :aria-label="label">
+  <OPopover v-model:open="open" side="top" align="end" :aria-label="label">
     <template #trigger>
       <OButton
         variant="outline"
@@ -28,7 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
     <div
-      class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-3 leading-5"
+      class="flex w-96 max-w-[calc(100vw-1.5rem)] flex-col gap-2 p-3 *:leading-normal"
       :data-test="`${dataTest}-text`"
     >
       <slot />

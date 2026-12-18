@@ -88,7 +88,7 @@ import analytics from "@/services/product_analytics";
 import type { RedactionApplyAt, RedactionPolicy } from "./advisorRedaction";
 
 const props = defineProps<{ open: boolean; finding: FindingView }>();
-const emit = defineEmits<{ "update:open": [boolean] }>();
+const emit = defineEmits<{ "update:open": [boolean]; saved: [FindingView] }>();
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -122,18 +122,20 @@ const applyAtOptions = computed(() => [
 ]);
 
 async function submit(values: RedactionForm) {
+  const finding = props.finding;
   try {
     await configure.mutateAsync({
-      stream: props.finding.stream_name,
-      field: props.finding.field,
-      patternName: props.finding.pattern_name ?? "",
-      patternId: props.finding.pattern_id ?? "",
-      patternRegex: props.finding.pattern_regex ?? "",
+      stream: finding.stream_name,
+      field: finding.field,
+      patternName: finding.pattern_name ?? "",
+      patternId: finding.pattern_id ?? "",
+      patternRegex: finding.pattern_regex ?? "",
       policy: values.policy,
       applyAt: values.applyAt,
     });
     analytics.track("telemetry_advisor_redaction_configured", { policy: values.policy });
     toast({ message: t("telemetryAdvisor.redaction.done"), variant: "success" });
+    emit("saved", finding);
     emit("update:open", false);
   } catch (error) {
     toast({

@@ -35,7 +35,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @pagination-change="onPageChange"
     >
       <template #toolbar>
-        <OText variant="meta" class="min-h-8.5 min-w-0 flex-1 content-center">{{ coverage }}</OText>
+        <OText variant="meta" wrap class="min-h-8.5 min-w-0 flex-1 content-center">
+          {{ coverage }} {{ raw("·") }}
+          <span data-test="telemetry-advisor-sensitive-not-proof">{{
+            t("telemetryAdvisor.sensitive.notProof")
+          }}</span>
+        </OText>
       </template>
       <template #toolbar-trailing>
         <OButton
@@ -52,12 +57,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :label="t('telemetryAdvisor.sensitive.about')"
           data-test="telemetry-advisor-sensitive-about"
         >
-          <OText variant="meta" as="p">{{ t("telemetryAdvisor.sensitive.caveat") }}</OText>
+          <OText variant="meta" as="p">{{ t("telemetryAdvisor.sensitive.method") }}</OText>
           <OText variant="meta" as="p">{{ t("telemetryAdvisor.sensitive.note") }}</OText>
         </AdvisorAboutButton>
       </template>
       <template #cell-stream="{ row }">
-        <ONameLinkCell :to="streamLocation(orgId, row.stream_type, row.stream_name, 'sensitive')">
+        <!-- The router ignores the query when it marks a link current, so every stream link would match. -->
+        <ONameLinkCell
+          :to="streamLocation(orgId, row.stream_type, row.stream_name, 'sensitive')"
+          aria-current="false"
+        >
           {{ row.stream_name }}
         </ONameLinkCell>
       </template>
@@ -65,7 +74,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OText variant="mono">{{ row.field }}</OText>
       </template>
       <template #cell-evidence="{ row }">
-        {{ raw(row.evidence) }}
+        <span class="line-clamp-2 whitespace-normal" data-o2-cell-clip>{{
+          raw(row.evidence)
+        }}</span>
+      </template>
+      <template #row-actions="{ row, index }">
+        <span class="inline-flex items-center gap-1">
+          <OTag
+            v-if="redactionSet.has(redactionKey(row))"
+            variant="success-soft"
+            size="sm"
+            data-test="telemetry-advisor-sensitive-redaction-set"
+          >
+            {{ t("telemetryAdvisor.sensitive.redactionSet") }}
+            <OTooltip side="left" :content="t('telemetryAdvisor.sensitive.redactionSetHelp')" />
+          </OTag>
+          <OButton
+            v-else
+            variant="outline"
+            size="xs"
+            data-test="o2-table-row-action-redact"
+            @click.stop="openRedaction(row)"
+          >
+            {{ t("regex_patterns.redact") }}
+          </OButton>
+          <OTableRowActions :actions="rowActions" :row="row" :index="index" />
+        </span>
       </template>
       <template #empty>
         <OEmptyState
@@ -81,9 +115,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="selected" v-model:open="ignoreOpen" :finding="selected" />
-    <AdvisorRedactionDialog v-if="selected" v-model:open="redactOpen" :finding="selected" />
+    <AdvisorRedactionDialog
+      v-if="selected"
+      v-model:open="redactOpen"
+      :finding="selected"
+      @saved="redactionSet.add(redactionKey($event))"
+    />
   </div>
 </template>
+
+<script lang="ts">
+import { reactive } from "vue";
+
+// No field of a finding says a redaction was saved, so the mark lives until the page reloads.
+const redactionSet = reactive(new Set<string>());
+</script>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
@@ -91,8 +137,10 @@ import { useRouter } from "vue-router";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
+import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -178,15 +226,6 @@ const rowActions = computed(() => [
       ),
   },
   {
-    id: "redact",
-    label: t("telemetryAdvisor.sensitive.configureRedaction"),
-    icon: "shield" as const,
-    onSelect: (row: FindingView) => {
-      selected.value = row;
-      redactOpen.value = true;
-    },
-  },
-  {
     id: "ignore",
     label: t("telemetryAdvisor.actions.ignore"),
     icon: "visibility-off" as const,
@@ -197,6 +236,14 @@ const rowActions = computed(() => [
     },
   },
 ]);
+
+const openRedaction = (row: FindingView) => {
+  selected.value = row;
+  redactOpen.value = true;
+};
+/** A finding from a newer sample gets a new key, so an old mark never covers it. */
+const redactionKey = (row: FindingView) =>
+  JSON.stringify([orgId.value, row.finding_key, row.measured_at]);
 
 const onPageChange = ({ page: next, size }: OTablePaginationParams) => {
   if (size !== pageSize.value) {

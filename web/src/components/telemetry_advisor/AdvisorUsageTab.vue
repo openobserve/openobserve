@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="px-page-edge border-table-row-divider flex shrink-0 items-center gap-2 border-b py-2"
     >
       <OText variant="meta" as="p" class="min-h-8.5 min-w-0 flex-1 content-center">{{
-        t("telemetryAdvisor.period.queries", { days: windowDays })
+        usage ? t("telemetryAdvisor.period.queries", { days: usage.window_days }) : raw("")
       }}</OText>
       <OButton
         variant="outline"
@@ -56,17 +56,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
       <template v-else-if="usage">
         <div class="flex flex-col gap-2">
-          <div class="flex items-baseline gap-2">
-            <OText variant="panel-title">{{ t("telemetryAdvisor.usage.perDay") }}</OText>
-            <OText variant="meta">
-              {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
-            </OText>
-          </div>
-          <AdvisorDailyChart
-            :days="chartDays"
-            :value-line="queriesLine"
-            data-test="telemetry-advisor-usage-chart"
-          />
+          <template v-if="totalQueries">
+            <div class="flex items-baseline gap-2">
+              <OText variant="panel-title">{{ t("telemetryAdvisor.usage.perDay") }}</OText>
+              <OText variant="meta">
+                {{ t("telemetryAdvisor.usage.total", { count: totalQueries }, totalQueries) }}
+              </OText>
+            </div>
+            <AdvisorDailyChart
+              :days="chartDays"
+              :value-line="queriesLine"
+              data-test="telemetry-advisor-usage-chart"
+            />
+          </template>
+          <OText v-else as="p" data-test="telemetry-advisor-usage-no-queries">{{
+            t("telemetryAdvisor.usage.noQueries", { days: usage.window_days }, usage.window_days)
+          }}</OText>
           <OText v-if="usage.unparsed_searches" variant="meta" as="p">
             {{
               t(
@@ -160,9 +165,8 @@ const usageQuery = useQuery(() =>
   }),
 );
 const usage = computed(() => usageQuery.data.value ?? null);
-const windowDays = computed(() => usage.value?.window_days ?? 30);
 const chartDays = computed(() =>
-  dailySeries(usage.value?.days ?? [], windowDays.value, Date.now()).map((d) => ({
+  dailySeries(usage.value?.days ?? [], usage.value?.window_days ?? 0, Date.now()).map((d) => ({
     day: d.day,
     value: d.queries,
   })),

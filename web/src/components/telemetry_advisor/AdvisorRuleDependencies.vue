@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex flex-col gap-2" data-test="telemetry-advisor-rule-dependencies">
-    <AdvisorSectionTitle>{{
+    <AdvisorSectionTitle :outdated="outdated">{{
       t("telemetryAdvisor.rule.dependencies", { days: dependencies.window_days })
     }}</AdvisorSectionTitle>
     <OBanner
@@ -43,6 +43,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <template #cell-kind="{ row }">
         <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
+      </template>
+      <template #cell-name="{ row }">
+        <ONameLinkCell
+          :to="objectLocation(row)"
+          :data-test="`telemetry-advisor-rule-object-${row.object_id}`"
+        >
+          {{ row.object_name }}
+        </ONameLinkCell>
       </template>
       <template #cell-reason="{ row }">
         {{ t(`telemetryAdvisor.rule.reason.${row.reason}`) }}
@@ -74,20 +82,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import type { RouteLocationRaw } from "vue-router";
 import OText from "@/lib/core/Typography/OText.vue";
 import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
+import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
+import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { DependencyView, RuleKind } from "@/services/telemetry_advisor";
 import { formatCount } from "@/utils/formatters";
 import { isObjectKind } from "./advisorFormat";
 
-const props = defineProps<{ dependencies: DependencyView; kind: RuleKind }>();
+const props = defineProps<{
+  dependencies: DependencyView;
+  kind: RuleKind;
+  outdated?: boolean;
+}>();
 
 const { t } = useI18nTyped();
+const orgId = useOrgId();
 type ObjectRow = DependencyView["objects"][number];
 type CountKey =
   | "hiddenObjects"
@@ -118,6 +134,24 @@ const queryColumns = computed<OTableColumnDef<QueryRow>[]>(() => [
     meta: { align: "right" },
   },
 ]);
+
+/** The page of a saved object; a kind without one shows its name only. */
+const objectLocation = (row: ObjectRow): RouteLocationRaw | undefined => {
+  const org_identifier = orgId.value;
+  const { object_id: id, object_name: name, folder_id: folder } = row;
+  switch (row.object_kind) {
+    case "dashboard":
+      return { name: "viewDashboard", query: { org_identifier, dashboard: id, folder } };
+    case "alert":
+      return { name: "alertDetail", params: { alert_id: id }, query: { org_identifier, folder } };
+    case "slo":
+      return { name: "sloDetail", params: { slo_id: id }, query: { org_identifier } };
+    case "pipeline":
+      return { name: "pipelineEditor", query: { org_identifier, id, name } };
+    default:
+      return undefined;
+  }
+};
 
 const kindLabel = (kind: string) =>
   isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);

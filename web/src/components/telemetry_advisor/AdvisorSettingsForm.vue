@@ -35,6 +35,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             name="enabled"
             size="md"
             label-position="left"
+            state-text
+            off-tone="neutral"
             :label="t('telemetryAdvisor.settings.enabled')"
             class="w-full justify-between"
             :disabled="readOnly"
@@ -49,7 +51,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('telemetryAdvisor.settings.frequency')"
             :options="frequencyOptions"
             :searchable="false"
-            :disabled="readOnly"
+            :disabled="readOnly || !values.enabled"
             :help-text="t('telemetryAdvisor.settings.frequencyHelp')"
             data-test="telemetry-advisor-settings-frequency"
           />
@@ -58,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="t('telemetryAdvisor.settings.window')"
             :options="windowOptions"
             :searchable="false"
-            :disabled="readOnly"
+            :disabled="readOnly || !values.enabled"
             :help-text="t('telemetryAdvisor.settings.windowHelp')"
             data-test="telemetry-advisor-settings-window"
           />
@@ -85,14 +87,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("telemetryAdvisor.settings.save") }}
             </OButton>
           </template>
-          <OText variant="meta" as="span" :class="{ 'ms-2': !readOnly }">
+          <OText
+            v-if="savedAt"
+            variant="meta"
+            as="span"
+            :class="{ 'ms-2': !readOnly }"
+            data-test="telemetry-advisor-settings-last-saved"
+          >
             {{
-              t("telemetryAdvisor.settings.lastSaved", {
-                time: raw(formatOrgTime(config.updated_at / 1000)),
-              })
+              t("telemetryAdvisor.settings.lastSaved", { time: raw(formatOrgTime(savedAt / 1000)) })
             }}
           </OText>
         </div>
+        <template v-if="$slots.default">
+          <OSeparator />
+          <slot />
+        </template>
       </div>
     </OFormSection>
   </OForm>
@@ -116,6 +126,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 import { serverMessage, type AdvisorConfig } from "@/services/telemetry_advisor";
 import { updateAdvisorConfigMutation } from "@/services/telemetry_advisor.queries";
+import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import analytics from "@/services/product_analytics";
 import {
   advisorSettingsSchema,
@@ -125,7 +136,8 @@ import {
   type AdvisorSettingsForm,
 } from "./AdvisorSettings.schema";
 
-const props = defineProps<{ config: AdvisorConfig }>();
+const props = defineProps<{ config: AdvisorConfig; savedAt: number | null }>();
+const emit = defineEmits<{ saved: [updatedAt: number] }>();
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -147,6 +159,8 @@ const isSubmitting = form.useStore((s) => s.isSubmitting);
 const patch = computed(() => changedSettings(baseline, values.value));
 const dirty = computed(() => Object.keys(patch.value).length > 0);
 
+useLeaveGuard(dirty, { onDiscard: () => form.reset() });
+
 const frequencyLabel = (minutes: number): I18nText =>
   minutes < 1440
     ? t("telemetryAdvisor.settings.hours", { count: minutes / 60 }, minutes / 60)
@@ -164,6 +178,7 @@ async function save() {
   try {
     const saved = await update.mutateAsync(patch.value);
     analytics.track("telemetry_advisor_settings_saved");
+    emit("saved", saved.updated_at);
     const message = !saved.enabled
       ? t("telemetryAdvisor.settings.savedOff")
       : !baseline.enabled

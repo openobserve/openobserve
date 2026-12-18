@@ -22,7 +22,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data="rows"
       :columns="columns"
       row-key="id"
+      :pagination="showRows ? 'client' : 'none'"
+      :show-header="showRows"
       :page-size="20"
+      :skeleton-rows="6"
       :page-size-options="[20, 50, 100]"
       :show-global-filter="false"
       :loading="ignoresQuery.isPending.value"
@@ -30,9 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :row-actions="rowActions"
     >
       <template #toolbar>
-        <OText variant="meta" class="min-h-8.5 flex-1 content-center">{{
-          t("telemetryAdvisor.ignored.count", { count: rows.length }, rows.length)
-        }}</OText>
+        <div class="flex-1" aria-hidden="true" />
       </template>
       <template #toolbar-trailing>
         <OButton
@@ -47,7 +48,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </template>
       <template #cell-kind="{ row }">
-        <OTag type="advisorFindingKind" :value="row.kind" />
+        <OTag
+          type="advisorFindingKind"
+          :value="row.kind"
+          :variant="row.kind === 'sensitive_field' ? 'amber-soft' : undefined"
+        />
       </template>
       <template #cell-target="{ row }">
         <AdvisorTarget :finding="row" />
@@ -77,7 +82,6 @@ import { useMutation, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OText from "@/lib/core/Typography/OText.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -97,6 +101,7 @@ const ignoresQuery = useQuery(() =>
 );
 const restore = useMutation(() => restoreFindingMutation(orgId.value));
 const rows = computed(() => ignoresQuery.data.value ?? []);
+const showRows = computed(() => ignoresQuery.isPending.value || rows.value.length > 0);
 const loadError = computed(() =>
   ignoresQuery.isError.value ? (serverMessage(ignoresQuery.error.value) ?? "") : null,
 );

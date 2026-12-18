@@ -82,13 +82,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </template>
       <template #cell-name="{ row }">
-        <ONameLinkCell :to="streamLocation(orgId, row.stream_type, row.stream_name)">
+        <!-- The router ignores the query when it marks a link current, so every stream link would match. -->
+        <ONameLinkCell
+          :to="streamLocation(orgId, row.stream_type, row.stream_name)"
+          aria-current="false"
+        >
           {{ row.stream_name }}
         </ONameLinkCell>
       </template>
       <template #cell-lastQueried="{ row }">
         <OTag
-          v-if="row.unused"
+          v-if="neverQueried(row)"
           variant="amber-soft"
           :data-test="`telemetry-advisor-unused-${row.stream_name}`"
         >
@@ -99,23 +103,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         }}</span>
         <span v-else class="text-text-muted">{{ raw("—") }}</span>
       </template>
+      <template #cell-queries="{ row }">
+        <span :class="row.query_count ? '' : 'text-text-muted'">{{
+          row.query_count ? formatCount(row.query_count) : raw("—")
+        }}</span>
+      </template>
+      <template #cell-objects="{ row }">
+        <span :class="row.object_refs ? '' : 'text-text-muted'">{{
+          row.object_refs ? formatCount(row.object_refs) : raw("—")
+        }}</span>
+      </template>
       <template #cell-open="{ row }">
         <OTooltip v-if="row.open_findings > 0" side="left">
-          <RouterLink
-            :to="openLocation(row)"
-            class="inline-flex hover:no-underline"
-            :data-test="`telemetry-advisor-open-${row.stream_name}`"
-          >
-            <OTag variant="blue-soft" class="cursor-pointer">
-              {{
-                t(
-                  "telemetryAdvisor.streams.openCount",
-                  { count: row.open_findings },
-                  row.open_findings,
-                )
-              }}
-            </OTag>
-          </RouterLink>
+          <span tabindex="0" :data-test="`telemetry-advisor-open-${row.stream_name}`">{{
+            formatCount(row.open_findings)
+          }}</span>
           <template #content>
             <span class="flex flex-col gap-1">
               <span
@@ -154,7 +156,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
-import { RouterLink } from "vue-router";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
@@ -223,7 +224,7 @@ const total = computed(() => streamsQuery.data.value?.total ?? 0);
 const loadError = computed(() =>
   streamsQuery.isError.value ? (serverMessage(streamsQuery.error.value) ?? "") : null,
 );
-const windowDays = computed(() => summaryQuery.data.value?.window_days ?? 30);
+const windowDays = computed(() => summaryQuery.data.value?.window_days);
 
 const columns = computed<OTableColumnDef<StreamView>[]>(() => [
   {
@@ -249,7 +250,9 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
     header:
       props.streamType === "traces"
         ? t("telemetryAdvisor.columns.spansPerDay")
-        : t("telemetryAdvisor.columns.rowsPerDay"),
+        : props.streamType === "metrics"
+          ? t("telemetryAdvisor.columns.samplesPerDay")
+          : t("telemetryAdvisor.columns.rowsPerDay"),
     accessorFn: (row) => formatCount(row.rows_per_day),
     size: 130,
     sortable: true,
@@ -263,7 +266,9 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
   },
   {
     id: "queries",
-    header: t("telemetryAdvisor.columns.queries", { days: windowDays.value }),
+    header: windowDays.value
+      ? t("telemetryAdvisor.columns.queries", { days: windowDays.value })
+      : t("telemetryAdvisor.columns.queriesPlain"),
     accessorFn: (row) => formatCount(row.query_count),
     size: 130,
     sortable: true,
@@ -286,13 +291,7 @@ const columns = computed<OTableColumnDef<StreamView>[]>(() => [
   },
 ]);
 
-const openLocation = (row: StreamView) =>
-  streamLocation(
-    orgId.value,
-    row.stream_type,
-    row.stream_name,
-    openBreakdown(row.open_by_kind, row.stream_type)[0]?.sub,
-  );
+const neverQueried = (row: StreamView) => row.unused || (!row.last_queried_at && !row.query_count);
 
 const onFilter = (value: unknown) => {
   unused.value = value === "unused";

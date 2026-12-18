@@ -89,7 +89,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             pagination="none"
             :fill-height="false"
             :show-global-filter="false"
-            :loading="live.state.value === 'running' && !live.groups.value.length"
+            :loading="
+              sampleLoading || (live.state.value === 'running' && !live.groups.value.length)
+            "
             :error="live.state.value === 'error' ? live.error.value : null"
             data-test="telemetry-advisor-values-table"
           >

@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div class="card-container flex min-h-0 flex-1 flex-col overflow-hidden">
       <OTable
         :frame="false"
+        :fill-height="false"
         :data-test="`telemetry-advisor-${labels ? 'labels' : 'fields'}-table`"
         :data="rows"
         :columns="columns"
@@ -316,11 +317,11 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
   cols.push(
     {
       id: "filtered",
-      header: t("telemetryAdvisor.columns.filterRefs"),
+      header: t("telemetryAdvisor.columns.filters"),
       accessorFn: (r) => formatCount(r.filtered),
       size: 120,
       sortable: true,
-      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.filterRefsHelp") },
+      meta: { ...num, headerTooltip: t("telemetryAdvisor.columns.filtersHelp") },
     },
     {
       id: "grouped",
@@ -351,8 +352,8 @@ const columns = computed<OTableColumnDef<FieldView>[]>(() => {
 const rowActions = computed(() => [
   {
     id: "drop",
-    label: t("telemetryAdvisor.actions.drop"),
-    icon: "block" as const,
+    label: t("telemetryAdvisor.actions.dropField"),
+    icon: "delete" as const,
     inline: true,
     onSelect: (row: FieldView) =>
       openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field: row.name }),
@@ -361,8 +362,9 @@ const rowActions = computed(() => [
 
 const periodLine = computed(() => {
   const view = fieldsView.value;
-  const queries = t("telemetryAdvisor.period.queries", { days: view?.window_days ?? 30 });
-  if (!view?.sample) return queries;
+  if (!view) return raw("");
+  const queries = t("telemetryAdvisor.period.queries", { days: view.window_days });
+  if (!view.sample) return queries;
   return t("telemetryAdvisor.period.sizes", {
     queries,
     files: view.sample.files_sampled,

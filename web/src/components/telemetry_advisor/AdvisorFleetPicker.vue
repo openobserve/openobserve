@@ -129,6 +129,8 @@ const props = defineProps<{
 const ready = defineModel<{ choice: FleetChoice; token: DraftToken } | null>("ready", {
   required: true,
 });
+/** A configuration is chosen and its diff is still loading, so it is not ready yet. */
+const pending = defineModel<boolean>("pending", { default: false });
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
@@ -226,6 +228,11 @@ watch(
         ? { choice: current, token: value.token }
         : null;
   },
+  { immediate: true },
+);
+watch(
+  () => !!choice.value && diffQuery.isFetching.value,
+  (loading) => (pending.value = loading),
   { immediate: true },
 );
 </script>
