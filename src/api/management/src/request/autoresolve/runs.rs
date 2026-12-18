@@ -95,10 +95,11 @@ pub struct StartRunBody {
     /// loads only these.
     #[serde(default)]
     pub connection_ids: Vec<String>,
-    /// The incident the run works on; refused with 409 while the incident has a live run.
+    /// The incident the run works on, which the caller must be allowed to read; refused with 409
+    /// while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
-    /// The alert the run works on, which the caller must be allowed to update; not with
+    /// The alert the run works on, which the caller must be allowed to read; not with
     /// `incident_id`.
     #[serde(default)]
     pub alert_id: Option<String>,
@@ -309,7 +310,7 @@ pub async fn list_runs(
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
         (status = 400, description = "The body is not valid or names both an incident and an alert, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection or is turned off (named in `connection`)", content_type = "application/json", body = Object),
-        (status = 404, description = "The incident is not found, the alert is not found or the caller may not read it, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 404, description = "The incident or the alert is not found or the caller may not read it, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "The incident already has a live run", content_type = "application/json", body = Object),
         (status = 422, description = "An empty or over-long goal, or no MCP connection", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),

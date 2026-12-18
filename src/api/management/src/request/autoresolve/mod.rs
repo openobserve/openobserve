@@ -240,8 +240,23 @@ async fn readable_alert(
     Ok(shown.then_some(alert))
 }
 
+/// Whether the caller may read the incident: a security case needs Security read, any other
+/// incident the incidents read.
+async fn incident_readable(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<bool, Response> {
+    let allowed = match security::incident_touches_siem(org_id, incident_id).await {
+        true => security::try_security_allowed(org_id, user_id, "GET").await,
+        false => security::try_incidents_allowed(org_id, user_id, "GET").await,
+    };
+    allowed.map_err(|e| unavailable_response(SITE_PERMISSION_CHECK, e))
+}
+
 /// What a person's run works on, from the ids a start body carries; blank ids count as absent.
-/// A run on an alert is told the alert's query and condition, so it needs read on the alert.
+/// A run is told its incident's analysis or its alert's query, so it needs read on that subject;
+/// one the caller may not read is refused like a missing one.
 async fn run_subject(
     org_id: &str,
     user_id: &str,
@@ -254,7 +269,15 @@ async fn run_subject(
     };
     match (given(incident_id), given(alert_id)) {
         (Some(_), Some(_)) => Err(refusal(StatusCode::BAD_REQUEST, ONE_SUBJECT)),
-        (Some(incident_id), None) => Ok(RunSubject::Incident(incident_id)),
+        (Some(incident_id), None) => {
+            match incident_readable(org_id, user_id, &incident_id).await? {
+                true => Ok(RunSubject::Incident(incident_id)),
+                false => Err(autoresolve_error(
+                    "run subject",
+                    AutoResolveError::IncidentNotFound,
+                )),
+            }
+        }
         (None, Some(alert_id)) => match readable_alert(org_id, user_id, &alert_id).await? {
             Some(alert) => Ok(RunSubject::Alert(Box::new(alert))),
             None => Err(refusal(StatusCode::NOT_FOUND, ALERT_NOT_FOUND)),
@@ -287,6 +310,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_works_on_one_subject_at_most() {
+        security::tests::meta_store().await;
+        security::tests::grant("ada@example.com", &["incidents:GET"]);
         let id = |id: &str| Some(id.to_string());
         let subject = |incident, alert| run_subject("acme", "ada@example.com", incident, alert);
 
@@ -303,5 +328,25 @@ mod tests {
             subject(id(""), None).await,
             Ok(RunSubject::Nothing)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_run_on_an_incident_needs_read_on_the_incident() {
+        security::tests::meta_store().await;
+        security::tests::grant("reader@example.com", &["incidents:GET"]);
+        security::tests::grant("stranger@example.com", &["incidents:LIST", "GET"]);
+        let subject = |user: &'static str| run_subject("acme", user, Some("i1".to_string()), None);
+
+        let read = subject("reader@example.com").await;
+        assert!(matches!(read, Ok(RunSubject::Incident(i)) if i == "i1"));
+
+        // A hidden incident answers as a missing one does, so the refusal does not tell them apart.
+        let hidden = subject("stranger@example.com").await.err().unwrap();
+        let missing = autoresolve_error("run", AutoResolveError::IncidentNotFound);
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        let body = |response: Response| async {
+            axum::body::to_bytes(response.into_body(), usize::MAX).await
+        };
+        assert_eq!(body(hidden).await.unwrap(), body(missing).await.unwrap());
     }
 }

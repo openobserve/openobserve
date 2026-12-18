@@ -486,6 +486,7 @@ pub async fn run_saved(
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
         return Err(SavedError::NotListable(c.clone()));
     }
+    let subject = subject.at_home(org).await.map_err(SavedError::Run)?;
     let context = subject.context(org).await.map_err(SavedError::Run)?;
     let (incident_id, alert_id) = subject.into_ids();
     let started = start_run_for(

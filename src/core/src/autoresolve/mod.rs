@@ -302,6 +302,15 @@ pub enum RunSubject {
 }
 
 impl RunSubject {
+    /// The subject a run is filed on: an incident a case's escalation opened is filed on that
+    /// case, so it takes that case's one live run and its analysis.
+    pub(crate) async fn at_home(self, org: &str) -> Result<Self, AutoResolveError> {
+        match self {
+            Self::Incident(id) => Ok(Self::Incident(incident::home_of(org, &id).await?)),
+            other => Ok(other),
+        }
+    }
+
     /// What the planning turn is told about the subject; the incident must be the org's.
     pub(crate) async fn context(&self, org: &str) -> Result<Option<Value>, AutoResolveError> {
         match self {
@@ -349,10 +358,7 @@ pub async fn start_person_run(
     connection_ids: &[String],
     subject: RunSubject,
 ) -> Result<String, AutoResolveError> {
-    let subject = match subject {
-        RunSubject::Incident(id) => RunSubject::Incident(incident::home_of(org, &id).await?),
-        other => other,
-    };
+    let subject = subject.at_home(org).await?;
     start_person_run_with(org, user_email, goal, connection_ids, subject, None).await
 }
 

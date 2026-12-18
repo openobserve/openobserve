@@ -52,10 +52,11 @@ pub struct StoppedStanding {
 /// The body of a saved run; empty for a run on no incident or alert.
 #[derive(Debug, Default, Deserialize, ToSchema)]
 pub struct RunSavedBody {
-    /// The incident the run works on; refused with 409 while the incident has a live run.
+    /// The incident the run works on, which the caller must be allowed to read; refused with 409
+    /// while the incident has a live run.
     #[serde(default)]
     pub incident_id: Option<String>,
-    /// The alert the run works on, which the caller must be allowed to update; not with
+    /// The alert the run works on, which the caller must be allowed to read; not with
     /// `incident_id`.
     #[serde(default)]
     pub alert_id: Option<String>,
@@ -512,7 +513,7 @@ pub async fn remove_saved_trigger(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
         (status = 400, description = "The body is not valid, or names both an incident and an alert", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not list one of its MCPs (the body names it)", content_type = "application/json", body = Object),
-        (status = 404, description = "Not found, the incident is not found, the alert is not found or the caller may not read it, or AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 404, description = "Not found, the incident or the alert is not found or the caller may not read it, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "A run of this AutoResolve on the same alert is still in progress, or one on no alert is when the body names none, or a run on the incident is; runs on other alerts do not block it", content_type = "application/json", body = Object),
         (status = 422, description = "Its connections were all deleted", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
