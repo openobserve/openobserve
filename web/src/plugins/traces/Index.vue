@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-search-bar"
               ref="searchBarRef"
               :fieldValues="fieldValues"
-              :isLoading="searchObj.loading"
+              :isLoading="searchObj.loading || groupsFetching"
               :activeTab="activeTab"
               class="bg-card-glass-bg"
               @searchdata="searchData($event ?? 'auto')"
@@ -379,6 +379,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @open-group="onOpenGroup"
                         @update:scope="onScopeChange"
                         @update:groupBy="onGroupByChange"
+                        @groups-fetching="groupsFetching = $event"
                         @drill-down-analyzing="drillDownAnalyzing = $event"
                         @drill-down-active="drillDownActive = $event"
                         :drill-down-pending="drillDownPending"
@@ -893,6 +894,8 @@ const tracesRequestState: Record<
   { hasWritten: boolean; isPartial?: boolean; held?: any[]; messages: TracesRunMessages }
 > = {};
 const searchCancelled = ref(false);
+// A groups run ends the page's own search at once; the Groups table still loads its rows.
+const groupsFetching = ref(false);
 
 const selectedStreamName = computed(() => searchObj.data.stream.selectedStream.value);
 
@@ -2027,6 +2030,13 @@ const cancelSearch = () => {
   drillDownPending.value = false;
   // Cancel dashboard panel queries (RenderDashboardCharts via usePanelDataLoader)
   window.dispatchEvent(new Event("cancelQuery"));
+  // The cancelled state replaces the results, and the Groups table cancels its streams as it unmounts.
+  if (!currentSearchTraceId && !traceLookup && groupsFetching.value) {
+    groupsFetching.value = false;
+    cancelCount();
+    showSearchCancelled();
+    return;
+  }
   if (!currentSearchTraceId && !traceLookup) return;
   dropKeptCount(searchObj.data.queryResults);
   const isPageLoad =
@@ -2036,6 +2046,15 @@ const cancelSearch = () => {
   // Only the user's cancel shows the cancelled state; a page left mid-search re-runs it on return.
   if (!isPageLoad) showSearchCancelled();
 };
+
+function cancelCount() {
+  if (!currentCountTraceId) return;
+  cancelStreamQueryBasedOnRequestId({
+    trace_id: currentCountTraceId,
+    org_id: searchObj.organizationIdentifier,
+  });
+  currentCountTraceId = null;
+}
 
 function cancelMainSearch() {
   if (traceLookup) {
@@ -2357,11 +2376,7 @@ function stopInFlightRequests() {
   }
   if (currentCountTraceId) {
     countInterrupted = true;
-    cancelStreamQueryBasedOnRequestId({
-      trace_id: currentCountTraceId,
-      org_id: searchObj.organizationIdentifier,
-    });
-    currentCountTraceId = null;
+    cancelCount();
   }
 }
 
