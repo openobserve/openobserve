@@ -85,14 +85,13 @@ struct PartitionedSearch<'a> {
 
 impl<'a> PartitionedSearch<'a> {
     fn new(input: &'a SearchInput, emit: Emitter, resolved: ResolvedSearch) -> Self {
-        let pagination = Pagination::new(&input.req, resolved.sql.default_page, input.mode);
         Self {
             input,
             emit,
             sql: resolved.sql,
             finish: resolved.chunk_finish,
             vrl: resolved.vrl,
-            pagination,
+            pagination: Pagination::new(&input.req, resolved.capped),
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             streaming: None,
             rows_cache: None,
@@ -106,10 +105,8 @@ impl<'a> PartitionedSearch<'a> {
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut req = input.req.clone();
-        req.query.size = self.pagination.rows_to_fetch(false);
-        let mut res = self.search(&input.trace_id, &req, None).await?;
-        self.cap(&mut res);
+        let mut res = self.search(&input.trace_id, &input.req, None).await?;
+        self.cap(&mut res, true);
         let fetched = Fetched::Searched(started_at);
         self.report_usage(&input.trace_id, &input.req, &res, fetched)
             .await;
@@ -176,10 +173,8 @@ impl<'a> PartitionedSearch<'a> {
                 .fetch_partition(part, &part_trace_id, &part_req, streaming)
                 .await?;
 
-            // Sorted first, so the rows the cap and the page cut drop are the ones the chunk
-            // order puts last.
+            // Sorted first, so the rows the page cut drops are the ones the chunk order puts last.
             sort_unordered_chunk(&mut res, input.fallback_order_by_col.as_deref());
-            self.cap(&mut res);
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
             self.cut_to_page(&mut res)?;
@@ -266,15 +261,15 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Cuts a result past the default limit, before its usage row and the VRL see the rows.
-    fn cap(&mut self, res: &mut Response) {
+    /// Flags a result capped once it fills a page of the default limit.
+    fn cap(&self, res: &mut Response, whole: bool) {
         let was_partial = res.is_partial;
-        if self.pagination.cap(res, self.streaming.is_some()) && !was_partial {
+        if self.pagination.cap(res, whole) && !was_partial {
             add_partial_error_message(res);
         }
     }
 
-    /// Writes the Search usage row of a result, counting the rows the cap let through.
+    /// Writes the Search usage row of a result.
     async fn report_usage(&self, trace_id: &str, req: &Request, res: &Response, fetched: Fetched) {
         let input = self.input;
         if !input.usage.should_report(req.search_type) {
@@ -315,6 +310,7 @@ impl<'a> PartitionedSearch<'a> {
         if !streaming_aggs {
             self.pagination.take(res);
         }
+        self.cap(res, streaming_aggs);
         Ok(())
     }
 
@@ -510,7 +506,6 @@ mod tests {
             aliases: vec![],
             schemas: Default::default(),
             limit_clause: None,
-            default_page: capped,
             time_range: (0, 0),
             order_by: vec![],
             histogram_interval: None,
@@ -527,6 +522,7 @@ mod tests {
                 clamp: None,
             },
             vrl,
+            capped,
         }
     }
 
@@ -582,29 +578,30 @@ mod tests {
     }
 
     #[test]
-    fn the_vrl_sees_only_the_rows_the_default_limit_lets_through() {
-        let limit = config::get_config().limit.query_default_limit as usize;
+    fn a_page_that_fills_the_default_limit_is_flagged_and_stops() {
+        let limit = config::get_config().limit.query_default_limit;
         let mut req = Request::default();
-        req.query.size = limit as i64;
+        req.query.size = limit;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
         let (tx, _rx) = mpsc::channel(1);
-        let count = "#ResultArray#\n. = [{\"seen\": length(array!(.))}]";
-        let vrl = SearchVrl::new(Some(count), "default", vec!["logs".to_string()]);
         let emit = Emitter::new("t".to_string(), tx);
-        let mut run = PartitionedSearch::new(&input, emit, resolved(vrl, true));
+        let mut run = PartitionedSearch::new(&input, emit, resolved(None, true));
 
+        let fetched = run.pagination.rows_to_fetch(false);
         let mut res = Response {
-            hits: (0..limit + 3)
+            hits: (0..fetched)
                 .map(|a| serde_json::json!({ "a": a }))
                 .collect(),
+            total: fetched as usize,
             ..Default::default()
         };
-        run.cap(&mut res);
         run.cut_to_page(&mut res).unwrap();
-        assert_eq!(res.hits, vec![serde_json::json!({ "seen": limit })]);
-        assert!(res.is_partial);
-        assert!(res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG));
-        assert!(run.pagination.is_full());
+        assert_eq!(res.hits.len() as i64, limit);
+        assert_eq!(
+            res.function_error,
+            vec![CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+        assert!(res.is_partial && run.pagination.is_full());
     }
 
     #[tokio::test]
