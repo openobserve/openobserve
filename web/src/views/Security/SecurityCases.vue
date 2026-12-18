@@ -480,9 +480,11 @@ function fetchTotals() {
   if (autoresolveOn.value) void responseTotal.refetch();
 }
 
-// Readers filter by assignee too, so the list is gated on Security read, not triage.
+// The org's people are listed only to those who may assign a case.
 const assignees = useQuery(() =>
-  Object.assign(caseAssigneesQuery(orgId.value), { enabled: !!orgId.value }),
+  Object.assign(caseAssigneesQuery(orgId.value), {
+    enabled: !!orgId.value && canTriage.value,
+  }),
 );
 const assigneeList = computed<CaseAssignee[]>(() => assignees.data.value ?? []);
 const { optionOf } = useOrgUserNames();
@@ -505,7 +507,7 @@ function refetchCases() {
 function refresh() {
   refetchCases();
   fetchTotals();
-  void assignees.refetch();
+  if (canTriage.value) void assignees.refetch();
   if (caseSettings.isError.value) void caseSettings.refetch();
 }
 
@@ -677,10 +679,20 @@ const detectionOptions = computed(() => {
     .map(([id, row]) => ({ label: raw(row.meta.title || row.alert.name), value: id }))
     .sort((a, b) => a.label.localeCompare(b.label));
 });
-const assigneeFilterOptions = computed(() => [
-  { label: t("siem.cases.unassigned"), value: "none" },
-  ...assigneeList.value.map(assigneeOption),
-]);
+// A reader cannot list the org's people, so the filter offers the owners the loaded cases name.
+const assigneeFilterOptions = computed(() => {
+  const owners = [
+    ...new Set(
+      [...cases.value.map((c) => c.assigned_to), assigneeFilter.value]
+        .filter((email): email is string => !!email && email !== "none")
+        .sort(),
+    ),
+  ];
+  return [
+    { label: t("siem.cases.unassigned"), value: "none" },
+    ...(canTriage.value ? assigneeList.value.map(assigneeOption) : owners.map((e) => optionOf(e))),
+  ];
+});
 
 /** Cases seen on any loaded page, so the dialogs can name selections from other pages. */
 const seenCases = reactive(new Map<string, CaseRow>());
