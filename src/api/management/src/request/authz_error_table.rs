@@ -24,7 +24,7 @@ use openobserve_core::{
         list::{
             AuthzLatch, AuthzUnavailable, CheckerChecks, LegacyChecks, ListMode, OrgWideCheck,
             SMALL_REQUEST_OBJECTS, Scope, StreamSet, UnavailableReason, db_monitoring_query,
-            legacy_readable_streams, probe_covers,
+            error_denials_of, legacy_readable_streams, probe_covers,
         },
         within_budget,
     },
@@ -290,7 +290,12 @@ async fn read_site(
                         stream_type: StreamType::Logs,
                         name: name.to_string(),
                     };
-                    checker.can_read_stream(user, &stream).await
+                    // The fake reports outages as error denials; production's fallback returns Err.
+                    let (allowed, denials) =
+                        error_denials_of(checker.can_read_stream(user, &stream)).await;
+                    denials
+                        .first()
+                        .map_or(Ok(allowed), |reason| Err(AuthzUnavailable::from(reason)))
                 },
             )
             .await?;
@@ -385,13 +390,19 @@ async fn an_openfga_error_fails_a_site_in_every_mode_only_where_it_could_change_
         Site::GenAi,
     ] {
         let large = AtMost(site.large_budget());
+        // GenAi's "unrequested" pair is an unlistable agent source: its check decides the agent.
+        let unrequested = if site == Site::GenAi {
+            Unavailable
+        } else {
+            Served(&visible)
+        };
         let mut rows = vec![
             (site, Small, BeforeDeny, Unavailable, AtMostOff),
             (site, Small, AfterDeny, Unavailable, AtMostOff),
-            (site, Small, Unrequested, Served(&visible), AtMostOff),
+            (site, Small, Unrequested, unrequested, AtMostOff),
             (site, Large, BeforeDeny, Unavailable, large),
             (site, Large, AfterDeny, Unavailable, large),
-            (site, Large, Unrequested, Served(&visible), large),
+            (site, Large, Unrequested, unrequested, large),
         ];
         if site == Site::SecuritySources {
             rows.extend([
