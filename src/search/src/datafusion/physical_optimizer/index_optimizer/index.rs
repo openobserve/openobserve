@@ -43,9 +43,7 @@ use parking_lot::Mutex;
 
 use crate::{
     datafusion::{
-        physical_optimizer::utils::{
-            extract_string_literal, get_column_name, is_column, is_only_timestamp_filter, is_value,
-        },
+        physical_optimizer::utils::{extract_string_literal, get_column_name, is_column, is_value},
         udf::{
             MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
             STR_MATCH_UDF_NAME,
@@ -63,8 +61,7 @@ pub struct IndexRule {
     /// FTS fields `match_all` searches; the conditions this rule builds carry them.
     fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
-    // this set to true when all filter can be extract to
-    // index condition(except _timestamp filter)
+    // this set to true when all filter can be extract to index condition
     pub can_optimize: Arc<AtomicBool>,
     match_all: bool,
 }
@@ -152,7 +149,7 @@ struct IndexOptimizer {
     like_fts_fields: HashSet<String>,
     fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
-    // set to true when the filter only have _timestamp filter
+    // set to true when all filter can be extract to index condition
     can_optimize: bool,
     // set to true when the plan contains a FilterExec
     has_filter: bool,
@@ -237,11 +234,8 @@ impl TreeNodeRewriter for IndexOptimizer {
             }
 
             if is_remove_filter {
-                // if all filter can be used in index, we can
-                // use index optimizer rule to optimize the query
-                if self.optimizer_enabled
-                    && is_only_timestamp_filter(&other_conditions.iter().collect::<Vec<_>>())
-                {
+                // the scan applies the request range, so a filter left here came from the SQL
+                if self.optimizer_enabled && other_conditions.is_empty() {
                     self.can_optimize = true;
                 }
                 let plan = construct_filter_exec(filter, other_conditions)?;
@@ -403,12 +397,9 @@ mod tests {
 
     use super::{is_expr_valid_for_index, *};
     use crate::{
-        datafusion::{
-            physical_optimizer::utils::is_only_timestamp_filter,
-            udf::fulltext::{
-                match_all::{self, MATCH_ALL_UDF},
-                str_match::{self, STR_MATCH_UDF},
-            },
+        datafusion::udf::fulltext::{
+            match_all::{self, MATCH_ALL_UDF},
+            str_match::{self, STR_MATCH_UDF},
         },
         index::Condition,
     };
@@ -423,10 +414,6 @@ mod tests {
 
     fn gt(left: Arc<dyn PhysicalExpr>, right: Arc<dyn PhysicalExpr>) -> Arc<dyn PhysicalExpr> {
         Arc::new(BinaryExpr::new(left, Operator::Gt, right))
-    }
-
-    fn lt(left: Arc<dyn PhysicalExpr>, right: Arc<dyn PhysicalExpr>) -> Arc<dyn PhysicalExpr> {
-        Arc::new(BinaryExpr::new(left, Operator::Lt, right))
     }
 
     fn column(name: &str) -> Arc<dyn PhysicalExpr> {
@@ -488,26 +475,6 @@ mod tests {
             )
             .unwrap(),
         )
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter() {
-        // Create timestamp filter expressions
-        let timestamp_col = column("_timestamp");
-        let timestamp_literal = Arc::new(Literal::new(ScalarValue::Int64(Some(1234567890))));
-        let timestamp_gt = gt(timestamp_col.clone(), timestamp_literal.clone());
-        let timestamp_lt = lt(timestamp_col, timestamp_literal);
-
-        let timestamp_filters = vec![&timestamp_gt, &timestamp_lt];
-        assert!(is_only_timestamp_filter(&timestamp_filters));
-
-        // Create non-timestamp filter
-        let name_col = column("name");
-        let name_literal = Arc::new(Literal::new(ScalarValue::Utf8(Some("test".to_string()))));
-        let name_eq = eq(name_col, name_literal);
-
-        let mixed_filters = vec![&timestamp_gt, &name_eq];
-        assert!(!is_only_timestamp_filter(&mixed_filters));
     }
 
     #[test]
@@ -829,7 +796,7 @@ mod tests {
         // sql, can_optimizer, except_condition
         let cases = vec![
             (
-                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve'",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Equal(
@@ -840,7 +807,7 @@ mod tests {
                 }),
             ),
             (
-                "SELECT count(*) from t where (name = 'openobserve' or match_all('error')) and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve' or match_all('error')",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Or(vec![
@@ -854,6 +821,18 @@ mod tests {
                 "SELECT count(*) from t where status = 'openobserve' or match_all('error') and _timestamp > 1715395200000",
                 false,
                 None,
+            ),
+            // a _timestamp bound in the SQL stays in the plan, so the index can't answer alone
+            (
+                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                false,
+                Some(IndexCondition {
+                    conditions: vec![Condition::Equal(
+                        "name".to_string(),
+                        "openobserve".to_string(),
+                    )],
+                    ..Default::default()
+                }),
             ),
         ];
 
@@ -907,7 +886,7 @@ mod tests {
         // sql, can_optimizer, except_condition
         let cases = vec![
             (
-                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve'",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Equal(
@@ -918,7 +897,7 @@ mod tests {
                 }),
             ),
             (
-                "SELECT count(*) from t where (name = 'openobserve' or match_all('error')) and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve' or match_all('error')",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Or(vec![
@@ -930,7 +909,7 @@ mod tests {
             ),
             (
                 "SELECT count(*) from t where _timestamp > 1715395200000",
-                true,
+                false,
                 None,
             ),
             (
