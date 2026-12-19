@@ -254,6 +254,7 @@ pub async fn move_composite(
     #[cfg(feature = "enterprise")]
     if get_openfga_config().enabled {
         set_parent_relation(
+            org,
             id,
             &get_ofga_type("alerts"),
             folder_id,
@@ -261,6 +262,7 @@ pub async fn move_composite(
         )
         .await;
         remove_parent_relation(
+            org,
             id,
             &get_ofga_type("alerts"),
             _src_folder_id,
