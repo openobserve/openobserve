@@ -22,7 +22,7 @@ use config::{
     get_config,
     meta::{
         cluster::{NodeInfo, RoleGroup},
-        search::{ScanStats, SearchEventType},
+        search::{PARTIAL_ERR_SEPARATOR, ScanStats, SearchEventType},
         sql::TableReferenceExt,
     },
     metrics,
@@ -35,7 +35,13 @@ use infra::{
     runtime::DATAFUSION_RUNTIME,
 };
 use itertools::Itertools;
-use o2_enterprise::enterprise::{search::WorkGroup, super_cluster::search::get_cluster_nodes};
+use o2_enterprise::enterprise::{
+    search::WorkGroup,
+    super_cluster::{
+        health::Site,
+        search::{get_cluster_nodes, split_missing},
+    },
+};
 use proto::cluster_rpc;
 use tracing::{Instrument, info_span};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
@@ -90,12 +96,15 @@ pub async fn search(
 
     // 2. get clusters
     let get_cluster_start = std::time::Instant::now();
-    let role_group = req
-        .search_event_type
-        .as_ref()
-        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
-        .unwrap_or(Some(RoleGroup::Interactive));
-    let clusters = get_cluster_nodes(trace_id, req_regions, req_clusters, role_group).await?;
+    let (clusters, missing) = select_nodes(trace_id, &req, req_regions, req_clusters).await?;
+    let missing_err = missing
+        .iter()
+        .map(|site| site.missing_message())
+        .join(PARTIAL_ERR_SEPARATOR);
+    if !missing.is_empty() {
+        // No remote scan reports a skipped site, so the window must not be cached for others.
+        req.streaming_aggs = req.streaming_aggs.take().map(|s| s.without_remote_data());
+    }
     let clusters_num = clusters.len();
     log::info!(
         "{}",
@@ -191,6 +200,10 @@ pub async fn search(
             return Err(e);
         }
     };
+    let partial_err = [missing_err, partial_err]
+        .into_iter()
+        .filter(|err| !err.is_empty())
+        .join(PARTIAL_ERR_SEPARATOR);
 
     log::info!("[trace_id {trace_id}] super cluster leader: search finished");
 
@@ -203,6 +216,54 @@ pub async fn search(
         !partial_err.is_empty(),
         partial_err,
     ))
+}
+
+/// The nodes to ask, and the selected sites left out because they are not reporting.
+async fn select_nodes(
+    trace_id: &str,
+    req: &Request,
+    req_regions: Vec<String>,
+    req_clusters: Vec<String>,
+) -> Result<(Vec<Arc<dyn NodeInfo>>, Vec<Site>)> {
+    let role_group = req
+        .search_event_type
+        .as_ref()
+        .map(|v| v.parse::<SearchEventType>().ok().map(RoleGroup::from))
+        .unwrap_or(Some(RoleGroup::Interactive));
+    let listed = get_cluster_nodes(
+        trace_id,
+        req_regions.clone(),
+        req_clusters.clone(),
+        role_group,
+    )
+    .await;
+    let complete_hit = req
+        .streaming_aggs
+        .as_ref()
+        .is_some_and(|slice| slice.is_complete_hit());
+    let (nodes, missing) = match listed {
+        // A complete cache hit asks no site, so none is missing from its result.
+        Ok(nodes) if complete_hit => (nodes, vec![]),
+        Ok(nodes) => split_missing(&req_regions, &req_clusters, nodes).await,
+        // A filter that selects only sites gone from the registry lists no node at all.
+        Err(e) => match split_missing(&req_regions, &req_clusters, vec![]).await {
+            (_, missing) if !missing.is_empty() => {
+                log::warn!("[trace_id {trace_id}] super cluster leader: get clusters: {e}");
+                (vec![], missing)
+            }
+            _ => return Err(e),
+        },
+    };
+    if nodes.is_empty() {
+        let sites = missing
+            .iter()
+            .map(|site| format!("{}/{}", site.region, site.cluster))
+            .join(", ");
+        return Err(Error::Message(format!(
+            "none of the selected sites is reporting: {sites}"
+        )));
+    }
+    Ok((nodes, missing))
 }
 
 async fn run_datafusion(

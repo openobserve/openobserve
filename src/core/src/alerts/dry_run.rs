@@ -1764,7 +1764,11 @@ mod tests {
         let text: Vec<_> = statuses.iter().map(|s| s.to_string()).collect();
         let mut resp = config::meta::search::Response::default();
         resp.set_partial(true, text.join(" \n "));
-        super::super::complete_response(resp).unwrap_err()
+        super::super::complete_response(
+            resp,
+            &crate::alerts::scheduler::site_guard::AlertSites::AsToday,
+        )
+        .unwrap_err()
     }
 
     fn cast_failure(value: &str) -> datafusion::error::DataFusionError {

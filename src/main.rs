@@ -523,6 +523,9 @@ async fn init_enterprise() -> Result<(), anyhow::Error> {
     {
         log::info!("init super cluster");
         o2_enterprise::enterprise::super_cluster::kv::init().await?;
+        if let Err(e) = o2_enterprise::enterprise::super_cluster::health::init().await {
+            log::error!("[SUPER_CLUSTER] health view init failed: {e}");
+        }
         super_cluster_queue::init().await?;
     }
 

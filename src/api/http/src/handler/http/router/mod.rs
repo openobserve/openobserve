@@ -99,7 +99,7 @@ use {
         ai, alert_calibration, annotation_queues, annotations, anomaly_detection, autoobserve,
         autoresolve, datasets, discovery, domain_management, eval_jobs, experiments, fleet, gen_ai,
         keys, license, oncall, playground, prompts, providers, quality, remote_tasks,
-        score_configs, scorers, workflows,
+        score_configs, scorers, super_cluster, workflows,
     },
     openobserve_api_pipelines::request::re_pattern,
     openobserve_api_search::search::patterns,
@@ -3037,6 +3037,9 @@ fn service_route_table() -> Router {
 
             // Domain management
             .route("/{org_id}/domain_management", get(domain_management::get_domain_management_config).put(domain_management::set_domain_management_config))
+
+            // Super cluster sites
+            .route("/{org_id}/super_cluster/sites/{region}/{cluster}/set_aside", put(super_cluster::set_aside).delete(super_cluster::clear_set_aside))
 
             // License
             .route("/license", get(license::get_license_info).post(license::store_license))

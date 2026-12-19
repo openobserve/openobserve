@@ -105,6 +105,8 @@ pub mod starter_packs;
 pub mod status;
 pub mod status_pages;
 pub mod stream;
+#[cfg(feature = "enterprise")]
+pub mod super_cluster;
 pub mod synthetics;
 pub mod telemetry_advisor;
 pub mod users;

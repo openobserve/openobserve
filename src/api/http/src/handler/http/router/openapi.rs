@@ -1228,6 +1228,8 @@ struct EnterpriseLlmEvalPaths;
     openobserve_api_management::request::organization::password_policy::get_policy,
     openobserve_api_management::request::organization::password_policy::set_policy,
     openobserve_api_management::request::organization::password_policy::get_password_complexity,
+    openobserve_api_management::request::super_cluster::set_aside,
+    openobserve_api_management::request::super_cluster::clear_set_aside,
     openobserve_api_management::request::alert_calibration::config::get_alert_calibration_config,
     openobserve_api_management::request::alert_calibration::config::update_alert_calibration_config,
     openobserve_api_management::request::alert_calibration::digests::run_alert_calibration,

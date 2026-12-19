@@ -40,7 +40,8 @@ pub fn apply_template_body(
     is_email: bool,
 ) -> String {
     let shipped = config::prebuilt_loader::is_shipped_prebuilt_body(&template.name, &template.body);
-    render_custom(&template.body, ctx, is_email, shipped)
+    let body = render_custom(&template.body, ctx, is_email, shipped);
+    with_missing_sites_note(body, &template.body, ctx, is_email)
 }
 
 fn render_custom(
@@ -87,6 +88,50 @@ fn render_custom(
         is_email,
         json_body,
     ))
+}
+
+/// A partial firing's body names its missing sites even when the template shows neither variable;
+/// a JSON object's top-level `missing_sites` holds the real list, other JSON is sent as rendered.
+fn with_missing_sites_note(
+    body: String,
+    template: &str,
+    ctx: &NotificationContext,
+    is_email: bool,
+) -> String {
+    let Some(note) = ctx.missing_sites_line() else {
+        return body;
+    };
+    if template.contains("{missing_sites}") {
+        return body;
+    }
+    let described = template.contains("{alert_description}");
+    if looks_like_json(&body) || serde_json::from_str::<Value>(&body).is_ok() {
+        return with_missing_sites_field(body, &ctx.render_hints.missing_sites, described);
+    }
+    if described {
+        return body;
+    }
+    if !is_email {
+        return format!("{body}\n{note}");
+    }
+    let note = format!("<p>{}</p>", html_escape(&note));
+    match body.to_ascii_lowercase().rfind("</body>") {
+        Some(at) => format!("{}{note}{}", &body[..at], &body[at..]),
+        None => format!("{body}{note}"),
+    }
+}
+
+/// A JSON object body whose `missing_sites` is set to `sites`; a body that already names them in
+/// its description keeps its shape unless it carries a stale `missing_sites` of its own.
+fn with_missing_sites_field(body: String, sites: &[String], described: bool) -> String {
+    let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&body) else {
+        return body;
+    };
+    if described && !object.contains_key("missing_sites") {
+        return body;
+    }
+    object.insert("missing_sites".to_string(), Value::from(sites.to_vec()));
+    serde_json::to_string(&object).unwrap_or(body)
 }
 
 /// A JSON object or array body; a placeholder such as `{alert_name}` also opens with a brace.
@@ -191,6 +236,10 @@ pub(crate) fn apply_custom_template_plain(
             &esc(ctx.episode_id.as_deref().unwrap_or_default()),
         )
         .replace("{recovery_reason}", &esc(&ctx.recovery_reason))
+        .replace(
+            "{missing_sites}",
+            &esc(&ctx.render_hints.missing_sites.join(", ")),
+        )
         // Feature 2 (PT-4 / PT-9). Scope is DESTINATION TEMPLATES ONLY (D25):
         // incident notifications build custom JSON and workflows carry
         // hard-coded metadata; neither is wired here in v1. Unset priority and
@@ -894,6 +943,72 @@ mod golden {
         assert_eq!(
             apply_custom_template(tpl, &ctx, false),
             "resolved:disappeared:a"
+        );
+    }
+
+    #[test]
+    fn a_partial_firing_names_its_missing_sites() {
+        let tpl = "{missing_sites}|{alert_description}";
+        let ctx = fixture_ctx();
+        let description = ctx.alert_description.clone();
+        assert_eq!(
+            apply_custom_template(tpl, &ctx, false),
+            format!("|{description}")
+        );
+        let sites = ["r2/scb".to_string(), "r3/scc".to_string()];
+        let partial = ctx.clone().with_missing_sites(&sites);
+        let note = "sites r2/scb, r3/scc are not reporting; results exclude their data";
+        assert_eq!(
+            apply_custom_template(tpl, &partial, false),
+            format!("r2/scb, r3/scc|{description} ({note})")
+        );
+        // A body that shows neither variable gets the line, even when it names the sites; a JSON
+        // object gets the real list in its field.
+        let mut template = config::prebuilt_loader::get_prebuilt_template("webhook").unwrap();
+        for (body, is_email, sent) in [
+            (
+                "{alert_name} fired",
+                false,
+                format!("CPU \"high\" fired\n{note}"),
+            ),
+            (
+                "<html><BODY>x</BODY></html>",
+                true,
+                format!("<html><BODY>x<p>{note}</p></BODY></html>"),
+            ),
+            (
+                "{missing_sites} left out",
+                false,
+                "r2/scb, r3/scc left out".into(),
+            ),
+            (
+                "r2/scb, r3/scc fired",
+                false,
+                format!("r2/scb, r3/scc fired\n{note}"),
+            ),
+            (
+                "{\"text\": \"cpu\"\n}",
+                false,
+                r#"{"text":"cpu","missing_sites":["r2/scb","r3/scc"]}"#.into(),
+            ),
+            (
+                r#"{"missing_sites": []}"#,
+                false,
+                r#"{"missing_sites":["r2/scb","r3/scc"]}"#.into(),
+            ),
+            (r#"["cpu"]"#, false, r#"["cpu"]"#.into()),
+        ] {
+            template.body = body.into();
+            assert_eq!(
+                apply_template_body(&template, &partial, is_email),
+                sent,
+                "{body}"
+            );
+        }
+        template.body = "{alert_name} fired".into();
+        assert_eq!(
+            apply_template_body(&template, &ctx, false),
+            "CPU \"high\" fired"
         );
     }
 

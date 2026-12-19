@@ -292,7 +292,10 @@ async fn sweep_alert(
         Some(true) => GroupPageCompleteness::Truncated,
         _ => GroupPageCompleteness::Complete,
     };
-    if !may_age_groups(rollup.as_ref().and_then(|r| r.last_outcome.as_ref()), page) {
+    let last_outcome_at = rollup.as_ref().and_then(|r| r.last_outcome_at);
+    if !may_age_groups(rollup.as_ref().and_then(|r| r.last_outcome.as_ref()), page)
+        || !openobserve_core::alerts::scheduler::site_guard::alert_groups_may_age(last_outcome_at)
+    {
         log::debug!(
             "[ALERT_GROUP_REAPER] alert {alert_id}: last evaluation does not prove absence, \
              freezing group state this pass"

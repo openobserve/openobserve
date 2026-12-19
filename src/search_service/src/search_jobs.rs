@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use config::{
     meta::{
         search::{self, Response, default_use_cache},
@@ -30,6 +32,7 @@ use infra::{
 use o2_enterprise::enterprise::{
     common::config::get_config as get_o2_config,
     super_cluster::{
+        health::guard::waiting_for,
         kv::cluster::get_grpc_addr,
         search::{get_cluster_node_by_name, get_cluster_nodes},
     },
@@ -42,6 +45,8 @@ use crate::{
     input::{CacheMode, SearchInput},
     sql::Sql,
 };
+
+static CLAIMS_PAUSED: AtomicBool = AtomicBool::new(false);
 
 /// Why a running job stopped before its search finished.
 #[derive(Debug, PartialEq)]
@@ -56,13 +61,21 @@ enum Stop {
 /// result. A job that stops early keeps no partial result.
 pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     // Jobs stay pending while search is blocked, so none is claimed only to be released again.
-    if !o2_enterprise::enterprise::license::search_allowed() {
+    if let Some(reason) = job_pause_reason(&[], &[]) {
+        // Once per pause: every worker comes here each scheduler interval.
+        if !CLAIMS_PAUSED.swap(true, Ordering::Relaxed) {
+            log::warn!("[SEARCH JOB] jobs stay pending: {reason}");
+        }
         return Ok(());
+    }
+    if CLAIMS_PAUSED.swap(false, Ordering::Relaxed) {
+        log::info!("[SEARCH JOB] pending jobs are claimed again");
     }
     let job = match get_job().await? {
         Some(job) => job,
         None => return Ok(()),
     };
+    let (regions, clusters) = job_sites(&job);
 
     let start = std::time::Instant::now();
     log::info!(
@@ -94,14 +107,17 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     // dropping the search future cancels the job's RPC, and the querier then ends its partitions
     let res = tokio::select! {
         res = search_job(&job) => res,
-        stop = wait_for_stop(&job) => {
+        stop = wait_for_stop(&job, &regions, &clusters) => {
             log::warn!("[SEARCH JOB {id}] job_id: {}, stopped: {stop:?}", job.id);
             return stop.map(|_| ());
         }
     };
     // outside the select, so a stop seen mid-write cannot orphan the file or cut the sync short
     let res = match res {
-        Ok(output) => finish_job(&job, output).await,
+        Ok(output) => match job_pause_reason(&regions, &clusters) {
+            Some(reason) => return discard_result(&job, output, &reason).await,
+            None => finish_job(&job, output).await,
+        },
         Err(e) => Err(e),
     };
     if let Err(e) = res {
@@ -149,8 +165,30 @@ async fn finish_job(job: &Job, output: GrpcOutput) -> Result<(), anyhow::Error> 
     Ok(())
 }
 
+/// A result searched while a site it reads went silent is short: dropped, and the job reruns.
+async fn discard_result(job: &Job, output: GrpcOutput, reason: &str) -> Result<(), anyhow::Error> {
+    log::warn!(
+        "[SEARCH JOB] job_id: {}, result discarded: {reason}",
+        job.id
+    );
+    if let GrpcOutput::Stored(path) = output
+        && let Err(e) = delete_result(vec![path]).await
+    {
+        log::warn!(
+            "[SEARCH JOB] job_id: {}, deleting the result failed: {e}",
+            job.id
+        );
+    }
+    set_job_pending(&job.id).await?;
+    Ok(())
+}
+
 /// Resolves when the job leaves the running state or search becomes blocked.
-async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
+async fn wait_for_stop(
+    job: &Job,
+    regions: &[String],
+    clusters: &[String],
+) -> Result<Stop, anyhow::Error> {
     let interval = config::get_config()
         .limit
         .search_job_scheduler_interval
@@ -162,7 +200,7 @@ async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
             Ok(_) => return Ok(Stop::Cancelled),
             Err(e) => log::warn!("[SEARCH JOB] job_id: {}, status check failed: {e}", job.id),
         }
-        if let Some(reason) = job_pause_reason() {
+        if let Some(reason) = job_pause_reason(regions, clusters) {
             log::warn!("[SEARCH JOB] job_id: {}, paused: {reason}", job.id);
             set_job_pending(&job.id).await?;
             return Ok(Stop::Paused);
@@ -221,14 +259,22 @@ fn job_result_files(job: &Job, retries: &[JobResult]) -> Vec<String> {
     files
 }
 
-/// Why a job waits for search to be allowed again, `None` when it may run.
-fn job_pause_reason() -> Option<String> {
+/// The regions and clusters the job's search is pinned to; both empty for an all-site search.
+fn job_sites(job: &Job) -> (Vec<String>, Vec<String>) {
+    json::from_str::<search::Request>(&job.payload)
+        .map(|req| (req.regions, req.clusters))
+        .unwrap_or_default()
+}
+
+/// Why a job waits, `None` when it may run: search is blocked, or a site it reads is silent.
+fn job_pause_reason(regions: &[String], clusters: &[String]) -> Option<String> {
     // installation-wide like the claim check, so `_meta` and operational-stream jobs wait too
-    (!o2_enterprise::enterprise::license::search_allowed()).then(|| {
-        crate::gate::search_blocked_message(
+    if !o2_enterprise::enterprise::license::search_allowed() {
+        return Some(crate::gate::search_blocked_message(
             o2_enterprise::enterprise::license::current_license_id().as_deref(),
-        )
-    })
+        ));
+    }
+    waiting_for(regions, clusters).map(|wait| wait.message())
 }
 
 /// Only search-job result files under `result/` may be read back from object storage.
@@ -389,7 +435,7 @@ mod tests {
         use o2_enterprise::enterprise::license::close_search_gate_for_tests;
 
         let gate = close_search_gate_for_tests().await;
-        let reason = job_pause_reason().expect("every job waits while search is blocked");
+        let reason = job_pause_reason(&[], &[]).expect("every job waits while search is blocked");
         assert!(
             reason.contains("Search is temporarily disabled"),
             "{reason}"
@@ -398,7 +444,7 @@ mod tests {
         let _held = o2_enterprise::enterprise::license::TEST_STATICS_LOCK
             .lock()
             .await;
-        assert_eq!(job_pause_reason(), None);
+        assert_eq!(job_pause_reason(&[], &[]), None);
     }
 
     // the job tests claim every pending job before their own, so they must not interleave
@@ -438,7 +484,7 @@ mod tests {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("stop-paused").await;
         let _gate = close_search_gate_for_tests().await;
-        assert_eq!(wait_for_stop(&job).await.unwrap(), Stop::Paused);
+        assert_eq!(wait_for_stop(&job, &[], &[]).await.unwrap(), Stop::Paused);
         assert_eq!(get(&job.id, "acme").await.unwrap().status, 0);
         run(1).await.unwrap();
         assert_eq!(
@@ -456,7 +502,10 @@ mod tests {
             .await;
         let job = claimed_job("stop-cancelled").await;
         cancel_job_by_job_id(&job.id).await.unwrap();
-        assert_eq!(wait_for_stop(&job).await.unwrap(), Stop::Cancelled);
+        assert_eq!(
+            wait_for_stop(&job, &[], &[]).await.unwrap(),
+            Stop::Cancelled
+        );
         assert_eq!(get(&job.id, "acme").await.unwrap().status, 3);
     }
 
@@ -465,7 +514,10 @@ mod tests {
         let _table = JOBS_TABLE.lock().await;
         let job = claimed_job("stop-deleted").await;
         clean_deleted_job(&job.id).await.unwrap();
-        assert_eq!(wait_for_stop(&job).await.unwrap(), Stop::Cancelled);
+        assert_eq!(
+            wait_for_stop(&job, &[], &[]).await.unwrap(),
+            Stop::Cancelled
+        );
     }
 
     #[tokio::test]
@@ -476,7 +528,10 @@ mod tests {
             trace_id: "stop-reclaimed-old".into(),
             ..job
         };
-        assert_eq!(wait_for_stop(&stale).await.unwrap(), Stop::Cancelled);
+        assert_eq!(
+            wait_for_stop(&stale, &[], &[]).await.unwrap(),
+            Stop::Cancelled
+        );
     }
 
     #[tokio::test]
@@ -563,7 +618,7 @@ mod tests {
     fn worker_checks_the_licence_before_claiming_a_job() {
         let body = run_body();
         let check = body
-            .find("search_allowed()")
+            .find("job_pause_reason(")
             .expect("run must check the licence");
         assert!(check < body.find("get_job()").unwrap());
     }

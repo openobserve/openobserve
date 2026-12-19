@@ -585,6 +585,7 @@ async fn a_real_alert_send_publishes_one_keyed_fire_and_a_dead_queue_is_notify_f
                     None,
                     &[],
                     None,
+                    &[],
                 )
                 .await
         }

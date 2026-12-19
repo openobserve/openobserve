@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use arrow_schema::SchemaRef;
 use config::{
-    meta::{inverted_index::IndexOptimizeMode, search::SearchEventType},
+    meta::{cluster::NodeInfo, inverted_index::IndexOptimizeMode, search::SearchEventType},
     utils::rand::generate_random_string,
 };
 use datafusion::{
@@ -39,6 +39,7 @@ use flight::common::{RemoteScanMetrics, RemoteScanState};
 use futures::{StreamExt, TryStreamExt};
 use futures_util::pin_mut;
 use opentelemetry::context::FutureExt as _;
+use parking_lot::Mutex;
 use rand::prelude::SliceRandom;
 
 use super::node::RemoteScanNode;
@@ -48,8 +49,8 @@ use crate::datafusion::{
         codec::get_physical_extension_codec,
         remote_scan::{
             decoder_stream::FlightDecoderStream,
-            flight_client::make_flight_client,
-            query_context::{EmptyStream, QueryContext, get_empty_stream, process_partial_err},
+            flight_client::{FlightClientError, make_flight_client},
+            query_context::{EmptyStream, QueryContext, get_empty_stream, push_partial_err},
         },
     },
     physical_plan::shared_subplan_exec::strip_shared_subplan_markers,
@@ -362,7 +363,12 @@ async fn get_remote_batch(
     {
         Ok((client, request)) => (client, request),
         Err(e) => {
-            return Ok(get_empty_stream(empty_stream.with_error(e)));
+            if let Some(msg) = connect_failure_message(node.as_ref(), is_super, &e) {
+                log::error!("[trace_id {trace_id}] flight->search: node: {grpc_addr}, err: {e:?}");
+                push_partial_err(&partial_err, &msg);
+                return Ok(get_empty_stream(empty_stream));
+            }
+            return Ok(get_empty_stream(empty_stream.with_error(e.into_status())));
         }
     };
 
@@ -374,6 +380,11 @@ async fn get_remote_batch(
     let stream = match client.do_get(request).with_context(context.clone()).await {
         Ok(stream) => stream,
         Err(e) => {
+            if let Some(msg) = site_did_not_answer(node.as_ref(), is_super, &e) {
+                log::error!("[trace_id {trace_id}] flight->search: node: {grpc_addr}, err: {e:?}");
+                push_partial_err(&partial_err, &msg);
+                return Ok(get_empty_stream(empty_stream));
+            }
             if e.code() == tonic::Code::Cancelled || e.code() == tonic::Code::DeadlineExceeded || is_parquet_file_not_found(&e) {
                 return Ok(get_empty_stream(empty_stream.with_error(e)));
             }
@@ -390,7 +401,7 @@ async fn get_remote_batch(
         "[trace_id {trace_id}] flight->search: prepare to response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}",
     );
 
-    let query_context = QueryContext::new(node)
+    let query_context = QueryContext::new(node.clone())
         .with_trace_id(&trace_id)
         .with_is_super(is_super)
         .with_is_querier(is_querier)
@@ -419,7 +430,7 @@ async fn get_remote_batch(
                         "[trace_id {trace_id}] flight->search: response node: {grpc_addr}, name: {node_name}, is_super: {is_super}, is_querier: {is_querier}, err: {e:?}, took: {} ms",
                         start.elapsed().as_millis(),
                     );
-                    process_partial_err(partial_err, e);
+                    record_remote_err(&partial_err, node.as_ref(), is_super, e);
                     break;
                 }
             }
@@ -427,6 +438,53 @@ async fn get_remote_batch(
     };
 
     Ok(Box::pin(RecordBatchStreamAdapter::new(schema, stream)))
+}
+
+/// One unreachable site must not fail the search of the others; the local site keeps the error.
+fn site_did_not_answer(node: &dyn NodeInfo, is_super: bool, e: &tonic::Status) -> Option<String> {
+    let msg = e.message().to_ascii_lowercase();
+    let reason = match e.code() {
+        // A 503 carrying an error code is an answer from a live site, not a lost connection.
+        tonic::Code::Unavailable
+            if infra::errors::ErrorCodes::from_unavailable_status(e).is_none() =>
+        {
+            "not reachable"
+        }
+        tonic::Code::Unknown
+            if ["transport error", "connection", "broken pipe"]
+                .iter()
+                .any(|m| msg.contains(m)) =>
+        {
+            "not reachable"
+        }
+        // tonic reports its own request timeout as Cancelled.
+        tonic::Code::DeadlineExceeded | tonic::Code::Cancelled => "timed out",
+        _ => return None,
+    };
+    site_message(node, is_super, reason)
+}
+
+/// A request the leader could not build is its own error, so only a failed connect names the site.
+fn connect_failure_message(
+    node: &dyn NodeInfo,
+    is_super: bool,
+    e: &FlightClientError,
+) -> Option<String> {
+    match e {
+        FlightClientError::Unreachable(_) => site_message(node, is_super, "not reachable"),
+        FlightClientError::Setup(_) => None,
+    }
+}
+
+/// The partial entry naming a node's site; None on the local site and outside a super cluster.
+fn site_message(node: &dyn NodeInfo, is_super: bool, reason: &str) -> Option<String> {
+    (is_super && !node.is_local()).then(|| {
+        format!(
+            "site {}/{} did not answer: {reason}",
+            node.get_region(),
+            node.get_cluster()
+        )
+    })
 }
 
 /// A follower's 503 keeps its error code, so the leader answers 503 too.
@@ -451,6 +509,19 @@ pub fn is_parquet_file_not_found(e: &tonic::Status) -> bool {
     }
 }
 
+/// Records a remote node's failure, by its site when another site failed in transport.
+pub(crate) fn record_remote_err(
+    partial_err: &Mutex<String>,
+    node: &dyn NodeInfo,
+    is_super: bool,
+    e: tonic::Status,
+) {
+    match site_did_not_answer(node, is_super, &e) {
+        Some(msg) => push_partial_err(partial_err, &msg),
+        None => push_partial_err(partial_err, &e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -461,8 +532,9 @@ mod tests {
     use super::*;
     use crate::datafusion::distributed::remote_scan::node::RemoteScanNode;
 
+    /// A node of the local site when true, else of site r3/scc.
     #[derive(Debug)]
-    struct TestNode;
+    struct TestNode(bool);
 
     impl config::meta::cluster::NodeInfo for TestNode {
         fn get_grpc_addr(&self) -> String {
@@ -474,8 +546,14 @@ mod tests {
         fn get_name(&self) -> String {
             "test-node".to_string()
         }
+        fn get_region(&self) -> String {
+            "r3".to_string()
+        }
+        fn get_cluster(&self) -> String {
+            "scc".to_string()
+        }
         fn is_local(&self) -> bool {
-            true
+            self.0
         }
     }
 
@@ -483,7 +561,7 @@ mod tests {
         let schema = Arc::new(Schema::new(vec![Field::new("col", DataType::Utf8, false)]));
         let input: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(schema));
         let node = RemoteScanNode {
-            nodes: vec![Arc::new(TestNode)],
+            nodes: vec![Arc::new(TestNode(true))],
             opentelemetry_context: opentelemetry::Context::current(),
             query_identifier: Default::default(),
             search_infos: Default::default(),
@@ -539,6 +617,68 @@ mod tests {
         *state.partial_err.lock() = "pre-set".to_string();
         let exec = make_remote_exec().with_state(state);
         assert_eq!(*exec.state.partial_err.lock(), "pre-set");
+    }
+
+    #[test]
+    fn test_site_did_not_answer() {
+        use tonic::{Code, Status};
+        let refused = "tcp connect error: Connection refused (os error 61)";
+        let busy = infra::errors::ErrorCodes::ServiceUnavailable("full".to_string()).to_json();
+        // (super leader, local site, status, reason)
+        let cases = [
+            (
+                true,
+                false,
+                Status::unavailable(refused),
+                Some("not reachable"),
+            ),
+            (
+                true,
+                false,
+                Status::new(Code::Unknown, "connection reset by peer"),
+                Some("not reachable"),
+            ),
+            (
+                true,
+                false,
+                Status::deadline_exceeded("timeout"),
+                Some("timed out"),
+            ),
+            (
+                true,
+                false,
+                Status::cancelled("Timeout expired"),
+                Some("timed out"),
+            ),
+            (true, true, Status::unavailable(refused), None),
+            (true, true, Status::deadline_exceeded("timeout"), None),
+            (false, false, Status::unavailable(refused), None),
+            (true, false, Status::unavailable(busy), None),
+            (true, false, Status::internal("bad sql"), None),
+        ];
+        for (is_super, local, status, reason) in cases {
+            let got = site_did_not_answer(&TestNode(local), is_super, &status);
+            let want = reason.map(|r| format!("site r3/scc did not answer: {r}"));
+            assert_eq!(got, want, "{status:?}");
+        }
+        // (local site, connect failure, reason)
+        let connect_cases = [
+            (
+                false,
+                FlightClientError::Unreachable(Status::internal("connect")),
+                Some("not reachable"),
+            ),
+            (
+                false,
+                FlightClientError::Setup(Status::internal("invalid token")),
+                None,
+            ),
+        ];
+        for (local, e, reason) in connect_cases {
+            let got = connect_failure_message(&TestNode(local), true, &e);
+            let want = reason.map(|r| format!("site r3/scc did not answer: {r}"));
+            assert_eq!(got, want, "{e:?}");
+        }
     }
 
     #[test]

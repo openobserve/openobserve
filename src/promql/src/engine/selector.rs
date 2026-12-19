@@ -332,6 +332,14 @@ impl Engine {
 
         // check for super cluster
         let trace_id = self.ctx.query_ctx.trace_id.clone();
+        // One check serves both the local load and the merge, so a cache refresh cannot split them.
+        #[cfg(feature = "enterprise")]
+        let local_loaded = !self.ctx.query_ctx.is_super_cluster
+            || o2_enterprise::enterprise::super_cluster::search::has_local_cluster(
+                self.ctx.query_ctx.regions.clone(),
+                self.ctx.query_ctx.clusters.clone(),
+            )
+            .await;
         #[cfg(feature = "enterprise")]
         let (super_tx, mut super_rx) = tokio::sync::mpsc::channel::<
             Result<(
@@ -356,6 +364,7 @@ impl Engine {
                     start,
                     end,
                     step,
+                    local_loaded,
                 )
                 .await;
                 if let Err(e) = super_tx.send(ret).await {
@@ -393,17 +402,7 @@ impl Engine {
 
         // check if we need to load data from local cluster
         #[cfg(feature = "enterprise")]
-        let ctxs = if self.ctx.query_ctx.is_super_cluster
-            && !o2_enterprise::enterprise::super_cluster::search::has_local_cluster(
-                self.ctx.query_ctx.regions.clone(),
-                self.ctx.query_ctx.clusters.clone(),
-            )
-            .await
-        {
-            vec![]
-        } else {
-            ctxs
-        };
+        let ctxs = if local_loaded { ctxs } else { vec![] };
 
         // Calculate step and lookback for the optimization
         let start = self.eval_ctx.start - offset_modifier;

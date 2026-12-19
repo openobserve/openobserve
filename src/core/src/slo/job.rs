@@ -70,7 +70,21 @@ pub enum PassOutcome {
     /// The generation moved while this pass was in flight. Its slices remain
     /// in the stream under the old generation, invisible to readers.
     Fenced { expected: i32, found: i32 },
+    /// An expected site was not reporting after the search: no slice written, watermark held.
+    WaitingForSites(String),
 }
+
+/// A range measured while an expected site was not reporting; nothing was written.
+#[derive(Debug)]
+pub struct WaitingForSites(pub String);
+
+impl std::fmt::Display for WaitingForSites {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WaitingForSites {}
 
 /// A rollup burn cache rebuilt from the slices after a re-measure, written as the job finishes.
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +247,9 @@ pub async fn run_pass(slo: &Slo, now_secs: i64) -> Result<PassOutcome, anyhow::E
         });
     }
 
+    if let Some(message) = crate::alerts::scheduler::site_guard::site_wait() {
+        return Ok(PassOutcome::WaitingForSites(message));
+    }
     write_slices(&slo.org, &result.slices, now_secs).await?;
 
     let outcome = commit_status(slo, &result, range.end, now_secs).await?;
@@ -1214,6 +1231,10 @@ async fn measure_range(
     if !group_by.is_empty() {
         let rollup = exact_rollup(&result.slices, &params);
         result.slices.extend(rollup);
+    }
+    // An error, so the chunk runner records no progress; an empty range may only lack a site.
+    if let Some(message) = crate::alerts::scheduler::site_guard::site_wait() {
+        return Err(WaitingForSites(message).into());
     }
     if !result.slices.is_empty() {
         write_slices(&slo.org, &result.slices, now_micros() / 1_000_000).await?;
