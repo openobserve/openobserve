@@ -836,16 +836,31 @@ export default defineComponent({
       scrollToSpan(searchResults.value[currentIndex.value]);
     };
 
-    const updateSearch = () => {
+    const matchKey = (entry: unknown) => (Array.isArray(entry) ? entry.join(",") : entry);
+
+    const updateSearch = (queryChanged = true) => {
       if (props.searchQuery?.trim()) {
-        searchResults.value = findMatches(props.spanList, props.searchQuery);
-        currentIndex.value = 0;
-        nextTick(() => {
-          scrollToMatch();
-        });
+        const previous =
+          currentIndex.value !== null ? searchResults.value[currentIndex.value] : undefined;
+        const matches = findMatches(props.spanList, props.searchQuery);
+        searchResults.value = matches;
+        if (!matches.length) {
+          currentIndex.value = null;
+          return;
+        }
+        const preserved =
+          !queryChanged && previous !== undefined
+            ? matches.findIndex((entry: unknown) => matchKey(entry) === matchKey(previous))
+            : -1;
+        currentIndex.value = preserved >= 0 ? preserved : 0;
+        if (queryChanged || preserved < 0) {
+          nextTick(() => {
+            scrollToMatch();
+          });
+        }
       } else {
-        searchResults.value = [];
-        currentIndex.value = null;
+        if (searchResults.value.length) searchResults.value = [];
+        if (currentIndex.value !== null) currentIndex.value = null;
       }
     };
 
@@ -876,18 +891,21 @@ export default defineComponent({
       }
     };
 
-    watch(
-      () => props.searchQuery,
-      () => {
-        updateSearch();
-      },
-    );
     watch(currentIndex, (newValue) => {
       emit("update-current-index", newValue);
     });
     watch(searchResults, (newValue) => {
       emit("search-result", newValue.length);
     });
+    watch(
+      [() => props.searchQuery, () => props.spanList],
+      ([query], previous) => {
+        const isInitial = !previous || previous.length === 0;
+        if (isInitial && !query?.trim()) return;
+        updateSearch(isInitial || query !== previous[0]);
+      },
+      { immediate: true },
+    );
 
     // ── Icon maps ────────────────────────────────────────────────────────────
     const spanServiceIconUrlMap = computed(() => {

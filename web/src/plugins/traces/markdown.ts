@@ -16,6 +16,7 @@
 import { Marked, Tokenizer } from "marked";
 import DOMPurify from "dompurify";
 import { SAFE_HTML_TAGS } from "@/utils/safeHtml";
+import { memoizePayload, utf8Bytes } from "./memoizePayload";
 
 const safeHtmlTags = new Set(SAFE_HTML_TAGS);
 const htmlTag = /<\/?([a-zA-Z][\w:-]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
@@ -90,8 +91,12 @@ const markdown = new Marked({
   },
 });
 
+const sanitizedMarkdown = memoizePayload(
+  (content) => DOMPurify.sanitize(markdown.parse(content) as string),
+  { valueBytes: (html) => utf8Bytes(html) },
+);
+
 /** Render an LLM message as sanitized HTML while preserving unknown tags as text. */
 export function renderMarkdown(content: string | null | undefined): string {
-  if (!content) return "";
-  return DOMPurify.sanitize(markdown.parse(content) as string);
+  return typeof content === "string" && content ? sanitizedMarkdown(content) : "";
 }

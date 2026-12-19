@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
@@ -91,9 +91,12 @@ import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import OFormTagInput from "@/lib/forms/TagInput/OFormTagInput.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import llmDatasetsService, { type LlmDataset } from "@/services/llm-datasets.service";
-import { addDatasetTelemetryItemMutation } from "@/services/llm-datasets.service.queries";
-import { useMutation } from "@tanstack/vue-query";
+import type { LlmDataset } from "@/services/llm-datasets.service";
+import {
+  addDatasetTelemetryItemMutation,
+  llmDatasetsQuery,
+} from "@/services/llm-datasets.service.queries";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import {
   addToDatasetDefaults,
   makeAddToDatasetSchema,
@@ -122,8 +125,17 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
-const datasets = ref<LlmDataset[]>([]);
-const loading = ref(false);
+const list = useQuery(() =>
+  Object.assign(llmDatasetsQuery(props.orgId), { enabled: props.open && !!props.orgId }),
+);
+const datasets = computed<LlmDataset[]>(() => list.data.value ?? []);
+const loading = list.isLoading;
+
+watch(list.error, (error) => {
+  if (error && props.open) {
+    toast({ variant: "error", message: t("aiObservability.traceActions.dataset.loadError") });
+  }
+});
 
 const refLabel = computed(() => raw(props.refId));
 
@@ -139,25 +151,11 @@ const form = useOForm<AddToDatasetForm>({
   onSubmit: save,
 });
 
-// `immediate` matters: the host sets the target and `open` in the SAME tick, so
-// this component is created with open ALREADY true and a plain watcher would
-// never fire — the dataset list would stay empty.
 watch(
-  () => props.open,
-  async (isOpen) => {
-    if (!isOpen) return;
-    // Reset with EXPLICIT blanks: TanStack's reset(values) replaces the stored
-    // defaults, so a bare reset() could restore a previous submission.
-    form.reset(addToDatasetDefaults());
-    if (datasets.value.length || loading.value || !props.orgId) return;
-    loading.value = true;
-    try {
-      datasets.value = await llmDatasetsService.list(props.orgId);
-    } catch {
-      toast({ variant: "error", message: t("aiObservability.traceActions.dataset.loadError") });
-    } finally {
-      loading.value = false;
-    }
+  () => [props.open, props.orgId] as const,
+  ([isOpen]) => {
+    // A bare reset() can restore values from the previous submission.
+    if (isOpen) form.reset(addToDatasetDefaults());
   },
   { immediate: true },
 );

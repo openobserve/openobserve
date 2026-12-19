@@ -22,11 +22,13 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
+import { toast } from "@/lib/feedback/Toast/useToast";
 
 const mockGetQueue = vi.fn();
 const mockListItems = vi.fn();
 const mockListScoreConfigs = vi.fn();
 const mockGetItemDetail = vi.fn();
+const mockPushToDataset = vi.fn();
 
 vi.mock("@/services/llm-queues.service", () => ({
   default: {
@@ -35,10 +37,13 @@ vi.mock("@/services/llm-queues.service", () => ({
     listScoreConfigOptions: (...args: any[]) => mockListScoreConfigs(...args),
     getItemDetail: (...args: any[]) => mockGetItemDetail(...args),
     listReviews: vi.fn().mockResolvedValue([]),
+    pushToDataset: (...args: any[]) => mockPushToDataset(...args),
   },
 }));
 
-vi.mock("@/services/llm-datasets.service", () => ({ default: { list: vi.fn() } }));
+vi.mock("@/services/llm-datasets.service", () => ({
+  default: { list: vi.fn().mockResolvedValue([]) },
+}));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
 vi.mock("vuex", () => ({
@@ -106,7 +111,12 @@ async function mountPage(features: Record<string, string> = {}) {
         OTagInput: true,
         OSelect: true,
         OTooltip: true,
-        ODrawer: true,
+        ODrawer: {
+          name: "ODrawer",
+          props: ["open", "primaryButtonLoading", "primaryButtonDisabled"],
+          emits: ["update:open", "click:primary", "click:secondary"],
+          template: `<div><slot /></div>`,
+        },
         ReviewContentBox: true,
         "i18n-t": true,
       },
@@ -126,9 +136,145 @@ beforeEach(() => {
   mockListScoreConfigs.mockReset().mockResolvedValue([]);
   mockListItems.mockReset();
   mockGetItemDetail.mockReset().mockRejectedValue(new Error("no detail"));
+  mockPushToDataset.mockReset();
 });
 
 describe("QueueWorkbenchPage item navigator", () => {
+  it("starts item detail concurrently with scoped bound score configuration history", async () => {
+    mockGetQueue.mockResolvedValueOnce({
+      id: "q1",
+      name: "Helpfulness review",
+      scoreConfigs: [{ rowId: "r1", scoreConfigId: "sc1", version: 1, name: "Helpfulness" }],
+      targetDatasetId: null,
+    });
+    let resolveConfigs!: (rows: never[]) => void;
+    mockListScoreConfigs.mockReturnValueOnce(
+      new Promise<never[]>((resolve) => {
+        resolveConfigs = resolve;
+      }),
+    );
+    const current = item({ id: "pending-item" });
+    mockListItems.mockResolvedValue([current]);
+    mockGetItemDetail.mockResolvedValue({
+      item: current,
+      reviews: [],
+      content: {},
+      machineScores: [],
+    });
+    const wrapper = await mountPage();
+    expect(mockGetItemDetail).toHaveBeenCalledWith("test-org", "q1", "pending-item");
+    expect(mockListScoreConfigs).toHaveBeenCalledWith("test-org", {
+      entityIds: ["sc1"],
+      versionsByEntity: { sc1: [1] },
+    });
+    expect(wrapper.find('[data-test="ai-queue-workbench-loading"]').exists()).toBe(true);
+    resolveConfigs([]);
+    await flushPromises();
+    expect(wrapper.find('[data-test="ai-queue-workbench-loading"]').exists()).toBe(false);
+  });
+
+  it("skips score configuration requests when the queue has no bound configs", async () => {
+    mockListItems.mockResolvedValue([]);
+    await mountPage();
+    expect(mockListScoreConfigs).not.toHaveBeenCalled();
+  });
+
+  it("ignores history failures after leaving the workbench", async () => {
+    mockGetQueue.mockResolvedValueOnce({
+      id: "q1",
+      name: "Helpfulness review",
+      scoreConfigs: [{ rowId: "r1", scoreConfigId: "sc1", version: 1, name: "Helpfulness" }],
+      targetDatasetId: null,
+    });
+    let rejectConfigs!: (error: Error) => void;
+    mockListScoreConfigs.mockReturnValueOnce(
+      new Promise<never>((_resolve, reject) => {
+        rejectConfigs = reject;
+      }),
+    );
+    mockListItems.mockResolvedValue([]);
+    const wrapper = await mountPage();
+    wrapper.unmount();
+    vi.mocked(toast).mockClear();
+    rejectConfigs(new Error("stale history"));
+    await flushPromises();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("clears distilling state when dismissed mid-request and reopened before settlement", async () => {
+    mockGetQueue.mockResolvedValueOnce({
+      id: "q1",
+      name: "Helpfulness review",
+      scoreConfigs: [],
+      targetDatasetId: "ds-1",
+    });
+    const reviewed = item({ id: "a", refId: "trace-a", status: "reviewed", reviewedAt: 10 });
+    mockListItems.mockResolvedValue([reviewed]);
+    mockGetItemDetail.mockResolvedValue({
+      item: reviewed,
+      sourceStream: "traces",
+      content: { input: null, output: null, trace: [] },
+      machineScores: [],
+      reviews: [{ submissionId: "sub-1", scores: [], comments: null, createdAt: 10 }],
+    });
+    let resolveFirst!: (value: { created: boolean }) => void;
+    mockPushToDataset
+      .mockReturnValueOnce(
+        new Promise<{ created: boolean }>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ created: true });
+
+    const wrapper = await mountPage();
+    await wrapper.find('[data-test="ai-queue-workbench-nav-item-0"]').trigger("click");
+    await flushPromises();
+    await wrapper.find('[data-test="ai-queue-workbench-distill-btn"]').trigger("click");
+    await flushPromises();
+
+    const drawer = wrapper.getComponent({ name: "ODrawer" });
+    expect(drawer.props("open")).toBe(true);
+    expect(drawer.props("primaryButtonLoading")).toBe(false);
+
+    wrapper
+      .findComponent('[data-test="ai-queue-workbench-distill-expected"]')
+      .vm.$emit("update:modelValue", "golden answer");
+    await wrapper.vm.$nextTick();
+
+    drawer.vm.$emit("click:primary");
+    await wrapper.vm.$nextTick();
+    expect(drawer.props("primaryButtonLoading")).toBe(true);
+
+    // Dismiss via Escape/X/backdrop while request is in flight, then reopen.
+    drawer.vm.$emit("update:open", false);
+    await wrapper.vm.$nextTick();
+    expect(drawer.props("open")).toBe(false);
+    expect(drawer.props("primaryButtonLoading")).toBe(false);
+
+    await wrapper.find('[data-test="ai-queue-workbench-distill-btn"]').trigger("click");
+    await wrapper.vm.$nextTick();
+    expect(drawer.props("open")).toBe(true);
+    expect(drawer.props("primaryButtonLoading")).toBe(false);
+
+    // Late resolution of the superseded request must not close or wedge the reopened drawer.
+    vi.mocked(toast).mockClear();
+    resolveFirst({ created: true });
+    await flushPromises();
+    expect(drawer.props("open")).toBe(true);
+    expect(drawer.props("primaryButtonLoading")).toBe(false);
+    expect(toast).not.toHaveBeenCalled();
+
+    wrapper
+      .findComponent('[data-test="ai-queue-workbench-distill-expected"]')
+      .vm.$emit("update:modelValue", "updated golden answer");
+    await wrapper.vm.$nextTick();
+    drawer.vm.$emit("click:primary");
+    await flushPromises();
+    expect(mockPushToDataset).toHaveBeenCalledTimes(2);
+    expect(drawer.props("open")).toBe(false);
+    expect(drawer.props("primaryButtonLoading")).toBe(false);
+  });
+
   it("leads with the input preview and demotes the target id", async () => {
     mockListItems.mockResolvedValue([
       item({ id: "a", refId: "trace-a", inputPreview: "How do I rotate keys?" }),

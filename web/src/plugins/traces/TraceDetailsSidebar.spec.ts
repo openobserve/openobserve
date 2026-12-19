@@ -2827,6 +2827,21 @@ describe("TraceDetailsSidebar — span vs operation percentiles", () => {
     delete (mockSearchObj as Record<string, unknown>).data;
   });
 
+  it("keeps in-flight operation stats across same-operation spans and aborts on change or unmount", async () => {
+    mockSearch.mockReturnValue(new Promise(() => {}));
+    const w = mountSidebar({ span: mockSpan, streamName: "default" });
+    const span = w.props("span")!;
+    expect(mockSearch).toHaveBeenCalledTimes(1);
+    await w.setProps({ span: { ...span, span_id: "second-same-op" } });
+    expect(mockSearch.mock.calls[0][0].signal.aborted).toBe(false);
+    expect(mockSearch).toHaveBeenCalledTimes(1);
+    await w.setProps({ span: { ...span, span_id: "third-other-op", operation_name: "next" } });
+    expect(mockSearch.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(mockSearch).toHaveBeenCalledTimes(2);
+    w.unmount();
+    expect(mockSearch.mock.calls[1][0].signal.aborted).toBe(true);
+  });
+
   it("queries the four percentiles with quoted service, operation and stream", async () => {
     const w = await mountWith({
       _stream: 'odd"stream',
@@ -3142,12 +3157,14 @@ describe("TraceDetailsSidebar — span to profile link", () => {
     await w.setProps({ span: { ...SPAN, span_id: "next-span" } });
     await flushPromises();
     expect(callsFor("next-span")).toHaveLength(3);
+    expect(callsFor(SPAN.span_id).every((call) => call.signal.aborted)).toBe(true);
 
     pending.splice(0).forEach((resolve) => resolve());
     await flushPromises();
     expect(callsFor(SPAN.span_id)).toHaveLength(3);
     expect(callsFor("next-span")).toHaveLength(5);
     w.unmount();
+    expect(callsFor("next-span").every((call) => call.signal.aborted)).toBe(true);
   });
 
   it("navigates to the first matching stream's flame graph, preferring CPU", async () => {

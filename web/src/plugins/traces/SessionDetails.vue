@@ -1052,7 +1052,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{ t("traces.sessionDetail.rail.costHotspots") }}
                       </span>
                     </div>
-                    <div class="flex max-h-60 flex-col gap-[0.1rem] overflow-y-auto p-1.5">
+                    <div
+                      class="flex max-h-60 flex-col gap-[0.1rem] overflow-y-auto p-1.5"
+                      data-test="session-cost-hotspots"
+                      @scroll.passive="revealHotspots($event, 'cost')"
+                    >
                       <OEmptyState
                         v-if="!costHotspots.length"
                         size="slim"
@@ -1117,7 +1121,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{ t("traces.sessionDetail.rail.slowestTurns") }}
                       </span>
                     </div>
-                    <div class="flex max-h-60 flex-col gap-[0.1rem] overflow-y-auto p-1.5">
+                    <div
+                      class="flex max-h-60 flex-col gap-[0.1rem] overflow-y-auto p-1.5"
+                      @scroll.passive="revealHotspots($event, 'latency')"
+                    >
                       <TurnPreviewCard
                         v-for="(row, i) in slowestTurns"
                         :key="row.n"
@@ -1183,6 +1190,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts" setup>
 import {
   ref,
+  shallowRef,
   reactive,
   onMounted,
   onBeforeUnmount,
@@ -1268,7 +1276,7 @@ const store = useStore();
 
 const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
 const detail = ref<SessionDetail | null>(null);
-const traces = ref<SessionTraceRow[]>([]);
+const traces = shallowRef<SessionTraceRow[]>([]);
 const loading = ref(false);
 // A refresh keeps the session on screen; only the first load shows the skeleton.
 const refreshing = ref(false);
@@ -1367,10 +1375,16 @@ function turnNumber(index: number): number {
 function turnAt(n: number): SessionTraceRow | undefined {
   return traces.value[n - turnOffset.value - 1];
 }
+const turnNumbers = computed(() => {
+  const numbers = new Map<string, number>();
+  traces.value.forEach(({ traceId }, index) => {
+    if (!numbers.has(traceId)) numbers.set(traceId, turnNumber(index));
+  });
+  return numbers;
+});
 /** The session turn number of a loaded trace; 0 when it is not loaded. */
 function turnNumberOf(traceId: string): number {
-  const index = traces.value.findIndex((tr) => tr.traceId === traceId);
-  return index < 0 ? 0 : turnNumber(index);
+  return turnNumbers.value.get(traceId) ?? 0;
 }
 
 // Per-turn rollups used by the KPI sub-lines. All values are measured from the
@@ -1863,7 +1877,8 @@ function toggleTurn(traceId: string) {
 // Pretty reuses the existing ThreadView, which renders from raw spans — fetched
 // once on first switch (all gen_ai spans across the session's traces).
 const viewMode = ref<"collapsed" | "pretty">("collapsed");
-const sessionSpans = ref<any[]>([]);
+const sessionSpans = shallowRef<Record<string, unknown>[]>([]);
+let unmounted = false;
 
 const harnessRules = ref<HarnessPatternRule[]>([]);
 const revealedHarness = ref<Set<string>>(new Set());
@@ -1907,7 +1922,7 @@ watch([harnessPatterns, harnessTexts], async ([patterns, texts]) => {
       patterns,
       missing,
     );
-    if (key !== harnessPatternsKey) return;
+    if (unmounted || key !== harnessPatternsKey) return;
     const next = new Map(harnessStripped.value);
     missing.forEach((text, i) => next.set(text, results[i]));
     harnessStripped.value = next;
@@ -1938,7 +1953,7 @@ function turnTitle(tr: SessionTraceRow) {
 genAiAgentMappingService
   .get(store.state.selectedOrganization?.identifier ?? "")
   .then((c) => {
-    harnessRules.value = c.harness_patterns;
+    if (!unmounted) harnessRules.value = c.harness_patterns;
   })
   .catch(() => {});
 // A counter, not a flag: the first page and an older page can load at once.
@@ -2044,25 +2059,38 @@ function setViewMode(mode: unknown) {
 // ThreadView emits the clicked span — open its trace in the trace explorer.
 function onSpanSelected(spanId: string) {
   const span = sessionSpans.value.find((s) => s.span_id === spanId);
-  if (span?.trace_id) openTrace(span.trace_id);
+  if (span?.trace_id) openTrace(String(span.trace_id));
 }
 
 // ── Right-rail hotspots ────────────────────────────────────────────────────
 // Slowest turns + cost hotspots come from `traces`. Tool hotspots come from the
 // session spans (ranked by total duration + calls — tool spans carry no cost,
 // pending a backend per-tool attribution).
-const slowestTurns = computed(() =>
+const MAX_HOTSPOTS = 10;
+const hotspotsShown = reactive({ cost: MAX_HOTSPOTS, latency: MAX_HOTSPOTS });
+function revealHotspots(event: Event, rail: keyof typeof hotspotsShown) {
+  const el = event.currentTarget;
+  const total = rail === "cost" ? costsRanked.value.length : slowestRanked.value.length;
+  if (hotspotsShown[rail] >= total) return;
+  if (el instanceof HTMLElement && el.scrollTop + el.clientHeight * 1.5 >= el.scrollHeight) {
+    hotspotsShown[rail] += MAX_HOTSPOTS;
+  }
+}
+
+const slowestRanked = computed(() =>
   traces.value
     .map((t, i) => ({ n: turnNumber(i), lat: t.durationNanos, status: t.status }))
     .sort((a, b) => b.lat - a.lat),
 );
 // Only turns that cost something rank; a session of $0 turns has no hotspot.
-const costHotspots = computed(() =>
+const costsRanked = computed(() =>
   traces.value
     .map((t, i) => ({ n: turnNumber(i), cost: t.cost }))
     .filter((row) => row.cost > 0)
     .sort((a, b) => b.cost - a.cost),
 );
+const slowestTurns = computed(() => slowestRanked.value.slice(0, hotspotsShown.latency));
+const costHotspots = computed(() => costsRanked.value.slice(0, hotspotsShown.cost));
 interface ToolHotspot {
   name: string;
   /** Summed span duration in nanoseconds, the unit `formatDuration` takes. */
@@ -2222,6 +2250,9 @@ function turnRowClass(trace: SessionTraceRow): string {
 let loadGen = 0;
 
 async function load() {
+  if (refreshing.value || loadingOlderTurns.value || sessionSpansLoading.value) cancel();
+  hotspotsShown.cost = MAX_HOTSPOTS;
+  hotspotsShown.latency = MAX_HOTSPOTS;
   if (!sessionId.value || !streamName.value) {
     error.value = t("traces.sessionDetails.missingSessionInfo");
     return;
@@ -2253,7 +2284,7 @@ async function load() {
     // usable from `traces` alone).
     loadSessionSpans();
   } catch (e: any) {
-    if (gen !== loadGen) return;
+    if (gen !== loadGen || isCancelledRequest(e)) return;
     error.value = e?.message || t("traces.sessionDetails.failedToLoadSession");
     // Log both the parsed message and the raw envelope so we can see
     // DataFusion's actual complaint (e.g. unknown column, bad GROUP BY)
@@ -2341,7 +2372,10 @@ function formatDuration(nanos: number): string {
 }
 
 onMounted(load);
-onBeforeUnmount(cancel);
+onBeforeUnmount(() => {
+  unmounted = true;
+  cancel();
+});
 </script>
 
 <style scoped>
