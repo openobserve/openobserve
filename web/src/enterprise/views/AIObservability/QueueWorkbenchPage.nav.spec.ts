@@ -173,6 +173,24 @@ describe("QueueWorkbenchPage item navigator", () => {
   });
 });
 
+describe("QueueWorkbenchPage empty queue", () => {
+  it("says the queue is empty instead of claiming every item was reviewed", async () => {
+    mockListItems.mockResolvedValue([]);
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-test="ai-queue-workbench-empty-queue"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-queue-workbench-empty"]').exists()).toBe(false);
+  });
+
+  it("still reports a cleared queue as all reviewed", async () => {
+    mockListItems.mockResolvedValue([item({ id: "a", status: "reviewed" })]);
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-test="ai-queue-workbench-empty"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-queue-workbench-empty-queue"]').exists()).toBe(false);
+  });
+});
+
 describe("QueueWorkbenchPage open trace", () => {
   const withDetail = () => {
     const current = item({ id: "a", refId: "trace-a" });
@@ -210,5 +228,74 @@ describe("QueueWorkbenchPage open trace", () => {
         query: expect.objectContaining({ trace_id: "trace-a" }),
       }),
     );
+  });
+});
+
+describe("QueueWorkbenchPage system scores", () => {
+  it("shows each judge's reasoning beside its score without leaving the item", async () => {
+    const current = item({ id: "a", refId: "trace-a" });
+    mockListItems.mockResolvedValue([current]);
+    mockGetItemDetail.mockResolvedValue({
+      item: current,
+      sourceStream: "traces",
+      content: { input: null, output: null, trace: [] },
+      machineScores: [
+        {
+          id: "s1",
+          name: "answer_relevance",
+          value: 1,
+          sourceType: "online_eval",
+          reasoning: "The answer addresses the question directly.",
+          timestamp: 0,
+        },
+        {
+          id: "s2",
+          name: "bias",
+          value: false,
+          sourceType: "online_eval",
+          reasoning: "",
+          timestamp: 0,
+        },
+      ],
+      reviews: [],
+    });
+    const wrapper = await mountPage();
+
+    const relevance = wrapper.find(
+      '[data-test="ai-queue-workbench-system-score-answer_relevance"]',
+    );
+    expect(relevance.text()).toContain("1");
+    expect(relevance.text()).toContain("The answer addresses the question directly.");
+    expect(wrapper.find('[data-test="ai-queue-workbench-system-score-bias"]').text()).toContain(
+      "onlineEvals.traceScoreChip.noReasoning",
+    );
+  });
+
+  // A keyboard user reaches the hint by Tab, as a pointer user does by hover.
+  it("puts the system-scores hint on a focusable, named info icon", async () => {
+    const current = item({ id: "a", refId: "trace-a" });
+    mockListItems.mockResolvedValue([current]);
+    mockGetItemDetail.mockResolvedValue({
+      item: current,
+      sourceStream: "traces",
+      content: { input: null, output: null, trace: [] },
+      machineScores: [
+        {
+          id: "s1",
+          name: "bias",
+          value: 1,
+          sourceType: "online_eval",
+          reasoning: "",
+          timestamp: 0,
+        },
+      ],
+      reviews: [],
+    });
+    const wrapper = await mountPage();
+
+    const hint = wrapper.find('[data-test="ai-queue-workbench-system-scores-hint"]');
+    expect(hint.attributes("tabindex")).toBe("0");
+    expect(hint.attributes("role")).toBe("img");
+    expect(hint.attributes("aria-label")).toBe("aiObservability.queues.workbench.systemScoresHint");
   });
 });

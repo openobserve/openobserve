@@ -35,9 +35,10 @@ use openobserve_core::{
     autoresolve::{
         corrections,
         saved::{self, AttachInput, SavedError, SavedInput},
+        standing,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use svix_ksuid::Ksuid;
 use utoipa::{IntoParams, ToSchema};
@@ -51,6 +52,13 @@ use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse, request::security,
     service::auth::UserEmail,
 };
+
+/// `POST …/standing/stop`.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct StoppedStanding {
+    /// How many standing approvals ended.
+    pub stopped: u64,
+}
 
 /// The body of a saved run; empty for a run on no incident.
 #[derive(Debug, Default, Deserialize, ToSchema)]
@@ -134,7 +142,7 @@ pub async fn list_saved(
     request_body(content = openobserve_core::autoresolve::saved::SavedInput, description = "The AutoResolve", content_type = "application/json"),
     responses(
         (status = 201, description = "Saved", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 400, description = "The body is not valid, `triggers` names more than 10 alerts or an alert that is gone or real-time, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, `triggers` names more than 10 alerts or an alert that is gone or real-time, or the connections are not valid: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, not an MCP connection, or turned off)", content_type = "application/json", body = Object),
         (status = 403, description = "With `triggers`: the caller may not edit AutoResolve or update one of the alerts. Or the caller may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "An AutoResolve with this name already exists, or an alert of `triggers` opens incidents and already starts another AutoResolve", content_type = "application/json", body = Object),
@@ -226,7 +234,7 @@ pub async fn get_saved(
     request_body(content = openobserve_core::autoresolve::saved::SavedInput, description = "The AutoResolve; `triggers` and `from_run_id` are ignored", content_type = "application/json"),
     responses(
         (status = 200, description = "Saved", content_type = "application/json", body = openobserve_core::autoresolve::saved::SavedView),
-        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, or not an MCP connection)", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one, or one named in `connection` (removed, not an MCP connection, or turned off)", content_type = "application/json", body = Object),
         (status = 403, description = "The caller may not make changes through a connection; `connection` and `approvers` say which and who may", content_type = "application/json", body = Object),
         (status = 404, description = "Not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 409, description = "An AutoResolve with this name already exists, or it changed since it was read", content_type = "application/json", body = Object),
@@ -253,6 +261,44 @@ pub async fn update_saved(
     match saved::update(&org_id, &user.user_id, &autoresolve_id, input, &reader).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => saved_error("update saved", e),
+    }
+}
+
+/// AutoResolveStopStanding
+#[utoipa::path(
+    post,
+    path = "/v2/{org_id}/autoresolve/saved/{autoresolve_id}/standing/stop",
+    context_path = "/api",
+    tag = "AutoResolve",
+    operation_id = "AutoResolveStopStanding",
+    summary = "Stop automatic blocking",
+    description = "Ends every standing approval of the saved AutoResolve; its later plans wait for approval again. The member who approved, or anyone who may approve through its MCP, may stop it.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("autoresolve_id" = String, Path, description = "Saved AutoResolve id"),
+    ),
+    responses(
+        (status = 200, description = "Stopped", content_type = "application/json", body = StoppedStanding),
+        (status = 403, description = "The caller may not stop it; `approvers` lists who may", content_type = "application/json", body = Object),
+        (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
+        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn stop_standing(
+    Path((org_id, autoresolve_id)): Path<(String, String)>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
+    if let Some(off) = disabled() {
+        return off;
+    }
+    match standing::stop(&org_id, &autoresolve_id, &user.user_id).await {
+        Ok(stopped) => MetaHttpResponse::json(StoppedStanding { stopped }),
+        Err(e) => approve_error(e),
     }
 }
 

@@ -444,13 +444,12 @@ describe("SearchResult", () => {
     it("split the header into two rows from a wider results pane while they show", async () => {
       const header = () => wrapper.get('[data-test="traces-section-header"]');
       const rowBreak = () => wrapper.get('[data-test="traces-search-result-header-break"]');
-      expect(header().classes()).toContain("@max-[64rem]/results:flex-wrap");
+      expect(header().classes()).toContain("flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[64rem]/results:block");
       (mockSearchObj.meta as any).sqlMode = true;
       await flushPromises();
-      expect(header().classes()).toContain("@max-[58rem]/results:flex-wrap");
-      expect(header().classes()).not.toContain("@max-[64rem]/results:flex-wrap");
       expect(rowBreak().classes()).toContain("@max-[58rem]/results:block");
+      expect(rowBreak().classes()).not.toContain("@max-[64rem]/results:block");
     });
 
     it("ask the page to apply a picked scope or Group by", () => {
@@ -495,6 +494,15 @@ describe("SearchResult", () => {
       (mockSearchObj.data as any).groupsRequest = null;
       delete results.countPending;
       clearAnnouncements();
+    });
+
+    it("tells the page when the groups rows start and stop loading", async () => {
+      (mockSearchObj.data as any).groupsRequest = { key: "service_name", runId: 1 };
+      await flushPromises();
+      const groups = wrapper.findComponent({ name: "TracesGroupsTable" });
+      groups.vm.$emit("update:fetching", true);
+      groups.vm.$emit("update:fetching", false);
+      expect(wrapper.emitted("groups-fetching")).toEqual([[true], [false]]);
     });
 
     it("pass the Groups table's count to the chip while the groups are shown", async () => {
@@ -632,6 +640,22 @@ describe("SearchResult", () => {
       wrapper.vm.cancelDrillDown();
       expect(openDrillDown).toHaveBeenCalledTimes(1);
       expect(cancelDrillDown).toHaveBeenCalledTimes(1);
+    });
+
+    it("should not throw when the metrics dashboard has not loaded its methods yet", () => {
+      // While the async chunk loads, the ref holds a placeholder with no exposed methods.
+      wrapper.vm.metricsDashboardRef = {};
+      expect(() => wrapper.vm.getDashboardData()).not.toThrow();
+      expect(() => wrapper.vm.openDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.cancelDrillDown()).not.toThrow();
+      expect(() => wrapper.vm.closeDrillDown()).not.toThrow();
+    });
+
+    it("should load the metrics dashboard once its methods are available", () => {
+      const loadDashboard = vi.fn();
+      wrapper.vm.metricsDashboardRef = { loadDashboard };
+      wrapper.vm.getDashboardData();
+      expect(loadDashboard).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -842,6 +866,7 @@ describe("SearchResult", () => {
         "metrics:show-spans",
         "metrics:group-by",
         "request:stream-change",
+        "groups-fetching",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);
@@ -1119,6 +1144,37 @@ describe("SearchResult in a kept-alive page", () => {
       (mockSearchObj.meta as any).sqlMode = false;
       (mockSearchObj.meta as any).searchMode = undefined;
       (mockSearchObj.data as any).queryResults = original;
+    });
+
+    it("shows the skeleton, not the GROUP BY's row count, while a SELECT * loads", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`,
+        [1, 2, 3, 4, 5].map((n) => ({ service_name: `s${n}`, n })),
+      );
+      mockSearchObj.loading = true;
+      (mockSearchObj.data as any).queryResults = { hits: [], sql: `SELECT * FROM "default"` };
+      await flushPromises();
+      const badge = wrapper.find('[data-test="traces-count-badge"]');
+      expect(badge.find('[data-test="traces-count-skeleton"]').exists()).toBe(true);
+      expect(badge.text()).not.toContain("5");
+      mockSearchObj.loading = false;
+    });
+
+    it("shows the skeleton, not the last GROUP BY's row count, while another GROUP BY loads", async () => {
+      await showResults(
+        `SELECT service_name, count(*) AS n FROM "default" GROUP BY service_name`,
+        [1, 2, 3, 4, 5].map((n) => ({ service_name: `s${n}`, n })),
+      );
+      mockSearchObj.loading = true;
+      (mockSearchObj.data as any).queryResults = {
+        hits: [],
+        sql: `SELECT operation_name, count(*) AS n FROM "default" GROUP BY operation_name`,
+      };
+      await flushPromises();
+      const chip = wrapper.find('[data-test="traces-sql-rows-count"]');
+      expect(chip.find('[data-test="traces-sql-rows-count-skeleton"]').exists()).toBe(true);
+      expect(chip.text()).not.toContain("5");
+      mockSearchObj.loading = false;
     });
 
     it("offers no Columns button over a SQL result table", async () => {
@@ -1442,6 +1498,14 @@ describe("SearchResult in a kept-alive page", () => {
       expect(sqlTable().props("capNote")).toBe("First 1 row");
     });
 
+    it("states no cap for EXPLAIN, whose plan rows are not the LIMIT's rows", async () => {
+      await showResults(`EXPLAIN SELECT service_name FROM "default" LIMIT 1`, [
+        { plan_type: "logical_plan", plan: "Limit: fetch=1" },
+        { plan_type: "physical_plan", plan: "GlobalLimitExec: fetch=1" },
+      ]);
+      expect(sqlTable().props("capNote")).toBe("");
+    });
+
     it("states no cap below the LIMIT, without one, or while loading", async () => {
       await showResults(BIG_TRACES, [{ trace_id: "a", first_seen: 1, spans: 2 }]);
       expect(sqlTable().props("capNote")).toBe("");
@@ -1478,6 +1542,9 @@ describe("SearchResult in a kept-alive page", () => {
     });
 
     it("offers str_match after a match_all query returns no rows, and runs the rewrite", async () => {
+      (mockSearchObj.data as any).editorValue =
+        `SELECT * FROM "default"\nWHERE match_all('PlaceOrder')`;
+      await wrapper.setProps({ hasFullTextFields: false });
       await showResults(`SELECT * FROM "default"\nWHERE match_all('PlaceOrder')`, []);
       const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
       expect(empty.exists()).toBe(true);
@@ -1488,6 +1555,33 @@ describe("SearchResult in a kept-alive page", () => {
       expect(wrapper.emitted("run-sql")?.[0]).toEqual([
         `SELECT * FROM "default"\nWHERE str_match(operation_name, 'PlaceOrder')`,
       ]);
+    });
+
+    it("rewrites the editor text, so text typed after the match_all run is kept", async () => {
+      const ran = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      (mockSearchObj.data as any).editorValue = `${ran} LIMIT 3`;
+      await showResults(ran, []);
+      await wrapper.find('[data-test="traces-sql-match-all-fix-card"]').trigger("click");
+      expect(wrapper.emitted("run-sql")?.[0]?.[0]).toBe(
+        `SELECT * FROM "default" WHERE str_match(operation_name, 'zzz') LIMIT 3`,
+      );
+    });
+
+    it("does not blame full-text fields when the stream has some", async () => {
+      (mockSearchObj.data as any).editorValue = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      await wrapper.setProps({ hasFullTextFields: true });
+      await showResults(`SELECT * FROM "default" WHERE match_all('zzz')`, []);
+      const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
+      expect(empty.text()).not.toContain("no populated full-text fields");
+      expect(empty.text()).toContain("Nothing matched this query in the selected window.");
+    });
+
+    it("names no cause while the stream's full-text fields are unknown", async () => {
+      (mockSearchObj.data as any).editorValue = `SELECT * FROM "default" WHERE match_all('zzz')`;
+      await wrapper.setProps({ hasFullTextFields: null });
+      await showResults(`SELECT * FROM "default" WHERE match_all('zzz')`, []);
+      const empty = wrapper.find('[data-test="traces-sql-match-all-empty"]');
+      expect(empty.text()).not.toContain("no populated full-text fields");
     });
 
     it("keeps the usual empty state for a query without match_all", async () => {
@@ -1539,6 +1633,69 @@ describe("SearchResult in a kept-alive page", () => {
         }),
       );
       push.mockRestore();
+    });
+
+    describe("trace links read the stream the SQL reads", () => {
+      const CTE_SQL = `WITH t AS (SELECT trace_id, service_name FROM "many_groups") SELECT trace_id, service_name FROM t LIMIT 5`;
+      const routeStream = (stream: string) =>
+        vi
+          .spyOn(router, "currentRoute", "get")
+          .mockReturnValue({ value: { query: { stream } } } as any);
+
+      afterEach(() => {
+        vi.restoreAllMocks();
+        mockTraceTimeRanges.mockReset();
+      });
+
+      it("opens a clicked row from the CTE's stream, not the stream box", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(CTE_SQL, [{ trace_id: "t", service_name: "a" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({
+          name: "traceDetails",
+          query: { stream: "many_groups", trace_id: "t" },
+        });
+      });
+
+      it("opens a new tab from the stream a FROM subquery reads", async () => {
+        routeStream("shop_traces");
+        const sql = `SELECT trace_id FROM (SELECT * FROM "many_groups" WHERE a = 1)`;
+        await showResults(sql, [{ trace_id: "t" }]);
+        const href = wrapper.vm.traceDetailsHref({ trace_id: "t", span_id: "s" });
+        expect(new URL(href, "http://o2.test").searchParams.get("stream")).toBe("many_groups");
+      });
+
+      it("opens a trace-id row from the stream the SQL reads", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        const found = { start_time: 1_700_000_000_000_000, end_time: 1_700_000_005_000_000 };
+        mockTraceTimeRanges.mockResolvedValue({
+          data: {
+            results: [{ trace_id: "t-1", status: "found", stream: "many_groups", range: found }],
+            partial_coverage: false,
+          },
+        });
+        const sql = `SELECT trace_id, min(_timestamp) AS first_seen FROM "many_groups" GROUP BY trace_id`;
+        await showResults(sql, [{ trace_id: "t-1", first_seen: found.start_time }]);
+        await sqlTable().vm.$emit("open-trace", { trace_id: "t-1", first_seen: found.start_time });
+        await flushPromises();
+        expect(push.mock.calls[0][0]).toMatchObject({
+          query: {
+            stream: "many_groups",
+            from: found.start_time - 60_000_000,
+            to: found.end_time + 60_000_000,
+          },
+        });
+      });
+
+      it("keeps the stream box stream for rows no SQL made", async () => {
+        routeStream("shop_traces");
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined as any);
+        await showResults(null as any, [{ trace_id: "t" }]);
+        await wrapper.vm.expandRowDetail({ trace_id: "t", span_id: "s" });
+        expect(push.mock.calls[0][0]).toMatchObject({ query: { stream: "shop_traces" } });
+      });
     });
   });
 });
@@ -1752,7 +1909,7 @@ describe("SearchResult header through a re-run (T-3)", () => {
     const dataAge = wrapper.find('[data-test="traces-search-result-data-age"]');
 
     expect(header.element.parentElement?.classList).toContain("@container/results");
-    expect(header.classes()).toContain("@max-[64rem]/results:flex-wrap");
+    expect(header.classes()).toContain("flex-wrap");
     expect(rowBreak.classes()).toEqual(
       expect.arrayContaining(["hidden", "basis-full", "@max-[64rem]/results:block"]),
     );

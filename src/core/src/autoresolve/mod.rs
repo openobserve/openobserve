@@ -28,7 +28,9 @@ pub mod incident;
 pub mod live;
 pub mod plan;
 pub mod saved;
+pub mod siem_followup;
 mod slack;
+pub mod standing;
 pub mod sweep;
 #[cfg(test)]
 mod test_support;
@@ -40,7 +42,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use config::{
     meta::{
         autoresolve::{
-            ApprovalChannel, RunState, StepState, TriggerKind, capitalized, mcp_count, named_mcps,
+            ApprovalChannel, RunState, StepState, TriggerKind, capitalized, mcp_count, named_mcp,
+            named_mcps,
         },
         feature::Feature,
     },
@@ -49,6 +52,7 @@ use config::{
 use infra::{
     errors::{DbError, Error as InfraError},
     table::{
+        alert_incidents,
         autoresolve_runs::{self, NewRun, RunPatch},
         autoresolve_steps,
         entity::{
@@ -70,6 +74,10 @@ use self::live::AutoResolveConnectionRef;
 
 /// The longest goal a run or a saved AutoResolve takes.
 pub const MAX_GOAL_CHARS: usize = 4000;
+/// The longest reason an Unblock takes; it goes into the unblock run's goal.
+pub const MAX_UNBLOCK_REASON_CHARS: usize = 500;
+/// A decline's optional reason, shown on the case timeline, is at most this long.
+pub const MAX_DECLINE_REASON_CHARS: usize = 500;
 // `autoresolve::token::mint` refuses lifetimes over an hour, so a longer turn outlives its token.
 const MAX_TOKEN_TTL_SECS: u64 = 3600;
 /// Other runs' changes a waiting run or its turns are told about, newest first.
@@ -82,7 +90,7 @@ pub enum AutoResolveError {
     NotEnabled,
     #[error("No MCP is registered for this run.")]
     NoConnections,
-    #[error("This AutoResolve's MCPs were deleted; edit it to choose others.")]
+    #[error("This AutoResolve's MCPs were deleted or turned off; edit it to choose others.")]
     ConnectionsGone,
     #[error(transparent)]
     Connections(ConnectionRefusal),
@@ -99,6 +107,10 @@ pub enum AutoResolveError {
     IncidentHasRun(String),
     #[error("Incident not found.")]
     IncidentNotFound,
+    #[error("Run not found.")]
+    RunNotFound,
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Db(#[from] anyhow::Error),
 }
@@ -137,6 +149,14 @@ pub enum ConnectionRefusal {
     NotMcp {
         connection: AutoResolveConnectionRef,
     },
+    #[error("{} signs in with OAuth, which AutoResolve can't use. Choose another MCP.", connection.name)]
+    NeedsSignIn {
+        connection: AutoResolveConnectionRef,
+    },
+    #[error("{} is turned off. Turn it on or choose another MCP.", capitalized(&named_mcp(&connection.name)))]
+    TurnedOff {
+        connection: AutoResolveConnectionRef,
+    },
     #[error("{}", removed_text(connections))]
     Removed {
         connections: Vec<AutoResolveConnectionRef>,
@@ -145,10 +165,48 @@ pub enum ConnectionRefusal {
     Db(anyhow::Error),
 }
 
+/// What a toolset is to AutoResolve, which only runs MCPs it can reach without a sign-in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToolsetFit {
+    Mcp,
+    NotMcp,
+    /// An MCP authorized through a browser sign-in; AutoResolve's turns get no such token.
+    NeedsSignIn,
+    TurnedOff,
+}
+
+impl ToolsetFit {
+    fn of(toolset: &org_ai_toolsets::OrgToolset) -> Self {
+        if toolset.kind.parse::<ToolsetKind>() != Ok(ToolsetKind::Mcp) {
+            return Self::NotMcp;
+        }
+        let data = toolset
+            .data
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<Value>(d).ok());
+        let auth = data.as_ref().and_then(|d| d.pointer("/auth/type"));
+        match auth.and_then(Value::as_str) {
+            Some("oauth_authorization_code") => Self::NeedsSignIn,
+            _ if !toolset.enabled => Self::TurnedOff,
+            _ => Self::Mcp,
+        }
+    }
+}
+
 impl ConnectionRefusal {
     /// A name for the refusal that outlives a reworded sentence; `None` for a failed read.
     pub fn reason(&self) -> Option<&'static str> {
         (!matches!(self, Self::Db(_))).then_some("invalid_mcps")
+    }
+
+    /// Why a run cannot use this chosen toolset; `None` for a turned-on MCP.
+    pub(crate) fn unusable(connection: AutoResolveConnectionRef, fit: ToolsetFit) -> Option<Self> {
+        match fit {
+            ToolsetFit::Mcp => None,
+            ToolsetFit::NotMcp => Some(Self::NotMcp { connection }),
+            ToolsetFit::NeedsSignIn => Some(Self::NeedsSignIn { connection }),
+            ToolsetFit::TurnedOff => Some(Self::TurnedOff { connection }),
+        }
     }
 }
 
@@ -162,10 +220,10 @@ pub(crate) trait ConnectionSource: Send + Sync {
         name_or_id: &str,
     ) -> anyhow::Result<Option<AutoResolveConnection>>;
 
-    /// The toolset with this id of any kind, as its name and whether it is an MCP connection.
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    /// The toolset with this id of any kind, as its name and what AutoResolve can do with it.
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = self.get(org, id).await?.filter(|c| c.id == id);
-        Ok(found.map(|c| (c.name, true)))
+        Ok(found.map(|c| (c.name, ToolsetFit::Mcp)))
     }
 }
 
@@ -182,11 +240,11 @@ impl ConnectionSource for LiveConnections {
         autoresolve_connection(org, name_or_id).await
     }
 
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = org_ai_toolsets::get(org, id).await?.filter(|t| t.id == id);
         Ok(found.map(|t| {
-            let mcp = t.kind.parse::<ToolsetKind>() == Ok(ToolsetKind::Mcp);
-            (t.name, mcp)
+            let fit = ToolsetFit::of(&t);
+            (t.name, fit)
         }))
     }
 }
@@ -200,7 +258,7 @@ struct Listable<'a> {
 
 impl Listable<'_> {
     fn permits(&self, org: &str, id: &str) -> bool {
-        approve::is_permitted(org, id, self.permitted.as_deref())
+        crate::ai_chat::grants::is_toolset_permitted(org, id, self.permitted.as_deref())
     }
 }
 
@@ -215,7 +273,7 @@ impl ConnectionSource for Listable<'_> {
         Ok(found.filter(|c| self.permits(org, &c.id)))
     }
 
-    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+    async fn toolset(&self, org: &str, id: &str) -> anyhow::Result<Option<(String, ToolsetFit)>> {
         let found = self.source.toolset(org, id).await?;
         Ok(found.filter(|_| self.permits(org, id)))
     }
@@ -250,7 +308,8 @@ pub(crate) fn autoresolve_gate() -> Gate {
     )
 }
 
-/// A run a person starts on screen, as that person, over the connections they chose.
+/// A run a person starts on screen, as that person, over the connections they chose; a run on an
+/// incident a case's escalation opened is filed on that case.
 pub async fn start_person_run(
     org: &str,
     user_email: &str,
@@ -258,31 +317,91 @@ pub async fn start_person_run(
     connection_ids: &[String],
     incident_id: Option<String>,
 ) -> Result<String, AutoResolveError> {
-    let source = Listable {
-        source: &LiveConnections,
-        permitted: approve::permitted_connections(org, user_email, "LIST").await?,
-    };
-    let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
-    let context = match &incident_id {
-        Some(id) => Some(triggers::incident_context(org, id).await?),
+    let home = match incident_id {
+        Some(id) => Some(incident::home_of(org, &id).await?),
         None => None,
     };
-    let started = start_run_for(
+    start_person_run_with(org, user_email, goal, connection_ids, home, None).await
+}
+
+/// Unblock: a person's run on the block run's case that asks the AI to remove `value` from the
+/// block list, with the block's change as context; it waits for approval like any run.
+pub async fn start_unblock_run(
+    org: &str,
+    user_email: &str,
+    block_run_id: &str,
+    value: &str,
+    reason: &str,
+) -> Result<String, AutoResolveError> {
+    let block = unblockable(org, block_run_id, value).await?;
+    let steps = autoresolve_steps::list_for_run(org, block_run_id).await?;
+    let changed: Vec<Value> = chosen_steps(&block, &steps)
+        .into_iter()
+        .filter(|s| s.kind == config::meta::autoresolve::StepKind::Change.as_str())
+        .map(|s| {
+            serde_json::json!({
+                "connection": s.connection_name,
+                "tool": s.tool,
+                "arguments": json_or_text(&s.arguments),
+            })
+        })
+        .collect();
+    let unblock = serde_json::json!({
+        "value": value,
+        "block_run_id": block_run_id,
+        "block_changes": changed,
+    });
+    let goal = format!("Remove {value} from the block list: {}", reason.trim());
+    let ids = run_connection_ids(&block)?;
+    let case = block.incident_id.clone();
+    start_person_run_with(org, user_email, &goal, &ids, case, Some(unblock)).await
+}
+
+/// The block run Unblock reverses: a worked run on a case whose chosen change acted on `value`.
+pub async fn unblockable(
+    org: &str,
+    block_run_id: &str,
+    value: &str,
+) -> Result<RunRow, AutoResolveError> {
+    unblockable_with(
+        infra::db::get_orm_client_rw().await,
         org,
-        goal,
-        &connections,
-        user_email,
-        user_email,
-        TriggerKind::Person,
-        context,
-        ApprovalChannel::Screen,
-        autoresolve_runs::new_run_id(),
-        None,
-        incident_id,
-        None,
+        block_run_id,
+        value,
     )
-    .await?;
-    started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
+    .await
+}
+
+pub(crate) async fn unblockable_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    block_run_id: &str,
+    value: &str,
+) -> Result<RunRow, AutoResolveError> {
+    let run = autoresolve_runs::get_with(conn, org, block_run_id)
+        .await?
+        .ok_or(AutoResolveError::RunNotFound)?;
+    if run.incident_id.is_none() || !standing::candidate_values(&run).iter().any(|v| v == value) {
+        return Err(AutoResolveError::Refused(format!(
+            "{value} is not one of this run's entities."
+        )));
+    }
+    let steps = autoresolve_steps::list_for_run_with(conn, org, block_run_id).await?;
+    let done: Vec<Value> = chosen_steps(&run, &steps)
+        .into_iter()
+        .filter(|s| standing::is_change(&s.kind) && s.state == StepState::Done.as_str())
+        .map(|s| json_or_text(&s.arguments))
+        .collect();
+    let blocked = run.state == RunState::Worked.as_str()
+        && standing::acted_on(&run, &done)
+            .iter()
+            .any(|(_, v)| v == value);
+    if !blocked {
+        return Err(AutoResolveError::Refused(format!(
+            "This run did not confirm a change to {value}, so there is nothing to unblock."
+        )));
+    }
+    Ok(run)
 }
 
 /// Records the run with its connections and launches its planning turn; `None` when
@@ -434,7 +553,9 @@ pub(crate) async fn transition_with<C: ConnectionTrait>(
 pub(crate) async fn after_transition(org: &str, run_id: &str, to: RunState) {
     if to.is_terminal() {
         evidence::finish_run(org, run_id).await;
+        siem_followup::on_run_ended(org, run_id, to);
     }
+    incident::note_transition(org, run_id, to).await;
     notify_run_changed(org, run_id, to).await;
 }
 
@@ -443,17 +564,29 @@ pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
 }
 
-/// Inserts the run; `None` when its idempotency key started one, or a run the same alert started
-/// for its AutoResolve has not ended, on any node.
+/// Inserts the run; `None` when its idempotency key started one, a run the same alert started
+/// for its AutoResolve has not ended, on any node, or a system run's security case is closed.
 pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,
 ) -> Result<Option<RunRow>, AutoResolveError> {
-    match autoresolve_runs::insert_with(conn, new).await {
-        Ok(run) => Ok(Some(run)),
-        Err(InfraError::DbError(DbError::UniqueViolation)) => Ok(None),
-        Err(e) => Err(e.into()),
+    let txn = conn.begin().await?;
+    let run = match autoresolve_runs::insert_in(&txn, new).await {
+        Ok(run) => run,
+        Err(InfraError::DbError(DbError::UniqueViolation)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    // The case row lock, taken after the new run's row, waits out a close in flight, which then
+    // finds this run (approve::close_case).
+    if let Some(case_id) = &run.incident_id {
+        let case = alert_incidents::locked(&txn, &run.org, case_id).await?;
+        let closed = case.is_some_and(|c| c.security_case && c.status == "resolved");
+        if closed && run.requester == triggers::SYSTEM_REQUESTER {
+            return Ok(None);
+        }
     }
+    txn.commit().await?;
+    Ok(Some(run))
 }
 
 /// The connection ids a run may use: those it was started with.
@@ -525,22 +658,23 @@ pub(crate) async fn validate_connections(
             }
         });
     }
-    let chosen: Vec<(AutoResolveConnectionRef, bool)> = found
+    let chosen: Vec<(AutoResolveConnectionRef, ToolsetFit)> = found
         .into_iter()
         .filter_map(|(id, toolset)| toolset.map(|t| (id, t)))
-        .map(|(id, (name, mcp))| {
+        .map(|(id, (name, fit))| {
             let connection = AutoResolveConnectionRef {
                 id,
                 name,
                 removed: false,
             };
-            (connection, mcp)
+            (connection, fit)
         })
         .collect();
-    if let Some((connection, _)) = chosen.iter().find(|(_, mcp)| !mcp) {
-        return Err(ConnectionRefusal::NotMcp {
-            connection: connection.clone(),
-        });
+    let mut unusable = chosen
+        .iter()
+        .filter_map(|(c, fit)| ConnectionRefusal::unusable(c.clone(), *fit));
+    if let Some(refusal) = unusable.next() {
+        return Err(refusal);
     }
     Ok(chosen.into_iter().map(|(c, _)| c).collect())
 }
@@ -707,6 +841,45 @@ pub(crate) async fn fail_unstarted(run: &RunRow, e: &AutoResolveError) {
     }
 }
 
+/// [start_person_run] on the incident given, with `unblock` in the run's context when set.
+async fn start_person_run_with(
+    org: &str,
+    user_email: &str,
+    goal: &str,
+    connection_ids: &[String],
+    incident_id: Option<String>,
+    unblock: Option<Value>,
+) -> Result<String, AutoResolveError> {
+    let source = Listable {
+        source: &LiveConnections,
+        permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
+    };
+    let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
+    let mut context = match &incident_id {
+        Some(id) => Some(triggers::incident_context(org, id).await?),
+        None => None,
+    };
+    if let (Some(context), Some(unblock)) = (context.as_mut(), unblock) {
+        context["unblock"] = unblock;
+    }
+    let started = start_run_for(
+        org,
+        goal,
+        &connections,
+        user_email,
+        user_email,
+        TriggerKind::Person,
+        context,
+        ApprovalChannel::Screen,
+        autoresolve_runs::new_run_id(),
+        None,
+        incident_id,
+        None,
+    )
+    .await?;
+    started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))
+}
+
 fn gate(flag: bool, licensed: bool, keys_ok: bool, secret_set: bool) -> Gate {
     match (flag, licensed && keys_ok && secret_set) {
         (false, _) => Gate::TurnedOff,
@@ -752,7 +925,58 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+    use crate::autoresolve::test_support::{ORG, memory_db, new_run, new_step};
+
+    #[tokio::test]
+    async fn unblock_reverses_only_a_confirmed_change_to_the_value() {
+        let context = json!({"candidate_entities": [
+            {"kind": "ip", "value": "10.0.0.2"}, {"kind": "ip", "value": "10.0.0.3"}
+        ]});
+        // (run state, change step state, value, unblockable)
+        let cases = [
+            (RunState::Worked, StepState::Done, "10.0.0.2", true),
+            (RunState::Worked, StepState::Done, "10.0.0.3", false),
+            (RunState::Worked, StepState::Done, "10.0.0.9", false),
+            (
+                RunState::WaitingApproval,
+                StepState::Proposed,
+                "10.0.0.2",
+                false,
+            ),
+            (RunState::StepFailed, StepState::Failed, "10.0.0.2", false),
+        ];
+        for (state, step_state, value, want) in cases {
+            let db = memory_db().await;
+            let run = NewRun {
+                incident_id: Some("case1".into()),
+                trigger_context: Some(context.to_string()),
+                ..new_run("r1")
+            };
+            autoresolve_runs::insert_with(&db, run).await.unwrap();
+            let step = autoresolve_steps::NewStep {
+                arguments: json!({"ip": "10.0.0.2"}).to_string(),
+                ..new_step("r1", "s1", "A", 1, "c1", "fw")
+            };
+            autoresolve_steps::insert_many(&db, vec![step])
+                .await
+                .unwrap();
+            let ids = ["s1".to_string()];
+            let from = [StepState::Proposed];
+            autoresolve_steps::set_many(&db, ORG, &ids, &from, step_state)
+                .await
+                .unwrap();
+            let patch = RunPatch {
+                chosen_option_id: Some(Some("A".into())),
+                ..Default::default()
+            };
+            let investigating = [RunState::Investigating];
+            autoresolve_runs::set_state_with(&db, ORG, "r1", &investigating, state, patch)
+                .await
+                .unwrap();
+            let got = unblockable_with(&db, ORG, "r1", value).await;
+            assert_eq!(got.is_ok(), want, "{state:?} {value}: {got:?}");
+        }
+    }
 
     #[tokio::test]
     async fn trigger_by_names_what_started_the_run() {
@@ -790,8 +1014,8 @@ mod tests {
         }
     }
 
-    /// `c1` "code-host" and `c2` "k8s" are MCP connections, `c3` "runner" a skill toolset; counts
-    /// the lookups made.
+    /// `c1` "code-host" and `c2` "k8s" are MCP connections, `c3` "runner" a skill toolset and `c4`
+    /// "pager" a turned-off MCP; counts the lookups made.
     #[derive(Default)]
     struct Toolsets(AtomicUsize);
 
@@ -805,12 +1029,17 @@ mod tests {
             unreachable!("the check reads toolsets of any kind")
         }
 
-        async fn toolset(&self, _org: &str, id: &str) -> anyhow::Result<Option<(String, bool)>> {
+        async fn toolset(
+            &self,
+            _org: &str,
+            id: &str,
+        ) -> anyhow::Result<Option<(String, ToolsetFit)>> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Ok(match id {
-                "c1" => Some(("code-host".into(), true)),
-                "c2" => Some(("k8s".into(), true)),
-                "c3" => Some(("runner".into(), false)),
+                "c1" => Some(("code-host".into(), ToolsetFit::Mcp)),
+                "c2" => Some(("k8s".into(), ToolsetFit::Mcp)),
+                "c3" => Some(("runner".into(), ToolsetFit::NotMcp)),
+                "c4" => Some(("pager".into(), ToolsetFit::TurnedOff)),
                 _ => None,
             })
         }
@@ -833,12 +1062,14 @@ mod tests {
         );
         let unknown = Err("A chosen MCP no longer exists. Choose your MCPs again.");
         #[rustfmt::skip]
-        let cases: [Case; 11] = [
+        let cases: [Case; 13] = [
             ("none", ids(&[" "]), None, Err("Choose at least one MCP.")),
             ("over the cap", over_cap, None, Err("Choose at most 20 MCPs.")),
             ("100k distinct ids", huge, None, Err("Choose at most 20 MCPs.")),
             ("an unknown id, before a skill one", ids(&["c3", "gone", "c1"]), None, unknown),
             ("a skill toolset", ids(&["c1", "c3"]), None, Err("runner is not an MCP. Choose an MCP.")),
+            ("a turned-off MCP", ids(&["c1", "c4"]), None, Err("The pager MCP is turned off. Turn it on or choose another MCP.")),
+            ("the first unusable one is named", ids(&["c4", "c3"]), None, Err("The pager MCP is turned off. Turn it on or choose another MCP.")),
             ("one removed since the save", ids(&["c1", "gone1"]), None, Err("The postgres MCP was removed. Take it out of this AutoResolve or add it again.")),
             ("two removed since the save", ids(&["gone1", "c1", "gone2"]), None, Err("The postgres and redis MCPs were removed. Take them out of this AutoResolve or add them again.")),
             ("duplicates collapse in order", ids(&["c2", " c1 ", "c2"]), None, Ok(&["k8s", "code-host"])),
@@ -864,6 +1095,79 @@ mod tests {
                 got,
                 want.map(<[&str]>::to_vec).map_err(str::to_string),
                 "{case}"
+            );
+        }
+    }
+
+    /// The meta store CI configures through `ZO_META_STORE`, with the cipher toolset rows need.
+    async fn meta_store_with_cipher() -> bool {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return false;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+            infra::table::cipher::boot(None).await.expect("cipher");
+        })
+        .await;
+        true
+    }
+
+    #[tokio::test]
+    async fn a_run_refuses_a_stored_mcp_that_signs_in_with_oauth() {
+        if !meta_store_with_cipher().await {
+            return;
+        }
+        let org = format!("ar_signin_{}", config::ider::uuid());
+        let mut ids = HashMap::new();
+        for (name, auth) in [
+            ("k8s", json!({"type": "oauth_client_credentials"})),
+            (
+                "slack",
+                json!({"type": "oauth_authorization_code", "app": "shared"}),
+            ),
+        ] {
+            let id = config::ider::ksuid();
+            let data = json!({"url": "https://mcp.example.com/mcp", "auth": auth});
+            org_ai_toolsets::add(org_ai_toolsets::OrgToolset {
+                id: id.clone(),
+                org: org.clone(),
+                name: name.into(),
+                kind: "mcp".into(),
+                description: None,
+                data: Some(data.to_string()),
+                created_by: "rita@example.com".into(),
+                created_at: 1,
+                updated_at: 1,
+                region_only: false,
+                origin_region: None,
+                enabled: true,
+                status_state: None,
+                status_since: None,
+                last_error: None,
+                last_used_at: None,
+            })
+            .await
+            .unwrap();
+            ids.insert(name, id);
+        }
+        let none = HashMap::new();
+        let check = |chosen: &[&str]| {
+            let chosen: Vec<String> = chosen.iter().map(|name| ids[name].clone()).collect();
+            let org = org.clone();
+            let none = &none;
+            async move { validate_connections(&LiveConnections, &org, &chosen, none).await }
+        };
+        let k8s = check(&["k8s"]).await.unwrap();
+        assert_eq!(k8s[0].name, "k8s");
+        for chosen in [&["slack"][..], &["k8s", "slack"]] {
+            let refused = check(chosen).await.unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "slack signs in with OAuth, which AutoResolve can't use. Choose another MCP.",
+                "{chosen:?}"
             );
         }
     }

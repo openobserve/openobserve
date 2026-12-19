@@ -1146,6 +1146,7 @@ const llmExperimentsService = {
       promptId?: string;
       promptVersion?: number;
       contentHash?: string;
+      signal?: AbortSignal;
     } = {},
   ): Promise<LlmExperiment[]> {
     const params = {
@@ -1157,6 +1158,7 @@ const llmExperimentsService = {
     };
     const response = await http().get(base(orgId), {
       params: Object.keys(params).length ? params : undefined,
+      signal: options.signal,
     });
     const rows = Array.isArray(response.data) ? response.data : (response.data?.list ?? []);
     return rows.map(normalizeExperiment);
@@ -1189,6 +1191,7 @@ const llmExperimentsService = {
     orgId: string,
     experimentId: string,
     options: number | ExperimentResultQuery = 5,
+    signal?: AbortSignal,
   ): Promise<ExperimentDetail> {
     const params =
       typeof options === "number"
@@ -1200,6 +1203,7 @@ const llmExperimentsService = {
           };
     const response = await http().get(`${base(orgId)}/${experimentId}`, {
       params,
+      signal,
     });
     return {
       experiment: normalizeExperiment(response.data?.experiment),
@@ -1247,9 +1251,11 @@ const llmExperimentsService = {
     orgId: string,
     experimentId: string,
     options: ExperimentResultRowPageOptions = {},
+    signal?: AbortSignal,
   ): Promise<ExperimentResultRowPage> {
     const response = await http().get(`${base(orgId)}/${experimentId}/rows`, {
       params: options,
+      signal,
     });
     return normalizeExperimentResultRowPage(response.data);
   },

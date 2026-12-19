@@ -42,7 +42,8 @@ test.describe('Alerts — no destination', {
     await pm.alertSaveQueryModePage.addBuilderCondition('city', 'paris');
     await pm.alertNoDestinationPage.expectNoDestinationNote();
 
-    await pm.alertSaveQueryModePage.setName(name, { submit: true });
+    await pm.alertSaveQueryModePage.setName(name);
+    await pm.alertSaveQueryModePage.clickSave();
     await pm.alertSaveQueryModePage.expectSavedWithoutDialog();
 
     const id = await pm.alertNoDestinationPage.trackCreatedAlert(name);

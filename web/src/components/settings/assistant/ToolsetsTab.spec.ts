@@ -24,6 +24,7 @@ import assistantSettings from "@/services/assistant_settings";
 
 import { readEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 
+import AiToolsets from "../AiToolsets.vue";
 import ToolsetsTab from "./ToolsetsTab.vue";
 import { pushToolsetForm } from "./toolsetFormHistory";
 import { settingsHarness } from "./assistantSettings.test-helpers";
@@ -179,11 +180,16 @@ describe("ToolsetsTab", () => {
     );
   });
 
-  it("marks both rows of a name clash", async () => {
-    const { w } = await mountTab();
+  it("marks only the row the server flags for a rename", async () => {
+    const { w } = await mountTab([
+      ROWS[0],
+      ROWS[1],
+      { ...ROWS[2], rename_needed: true, agent_name: "my-tool-type-1" },
+    ]);
     wrapper = w;
-    expect(w.find('[data-test="ai-toolset-My_Tool-clash"]').exists()).toBe(true);
-    expect(w.find('[data-test="ai-toolset-my-tool-clash"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-My_Tool-clash"]').exists()).toBe(false);
+    expect(w.findAll('[data-test="ai-toolset-my-tool-clash"]')).toHaveLength(1);
+    expect(w.get('[data-test="ai-toolset-my-tool-clash"]').text()).toBe("Name collision");
     expect(w.find('[data-test="ai-toolset-pagerduty-clash"]').exists()).toBe(false);
   });
 
@@ -512,5 +518,52 @@ describe("ToolsetsTab", () => {
     await settle();
     expect(router.currentRoute.value.query).toEqual({});
     expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(false);
+  });
+});
+
+describe("AiToolsets page opened on an edit link", () => {
+  it("waits for the edit grants without mounting the list, so the form opens cleanly", async () => {
+    let grant: (value: unknown) => void = () => {};
+    vi.mocked(aiToolsets.list).mockImplementation(((_org: string, params: any) =>
+      params?.permission === "update"
+        ? new Promise((resolve) => (grant = resolve))
+        : Promise.resolve({ data: { toolsets: ROWS } })) as never);
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...ROWS[0], data: {} } } as never);
+    const errors: unknown[] = [];
+    const h = settingsHarness();
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
+    const w = (wrapper = mount(AiToolsets, {
+      global: { plugins: h.plugins, config: { errorHandler: (err) => void errors.push(err) } },
+      attachTo: document.body,
+    }));
+    await settle();
+    expect(w.find('[data-test="settings-assistant-toolsets-tab"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-form-capabilities-loading"]').exists()).toBe(true);
+
+    grant({ data: { toolsets: ROWS } });
+    await settle();
+    await vi.waitFor(() => expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(true));
+    expect(errors).toEqual([]);
+    expect(h.router.currentRoute.value.query).toEqual({ action: "edit", id: "1" });
+  });
+  it("drops an edit link the caller can't use and still shows the list's Add button", async () => {
+    vi.mocked(aiToolsets.list).mockImplementation(((_org: string, params: any) =>
+      Promise.resolve({
+        data: { toolsets: params?.permission ? [] : ROWS, can_create: true },
+      })) as never);
+    const errors: unknown[] = [];
+    const h = settingsHarness();
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
+    const w = (wrapper = mount(AiToolsets, {
+      global: { plugins: h.plugins, config: { errorHandler: (err) => void errors.push(err) } },
+      attachTo: document.body,
+    }));
+    await settle();
+    await vi.waitFor(() => expect(h.router.currentRoute.value.query).toEqual({}));
+    await settle();
+    expect(document.querySelector('[data-test="ai-toolsets-add-btn"]')).not.toBeNull();
+    w.unmount();
+    wrapper = null;
+    expect(errors).toEqual([]);
   });
 });

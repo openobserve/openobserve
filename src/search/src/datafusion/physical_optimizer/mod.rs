@@ -17,7 +17,6 @@ pub mod aggregate_topk;
 pub mod broadcast_join;
 pub mod context;
 pub mod distribute_analyze;
-pub mod eliminate_aggregate;
 pub mod enrichment;
 pub mod index_optimizer;
 pub mod join_reorder;

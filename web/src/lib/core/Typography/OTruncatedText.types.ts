@@ -1,4 +1,5 @@
 import type { I18nText } from "@/types/i18n";
+import type { TooltipSide } from "@/lib/overlay/Tooltip/OTooltip.types";
 
 /** How many lines show before the text is cut with "…". */
 export type TruncatedTextLines = 1 | 2 | 3 | 4 | 5 | 6;
@@ -23,6 +24,8 @@ export interface TruncatedTextProps {
   fitParent?: boolean;
   /** The full value for `truncate="middle"`, which cuts it to the measured width; the default slot is not rendered then. */
   text?: string;
+  /** Side for the tooltip, for a cut row in a list whose neighbours a tooltip on top would cover. */
+  tooltipSide?: TooltipSide;
   /** Middle truncation only: terms drawn with `markClass` wherever they show in the text, cut or not. */
   marks?: readonly string[];
   /** Classes for a marked term, e.g. a heavier weight. */

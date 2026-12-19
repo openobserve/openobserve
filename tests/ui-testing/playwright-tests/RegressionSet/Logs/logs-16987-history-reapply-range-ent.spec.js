@@ -56,9 +56,10 @@ test.describe("Search History re-apply keeps the run's own time range (#16987)",
     async ({ page, request }) => {
       test.setTimeout(300000);
       const seededUs = Date.now() * 1000;
-      // A UI run writes one history row per partition; a one-shot search writes one row over its whole window.
+      // A partitioned run writes one history row per partition; mode "default" searches the whole window in one row.
       const { trace_id: traceId } = await postApi(request, "/_search?type=logs", {
         query: { sql: SQL, start_time: FROM_US, end_time: TO_US, from: 0, size: 10 },
+        agent_options: { mode: "default" },
       });
       let markerRows = [];
       // Usage rows publish on ZO_USAGE_PUBLISH_INTERVAL (60s by default), later under load.

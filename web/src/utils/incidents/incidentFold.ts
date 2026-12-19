@@ -21,7 +21,7 @@ import {
   type GNode,
 } from "@/utils/traces/applyGraphCollapse";
 import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "@/utils/traces/serviceHealth";
-import { serviceNodeIds, type IncidentOverlay } from "./incidentMap";
+import { incidentNodeIds, serviceNodeIds, type IncidentOverlay } from "./incidentMap";
 
 type FoldKind = "callers" | "callees" | "shared";
 
@@ -36,7 +36,7 @@ export interface FoldTooltip {
 }
 
 export interface FoldOptions {
-  /** Nodes of the incidents' services. */
+  /** The nodes the incidents sit on. */
   anchors: ReadonlySet<string>;
   /** Nodes on the paths of the incidents' links. */
   pathNodes: ReadonlySet<string>;
@@ -73,15 +73,18 @@ export const isFoldId = (id: string) => id.startsWith(FOLD_PREFIX);
 
 /** The nodes the overlay's incidents sit on, and the nodes their links' paths cross. */
 export function foldAnchors(
-  overlay: Pick<IncidentOverlay, "incidents" | "links">,
+  overlay: Pick<IncidentOverlay, "incidents" | "links" | "walk">,
   full: { nodes: GNode[] },
 ): { anchors: Set<string>; pathNodes: Set<string> } {
   const nodeFor = serviceNodeIds(full);
-  const ids = (services: (string | undefined)[]) =>
-    new Set(services.flatMap((s) => (s && nodeFor.has(s) ? [nodeFor.get(s)!] : [])));
+  const ids = (names: (string | undefined)[]) =>
+    new Set(names.flatMap((s) => (s && nodeFor.has(s) ? [nodeFor.get(s)!] : [])));
   return {
-    anchors: ids(overlay.incidents.map((i) => i.service)),
-    pathNodes: ids(overlay.links.flatMap((l) => l.path.flatMap((hop) => [hop.client, hop.server]))),
+    anchors: new Set(overlay.incidents.flatMap((i) => incidentNodeIds(i, nodeFor))),
+    pathNodes: ids([
+      ...overlay.links.flatMap((l) => l.path.flatMap((hop) => [hop.client, hop.server])),
+      ...(overlay.walk ?? []),
+    ]),
   };
 }
 
@@ -130,12 +133,19 @@ function foldGroups(graph: Graph, anchors: Set<string>, opts: FoldOptions): Fold
   const add = (map: Map<string, Set<string>>, id: string, anchor: string) =>
     map.set(id, (map.get(id) ?? new Set()).add(anchor));
   for (const e of graph.edges) {
-    if (e.from == null || e.from === e.to) continue;
+    // An entity edge is no call, so it makes no caller or callee.
+    if (e.from == null || e.from === e.to || e.edge_kind) continue;
     if (anchors.has(e.to)) add(calls, e.from, e.to);
     if (anchors.has(e.from)) add(calledBy, e.to, e.from);
   }
+  // A dependency an entity hangs off must stay where its entity edge can reach it.
+  const hasEntityEdge = new Set(
+    graph.edges.flatMap((e) => (e.edge_kind && e.from ? [e.from] : [])),
+  );
   const shown = (n: GNode) =>
+    hasEntityEdge.has(n.id) ||
     anchors.has(n.id) ||
+    !!n.entity ||
     opts.pathNodes.has(n.id) ||
     opts.keep.has(n.id) ||
     !!n.is_group ||

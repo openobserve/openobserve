@@ -75,7 +75,6 @@ vi.mock("@/utils/traces/serviceColorRegistry", () => ({
     };
     return colorMap[name] || "#9CA3AF";
   }),
-  clearServiceColorRegistry: vi.fn(),
 }));
 
 // Mock useTraces composable

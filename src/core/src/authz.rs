@@ -1518,29 +1518,8 @@ pub async fn check_cipher_key_permissions_multi(
     }
 }
 
-#[cfg(feature = "enterprise")]
-pub async fn denied_cipher_keys(
-    org_id: &str,
-    user_id: &str,
-    sqls: &[&str],
-) -> Result<Vec<String>, String> {
-    let keys_used = cipher_keys_used(sqls)?;
-    Ok(denied_named_cipher_keys(org_id, user_id, &keys_used).await)
-}
-
 /// The named cipher keys `user_id` may not read; a user that cannot be loaded may read none.
-/// An OpenFGA outage denies every key; [`try_denied_named_cipher_keys`] keeps it apart.
-#[cfg(feature = "enterprise")]
-pub async fn denied_named_cipher_keys(org_id: &str, user_id: &str, keys: &[String]) -> Vec<String> {
-    try_denied_named_cipher_keys(org_id, user_id, keys)
-        .await
-        .unwrap_or_else(|err| {
-            list::record_error_denial(err.reason);
-            keys.to_vec()
-        })
-}
-
-/// [`denied_named_cipher_keys`] that answers an OpenFGA outage as an error.
+/// An OpenFGA outage is an error, never a deny.
 #[cfg(feature = "enterprise")]
 pub async fn try_denied_named_cipher_keys(
     org_id: &str,
@@ -1642,6 +1621,32 @@ pub async fn try_check_permissions(
     _is_external: bool,
 ) -> Result<bool, unavailable::AuthzUnavailable> {
     Ok(true)
+}
+
+/// Whether OpenFGA decides access; off, or bypassed by the cloud switch, every check passes.
+pub fn rbac_on() -> bool {
+    openfga_on() && !checks_bypassed()
+}
+
+#[cfg(feature = "enterprise")]
+pub fn openfga_on() -> bool {
+    o2_openfga::config::get_config().enabled
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn openfga_on() -> bool {
+    false
+}
+
+/// The cloud switch answers every OpenFGA check allowed, so no grant is proven.
+#[cfg(feature = "enterprise")]
+pub fn checks_bypassed() -> bool {
+    cfg!(feature = "cloud") && o2_openfga::config::get_config().cloud_ofga_check_disabled
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub fn checks_bypassed() -> bool {
+    false
 }
 
 pub async fn list_objects_for_user(

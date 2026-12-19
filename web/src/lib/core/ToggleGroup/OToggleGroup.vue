@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<ToggleGroupProps>(), {
   variant: "default",
   labelPosition: "left",
   reorderable: false,
+  reorderGrip: "always",
   mobileDropdown: false,
   deselectable: false,
 });
@@ -310,6 +311,7 @@ const dragListeners = computed(() =>
 /** Provide drag state to OToggleGroupItem descendants */
 const context = computed<ToggleGroupContext>(() => ({
   reorderable: props.reorderable,
+  reorderGrip: props.reorderGrip,
   draggingValue: draggingValue.value,
   dropTargetValue: dropTargetValue.value,
   dropBefore: dropBefore.value,

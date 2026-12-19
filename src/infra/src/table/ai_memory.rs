@@ -16,6 +16,8 @@
 //! Table ops for `ai_memory` and `ai_memory_revisions`; text is plaintext
 //! here and ciphertext under the org DEK in the tables. Never publishes; `src/db` does.
 
+use std::collections::HashMap;
+
 use config::meta::ai::memory::{
     AgentMemoryWrites, Author, ContentError, EditError, EditFlag, Evidence, MemoryEdit,
     MemoryReplica, MemoryScope, MemorySettings, MemoryTombstone, ReplicaRevision, ReplicaSettings,
@@ -29,9 +31,14 @@ use sea_orm::{
 };
 use svix_ksuid::{Ksuid, KsuidLike};
 
-use super::entity::{
-    ai_chat_sessions, ai_chat_turns, ai_memory, ai_memory_revisions, ai_memory_tombstones,
-    org_ai_toolsets, org_users, users,
+use super::{
+    entity::{
+        ai_chat_sessions, ai_chat_turns, ai_memory, ai_memory_revisions, ai_memory_tombstones,
+        org_ai_toolsets, org_users, users,
+    },
+    org_ai_toolsets::{
+        OrgToolset, encrypt_entry_data, list_names_with, list_raw_names_with, write_if_unchanged,
+    },
 };
 use crate::{db::get_orm_client_rw, errors};
 
@@ -219,6 +226,20 @@ pub enum ToolsetDelete {
     /// `memory` is the key whose memory went with the toolset, if any did.
     Deleted {
         memory: Option<MemoryKey>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolsetRename {
+    /// Another write landed since the row was read.
+    Stale,
+    /// The raw name `clash` found.
+    Clash(String),
+    /// A memory is already kept under the new name.
+    MemoryTaken,
+    /// `memory` is the `(old, new)` key of the memory that moved with the toolset, if any did.
+    Renamed {
+        memory: Option<(MemoryKey, MemoryKey)>,
     },
 }
 
@@ -612,13 +633,13 @@ pub async fn delete_with<C: ConnectionTrait + TransactionTrait>(
     Ok(())
 }
 
-/// Deletes a toolset, and an MCP one's memory unless another MCP one still has the same
-/// normalized name. [strong]
+/// Deletes a toolset, and an MCP one's memory unless another MCP one now has its agent name;
+/// `agent_names` maps the org's rows to them by id. [strong]
 pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org: &str,
     toolset_id: &str,
-    normalize: impl Fn(&str) -> String,
+    agent_names: impl Fn(&[OrgToolset]) -> HashMap<String, String>,
 ) -> Result<ToolsetDelete, errors::Error> {
     let txn = conn.begin().await?;
     let toolset = org_ai_toolsets::Entity::find()
@@ -631,14 +652,15 @@ pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
         txn.rollback().await?;
         return Ok(ToolsetDelete::NotFound);
     };
+    let name = agent_names(&list_names_with(&txn, org).await?).remove(toolset_id);
     org_ai_toolsets::Entity::delete_by_id(toolset_id)
         .exec(&txn)
         .await?;
-    if toolset.kind != MCP_KIND {
+    let (MCP_KIND, Some(name)) = (toolset.kind.as_str(), name) else {
         txn.commit().await?;
         return Ok(ToolsetDelete::Deleted { memory: None });
-    }
-    let key = MemoryKey::toolset(org, &normalize(&toolset.name));
+    };
+    let key = MemoryKey::toolset(org, &name);
     // Deletes of two toolsets sharing the key queue here, so the second sees the first committed.
     ai_memory::Entity::find()
         .filter(ai_memory::Column::Org.eq(&key.org))
@@ -647,16 +669,11 @@ pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
         .lock_exclusive()
         .one(&txn)
         .await?;
-    let still_owned = org_ai_toolsets::Entity::find()
-        .select_only()
-        .column(org_ai_toolsets::Column::Name)
-        .filter(org_ai_toolsets::Column::Org.eq(org))
-        .filter(org_ai_toolsets::Column::Kind.eq(MCP_KIND))
-        .into_tuple::<String>()
-        .all(&txn)
-        .await?
+    let rows = list_names_with(&txn, org).await?;
+    let names = agent_names(&rows);
+    let still_owned = rows
         .iter()
-        .any(|name| normalize(name) == key.scope_key);
+        .any(|t| t.kind == MCP_KIND && names.get(&t.id) == Some(&key.scope_key));
     let memory = if still_owned {
         None
     } else {
@@ -665,6 +682,77 @@ pub async fn delete_toolset_with<C: ConnectionTrait + TransactionTrait>(
     };
     txn.commit().await?;
     Ok(ToolsetDelete::Deleted { memory })
+}
+
+/// Saves `entry` under its new name with an MCP toolset's memory moved to that name, in one
+/// transaction so a turn never sees the toolset without its memory. [strong]
+pub async fn rename_toolset_with<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    entry: &OrgToolset,
+    read_updated_at: i64,
+    mut clash: impl FnMut(&[String]) -> Option<String>,
+    agent_names: impl Fn(&[OrgToolset]) -> HashMap<String, String>,
+) -> Result<ToolsetRename, errors::Error> {
+    let encrypted_data = encrypt_entry_data(entry).await?;
+    let org = entry.org.as_str();
+    let txn = conn.begin().await?;
+    let stored = org_ai_toolsets::Entity::find()
+        .filter(org_ai_toolsets::Column::Org.eq(org))
+        .filter(org_ai_toolsets::Column::Id.eq(&entry.id))
+        .lock_exclusive()
+        .one(&txn)
+        .await?;
+    let Some(stored) = stored.filter(|s| s.updated_at == read_updated_at) else {
+        txn.rollback().await?;
+        return Ok(ToolsetRename::Stale);
+    };
+    let others = |names: Vec<String>| -> Vec<String> {
+        names.into_iter().filter(|n| *n != stored.name).collect()
+    };
+    if let Some(name) = clash(&others(list_raw_names_with(&txn, org).await?)) {
+        txn.rollback().await?;
+        return Ok(ToolsetRename::Clash(name));
+    }
+    let old_name = agent_names(&list_names_with(&txn, org).await?).remove(&entry.id);
+    let mut memory = None;
+    if let (MCP_KIND, Some(old_name)) = (stored.kind.as_str(), old_name) {
+        let (from, to) = (
+            MemoryKey::toolset(org, &old_name),
+            MemoryKey::toolset(org, &entry.name),
+        );
+        if from != to {
+            if find_by_key(&txn, &to).await?.is_some() {
+                txn.rollback().await?;
+                return Ok(ToolsetRename::MemoryTaken);
+            }
+            if let Some(row) = find_by_key(&txn, &from).await? {
+                ai_memory::Entity::update_many()
+                    .col_expr(
+                        ai_memory::Column::ScopeKey,
+                        Expr::value(to.scope_key.clone()),
+                    )
+                    .filter(ai_memory::Column::Id.eq(row.id))
+                    .exec(&txn)
+                    .await?;
+                memory = Some((from, to));
+            }
+        }
+    }
+    if !write_if_unchanged(&txn, entry, encrypted_data, read_updated_at).await? {
+        txn.rollback().await?;
+        return Ok(ToolsetRename::Stale);
+    }
+    let after: Vec<String> = list_raw_names_with(&txn, org)
+        .await?
+        .into_iter()
+        .filter(|n| *n != entry.name)
+        .collect();
+    if let Some(name) = clash(&after) {
+        txn.rollback().await?;
+        return Ok(ToolsetRename::Clash(name));
+    }
+    txn.commit().await?;
+    Ok(ToolsetRename::Renamed { memory })
 }
 
 /// Deletes the user memories of `user_ids`, in `org` or in every org, on the caller's
@@ -2304,6 +2392,12 @@ mod tests {
         MemoryKey::toolset("o1", "datadog-prod")
     }
 
+    fn by_name(rows: &[OrgToolset]) -> HashMap<String, String> {
+        rows.iter()
+            .map(|t| (t.id.clone(), t.name.clone()))
+            .collect()
+    }
+
     async fn head(db: &DatabaseConnection, dek: &[u8], key: &MemoryKey) -> (i64, String) {
         let memory = get_with(db, dek, key).await.unwrap().unwrap();
         (memory.rev, memory.content)
@@ -2638,9 +2732,7 @@ mod tests {
                 .await
                 .unwrap();
             assert!(matches!(applied, Outcome::Applied { .. }), "{applied:?}");
-            let deleted = delete_toolset_with(&db, "o1", "t1", str::to_string)
-                .await
-                .unwrap();
+            let deleted = delete_toolset_with(&db, "o1", "t1", by_name).await.unwrap();
             assert_eq!(
                 deleted,
                 ToolsetDelete::Deleted {
@@ -2665,11 +2757,118 @@ mod tests {
             assert_eq!(held, Outcome::NotFound);
             assert!(get_with(&db, &dek, &key).await.unwrap().is_none());
             assert_eq!(
-                delete_toolset_with(&db, "o1", "t1", str::to_string)
-                    .await
-                    .unwrap(),
+                delete_toolset_with(&db, "o1", "t1", by_name).await.unwrap(),
                 ToolsetDelete::NotFound
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rename_moves_the_toolset_s_memory_and_a_clash_or_taken_memory_changes_nothing() {
+        let dek = random_bytes(64);
+        for db in databases("ai_memory_toolset_rename").await {
+            for (id, name, created_at) in [("t1", "datadog-prod", 1), ("t2", "Datadog Prod", 2)] {
+                org_ai_toolsets::Entity::insert(org_ai_toolsets::ActiveModel {
+                    id: Set(id.to_string()),
+                    org: Set("o1".to_string()),
+                    name: Set(name.to_string()),
+                    kind: Set("mcp".to_string()),
+                    description: Set(None),
+                    data: Set(None),
+                    created_by: Set("u".to_string()),
+                    created_at: Set(created_at),
+                    updated_at: Set(created_at),
+                    region_only: Set(false),
+                    origin_region: Set(None),
+                    enabled: Set(true),
+                    status_state: Set(None),
+                    status_since: Set(None),
+                    last_error: Set(None),
+                    last_used_at: Set(None),
+                })
+                .exec(&db)
+                .await
+                .unwrap();
+            }
+            let numbered = |rows: &[OrgToolset]| -> HashMap<String, String> {
+                rows.iter()
+                    .map(|t| {
+                        let name = match t.id.as_str() {
+                            "t2" if t.name == "Datadog Prod" => "datadog-prod-type-1",
+                            _ => t.name.as_str(),
+                        };
+                        (t.id.clone(), name.to_string())
+                    })
+                    .collect()
+            };
+            let old = MemoryKey::toolset("o1", "datadog-prod-type-1");
+            let write = Write {
+                base_rev: 0,
+                change: content("x"),
+                settings: MemorySettings::default(),
+            };
+            apply_with(&db, &dek, &old, Some("t2"), &write, &person(1))
+                .await
+                .unwrap();
+            let taken = MemoryKey::toolset("o1", "datadog-old");
+            apply_with(&db, &dek, &taken, None, &write, &person(1))
+                .await
+                .unwrap();
+            let renamed = |name: &str, updated_at: i64| OrgToolset {
+                id: "t2".to_string(),
+                org: "o1".to_string(),
+                name: name.to_string(),
+                kind: "mcp".to_string(),
+                description: None,
+                data: None,
+                created_by: "u".to_string(),
+                created_at: 2,
+                updated_at,
+                region_only: false,
+                origin_region: None,
+                enabled: true,
+                status_state: None,
+                status_since: None,
+                last_error: None,
+                last_used_at: None,
+            };
+            let none = |_: &[String]| None;
+            let stored_name = || async {
+                org_ai_toolsets::Entity::find_by_id("t2")
+                    .one(&db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .name
+            };
+
+            let eu = renamed("datadog-eu", 3);
+            let stale = rename_toolset_with(&db, &eu, 1, none, numbered);
+            assert_eq!(stale.await.unwrap(), ToolsetRename::Stale);
+            let clash = |names: &[String]| names.iter().find(|n| *n == "datadog-prod").cloned();
+            let prod = renamed("datadog-prod", 3);
+            let refused = rename_toolset_with(&db, &prod, 2, clash, numbered);
+            assert_eq!(
+                refused.await.unwrap(),
+                ToolsetRename::Clash("datadog-prod".to_string())
+            );
+            let old_name = renamed("datadog-old", 3);
+            let refused = rename_toolset_with(&db, &old_name, 2, none, numbered);
+            assert_eq!(refused.await.unwrap(), ToolsetRename::MemoryTaken);
+            assert_eq!(stored_name().await, "Datadog Prod");
+            assert!(get_with(&db, &dek, &old).await.unwrap().is_some());
+
+            let new = MemoryKey::toolset("o1", "datadog-eu");
+            let done = rename_toolset_with(&db, &eu, 2, none, numbered);
+            assert_eq!(
+                done.await.unwrap(),
+                ToolsetRename::Renamed {
+                    memory: Some((old.clone(), new.clone()))
+                }
+            );
+            assert_eq!(stored_name().await, "datadog-eu");
+            assert!(get_with(&db, &dek, &old).await.unwrap().is_none());
+            assert_eq!(head(&db, &dek, &new).await, (1, "x".to_string()));
         }
     }
 
@@ -2713,7 +2912,11 @@ mod tests {
             apply_with(&db, &dek, &key, Some("m1"), &write, &person(1))
                 .await
                 .unwrap();
-            let normalize = |name: &str| name.to_lowercase().replace([' ', '_'], "-");
+            let normalize = |rows: &[OrgToolset]| {
+                rows.iter()
+                    .map(|t| (t.id.clone(), t.name.to_lowercase().replace([' ', '_'], "-")))
+                    .collect()
+            };
             let delete = |id| delete_toolset_with(&db, "o1", id, normalize);
             let kept = ToolsetDelete::Deleted { memory: None };
             assert_eq!(delete("c1").await.unwrap(), kept);

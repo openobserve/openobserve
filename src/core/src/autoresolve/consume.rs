@@ -31,7 +31,7 @@ use infra::table::{
     autoresolve_steps::{self, ConsumePins, NewStep},
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
 };
-use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
+use o2_enterprise::enterprise::ai::toolsets::AutoResolveConnection;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
@@ -97,7 +97,7 @@ impl Lookups {
                 );
                 None
             })
-            .filter(|c| normalize_tool_name(&c.name) == key);
+            .filter(|c| c.key == key);
         let caller_allowed = match &caller {
             Some(c) => run_connection_ids(run)?.contains(&c.id),
             None => false,
@@ -270,9 +270,7 @@ async fn decide(
         return fail_step(txn, run, &chosen, next, removed).await;
     };
     // The model still calls the key it was given, which a rename moved off the approved connection.
-    if req.connection == next.connection_name
-        && normalize_tool_name(&conn.name) != next.connection_name
-    {
+    if req.connection == next.connection_name && conn.key != next.connection_name {
         return fail_step(txn, run, &chosen, next, PIN_MOVED.to_string()).await;
     }
     if same_call(next, caller_id, req) {
@@ -453,7 +451,7 @@ fn held_step(
         seq,
         kind: StepKind::Change.as_str().to_string(),
         connection_id: caller.id.clone(),
-        connection_name: normalize_tool_name(&caller.name),
+        connection_name: caller.key.clone(),
         tool: req.tool.clone(),
         arguments: req.arguments.to_string(),
         refs: "[]".to_string(),
@@ -675,8 +673,8 @@ mod tests {
     use super::*;
     use crate::autoresolve::{
         ConnectionSource,
-        approve::{ApproverFacts, Holders, approve_with},
-        test_support::{ORG, RecordingTurns, memory_db, new_run},
+        approve::approve_with,
+        test_support::{Admins, ORG, RecordingTurns, memory_db, new_run},
     };
 
     const RUN: &str = "run1";
@@ -695,44 +693,6 @@ mod tests {
             key: &str,
         ) -> anyhow::Result<Option<AutoResolveConnection>> {
             Ok(self.0.clone().filter(|c| c.id == key || c.name == key))
-        }
-    }
-
-    /// Everyone is an org admin.
-    struct Admins;
-
-    #[async_trait::async_trait]
-    impl ApproverFacts for Admins {
-        async fn is_root(&self, _email: &str) -> bool {
-            false
-        }
-
-        async fn is_org_admin(&self, _org: &str, _email: &str) -> bool {
-            true
-        }
-
-        fn openfga_on(&self) -> bool {
-            true
-        }
-
-        fn checks_bypassed(&self) -> bool {
-            false
-        }
-
-        async fn holds(&self, _org: &str, _email: &str, _conn: &str) -> anyhow::Result<bool> {
-            Ok(false)
-        }
-
-        async fn has_module_access(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn may_edit_module(&self, _org: &str, _email: &str) -> anyhow::Result<bool> {
-            Ok(true)
-        }
-
-        async fn holders(&self, _org: &str, _ids: &[String]) -> anyhow::Result<Holders> {
-            Ok(Holders::default())
         }
     }
 
@@ -848,6 +808,7 @@ mod tests {
         Github(Some(AutoResolveConnection {
             id: "c1".into(),
             name: "github".into(),
+            key: "github".into(),
             url: URL.into(),
             read_headers: HashMap::from([("Authorization".into(), "R".into())]),
             write_headers: HashMap::from([("Authorization".into(), "W".into())]),
@@ -1058,6 +1019,7 @@ mod tests {
         let get_head = || call("get_head", json!({"repo": "x"}));
         let renamed = Github(github(FP).0.map(|c| AutoResolveConnection {
             name: "github-prod".into(),
+            key: "github-prod".into(),
             ..c
         }));
         let cases = [
@@ -1310,9 +1272,16 @@ mod tests {
         let done: Vec<(String, Option<String>)> = h.states(2).await;
         assert_eq!(done[0], state("done", None));
         let fingerprint = h.run().await.plan_fingerprint.unwrap();
-        approve_with(&h.seams(), ORG, RUN, "ada@example.com", "A", &fingerprint)
-            .await
-            .unwrap();
+        approve_with(
+            &h.seams(),
+            ORG,
+            RUN,
+            "ada@example.com",
+            ("A", &fingerprint),
+            false,
+        )
+        .await
+        .unwrap();
         let steps = h.steps().await;
         let id_of = |seq: i32| {
             let s = steps

@@ -21,7 +21,10 @@ import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
 // Only the fallback locale (en-us) is bundled into the main chunk. Every other
 // language is code-split and loaded on demand via loadLocaleMessages() so we
 // don't ship every locale file to every user on first load.
-import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,dbmSources,correlation,telemetryAdvisor,secrets";
+// The other en-US keys load in section chunks with the modules that name them (scripts/localeSplitPlugin.ts).
+import enLocale from "./languages/en-US.json?split";
+import sectionLoaders from "virtual:locale-section-loaders";
+import { loadedLocaleSections, setLocaleSectionSink } from "./sectionRegistry";
 
 // Maps an i18n locale code to its source file name (without extension).
 // Exported so tests can assert it stays in sync with the files on disk — an
@@ -74,6 +77,20 @@ export const getLocale = () => {
   return "en-us";
 };
 
+const requestedSections = new Set<string>();
+
+// Backstop for a key no source file names as a literal: fetch its en-US section; rendered text updates on merge.
+const loadLateSection = (key: string): void => {
+  const section = key.slice(0, key.indexOf("."));
+  const load = sectionLoaders[section];
+  if (!load || loadedLocaleSections.has(section) || requestedSections.has(section)) return;
+  requestedSections.add(section);
+  console.error(
+    `[i18n] "${key}" was used before its en-US text loaded; loading section "${section}".`,
+  );
+  load().catch(() => requestedSections.delete(section));
+};
+
 const i18n = createI18n({
   locale: getLocale(),
   fallbackLocale: "en-us",
@@ -82,7 +99,33 @@ const i18n = createI18n({
       ...enLocale,
     },
   },
+  // Called for every locale the lookup misses (e.g. "de" for a key de lacks); only an en-us miss needs a load.
+  missing: (_locale: string, key: string) => {
+    if (i18n.global.te(key as never, "en-us")) return;
+    // This hook replaces vue-i18n's own warning, so a wrong key needs one here.
+    if (import.meta.env.DEV) console.warn(`[i18n] no en-US text for "${key}"`);
+    loadLateSection(key);
+  },
 });
+
+/** Fetches every en-US section chunk when the first screen is idle, so a menu click does not wait for its text. */
+export const warmLocaleSections = (): void => {
+  if (navigator.connection?.saveData) return;
+  const queue = Object.values(sectionLoaders);
+  // Two at a time, so the fetches leave most connections to the page that is still loading.
+  const next = (): Promise<void> => {
+    const load = queue.shift();
+    return load ? load().then(next, next) : Promise.resolve();
+  };
+  const run = () => {
+    void next();
+    void next();
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 3000 });
+  else setTimeout(run, 1500);
+};
+
+setLocaleSectionSink((messages) => i18n.global.mergeLocaleMessage("en-us", messages as never));
 
 // Wire the badge registry's i18n resolver (OTag labelKey → translated text)
 // without coupling the low-level OTag component to this module graph.
@@ -123,54 +166,6 @@ export const loadLocaleMessages = async (locale: string): Promise<void> => {
   const messages = await loader();
   // Merge, not set: a Security load may have merged its namespace into this locale first.
   i18n.global.mergeLocaleMessage(locale, messages.default);
-};
-
-/** Merges the en-US blocks the entry chunk leaves out; the app awaits it before the first render. */
-export const loadLazyLocaleBlocks = async (): Promise<void> => {
-  await Promise.all([
-    import("./languages/en-US.json?block=serviceVersions").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { serviceVersions: block.default }),
-    ),
-    import("./languages/en-US.json?block=autoresolve").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { autoresolve: block.default }),
-    ),
-    import("./languages/en-US.json?block=starterPacks").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { starterPacks: block.default }),
-    ),
-    import("./languages/en-US.json?block=aiToolset").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { aiToolset: block.default }),
-    ),
-    import("./languages/en-US.json?block=aiMemory").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { aiMemory: block.default }),
-    ),
-    import("./languages/en-US.json?block=alertCalibration").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { alertCalibration: block.default }),
-    ),
-    import("./languages/en-US.json?block=statusPages").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { statusPages: block.default }),
-    ),
-    import("./languages/en-US.json?block=slackApp").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { slackApp: block.default }),
-    ),
-    import("./languages/en-US.json?block=deviceSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { deviceSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=cicdSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { cicdSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=dbmSources").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { dbmSources: block.default }),
-    ),
-    import("./languages/en-US.json?block=correlation").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { correlation: block.default }),
-    ),
-    import("./languages/en-US.json?block=telemetryAdvisor").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { telemetryAdvisor: block.default }),
-    ),
-    import("./languages/en-US.json?block=secrets").then((block) =>
-      i18n.global.mergeLocaleMessage("en-us", { secrets: block.default }),
-    ),
-  ]);
 };
 
 // The `siem` namespace ships as its own chunk per locale so the entry does not carry it.

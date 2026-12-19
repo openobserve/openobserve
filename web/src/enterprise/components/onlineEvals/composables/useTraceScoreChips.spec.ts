@@ -17,6 +17,7 @@
 
 const mockExecuteQueryOnce = vi.fn();
 vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  isCancelledRequest: (e: { name?: string } | null) => e?.name === "AbortError",
   useLLMStreamQuery: () => ({
     executeQuery: vi.fn(),
     executeQueryOnce: mockExecuteQueryOnce,
@@ -24,7 +25,9 @@ vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   }),
 }));
 
-vi.mock("vuex", () => ({
+// The scores query module reaches the app store through the streaming search, so vuex stays real apart from useStore.
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => ({ state: { selectedOrganization: { identifier: "acme" } } }),
 }));
 
@@ -35,6 +38,7 @@ vi.mock("@/services/online-evals.service", () => ({
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTraceScoreChips } from "./useTraceScoreChips";
+import { queryClient } from "@/composables/query/queryClient";
 
 beforeEach(() => {
   mockExecuteQueryOnce.mockReset();
@@ -66,7 +70,7 @@ describe("useTraceScoreChips", () => {
     const { chips, load } = useTraceScoreChips();
     await load("span", "span-123", 1_000_000);
 
-    expect(chips.value).toEqual([
+    expect(chips.value).toMatchObject([
       {
         key: "cfg-quality",
         label: "Answer quality",
@@ -86,15 +90,38 @@ describe("useTraceScoreChips", () => {
     ]);
   });
 
-  // A non-LLM org has no `_llm_scores` stream, so a rejected search must read as "no chips", never an error.
-  it("resolves to no chips, never throws, when the score query fails", async () => {
-    mockExecuteQueryOnce.mockRejectedValue(new Error("stream [_llm_scores] not found"));
+  it("resolves to no chips and flags the failure, never throws, when the score query fails", async () => {
+    mockExecuteQueryOnce.mockRejectedValue({ response: { status: 503 } });
     mockListScoreConfigs.mockResolvedValue([]);
 
-    const { chips, load } = useTraceScoreChips();
+    const { chips, failed, load } = useTraceScoreChips();
     await expect(load("trace", "trace-123", 1_000_000)).resolves.toBeUndefined();
 
     expect(chips.value).toEqual([]);
+    expect(failed.value).toBe(true);
+  });
+
+  // A non-LLM org has no `_llm_scores` stream: nothing was scored, which is not a failed lookup.
+  it("reads a missing scores stream as no scores, not a failure", async () => {
+    mockExecuteQueryOnce.mockRejectedValue({ response: { status: 400, data: { code: 20002 } } });
+    mockListScoreConfigs.mockResolvedValue([]);
+
+    const { chips, failed, load } = useTraceScoreChips();
+    await load("trace", "trace-123", 1_000_000);
+
+    expect(chips.value).toEqual([]);
+    expect(failed.value).toBe(false);
+  });
+
+  it("clears the failure when a retry succeeds", async () => {
+    mockListScoreConfigs.mockResolvedValue([]);
+    mockExecuteQueryOnce.mockRejectedValueOnce({ response: { status: 503 } });
+    const { failed, load } = useTraceScoreChips();
+    await load("span", "span-1", 1_000_000);
+    expect(failed.value).toBe(true);
+    mockExecuteQueryOnce.mockResolvedValueOnce([]);
+    await load("span", "span-1", 1_000_000);
+    expect(failed.value).toBe(false);
   });
 
   it("resolves to no chips, never throws, when the score-config lookup fails", async () => {
@@ -105,7 +132,7 @@ describe("useTraceScoreChips", () => {
     await load("span", "span-123", 1_000_000);
 
     // A failed config lookup falls back to the raw scorer id; it must not blank the scores that came back.
-    expect(chips.value).toEqual([
+    expect(chips.value).toMatchObject([
       {
         key: "s1",
         label: "s1",
@@ -150,7 +177,7 @@ describe("useTraceScoreChips", () => {
     const { chips, load } = useTraceScoreChips();
     await load("span", "span-123", 1_000_000);
 
-    expect(chips.value).toEqual([
+    expect(chips.value).toMatchObject([
       {
         key: "cfg-correctness",
         label: "Correctness",
@@ -160,5 +187,68 @@ describe("useTraceScoreChips", () => {
         scoredAtMs: 1_700_003_000_000,
       },
     ]);
+  });
+
+  it("marks a score failing by its config's rule and keeps one chip per scorer and step of the run", async () => {
+    queryClient.clear();
+    mockExecuteQueryOnce.mockResolvedValue([
+      {
+        score_config_id: "cfg-help",
+        value_numeric: 0,
+        _target_scope: "trace",
+        span_id: "root",
+        output_span_id: "answer",
+        evaluator_trace_id: "eval-1",
+        _timestamp: 2,
+      },
+      {
+        score_config_id: "cfg-help",
+        value_numeric: 0.9,
+        _target_scope: "span",
+        span_id: "s2",
+        _timestamp: 1,
+      },
+    ]);
+    mockListScoreConfigs.mockResolvedValue([
+      {
+        entityId: "cfg-help",
+        name: "helpfulness",
+        dataType: "numeric",
+        healthyThreshold: { value: 0.7, direction: "gte" },
+      },
+    ]);
+    const { chips, load } = useTraceScoreChips();
+    await load("trace", "trace-1", 1_000_000);
+    expect(chips.value).toMatchObject([
+      {
+        label: "helpfulness",
+        failing: true,
+        threshold: "≥ 0.7",
+        scope: "trace",
+        outputSpanId: "answer",
+        evaluatorTraceId: "eval-1",
+      },
+      { label: "helpfulness", failing: false, scope: "span", spanId: "s2" },
+    ]);
+  });
+
+  it("keeps a newer target's scores when an older lookup answers last", async () => {
+    mockListScoreConfigs.mockResolvedValue([]);
+    const older = Promise.withResolvers<unknown[]>();
+    const newer = Promise.withResolvers<unknown[]>();
+    mockExecuteQueryOnce.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const { chips, loading, load } = useTraceScoreChips();
+
+    const a = load("trace", "trace-a", 1_000_000);
+    const b = load("trace", "trace-b", 1_000_000);
+    older.resolve([{ score_config_id: "a", value_numeric: 0.1 }]);
+    await a;
+    expect(chips.value).toEqual([]);
+    expect(loading.value).toBe(true);
+
+    newer.resolve([{ score_config_id: "b", value_numeric: 0.9 }]);
+    await b;
+    expect(chips.value.map((c) => c.key)).toEqual(["b"]);
+    expect(loading.value).toBe(false);
   });
 });

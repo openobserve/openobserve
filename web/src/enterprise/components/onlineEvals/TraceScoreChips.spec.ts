@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { ref } from "vue";
 import type { TraceScoreChip } from "./composables/useTraceScoreChips";
@@ -23,8 +23,14 @@ import type { TraceScoreChip } from "./composables/useTraceScoreChips";
 const mockLoad = vi.fn();
 const chipsRef = ref<TraceScoreChip[]>([]);
 const loadingRef = ref(false);
+const failedRef = ref(false);
 vi.mock("./composables/useTraceScoreChips", () => ({
-  useTraceScoreChips: () => ({ chips: chipsRef, loading: loadingRef, load: mockLoad }),
+  useTraceScoreChips: () => ({
+    chips: chipsRef,
+    loading: loadingRef,
+    failed: failedRef,
+    load: mockLoad,
+  }),
 }));
 
 vi.mock("@/types/i18n", async (importOriginal) => {
@@ -57,6 +63,7 @@ const stubs = {
   },
   OSeparator: { template: `<hr />` },
   OSkeleton: { template: `<span v-bind="$attrs" />` },
+  OButton: { template: `<button v-bind="$attrs"><slot /></button>` },
 };
 
 function makeChip(overrides: Partial<TraceScoreChip> = {}): TraceScoreChip {
@@ -67,6 +74,13 @@ function makeChip(overrides: Partial<TraceScoreChip> = {}): TraceScoreChip {
     description: null,
     reasoning: null,
     scoredAtMs: null,
+    failing: null,
+    threshold: "",
+    scope: "span",
+    spanId: null,
+    outputSpanId: null,
+    evaluatorTraceId: null,
+    scoredAtUs: null,
     ...overrides,
   };
 }
@@ -81,8 +95,12 @@ async function mountChips(slots?: Record<string, string>) {
 }
 
 describe("TraceScoreChips overflow", () => {
+  // The first import compiles the component; on a busy machine that alone outlasts a test's 5 s.
+  beforeAll(() => import("./TraceScoreChips.vue"), 30_000);
+
   beforeEach(() => {
     loadingRef.value = false;
+    failedRef.value = false;
     chipsRef.value = [];
   });
 
@@ -129,6 +147,21 @@ describe("TraceScoreChips overflow", () => {
     expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(false);
   });
 
+  it("says a failed lookup failed, with Retry, instead of the not-scored empty state", async () => {
+    failedRef.value = true;
+    const wrapper = await mountChips({
+      empty: `<button data-test="annotate-cta">Annotate</button>`,
+    });
+
+    expect(wrapper.get('[data-test="trace-score-chips-failed"]').text()).toContain(
+      "onlineEvals.traceScoreChip.loadFailed",
+    );
+    expect(wrapper.find('[data-test="annotate-cta"]').exists()).toBe(false);
+    mockLoad.mockClear();
+    await wrapper.get('[data-test="trace-score-chips-retry"]').trigger("click");
+    expect(mockLoad).toHaveBeenCalledWith("span", "span-1", 1_000);
+  });
+
   it("exposes refresh() so a caller can re-run the query after recording a new score", async () => {
     const wrapper = await mountChips();
 
@@ -173,5 +206,71 @@ describe("TraceScoreChips overflow", () => {
     expect(panel.text()).toContain("scorer-0");
     expect(panel.text()).toContain("scorer-4");
     expect(panel.text()).toContain("onlineEvals.traceScoreChip.allScores 5");
+  });
+});
+
+describe("TraceScoreChips in the trace header", () => {
+  beforeEach(() => {
+    loadingRef.value = false;
+    failedRef.value = false;
+  });
+
+  it("shows only the run's own scores, failing ones first and marked", async () => {
+    chipsRef.value = [
+      makeChip({ key: "pass", label: "helpfulness", scope: "trace", failing: false }),
+      makeChip({ key: "step", scope: "span", failing: true }),
+      makeChip({ key: "fail", label: "hallucination", scope: "trace", failing: true }),
+    ];
+    const TraceScoreChips = (await import("./TraceScoreChips.vue")).default;
+    const wrapper = mount(TraceScoreChips, {
+      props: { scope: "trace", targetId: "trace-1", startTimeUs: 1_000, run: true },
+      global: { stubs },
+    });
+    const keys = wrapper
+      .findAll('[data-test^="trace-score-chip-"]')
+      .map((c) => c.attributes("data-test"));
+    expect(keys).toEqual(["trace-score-chip-fail", "trace-score-chip-pass"]);
+    expect(wrapper.find('[data-test="trace-score-chip-fail"]').attributes()).toHaveProperty(
+      "data-failing",
+    );
+    expect(wrapper.text()).toContain("hallucination");
+  });
+
+  it("shows three run scores and folds the rest behind +N more", async () => {
+    chipsRef.value = Array.from({ length: 5 }, (_, i) =>
+      makeChip({ key: `c${i}`, scope: "trace", failing: i === 4 }),
+    );
+    const TraceScoreChips = (await import("./TraceScoreChips.vue")).default;
+    const wrapper = mount(TraceScoreChips, {
+      props: { scope: "trace", targetId: "trace-1", startTimeUs: 1_000, run: true },
+      global: { stubs },
+    });
+    const keys = wrapper
+      .findAll('[data-test^="trace-score-chip-c"]')
+      .map((c) => c.attributes("data-test"));
+    expect(keys).toEqual(["trace-score-chip-c4", "trace-score-chip-c0", "trace-score-chip-c1"]);
+    expect(wrapper.find('[data-test="trace-score-chips-overflow"]').text()).toContain("2");
+  });
+
+  it("honours a smaller cap and the dense height for a fixed-height subtitle", async () => {
+    chipsRef.value = Array.from({ length: 3 }, (_, i) =>
+      makeChip({ key: `d${i}`, scope: "trace", failing: i === 2 }),
+    );
+    const TraceScoreChips = (await import("./TraceScoreChips.vue")).default;
+    const wrapper = mount(TraceScoreChips, {
+      props: {
+        scope: "trace",
+        targetId: "trace-1",
+        startTimeUs: 1_000,
+        run: true,
+        dense: true,
+        maxVisible: 1,
+      },
+      global: { stubs },
+    });
+    const chips = wrapper.findAll('[data-test^="trace-score-chip-d"]');
+    expect(chips.map((c) => c.attributes("data-test"))).toEqual(["trace-score-chip-d2"]);
+    expect(chips[0].classes()).toContain("h-4.75");
+    expect(wrapper.find('[data-test="trace-score-chips-overflow"]').text()).toContain("2");
   });
 });

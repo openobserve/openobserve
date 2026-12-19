@@ -36,6 +36,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OPageHeader
           v-if="mode === 'standalone'"
           title-overflow="visible"
+          :wrap-below-xl="hasLLMSpans"
           :back="
             showBackButton
               ? {
@@ -54,51 +55,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
 
           <template #subtitle>
-            <div class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap">
+            <!-- An LLM trace adds score chips and labelled actions, so only there are the ids shortened and shrinkable. -->
+            <div
+              class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
+              :class="{ 'min-w-0 *:shrink-0': hasLLMSpans }"
+            >
               <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
               <div class="bg-text-label h-4 w-px py-0" />
-              <span class="me-1">
+              <span v-if="!hasLLMSpans">
                 {{ t("traces.traceId") }}:
-                <span
-                  data-test="trace-details-trace-id"
-                  class="text-text-body font-mono"
-                  :title="effectiveTraceId"
-                >
+                <span data-test="trace-details-trace-id" class="text-text-body font-mono">
                   {{ effectiveTraceId }}
+                  <OTooltip :content="raw(effectiveTraceId)" />
+                </span>
+              </span>
+              <span v-else class="flex min-w-0 shrink! items-center gap-1 overflow-hidden">
+                <span class="shrink-0">{{ t("traces.traceId") }}:</span>
+                <span data-test="trace-details-trace-id" class="text-text-body truncate font-mono">
+                  {{ effectiveTraceId.slice(0, 8) }}
+                  <OTooltip :content="raw(effectiveTraceId)" />
                 </span>
               </span>
 
               <!-- Copy Trace ID Button -->
+              <!-- Chip-sized, so the copy icons keep the meta row at its text height. -->
               <OButton
                 data-test="trace-details-copy-trace-id-btn"
                 variant="ghost"
-                size="icon-xs"
-                icon-left="content-copy"
-                :title="t('traces.copyTraceId')"
+                size="icon-chip"
+                :aria-label="t('traces.copyTraceId')"
                 @click="copyTraceId"
-              />
+              >
+                <OIcon name="content-copy" size="xs" />
+                <OTooltip :content="t('traces.copyTraceId')" />
+              </OButton>
 
               <!-- Session ID (LLM traces) -->
               <template v-if="sessionId">
                 <div class="bg-text-label h-4 w-px py-0" />
-                <span class="me-1">
+                <span v-if="!hasLLMSpans">
                   {{ t("traces.traceDetails.sessionId") }}:
-                  <span
-                    data-test="trace-details-session-id"
-                    class="text-text-body font-mono"
-                    :title="sessionId"
-                  >
+                  <span data-test="trace-details-session-id" class="text-text-body font-mono">
                     {{ sessionId }}
+                    <OTooltip :content="raw(sessionId)" />
                   </span>
+                </span>
+                <span v-else class="flex min-w-0 shrink! items-center gap-1 overflow-hidden">
+                  <span class="shrink-0">{{ t("traces.traceDetails.sessionId") }}:</span>
+                  <router-link
+                    :to="sessionRoute"
+                    class="text-text-body hover:text-theme-accent truncate font-mono transition-colors"
+                    data-test="trace-details-view-session"
+                  >
+                    {{ sessionId.slice(0, 8) }}
+                    <OTooltip :content="raw(sessionId)" />
+                  </router-link>
                 </span>
                 <OButton
                   data-test="trace-details-copy-session-id-btn"
                   variant="ghost"
-                  size="icon-xs"
-                  icon-left="content-copy"
-                  :title="t('traces.traceDetails.copySessionId')"
+                  size="icon-chip"
+                  :aria-label="t('traces.traceDetails.copySessionId')"
                   @click="copySessionId"
-                />
+                >
+                  <OIcon name="content-copy" size="xs" />
+                  <OTooltip :content="t('traces.traceDetails.copySessionId')" />
+                </OButton>
               </template>
 
               <div class="bg-text-label h-4 w-px py-0" />
@@ -126,19 +148,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <template v-if="traceIssueList.length">
                 <div class="bg-text-label h-4 w-px py-0" />
-                <button
-                  type="button"
-                  class="inline-flex"
+                <OTag
+                  type="logsResultChip"
+                  value="warn"
+                  size="sm"
+                  clickable
+                  class="py-1!"
                   data-test="trace-details-issues-count"
                   @click="openIssue(traceIssueList[0].lastSpanId)"
                 >
-                  <OTag type="logsResultChip" value="warn" size="sm" class="py-1!">
-                    <span>{{
-                      t("traceIssues.count", { n: traceIssueList.length }, traceIssueList.length)
-                    }}</span>
-                  </OTag>
-                </button>
+                  <span>{{
+                    t("traceIssues.count", { n: traceIssueList.length }, traceIssueList.length)
+                  }}</span>
+                </OTag>
               </template>
+              <span
+                v-if="showRunScores"
+                class="inline-flex items-center"
+                data-test="trace-details-run-scores"
+              >
+                <TraceScoreChips
+                  run
+                  dense
+                  :max-visible="1"
+                  scope="trace"
+                  :target-id="effectiveTraceId"
+                  :start-time-us="traceEvaluationRange.startTime"
+                />
+              </span>
             </div>
           </template>
 
@@ -156,18 +193,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OTooltip :content="t('traces.reviewAndApplyFilters')" />
             </OButton>
 
-            <!-- LLM workflow actions — icon-only so the header stays legible
-                 with the trace identity chips it already carries. -->
             <OButton
               v-if="canManualEvaluate"
               data-test="trace-details-evaluate-trace-btn"
               variant="outline"
-              size="icon-xs"
-              :aria-label="t('onlineEvals.manualEvaluation.titles.trace')"
+              :size="standaloneActionSize"
+              icon-left="rule"
+              :aria-label="t('traces.traceDetails.evaluate')"
               @click="openTraceEvaluation"
             >
-              <OIcon name="rule" size="sm" />
-              <OTooltip side="bottom" :content="t('onlineEvals.manualEvaluation.titles.trace')" />
+              <template v-if="!standaloneCompact">{{ t("traces.traceDetails.evaluate") }}</template>
+              <OTooltip v-else :content="t('traces.traceDetails.evaluate')" />
             </OButton>
 
             <template v-if="canAnnotateContext && queuesAccess.visible">
@@ -177,21 +213,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :ref-id="effectiveTraceId"
                 :ref-trace-start-time="traceEvaluationRange.startTime"
                 :source-stream="effectiveStreamName"
-                compact
+                :button-label="t('traces.traceDetails.annotate')"
+                :compact="standaloneCompact"
+                :compact-size="hasLLMSpans ? 'icon-toolbar' : 'icon-xs'"
                 data-test="trace-details-annotate-trace-btn"
               />
-              <!-- TraceAnnotateMenu has no disabled affordance of its own, so a
-                   locked edition gets a stand-in button that opens the
-                   upgrade dialog instead. -->
+              <!-- TraceAnnotateMenu has no disabled affordance of its own, so a locked edition gets a stand-in that opens the upgrade dialog. -->
               <OButton
                 v-else
                 variant="outline"
-                size="icon-xs"
-                :aria-label="t('aiObservability.traceActions.annotate.button')"
+                :size="standaloneActionSize"
+                icon-left="fact-check"
+                :aria-label="t('traces.traceDetails.annotate')"
                 data-test="trace-details-annotate-trace-btn"
                 @click="openUpgradeDialog"
               >
-                <OIcon name="fact-check" size="sm" />
+                <template v-if="!standaloneCompact">{{
+                  t("traces.traceDetails.annotate")
+                }}</template>
                 <template #icon-right><OIcon name="lock" size="xs" class="lock-chip" /></template>
               </OButton>
             </template>
@@ -200,19 +239,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="canAnnotateContext && queuesAccess.visible"
               data-test="trace-details-dataset-trace-btn"
               variant="outline"
-              size="icon-xs"
-              :aria-label="t('aiObservability.traceActions.dataset.button')"
+              :size="standaloneActionSize"
+              icon-left="table-chart"
+              :aria-label="t('traces.traceDetails.addToDataset')"
               @click="openTraceDataset"
             >
-              <OIcon name="table-chart" size="sm" />
+              <template v-if="!standaloneCompact">{{
+                t("traces.traceDetails.addToDataset")
+              }}</template>
+              <OTooltip v-else :content="t('traces.traceDetails.addToDataset')" />
               <template v-if="!queuesAccess.allowed" #icon-right>
                 <OIcon name="lock" size="xs" class="lock-chip" />
               </template>
-              <OTooltip
-                v-if="queuesAccess.allowed"
-                side="bottom"
-                :content="t('aiObservability.traceActions.dataset.button')"
-              />
             </OButton>
 
             <!-- Share button -->
@@ -221,7 +259,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="trace-details-share-link-btn"
               :url="traceDetailsShareURL"
               variant="outline"
-              size="icon-xs"
+              :size="hasLLMSpans ? 'icon-toolbar' : 'icon-xs'"
             />
 
             <!-- Close button -->
@@ -229,7 +267,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="showCloseButton"
               data-test="trace-details-close-btn"
               variant="outline"
-              size="icon-xs"
+              :size="hasLLMSpans ? 'icon-toolbar' : 'icon-xs'"
               @click="handleBackOrClose"
             >
               <OIcon name="close" size="sm" />
@@ -241,10 +279,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Embedded (logs) header -->
         <header
           v-else
-          class="bg-surface-base flex! h-auto items-center justify-between gap-x-3 py-0.5 ps-1"
+          class="bg-surface-base flex! h-auto items-center justify-between gap-x-3 gap-y-1 py-0.5 max-md:flex-wrap"
+          :class="aiActions ? 'ps-3' : 'ps-1'"
         >
           <!-- Shrinks with the host (a drawer, not the viewport): the counts wrap to a second row instead of running past the edge. -->
-          <div class="flex min-w-0 flex-1 items-center space-x-4">
+          <div class="flex min-w-0 flex-1 items-center space-x-4 max-md:basis-full">
             <!-- Back button -->
             <OButton
               v-if="isStandaloneMode && showBackButton"
@@ -274,28 +313,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Service, Timestamp, and Trace ID -->
               <div
-                class="text-2xs text-text-secondary flex items-center space-x-2 whitespace-nowrap"
+                class="text-2xs text-text-secondary flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap"
               >
                 <span>{{ formatTimestamp(traceStartTime, store.state.timezone) }}</span>
-                <div class="bg-text-label h-4 w-px py-0" />
+                <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
                 <span class="me-1">
                   {{ t("traces.traceId") }}:
-                  <span
+                  <a
                     v-if="mode === 'embedded'"
+                    :href="fullViewHref()"
+                    target="_blank"
+                    rel="noopener"
+                    class="text-text-link font-mono hover:underline"
                     data-test="trace-details-trace-id"
-                    class="text-text-body hover:text-theme-accent cursor-pointer font-mono transition-colors"
-                    :title="t('traces.openInTraces')"
-                    @click="handleExpandToFullView"
                   >
+                    {{ aiActions ? effectiveTraceId.slice(0, 8) : effectiveTraceId }}
+                    <OTooltip :content="t('traces.openInTraces')" />
+                  </a>
+                  <span v-else data-test="trace-details-trace-id" class="text-text-body font-mono">
                     {{ effectiveTraceId }}
-                  </span>
-                  <span
-                    v-else
-                    data-test="trace-details-trace-id"
-                    class="text-text-body font-mono"
-                    :title="effectiveTraceId"
-                  >
-                    {{ effectiveTraceId }}
+                    <OTooltip :content="raw(effectiveTraceId)" />
                   </span>
                 </span>
 
@@ -305,21 +342,33 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   variant="ghost"
                   size="icon-xs"
                   icon-left="content-copy"
-                  :title="t('traces.copyTraceId')"
+                  :aria-label="t('traces.copyTraceId')"
                   @click="copyTraceId"
-                />
+                >
+                  <OTooltip :content="t('traces.copyTraceId')" />
+                </OButton>
 
                 <!-- Session ID (LLM traces) -->
                 <template v-if="sessionId">
-                  <div class="bg-text-label h-4 w-px py-0" />
+                  <div class="bg-text-label h-4 w-px py-0 max-md:hidden" />
                   <span class="me-1">
                     {{ t("traces.traceDetails.sessionId") }}:
+                    <router-link
+                      v-if="aiActions"
+                      :to="sessionRoute"
+                      class="text-text-link font-mono hover:underline"
+                      data-test="trace-details-view-session"
+                    >
+                      {{ sessionId.slice(0, 8) }}
+                      <OTooltip :content="t('traces.traceDetails.viewSession')" />
+                    </router-link>
                     <span
+                      v-else
                       data-test="trace-details-session-id"
                       class="text-text-body font-mono"
-                      :title="sessionId"
                     >
                       {{ sessionId }}
+                      <OTooltip :content="raw(sessionId)" />
                     </span>
                   </span>
                   <OButton
@@ -327,9 +376,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     variant="ghost"
                     size="icon-xs"
                     icon-left="content-copy"
-                    :title="t('traces.traceDetails.copySessionId')"
+                    :aria-label="t('traces.traceDetails.copySessionId')"
                     @click="copySessionId"
-                  />
+                  >
+                    <OTooltip :content="t('traces.traceDetails.copySessionId')" />
+                  </OButton>
                 </template>
 
                 <!-- Open in new icon (embedded mode only) -->
@@ -339,44 +390,63 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   variant="ghost"
                   size="icon-xs"
                   icon-left="open-in-new"
-                  :title="t('traces.openInTraces')"
+                  :aria-label="t('traces.openInTraces')"
                   @click="handleExpandToFullView"
-                />
+                >
+                  <OTooltip :content="t('traces.openInTraces')" />
+                </OButton>
               </div>
 
-              <div class="bg-text-label h-4 w-px py-0" />
-              <!-- Span Count Badge -->
-              <span class="inline-flex">
-                <OTag type="logsResultChip" value="neutral" data-test="trace-details-spans-count">
-                  <span data-test="span-count-text">
-                    {{ formatLargeNumber(effectiveSpanList.length) }}
-                    {{ t("traces.spansLabel") }}
-                  </span>
-                </OTag>
-                <OTooltip :content="raw(effectiveSpanList.length + ' ' + t('traces.spansLabel'))" />
-              </span>
-
-              <template v-if="errorSpans.length">
-                <div class="bg-text-label h-4 w-px py-0" />
-                <span class="me-[0.85rem] inline-flex">
-                  <TraceErrorSpansMenu :errors="errorSpans" @select="selectErrorSpan" />
+              <div class="flex items-center gap-x-2.5">
+                <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                <!-- Span Count Badge -->
+                <span class="inline-flex">
+                  <OTag type="logsResultChip" value="neutral" data-test="trace-details-spans-count">
+                    <span data-test="span-count-text">
+                      {{ formatLargeNumber(effectiveSpanList.length) }}
+                      {{ t("traces.spansLabel") }}
+                    </span>
+                  </OTag>
+                  <OTooltip
+                    :content="raw(effectiveSpanList.length + ' ' + t('traces.spansLabel'))"
+                  />
                 </span>
-              </template>
-              <template v-if="traceIssueList.length">
-                <div class="bg-text-label h-4 w-px py-0" />
-                <button
-                  type="button"
-                  class="me-[0.85rem] inline-flex"
-                  data-test="trace-details-issues-count"
-                  @click="openIssue(traceIssueList[0].lastSpanId)"
-                >
-                  <OTag type="logsResultChip" value="warn">
+
+                <template v-if="errorSpans.length">
+                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                  <span class="me-[0.85rem] inline-flex">
+                    <TraceErrorSpansMenu :errors="errorSpans" @select="selectErrorSpan" />
+                  </span>
+                </template>
+                <template v-if="traceIssueList.length">
+                  <div v-if="!aiActions" class="bg-text-label h-4 w-px py-0" />
+                  <OTag
+                    type="logsResultChip"
+                    value="warn"
+                    clickable
+                    class="me-[0.85rem]"
+                    data-test="trace-details-issues-count"
+                    @click="openIssue(traceIssueList[0].lastSpanId)"
+                  >
                     <span>{{
                       t("traceIssues.count", { n: traceIssueList.length }, traceIssueList.length)
                     }}</span>
                   </OTag>
-                </button>
-              </template>
+                </template>
+                <!-- Last in the row, so chips landing late move nothing; a narrow drawer wraps them instead of cutting them. -->
+                <span
+                  v-if="showRunScores"
+                  class="inline-flex max-w-full flex-wrap gap-y-1"
+                  data-test="trace-details-run-scores"
+                >
+                  <TraceScoreChips
+                    run
+                    scope="trace"
+                    :target-id="effectiveTraceId"
+                    :start-time-us="traceEvaluationRange.startTime"
+                  />
+                </span>
+              </div>
             </div>
           </div>
 
@@ -394,6 +464,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="text-xs">{{ t("traces.viewFilters") }}</span>
               <OTooltip :content="t('traces.reviewAndApplyFilters')" />
             </OButton>
+
+            <!-- A drawer host shows the actions in its own header, beside its other trace controls. -->
+            <Teleport
+              v-if="aiActions"
+              :to="actionsTarget || 'body'"
+              :disabled="!actionsTarget"
+              defer
+            >
+              <div class="flex items-center gap-2" :class="{ 'pe-3': !actionsTarget }">
+                <OButton
+                  v-if="canManualEvaluate"
+                  data-test="trace-details-evaluate-trace-btn"
+                  variant="outline"
+                  :size="compactActions ? 'icon-sm' : 'sm-toolbar'"
+                  icon-left="rule"
+                  :aria-label="t('traces.traceDetails.evaluate')"
+                  @click="openTraceEvaluation"
+                >
+                  <template v-if="!compactActions">{{
+                    t("traces.traceDetails.evaluate")
+                  }}</template>
+                  <OTooltip v-else :content="t('traces.traceDetails.evaluate')" />
+                </OButton>
+                <TraceAnnotateMenu
+                  v-if="canAnnotateContext && queuesAccess.allowed"
+                  ref-type="trace"
+                  :ref-id="effectiveTraceId"
+                  :ref-trace-start-time="traceEvaluationRange.startTime"
+                  :source-stream="effectiveStreamName"
+                  :button-label="t('traces.traceDetails.annotate')"
+                  :compact="compactActions"
+                  data-test="trace-details-annotate-trace-btn"
+                />
+                <OButton
+                  v-if="canAnnotateContext && queuesAccess.allowed"
+                  data-test="trace-details-dataset-trace-btn"
+                  variant="outline"
+                  :size="compactActions ? 'icon-sm' : 'sm-toolbar'"
+                  icon-left="table-chart"
+                  :aria-label="t('traces.traceDetails.addToDataset')"
+                  @click="openTraceDataset"
+                >
+                  <template v-if="!compactActions">{{
+                    t("traces.traceDetails.addToDataset")
+                  }}</template>
+                  <OTooltip v-else :content="t('traces.traceDetails.addToDataset')" />
+                </OButton>
+              </div>
+            </Teleport>
 
             <!-- Expand button (embedded mode) -->
             <OButton
@@ -434,21 +553,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
       <div class="bg-card-glass-bg flex h-full min-h-0 flex-col overflow-hidden">
         <!-- Tabs & Search Bar -->
+        <!-- Wraps only on a phone-narrow pane, where even the icon-only tabs and the controls cannot share a row. -->
         <div
-          class="border-border-default bg-card-glass-bg! flex items-center justify-between border-b bg-white py-0"
+          ref="viewTabsBar"
+          class="border-border-default bg-card-glass-bg! @container/tabs flex flex-wrap items-center justify-between border-b bg-white py-0"
         >
           <div
             class="trace-details-view-tabs ms-[0.325rem] flex items-center space-x-4 py-[0.325rem]"
           >
-            <!--
-              Tabs are data-driven from `traceTabs` so they can be dragged to
-              reorder (same interaction as the Home page tab bar). Visibility
-              rules — including the Thread tab's `VITE_SHOW_LLM_UI` + LLM-span
-              gate — live in `isTraceTabVisible`.
-            -->
+            <!-- Visibility rules, including the Thread tab's VITE_SHOW_LLM_UI + LLM-span gate, live in `isTraceTabVisible`. -->
             <OToggleGroup
               :model-value="activeTab"
               reorderable
+              reorder-grip="hover"
               @update:model-value="updateActiveTab"
               @reorder="onTabReorder"
             >
@@ -458,16 +575,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :value="tab.value"
                 size="sm"
                 :data-test="`trace-details-${tab.value}-tab`"
+                :aria-label="'label' in tab ? raw(tab.label) : t(tab.labelKey)"
               >
                 <template #icon-left>
                   <OIcon :name="tab.icon" :size="tab.iconSize" class="shrink-0" />
                 </template>
-                {{ "label" in tab ? raw(tab.label) : t(tab.labelKey) }}
+                <!-- Below these widths the labelled tabs and the waterfall controls no longer share one row. -->
+                <span
+                  :class="
+                    searchNavShown ? '@max-[62rem]/tabs:hidden' : '@max-[55.5rem]/tabs:hidden'
+                  "
+                  >{{ "label" in tab ? raw(tab.label) : t(tab.labelKey) }}</span
+                >
+                <OTooltip
+                  :disabled="!viewTabsIconOnly"
+                  :content="'label' in tab ? raw(tab.label) : t(tab.labelKey)"
+                />
               </OToggleGroupItem>
             </OToggleGroup>
           </div>
 
-          <div class="flex items-center gap-2 space-x-2 pe-[0.325rem]">
+          <div
+            class="ms-auto flex min-w-0 items-center gap-2.5 py-[0.325rem] pe-[0.325rem] whitespace-nowrap"
+          >
             <OSwitch
               v-if="activeTab === 'waterfall'"
               :model-value="showCriticalPath"
@@ -503,7 +633,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="activeTab !== 'flame-graph' && activeTab !== 'map' && activeTab !== 'thread'"
               class="unified-search-group rounded-default dark:bg-surface-base dark:hover:border-theme-accent dark:focus-within:border-theme-accent me-1! flex w-fit items-stretch gap-1 transition-colors duration-200"
             >
-              <div class="log-stream-search-input">
+              <div class="log-stream-search-input" :class="aiActions ? 'w-36' : 'w-44'">
                 <OSearchInput
                   v-model="searchQuery"
                   data-test="trace-details-search-input"
@@ -512,10 +642,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   size="sm"
                   class="text-xs!"
                   @update:model-value="handleSearchQueryChange"
+                  @keydown.enter="handleSearchEnter"
                 />
               </div>
               <!-- Search Results Navigation -->
               <div
+                v-if="searchNavShown"
                 class="rounded-default border-border-default dark:hover:border-theme-accent h-8.2! inline-flex items-center border bg-transparent px-0.5 py-0! [transition:all_0.2s_ease]"
               >
                 <div
@@ -564,9 +696,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :placeholder="t('search.selectLogStream')"
                 :options="filteredStreamOptions"
                 multiple
-                :title="selectedStreamsString"
                 class="w-44!"
               />
+              <OTooltip v-if="selectedStreamsString" :content="raw(selectedStreamsString)" />
               <span class="traces-view-logs-btn ps-1">
                 <OTooltip v-if="logsLocked" :content="logsLockedReason">
                   <span class="inline-flex">
@@ -1124,8 +1256,10 @@ import {
   toRef,
 } from "vue";
 import { cloneDeep } from "lodash-es";
+import type { ButtonSize } from "@/lib/core/Button/OButton.types";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
+import useBreakpoint from "@/composables/useBreakpoint";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import LicenseDeniedState from "@/components/common/LicenseDeniedState.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -1161,7 +1295,6 @@ import {
   filterTraceServiceGraph,
   filterTraceTree,
 } from "@/utils/traces/traceServiceGraph";
-import { getAllSpanColors } from "@/utils/traces/traceColors";
 import { resolveReplaySpan, resolveSessionId, resolveUrlTimeRange } from "./traceDetails.utils";
 import {
   buildFilterTerm,
@@ -1183,6 +1316,7 @@ import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { spanWindowUs, waterfallAxisSpans } from "@/utils/rum/traceWindow";
 import useResizer from "@/composables/useResizer";
 import useSmartBack from "@/composables/useSmartBack";
+import { useListBackNavigation } from "@/composables/useListBackNavigation";
 import { copyToClipboard } from "@/utils/clipboard";
 import { licenseDeniedFeatures } from "@/utils/featureGate";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -1448,6 +1582,19 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // The AI Observability drawer gets the standalone LLM actions and a link to the session.
+    aiActions: {
+      type: Boolean,
+      default: false,
+    },
+    actionsTarget: {
+      type: String,
+      default: "",
+    },
+    compactActions: {
+      type: Boolean,
+      default: false,
+    },
     hideSessionReplayButton: {
       type: Boolean,
       default: false,
@@ -1504,6 +1651,9 @@ export default defineComponent({
     OIcon,
     ThreadView,
     TraceLanes,
+    TraceScoreChips: defineAsyncComponent(
+      () => import("@/enterprise/components/onlineEvals/TraceScoreChips.vue"),
+    ),
     ChartRenderer: defineAsyncComponent(
       () => import("@/components/dashboards/panels/ChartRenderer.vue"),
     ),
@@ -1685,7 +1835,7 @@ export default defineComponent({
           getNodeLabel: (node: EngineTreeNode) => getPatternNodeLabel(toPatternNode(node)),
           getNodeTooltip: (node: EngineTreeNode) => getPatternNodeTooltip(toPatternNode(node)),
           getNodeErrorRate: (node: EngineTreeNode) => getPatternNodeErrorRate(toPatternNode(node)),
-          getNodeServiceColor: (node: EngineTreeNode) => searchObj.meta.serviceColors[node.name],
+          getNodeServiceColor: (node: EngineTreeNode) => getOrSetServiceColor(node.name),
         },
         {
           layoutType: "horizontal",
@@ -1862,9 +2012,6 @@ export default defineComponent({
       return `${sidebarWidthPx}px`;
     });
 
-    const serviceColorIndex = ref(0);
-    const colors = ref(getAllSpanColors());
-
     const spanList: any = computed(() => {
       return searchObj.data.traceDetails.spanList;
     });
@@ -2020,7 +2167,9 @@ export default defineComponent({
 
     // Shared with the Thread view.
     const timeSteps = computed(() => attributeSteps(effectiveSpanList.value ?? []));
-    const timeHeadlines = computed(() => mergedHeadlines(headlineSteps(timeSteps.value), t));
+    const timeHeadlines = computed(() =>
+      mergedHeadlines(headlineSteps(timeSteps.value), t, timeSteps.value),
+    );
     // The lanes follow the trace kind until the user flips the switch.
     const lanesOverride = ref<boolean | null>(null);
     const showLanes = computed(() => lanesOverride.value ?? hasLLMSpans.value);
@@ -2064,10 +2213,27 @@ export default defineComponent({
       };
     });
 
+    // The run's judge scores belong to LLM traces, and only enterprise records them.
+    const { xl2Up } = useBreakpoint();
+    // Labelled actions are an LLM-trace layout; other traces keep main's icon-only row.
+    const standaloneCompact = computed(() => !hasLLMSpans.value || !xl2Up.value);
+    const standaloneActionSize = computed<ButtonSize>(() => {
+      if (!hasLLMSpans.value) return "icon-xs";
+      return standaloneCompact.value ? "icon-toolbar" : "sm-toolbar";
+    });
+
+    const showRunScores = computed(
+      () =>
+        hasLLMSpans.value &&
+        (config.isEnterprise === "true" || config.isCloud === "true") &&
+        Boolean(effectiveTraceId.value) &&
+        traceEvaluationRange.value.startTime > 0,
+    );
+
     const canManualEvaluate = computed(() => {
       const range = traceEvaluationRange.value;
       return (
-        props.mode === "standalone" &&
+        (props.mode === "standalone" || props.aiActions) &&
         hasPreviewableSpans.value &&
         (config.isEnterprise === "true" || config.isCloud === "true") &&
         Boolean(store.state.zoConfig?.online_evals_enabled) &&
@@ -2135,7 +2301,9 @@ export default defineComponent({
     const canAnnotateContext = computed(() => {
       const range = traceEvaluationRange.value;
       return (
-        props.mode === "standalone" &&
+        (props.mode === "standalone" || props.aiActions) &&
+        // Queue and dataset routes exist only with the eval engine on; a locked edition still gets the upsell.
+        (!queuesAccess.value.allowed || Boolean(store.state.zoConfig?.online_evals_enabled)) &&
         Boolean(effectiveOrgIdentifier.value) &&
         Boolean(effectiveStreamName.value) &&
         Boolean(effectiveTraceId.value) &&
@@ -2318,6 +2486,29 @@ export default defineComponent({
     const searchResults = ref(0);
     const searchQuery = ref("");
 
+    // The match counter only shows for a typed query, so an empty search leaves room for the tab labels at a narrower width.
+    const searchNavShown = computed(() => Boolean(searchQuery.value));
+    // Keep equal to the `@max-[..]/tabs:hidden` label breakpoints in the template.
+    const VIEW_TAB_LABELS_MIN_PX = 888;
+    const VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX = 992;
+    const viewTabsBar = ref<HTMLElement | null>(null);
+    const viewTabsWidth = ref<number | null>(null);
+    watch(viewTabsBar, (el, _prev, onCleanup) => {
+      if (!el || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(([entry]) => {
+        viewTabsWidth.value = entry.contentRect.width;
+      });
+      observer.observe(el);
+      onCleanup(() => observer.disconnect());
+    });
+    const viewTabsIconOnly = computed(() => {
+      if (viewTabsWidth.value === null) return false;
+      const min = searchNavShown.value
+        ? VIEW_TAB_LABELS_WITH_SEARCH_NAV_MIN_PX
+        : VIEW_TAB_LABELS_MIN_PX;
+      return viewTabsWidth.value < min;
+    });
+
     const handleSearchQueryChange = (value: any) => {
       searchQuery.value = value;
     };
@@ -2339,6 +2530,12 @@ export default defineComponent({
       if (traceTreeRef.value) {
         traceTreeRef.value.prevMatch();
       }
+    };
+    const handleSearchEnter = (event: KeyboardEvent) => {
+      if (event.repeat || event.isComposing || event.keyCode === 229) return;
+      if (!traceTreeRef.value || !searchResults.value) return;
+      if (event.shiftKey) prevMatch();
+      else nextMatch();
     };
     const handleIndexUpdate = (newIndex: any) => {
       currentIndex.value = newIndex; // Update the parent's state with the child's emitted value
@@ -2383,7 +2580,7 @@ export default defineComponent({
         if (props.mode === "embedded" && newSpanList.length > 0) {
           // spanList is never[] in useTraces state; widen container to accept spans.
           (searchObj.data.traceDetails as { spanList: unknown[] }).spanList = newSpanList;
-          updateServiceColors();
+          updateSelectedServices();
           buildTracesTree();
         }
       },
@@ -2595,7 +2792,7 @@ export default defineComponent({
           };
         }
 
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
 
         // Load log streams
@@ -2884,7 +3081,7 @@ export default defineComponent({
         if (!(await enrichWithRum(data.trace_id, generation))) return;
         mergeSpanList();
         updateSelectedTrace(data.trace_id, spanList.value);
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
         analytics.track("trace_details_loaded", { mode: props.mode });
       } catch (error) {
@@ -2916,7 +3113,7 @@ export default defineComponent({
         if (!(await enrichWithRum(trace.trace_id, generation))) return;
         mergeSpanList();
         updateSelectedTrace(trace.trace_id, spanList.value);
-        updateServiceColors();
+        updateSelectedServices();
         buildTracesTree();
       } catch (error) {
         if (generation !== loadGeneration) return;
@@ -2938,22 +3135,24 @@ export default defineComponent({
       };
     };
 
-    const updateServiceColors = () => {
+    const updateSelectedServices = () => {
       // service_name / services are stamped onto selectedTrace at runtime (see
       // useTraces type); non-null asserts preserve the existing unguarded access.
       const selected = searchObj.data.traceDetails.selectedTrace!;
       selected.service_name!.forEach((service) => {
-        if (!searchObj.meta.serviceColors[service.service_name]) {
-          if (serviceColorIndex.value >= colors.value.length) generateNewColor();
-
-          searchObj.meta.serviceColors[service.service_name] =
-            colors.value[serviceColorIndex.value];
-
-          serviceColorIndex.value++;
-        }
         selected.services![service.service_name] = service.count;
       });
     };
+
+    // The trace URL does not carry the SQL or filters; only the search's own history entry does.
+    const backToSearch = useListBackNavigation({
+      isListPath: (path) => path.endsWith("/traces"),
+      fallback: () => {
+        const query = cloneDeep(router.currentRoute.value.query);
+        delete query.trace_id;
+        return { name: "traces", query };
+      },
+    });
 
     const showTraceDetailsError = () => {
       if (props.mode === "embedded") {
@@ -2968,25 +3167,8 @@ export default defineComponent({
           traceId: router.currentRoute.value.query.trace_id,
         }),
       );
-      const query = cloneDeep(router.currentRoute.value.query);
-      delete query.trace_id;
-      router.push({
-        name: "traces",
-        query: {
-          ...query,
-        },
-      });
-      return;
+      backToSearch();
     };
-
-    function generateNewColor() {
-      // Generate a color in HSL format
-      const hue = (colors.value.length * 137.508) % 360; // Using golden angle approximation
-      const saturation = 70 + (colors.value.length % 2) * 15;
-      const lightness = 50;
-      colors.value.push(`hsl(${hue}, ${saturation}%, ${lightness}%)`);
-      return colors;
-    }
 
     const calculateTracePosition = () => {
       const tics: { value: number; label: I18nText; left: string }[] = [];
@@ -3056,9 +3238,15 @@ export default defineComponent({
 
         const span = formattedSpanMap[spanList.value[i].span_id];
 
-        span.style.color = getOrSetServiceColor(span.resolvedIdentity);
-
-        span.style.backgroundColor = adjustOpacity(span.style.color, 0.2);
+        // Getters, so a theme change recolors the spans already on screen.
+        span.style = {
+          get color() {
+            return getOrSetServiceColor(span.resolvedIdentity);
+          },
+          get backgroundColor() {
+            return adjustOpacity(this.color, 0.2);
+          },
+        };
 
         span.index = i;
 
@@ -3091,7 +3279,6 @@ export default defineComponent({
       const axisWindow = spanWindowUs(waterfallAxisSpans(spanList.value));
       traceTree.value[0].axisStartUs = axisWindow?.start ?? traceTree.value[0].lowestStartTime;
       traceTree.value[0].axisEndUs = axisWindow?.end ?? traceTree.value[0].highestEndTime;
-      traceTree.value[0].style.color = getOrSetServiceColor(traceTree.value[0].resolvedIdentity);
 
       assignCriticalSections(Object.values(formattedSpanMap));
 
@@ -3147,12 +3334,10 @@ export default defineComponent({
         span.depth = depth;
         spanPositionList.value.push(
           Object.assign(span, {
-            style: {
-              color: span.style.color,
-              backgroundColor: span.style.backgroundColor,
+            style: Object.assign(span.style, {
               top: index * spanDimensions.height + "px",
               left: spanDimensions.gap * depth + "px",
-            },
+            }),
             hasChildSpans: !!span.spans.length,
             currentIndex: index,
           }),
@@ -3437,6 +3622,16 @@ export default defineComponent({
     };
 
     const sessionId = computed<string>(() => resolveSessionId(spanList.value));
+    const sessionRoute = computed(() => ({
+      name: "aiSessionDetails",
+      query: {
+        stream: effectiveStreamName.value,
+        session_id: sessionId.value,
+        from: String(props.startTimeProp || traceEvaluationRange.value.startTime),
+        to: String(props.endTimeProp || traceEvaluationRange.value.endTime),
+        org_identifier: effectiveOrgIdentifier.value,
+      },
+    }));
 
     const copySessionId = () => {
       if (!sessionId.value) return;
@@ -3697,8 +3892,8 @@ export default defineComponent({
       viewTracesWithQuery(mergeFilterTerm(term, query));
     };
 
-    const handleExpandToFullView = () => {
-      const query: any = {
+    const fullViewHref = () => {
+      const query: Record<string, string> = {
         trace_id: effectiveTraceId.value,
         stream: effectiveStreamName.value,
         from: effectiveTimeRange.value.from.toString(),
@@ -3719,12 +3914,11 @@ export default defineComponent({
         query.log_stream = logStreamToUse;
       }
 
-      const route = router.resolve({
-        name: "traceDetails",
-        query,
-      });
+      return router.resolve({ name: "traceDetails", query }).href;
+    };
 
-      window.open(route.href, "_blank");
+    const handleExpandToFullView = () => {
+      window.open(fullViewHref(), "_blank");
     };
 
     // Real browser back when there's history to pop — this trace can be
@@ -3798,6 +3992,7 @@ export default defineComponent({
       { active: toRef(props, "shortcutsActive") },
     );
     return {
+      sessionRoute,
       parentOperationOf,
       router,
       t,
@@ -3898,12 +4093,14 @@ export default defineComponent({
       focusedEventIndex,
       routeToTracesList,
       handleExpandToFullView,
+      fullViewHref,
       convertTimeFromNsToMs,
       searchQuery,
       handleSearchQueryChange,
       traceTreeRef,
       nextMatch,
       prevMatch,
+      handleSearchEnter,
       currentIndex,
       handleIndexUpdate,
       handleSearchResult,
@@ -3961,6 +4158,12 @@ export default defineComponent({
       rootServiceName,
       traceStartTime,
       canManualEvaluate,
+      showRunScores,
+      standaloneCompact,
+      standaloneActionSize,
+      viewTabsBar,
+      viewTabsIconOnly,
+      searchNavShown,
       manualEvaluationOpen,
       manualEvaluationTarget,
       canAnnotate,

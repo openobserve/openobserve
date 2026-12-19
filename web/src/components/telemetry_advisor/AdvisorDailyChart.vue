@@ -52,7 +52,8 @@ const options = computed(() => {
   const grid = token("--color-border-default");
   // A value axis of day indexes, so the mark can fall inside a day at its time.
   return {
-    grid: { left: 4, right: 4, top: 12, bottom: 4, containLabel: true },
+    // The extra bottom room keeps the day labels inside the canvas when containLabel measures them short.
+    grid: { left: 4, right: 4, top: 12, bottom: 12, containLabel: true },
     tooltip: {
       trigger: "item",
       formatter: (params: { dataIndex: number }) => {

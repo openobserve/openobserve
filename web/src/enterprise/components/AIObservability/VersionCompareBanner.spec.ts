@@ -22,12 +22,12 @@ vi.mock("vue-i18n", async () => {
 
 import VersionCompareBanner from "./VersionCompareBanner.vue";
 
-const OBanner = {
-  props: ["variant", "dataTest"],
-  template: '<div class="o-banner" :data-variant="variant" :data-test="dataTest"><slot /></div>',
+const OTooltip = {
+  props: ["content"],
+  template: '<span class="warning-tip"><slot /><span class="tip">{{ content }}</span></span>',
 };
 
-const stubs = { OBanner };
+const stubs = { OTooltip, OIcon: true };
 
 const mountBanner = (overrides: Record<string, unknown> = {}) =>
   mount(VersionCompareBanner, {
@@ -37,7 +37,6 @@ const mountBanner = (overrides: Record<string, unknown> = {}) =>
       enoughSample: true,
       nA: 500,
       nB: 500,
-      deltaHours: 12,
       ...overrides,
     },
   });
@@ -53,22 +52,25 @@ describe("VersionCompareBanner", () => {
     const wrapper = mountBanner({ enoughSample: false, nA: 12, nB: 8, overlap: "concurrent" });
     const banner = wrapper.find('[data-test="version-compare-banner-small-sample"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain("A has 12");
-    expect(banner.text()).toContain("B has 8");
+    expect(banner.text()).toContain("Too little data to judge");
+    expect(wrapper.find(".tip").text()).toContain("A has 12");
+    expect(wrapper.find(".tip").text()).toContain("B has 8");
   });
 
   it("renders the disjoint overlap variant", () => {
     const wrapper = mountBanner({ overlap: "disjoint", enoughSample: true });
     const banner = wrapper.find('[data-test="version-compare-banner-overlap-disjoint"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain("ran at different times");
+    expect(banner.text()).toContain("Ran at different times");
+    expect(wrapper.find(".tip").text()).toContain("ran at different times");
   });
 
   it("renders the partial overlap variant", () => {
     const wrapper = mountBanner({ overlap: "partial", enoughSample: true });
     const banner = wrapper.find('[data-test="version-compare-banner-overlap-partial"]');
     expect(banner.exists()).toBe(true);
-    expect(banner.text()).toContain("partially concurrent");
+    expect(banner.text()).toContain("Ran partly at the same time");
+    expect(wrapper.find(".tip").text()).toContain("partially concurrent");
   });
 
   it("prefers the small-sample banner when both guardrails trip", () => {
@@ -81,6 +83,8 @@ describe("VersionCompareBanner", () => {
 
   it("uses warning tone", () => {
     const wrapper = mountBanner({ overlap: "disjoint", enoughSample: true });
-    expect(wrapper.find(".o-banner").attributes("data-variant")).toBe("warning");
+    expect(
+      wrapper.find('[data-test="version-compare-banner-overlap-disjoint"]').classes().join(" "),
+    ).toContain("warning");
   });
 });

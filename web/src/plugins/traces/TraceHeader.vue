@@ -57,12 +57,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div class="w-1/4 ps-1 text-xs" data-test="trace-header-tic-label-2">
         {{ baseTracePosition.tics?.[2]?.label || "" }}
       </div>
+      <!-- A narrow quarter can't fit two labels, so it keeps only the trace end. -->
       <div
-        class="flex w-1/4 items-center justify-between px-1 text-xs"
+        class="@container/lastq flex w-1/4 items-center justify-between gap-1 px-1 text-xs"
         data-test="trace-header-tic-label-3"
       >
-        <div>{{ baseTracePosition.tics?.[3]?.label || "" }}</div>
-        <div>{{ baseTracePosition.tics?.[4]?.label || "" }}</div>
+        <div class="hidden @min-[8rem]/lastq:block">
+          {{ baseTracePosition.tics?.[3]?.label || "" }}
+        </div>
+        <div class="ms-auto">{{ baseTracePosition.tics?.[4]?.label || "" }}</div>
       </div>
       <div
         v-for="(tick, index) in baseTracePosition['tics']"

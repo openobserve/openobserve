@@ -210,6 +210,15 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     streamsKey,
   });
 
+  // Only shown when the values API drops the WHERE, since the counts then disagree with the results.
+  const valuesCaption = (field: PanelField) =>
+    values.countsWholeStream(field)
+      ? {
+          text: t("traces.results.fieldValueCountsWholeStreamCaption"),
+          testId: "logs-field-values-whole-stream-caption",
+        }
+      : null;
+
   const addFilter = (expression: string) => {
     if (searchObj.meta.sqlMode === true) {
       const fieldAndOperator = expression.match(/^([^=!<>\s()"]+)(\s*(?:!=|=)\s*.*)$/);
@@ -272,6 +281,7 @@ export default function useLogsFieldSource(options: LogsFieldSourceOptions): Log
     footerSchemaTab: footer.footerSchemaTab,
     footerInterestingOnly: footer.showOnlyInterestingFields,
     valuesRequest: values.valuesRequest,
+    valuesCaption,
     selectStreams: picker.selectStreams,
     changeStreamType: picker.changeStreamType,
     refreshStreams: picker.refreshStreams,

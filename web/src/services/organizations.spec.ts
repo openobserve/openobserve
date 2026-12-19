@@ -362,6 +362,16 @@ describe("Organizations Service", () => {
   });
 
   describe("get_admin_org", () => {
+    it("requests just names and IDs for admin directory queries", async () => {
+      mockHttp.mockReturnValue({ get: vi.fn().mockResolvedValue({ data: { data: [] } }) } as any);
+      const { adminOrgsQuery } = await import("./organizations.queries");
+      const { queryClient } = await import("@/composables/query/queryClient");
+      await queryClient.fetchQuery(adminOrgsQuery("_meta"));
+      expect(mockHttp().get).toHaveBeenCalledWith(
+        "/api/_meta/organizations?page_size=1000000&simple=true",
+      );
+    });
+
     it("should fetch admin organizations with large page size", async () => {
       const mockAdminOrgs = {
         data: {

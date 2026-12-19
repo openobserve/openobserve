@@ -12,6 +12,7 @@ import DashboardVariablesScoped from "./dashboardPages/dashboard-variables-scope
 import DashboardQueryVariable from "./dashboardPages/dashboard-query-variable.js";
 import DashboardAutoRun from "./dashboardPages/dashboard-auto-run.js";
 import DashboardLivePreview from "./dashboardPages/dashboard-live-preview.js";
+import DashboardPanelDataView from "./dashboardPages/dashboard-panel-data-view.js";
 import ChartTypeSelector from "./dashboardPages/dashboard-chart";
 import DashboardSqlAutocomplete from "./dashboardPages/dashboard-sql-autocomplete";
 import DashboardPromQLEditor from "./dashboardPages/dashboard-promql-editor";
@@ -54,6 +55,7 @@ import { AlertFormRegressionPage } from "./alertsPages/alertFormRegressionPage.j
 import { AlertListFiltersPage } from "./alertsPages/alertListFiltersPage.js";
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
+import { AlertFormSectionsPage } from "./alertsPages/alertFormSectionsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
 import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
@@ -164,6 +166,7 @@ import { SharedComponentsFormValidationPage } from "./generalPages/sharedCompone
 import { SettingsFormValidationPage } from "./generalPages/settingsFormValidationPage.js";
 import { PasswordPolicyPage } from "./generalPages/passwordPolicyPage.js";
 import { AiToolsetsFormValidationPage } from "./generalPages/aiToolsetsFormValidationPage.js";
+import { AiToolsetsOAuthPage } from "./generalPages/aiToolsetsOAuthPage.js";
 import { RumFormValidationPage } from "./generalPages/rumFormValidationPage.js";
 import { QuickFilterCardsPage } from "./generalPages/quickFilterCardsPage.js";
 const SchemaPage = require("./generalPages/schemaPage.js");
@@ -238,6 +241,7 @@ class PageManager {
     this.dashboardQueryVariable = new DashboardQueryVariable(page);
     this.dashboardAutoRun = new DashboardAutoRun(page);
     this.dashboardLivePreview = new DashboardLivePreview(page);
+    this.dashboardPanelDataView = new DashboardPanelDataView(page);
     this.chartTypeSelector = new ChartTypeSelector(page);
     this.dashboardSqlAutocomplete = new DashboardSqlAutocomplete(page);
     this.dashboardPromQLEditor = new DashboardPromQLEditor(page);
@@ -281,6 +285,7 @@ class PageManager {
     this.alertListFiltersPage = new AlertListFiltersPage(page);
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
+    this.alertFormSections = new AlertFormSectionsPage(page);
     this.incidentsPage = new IncidentsPage(page);
     this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);
@@ -441,6 +446,7 @@ class PageManager {
     // ===== DOWNTIMES PAGE OBJECTS =====
     this.downtimesPage = new DowntimesPage(page);
     this.aiToolsetsFormValidation = new AiToolsetsFormValidationPage(page);
+    this.aiToolsetsOAuth = new AiToolsetsOAuthPage(page);
 
     // ===== ONLINE EVALS PAGE OBJECTS =====
     this.llmProvidersPage = new LlmProvidersPage(page);

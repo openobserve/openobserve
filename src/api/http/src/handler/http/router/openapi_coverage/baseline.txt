@@ -13,8 +13,6 @@ all response PATCH /api/v2/{org_id}/synthetics/move
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations
 all response DELETE /api/{org_id}/dashboards/{dashboard_id}/annotations/panels/{timed_annotation_id}
 all response PUT /api/{org_id}/dashboards/{dashboard_id}/annotations/{timed_annotation_id}
-all response GET /api/{org_id}/db_monitoring/query/plans
-all response GET /api/{org_id}/db_monitoring/query/server_metrics
 all summary GET /api/{org_id}/gen_ai/agents
 all response DELETE /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}
 all response PUT /api/{org_id}/pipelines/{pipeline_id}/backfill/{job_id}

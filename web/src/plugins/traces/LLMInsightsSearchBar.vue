@@ -16,12 +16,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- A trace matches when any of its spans matches the WHERE clause. -->
 <template>
-  <div class="px-page-edge pt-2" data-test="llm-insights-search">
+  <div class="min-w-64 flex-1" data-test="llm-insights-search">
     <div
-      class="rounded-default bg-input-bg focus-within:border-input-border-focus focus-within:ring-focus-ring-accent flex h-[2.125rem] w-full items-center border ps-2 pe-1 transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:ring-[0.0625rem]"
+      class="rounded-default bg-input-bg focus-within:border-input-border-focus focus-within:ring-focus-ring-accent flex h-[2.125rem] w-full items-center gap-1.5 border ps-2 pe-1 transition-[color,background-color,border-color,box-shadow] duration-150 focus-within:ring-[0.0625rem]"
       :class="error ? 'border-error-600' : 'border-input-border hover:border-input-border-hover'"
     >
       <OIcon name="search" size="sm" class="shrink-0" />
+      <div
+        v-if="clauses.length"
+        class="flex max-w-[60%] shrink-0 items-center gap-1 overflow-x-auto"
+        data-test="llm-insights-search-chips"
+      >
+        <span
+          v-for="(clause, i) in clauses"
+          :key="`${i}-${clause}`"
+          class="rounded-default border-border-default bg-surface-subtle text-text-body inline-flex h-6 max-w-96 min-w-24 items-center gap-0.5 border ps-1.5 font-mono text-xs"
+          data-test="llm-insights-search-chip"
+        >
+          <OTruncatedText as="span" class="block min-w-0 flex-1">{{ clause }}</OTruncatedText>
+          <OButton
+            variant="ghost"
+            size="icon-xs-sq"
+            class="shrink-0"
+            :aria-label="t('llmInsightsDrill.searchRemoveClause', { clause })"
+            data-test="llm-insights-search-chip-remove"
+            @click="removeClause(i)"
+          >
+            <OIcon name="close" size="xs" />
+          </OButton>
+        </span>
+      </div>
       <div class="llm-insights-search-editor relative h-full min-w-0 flex-1 py-1.5">
         <CodeQueryEditor
           ref="editorRef"
@@ -40,14 +64,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @focus="bindEnter"
         />
         <span
-          v-if="!draft"
-          class="text-input-placeholder pointer-events-none absolute inset-y-0 start-0 flex items-center ps-2 text-sm"
+          v-if="!draft && !clauses.length"
+          class="text-input-placeholder pointer-events-none absolute inset-y-0 start-0 flex items-center overflow-hidden ps-2 text-sm whitespace-nowrap"
         >
           {{ t("llmInsightsDrill.searchPlaceholder") }}
         </span>
       </div>
+      <span
+        v-if="error"
+        tabindex="0"
+        role="img"
+        class="text-error-600 flex shrink-0 items-center"
+        :aria-label="t('llmInsightsDrill.searchFailed', { reason: error })"
+        data-test="llm-insights-search-error"
+      >
+        <OIcon name="error-outline" size="sm" />
+        <OTooltip :content="t('llmInsightsDrill.searchFailed', { reason: error })" />
+      </span>
       <OButton
-        v-if="draft"
+        v-if="draft || clauses.length"
         variant="ghost"
         size="icon-xs-sq"
         :aria-label="t('llmInsightsDrill.searchClear')"
@@ -57,9 +92,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OIcon name="close" size="sm" />
       </OButton>
     </div>
-    <p v-if="error" class="text-error-600 mt-1 text-xs" data-test="llm-insights-search-error">
-      {{ t("llmInsightsDrill.searchFailed", { reason: error }) }}
-    </p>
   </div>
 </template>
 
@@ -70,6 +102,8 @@ import { useI18nTyped } from "@/types/i18n";
 import CodeQueryEditor from "@/components/CodeQueryEditor.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import useStreams from "@/composables/useStreams";
 
@@ -80,8 +114,10 @@ const props = defineProps<{
   /** The page's window (µs); value completion looks inside it. */
   startTime: number;
   endTime: number;
-  /** Why the page's queries failed with this filter applied, if they did. */
+  /** Why the page's queries failed with this filter applied, or why it was refused. */
   error?: string;
+  /** A filter the page took back off; the box shows it again to be fixed. */
+  rejected?: string;
 }>();
 const emit = defineEmits<{ (e: "apply", query: string): void }>();
 
@@ -98,12 +134,67 @@ const {
 } = useSqlSuggestions();
 
 const editorRef = ref<{ getValue?: () => string; editorObj?: any } | null>(null);
-const draft = ref(props.applied);
-// A clause added from elsewhere on the page (a chart click) replaces the draft.
+/** Splits a WHERE filter at its top-level ANDs; `or` reports a top-level OR. */
+function scanTopLevel(query: string): { parts: string[]; or: boolean } {
+  const parts: string[] = [];
+  let or = false;
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  // The AND of `BETWEEN x AND y` belongs to the range, not the clause list.
+  let inBetween = false;
+  for (let i = 0; i < query.length; i++) {
+    const c = query[i];
+    if (quote) {
+      if (c === quote) quote = "";
+    } else if (c === "'" || c === '"') quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (depth === 0 && /^\sor\s/i.test(query.slice(i, i + 4))) or = true;
+    else if (depth === 0 && /^\sbetween\s/i.test(query.slice(i, i + 9))) inBetween = true;
+    else if (depth === 0 && /^\sand\s/i.test(query.slice(i, i + 5))) {
+      if (inBetween) inBetween = false;
+      else {
+        parts.push(query.slice(start, i));
+        start = i + 5;
+      }
+      i += 4;
+    }
+  }
+  parts.push(query.slice(start));
+  return { parts, or };
+}
+
+/** Top-level AND clauses of a WHERE filter; a top-level OR keeps the filter whole, as removing one side would change its meaning. */
+function splitClauses(query: string): string[] {
+  const { parts, or } = scanTopLevel(query);
+  if (or) return query.trim() ? [query.trim()] : [];
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+// AND binds tighter than OR, so a clause with a top-level OR is bracketed before joining.
+function joinClauses(list: string[]): string {
+  if (list.length < 2) return list.join("");
+  return list.map((c) => (scanTopLevel(c).or ? `(${c})` : c)).join(" and ");
+}
+
+const clauses = computed(() => splitClauses(props.applied));
+// The box edits the next clause; applied ones show as chips beside it.
+const draft = ref("");
+// Monaco is set too: its debounced model update would otherwise write the old text back.
+function setText(text: string) {
+  editorRef.value?.editorObj?.setValue?.(text);
+  draft.value = text;
+}
+// Kept until the page takes the filter, so a refused one stays here to fix.
 watch(
   () => props.applied,
-  (value) => {
-    draft.value = value;
+  () => setText(""),
+);
+watch(
+  () => props.rejected,
+  (text) => {
+    if (text) setText(text);
   },
 );
 
@@ -131,13 +222,20 @@ watch(
 // Read from the editor: its model update is debounced, so a quick Enter would apply stale text.
 function apply() {
   const text = (editorRef.value?.getValue?.() ?? draft.value).trim();
-  draft.value = text;
-  emit("apply", text);
+  const next = joinClauses([...new Set([...clauses.value, ...splitClauses(text)])]);
+  // Both sides rebuilt, so an applied "a AND b" matches its own " and " join and does not reload.
+  if (next === joinClauses(clauses.value)) setText("");
+  else emit("apply", next);
+}
+
+function removeClause(index: number) {
+  emit("apply", joinClauses(clauses.value.filter((_, i) => i !== index)));
 }
 
 function clear() {
-  draft.value = "";
-  if (props.applied) emit("apply", "");
+  setText("");
+  // An empty apply also drops a refused filter's error.
+  if (props.applied || props.error) emit("apply", "");
 }
 
 defineExpose({ focus: () => editorRef.value?.editorObj?.focus?.() });
@@ -153,7 +251,8 @@ async function bindEnter() {
     id: "o2.llmInsightsSearch.apply",
     label: t("llmInsightsDrill.searchApply"),
     keybindings: [KeyCode.Enter],
-    precondition: "textInputFocus && !suggestWidgetVisible",
+    // An open suggest list with nothing picked would otherwise take Enter as a newline; inside a value quote Enter closes the quote.
+    precondition: "textInputFocus && !suggestWidgetHasFocusedSuggestion && !o2InValueQuote",
     run: apply,
   });
 }

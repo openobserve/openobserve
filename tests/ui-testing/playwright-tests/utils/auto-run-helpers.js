@@ -134,7 +134,7 @@ async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 
     });
     if (response.ok()) {
       const body = await response.json().catch(() => null);
-      const total = Number(body?.total ?? 0);
+      const total = Number(body?.hits?.[0]?.zo_sql_num ?? 0);
       if (total >= minRows) return total;
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));

@@ -28,14 +28,12 @@ use config::meta::search::SearchEventType;
 use datafusion::common::TableReference;
 use hashbrown::HashMap;
 use infra::schema::{SchemaCache, unwrap_stream_settings};
-use proto::cluster_rpc::SearchQuery;
 use sqlparser::ast::{Statement, VisitMut};
 
 use self::{
     add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
     custom_value::CustomValueVisitor, match_all_raw::MatchAllRawVisitor,
     remove_dashboard_placeholder::RemoveDashboardAllVisitor,
-    track_total_hits::TrackTotalHitsVisitor,
 };
 
 /// Function names that are valid user-facing SQL but appear in NO registry,
@@ -55,11 +53,8 @@ pub fn rewriter_alias_target(alias: &str) -> Option<&'static str> {
 }
 
 /// Turns the user's query into the one that runs, before analysis reads it.
-pub fn rewrite_query(statement: &mut Statement, query: &SearchQuery) {
+pub fn rewrite_query(statement: &mut Statement) {
     let _ = statement.visit(&mut CustomValueVisitor::new());
-    if query.track_total_hits {
-        let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
-    }
     let _ = statement.visit(&mut RemoveDashboardAllVisitor::new());
     let _ = statement.visit(&mut MatchAllRawVisitor::new());
 }

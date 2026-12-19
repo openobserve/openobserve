@@ -73,7 +73,7 @@ describe("useTracesHistoryRestore", () => {
     expect(onRestore).not.toHaveBeenCalled();
   });
 
-  it("restores when Back changes the scope, Group by, SQL mode or time range", async () => {
+  it("restores when Back changes the scope, Group by, SQL mode, time range or sort", async () => {
     const router = await makeRouter();
     const onRestore = vi.fn();
     stop = useTracesHistoryRestore(router, onRestore);
@@ -82,6 +82,8 @@ describe("useTracesHistoryRestore", () => {
       { group_by: "service_name" },
       { sql_mode: "true" },
       { period: "1h" },
+      { sort_by: "duration" },
+      { sort_order: "asc" },
     ];
     for (const extra of steps) {
       await router.push({ name: "traces", query: { stream: "app", query: "A", ...extra } });

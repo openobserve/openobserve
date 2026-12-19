@@ -62,6 +62,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod license;
 pub mod metrics_usage;
+pub mod mobile;
 pub mod model_pricing;
 pub mod oncall;
 pub mod organization;
@@ -185,7 +186,6 @@ pub(super) enum LoginFailure {
     InvalidCredentials,
     AccountLocked,
     InvalidLoginLink,
-    LoginLinkExpired,
     InvalidLoginState,
     LoginStateStoreFailed,
     TokenExchangeFailed,
@@ -209,7 +209,6 @@ impl LoginFailure {
             Self::InvalidCredentials => "invalid_credentials",
             Self::AccountLocked => "account_locked",
             Self::InvalidLoginLink => "invalid_login_link",
-            Self::LoginLinkExpired => "login_link_expired",
             Self::InvalidLoginState => "invalid_login_state",
             Self::LoginStateStoreFailed => "login_state_store_failed",
             Self::TokenExchangeFailed => "token_exchange_failed",

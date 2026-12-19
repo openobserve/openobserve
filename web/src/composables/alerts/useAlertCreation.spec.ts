@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { useAlertCreation } from "./useAlertCreation";
+import {
+  consumeDraftKeptOnArrival,
+  formPrefillRevision,
+  useAlertCreation,
+} from "./useAlertCreation";
 import {
   ALERT_PREFILL_KEY,
   readAlertPrefill,
@@ -109,5 +113,78 @@ describe("useAlertCreation", () => {
     const { openAlertCreation } = useAlertCreation(withAlerts("enabled"));
     expect(openAlertCreation(prefill())).toBe(true);
     expect(mockRouterPush).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["addAlert", "addAnomalyDetection", "editAlert", "editAnomalyDetection"])(
+    "asks the open form to re-apply the prefill when launched from %s",
+    async (name) => {
+      mockRouterPush.mockResolvedValue(undefined);
+      const before = formPrefillRevision.value;
+      const { openAlertCreation } = useAlertCreation({
+        router: {
+          push: mockRouterPush,
+          replace: mockRouterPush,
+          currentRoute: { value: { name, fullPath: "/x" } },
+        },
+        store: mockStore,
+      });
+      openAlertCreation(prefill({ source: "library" }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(formPrefillRevision.value).toBe(before + 1);
+    },
+  );
+
+  it.each([
+    ["addAlert", "replace"],
+    ["addAnomalyDetection", "replace"],
+    ["editAlert", "push"],
+    ["alertList", "push"],
+  ] as const)("from %s the form opens by router.%s", (name, used) => {
+    const router = { push: vi.fn(), replace: vi.fn(), currentRoute: { value: { name } } };
+    useAlertCreation({ router, store: mockStore }).openAlertCreation(prefill());
+    expect(router[used]).toHaveBeenCalledTimes(1);
+    expect(router[used === "push" ? "replace" : "push"]).not.toHaveBeenCalled();
+  });
+
+  describe("draft kept across the push from the list-hosted form", () => {
+    const from = (name: string, query: Record<string, string> = {}) => ({
+      push: mockRouterPush,
+      currentRoute: { value: { name, query, fullPath: "/x" } },
+    });
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    it("is handed to the fresh add-alert view once, then forgotten", async () => {
+      mockRouterPush.mockResolvedValue(undefined);
+      useAlertCreation({
+        router: from("alertList", { action: "add" }),
+        store: mockStore,
+      }).openAlertCreation(prefill());
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(true);
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
+
+    it("is dropped when the user chooses Stay", async () => {
+      mockRouterPush.mockResolvedValue({ type: 8 });
+      useAlertCreation({
+        router: from("alertList", { action: "add" }),
+        store: mockStore,
+      }).openAlertCreation(prefill());
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
+
+    it("is not set from a list without the form open", async () => {
+      mockRouterPush.mockResolvedValue(undefined);
+      useAlertCreation({ router: from("alertList"), store: mockStore }).openAlertCreation(
+        prefill(),
+      );
+      await flush();
+      expect(consumeDraftKeptOnArrival()).toBe(false);
+    });
   });
 });

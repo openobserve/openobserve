@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+import { INFRA_ARROW_SIZE } from "@/utils/traces/convertTraceData";
 import { createHoverScheduler, dedupeHoverEdges, hoverLinks } from "./useGraphEdgeHover";
 
 const edges = [
@@ -65,6 +66,42 @@ describe("hoverLinks", () => {
       type: "solid",
       opacity: 0.6,
     });
+  });
+
+  it("keeps an entity edge thinner than a call, hovered or not", () => {
+    const mixed = [
+      { from: "a", to: "b", total_requests: 5 },
+      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
+    ];
+
+    for (const hovered of ["a", null]) {
+      expect(hoverLinks(mixed, hovered).map((l) => l.lineStyle.width)).toEqual([2, 1]);
+    }
+  });
+
+  it("draws an entity edge solid before, during and after a hover", () => {
+    const mixed = [
+      { from: "a", to: "b", total_requests: 5 },
+      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
+    ];
+
+    expect(hoverLinks(mixed, null).map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
+    expect(hoverLinks(mixed, "a").map((l) => l.lineStyle.type)).toEqual(["dashed", "solid"]);
+    expect(hoverLinks(mixed, "host:h").map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
+    expect(hoverLinks(mixed, null).map((l) => l.lineStyle.type)).toEqual(["solid", "solid"]);
+  });
+
+  it("keeps an entity edge's small arrowhead, and leaves a call edge's to the series", () => {
+    const mixed = [
+      { from: "a", to: "b", total_requests: 5 },
+      { from: "a", to: "host:h", total_requests: 0, edge_kind: "runs_on" },
+    ];
+
+    for (const hovered of ["a", null]) {
+      const [call, entity] = hoverLinks(mixed, hovered) as Array<Record<string, unknown>>;
+      expect(entity.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);
+      expect(call).not.toHaveProperty("symbolSize");
+    }
   });
 
   it("keeps each edge's own opacity at rest, and fades or lifts it the same on hover", () => {

@@ -54,6 +54,8 @@ export interface TracesSqlInfo {
   selectNames: string[];
   /** Computed select names that read no duration or span time column, so a time name on them is not shown as time. */
   notDurationNames: string[];
+  /** Select names whose item is a time bucket function, whose zoneless text is UTC. */
+  timeBucketNames: string[];
   /** Every select item has a name and none is a star, so the result has exactly `selectNames`. */
   selectExplicit: boolean;
 }
@@ -70,6 +72,7 @@ export type RedDroppedClause =
   | "qualify"
   | "outerWhere"
   | "bothSidesWhere"
+  | "rightWhere"
   | "join";
 
 /** Which spans the RED charts describe, as the caption says it. */
@@ -194,6 +197,7 @@ const DROPPED_ORDER: RedDroppedClause[] = [
   "qualify",
   "outerWhere",
   "bothSidesWhere",
+  "rightWhere",
   "join",
 ];
 
@@ -226,6 +230,7 @@ const FIELD_UNITS: Record<string, string> = { duration: "µs", start_time: "ns",
 
 // A plain column may carry a duration up from a subquery or CTE, so only computed items read none of these.
 const TIME_SOURCE_COLUMNS = new Set(["duration", "start_time", "end_time"]);
+const TIME_BUCKET_FUNCTIONS = new Set(["histogram", "date_trunc", "date_bin"]);
 
 // Exact-ns copies the client adds and the server's _timestamp; shown only when the query names them.
 const SHADOW_RESULT_KEYS = new Set(["_start_time_ns", "_end_time_ns", "_timestamp"]);
@@ -333,6 +338,15 @@ export function analyzeTracesSql(sql: string, parser: any): TracesSqlInfo {
                 col?.expr?.type !== "column_ref" && !readsAnyColumn(col?.expr, TIME_SOURCE_COLUMNS),
             ),
           ),
+    timeBucketNames:
+      fromSubquery || fromCte
+        ? []
+        : selectNamesOf(
+            columns.filter(
+              (col) =>
+                col?.expr?.type === "function" && TIME_BUCKET_FUNCTIONS.has(functionName(col.expr)),
+            ),
+          ),
     selectExplicit: !selectAll && columns.length > 0 && selectNames.length === columns.length,
   };
 }
@@ -377,6 +391,23 @@ export function deriveSpanSet(
     isTracesStream: options.isTracesStream ?? (() => true),
     ctes: new Map(),
   });
+}
+
+/** The stream typed SQL reads its spans from, through a CTE or FROM subquery; null when the text does not say. */
+export function sqlSpanStream(sql: string, parser: any): string | null {
+  const set = deriveSpanSet(sql, parser);
+  if (set.kind !== "set") return null;
+  const [first, dot, qualified] = tokenize(set.from);
+  // In "traces"."name" the first part is the stream type.
+  if (dot?.kind === "punct" && dot.text === ".") return nameOf(qualified);
+  const name = nameOf(first);
+  if (!set.with || !name) return name;
+  const tokens = tokenize(set.with);
+  const top = tokens.filter((tok) => tok.depth === 0);
+  const head = cteHeads(top, top.length).find((h) => h.name.toLowerCase() === name.toLowerCase());
+  if (!head) return name;
+  const close = matchingClose(tokens, head.open);
+  return close ? sqlSpanStream(set.with.slice(head.open.end, close.start), parser) : null;
 }
 
 /** histogram() with a subquery or CTE is split by time partition on the stream path and can lose spans. */
@@ -734,11 +765,6 @@ export function hasMultipleStatements(sql: string): boolean {
   return end >= 0 && tokens.slice(end + 1).some((tok) => !isPunct(tok, ";"));
 }
 
-export function sqlJoinKeyword(sql: string): { start: number; end: number } | null {
-  const tok = tokenize(sql).find((t) => t.kind === "word" && t.text.toLowerCase() === "join");
-  return tok ? { start: tok.start, end: tok.end } : null;
-}
-
 // The alias of a single FROM target, lower-cased: `t a`, `t AS a` or `t "a"`.
 function fromAlias(fromClause: string): string | null {
   const tokens = tokenize(fromClause);
@@ -940,7 +966,8 @@ function ownConditionAt(
   return at < 0 ? null : { whereTok: clause.whereTok, parts, at };
 }
 
-function containsSubquery(node: any): boolean {
+/** True when the AST node holds a subquery anywhere below it. */
+export function containsSubquery(node: any): boolean {
   if (!node || typeof node !== "object") return false;
   if (Array.isArray(node)) return node.some(containsSubquery);
   if (node.ast || node.type === "select") return true;
@@ -1138,6 +1165,7 @@ function droppedClauses(top: Token[], selectIdx: number, fromIdx: number): RedDr
     qualify: after("qualify"),
     outerWhere: false,
     bothSidesWhere: false,
+    rightWhere: false,
     join: false,
   };
   return DROPPED_ORDER.filter((clause) => found[clause]);
@@ -1353,10 +1381,16 @@ function joinSpanSet(
       : joinsOnTraceId(onText));
   const sides = splitAnd(where).map((cond) => ({ cond, side: conditionSide(cond, left, right) }));
   const leftConds = sides.filter((s) => s.side === "left").map((s) => s.cond);
+  // Only the left WHERE survives here, so each right-side or two-sided condition is named as not applied.
+  const leftOnlyDropped = mergeDropped(
+    dropped,
+    sides.some((s) => s.side === "both") ? ["bothSidesWhere"] : [],
+    sides.some((s) => s.side === "right") ? ["rightWhere"] : [],
+    ["join"],
+  );
   // A CTE read keeps only the left CTE's span set, so the right side counts as a dropped join.
   if (cte) {
-    const joinDropped = mergeDropped(dropped, ["join"]);
-    return cteReadSpanSet(left.name, cte, left.text, leftConds.join(" AND "), joinDropped, ctx);
+    return cteReadSpanSet(left.name, cte, left.text, leftConds.join(" AND "), leftOnlyDropped, ctx);
   }
   if (!(single && inner && keyed && right)) {
     return {
@@ -1365,7 +1399,7 @@ function joinSpanSet(
       with: "",
       from: left.text,
       where: leftConds.join(" AND "),
-      dropped: mergeDropped(dropped, ["join"]),
+      dropped: leftOnlyDropped,
       keepsSubquery: hasSubquery(leftConds.join(" ")),
     };
   }

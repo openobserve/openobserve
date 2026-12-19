@@ -18,6 +18,8 @@ import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { nextTick } from "vue";
 import PreviewAlert from "./PreviewAlert.vue";
 import i18n from "@/locales";
+import type { TranslateFn } from "@/types/i18n";
+import { previewVerdictSentence } from "@/utils/alerts/alertReadBack";
 import store from "@/test/unit/helpers/store";
 
 vi.mock("../dashboards/PanelSchemaRenderer.vue", () => ({
@@ -33,7 +35,7 @@ vi.mock("../dashboards/PanelSchemaRenderer.vue", () => ({
       "searchType",
       "is_ui_histogram",
     ],
-    emits: ["result-metadata-update", "series-data-update", "loading-state-change", "error"],
+    emits: ["result-metadata-update", "series-data-update", "error", "loading-state-change"],
     data: () => ({ noData: "", errorDetail: { message: "" } }),
   },
 }));
@@ -53,10 +55,26 @@ vi.mock("@/services/search", async (importOriginal) => {
   });
 });
 
+const streaming = vi.hoisted(() => ({ calls: [] as any[], cancel: vi.fn() }));
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: (data: any, handlers: any) =>
+      streaming.calls.push({ data, handlers }),
+    cancelStreamQueryBasedOnRequestId: streaming.cancel,
+  }),
+}));
+
+const metricsApi = vi.hoisted(() => ({
+  parsePromqlQuery: vi.fn().mockResolvedValue({ data: { data: null } }),
+  get_promql_series: vi.fn().mockResolvedValue({ data: { data: [] } }),
+}));
+vi.mock("@/services/metrics", () => ({ default: metricsApi }));
+
+const streamMeta = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 const getStreamMock = vi.hoisted(() => vi.fn());
 beforeEach(() => {
   getStreamMock.mockReset();
-  getStreamMock.mockResolvedValue({});
+  getStreamMock.mockImplementation(async () => ({ metrics_meta: streamMeta.value }));
 });
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStream: getStreamMock }),
@@ -64,6 +82,12 @@ vi.mock("@/composables/useStreams", () => ({
 
 // Imported after the mock above so it resolves to the mocked module.
 import searchService from "@/services/search";
+import { compareFunction } from "@/utils/alerts/alertIntents";
+import alertsService from "@/services/alerts";
+import { queryClient } from "@/composables/query/queryClient";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
+
+const t = i18n.global.t as unknown as TranslateFn;
 
 const baseFormData = () => ({
   stream_name: "test-stream",
@@ -102,82 +126,85 @@ async function mountComp(props: Record<string, any> = {}) {
 // ---------------------------------------------------------------------------
 // Shared verdict harness
 //
-// `expectVerdict`, `tr` and `emitResultMetadata` were originally scoped inside
-// describe("PreviewAlert - PromQL verdict"). They are hoisted here verbatim so
-// the SQL-verdict block below can assert badge sentences the same way, rather
-// than growing a second, divergent copy.
+// Used by the PromQL and the SQL verdict blocks, so both assert the sentence the
+// user reads the same way.
 // ---------------------------------------------------------------------------
 
-const P = "alerts.previewEvaluation.";
+/** The sentence the rail shows for the current verdict, read from the form the way AddAlert does. */
+const sentenceOf = (w: VueWrapper<any>): string => {
+  const fd = w.props("formData") as any;
+  const type = (w.props("selectedTab") as string) || "custom";
+  return previewVerdictSentence(
+    w.vm.evaluationStatus,
+    {
+      ...fd,
+      is_real_time: String(fd.is_real_time ?? "false"),
+      query_condition: { ...fd.query_condition, type },
+    },
+    t,
+    { countsEvents: type === "custom" && !w.props("isAggregationEnabled") },
+  );
+};
 
-/**
- * Label fragments the badge sentence is built from. Pinned as KEYS, never as
- * English text: a label hardcoded in the component renders identically to a
- * translated one, so only resolving through i18n here can tell them apart.
- *
- * `matchingSeries` / `matchingSeriesPlural` do not exist yet — they are part of
- * the fix, and must be added to every file in src/locales/languages (there is a
- * parity test for that in localeMessages.spec.ts).
- */
-const LABEL_KEYS = {
-  series: ["matchingSeries", "matchingSeriesPlural"],
-  dataPoints: ["dataPoint", "dataPoints"],
-  rows: ["row", "rows"],
-  groups: ["matchingGroup", "matchingGroups"],
+/** How each kind of count reads in the sentence; PromQL words a quiet zero as "no series". */
+const COUNTED = {
+  series: (n: number, trigger: boolean) =>
+    !trigger && n === 0 ? "no series" : `${n} ${t("alerts.verdict.series", n)}`,
+  events: (n: number) => `${n} ${t("alerts.verdict.events", n)}`,
+  rows: (n: number) => `${n} ${t("alerts.verdict.rows", n)}`,
+  groups: (n: number) => `${n} ${t("alerts.verdict.groups", n)}`,
 } as const;
 
-/** Severity words for the level suffix — also new keys added by the fix. */
-const LEVEL_KEYS = { critical: "levelCritical", warning: "levelWarning" } as const;
-
-const tr = (key: string, args?: Record<string, unknown>) =>
-  args ? i18n.global.t(`${P}${key}` as never, args as never) : i18n.global.t(`${P}${key}` as never);
-
 /**
- * Assert a verdict by REBUILDING the expected sentence from the i18n templates
- * and label keys, so a copy edit to a template does not break a dozen tests for
- * no behavioural reason, and so a label that never went through i18n is caught.
+ * Assert a verdict by the sentence the user reads: whether it fires, what it counted and the noun.
  *
- * `level` names the severity the badge must report. It is asserted only where a
- * warning band exists — an alert with a single band has nothing to disambiguate,
- * and the sentence must then carry no severity word at all.
+ * `level` names the severity the sentence must report. Only a fired warning says its name: a
+ * critical one reads with the critical limit, and a single band has nothing to disambiguate.
  */
 const expectVerdict = (
   w: VueWrapper<any>,
   opts: {
     matched: number;
-    gate: string;
     trigger: boolean;
-    label?: keyof typeof LABEL_KEYS;
-    level?: keyof typeof LEVEL_KEYS | null;
+    label?: keyof typeof COUNTED;
+    level?: "critical" | "warning" | null;
   },
 ) => {
   expect(w.vm.evaluationStatus).toBeTruthy();
   expect(w.vm.evaluationStatus?.wouldTrigger).toBe(opts.trigger);
+  expect(w.vm.evaluationStatus?.count).toBe(opts.matched);
+  expect(w.vm.evaluationStatus?.level ?? null).toBe(opts.level ?? null);
 
-  const [singular, plural] = LABEL_KEYS[opts.label ?? "series"];
-  const args = {
-    count: opts.matched,
-    label: tr(opts.matched === 1 ? singular : plural),
-    comparison: opts.gate,
-  };
-  const sentence = opts.trigger ? tr("reasonMatch", args) : tr("reasonNoMatch", args);
-  const reason = w.vm.evaluationStatus?.reason as string;
-
-  if (!opts.level) {
-    // Exact: no severity word, no stray text.
-    expect(reason).toBe(sentence);
-    return;
-  }
-
-  const other = opts.level === "critical" ? "warning" : "critical";
-  expect(reason).toContain(sentence);
-  expect(reason).toContain(tr(LEVEL_KEYS[opts.level]));
-  expect(reason).not.toContain(tr(LEVEL_KEYS[other]));
+  const sentence = sentenceOf(w);
+  expect(sentence).toMatch(opts.trigger ? /^Would (alert|fire)/ : /^(Quiet now|Would not fire)/);
+  // The space before keeps "4 rows" from passing on "14 rows".
+  expect(sentence).toContain(` ${COUNTED[opts.label ?? "series"](opts.matched, opts.trigger)}`);
+  const warning = t("alerts.previewEvaluation.levelWarning");
+  if (opts.level === "warning") expect(sentence).toContain(warning);
+  else expect(sentence).not.toContain(warning);
 };
 
 /** Drive the real template wiring, not the handler directly. */
 const emitResultMetadata = async (w: VueWrapper<any>, payload: any) => {
   w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("result-metadata-update", payload);
+  await nextTick();
+};
+
+/** Answer the latest verdict search: a builder alert is judged from its own window, not the chart. */
+const answerVerdict = async (frames: Record<string, any>[]) => {
+  const call = streaming.calls[streaming.calls.length - 1];
+  for (const { hits, total, ...flags } of frames) {
+    call.handlers.data(call.data, {
+      type: "search_response_metadata",
+      content: { ...flags, results: { total } },
+    });
+    if (hits)
+      call.handlers.data(call.data, {
+        type: "search_response_hits",
+        content: { results: { hits } },
+      });
+  }
+  call.handlers.complete(call.data, {});
   await nextTick();
 };
 
@@ -334,21 +361,6 @@ describe("PreviewAlert - PanelSchemaRenderer integration", () => {
     w.unmount();
   });
 
-  it("passes is_ui_histogram=true when isUsingBackendSql=true and custom+noAgg", async () => {
-    const w = await mountComp({
-      query: "SELECT * FROM logs",
-      isUsingBackendSql: true,
-      selectedTab: "custom",
-      isAggregationEnabled: false,
-    });
-    w.vm.chartData = { type: "line" };
-    await nextTick();
-    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
-    // shouldUseHistogram = isUsingBackendSql when tab=custom and !aggregation
-    expect(renderer.props("is_ui_histogram")).toBe(true);
-    w.unmount();
-  });
-
   it("passes is_ui_histogram=false when custom mode with aggregation", async () => {
     const w = await mountComp({
       query: "SELECT count(*) FROM logs",
@@ -466,9 +478,8 @@ describe("PreviewAlert - refreshData method", () => {
     await nextTick();
 
     const config = w.vm.chartData.config;
-    expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "5" })]);
+    expect(config.mark_line).toEqual([expect.objectContaining({ value: "5" })]);
     expect(config.y_axis_max).toBeGreaterThan(5);
-    expect(config.y_axis_min).toBeLessThan(5);
     w.unmount();
   });
 
@@ -523,18 +534,49 @@ describe("PreviewAlert - refreshData method", () => {
     w.unmount();
   });
 
-  it("widens the y-axis for the PromQL threshold too", async () => {
+  it.each([
+    ["a new limit", { threshold: 8 }, {}, [expect.objectContaining({ value: "8" })]],
+    ["a limit that needs fixing", { threshold: 2.5 }, {}, []],
+    ["a real-time alert", {}, { is_real_time: "true" }, []],
+  ])("redraws the limit line at once for %s", async (_, tc, top, lines) => {
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: "custom" });
+    await flushPromises();
+    const next = baseFormData();
+    await w.setProps({
+      formData: { ...next, ...top, trigger_condition: { ...next.trigger_condition, ...tc } },
+    });
+    await nextTick();
+    expect(w.vm.chartData.config.mark_line).toEqual(lines);
+    w.unmount();
+  });
+
+  it("withdraws the verdict while the limit needs fixing", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: "custom" });
+    (w.vm as any).evaluateAndSetStatus(3);
+    const next = baseFormData();
+    await w.setProps({
+      formData: { ...next, trigger_condition: { ...next.trigger_condition, threshold: 2.5 } },
+    });
+    expect((w.vm.$.exposed as any).evaluationStatus.value).toBeNull();
+    w.unmount();
+  });
+
+  // The renderer takes min(y_axis_min, data min), so a floor above 0 would start the axis at the data.
+  it.each([
+    [2, undefined],
+    [-2, -2.2],
+  ])("keeps a PromQL limit of %s on screen with the axis floor at %s", async (limit, floor) => {
     const formData = baseFormData() as any;
-    formData.query_condition.promql_condition = { column: "value", operator: "=", value: 2 };
+    formData.query_condition.promql_condition = { column: "value", operator: "=", value: limit };
     const w = await mountComp({ query: "up", selectedTab: "promql", formData });
 
     w.vm.refreshData();
     await nextTick();
 
     const config = w.vm.chartData.config;
-    expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "2" })]);
-    expect(config.y_axis_max).toBeGreaterThan(2);
-    expect(config.y_axis_min).toBeLessThan(2);
+    expect(config.mark_line).toEqual([expect.objectContaining({ value: String(limit) })]);
+    expect(config.y_axis_max).toBeGreaterThan(limit);
+    expect(config.y_axis_min).toBe(floor);
     w.unmount();
   });
 
@@ -593,6 +635,24 @@ describe("PreviewAlert - fetchQuerySchema stream guard", () => {
     await flushPromises();
 
     expect(searchService.result_schema).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("runs no builder preview while a stream-type switch has cleared the stream", async () => {
+    const formData = baseFormData() as any;
+    formData.stream_name = "";
+    formData.stream_type = "metrics";
+    const w = await mountComp({
+      query: 'SELECT count(*) FROM "old_logs"',
+      selectedTab: "custom",
+      isAggregationEnabled: false,
+      formData,
+    });
+
+    w.vm.refreshData();
+    await flushPromises();
+
+    expect(w.vm.chartData).toEqual({});
     w.unmount();
   });
 
@@ -783,6 +843,98 @@ describe("PreviewAlert - watcher behavior", () => {
     w.unmount();
   });
 
+  it("drops the verdict when the SQL changes until the new query returns a result", async () => {
+    const w = await mountComp({
+      query: `SELECT count(*) AS zo_sql_num FROM "logs"`,
+      selectedTab: "sql",
+      formData: {
+        ...baseFormData(),
+        is_real_time: false,
+        trigger_condition: { period: 10, threshold: 5, operator: ">=" },
+      },
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 4001 }]]);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
+
+    await w.setProps({ query: "SELECT FROM WHERE oops" });
+    expect(w.vm.evaluationStatus).toBeNull();
+
+    await w.setProps({ query: `SELECT count(*) AS zo_sql_num FROM "logs" WHERE a=1` });
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 2 }]]);
+    expect(w.vm.evaluationStatus?.wouldTrigger).toBe(false);
+    w.unmount();
+  });
+
+  it("shows no verdict while the query fails, even a stale one emitted after the error", async () => {
+    const w = await mountComp({
+      query: `SELECT count(*) AS zo_sql_num FROM "logs"`,
+      selectedTab: "sql",
+      formData: { ...baseFormData(), is_real_time: false },
+    });
+    await flushPromises();
+    const exposed = w.vm.$.exposed as any;
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+    await emitResultMetadata(w, [[{ total: 1000 }]]);
+    expect(exposed.evaluationStatus.value?.wouldTrigger).toBe(true);
+
+    renderer.vm.$emit("error", { message: "Search field not found", code: 400 });
+    await nextTick();
+    await emitResultMetadata(w, [[{ total: 1000 }]]);
+    expect(exposed.evaluationStatus.value).toBeNull();
+    expect(exposed.queryFailed.value).toBe(true);
+
+    // The next run clears the error as it starts; the summary keeps it until that run answers.
+    renderer.vm.$emit("loading-state-change", true);
+    renderer.vm.$emit("error", { message: "", code: "" });
+    await nextTick();
+    expect(exposed.evaluationStatus.value).toBeNull();
+    expect(exposed.queryFailed.value).toBe(true);
+    await emitResultMetadata(w, [[{ total: 2 }]]);
+    renderer.vm.$emit("loading-state-change", false);
+    await nextTick();
+    expect(exposed.evaluationStatus.value?.wouldTrigger).toBe(false);
+    expect(exposed.queryFailed.value).toBe(false);
+    w.unmount();
+  });
+
+  it("blames the query only for a 4xx, not for a server or network failure", async () => {
+    const w = await mountComp({ query: "up", selectedTab: "promql" });
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+    for (const code of [503, 429, 401, "403", 408]) {
+      renderer.vm.$emit("error", { message: "boom", code });
+      await nextTick();
+      expect((w.vm.$.exposed as any).queryFailed.value, String(code)).toBe(false);
+    }
+    renderer.vm.$emit("error", { message: "parse error", code: "400" });
+    await nextTick();
+    expect((w.vm.$.exposed as any).queryFailed.value).toBe(true);
+    w.unmount();
+  });
+
+  it.each([
+    [400, "Search field not found: nosuchcol", true],
+    [503, "upstream connect error", false],
+  ])(
+    "a %s from the chart shows the error state, naming the server message only for a 4xx",
+    async (code, message, named) => {
+      const w = await mountComp({ query: "SELECT nosuchcol FROM logs", selectedTab: "sql" });
+      await flushPromises();
+      const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+      expect(renderer.props("panelSchema").error_config?.custom_error_handeling).toBe(true);
+      expect(w.find('[data-test="query-error-state"]').exists()).toBe(false);
+
+      renderer.vm.$emit("error", { message, code });
+      await nextTick();
+      const shown = w.find('[data-test="query-error-state"]');
+      expect(shown.exists()).toBe(true);
+      expect(shown.text().includes("nosuchcol") || shown.text().includes(message)).toBe(named);
+      w.unmount();
+    },
+  );
+
   it("chartData is defined after prop update", async () => {
     const w = await mountComp({
       query: "SELECT * FROM logs",
@@ -930,7 +1082,8 @@ describe("PreviewAlert - PromQL verdict", () => {
             ? { column: "value", operator: ">=", value: 80 }
             : opts.condition,
         promql_warning_value: opts.warningValue,
-        promql_multi_alert: opts.multiAlert ?? false,
+        // One per series classifies the last sample, which is what most cases below pin.
+        promql_multi_alert: opts.multiAlert ?? true,
       },
     };
     return mountComp({ query: "k8s_node_memory_usage", selectedTab: "promql", formData });
@@ -950,7 +1103,62 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     // One of three nodes is over 80, and the count gate wants >= 1.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
+    w.unmount();
+  });
+
+  it("writes the verdict once, from the settled part of a streamed result", async () => {
+    const w = await mountPromql();
+    const renderer = w.findComponent({ name: "PanelSchemaRenderer" });
+    renderer.vm.$emit("loading-state-change", true);
+    await emitSeries(w, seriesPayload(series("node-a", ["90"]), series("node-b", ["95"])));
+    await emitSeries(w, threeNodes());
+    expect(w.vm.evaluationStatus).toBeNull();
+    renderer.vm.$emit("loading-state-change", false);
+    await nextTick();
+    expectVerdict(w, { matched: 1, trigger: true });
+    w.unmount();
+  });
+
+  /** Edits the form the way the parent does: a new formData object, then the watchers. */
+  const editCondition = async (w: VueWrapper<any>, change: (qc: any) => void) => {
+    const formData = JSON.parse(JSON.stringify(w.props("formData")));
+    change(formData.query_condition);
+    await w.setProps({ formData });
+    await nextTick();
+  };
+
+  it("judges the drawn series again when only the comparison sign changes", async () => {
+    const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
+    await emitSeries(w, threeNodes());
+    expectVerdict(w, { matched: 1, trigger: true });
+
+    await editCondition(w, (qc) => (qc.promql_condition.operator = "<"));
+
+    expectVerdict(w, { matched: 2, trigger: true });
+    w.unmount();
+  });
+
+  it("judges the drawn series again when one per series becomes one alert", async () => {
+    const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
+    // node-a crossed and came back: only one alert, which reads the whole look-back, counts it.
+    await emitSeries(w, seriesPayload(series("node-a", ["95", "20"]), series("node-b", ["85"])));
+    expectVerdict(w, { matched: 1, trigger: true });
+
+    await editCondition(w, (qc) => (qc.promql_multi_alert = false));
+
+    expectVerdict(w, { matched: 2, trigger: true });
+    w.unmount();
+  });
+
+  it("does not judge the last query's series when the sign changes with the query", async () => {
+    const w = await mountPromql();
+    await emitSeries(w, threeNodes());
+    await w.setProps({ query: "another_metric" });
+
+    await editCondition(w, (qc) => (qc.promql_condition.operator = "<"));
+
+    expect(w.vm.evaluationStatus).toBeNull();
     w.unmount();
   });
 
@@ -961,7 +1169,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // Zero matches is the common, informative case — it must be REPORTED, not
     // dropped on the floor leaving the badge blank (or stale from the last run).
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -974,17 +1182,49 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     // Three series came back, but only one is over 80, and the alert wants two.
-    expectVerdict(w, { matched: 1, gate: "1 >= 2", trigger: false });
+    expectVerdict(w, { matched: 1, trigger: false });
     w.unmount();
   });
 
-  it("judges a series by its LAST sample, not by whether it ever crossed", async () => {
-    const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
+  // One per series reads the last sample; one alert filters at the threshold over the 10-minute look-back.
+  it.each([
+    [
+      "one per series, by its last sample",
+      true,
+      [
+        [0, "85"],
+        [1, "40"],
+      ],
+      0,
+    ],
+    [
+      "one alert, by a crossing inside the look-back",
+      false,
+      [
+        [0, "85"],
+        [1, "40"],
+      ],
+      1,
+    ],
+    [
+      "one alert, not by a crossing before the look-back",
+      false,
+      [
+        [0, "85"],
+        [44, "40"],
+      ],
+      0,
+    ],
+  ])("judges a spike that came back down: %s", async (_case, multiAlert, points, matched) => {
+    const w = await mountPromql({
+      condition: { column: "value", operator: ">=", value: 80 },
+      multiAlert: multiAlert as boolean,
+    });
+    const data = (points as [number, string][]).map(([step, v]) => [T0 + step * 15000, v]);
 
-    // Spiked to 85, now back down to 40 — not currently over the line.
-    await emitSeries(w, seriesPayload(series("node-a", ["85", "40"])));
+    await emitSeries(w, seriesPayload({ name: "node-a", data }));
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: matched as number, trigger: !!matched });
     w.unmount();
   });
 
@@ -1019,7 +1259,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       },
     });
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1036,7 +1276,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       );
 
       // node-b contributes nothing; node-a is the only match.
-      expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+      expectVerdict(w, { matched: 1, trigger: true });
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
@@ -1052,7 +1292,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("node-a", [null, null, null])));
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1081,7 +1321,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     );
 
     // Only the series whose LAST sample is a real number counts.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1091,7 +1331,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("node-a", ["10.5", "85.5"])));
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1105,7 +1345,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, seriesPayload(series("down", ["1", "0"]), series("up", ["5", "5"])));
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1115,7 +1355,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("a", ["-2", "-5"]), series("b", ["-1", "0"])));
 
     // 0 >= -1 counts; -5 does not.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1127,7 +1367,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("node-a", ["9", "9"])));
 
     // A string compare would make "9" >= "80" true.
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1141,7 +1381,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload(series("exact", ["70", "80"]), series("under", ["70", "79"])),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1153,7 +1393,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, seriesPayload(series("over", ["70", "85"]), series("exact", ["70", "80"])));
 
     // Strictly greater: 80 does not count. Falling through to a `>=` default would.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1161,7 +1401,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "<=", value: 30 } });
     await emitSeries(w, threeNodes());
     // 20 and 10 are at or under 30; 85 is not.
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
+    expectVerdict(w, { matched: 2, trigger: true });
     w.unmount();
   });
 
@@ -1169,7 +1409,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "<", value: 20 } });
     await emitSeries(w, threeNodes());
     // Strictly under 20: only node-c at 10 (node-a sits exactly on 20).
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1186,7 +1426,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       ),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1196,7 +1436,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       w,
       seriesPayload(series("equal", ["80", "85"]), series("hotter", ["80", "90"])),
     );
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1204,7 +1444,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     const w = await mountPromql({ condition: { column: "value", operator: "!=", value: 85 } });
     await emitSeries(w, threeNodes());
     // node-a (20) and node-c (10) differ from 85; node-b does not.
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
+    expectVerdict(w, { matched: 2, trigger: true });
     w.unmount();
   });
 
@@ -1230,7 +1470,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
@@ -1259,7 +1499,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 <= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -1277,7 +1517,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 <= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -1309,7 +1549,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // criticalCount = 1 clears `1 >= 1`, so critical wins outright — the
     // warning-or-worse count of 2 is never consulted (critical is checked first).
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "critical" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "critical" });
     w.unmount();
   });
 
@@ -1327,8 +1567,33 @@ describe("PreviewAlert - PromQL verdict", () => {
     // Nothing is critical, so `0 >= 1` fails and the warning-or-worse count (1) is
     // gated instead. Reporting WOULD NOT TRIGGER here is the same class of wrong
     // answer as the original defect: the backend does fire this alert.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "warning" });
     w.unmount();
+  });
+
+  it("names the warning level and the warning limit when only the warning limit is crossed", async () => {
+    const w = await mountPromql({
+      condition: { column: "value", operator: ">", value: 90 },
+      warningValue: 70,
+    });
+    await emitSeries(w, seriesPayload(series("a", ["80", "80"]), series("b", ["80", "80"])));
+    expect(w.vm.evaluationStatus?.level).toBe("warning");
+    w.unmount();
+  });
+
+  it("keeps its own window when the form saved a 24h range", async () => {
+    sessionStorage.setItem("o2_alert_preview_range", "24h");
+    const base = await mountComp({ query: "SELECT 1", selectedTab: "sql" });
+    expect((base.vm as any).shownRange).toBe("24h");
+    base.unmount();
+    const w = await mountComp({
+      query: "SELECT 1",
+      selectedTab: "sql",
+      windowStartMicros: 1_700_000_000_000_000,
+    });
+    expect((w.vm as any).shownRange).toBe("checks");
+    w.unmount();
+    sessionStorage.removeItem("o2_alert_preview_range");
   });
 
   it("falls back to the warning band when the critical count misses the gate", async () => {
@@ -1350,7 +1615,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // criticalCount 1 fails `1 >= 2`; warning-or-worse is 3 and clears `3 >= 2`.
     // The critical series is INCLUDED in that count — warning means "or worse".
-    expectVerdict(w, { matched: 3, gate: "3 >= 2", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 3, trigger: true, level: "warning" });
     w.unmount();
   });
 
@@ -1374,7 +1639,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     // shown is the widest one actually gated, so the badge explains the near-miss
     // rather than reporting a critical count the chart does not visibly support.
     // No level FIRED, so no severity is named — naming one would imply it did.
-    expectVerdict(w, { matched: 2, gate: "2 >= 3", trigger: false, level: null });
+    expectVerdict(w, { matched: 2, trigger: false, level: null });
     w.unmount();
   });
 
@@ -1385,7 +1650,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: null });
+    expectVerdict(w, { matched: 1, trigger: true, level: null });
     w.unmount();
   });
 
@@ -1403,7 +1668,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload(series("very-hot", ["88", "95"]), series("healthy", ["22", "20"])),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "critical" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "critical" });
     w.unmount();
   });
 
@@ -1420,7 +1685,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       seriesPayload({ name: "hot", data: [[T0, "85"]] }, { name: "cold", data: [[T0, "20"]] }),
     );
 
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+    expectVerdict(w, { matched: 1, trigger: true });
     w.unmount();
   });
 
@@ -1440,7 +1705,7 @@ describe("PreviewAlert - PromQL verdict", () => {
         ),
       );
 
-      expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
+      expectVerdict(w, { matched: 1, trigger: true });
       expect(errorSpy).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
@@ -1461,7 +1726,7 @@ describe("PreviewAlert - PromQL verdict", () => {
       series: [series("a", ["20"]), series("b", ["85"]), series("c", ["10"])],
     });
 
-    expect(w.vm.evaluationStatus?.reason ?? "").not.toContain("3 >= 1");
+    expect(w.vm.evaluationStatus?.count).not.toBe(3);
     w.unmount();
   });
 
@@ -1491,8 +1756,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     for (const [name, payload] of shapes) {
       await emitSeries(w, payload);
-      const reason = w.vm.evaluationStatus?.reason ?? "";
-      expect(reason, name).not.toContain("3 >= 1");
+      expect(sentenceOf(w), name).not.toContain("3 series");
       expect(w.vm.evaluationStatus?.wouldTrigger, name).toBe(false);
     }
     w.unmount();
@@ -1514,13 +1778,13 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     // The preview hardcodes chart type "line" for PromQL, which is what made the
     // series count come out labelled "data points".
-    expectVerdict(w, { matched: 2, gate: "2 >= 1", trigger: true });
-    expect(w.vm.evaluationStatus?.reason).not.toContain(tr("dataPoints"));
+    expectVerdict(w, { matched: 2, trigger: true });
+    expect(sentenceOf(w)).not.toContain(t("alerts.previewEvaluation.dataPoints"));
 
     // ...and the singular form too, which is the one the commonest alert produces.
     await emitSeries(w, seriesPayload(series("node-b", ["82", "85"])));
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true });
-    expect(w.vm.evaluationStatus?.reason).not.toContain(tr("dataPoint"));
+    expectVerdict(w, { matched: 1, trigger: true });
+    expect(sentenceOf(w)).not.toContain(t("alerts.previewEvaluation.dataPoint"));
     w.unmount();
   });
 
@@ -1532,29 +1796,29 @@ describe("PreviewAlert - PromQL verdict", () => {
     const original = JSON.parse(JSON.stringify(i18n.global.getLocaleMessage(EN)));
     i18n.global.mergeLocaleMessage(EN, {
       alerts: {
-        previewEvaluation: { matchingSeries: "SERIES_ONE", matchingSeriesPlural: "SERIES_MANY" },
+        verdict: { series: "SERIES_ONE | SERIES_MANY" },
       },
     });
 
     const w = await mountPromql({ condition: { column: "value", operator: ">=", value: 80 } });
     try {
       await emitSeries(w, seriesPayload(series("node-b", ["82", "85"])));
-      expect(w.vm.evaluationStatus?.reason).toContain("SERIES_ONE");
-      expect(w.vm.evaluationStatus?.reason).not.toContain("SERIES_MANY");
+      expect(sentenceOf(w)).toContain("SERIES_ONE");
+      expect(sentenceOf(w)).not.toContain("SERIES_MANY");
 
       await emitSeries(
         w,
         seriesPayload(series("node-b", ["82", "85"]), series("node-c", ["90", "91"])),
       );
-      expect(w.vm.evaluationStatus?.reason).toContain("SERIES_MANY");
-      expect(w.vm.evaluationStatus?.reason).not.toContain("SERIES_ONE");
+      expect(sentenceOf(w)).toContain("SERIES_MANY");
+      expect(sentenceOf(w)).not.toContain("SERIES_ONE");
     } finally {
       i18n.global.setLocaleMessage(EN, original);
       w.unmount();
     }
   });
 
-  it("still says data points for a builder-mode line chart", async () => {
+  it("still says events for a builder-mode line chart", async () => {
     // The label must key off PROMQL MODE, not off the chart type (every builder
     // preview is a line chart) and not off the presence of a promql_condition
     // (the form keeps one around after the user switches tabs).
@@ -1574,9 +1838,9 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await flushPromises();
 
-    await emitResultMetadata(w, [[{ hits: [{ zo_sql_num: 7 }] }]]);
+    await answerVerdict([{ hits: [{ zo_sql_num: 7 }] }]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: "dataPoints" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "events" });
     w.unmount();
   });
 
@@ -1587,6 +1851,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
     expect(verdict.wouldTrigger).toBe(true);
 
     // PromQL resultMetaData carries query metadata only — no results at all — so
@@ -1595,7 +1860,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitResultMetadata(w, [[{ step: 15000000, trace_id: "x" }]]);
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expect(sentenceOf(w)).toBe(sentence);
     w.unmount();
   });
 
@@ -1609,14 +1874,12 @@ describe("PreviewAlert - PromQL verdict", () => {
     // answer — WOULD NOT TRIGGER — not a reason to keep showing the last one.
     await emitSeries(w, seriesPayload());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false });
+    expectVerdict(w, { matched: 0, trigger: false });
     w.unmount();
   });
 
   it("gives the same verdict whether or not promql_multi_alert is set", async () => {
-    // The flag changes which QUERY the backend runs (raw expression per series vs
-    // one pre-filtered query); the preview always charts the raw expression and
-    // filters in JS, so the badge must not move.
+    // Series that stay on one side of the line get the same answer from both queries.
     const payload = () =>
       seriesPayload(series("node-b", ["82", "85"]), series("node-c", ["12", "10"]));
 
@@ -1625,8 +1888,8 @@ describe("PreviewAlert - PromQL verdict", () => {
       multiAlert: false,
     });
     await emitSeries(single, payload());
-    const singleReason = single.vm.evaluationStatus?.reason;
-    expectVerdict(single, { matched: 1, gate: "1 >= 1", trigger: true });
+    const singleSentence = sentenceOf(single);
+    expectVerdict(single, { matched: 1, trigger: true });
     single.unmount();
 
     const multi = await mountPromql({
@@ -1634,8 +1897,8 @@ describe("PreviewAlert - PromQL verdict", () => {
       multiAlert: true,
     });
     await emitSeries(multi, payload());
-    expectVerdict(multi, { matched: 1, gate: "1 >= 1", trigger: true });
-    expect(multi.vm.evaluationStatus?.reason).toBe(singleReason);
+    expectVerdict(multi, { matched: 1, trigger: true });
+    expect(sentenceOf(multi)).toBe(singleSentence);
     multi.unmount();
   });
 
@@ -1765,7 +2028,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, level: null });
+    expectVerdict(w, { matched: 0, trigger: false, level: null });
 
     // Same answer for every other spelling that cannot be a threshold: `" "`
     // trims to empty, `Number(true)` is 1 and `Number([5])` is 5, so a value that
@@ -1773,14 +2036,14 @@ describe("PreviewAlert - PromQL verdict", () => {
     for (const warningValue of [" ", "  \t ", "abc", true, false, [5], {}, null, NaN, Infinity]) {
       await setWarningValue(w, warningValue);
       await emitSeries(w, threeNodes());
-      expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, level: null });
+      expectVerdict(w, { matched: 0, trigger: false, level: null });
     }
 
     // Non-vacuous: a USABLE warning value on the same fixture does open the band,
     // so the assertions above are pinning the guard, not an inert code path.
     await setWarningValue(w, 50);
     await emitSeries(w, threeNodes());
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, level: "warning" });
+    expectVerdict(w, { matched: 1, trigger: true, level: "warning" });
     w.unmount();
   });
 
@@ -1820,7 +2083,7 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitSeries(w, threeNodes());
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 0", trigger: true });
+    expectVerdict(w, { matched: 0, trigger: true });
     w.unmount();
   });
 
@@ -1839,7 +2102,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await emitSeries(eq, threeNodes());
     // One series is over 80 and the gate wants exactly one.
-    expectVerdict(eq, { matched: 1, gate: "1 == 1", trigger: true });
+    expectVerdict(eq, { matched: 1, trigger: true });
     eq.unmount();
 
     const ne = await mountPromql({
@@ -1849,7 +2112,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await emitSeries(ne, threeNodes());
     // The count IS one, so "not equal to one" is false and the alert must not fire.
-    expectVerdict(ne, { matched: 1, gate: "1 != 1", trigger: false });
+    expectVerdict(ne, { matched: 1, trigger: false });
     ne.unmount();
   });
 
@@ -1862,7 +2125,7 @@ describe("PreviewAlert - PromQL verdict", () => {
     await emitSeries(w, threeNodes());
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
-    expect(w.vm.evaluationStatus?.reason).toBe(tr("realTimeReason"));
+    expect(sentenceOf(w)).toBe("Fires on each matching event.");
     w.unmount();
   });
 
@@ -1886,19 +2149,17 @@ describe("PreviewAlert - PromQL verdict", () => {
     });
     await flushPromises();
 
-    await emitResultMetadata(w, [
-      [
-        {
-          hits: [
-            { k8s_node: "a", zo_sql_num: 12 },
-            { k8s_node: "b", zo_sql_num: 3 },
-          ],
-        },
-      ],
+    await answerVerdict([
+      {
+        hits: [
+          { k8s_node: "a", zo_sql_num: 12 },
+          { k8s_node: "b", zo_sql_num: 3 },
+        ],
+      },
     ]);
 
     // Only group "a" clears HAVING >= 10, and the count gate wants >= 1.
-    expectVerdict(w, { matched: 1, gate: "1 >= 1", trigger: true, label: "groups" });
+    expectVerdict(w, { matched: 1, trigger: true, label: "groups" });
     w.unmount();
   });
 
@@ -1919,7 +2180,52 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitResultMetadata(w, [[{ total: 7 }]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: "rows" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "rows" });
+    w.unmount();
+  });
+
+  it("counts a grouped SQL query in rows, as the SQL limit does", async () => {
+    vi.mocked(searchService.result_schema).mockResolvedValueOnce({
+      data: { group_by: ["service_name"], projections: [], timeseries_field: null },
+    } as any);
+    const w = await mountComp({
+      query: "SELECT service_name, count(*) AS errors FROM logs GROUP BY service_name",
+      selectedTab: "sql",
+      formData: {
+        ...baseFormData(),
+        is_real_time: false,
+        trigger_condition: { period: 10, threshold: 5, operator: ">=" },
+      },
+    });
+    await flushPromises();
+
+    await emitResultMetadata(w, [[{ total: 0 }]]);
+
+    expectVerdict(w, { matched: 0, trigger: false, label: "rows" });
+    w.unmount();
+  });
+
+  it.each([
+    { name: "a group without a time axis", group_by: ["svc"], time: null, shown: true },
+    { name: "a group over time", group_by: ["zo_sql_key", "svc"], time: "zo_sql_key", shown: true },
+    { name: "one series over time", group_by: ["zo_sql_key"], time: "zo_sql_key", shown: false },
+  ])("shows the points of $name: $shown", async ({ group_by, time, shown }) => {
+    vi.mocked(searchService.result_schema).mockResolvedValueOnce({
+      data: { group_by, projections: [...group_by, "errors"], timeseries_field: time },
+    } as any);
+    const w = await mountComp({
+      query: "SELECT svc, count(*) AS errors FROM logs GROUP BY svc",
+      selectedTab: "sql",
+      formData: {
+        ...baseFormData(),
+        is_real_time: false,
+        trigger_condition: { period: 10, threshold: 5, operator: ">=" },
+      },
+    });
+    await flushPromises();
+
+    expect(w.vm.chartData.type).toBe("line");
+    expect(!!w.vm.chartData.config.show_symbol).toBe(shown);
     w.unmount();
   });
 
@@ -1940,13 +2246,14 @@ describe("PreviewAlert - PromQL verdict", () => {
 
     await emitResultMetadata(w, [[{ total: 7 }]]);
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
     // Without this the comparison below would hold vacuously on two nulls.
     expect(verdict.wouldTrigger).toBe(true);
 
     await emitSeries(w, threeNodes());
 
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expect(sentenceOf(w)).toBe(sentence);
     w.unmount();
   });
 });
@@ -2042,20 +2349,10 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
   });
 
   /**
-   * The noun the badge counts in for every test in this block.
+   * The noun a SQL verdict counts in for every test in this block.
    *
-   * Named once rather than repeated two dozen times because it is NOT a property
-   * of frame arithmetic: it falls out of `mountSql`'s query being a bare
-   * aggregate, for which `result_schema` returns `group_by: []`, which makes
-   * `determineChartType` pick "table" (PreviewAlert.vue:207-210), which makes
-   * `resultLabelFor` say rows. The canonical `GROUP BY ns` alert would instead
-   * return one group_by column, land on :221-223, and be labelled "data points".
-   * A legitimate change to `determineChartType` should cost one line here.
-   *
-   * It is still asserted, not waived: `expectVerdict` rebuilds the whole badge
-   * sentence through i18n, and that exactness is load-bearing — several fixtures
-   * below reach the right VERDICT off the wrong COUNT, and the rebuilt sentence
-   * is the only thing that catches them.
+   * `expectVerdict` checks the count and its noun in the sentence, and that is
+   * load-bearing: several fixtures below reach the right VERDICT off the wrong COUNT.
    */
   const LABEL = "rows" as const;
 
@@ -2118,7 +2415,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 10 });
 
     await emitResultMetadata(w, [[plain(4), plain(3), plain(3)]]);
-    expectVerdict(w, { matched: 10, gate: "10 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 10, trigger: true, label: LABEL });
 
     // The minimal two-frame shape, at the gate boundary.
     await w.setProps({
@@ -2129,7 +2426,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       },
     });
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("keeps summing plain partitions even when one is flagged is_partial", async () => {
@@ -2140,7 +2437,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(3), plain(4, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("keeps summing when every frame explicitly reports streaming_aggs: false", async () => {
@@ -2153,7 +2450,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [plain(3, { streaming_aggs: false }), plain(4, { streaming_aggs: false })],
     ]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   it("adds string totals instead of concatenating them", async () => {
@@ -2173,7 +2470,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain("10" as any), plain("2" as any)]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 50", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: false, label: LABEL });
   });
 
   it("leaves the aggregation branch's own total fallback summing", async () => {
@@ -2204,9 +2501,9 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     await flushPromises();
 
     // No hits anywhere, so the branch reaches its Σ total fallback.
-    await emitResultMetadata(w, [[plain(4), plain(3)]]);
+    await answerVerdict([plain(4), plain(3)]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: "groups" });
+    expectVerdict(w, { matched: 7, trigger: true, label: "groups" });
   });
 
   it("sums plain frames on the generic fallback branch too", async () => {
@@ -2234,12 +2531,8 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
 
-    // Not LABEL: with no recognised tab the component never takes the
-    // `result_schema` path, so `dashboardPanelData.data.type` keeps its default
-    // "line" and the badge counts data points. Asserted as it really is — the
-    // point of this test is the arithmetic, and hardcoding LABEL here would be
-    // pinning a sentence this mount cannot produce.
-    expectVerdict(w, { matched: 7, gate: "7 >= 7", trigger: true, label: "dataPoints" });
+    // Not LABEL: with no recognised tab the sentence counts events, as the builder's does.
+    expectVerdict(w, { matched: 7, trigger: true, label: "events" });
   });
 
   // ── streaming-aggregate frames: last-wins ─────────────────────────────────
@@ -2251,7 +2544,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(3), agg(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 7", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   it("still triggers when the last streaming-aggregate frame alone clears the gate", async () => {
@@ -2264,7 +2557,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(3), agg(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 4", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: true, label: LABEL });
   });
 
   it("prefers the LAST settled frame over the LARGEST one", async () => {
@@ -2278,7 +2571,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4), agg(3), agg(3)]]);
 
-    expectVerdict(w, { matched: 3, gate: "3 >= 4", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 3, trigger: false, label: LABEL });
   });
 
   it("reports one row for a bare count(*), not one row per frame", async () => {
@@ -2291,7 +2584,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     await emitResultMetadata(w, [[agg(1), agg(1), agg(1), agg(1), agg(1), agg(1)]]);
 
     // Singular "row", not "rows" — 1, not 6.
-    expectVerdict(w, { matched: 1, gate: "1 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 1, trigger: false, label: LABEL });
   });
 
   it("reads a single settled streaming-aggregate frame as the whole answer", async () => {
@@ -2306,7 +2599,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(7)]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   // ── zero is an answer, not a missing field ────────────────────────────────
@@ -2326,7 +2619,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(5), agg(0)]]);
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 1", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 0, trigger: false, label: LABEL });
   });
 
   // ── is_partial: the range-capped frame ────────────────────────────────────
@@ -2338,7 +2631,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(0, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   it("reads through a trailing range-capped frame to the last settled one", async () => {
@@ -2352,7 +2645,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(9), agg(0, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 9, gate: "9 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: false, label: LABEL });
   });
 
   it("skips a partial frame in the MIDDLE and keeps reading forward", async () => {
@@ -2369,7 +2662,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(12), agg(3, { is_partial: true }), agg(8)]]);
 
-    expectVerdict(w, { matched: 8, gate: "8 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 8, trigger: false, label: LABEL });
   });
 
   it("treats a frame with no is_partial key at all as settled", async () => {
@@ -2390,7 +2683,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       ],
     ]);
 
-    expectVerdict(w, { matched: 3, gate: "3 >= 4", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 3, trigger: false, label: LABEL });
   });
 
   it("falls back to the largest total when every frame is partial", async () => {
@@ -2406,7 +2699,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [agg(3, { is_partial: true }), agg(8, { is_partial: true }), agg(5, { is_partial: true })],
     ]);
 
-    expectVerdict(w, { matched: 8, gate: "8 >= 6", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 8, trigger: true, label: LABEL });
   });
 
   it("falls back to the max when the only frame there is is partial", async () => {
@@ -2417,7 +2710,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(5, { is_partial: true })]]);
 
-    expectVerdict(w, { matched: 5, gate: "5 >= 3", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 5, trigger: true, label: LABEL });
   });
 
   // ── mixed and absent flags ────────────────────────────────────────────────
@@ -2434,7 +2727,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[plain(7), agg(7)]]);
 
-    expectVerdict(w, { matched: 7, gate: "7 >= 10", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: false, label: LABEL });
   });
 
   it("detects the flag on an EARLY frame, not only on the last one", async () => {
@@ -2454,7 +2747,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(9), plain(4)]]);
 
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   it("never picks a frame that carries no total at all", async () => {
@@ -2470,7 +2763,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       [agg(9), agg(6), { streaming_aggs: true, is_partial: false, hits: [] }],
     ]);
 
-    expectVerdict(w, { matched: 6, gate: "6 >= 7", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 6, trigger: false, label: LABEL });
   });
 
   it("survives a null or undefined frame in the array", async () => {
@@ -2484,7 +2777,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     await emitResultMetadata(w, [[agg(9), null, undefined, agg(4)]]);
 
     // 4, not 13 (today's sum, which coerces the holes to 0) and not a stale null.
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
   });
 
   // ── total and hits together: the real production shape ────────────────────
@@ -2501,7 +2794,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(2, { hits: rows(2) })]]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 3", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: false, label: LABEL });
   });
 
   it("counts the picked frame's total, not its hits, when the two disagree", async () => {
@@ -2518,7 +2811,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(12, { hits: rows(3) })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   it("prefers total over an empty hits array on the same frame", async () => {
@@ -2532,7 +2825,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[agg(4, { hits: [] }), agg(12, { hits: [] })]]);
 
-    expectVerdict(w, { matched: 12, gate: "12 >= 10", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 12, trigger: true, label: LABEL });
   });
 
   // ── arrival dynamics: the handler is re-entered, on a live array ───────────
@@ -2556,11 +2849,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     const payload = [live];
 
     await emitResultMetadata(w, payload);
-    expectVerdict(w, { matched: 4, gate: "4 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 4, trigger: false, label: LABEL });
 
     live.push(agg(9));
     await emitResultMetadata(w, payload);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     // Same objects, same order, same length — the handler is a reader.
     expect(live).toEqual([
@@ -2577,11 +2870,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(3), agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     // Second run, plain partitions: back to summing.
     await emitResultMetadata(w, [[plain(3), plain(4)]]);
-    expectVerdict(w, { matched: 7, gate: "7 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 7, trigger: true, label: LABEL });
   });
 
   // ── degenerate payloads ───────────────────────────────────────────────────
@@ -2594,11 +2887,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     await emitResultMetadata(w, []);
 
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
   });
 
   it.each([
@@ -2633,14 +2926,15 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
     const verdict = { ...w.vm.evaluationStatus };
+    const sentence = sentenceOf(w);
 
     await emitResultMetadata(w, payload);
 
     // Unchanged: not merely non-null, and not withdrawn to null either.
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
-    expect(w.vm.evaluationStatus?.reason).toBe(verdict.reason);
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
+    expect(sentenceOf(w)).toBe(sentence);
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(verdict.wouldTrigger);
   });
 
@@ -2665,11 +2959,11 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
     w = await mountSql({ threshold: 5 });
 
     await emitResultMetadata(w, [[agg(9)]]);
-    expectVerdict(w, { matched: 9, gate: "9 >= 5", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 9, trigger: true, label: LABEL });
 
     await emitResultMetadata(w, [[null]]);
 
-    expectVerdict(w, { matched: 0, gate: "0 >= 5", trigger: false, label: LABEL });
+    expectVerdict(w, { matched: 0, trigger: false, label: LABEL });
   });
 
   // ── the hits.length fallback ──────────────────────────────────────────────
@@ -2689,7 +2983,7 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
       ],
     ]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 2", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: true, label: LABEL });
   });
 
   it("falls back to the latest frame's hits with no flag present either", async () => {
@@ -2697,7 +2991,50 @@ describe("PreviewAlert - SQL verdict under streaming aggregates", () => {
 
     await emitResultMetadata(w, [[{ hits: rows(2) }]]);
 
-    expectVerdict(w, { matched: 2, gate: "2 >= 2", trigger: true, label: LABEL });
+    expectVerdict(w, { matched: 2, trigger: true, label: LABEL });
+  });
+
+  // ── the server's row cap ──────────────────────────────────────────────────
+
+  it.each([
+    // [frames, operator, limit, verdict: true fires / false quiet / null none, count]
+    [[1000, 1000], ">=", 1, true, 2000],
+    [[1000], "<", 1000, false, 1000],
+    [[1000], "==", 999, false, 1000],
+    [[1000], ">=", 5000, null, 0],
+    [[1000], "<=", 1000, null, 0],
+  ])(
+    "a partition stopped at the server's row cap makes %j a lower bound (%s %s)",
+    async (totals, operator, threshold, fires, count) => {
+      store.state.zoConfig.query_default_limit = 1000;
+      try {
+        w = await mountSql({ threshold, operator });
+        await emitResultMetadata(w, [totals.map((total) => plain(total))]);
+        if (fires === null) {
+          expect(w.vm.evaluationStatus).toBeNull();
+        } else {
+          expect(w.vm.evaluationStatus).toMatchObject({
+            wouldTrigger: fires,
+            count,
+            atLeast: true,
+          });
+        }
+      } finally {
+        delete store.state.zoConfig.query_default_limit;
+      }
+    },
+  );
+
+  it("counts a partition under the row cap exactly", async () => {
+    store.state.zoConfig.query_default_limit = 1000;
+    try {
+      w = await mountSql({ threshold: 5 });
+      await emitResultMetadata(w, [[plain(999), plain(3)]]);
+      expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: true, count: 1002 });
+      expect(w.vm.evaluationStatus.atLeast).toBeFalsy();
+    } finally {
+      delete store.state.zoConfig.query_default_limit;
+    }
   });
 });
 
@@ -2798,6 +3135,7 @@ describe("PromQL rule preview", () => {
       formData: {
         stream_name: "",
         stream_type: "metrics",
+        pending_period_sec: 10,
         trigger_condition: { period: 5, threshold: 1, operator: ">=" },
         query_condition: {
           promql_rule_mode: true,
@@ -2809,7 +3147,14 @@ describe("PromQL rule preview", () => {
     await flushPromises();
     expect(searchService.metrics_query).toHaveBeenCalled();
     expect(w.vm.evaluationStatus?.wouldTrigger).toBe(true);
-    expect(w.vm.evaluationStatus?.reason).toContain("2 returned series");
+    expect(w.vm.evaluationStatus?.reason).toBe(
+      i18n.global.t("alerts.form.preview.ruleMatch", { count: 2, duration: "10 minutes" }, 2),
+    );
+    await w.setProps({ formData: { ...(w.props("formData") as any), pending_period_sec: 60 } });
+    await flushPromises();
+    expect(w.vm.evaluationStatus?.reason).toBe(
+      i18n.global.t("alerts.form.preview.ruleMatch", { count: 2, duration: "1 hour" }, 2),
+    );
     w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
       options: { series: [] },
     });
@@ -2886,6 +3231,32 @@ describe("PreviewAlert - debounced props refresh", () => {
     w.unmount();
   });
 
+  it("refreshes once for a limit typed digit by digit, after the pause", async () => {
+    const w = await mountSqlSettled();
+
+    for (const threshold of [2, 25, 250]) {
+      await w.setProps({
+        formData: {
+          ...baseFormData(),
+          trigger_condition: { period: 10, threshold, operator: ">=" },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(300);
+    }
+    await w.setProps({
+      formData: {
+        ...baseFormData(),
+        name: "cpu",
+        trigger_condition: { period: 10, threshold: 250, operator: ">=" },
+      },
+    });
+    expect(searchService.result_schema).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(800);
+    expect(searchService.result_schema).toHaveBeenCalledTimes(1);
+    w.unmount();
+  });
+
   it("refreshes a stream switch at once instead of waiting for the debounce", async () => {
     const w = await mountSqlSettled();
 
@@ -2917,6 +3288,25 @@ describe("PreviewAlert - debounced props refresh", () => {
     await vi.advanceTimersByTimeAsync(800);
 
     expect(searchService.result_schema).not.toHaveBeenCalled();
+    w.unmount();
+  });
+
+  it("draws a first query typed into an empty editor once, never the last mode's chart", async () => {
+    const builder =
+      'SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM "logs"';
+    const w = await mountComp({ query: builder });
+    await vi.advanceTimersByTimeAsync(2000);
+    await w.setProps({ selectedTab: "sql", query: "" });
+    await w.setProps({ query: "SELECT a FROM logs" });
+    const drawn = () =>
+      w.findComponent({ name: "PanelSchemaRenderer" }).exists()
+        ? w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema")?.queries?.[0]?.query
+        : null;
+    expect(drawn()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(800);
+    await flushPromises();
+    expect(drawn()).toBe("SELECT a FROM logs");
     w.unmount();
   });
 
@@ -2957,6 +3347,814 @@ describe("PreviewAlert - schema fetch failure logging", () => {
   });
 });
 
+describe("PreviewAlert - one run per real change, over a chosen range", () => {
+  const timeOf = (w: VueWrapper<any>) =>
+    w.findComponent({ name: "PanelSchemaRenderer" }).props("selectedTimeObj");
+  const spanMinutes = (w: VueWrapper<any>) => {
+    const { start_time, end_time } = timeOf(w);
+    // The dashboard time object carries microseconds in its Date fields.
+    return Math.round((end_time.getTime() - start_time.getTime()) / 60_000_000);
+  };
+  afterEach(() => sessionStorage.clear());
+
+  it("asks again only when an input changed, never for a repeat request", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", formData: baseFormData() });
+    w.vm.refreshData();
+    await flushPromises();
+    const first = timeOf(w);
+    w.vm.refreshData();
+    await flushPromises();
+    expect(timeOf(w)).toBe(first);
+    await w.setProps({ query: "SELECT * FROM logs WHERE level = 'error'" });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(timeOf(w)).not.toBe(first);
+    w.unmount();
+  });
+
+  it.each([
+    ["custom", 10, "checks", 120],
+    ["custom", 1, "checks", 12],
+    ["custom", 240, "checks", 1440],
+    ["sql", 10, "checks", 10],
+    ["custom", 10, "12h", 720],
+    ["custom", 10, "24h", 1440],
+  ])("a %s alert checking %s min over %s previews %s min", async (tab, period, range, minutes) => {
+    const formData = baseFormData();
+    formData.trigger_condition.period = period;
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: tab, formData });
+    w.vm.previewRange = range;
+    w.vm.refreshData();
+    await flushPromises();
+    expect(spanMinutes(w)).toBe(minutes);
+    w.unmount();
+  });
+
+  it("counts every matching event a real-time chart shows, over its whole range", async () => {
+    const formData = { ...baseFormData(), is_real_time: "true" };
+    const w = await mountComp({
+      query: "SELECT * FROM logs",
+      selectedTab: "custom",
+      isAggregationEnabled: false,
+      formData,
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    const at = (minutesAgo: number) => (Date.now() - minutesAgo * 60_000) * 1000;
+    await emitResultMetadata(w, [
+      [
+        {
+          hits: [
+            { zo_sql_key: at(25), zo_sql_num: 90 },
+            { zo_sql_key: at(4), zo_sql_num: 3 },
+          ],
+        },
+      ],
+    ]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 93, windowMinutes: 30 });
+    w.unmount();
+  });
+
+  it("keeps a group count stopped at the row cap as a lower bound", async () => {
+    store.state.zoConfig.query_default_limit = 2;
+    try {
+      const formData = baseFormData();
+      formData.query_condition.aggregation.group_by = ["host"];
+      formData.trigger_condition.threshold = 1;
+      const w = await mountComp({
+        query: "SELECT * FROM logs",
+        selectedTab: "custom",
+        isAggregationEnabled: true,
+        formData,
+      });
+      await answerVerdict([
+        {
+          hits: [
+            { host: "a", zo_sql_num: 3 },
+            { host: "b", zo_sql_num: 4 },
+          ],
+        },
+      ]);
+      expect(w.vm.evaluationStatus).toMatchObject({ grouped: true, count: 2, atLeast: true });
+      w.unmount();
+    } finally {
+      delete store.state.zoConfig.query_default_limit;
+    }
+  });
+
+  it.each([
+    ["custom", 10, "2 h"],
+    ["custom", 60, "12 h"],
+    ["custom", 1, "12 min"],
+    ["sql", 10, "10 min"],
+  ])("names a %s alert's default range from its %s min window", async (tab, period, label) => {
+    const formData = baseFormData();
+    formData.trigger_condition.period = period;
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: tab, formData });
+    expect(w.find('[data-test="alert-preview-range-checks"]').text()).toBe(label);
+    w.unmount();
+  });
+
+  it.each([
+    ["checks back to back", { period: 10, frequency: 10 }, "false", "Last 12 checks (120 minutes)"],
+    ["checks with gaps", { period: 5, frequency: 30 }, "false", "Last 60 minutes"],
+    [
+      "a cron schedule",
+      { period: 10, frequency: 10, frequency_type: "cron" },
+      "false",
+      "Last 120 minutes",
+    ],
+    ["a real-time alert", { period: 10, frequency: 10 }, "true", "Last 30 minutes"],
+  ])("names the default range of %s by what it covers", async (_, trigger, realTime, tooltip) => {
+    const formData = { ...baseFormData(), is_real_time: realTime };
+    formData.trigger_condition = { ...formData.trigger_condition, ...trigger };
+    const w = await mountComp({ query: "SELECT * FROM logs", formData });
+    expect(w.vm.previewRangeOptions[0].tooltip).toBe(tooltip);
+    w.unmount();
+  });
+
+  it("asks a forecast for its threshold before it can draw", async () => {
+    const formData = { ...baseFormData(), _ui: { forecast: { U: "up", T: "", H: 7, W: "1d" } } };
+    const w = await mountComp({ query: "", selectedTab: "promql", formData });
+    expect(w.find('[data-test="alert-preview-chart"]').text()).toBe(
+      "Enter a threshold to see the forecast.",
+    );
+    w.unmount();
+  });
+
+  it("remembers the range for the session, not in the alert", async () => {
+    const formData = baseFormData();
+    const w = await mountComp({ query: "SELECT * FROM logs", formData });
+    w.vm.previewRange = "24h";
+    await flushPromises();
+    w.unmount();
+    const again = await mountComp({ query: "SELECT * FROM logs", formData });
+    expect(again.vm.previewRange).toBe("24h");
+    expect(formData).toEqual(baseFormData());
+    again.unmount();
+  });
+});
+
+describe("PreviewAlert - a wide range asks the latest window alone for the verdict", () => {
+  beforeEach(() => {
+    streaming.calls.length = 0;
+    streaming.cancel.mockClear();
+  });
+  afterEach(() => sessionStorage.clear());
+
+  const mountRange = async (tab: string, range: string) => {
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: tab });
+    w.vm.previewRange = range;
+    w.vm.refreshData();
+    await flushPromises();
+    return w;
+  };
+  const answer = (call: any, frames: { total?: number; hits?: any[] }[]) => {
+    for (const { total, hits } of frames) {
+      call.handlers.data(call.data, {
+        type: "search_response_metadata",
+        content: { results: { total }, streaming_aggs: false },
+      });
+      if (hits)
+        call.handlers.data(call.data, {
+          type: "search_response_hits",
+          content: { results: { hits } },
+        });
+    }
+    call.handlers.complete(call.data, {});
+  };
+
+  it.each([
+    ["builder", "custom", "checks", 1],
+    ["SQL", "sql", "checks", 0],
+    ["builder", "custom", "24h", 2],
+    ["SQL", "sql", "12h", 1],
+  ])("a %s alert (%s tab) shown over %s has run %s verdict searches", async (_, tab, range, n) => {
+    const w = await mountRange(tab, range);
+    expect(streaming.calls).toHaveLength(n);
+    w.unmount();
+  });
+
+  const AGG_SQL =
+    "SELECT histogram(_timestamp) AS zo_sql_key, avg(x) AS zo_sql_val FROM logs GROUP BY zo_sql_key";
+  it.each([
+    ["an aggregation", "checks", true, AGG_SQL, "10 minute"],
+    ["an aggregation", "24h", true, AGG_SQL, "10 minute"],
+    ["a count", "24h", false, "SELECT * FROM logs WHERE level = 'error'", "10 minute"],
+  ])(
+    "a builder chart of %s over %s draws one point per alert window",
+    async (_, range, aggregated, query, bucket) => {
+      const w = await mountComp({ query, selectedTab: "custom", isAggregationEnabled: aggregated });
+      w.vm.previewRange = range;
+      w.vm.refreshData();
+      await flushPromises();
+      const panel = w.findComponent({ name: "PanelSchemaRenderer" });
+      expect(panel.props("panelSchema").queries[0].query.includes(`'${bucket}'`)).toBe(!!bucket);
+      if (bucket) expect(panel.props("is_ui_histogram")).toBe(false);
+      w.unmount();
+    },
+  );
+
+  it("a click on 12h draws 12 hours and adds the one verdict search", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: "custom" });
+    await flushPromises();
+    streaming.calls.length = 0;
+    await w.find('[data-test="alert-preview-range-12h"]').trigger("click");
+    await flushPromises();
+    const { start_time, end_time } = w
+      .findComponent({ name: "PanelSchemaRenderer" })
+      .props("selectedTimeObj");
+    expect((end_time.getTime() - start_time.getTime()) / 60_000_000).toBe(720);
+    expect(streaming.calls).toHaveLength(1);
+    w.unmount();
+  });
+
+  it.each([
+    ["builder", "custom", "checks", [{ hits: [{ zo_sql_num: 4 }, { zo_sql_num: 3 }] }], 7, true],
+    ["builder", "custom", "24h", [{ hits: [{ zo_sql_num: 4 }, { zo_sql_num: 3 }] }], 7, true],
+    ["SQL", "sql", "24h", [{ total: 2 }], 2, false],
+  ])(
+    "judges a %s alert (%s tab, %s) from that window, not the chart",
+    async (_, tab, range, frames, count, fires) => {
+      const w = await mountRange(tab, range);
+      const call = streaming.calls[streaming.calls.length - 1];
+      const { start_time, end_time, sql } = call.data.queryReq.query;
+      expect(end_time - start_time).toBe(10 * 60_000_000);
+      // One row per group over the whole window, as the check computes it.
+      expect(atob(sql)).not.toMatch(/histogram/i);
+      await emitResultMetadata(w, [[{ total: 99, hits: [{ zo_sql_num: 99 }] }]]);
+      expect(w.vm.evaluationStatus).toBeNull();
+
+      answer(call, frames);
+      expect(w.vm.evaluationStatus).toMatchObject({ count, wouldTrigger: fires });
+      w.unmount();
+    },
+  );
+
+  it("judges a new threshold against the window already fetched, before any new search", async () => {
+    const formData: any = baseFormData();
+    formData.trigger_condition.threshold = 1;
+    formData.query_condition.aggregation = {
+      function: "count",
+      group_by: ["svc"],
+      having: { column: "svc", operator: ">", value: 50 },
+    };
+    const w = await mountComp({
+      query: 'SELECT count(svc) AS zo_sql_val, svc FROM "a" GROUP BY svc',
+      selectedTab: "custom",
+      isAggregationEnabled: true,
+      formData,
+    });
+    await flushPromises();
+    answer(streaming.calls[streaming.calls.length - 1], [
+      {
+        hits: [
+          { svc: "a", zo_sql_num: 60 },
+          { svc: "b", zo_sql_num: 3 },
+        ],
+      },
+    ]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 1, wouldTrigger: true });
+    const calls = streaming.calls.length;
+    await w.setProps({
+      formData: {
+        ...formData,
+        query_condition: {
+          aggregation: {
+            ...formData.query_condition.aggregation,
+            having: { column: "svc", operator: ">", value: 1 },
+          },
+        },
+      },
+    });
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 2, wouldTrigger: true });
+    expect(streaming.calls).toHaveLength(calls);
+    w.unmount();
+  });
+
+  it.each([
+    ["has no data", [], "#ResultArray#\n.", "warn"],
+    ["has data", [{ zo_sql_num: 3 }], "#ResultArray#\n.", "note"],
+    ["has no data, and the alert waits for it", [], compareFunction(2, true), "note"],
+  ])(
+    "a compare alert whose past window %s says so instead of judging this window alone",
+    async (_, hits, vrl, note) => {
+      const formData: any = baseFormData();
+      formData.query_condition.multi_time_range = [{ offSet: "1w" }];
+      formData.query_condition.vrl_function = btoa(vrl);
+      const w = await mountComp({
+        query: "SELECT count(*) AS events FROM logs WHERE level = 'error'",
+        selectedTab: "sql",
+        formData,
+      });
+      w.vm.refreshData();
+      await flushPromises();
+      const [call] = streaming.calls;
+      const { start_time, end_time } = call.data.queryReq.query;
+      const weekMicros = 7 * 24 * 60 * 60_000_000;
+      expect(Date.now() * 1000 - end_time).toBeGreaterThanOrEqual(weekMicros);
+      expect(end_time - start_time).toBe(10 * 60_000_000);
+      await emitResultMetadata(w, [[{ total: 0, hits: [] }]]);
+      answer(call, [{ hits }]);
+      await flushPromises();
+      expect(w.vm.evaluationStatus).toMatchObject({ note });
+      if (!hits.length) {
+        const calls = streaming.calls.length;
+        const other = btoa(
+          vrl === compareFunction(2, true) ? compareFunction(2) : compareFunction(2, true),
+        );
+        await w.setProps({
+          formData: {
+            ...formData,
+            query_condition: { ...formData.query_condition, vrl_function: other },
+          },
+        });
+        expect(w.vm.evaluationStatus).toMatchObject({ note: note === "warn" ? "note" : "warn" });
+        expect(streaming.calls).toHaveLength(calls);
+      }
+      // Its function reads rows of the past windows, which the chart's one search has not got.
+      const panel = w.findComponent({ name: "PanelSchemaRenderer" });
+      expect(panel.props("panelSchema").queries[0].vrlFunctionQuery).toBeNull();
+      w.unmount();
+    },
+  );
+
+  it("drops a superseded answer, and the verdict when the search fails", async () => {
+    const w = await mountRange("sql", "24h");
+    const [stale] = streaming.calls;
+    await w.setProps({ query: "SELECT nosuchcol FROM logs" });
+    expect(streaming.cancel).toHaveBeenCalled();
+    answer(stale, [{ total: 50 }]);
+    expect(w.vm.evaluationStatus).toBeNull();
+
+    w.vm.refreshData();
+    await flushPromises();
+    const call = streaming.calls[1];
+    call.handlers.error(call.data, { content: { message: "no field nosuchcol", code: 400 } });
+    await nextTick();
+    expect(w.vm.evaluationStatus).toBeNull();
+    expect((w.vm.$.exposed as any).queryFailed.value).toBe(true);
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - a chart with many series", () => {
+  const series = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      name: `pod-${i}`,
+      data: [
+        [1, i],
+        [2, i],
+      ],
+    }));
+
+  it.each([
+    [1, undefined, null],
+    [3, undefined, "3"],
+    [100, { shown: 100, total: 1064 }, "1,064"],
+  ])("%s series (cap %o) draw no legend and count line %s", async (n, seriesLimit, note) => {
+    const w = await mountComp({ query: "SELECT * FROM logs" });
+    w.vm.refreshData();
+    await flushPromises();
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: { series: [...series(n), { data: [[1, null]] }] },
+      extras: { seriesLimit },
+    });
+    await nextTick();
+    expect(w.vm.chartData.config.show_legends).toBe(false);
+    const line = w.find('[data-test="alert-preview-series-count"]');
+    expect(line.exists() ? line.text() : null).toEqual(note ? expect.stringContaining(note) : null);
+    w.unmount();
+  });
+
+  it("falls back to the sample's floor when the full count fails", async () => {
+    vi.mocked(searchService.metrics_query).mockRejectedValue(new Error("boom"));
+    const formData: any = {
+      stream_name: "mem",
+      stream_type: "metrics",
+      trigger_condition: { period: 10, threshold: 1, operator: ">=" },
+      query_condition: { promql_condition: { column: "value", operator: ">", value: 0.85 } },
+    };
+    const w = await mountComp({ query: "mem", selectedTab: "promql", formData });
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: { series: [{ name: "a", data: [[1, "0.9"]] }] },
+      extras: { seriesLimit: { shown: 1, total: 574 } },
+    });
+    await flushPromises();
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 1, atLeast: true });
+    vi.mocked(searchService.metrics_query).mockReset();
+    w.unmount();
+  });
+
+  it("counts every series past the threshold on the server when the chart draws only some", async () => {
+    vi.mocked(searchService.metrics_query).mockImplementation(async ({ query }: any) => ({
+      data: {
+        status: "success",
+        data: {
+          resultType: "vector",
+          result: Array.from({ length: decodeURIComponent(query).includes("> 0.85") ? 85 : 0 }),
+        },
+      },
+    }));
+    const formData: any = {
+      stream_name: "mem",
+      stream_type: "metrics",
+      trigger_condition: { period: 10, threshold: 1, operator: ">=" },
+      query_condition: { promql_condition: { column: "value", operator: ">", value: 0.85 } },
+    };
+    const w = await mountComp({ query: "mem", selectedTab: "promql", formData });
+    w.vm.refreshData();
+    await flushPromises();
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: {
+        series: [
+          { name: "a", data: [[1, "0.9"]] },
+          { name: "b", data: [[1, "0.1"]] },
+        ],
+      },
+      extras: { seriesLimit: { shown: 2, total: 574 } },
+    });
+    await nextTick();
+    // The sample's floor is not shown on the way to the full count, so the verdict changes once.
+    expect(w.vm.evaluationStatus).toBeNull();
+    await flushPromises();
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 85, wouldTrigger: true });
+    expect(w.vm.evaluationStatus.atLeast).toBeFalsy();
+    // One alert counts the series that crossed anywhere in the look-back, like its filtered query.
+    const sent = vi.mocked(searchService.metrics_query).mock.calls.map((c: any) => c[0].query);
+    expect(decodeURIComponent(sent.at(-1))).toBe("last_over_time(((mem) > 0.85)[10m:]) > 0.85");
+    vi.mocked(searchService.metrics_query).mockReset();
+    w.unmount();
+  });
+
+  it.each([
+    ["a day checked every minute", "24h", 1, "60s"],
+    ["a day checked every 10 minutes", "24h", 10, "600s"],
+    ["the default range", "checks", 1, "0"],
+  ])(
+    "samples a PromQL chart of %s once per check in the 12 and 24 hour views",
+    async (_, range, frequency, step) => {
+      const formData: any = {
+        stream_name: "cpu",
+        stream_type: "metrics",
+        trigger_condition: { period: 5, threshold: 1, operator: ">=", frequency },
+        query_condition: { promql_condition: { column: "value", operator: ">", value: 90 } },
+      };
+      const w = await mountComp({ query: "cpu", selectedTab: "promql", formData });
+      w.vm.previewRange = range;
+      w.vm.refreshData();
+      await flushPromises();
+      const panel = w.findComponent({ name: "PanelSchemaRenderer" });
+      expect(panel.props("panelSchema").config.step_value ?? "0").toBe(step);
+      if (step !== "0")
+        expect(panel.props("selectedTimeObj").end_time.getTime() % (60 * 1_000_000)).toBe(0);
+      w.unmount();
+    },
+  );
+
+  it("names the limit under the chart instead of on its line", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", labelledLimit: true });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.vm.chartData.config.mark_line.map((l: any) => l.show_label)).toEqual([false]);
+    expect(w.find('[data-test="alert-preview-limit-key"]').text()).toContain("5");
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - a PromQL chart says why it is empty and what unit it is in", () => {
+  const MEM = "container_memory_working_set_bytes";
+  const mountMetric = (query: string) =>
+    mountComp({
+      query,
+      selectedTab: "promql",
+      labelledLimit: true,
+      formData: {
+        stream_name: MEM,
+        stream_type: "metrics",
+        trigger_condition: { period: 10, threshold: 1, operator: ">=" },
+        query_condition: { promql_condition: { column: "value", operator: ">=", value: 80 } },
+      },
+    });
+  const emitSeries = async (w: VueWrapper<any>, series: any[]) => {
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: { series },
+    });
+    await flushPromises();
+  };
+
+  beforeEach(() => {
+    queryClient.clear();
+    streamMeta.value = { metric_type: "gauge", unit: "By" };
+  });
+
+  it("names the filter value no series carried in 24 hours", async () => {
+    metricsApi.parsePromqlQuery.mockResolvedValueOnce({
+      data: {
+        data: {
+          type: "aggregate",
+          expr: {
+            type: "selector",
+            name: MEM,
+            matchers: [{ label: "pod", op: "=", value: "oom" }],
+          },
+        },
+      },
+    });
+    metricsApi.get_promql_series.mockResolvedValueOnce({
+      data: {
+        data: [
+          { __name__: MEM, pod: "api" },
+          { __name__: MEM, pod: "web" },
+        ],
+      },
+    });
+    const w = await mountMetric(`max(${MEM}{pod="oom"})`);
+    w.vm.refreshData();
+    await emitSeries(w, []);
+    expect(w.find('[data-test="alert-preview-no-series"]').text()).toContain(
+      'pod="oom" hasn\'t appeared in the last 24 hours. Seen: api (1) and web (1).',
+    );
+
+    await emitSeries(w, [
+      {
+        name: "api",
+        data: [
+          [1, "10"],
+          [2, "20"],
+        ],
+      },
+    ]);
+    expect(w.find('[data-test="alert-preview-no-series"]').exists()).toBe(false);
+    expect(w.find('[data-test="alert-preview-series-count"]').text()).toBe(
+      i18n.global.t("alerts.form.preview.seriesNoneCross", { count: "1" }, 1),
+    );
+    w.unmount();
+  });
+
+  it("draws the axis and the limit in the metric's unit", async () => {
+    const w = await mountMetric(`avg(${MEM})`);
+    await flushPromises();
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.vm.chartData.config).toMatchObject({ unit: "bytes", decimals: undefined });
+    expect(w.find('[data-test="alert-preview-limit-key"]').text()).toContain("80 B");
+    w.unmount();
+  });
+
+  it.each([
+    ["counted events", false, "count", 0],
+    ["a count per group", true, "count", 0],
+    ["an average per group", true, "avg", undefined],
+  ])("draws %s on the right axis", async (_, aggregated, fn, decimals) => {
+    const formData = baseFormData() as any;
+    formData.query_condition.aggregation.function = fn;
+    formData.query_condition.aggregation.having = { column: "x", operator: ">=", value: 5 };
+    const w = await mountComp({
+      query:
+        "SELECT histogram(_timestamp) AS zo_sql_key, count(x) AS zo_sql_val FROM logs GROUP BY zo_sql_key",
+      isAggregationEnabled: aggregated,
+      formData,
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.vm.chartData.config.decimals).toBe(decimals);
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - value alerts without a value, span durations and Test it", () => {
+  const valueAlert = (having: Record<string, unknown>, streamType = "logs") => {
+    const formData = baseFormData() as any;
+    formData.stream_type = streamType;
+    formData.query_condition.aggregation = {
+      function: "p95",
+      group_by: [],
+      having: { column: "duration", operator: ">=", ...having },
+    };
+    return formData;
+  };
+
+  it("draws no line and gives no verdict while the value threshold is blank", async () => {
+    const w = await mountComp({
+      query: "SELECT 1",
+      isAggregationEnabled: true,
+      formData: valueAlert({ value: "" }),
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    await emitResultMetadata(w, [[{ hits: [{ zo_sql_num: 900 }], total: 1 }]]);
+    expect(w.vm.chartData.config.mark_line).toEqual([]);
+    expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+
+  it("draws a typed PromQL query with one run while the builder's value threshold is blank", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const w = await mountComp({
+      query: "",
+      selectedTab: "promql",
+      isAggregationEnabled: true,
+      formData: valueAlert({ value: "" }),
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    const runs: string[] = [];
+    w.vm.$watch(
+      () => w.vm.chartData,
+      (data: any) => data?.queries?.[0]?.query && runs.push(data.queries[0].query),
+      { flush: "sync" },
+    );
+    for (const query of ["s", "sum(", "sum(up)"]) {
+      await w.setProps({ query });
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runs).toEqual(["sum(up)"]);
+    w.unmount();
+    vi.useRealTimers();
+  });
+
+  it("reads a span duration threshold in ms and draws the axis from microseconds", async () => {
+    const w = await mountComp({
+      query: "SELECT 1",
+      isAggregationEnabled: true,
+      labelledLimit: true,
+      formData: valueAlert({ value: 500000 }, "traces"),
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.vm.chartData.config.unit).toBe("microseconds");
+    expect(w.find('[data-test="alert-preview-limit-key"]').text()).toContain("500 ms");
+    w.unmount();
+  });
+
+  it.each([
+    ["custom", true],
+    ["sql", true],
+    ["slo", false],
+  ])("offers Test it on the %s tab: %s", async (selectedTab, offered) => {
+    const w = await mountComp({ query: "SELECT * FROM logs", selectedTab });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-test-it"]').exists()).toBe(offered);
+    w.unmount();
+  });
+
+  it.each([
+    ["", true],
+    [90, false],
+  ])("holds Test it with its reason while the value threshold is %j: %s", async (value, held) => {
+    const w = await mountComp({
+      query: "SELECT 1",
+      isAggregationEnabled: true,
+      formData: valueAlert({ value }),
+    });
+    await flushPromises();
+    const button = w.find('[data-test="alert-preview-test-it"]');
+    expect(button.attributes("aria-disabled") === "true").toBe(held);
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').exists()).toBe(held);
+    w.unmount();
+  });
+
+  it("standalone: offers no Test it, ignores the form's context and leaves its dry run alone", async () => {
+    const { ref } = await import("vue");
+    const { createAlertTestRun, ALERT_TEST_RUN_KEY } =
+      await import("@/composables/alerts/useAlertTestRun");
+    const shared = createAlertTestRun();
+    shared.currentKey.value = "form-key";
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: {
+          [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits },
+          [ALERT_TEST_RUN_KEY as symbol]: shared,
+        },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+        standalone: true,
+      },
+    });
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-test-it"]').exists()).toBe(false);
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').exists()).toBe(false);
+    w.unmount();
+    expect(shared.currentKey.value).toBe("form-key");
+  });
+
+  it("holds Test it with Needs a threshold when the count threshold box is empty", async () => {
+    const formData = baseFormData() as any;
+    formData.trigger_condition.threshold = "";
+    const w = await mountComp({ query: "SELECT 1", formData });
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-test-it"]').attributes("aria-disabled")).toBe("true");
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').text()).toBe("Needs a threshold");
+    w.unmount();
+  });
+
+  it("holds Test it while the starter sentence waits for a missing pick", async () => {
+    const { ref } = await import("vue");
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: { [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits } },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+      },
+    });
+    await flushPromises();
+    const button = () => w.find('[data-test="alert-preview-test-it"]');
+    expect(button().attributes("aria-disabled")).toBe("true");
+    expect(w.find('[data-test="alert-preview-test-it-reason"]').text()).toBe(
+      "Pick a field and value in Where first",
+    );
+    conditionWaits.value = null;
+    await flushPromises();
+    expect(button().attributes("aria-disabled")).toBeUndefined();
+    w.unmount();
+  });
+
+  it("draws no threshold line while the condition still waits for a pick", async () => {
+    const { ref } = await import("vue");
+    const conditionWaits = ref<string | null>("Pick a field and value in Where first");
+    const w = mount(PreviewAlert, {
+      global: {
+        plugins: [i18n, store],
+        provide: { [ALERT_FORM_CONTEXT_KEY as symbol]: { conditionWaits } },
+      },
+      props: {
+        query: "SELECT 1",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "custom",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+      },
+    });
+    await flushPromises();
+    const vm = w.vm as any;
+    vm.applyThresholds();
+    expect(vm.dashboardPanelData.data.config.mark_line ?? []).toHaveLength(0);
+    conditionWaits.value = null;
+    vm.applyThresholds();
+    expect(vm.dashboardPanelData.data.config.mark_line.length).toBeGreaterThan(0);
+    w.unmount();
+  });
+
+  it("covers Test it with its panel and hands focus back to it on close", async () => {
+    vi.spyOn(alertsService, "evaluate").mockReturnValue(new Promise(() => {}));
+    const w = mount(PreviewAlert, {
+      attachTo: document.body,
+      global: { plugins: [i18n, store] },
+      props: {
+        query: "SELECT * FROM logs",
+        formData: baseFormData(),
+        isAggregationEnabled: false,
+        selectedTab: "sql",
+        isUsingBackendSql: false,
+        isEditorOpen: false,
+      },
+    });
+    await flushPromises();
+    expect(
+      w.find('[data-test="alert-preview-range"]').element.parentElement?.classList,
+    ).not.toContain("invisible");
+    await w.find('[data-test="alert-preview-test-it"]').trigger("click");
+    expect(w.find('[data-test="alert-test-run"]').exists()).toBe(true);
+    expect(w.find('[data-test="alert-preview-test-it"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(w.find('[data-test="alert-test-run-title"]').element);
+    // The answer covers 24 h whatever the range, so the range hides but keeps its room.
+    expect(w.find('[data-test="alert-preview-range"]').element.parentElement?.classList).toContain(
+      "invisible",
+    );
+
+    await w.find('[data-test="alert-test-run-close"]').trigger("click");
+    await flushPromises();
+    expect(document.activeElement).toBe(w.find('[data-test="alert-preview-test-it"]').element);
+
+    await w.find('[data-test="alert-preview-test-it"]').trigger("click");
+    await w.find('[data-test="alert-test-run"]').trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(w.find('[data-test="alert-test-run"]').exists()).toBe(false);
+    expect(document.activeElement).toBe(w.find('[data-test="alert-preview-test-it"]').element);
+    w.unmount();
+    vi.restoreAllMocks();
+  });
+});
+
 // A verdict describes one query: the old one's must not sit next to an edited or failing query.
 describe("PreviewAlert - verdict belongs to the current query", () => {
   const QUERY = "SELECT count(*) AS c FROM \"default\" WHERE level = 'error'";
@@ -2976,7 +4174,7 @@ describe("PreviewAlert - verdict belongs to the current query", () => {
     return w;
   };
   const emitPanelError = async (w: VueWrapper<any>, message: string) => {
-    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("error", { message, code: "" });
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("error", { message, code: "400" });
     await nextTick();
   };
 
@@ -3055,10 +4253,11 @@ describe("PreviewAlert - verdict belongs to the current query", () => {
 });
 
 describe("PreviewAlert metric unit", () => {
-  const mountMetric = async (name: string, selectedTab = "promql") => {
+  // The unit follows the query, so each query reads the stream's own metric.
+  const mountMetric = async (name: string, selectedTab = "promql", query = name) => {
     const w = await mountComp({
       selectedTab,
-      query: "up",
+      query,
       formData: { ...baseFormData(), stream_name: name, stream_type: "metrics" },
     });
     // The chart is cloned before the stream lookup resolves; the unit must still reach it.
@@ -3078,7 +4277,7 @@ describe("PreviewAlert metric unit", () => {
 
   it("charts a counter as a rate, not the raw unit", async () => {
     getStreamMock.mockResolvedValue({ metrics_meta: { unit: "By", metric_type: "counter" } });
-    const cfg = rendered(await mountMetric("net_sent_total"));
+    const cfg = rendered(await mountMetric("net_sent_total", "promql", "rate(net_sent_total[5m])"));
     expect(cfg.unit).toBe("bps");
   });
 
@@ -3086,7 +4285,8 @@ describe("PreviewAlert metric unit", () => {
     getStreamMock.mockResolvedValue({ metrics_meta: { unit: "{request}", metric_type: "gauge" } });
     const cfg = rendered(await mountMetric("queue_depth"));
     expect(cfg.unit).toBe("custom");
-    expect(cfg.unit_custom).toBe("{request}");
+    // An annotation unit is shown without its braces.
+    expect(cfg.unit_custom).toBe("request");
   });
 
   it("keeps numbers outside a PromQL metrics preview", async () => {
@@ -3105,9 +4305,394 @@ describe("PreviewAlert metric unit", () => {
     const w = await mountMetric("mem_used");
     getStreamMock.mockResolvedValue({ metrics_meta: { unit: "s", metric_type: "gauge" } });
     await w.setProps({
+      query: "latency",
       formData: { ...baseFormData(), stream_name: "latency", stream_type: "metrics" },
     });
     await flushPromises();
     expect(rendered(w).unit).toBe("seconds");
+  });
+});
+
+describe("PreviewAlert - SQL one alert or one per group", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["limit", { operator: ">=", value: 2 }],
+    ["sign", { operator: "<", value: 5 }],
+  ])(
+    "judges the same rows again when only the %s changes on a query with a function",
+    async (_, edit) => {
+      const formData = (condition: object) => ({
+        ...baseFormData(),
+        query_condition: {
+          vrl_function: btoa(".x = 1"),
+          aggregation: {
+            function: "count",
+            group_by: [],
+            multi_alert: true,
+            having: { column: "n", ...condition },
+          },
+        },
+      });
+      const w = await mountComp({
+        query: "SELECT host, count(*) AS n FROM logs GROUP BY host",
+        selectedTab: "sql",
+        formData: formData({ operator: ">=", value: 5 }),
+      });
+      await flushPromises();
+      const hits = [
+        { host: "a", n: 9 },
+        { host: "b", n: 2 },
+        { host: "c", n: 1 },
+      ];
+      await emitResultMetadata(w, [[{ total: 3, hits }]]);
+      expect(w.vm.evaluationStatus?.count).toBe(1);
+
+      await w.setProps({ formData: formData(edit) });
+
+      expect(w.vm.evaluationStatus?.count).toBe(2);
+      w.unmount();
+    },
+  );
+
+  it("draws the chart again when the switch leaves the query text as it was", async () => {
+    vi.useFakeTimers();
+    const query = "SELECT host, count(*) AS n FROM logs GROUP BY host";
+    const formData = (multi_alert: boolean) => ({
+      ...baseFormData(),
+      query_condition: {
+        aggregation: {
+          function: "count",
+          group_by: [],
+          multi_alert,
+          having: { column: "n", operator: ">=", value: 5 },
+        },
+      },
+    });
+    const w = await mountComp({ query, selectedTab: "sql", formData: formData(false) });
+    await flushPromises();
+    const drawn = () =>
+      (w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema") as any).queries[0]
+        .query;
+    expect(drawn()).toBe(query);
+
+    await w.setProps({ formData: formData(true) });
+    await vi.advanceTimersByTimeAsync(800);
+    await flushPromises();
+    expect(drawn()).toContain("histogram(");
+
+    await w.setProps({ formData: formData(false) });
+    await vi.advanceTimersByTimeAsync(800);
+    await flushPromises();
+    expect(drawn()).toBe(query);
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - what the verdict reads from an answer", () => {
+  beforeEach(() => {
+    streaming.calls.length = 0;
+  });
+  afterEach(() => {
+    sessionStorage.clear();
+    delete store.state.zoConfig.query_default_limit;
+  });
+
+  const form = (query_condition: object, trigger_condition: object = {}) => ({
+    ...baseFormData(),
+    trigger_condition: { period: 10, threshold: 1, operator: ">=", ...trigger_condition },
+    query_condition,
+  });
+  const perGroup = (having: object, rest: object = {}) =>
+    form({ aggregation: { multi_alert: true, having: { column: "n", ...having }, ...rest } });
+  const GROUP_SQL = "SELECT host, count(*) AS n FROM logs GROUP BY host";
+  const hosts = (...values: number[]) => values.map((n, i) => ({ host: `h${i}`, n }));
+  const cumulative = (hits: object[]) => ({ streaming_aggs: true, total: hits.length, hits });
+
+  it("counts a per-group SQL answer sent in cumulative parts once", async () => {
+    const w = await mountComp({
+      query: GROUP_SQL,
+      selectedTab: "sql",
+      formData: perGroup({ operator: ">=", value: 5 }),
+    });
+    await flushPromises();
+    await answerVerdict([cumulative(hosts(9, 1)), cumulative(hosts(9, 1, 2))]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 1, total: 3, wouldTrigger: true });
+    w.unmount();
+  });
+
+  it("counts a real-time chart sent in cumulative parts once", async () => {
+    const w = await mountComp({
+      query: "SELECT * FROM logs",
+      formData: { ...baseFormData(), is_real_time: "true" },
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [
+      [cumulative([{ zo_sql_num: 4 }]), cumulative([{ zo_sql_num: 6 }])],
+    ]);
+    expect(w.vm.evaluationStatus?.count).toBe(6);
+    w.unmount();
+  });
+
+  it("reads the last cumulative SQL part when the row cap flagged it partial", async () => {
+    store.state.zoConfig.query_default_limit = 8;
+    const w = await mountComp({
+      query: "SELECT host FROM logs GROUP BY host",
+      selectedTab: "sql",
+      formData: form({}, { threshold: 7 }),
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [
+      [
+        { streaming_aggs: true, is_partial: false, total: 3 },
+        { streaming_aggs: true, is_partial: true, total: 8 },
+      ],
+    ]);
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 8, atLeast: true, wouldTrigger: true });
+    w.unmount();
+  });
+
+  const value = (agg: object) => ({
+    query: "SELECT avg(cpu) AS zo_sql_val, host FROM logs GROUP BY host",
+    isAggregationEnabled: true,
+    formData: form({ type: "custom", aggregation: { function: "avg", group_by: [], ...agg } }),
+  });
+  const cpu = { column: "cpu", operator: ">", value: 90 };
+  it.each([
+    [
+      "a count",
+      {
+        query: "SELECT * FROM logs",
+        formData: form({}, { threshold: 100, warning_threshold: 50 }),
+      },
+      [{ zo_sql_num: 70 }],
+      { count: 70, level: "warning" },
+      "Would alert now: 70 events in the last 10 minutes (threshold 50, Warning).",
+    ],
+    [
+      "a count past both limits",
+      {
+        query: "SELECT * FROM logs",
+        formData: form({}, { threshold: 100, warning_threshold: 50 }),
+      },
+      [{ zo_sql_num: 170 }],
+      { count: 170, level: "critical" },
+      "Would alert now: 170 events in the last 10 minutes (threshold 100).",
+    ],
+    [
+      "a value",
+      value({ having: cpu, warning_value: "70" }),
+      [{ zo_sql_num: 80 }],
+      { value: 80, level: "warning" },
+      "Would alert now: avg of cpu is 80 in the last 10 minutes (threshold > 70, Warning).",
+    ],
+    [
+      "one alert over groups",
+      value({ having: cpu, warning_value: 70, group_by: ["host"] }),
+      [
+        { host: "a", zo_sql_num: 80 },
+        { host: "b", zo_sql_num: 10 },
+      ],
+      { count: 1, level: "warning" },
+      "Would fire one alert now: 1 group is over the threshold (needs at least 1, Warning).",
+    ],
+    [
+      "one alert per group",
+      value({ having: cpu, warning_value: 70, group_by: ["host"], multi_alert: true }),
+      [
+        { host: "a", zo_sql_num: 95 },
+        { host: "b", zo_sql_num: 80 },
+        { host: "c", zo_sql_num: 10 },
+      ],
+      { count: 2, total: 3, level: "critical" },
+      "Would fire for 2 of 3 host groups now.",
+    ],
+    [
+      "one alert per SQL group",
+      {
+        query: GROUP_SQL,
+        selectedTab: "sql",
+        formData: perGroup({ operator: ">=", value: 90 }, { warning_value: 70 }),
+      },
+      hosts(80, 10),
+      { count: 1, total: 2, level: "warning" },
+      "Would fire for 1 of 2 groups now.",
+    ],
+  ])("judges the Warning limit of %s", async (_, props, hits, status, sentence) => {
+    const w = await mountComp(props);
+    await flushPromises();
+    await answerVerdict([{ hits }]);
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: true, ...status });
+    expect(sentenceOf(w)).toBe(sentence);
+    w.unmount();
+  });
+
+  it("judges a typed Warning limit at once, with no new search", async () => {
+    const formData = form({}, { threshold: 100 });
+    const w = await mountComp({ query: "SELECT * FROM logs", formData });
+    await flushPromises();
+    await answerVerdict([{ hits: [{ zo_sql_num: 70 }] }]);
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: false });
+    const calls = streaming.calls.length;
+    await w.setProps({ formData: form({}, { threshold: 100, warning_threshold: 50 }) });
+    expect(w.vm.evaluationStatus).toMatchObject({ wouldTrigger: true, level: "warning" });
+    expect(streaming.calls).toHaveLength(calls);
+    w.unmount();
+  });
+
+  it.each([
+    ["past the Warning limit", 5, { count: 8, atLeast: true, level: "warning" }],
+    ["short of both limits", 50, null],
+  ])("a SQL count stopped at the row cap %s", async (_, warning_threshold, status) => {
+    store.state.zoConfig.query_default_limit = 8;
+    const w = await mountComp({
+      query: "SELECT * FROM logs",
+      selectedTab: "sql",
+      formData: form({}, { threshold: 100, warning_threshold }),
+    });
+    await flushPromises();
+    await emitResultMetadata(w, [[{ total: 8 }]]);
+    if (status) expect(w.vm.evaluationStatus).toMatchObject(status);
+    else expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+
+  it("makes no claim when a capped list of SQL groups has none past the limit", async () => {
+    store.state.zoConfig.query_default_limit = 2;
+    const w = await mountComp({
+      query: GROUP_SQL,
+      selectedTab: "sql",
+      formData: perGroup({ operator: ">=", value: 5 }),
+    });
+    await flushPromises();
+    await answerVerdict([{ hits: hosts(1, 2) }]);
+    expect(w.vm.evaluationStatus).toBeNull();
+    w.unmount();
+  });
+});
+
+describe("PreviewAlert - the range, the look back, the key and the folder", () => {
+  afterEach(() => sessionStorage.clear());
+
+  it.each(["UTC", "Asia/Kolkata"])(
+    "leaves half-filled end windows out of the value range in %s",
+    async (timezone) => {
+      const { toZonedTime } = await import("date-fns-tz");
+      const before = store.state.timezone;
+      store.state.timezone = timezone;
+      try {
+        const w = await mountComp({ query: "SELECT * FROM logs" });
+        w.vm.refreshData();
+        await flushPromises();
+        const end = w.vm.selectedTimeObj.end_time.getTime() / 1000;
+        const at = (minutesAgo: number) => toZonedTime(end - minutesAgo * 60_000, timezone);
+        // 12 windows of 10 minutes, cut 5 minutes in at both ends.
+        const data = Array.from({ length: 13 }, (_, i) => [
+          at(125 - i * 10),
+          i === 0 ? 40 : i === 12 ? 30 : 108 + (i % 5),
+        ]);
+        const emitSeries = async (drawn: unknown[]) => {
+          w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+            options: { series: [{ name: "count", data: drawn }] },
+          });
+          await nextTick();
+          return w.emitted("value-range")?.at(-1)?.[0];
+        };
+        expect(await emitSeries(data)).toEqual({ min: 108, max: 112, fractional: false });
+        expect(await emitSeries(data.filter((_, i) => i !== 6))).toMatchObject({ gaps: true });
+        w.unmount();
+      } finally {
+        store.state.timezone = before;
+      }
+    },
+  );
+
+  it("keeps the drawn peak's true time in an app time zone that is not the browser's", async () => {
+    const { toZonedTime } = await import("date-fns-tz");
+    const before = store.state.timezone;
+    store.state.timezone = "Asia/Kolkata";
+    try {
+      const w = await mountComp({
+        query: "up",
+        selectedTab: "promql",
+        formData: {
+          ...baseFormData(),
+          query_condition: { type: "promql", promql_condition: { operator: ">", value: 90 } },
+        },
+      });
+      const atMs = Date.UTC(2026, 10, 5, 9, 12);
+      w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+        options: { series: [{ name: "up", data: [[toZonedTime(atMs, "Asia/Kolkata"), 95]] }] },
+      });
+      await nextTick();
+      expect(w.vm.previewPeak).toEqual({ value: 95, atMs });
+      w.unmount();
+    } finally {
+      store.state.timezone = before;
+    }
+  });
+
+  it.each([
+    ["covered by the chart", 60, { count: 1, wouldTrigger: true }],
+    ["longer than the chart", 1500, { count: 1, wouldTrigger: true, atLeast: true }],
+  ])("judges the drawn series again for a look back %s", async (_, period, status) => {
+    sessionStorage.setItem("o2_alert_preview_range", "24h");
+    const formData = (minutes: number) =>
+      ({
+        ...baseFormData(),
+        stream_type: "metrics",
+        trigger_condition: { period: minutes, threshold: 1, operator: ">=" },
+        query_condition: { promql_condition: { column: "value", operator: ">", value: 80 } },
+      }) as any;
+    const w = await mountComp({ query: "cpu", selectedTab: "promql", formData: formData(10) });
+    w.vm.refreshData();
+    await flushPromises();
+    const drawn = w.vm.chartData;
+    const now = Date.now();
+    w.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("series-data-update", {
+      options: {
+        series: [
+          {
+            name: "a",
+            data: [
+              [now - 40 * 60_000, "95"],
+              [now, "10"],
+            ],
+          },
+        ],
+      },
+    });
+    await nextTick();
+    expect(w.vm.evaluationStatus).toMatchObject({ count: 0, wouldTrigger: false });
+    await w.setProps({ formData: formData(period) });
+    w.vm.refreshData();
+    await nextTick();
+    expect(w.vm.evaluationStatus).toMatchObject(status);
+    expect(w.vm.chartData).toBe(drawn);
+    w.unmount();
+  });
+
+  it("shows a small threshold in full under the chart", async () => {
+    const formData = baseFormData() as any;
+    formData.query_condition.promql_condition = { column: "value", operator: ">", value: 0.0004 };
+    const w = await mountComp({
+      query: "errors / total",
+      selectedTab: "promql",
+      labelledLimit: true,
+      formData,
+    });
+    w.vm.refreshData();
+    await flushPromises();
+    expect(w.find('[data-test="alert-preview-limit-key"]').text()).toContain("0.0004");
+    w.unmount();
+  });
+
+  it("tests the alert in the folder the form saves to", async () => {
+    const w = await mountComp({ query: "SELECT * FROM logs", folder: "payments" });
+    w.vm.refreshData();
+    await flushPromises();
+    await w.find('[data-test="alert-preview-test-it"]').trigger("click");
+    expect(w.findComponent({ name: "AlertTestRun" }).props("folder")).toBe("payments");
+    w.unmount();
   });
 });

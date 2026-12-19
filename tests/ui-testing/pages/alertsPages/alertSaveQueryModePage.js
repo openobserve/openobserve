@@ -3,7 +3,24 @@
 import { expect } from '@playwright/test';
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const { getOrgIdentifier } = require('../../playwright-tests/utils/cloud-auth.js');
+import {
+  expectNoAlertSaveWithin,
+  expectSaveNamesIssues,
+  fillAlertName,
+  openAlertAdvancedTab,
+  openAlertBuilder,
+  showAlertQueryRows,
+  openNewAlertForm,
+  pickAlertDestination,
+  selectAlertKind,
+  selectAlertStreamName,
+  selectAlertStreamType,
+  settleIntoView,
+  waitForAlertForm,
+  watchAlertSaves,
+} from './alertSectionHelpers.js';
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
+const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 
 /**
  * AlertSaveQueryModePage — the "Choose Query Mode" dialog Save opens when more
@@ -15,6 +32,9 @@ const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
 export class AlertSaveQueryModePage {
   constructor(page) {
     this.page = page;
+    this.monaco = new MonacoEditorHelper(page);
+    // Set by openNewAlert/openEditor: a new alert always opens on a sentence that hides the mode row.
+    this.isNewAlert = false;
     this.locators = {
       // ── the dialog ──────────────────────────────────────────────────────
       dialog: '[data-test="alert-save-mode-dialog"]',
@@ -26,17 +46,9 @@ export class AlertSaveQueryModePage {
 
       // ── the editor ──────────────────────────────────────────────────────
       submit: '[data-test="add-alert-submit-btn"]',
-      nameTrigger: '[data-test="add-alert-name-input-trigger"]',
-      nameInput: '[data-test="add-alert-name-input-input"]',
       streamTrigger: '[data-test="add-alert-stream-name-select-dropdown-trigger"]',
-      destinationTrigger: '[data-test="alert-destinations-select-trigger"]',
       threshold: '[data-test="alert-trigger-threshold-input-field"]',
-      realtimeTab: '[data-test="add-alert-type-tab-true"]',
-      scheduledTab: '[data-test="add-alert-type-tab-false"]',
-      alertRulesTab: '[data-test="add-alert-tab-condition"]',
-      advancedTab: '[data-test="add-alert-tab-advanced"]',
-      streamTypeTrigger: '[data-test="add-alert-stream-type-select-dropdown-trigger"]',
-      // Compare-with-Past lives on the Advanced tab, not Alert Rules.
+      // Compare-with-Past lives on the Advanced tab and only exists for scheduled SQL alerts.
       multiWindowAdd: '[data-test="multi-time-range-alerts-add-btn"]',
       multiWindowDelete: '[data-test="multi-time-range-alerts-delete-btn"]',
       modeToggle: '[data-test="step2-query-tabs"]',
@@ -58,18 +70,19 @@ export class AlertSaveQueryModePage {
 
   async openEditor(alertId, { folder = 'default' } = {}) {
     await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&action=update&alert_id=${alertId}&folder=${folder}`);
-    await expect(this.page.locator(this.locators.submit)).toBeVisible({ timeout: 30000 });
-    // The form shell renders before the alert is fetched, and a Save fired in
-    // that window reads an unpopulated form. The stream select is empty until
-    // the alert lands, so it doubles as the "data is in" signal.
+    this.isNewAlert = false;
+    await waitForAlertForm(this.page);
+    // A Save fired before the alert is fetched reads an empty form; the locked stream select fills when it lands.
     await expect(this.page.locator(this.locators.streamTrigger))
       .not.toHaveAttribute('data-test-selected-value', '', { timeout: 30000 });
     testLogger.info('Opened alert editor', { alertId });
   }
 
+  /** The list's Add opens the starter menu; "The form" row opens the blank editor. */
   async openNewAlert({ folder = 'default' } = {}) {
-    await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&action=add&folder=${folder}`);
-    await expect(this.page.locator(this.locators.submit)).toBeVisible({ timeout: 30000 });
+    await this.page.goto(`/web/alerts?org_identifier=${getOrgIdentifier()}&folder=${folder}`);
+    await openNewAlertForm(this.page);
+    this.isNewAlert = true;
   }
 
   async openDetailConfiguration(alertId, { folder = 'default' } = {}) {
@@ -79,69 +92,83 @@ export class AlertSaveQueryModePage {
 
   // ── form input ─────────────────────────────────────────────────────────
 
-  /** Reka's listbox renders into a portal, so options are addressed by role. */
-  async #pickFromDropdown(trigger, optionName) {
-    await this.page.locator(trigger).click();
-    const choice = this.page.getByRole('option', { name: optionName, exact: true });
-    await choice.waitFor({ state: 'visible', timeout: 15000 });
-    await choice.click();
-  }
-
   async selectStream(streamName) {
-    await this.#pickFromDropdown(this.locators.streamTrigger, streamName);
+    await selectAlertStreamName(this.page, streamName);
   }
 
-  /** Multi-select: the popover stays open after a pick, so it needs dismissing. */
+  /** The "Count events" sentence hides the mode row and the filters until Build It Myself. */
+  async #showBuilderRows() {
+    if (this.isNewAlert) await openAlertBuilder(this.page);
+    else await showAlertQueryRows(this.page);
+  }
+
   async selectDestination(destinationName) {
-    await this.#pickFromDropdown(this.locators.destinationTrigger, destinationName);
-    await this.page.keyboard.press('Escape');
+    await pickAlertDestination(this.page, destinationName);
   }
 
   async addBuilderCondition(column, value) {
+    await this.#showBuilderRows();
     await new FilterBuilderDriver(this.page, 'alert-conditions').addCondition(column, '=', value);
   }
 
-  /** The name field is an inline edit: open it, then type. Enter submits the form. */
-  async setName(name, { submit = false } = {}) {
-    await this.page.locator(this.locators.nameTrigger).click();
-    await this.page.locator(this.locators.nameInput).fill(name);
-    if (submit) await this.page.locator(this.locators.nameInput).press('Enter');
+  /** Commits the header name with Enter; the header's Enter only commits, it never submits the form. */
+  async setName(name) {
+    await fillAlertName(this.page, name);
   }
 
+  /** Names the alert with Enter and proves the Enter submitted nothing: no save request and no dialog. */
+  async setNameExpectingNoSave(name) {
+    const saves = watchAlertSaves(this.page);
+    await this.setName(name);
+    await expectNoAlertSaveWithin(this.page, saves);
+    await expect(this.page.locator(this.locators.dialog)).toHaveCount(0);
+  }
+
+  /** A saved alert can open on its sentence, which hides the threshold row; showing the rows leaves the query as is. */
   async setThreshold(value) {
-    await this.page.locator(this.locators.threshold).fill(value);
+    const input = this.page.locator(this.locators.threshold);
+    if (!(await input.isVisible())) await showAlertQueryRows(this.page);
+    await settleIntoView(this.page, input);
+    await input.fill(value);
+    await expect(input).toHaveValue(value);
   }
 
   async selectQueryMode(mode) {
-    await this.page.locator(this.modeTab(mode)).click();
+    await this.#showBuilderRows();
+    const tab = this.page.locator(this.modeTab(mode));
+    await settleIntoView(this.page, tab);
+    await tab.click();
+    await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 5000 });
   }
 
   async selectRealtime() {
-    await this.page.locator(this.locators.realtimeTab).click();
+    await selectAlertKind(this.page, 'true');
   }
 
   async selectScheduled() {
-    await this.page.locator(this.locators.scheduledTab).click();
+    await selectAlertKind(this.page, 'false');
   }
 
   async selectStreamType(streamType) {
-    await this.#pickFromDropdown(this.locators.streamTypeTrigger, streamType);
+    await selectAlertStreamType(this.page, streamType.toLowerCase());
   }
 
   async openAdvancedTab() {
-    await this.page.locator(this.locators.advancedTab).click();
-    await expect(this.page.locator(this.locators.multiWindowAdd)).toBeVisible({ timeout: 20000 });
+    await openAlertAdvancedTab(this.page);
   }
 
-  /** Compare-with-Past reference window. Requires the Advanced tab to be open. */
+  /** Compare-with-Past reference window; for a scheduled SQL alert it lives on the Advanced tab. */
   async addCompareWithPastWindow() {
     const before = await this.page.locator(this.locators.multiWindowDelete).count();
-    await this.page.locator(this.locators.multiWindowAdd).click();
+    const add = this.page.locator(this.locators.multiWindowAdd);
+    await expect(add).toBeVisible({ timeout: 20000 });
+    await add.click();
     await expect(this.page.locator(this.locators.multiWindowDelete)).toHaveCount(before + 1, {
       timeout: 20000,
     });
   }
 
+  /** Counts rendered windows; they render only while the query mode is SQL. */
   async expectCompareWithPastWindowCount(count) {
     await expect(this.page.locator(this.locators.multiWindowDelete)).toHaveCount(count, {
       timeout: 20000,
@@ -181,9 +208,26 @@ export class AlertSaveQueryModePage {
       await input.fill(sql, { force: true });
       await expect(editor).toContainText(table, { timeout: 5000 });
     }).toPass({ timeout: 40000 });
-    // Click away afterwards: the stream-name sync runs off the committed value,
-    // which is why #15091/#15092 both say "click outside the editor and wait".
-    await this.page.locator(this.locators.alertRulesTab).click();
+    // The stream-name sync runs off the value Monaco commits on blur; a click-away
+    // lands on the signature-help popup the fill opens, so close it and blur directly.
+    await this.page.keyboard.press('Escape');
+    await input.evaluate((el) => el.blur());
+    // An edit keeps its stream (the select is locked), so only a new alert follows the FROM table.
+    if (!this.isNewAlert) return;
+    await expect(this.page.locator(this.locators.streamTrigger)).toHaveAttribute('data-test-selected-value', table, {
+      timeout: 15000,
+    });
+  }
+
+  /** A new scheduled alert's switch to SQL seeds the editor with the Filters query (48e220f385); waits for it, then empties it. */
+  async clearSeededSql(seedText) {
+    const editor = this.page.locator(this.locators.queryEditor).first();
+    await expect.poll(async () => (await this.monaco.getValue(editor)) ?? '', { timeout: 20000 }).toContain(seedText);
+    await this.monaco.setContentVerified(editor, '');
+    // The form takes the editor's value on blur, as setSql notes.
+    await this.page.keyboard.press('Escape');
+    await editor.locator('textarea.inputarea').evaluate((el) => el.blur());
+    expect(await this.monaco.getValue(editor)).toBe('');
   }
 
   // ── dialog actions ─────────────────────────────────────────────────────
@@ -266,8 +310,10 @@ export class AlertSaveQueryModePage {
     await expect(this.page.locator(this.locators.submit)).toBeHidden({ timeout: 30000 });
   }
 
+  /** Edit locks the stream select but still shows the alert's stream on it. */
   async expectStreamName(streamName) {
-    await expect(this.page.locator(this.locators.streamTrigger)).toHaveText(streamName, { timeout: 20000 });
+    await expect(this.page.locator(this.locators.streamTrigger))
+      .toHaveAttribute('data-test-selected-value', streamName, { timeout: 20000 });
   }
 
   async expectThreshold(value) {
@@ -280,10 +326,9 @@ export class AlertSaveQueryModePage {
       .toContainText(text, { timeout: 20000 });
   }
 
+  /** A blocked Save no longer toasts: its button counts the issues and the footer names where they are. */
   async expectValidationToast() {
-    await expect(
-      this.page.getByText('Please fix the highlighted fields before saving.').first(),
-    ).toBeVisible({ timeout: 15000 });
+    await expectSaveNamesIssues(this.page);
   }
 
   async expectDetailConditionCountOnly() {

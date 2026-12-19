@@ -28,6 +28,7 @@
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { SAMPLE_CAP } from "./constants";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
+import { traceUsageSum } from "../llmAttribution";
 
 /**
  * Build the SQL for a uniform-random raw-sample of LLM spans in a window.
@@ -56,11 +57,32 @@ export function buildRawSampleSql(
 ): string {
   const agentClause = agentFilter ? ` AND (${agentFilter})` : "";
   return (
-    `SELECT duration, gen_ai_usage_cost as cost ` +
+    `SELECT duration ` +
     `FROM ${quoteStream(stream)} ` +
     `WHERE _timestamp >= ${startMicros} AND _timestamp <= ${endMicros} ` +
     `AND gen_ai_operation_name IS NOT NULL${agentClause} ` +
     `ORDER BY rand() LIMIT ${cap}`
+  );
+}
+
+/**
+ * Cost per trace over the KPI's own trace population (every trace the agent filter matches) and
+ * its rule (LLM calls, else agent spans), so neither extra tool or hook spans nor traces without
+ * a GenAI span make one release look cheaper.
+ */
+export function buildTraceCostSampleSql(
+  stream: string,
+  agentFilter: string,
+  startMicros: number,
+  endMicros: number,
+  cap: number,
+): string {
+  const agentClause = agentFilter ? ` AND (${agentFilter})` : "";
+  return (
+    `SELECT cost FROM (SELECT trace_id, ${traceUsageSum("gen_ai_usage_cost")} AS cost ` +
+    `FROM ${quoteStream(stream)} ` +
+    `WHERE _timestamp >= ${startMicros} AND _timestamp <= ${endMicros}${agentClause} ` +
+    `GROUP BY trace_id) ORDER BY rand() LIMIT ${cap}`
   );
 }
 
@@ -103,16 +125,23 @@ export async function fetchRawSample(
   runner: RawSampleQueryRunner,
   cap: number = SAMPLE_CAP,
 ): Promise<{ durations: number[]; costs: number[] }> {
-  const sql = buildRawSampleSql(stream, agentFilter, startMicros, endMicros, cap);
-  const hits = await runner(sql, startMicros, endMicros);
+  const [spans, traces] = await Promise.all([
+    runner(
+      buildRawSampleSql(stream, agentFilter, startMicros, endMicros, cap),
+      startMicros,
+      endMicros,
+    ),
+    runner(
+      buildTraceCostSampleSql(stream, agentFilter, startMicros, endMicros, cap),
+      startMicros,
+      endMicros,
+    ),
+  ]);
 
-  const durations: number[] = [];
-  const costs: number[] = [];
-  for (const hit of hits) {
-    durations.push(Number(hit.duration) || 0);
-    costs.push(Number(hit.cost) || 0);
-  }
-  return { durations, costs };
+  return {
+    durations: spans.map((hit) => Number(hit.duration) || 0),
+    costs: traces.map((hit) => Number(hit.cost) || 0),
+  };
 }
 
 // Re-exported so call sites building a real runner (e.g. an

@@ -38,18 +38,6 @@ const {
 const NETWORK_IDLE_TIMEOUT_MS = 30000;
 const TEST_STREAM = 'e2e_automate';
 
-/** Navigate to the alert wizard, fill the required identity fields, land on Advanced. */
-async function openWizardOnAdvancedTab(page, pm, alertName) {
-    await page.goto(`${logData.alertUrl}?org_identifier=${getOrgIdentifier()}&state=all`);
-    await page.waitForLoadState('networkidle', { timeout: NETWORK_IDLE_TIMEOUT_MS }).catch(() => {});
-
-    await pm.alertsPage.clickAddAlertButton();
-    await pm.alertsPage.fillAlertName(alertName);
-    await pm.alertsPage.selectStreamType('logs');
-    await pm.alertsPage.selectStreamByName(TEST_STREAM);
-    await pm.alertsPage.openAdvancedTab();
-}
-
 test.describe('Alerts — priority, tags & additional variables', {
     tag: ['@alerts-priority-tags', '@smoke', '@alerts', '@P1'],
 }, () => {
@@ -80,7 +68,7 @@ test.describe('Alerts — priority, tags & additional variables', {
     // ─────────────────────────────────────────────────────────────────────────
     test('Advanced tab exposes a priority select (P1-P5) and a tag input', async ({ page }) => {
         const suffix = Math.random().toString(36).substring(2, 8);
-        await openWizardOnAdvancedTab(page, pm, 'auto_prio_form_' + suffix);
+        await pm.alertsPage.openNewAlertOnAdvancedTab('auto_prio_form_' + suffix, TEST_STREAM);
 
         await pm.alertsPage.expectPriorityAndTagControlsVisible();
         // The scale is P1..P5 (D17), NOT the P1..P4 incident-severity scale.
@@ -95,7 +83,7 @@ test.describe('Alerts — priority, tags & additional variables', {
         const suffix = Math.random().toString(36).substring(2, 8);
         const alertName = 'auto_prio_roundtrip_' + suffix;
         createdAlertNames.push(alertName);
-        await openWizardOnAdvancedTab(page, pm, alertName);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(alertName, TEST_STREAM);
 
         await pm.alertsPage.selectPriority('P3');
         // Deliberately messy — the server is the normalization authority (D22), so this proves
@@ -135,7 +123,7 @@ test.describe('Alerts — priority, tags & additional variables', {
         const suffix = Math.random().toString(36).substring(2, 8);
         const alertName = 'auto_prio_vars_' + suffix;
         createdAlertNames.push(alertName);
-        await openWizardOnAdvancedTab(page, pm, alertName);
+        await pm.alertsPage.openNewAlertOnAdvancedTab(alertName, TEST_STREAM);
 
         // Add one key/value variable on the Advanced tab.
         await pm.alertsPage.addAlertVariable('team', 'payments');
