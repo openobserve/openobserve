@@ -852,7 +852,7 @@ mod tests {
     async fn plan_with_every_rule(
         sql: &str,
         is_leader: bool,
-        streaming: bool,
+        source: Option<SliceSource>,
         use_index: bool,
     ) -> Result<Arc<dyn ExecutionPlan>> {
         let schema = every_rule_schema();
@@ -864,12 +864,12 @@ mod tests {
             .collect();
         let mut partitioned_file_lists = hashbrown::HashMap::new();
         partitioned_file_lists.insert(TableReference::from("t"), vec![]);
-        let streaming_aggs = streaming.then(|| {
+        let streaming_aggs = source.map(|source| {
             let id = "plan_with_every_rule".to_string();
             StreamingAggsSlice {
                 state: Arc::new(StreamingAggsState::new(id, String::new(), None, false)),
                 range: [0, 1],
-                source: SliceSource::Run(WindowFile::Skip),
+                source,
                 slice_only: false,
             }
         });
@@ -1023,18 +1023,32 @@ mod tests {
                     ORDER BY a.event_name LIMIT 21",
                 false,
             ),
+            // AI budget spend: the constant key is the secondary sort and there is no LIMIT
+            (
+                "SELECT event_name, SUM(value) AS total FROM t WHERE event_name = '500' \
+                    GROUP BY event_name ORDER BY total DESC, event_name",
+                true,
+            ),
         ];
+        let miss = SliceSource::Run(WindowFile::Skip);
+        let complete_hit = SliceSource::Cached(vec![]);
         let mut failures = vec![];
         for (sql, streamable) in queries {
             // Mirrors the partition admission, so a plan production never builds is not tested
             assert_eq!(admits_streaming_aggregate(sql).await, streamable, "{sql}");
+            let sources = if streamable {
+                vec![None, Some(miss.clone()), Some(complete_hit.clone())]
+            } else {
+                vec![None]
+            };
             for is_leader in [false, true] {
-                for streaming in [false, streamable] {
+                for source in &sources {
                     for use_index in [false, true] {
-                        let plan = plan_with_every_rule(sql, is_leader, streaming, use_index).await;
+                        let plan =
+                            plan_with_every_rule(sql, is_leader, source.clone(), use_index).await;
                         if let Err(e) = plan {
                             failures.push(format!(
-                                "leader={is_leader} streaming={streaming} index={use_index}: {sql}\n{e}"
+                                "leader={is_leader} streaming={source:?} index={use_index}: {sql}\n{e}"
                             ));
                         }
                     }
@@ -1047,7 +1061,10 @@ mod tests {
     #[tokio::test]
     async fn test_single_node_caches_streaming_aggregate_above_the_remote_scan() {
         let sql = "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name";
-        let plan = plan_with_every_rule(sql, false, true, false).await.unwrap();
+        let source = Some(SliceSource::Run(WindowFile::Skip));
+        let plan = plan_with_every_rule(sql, false, source, false)
+            .await
+            .unwrap();
 
         let mut cache_point_on_leader = false;
         plan.apply(|node| {
