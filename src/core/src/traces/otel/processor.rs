@@ -28,7 +28,7 @@ use config::{
         },
         traces::GenAiSpanRole,
     },
-    utils::{json, time::parse_timestamp_micro_from_value},
+    utils::{json, time::parse_str_to_time},
 };
 use db::model_pricing::CachedModelPricing;
 
@@ -85,7 +85,14 @@ const DERIVED_KEYS: &[&str] = &[
     GenAiExtensions::ROOT_AGENT_NAME,
     GenAiExtensions::ROOT_AGENT_ID,
     GenAiExtensions::USAGE_COST_STATUS,
+    GenAiExtensions::COMPLETION_START_TIME,
 ];
+
+const COMPLETION_START_TIME_SOURCE: &str = LangfuseAttributes::COMPLETION_START_TIME;
+
+static COMPLETION_START_TIME_FLAT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    config::utils::flatten::format_label_name_cow(COMPLETION_START_TIME_SOURCE).into_owned()
+});
 
 /// The stored columns of [`DERIVED_KEYS`] and [`COST_ATTRIBUTES`].
 static DERIVED_COLUMNS: std::sync::LazyLock<std::collections::HashSet<String>> =
@@ -105,6 +112,8 @@ pub struct SpanContext<'a> {
     pub name: &'a str,
     /// `start_time_unix_nano`; zero means unknown.
     pub start_nanos: u64,
+    /// `end_time_unix_nano`; zero means unknown.
+    pub end_nanos: u64,
     /// The span status is ERROR.
     pub is_error: bool,
 }
@@ -132,7 +141,8 @@ struct SpanExtractions {
     prompt_name: Option<String>,
     prompt_version: Option<String>,
     prompt_label: Option<String>,
-    completion_start_time: Option<i64>,
+    completion_start_ttft: Option<(i64, f64)>,
+    server_time_to_first_token: Option<f64>,
     tool_name: Option<String>,
     tool_call_id: Option<String>,
     tool_call_arguments: Option<json::Value>,
@@ -331,9 +341,22 @@ impl OtelIngestionProcessor {
                 .extract_session_id(span_attributes, resource_attributes)
         });
         let prompt = self.prompt_extractor.extract(span_attributes);
-        let completion_start_time = span_attributes
-            .get(LangfuseAttributes::COMPLETION_START_TIME)
-            .and_then(|v| parse_timestamp_micro_from_value(v).ok().map(|(ts, _)| ts));
+        let completion_start_ttft = span_attributes
+            .get(COMPLETION_START_TIME_SOURCE)
+            .or_else(|| span_attributes.get(COMPLETION_START_TIME_FLAT.as_str()))
+            .and_then(parse_positive_timestamp_nanos)
+            .and_then(|ct_ns| {
+                compute_ttft_from_completion_start(ct_ns, span.start_nanos, span.end_nanos)
+            });
+        let server_time_to_first_token = if completion_start_ttft.is_some() {
+            None
+        } else {
+            span_attributes
+                .get(GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN)
+                .or_else(|| span_attributes.get("gen_ai_server_time_to_first_token"))
+                .and_then(parse_finite_f64)
+                .and_then(|secs| validate_ttft_seconds(secs, span.start_nanos, span.end_nanos))
+        };
         let tool_name = profile
             .first_str(&view, profile.tool_name_keys)
             .or_else(|| self.tool_extractor.extract_tool_name(span_attributes));
@@ -370,7 +393,8 @@ impl OtelIngestionProcessor {
             prompt_name: prompt.name,
             prompt_version: prompt.version,
             prompt_label: prompt.label,
-            completion_start_time,
+            completion_start_ttft,
+            server_time_to_first_token,
             tool_name,
             tool_call_id,
             tool_call_arguments,
@@ -689,12 +713,21 @@ impl OtelIngestionProcessor {
             };
         }
 
-        // TTFT: convert microseconds → Float64 seconds.
-        if let Some(ct) = extracted.completion_start_time {
-            let ttfc_seconds = ct as f64 / 1_000_000.0;
+        if let Some((ct_us, ttfc_seconds)) = extracted.completion_start_ttft {
+            span_attributes.insert(
+                GenAiExtensions::COMPLETION_START_TIME.to_string(),
+                json::json!(ct_us),
+            );
             span_attributes.insert(
                 GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK.to_string(),
                 json::json!(ttfc_seconds),
+            );
+        } else if let Some(ttft_seconds) = extracted.server_time_to_first_token
+            && !has_time_to_first_chunk(span_attributes)
+        {
+            span_attributes.insert(
+                GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK.to_string(),
+                json::json!(ttft_seconds),
             );
         }
 
@@ -916,6 +949,165 @@ fn scrub_derived_objects(prefix: &str, map: &mut json::Map<String, json::Value>)
         }
         true
     });
+}
+
+fn scale_u64_to_nanos(v: u64) -> Option<u64> {
+    const BASE_MILLIS: u64 = 365 * 24 * 3600 * 1_000;
+    const BASE_MICROS: u64 = BASE_MILLIS * 1_000;
+    const BASE_NANOS: u64 = BASE_MICROS * 1_000;
+    if v == 0 {
+        return None;
+    }
+    if v > BASE_NANOS {
+        Some(v)
+    } else if v > BASE_MICROS {
+        v.checked_mul(1_000)
+    } else if v > BASE_MILLIS {
+        v.checked_mul(1_000_000)
+    } else {
+        v.checked_mul(1_000_000_000)
+    }
+}
+
+fn scale_f64_to_nanos(v: f64) -> Option<u64> {
+    if !v.is_finite() || v <= 0.0 {
+        return None;
+    }
+    let whole = v.trunc();
+    if whole >= u64::MAX as f64 {
+        return None;
+    }
+    let whole_u64 = whole as u64;
+    if whole_u64 == 0 {
+        let nanos = (v * 1_000_000_000.0).round();
+        return (1.0..u64::MAX as f64)
+            .contains(&nanos)
+            .then_some(nanos as u64);
+    }
+    let base_nanos = scale_u64_to_nanos(whole_u64)?;
+    let unit = base_nanos / whole_u64;
+    let frac_nanos = (v.fract() * unit as f64).round() as u64;
+    base_nanos.checked_add(frac_nanos)
+}
+
+fn parse_decimal_timestamp_nanos(s: &str) -> Option<u64> {
+    let unsigned = s.strip_prefix('+').unwrap_or(s);
+    let (int_part, frac_part) = unsigned.split_once('.')?;
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole: u64 = if int_part.is_empty() {
+        0
+    } else {
+        int_part.parse().ok()?
+    };
+    let (base_nanos, unit_digits): (u64, usize) = if whole == 0 {
+        (0, 9)
+    } else {
+        let base = scale_u64_to_nanos(whole)?;
+        let unit_digits = match base / whole {
+            1_000_000_000 => 9,
+            1_000_000 => 6,
+            1_000 => 3,
+            _ => 0,
+        };
+        (base, unit_digits)
+    };
+    let mut frac_nanos: u64 = 0;
+    if unit_digits > 0 {
+        let bytes = frac_part.as_bytes();
+        for idx in 0..unit_digits {
+            let digit = bytes.get(idx).map_or(0, |&b| u64::from(b - b'0'));
+            frac_nanos = frac_nanos * 10 + digit;
+        }
+    }
+    base_nanos.checked_add(frac_nanos).filter(|&ns| ns > 0)
+}
+
+/// Parses a strictly positive timestamp to Unix nanoseconds without mapping `0` to `Utc::now()`.
+fn parse_positive_timestamp_nanos(value: &json::Value) -> Option<u64> {
+    match value {
+        json::Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                scale_u64_to_nanos(u)
+            } else if n.as_i64().is_some() {
+                None
+            } else {
+                n.as_f64().and_then(scale_f64_to_nanos)
+            }
+        }
+        json::Value::String(raw) => {
+            let s = raw.trim().trim_matches('"').trim();
+            if s.is_empty() {
+                return None;
+            }
+            if let Ok(u) = s.parse::<u64>() {
+                return scale_u64_to_nanos(u);
+            }
+            if s.parse::<i64>().is_ok() {
+                return None;
+            }
+            if let Some(ns) = parse_decimal_timestamp_nanos(s) {
+                return Some(ns);
+            }
+            if let Ok(f) = s.parse::<f64>() {
+                return scale_f64_to_nanos(f);
+            }
+            let ns = parse_str_to_time(s).ok()?.timestamp_nanos_opt()?;
+            u64::try_from(ns).ok().filter(|&v| v > 0)
+        }
+        _ => None,
+    }
+}
+
+fn compute_ttft_from_completion_start(
+    completion_start_nanos: u64,
+    start_nanos: u64,
+    end_nanos: u64,
+) -> Option<(i64, f64)> {
+    if completion_start_nanos == 0 || start_nanos == 0 || end_nanos < start_nanos {
+        return None;
+    }
+    if !(start_nanos..=end_nanos).contains(&completion_start_nanos) {
+        return None;
+    }
+    let completion_start_us = i64::try_from(completion_start_nanos / 1_000).ok()?;
+    let ttft_seconds = (completion_start_nanos - start_nanos) as f64 / 1_000_000_000.0;
+    Some((completion_start_us, ttft_seconds))
+}
+
+fn validate_ttft_seconds(ttft_seconds: f64, start_nanos: u64, end_nanos: u64) -> Option<f64> {
+    if !ttft_seconds.is_finite() || ttft_seconds < 0.0 {
+        return None;
+    }
+    if start_nanos == 0 || end_nanos < start_nanos {
+        return None;
+    }
+    let duration_s = (end_nanos - start_nanos) as f64 / 1_000_000_000.0;
+    (ttft_seconds <= duration_s).then_some(ttft_seconds)
+}
+
+fn parse_finite_f64(value: &json::Value) -> Option<f64> {
+    let parsed = match value {
+        json::Value::Number(n) => n.as_f64(),
+        json::Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }?;
+    parsed.is_finite().then_some(parsed)
+}
+
+fn has_time_to_first_chunk(span_attributes: &HashMap<String, json::Value>) -> bool {
+    [
+        GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK,
+        "gen_ai_response_time_to_first_chunk",
+    ]
+    .into_iter()
+    .any(|key| span_attributes.get(key).is_some_and(|v| !v.is_null()))
 }
 
 /// A call always stores input, output and total, estimated or zero.
@@ -5118,5 +5310,366 @@ mod tests {
             );
             assert_eq!(cost(&agent), None);
         }
+    }
+
+    #[test]
+    fn ttft_from_completion_start_time_writes_delta_and_timestamp() {
+        let start_us: i64 = 1_700_000_000_000_000;
+        let start_nanos = (start_us as u64) * 1_000;
+        let end_nanos = start_nanos + 2_000_000_000;
+        let completion_us = start_us + 450_000;
+
+        for key in [
+            COMPLETION_START_TIME_SOURCE,
+            COMPLETION_START_TIME_FLAT.as_str(),
+        ] {
+            let mut span = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (key, json::json!(completion_us)),
+            ]);
+            process_ctx(
+                &mut span,
+                None,
+                SpanContext {
+                    start_nanos,
+                    end_nanos,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+
+            let ttft = get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK).unwrap();
+            assert!((ttft - 0.45).abs() < 1e-9, "{key}: {ttft}");
+            assert!(ttft < 10.0, "must be delta seconds, not epoch seconds");
+            assert_eq!(
+                get_i64(&span, GenAiExtensions::COMPLETION_START_TIME),
+                Some(completion_us),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn ttft_preserves_nanosecond_precision_and_bounds() {
+        let start_us: i64 = 1_704_067_200_000_000;
+        let start_nanos = (start_us as u64) * 1_000 + 900;
+        let end_nanos = start_nanos + 5_000_000_300;
+        let expected_ct = start_us + 250_000;
+
+        for (raw, expected_delta) in [
+            (json::json!("2024-01-01T00:00:00.250000900Z"), 0.25_f64),
+            (json::json!((expected_ct as u64) * 1_000 + 900), 0.25_f64),
+            (
+                json::json!(1_704_067_200.25_f64),
+                (250_000_000_u64 - 900) as f64 / 1_000_000_000.0,
+            ),
+        ] {
+            let mut span = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (COMPLETION_START_TIME_SOURCE, raw.clone()),
+            ]);
+            process_ctx(
+                &mut span,
+                None,
+                SpanContext {
+                    start_nanos,
+                    end_nanos,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+            let ttft = get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK).unwrap();
+            assert!((ttft - expected_delta).abs() < 1e-9, "{raw}: {ttft}");
+            assert_eq!(
+                get_i64(&span, GenAiExtensions::COMPLETION_START_TIME),
+                Some(expected_ct),
+                "{raw}"
+            );
+        }
+
+        let short_end = start_nanos + 300;
+        let inside_ns = start_nanos + 100;
+        let mut inside = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+            (COMPLETION_START_TIME_SOURCE, json::json!(inside_ns)),
+        ]);
+        process_ctx(
+            &mut inside,
+            None,
+            SpanContext {
+                start_nanos,
+                end_nanos: short_end,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        let ttft = get_f64(&inside, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK).unwrap();
+        assert!((ttft - 1e-7).abs() < 1e-12, "{ttft}");
+        assert_eq!(
+            get_i64(&inside, GenAiExtensions::COMPLETION_START_TIME),
+            Some((inside_ns / 1_000) as i64)
+        );
+
+        for outside_ns in [start_nanos - 1, short_end + 1] {
+            let mut outside = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (COMPLETION_START_TIME_SOURCE, json::json!(outside_ns)),
+            ]);
+            process_ctx(
+                &mut outside,
+                None,
+                SpanContext {
+                    start_nanos,
+                    end_nanos: short_end,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_f64(&outside, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+                None,
+                "{outside_ns}"
+            );
+            assert_eq!(
+                get_i64(&outside, GenAiExtensions::COMPLETION_START_TIME),
+                None,
+                "{outside_ns}"
+            );
+        }
+
+        // Exact decimal string parsing preserves 1ns resolution that lossy f64 truncates.
+        let exact_start = 1_704_067_200_000_000_000_u64;
+        let mut decimal_span = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+            (
+                COMPLETION_START_TIME_SOURCE,
+                json::json!("1704067200.000000001"),
+            ),
+        ]);
+        process_ctx(
+            &mut decimal_span,
+            None,
+            SpanContext {
+                start_nanos: exact_start,
+                end_nanos: exact_start + 10,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        let ttft = get_f64(&decimal_span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK).unwrap();
+        assert!((ttft - 1e-9).abs() < 1e-15, "{ttft}");
+        assert_eq!(
+            get_i64(&decimal_span, GenAiExtensions::COMPLETION_START_TIME),
+            Some(1_704_067_200_000_000)
+        );
+    }
+
+    #[test]
+    fn ttft_rejects_zero_null_and_out_of_bounds_without_writing_timestamp() {
+        let start_us: i64 = 1_700_000_000_000_000;
+        let start_nanos = (start_us as u64) * 1_000;
+        let end_nanos = start_nanos + 2_000_000_000;
+
+        let cases = [
+            (json::json!(0), start_nanos, end_nanos),
+            (json::json!("0"), start_nanos, end_nanos),
+            (json::json!("\"0\""), start_nanos, end_nanos),
+            (json::json!(0.0), start_nanos, end_nanos),
+            (json::json!(-500), start_nanos, end_nanos),
+            (json::json!(null), start_nanos, end_nanos),
+            (json::json!(""), start_nanos, end_nanos),
+            (json::json!(start_us - 1), start_nanos, end_nanos),
+            (json::json!(start_us + 2_000_001), start_nanos, end_nanos),
+            (json::json!(start_us + 500_000), 0, end_nanos),
+            (json::json!(start_us + 500_000), start_nanos, 0),
+            (
+                json::json!(start_us + 500_000),
+                start_nanos,
+                start_nanos - 1,
+            ),
+        ];
+
+        for (raw, s_ns, e_ns) in cases {
+            let mut span = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (COMPLETION_START_TIME_SOURCE, raw.clone()),
+            ]);
+            process_ctx(
+                &mut span,
+                None,
+                SpanContext {
+                    start_nanos: s_ns,
+                    end_nanos: e_ns,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+                None,
+                "case ({raw}, {s_ns}, {e_ns})"
+            );
+            assert_eq!(
+                get_i64(&span, GenAiExtensions::COMPLETION_START_TIME),
+                None,
+                "case ({raw}, {s_ns}, {e_ns})"
+            );
+        }
+
+        let mut spoofed = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+            (COMPLETION_START_TIME_SOURCE, json::json!(0)),
+            (GenAiExtensions::COMPLETION_START_TIME, json::json!(999)),
+            ("gen_ai_completion_start_time", json::json!(888)),
+            ("gen_ai", json::json!({"completion_start_time": 777})),
+        ]);
+        process_ctx(
+            &mut spoofed,
+            None,
+            SpanContext {
+                start_nanos,
+                end_nanos,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        assert_eq!(
+            get_i64(&spoofed, GenAiExtensions::COMPLETION_START_TIME),
+            None
+        );
+        assert!(!spoofed.contains_key("gen_ai_completion_start_time"));
+        assert!(
+            spoofed
+                .get("gen_ai")
+                .and_then(|v| v.get("completion_start_time"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn ttft_populates_from_otel_server_time_to_first_token_when_unset() {
+        let start_nanos: u64 = 1_700_000_000_000_000_000;
+        let end_nanos = start_nanos + 2_000_000_500;
+
+        for (key, value) in [
+            (
+                GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN,
+                json::json!(0.35),
+            ),
+            ("gen_ai_server_time_to_first_token", json::json!("0.35")),
+            (
+                GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN,
+                json::json!(2.0000005),
+            ),
+        ] {
+            let mut span = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (key, value.clone()),
+            ]);
+            process_ctx(
+                &mut span,
+                None,
+                SpanContext {
+                    start_nanos,
+                    end_nanos,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+            let ttft = get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK).unwrap();
+            let expected = parse_finite_f64(&value).unwrap();
+            assert!((ttft - expected).abs() < 1e-9, "{key}: {ttft}");
+        }
+
+        for invalid in [
+            json::json!(-0.1),
+            json::json!(2.000001),
+            json::json!(2.5),
+            json::json!(1.7e9),
+        ] {
+            let mut span = attrs(&[
+                ("gen_ai.operation.name", json::json!("chat")),
+                ("gen_ai.request.model", json::json!("gpt-4o")),
+                (GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN, invalid.clone()),
+            ]);
+            process_ctx(
+                &mut span,
+                None,
+                SpanContext {
+                    start_nanos,
+                    end_nanos,
+                    ..Default::default()
+                },
+                built_in_pricing(),
+            );
+            assert_eq!(
+                get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+                None,
+                "{invalid}"
+            );
+        }
+
+        let mut fallback = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+            (COMPLETION_START_TIME_SOURCE, json::json!(0)),
+            (
+                GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN,
+                json::json!(0.4),
+            ),
+        ]);
+        process_ctx(
+            &mut fallback,
+            None,
+            SpanContext {
+                start_nanos,
+                end_nanos,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        assert_eq!(
+            get_f64(&fallback, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+            Some(0.4)
+        );
+        assert_eq!(
+            get_i64(&fallback, GenAiExtensions::COMPLETION_START_TIME),
+            None
+        );
+
+        let mut span = attrs(&[
+            ("gen_ai.operation.name", json::json!("chat")),
+            ("gen_ai.request.model", json::json!("gpt-4o")),
+            (
+                GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK,
+                json::json!(0.2),
+            ),
+            (
+                GenAiAttributes::SERVER_TIME_TO_FIRST_TOKEN,
+                json::json!(0.9),
+            ),
+        ]);
+        process_ctx(
+            &mut span,
+            None,
+            SpanContext {
+                start_nanos,
+                end_nanos,
+                ..Default::default()
+            },
+            built_in_pricing(),
+        );
+        assert_eq!(
+            get_f64(&span, GenAiAttributes::RESPONSE_TIME_TO_FIRST_CHUNK),
+            Some(0.2)
+        );
     }
 }

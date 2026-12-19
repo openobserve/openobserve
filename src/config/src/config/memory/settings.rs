@@ -41,6 +41,7 @@ pub struct Memory {
     pub file_cache: FileCache,
     pub index: IndexCache,
     pub metrics: MetricsCache,
+    pub gen_ai_health: GenAiHealthCache,
     pub queue: MemoryQueue,
     pub self_reporting: SelfReportingBuffer,
     #[cfg(feature = "enterprise")]
@@ -191,6 +192,16 @@ pub struct MetricsCache {
         help = "Share of the memory budget for the PromQL result cache index on queriers and schedulers: an integer 0-100."
     )]
     pub result_ratio: u32,
+}
+
+#[derive(Serialize, EnvConfig, Default)]
+pub struct GenAiHealthCache {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_GEN_AI_HEALTH_CACHE",
+        default = 1,
+        help = "Share of the memory budget for the AI data health and unpriced models caches on queriers: an integer 0-100; 0 keeps nothing cached."
+    )]
+    pub ratio: u32,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -354,6 +365,7 @@ fn consumer_setting(
         MemoryConsumer::BloomFooterCache => memory.index.bloom_footer_ratio,
         MemoryConsumer::MetricsResultCache => memory.metrics.result_ratio,
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
+        MemoryConsumer::GenAiHealthCache => memory.gen_ai_health.ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
         MemoryConsumer::SelfReporting => memory.self_reporting.ratio,
         #[cfg(feature = "enterprise")]
@@ -610,6 +622,7 @@ mod tests {
             (BloomFooterCache, "1"),
             (MetricsResultCache, "1"),
             (IndexResultCache, "0"),
+            (GenAiHealthCache, "1"),
             (MemoryQueue, "1"),
             (SelfReporting, "5"),
             #[cfg(feature = "enterprise")]

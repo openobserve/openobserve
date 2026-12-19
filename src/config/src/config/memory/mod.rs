@@ -40,6 +40,7 @@ pub enum MemoryConsumer {
     BloomFooterCache,
     MetricsResultCache,
     IndexResultCache,
+    GenAiHealthCache,
     MemoryQueue,
     SelfReporting,
     #[cfg(feature = "enterprise")]
@@ -54,7 +55,7 @@ pub enum MemoryConsumer {
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 4 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 4 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -65,6 +66,7 @@ impl MemoryConsumer {
         MemoryConsumer::BloomFooterCache,
         MemoryConsumer::MetricsResultCache,
         MemoryConsumer::IndexResultCache,
+        MemoryConsumer::GenAiHealthCache,
         MemoryConsumer::MemoryQueue,
         MemoryConsumer::SelfReporting,
         #[cfg(feature = "enterprise")]
@@ -149,6 +151,11 @@ impl MemoryConsumer {
             MemoryConsumer::IndexResultCache => ConsumerSpec {
                 name: "index_result_cache",
                 ratio_env: "ZO_MEMORY_RATIO_INDEX_RESULT_CACHE",
+                ..spec
+            },
+            MemoryConsumer::GenAiHealthCache => ConsumerSpec {
+                name: "gen_ai_health_cache",
+                ratio_env: "ZO_MEMORY_RATIO_GEN_AI_HEALTH_CACHE",
                 ..spec
             },
             MemoryConsumer::MemoryQueue => ConsumerSpec {
@@ -838,14 +845,16 @@ mod tests {
         let budget = 16 * GB as u128 * 80 / 100;
         let share = |ratio: u128, sum: u128| (budget * ratio / sum) as usize;
         let querier = allocate(&inputs("querier", 16 * GB)).unwrap();
-        assert_eq!(quota(&querier, DataFusionPool), share(80, 102 + SR + MCP));
-        assert_eq!(quota(&querier, LabelCache), share(5, 102 + SR + MCP));
-        assert_eq!(quota(&querier, BloomFooterCache), share(1, 102 + SR + MCP));
+        assert_eq!(quota(&querier, DataFusionPool), share(80, 103 + SR + MCP));
+        assert_eq!(quota(&querier, LabelCache), share(5, 103 + SR + MCP));
+        assert_eq!(quota(&querier, BloomFooterCache), share(1, 103 + SR + MCP));
+        assert_eq!(quota(&querier, GenAiHealthCache), share(1, 103 + SR + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
         let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
         assert_eq!(quota(&ingester, MemTable), share(80, 130 + SR + MCP));
         assert_eq!(quota(&ingester, DataFusionPool), share(50, 130 + SR + MCP));
+        assert_eq!(quota(&ingester, GenAiHealthCache), 0);
     }
 
     #[test]
@@ -900,6 +909,7 @@ mod tests {
             LabelCache,
             BloomFooterCache,
             MetricsResultCache,
+            GenAiHealthCache,
         ];
         let mut all = vec![MemTable];
         all.extend(&querier);
@@ -1070,7 +1080,7 @@ mod tests {
         assert_eq!((label.ratio, label.source), (17, RatioSource::RatioEnv));
         assert_eq!(
             quota(&set, LabelCache),
-            (set.budget() as u128 * 17 / (114 + SR + MCP)) as usize
+            (set.budget() as u128 * 17 / (115 + SR + MCP)) as usize
         );
 
         let off = allocate(&with(base, LabelCache, "0", 0)).unwrap();
@@ -1078,7 +1088,7 @@ mod tests {
         assert_eq!(quota(&off, LabelCache), 0);
         assert_eq!(
             quota(&off, DataFusionPool),
-            (off.budget() as u128 * 80 / (97 + SR + MCP)) as usize
+            (off.budget() as u128 * 80 / (98 + SR + MCP)) as usize
         );
     }
 
@@ -1250,6 +1260,7 @@ mod tests {
             (BloomFooterCache, 0, 0, Scope::Process, false, ""),
             (MetricsResultCache, 0, 0, Scope::Process, false, ""),
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
+            (GenAiHealthCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
             (SelfReporting, 0, 0, Scope::Process, true, ""),
             #[cfg(feature = "enterprise")]

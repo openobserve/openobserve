@@ -40,6 +40,8 @@ use config::{
     },
     utils::{json, time::now_micros, util::get_trace_time_index_stream_name},
 };
+#[cfg(any(feature = "enterprise", test))]
+use futures::stream::FuturesUnordered;
 use futures::{StreamExt, TryStreamExt};
 use hashbrown::HashMap;
 use infra::errors::{Error, Result};
@@ -65,6 +67,8 @@ const EXPAND_WINDOW: i64 = DAY_MICROS;
 const SESSION_EXPAND_WINDOW: i64 = 7 * DAY_MICROS;
 const MAX_LOOKUP_KEYS: usize = 100;
 const LOOKUP_CONCURRENCY: usize = 8;
+#[cfg(any(feature = "enterprise", test))]
+const LOCATE_PARALLEL_WINDOWS: usize = 4;
 const AFFINITY_STREAMS: usize = 2;
 const LIST_MARGIN: i64 = 60 * 60 * 1_000_000;
 
@@ -210,6 +214,7 @@ struct TimerContext<'a> {
     key: &'a str,
     key_uuid_ts: Option<i64>,
     bounds: ScanBounds,
+    doc_time_min: Option<i64>,
     deadline: Instant,
 }
 
@@ -333,10 +338,68 @@ struct WindowHit {
     traces: Vec<(String, TraceTimeRange)>,
 }
 
+struct IndexSearchHits {
+    hits: Vec<json::Value>,
+    is_partial: bool,
+}
+
+#[derive(Clone, Copy)]
+struct WalkState {
+    clean_end: i64,
+    saw_partial: bool,
+}
+
 enum WindowResult {
     Hit(WindowHit),
     Miss,
+    PartialMiss,
     TimedOut,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+enum BatchOutcome {
+    Pending,
+    Hit {
+        range: TraceTimeRange,
+        covered: CoveredRange,
+        traces: Vec<(String, TraceTimeRange)>,
+    },
+    AllMiss,
+    TimedOut,
+    Error(Error),
+}
+
+/// Cancels an in-flight backend search when its probe future is dropped early or times out.
+struct AbortQueryGuard {
+    org_id: String,
+    trace_id: String,
+    armed: bool,
+}
+
+impl AbortQueryGuard {
+    fn new(org_id: &str, trace_id: &str) -> Self {
+        Self {
+            org_id: org_id.to_string(),
+            trace_id: trace_id.to_string(),
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for AbortQueryGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        cancel_index_search(
+            std::mem::take(&mut self.org_id),
+            std::mem::take(&mut self.trace_id),
+        );
+    }
 }
 
 struct StripScan {
@@ -367,6 +430,305 @@ fn locate_batch_sizes() -> impl Iterator<Item = i64> {
         .map(|days| days.saturating_mul(DAY_MICROS))
 }
 
+fn locate_windows(scan_start: i64, scan_end: i64) -> Vec<(i64, i64)> {
+    let mut windows = Vec::new();
+    let mut cursor = scan_end;
+    for batch_size in locate_batch_sizes() {
+        if cursor <= scan_start {
+            break;
+        }
+        let start = cursor.saturating_sub(batch_size).max(scan_start);
+        if start >= cursor {
+            break;
+        }
+        windows.push((start, cursor));
+        cursor = start;
+    }
+    windows
+}
+
+fn clamp_hard_start(hard_start: i64, doc_time_min: Option<i64>) -> i64 {
+    match doc_time_min {
+        Some(min_ts) if min_ts > 0 => hard_start.max(min_ts),
+        _ => hard_start,
+    }
+}
+
+fn index_stream_doc_time_min(org_id: &str, index_stream: &str) -> Option<i64> {
+    // Partial stats before initial load could hide older files behind a newly flushed one.
+    if !infra::cache::stats::is_loaded() {
+        return None;
+    }
+    let stats = infra::cache::stats::get_stream_stats(org_id, index_stream, StreamType::Metadata);
+    (stats.doc_time_min > 0).then_some(stats.doc_time_min)
+}
+
+fn cancel_index_search(org_id: String, trace_id: String) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    handle.spawn(async move {
+        #[cfg(feature = "enterprise")]
+        let _ = search_service::query_manager::cancel_query(&org_id, &trace_id).await;
+        #[cfg(not(feature = "enterprise"))]
+        search_service::query_manager::abort_trace_family(&org_id, &trace_id).await;
+    });
+}
+
+/// Resolves the newest-first prefix of a parallel batch once the earliest hit is certain.
+#[cfg(any(feature = "enterprise", test))]
+fn resolve_batch_outcome(
+    chunk: &[(i64, i64)],
+    slots: &mut [Option<Result<WindowResult>>],
+    walk: &mut WalkState,
+) -> BatchOutcome {
+    let mut clean_end = walk.clean_end;
+    let mut saw_partial = walk.saw_partial;
+    for (idx, &(start, _)) in chunk.iter().enumerate() {
+        if slots[idx].is_none() {
+            return BatchOutcome::Pending;
+        }
+        match slots[idx].as_ref() {
+            Some(Ok(WindowResult::Miss)) => continue,
+            // A partial-empty window cannot prove absence, so stop right coverage before it.
+            Some(Ok(WindowResult::PartialMiss)) => {
+                saw_partial = true;
+                clean_end = start;
+                continue;
+            }
+            _ => {}
+        }
+        walk.clean_end = clean_end;
+        walk.saw_partial = saw_partial;
+        return match slots[idx].take() {
+            Some(Err(err)) => BatchOutcome::Error(err),
+            Some(Ok(WindowResult::TimedOut)) => BatchOutcome::TimedOut,
+            // Return only the newest hit so `expand()` determines completeness deterministically.
+            Some(Ok(WindowResult::Hit(hit))) => BatchOutcome::Hit {
+                range: hit.range,
+                covered: CoveredRange {
+                    start,
+                    end: clean_end,
+                },
+                traces: hit.traces,
+            },
+            _ => unreachable!("None, Miss, and PartialMiss are handled above"),
+        };
+    }
+    walk.clean_end = clean_end;
+    walk.saw_partial = saw_partial;
+    BatchOutcome::AllMiss
+}
+
+#[cfg(any(not(feature = "enterprise"), test))]
+async fn probe_locate_windows_sequential<F, Fut>(
+    windows: &[(i64, i64)],
+    walk: &mut WalkState,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: &F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    for &(start, end) in windows {
+        stats.locate_rounds += 1;
+        match probe(start, end).await? {
+            WindowResult::Hit(hit) => {
+                collect_traces(collector, hit.traces);
+                return Ok(Some((
+                    hit.range,
+                    CoveredRange {
+                        start,
+                        end: walk.clean_end,
+                    },
+                )));
+            }
+            WindowResult::Miss => {}
+            WindowResult::PartialMiss => {
+                walk.saw_partial = true;
+                walk.clean_end = start;
+            }
+            WindowResult::TimedOut => {
+                stats.timed_out = true;
+                return Ok(None);
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Probes the newest window alone to avoid fan-out on recent hits, then parallelizes older misses.
+#[cfg(any(feature = "enterprise", test))]
+async fn probe_locate_windows_leading_first<F, Fut>(
+    windows: &[(i64, i64)],
+    walk: &mut WalkState,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: &F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    let Some((&(first_start, first_end), rest)) = windows.split_first() else {
+        return Ok(None);
+    };
+    stats.locate_rounds += 1;
+    match probe(first_start, first_end).await? {
+        WindowResult::Hit(hit) => {
+            collect_traces(collector, hit.traces);
+            return Ok(Some((
+                hit.range,
+                CoveredRange {
+                    start: first_start,
+                    end: walk.clean_end,
+                },
+            )));
+        }
+        WindowResult::TimedOut => {
+            stats.timed_out = true;
+            return Ok(None);
+        }
+        WindowResult::PartialMiss => {
+            walk.saw_partial = true;
+            walk.clean_end = first_start;
+        }
+        WindowResult::Miss => {}
+    }
+    probe_locate_windows_parallel(rest, walk, stats, collector, probe).await
+}
+
+#[cfg(any(feature = "enterprise", test))]
+async fn probe_locate_windows_parallel<F, Fut>(
+    windows: &[(i64, i64)],
+    walk: &mut WalkState,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: &F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    for chunk in windows.chunks(LOCATE_PARALLEL_WINDOWS) {
+        let mut slots: Vec<Option<Result<WindowResult>>> = (0..chunk.len()).map(|_| None).collect();
+        let mut in_flight: FuturesUnordered<_> = chunk
+            .iter()
+            .enumerate()
+            .map(|(idx, &(start, end))| {
+                let fut = probe(start, end);
+                async move { (idx, fut.await) }
+            })
+            .collect();
+        while let Some((idx, outcome)) = in_flight.next().await {
+            stats.locate_rounds += 1;
+            slots[idx] = Some(outcome);
+            match resolve_batch_outcome(chunk, &mut slots, walk) {
+                BatchOutcome::Pending => {}
+                BatchOutcome::Hit {
+                    range,
+                    covered,
+                    traces,
+                } => {
+                    collect_traces(collector, traces);
+                    return Ok(Some((range, covered)));
+                }
+                BatchOutcome::AllMiss => break,
+                BatchOutcome::TimedOut => {
+                    stats.timed_out = true;
+                    return Ok(None);
+                }
+                BatchOutcome::Error(err) => return Err(err),
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(feature = "enterprise")]
+async fn probe_walk_pass<F, Fut>(
+    windows: &[(i64, i64)],
+    leading_first: bool,
+    walk: &mut WalkState,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: &F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    if leading_first {
+        probe_locate_windows_leading_first(windows, walk, stats, collector, probe).await
+    } else {
+        probe_locate_windows_parallel(windows, walk, stats, collector, probe).await
+    }
+}
+
+// OSS `abort_trace_family` is a no-op, so fan-out would leak uncancelled queries.
+#[cfg(not(feature = "enterprise"))]
+async fn probe_walk_pass<F, Fut>(
+    windows: &[(i64, i64)],
+    leading_first: bool,
+    walk: &mut WalkState,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: &F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    let _ = leading_first;
+    probe_locate_windows_sequential(windows, walk, stats, collector, probe).await
+}
+
+async fn locate_walk_back<F, Fut>(
+    scan_start: i64,
+    scan_end: i64,
+    doc_time_min: Option<i64>,
+    stats: &mut TimerStats,
+    collector: &mut HashMap<String, TraceTimeRange>,
+    probe: F,
+) -> Result<Option<(TraceTimeRange, CoveredRange)>>
+where
+    F: Fn(i64, i64) -> Fut,
+    Fut: Future<Output = Result<WindowResult>>,
+{
+    let fast_start = clamp_hard_start(scan_start, doc_time_min).min(scan_end);
+    let fast_windows = locate_windows(fast_start, scan_end);
+    let mut walk = WalkState {
+        clean_end: scan_end,
+        saw_partial: false,
+    };
+    if let Some(found) =
+        probe_walk_pass(&fast_windows, true, &mut walk, stats, collector, &probe).await?
+    {
+        return Ok(Some(found));
+    }
+    if stats.timed_out || fast_start <= scan_start {
+        stats.timed_out |= walk.saw_partial;
+        return Ok(None);
+    }
+    // Cached `doc_time_min` can lag late spans; fall back to authoritative coverage on miss.
+    let fallback_windows = locate_windows(scan_start, fast_start);
+    let found = probe_walk_pass(
+        &fallback_windows,
+        fast_windows.is_empty(),
+        &mut walk,
+        stats,
+        collector,
+        &probe,
+    )
+    .await?;
+    if found.is_none() {
+        stats.timed_out |= walk.saw_partial;
+    }
+    Ok(found)
+}
+
 fn probe_range(candidate: i64, expand_window: i64, scan_start: i64, scan_end: i64) -> CoveredRange {
     CoveredRange {
         start: candidate.saturating_sub(expand_window).max(scan_start),
@@ -381,7 +743,7 @@ async fn search_index_window(
     start_time: i64,
     end_time: i64,
     deadline: Instant,
-) -> Result<Option<Vec<json::Value>>> {
+) -> Result<Option<IndexSearchHits>> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Ok(None);
@@ -392,15 +754,24 @@ async fn search_index_window(
         .with_timeout(remaining.as_secs().max(1) as i64)
         .with_search_type(SearchEventType::UI);
     let internal_trace_id = config::ider::generate_trace_id();
+    let mut abort_guard = AbortQueryGuard::new(org_id, &internal_trace_id);
     let search = search_service::search(
         SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)
             .with_cache(CacheMode::Use)
             .with_range_limit(RangeLimit::Skip),
     );
     match tokio::time::timeout(remaining, search).await {
-        Ok(response) => response
-            .map(|response| Some(response.hits))
-            .map_err(|e| Error::Message(format!("query trace time index: {e}"))),
+        Ok(response) => {
+            abort_guard.disarm();
+            response
+                .map(|response| {
+                    Some(IndexSearchHits {
+                        hits: response.hits,
+                        is_partial: response.is_partial,
+                    })
+                })
+                .map_err(|e| Error::Message(format!("query trace time index: {e}")))
+        }
         Err(_) => Ok(None),
     }
 }
@@ -434,14 +805,14 @@ async fn query_window(
         quote_identifier(context.kind.column()),
         quote_sql_string(context.key),
     );
-    let Some(hits) =
+    let Some(result) =
         search_index_window(context.org_id, sql, start_time, end_time, context.deadline).await?
     else {
         return Ok(WindowResult::TimedOut);
     };
     let mut range: Option<TraceTimeRange> = None;
-    let mut traces = Vec::with_capacity(hits.len());
-    for hit in &hits {
+    let mut traces = Vec::with_capacity(result.hits.len());
+    for hit in &result.hits {
         let Some((trace_id, trace_range)) = parse_hit_range(hit, "trace_id") else {
             continue;
         };
@@ -450,6 +821,7 @@ async fn query_window(
     }
     match range {
         Some(range) => Ok(WindowResult::Hit(WindowHit { range, traces })),
+        None if result.is_partial => Ok(WindowResult::PartialMiss),
         None => Ok(WindowResult::Miss),
     }
 }
@@ -473,7 +845,7 @@ async fn query_batch_window(
         column,
         active.iter().map(|&index| params.run.keys[index].as_str()),
     );
-    let Some(hits) = search_index_window(
+    let Some(result) = search_index_window(
         params.run.org_id,
         sql,
         start_time,
@@ -484,8 +856,11 @@ async fn query_batch_window(
     else {
         return Ok(None);
     };
-    let mut rows = Vec::with_capacity(hits.len());
-    for hit in &hits {
+    if result.is_partial && result.hits.is_empty() {
+        return Ok(None);
+    }
+    let mut rows = Vec::with_capacity(result.hits.len());
+    for hit in &result.hits {
         let Some((key, range)) = parse_hit_range(hit, column) else {
             continue;
         };
@@ -538,6 +913,7 @@ async fn locate(
     }
     let expand_window = context.kind.expand_window();
     let mut seen = HashSet::new();
+    let mut saw_partial = false;
     for candidate in candidates {
         if !seen.insert(candidate) {
             continue;
@@ -555,6 +931,7 @@ async fn locate(
                 return Ok(Some((hit.range, CoveredRange { start, end })));
             }
             WindowResult::Miss => {}
+            WindowResult::PartialMiss => saw_partial = true,
             WindowResult::TimedOut => {
                 stats.timed_out = true;
                 return Ok(None);
@@ -562,28 +939,19 @@ async fn locate(
         }
     }
 
-    let mut cursor = context.bounds.scan_end;
-    for batch_size in locate_batch_sizes() {
-        if cursor <= context.bounds.scan_start {
-            break;
-        }
-        let start = cursor
-            .saturating_sub(batch_size)
-            .max(context.bounds.scan_start);
-        stats.locate_rounds += 1;
-        match query_window(context, start, cursor).await? {
-            WindowResult::Hit(hit) => {
-                collect_traces(collector, hit.traces);
-                return Ok(Some((hit.range, CoveredRange { start, end: cursor })));
-            }
-            WindowResult::Miss => cursor = start,
-            WindowResult::TimedOut => {
-                stats.timed_out = true;
-                return Ok(None);
-            }
-        }
+    let found = locate_walk_back(
+        context.bounds.scan_start,
+        context.bounds.scan_end,
+        context.doc_time_min,
+        stats,
+        collector,
+        |start, end| query_window(context, start, end),
+    )
+    .await?;
+    if found.is_none() && saw_partial {
+        stats.timed_out = true;
     }
-    Ok(None)
+    Ok(found)
 }
 
 async fn expand(
@@ -607,6 +975,11 @@ async fn expand(
                 collect_traces(collector, hit.traces);
             }
             WindowResult::Miss => {}
+            WindowResult::PartialMiss => {
+                // Stop left expansion without aborting right expansion when time remains.
+                stats.timed_out = true;
+                break;
+            }
             WindowResult::TimedOut => {
                 stats.timed_out = true;
                 return Ok(range);
@@ -628,7 +1001,7 @@ async fn expand(
                 collect_traces(collector, hit.traces);
             }
             WindowResult::Miss => {}
-            WindowResult::TimedOut => {
+            WindowResult::PartialMiss | WindowResult::TimedOut => {
                 stats.timed_out = true;
                 return Ok(range);
             }
@@ -839,6 +1212,7 @@ async fn query_inner(
         key: params.key,
         key_uuid_ts,
         bounds,
+        doc_time_min: index_stream_doc_time_min(params.org_id, &index_stream),
         deadline: params.deadline,
     };
     let mut traces = HashMap::new();
@@ -1085,9 +1459,10 @@ async fn resolve_scan_bounds(
     if !cfg.common.trace_time_index_enabled {
         return Ok(None);
     }
-    let mut hard_start = infra::db::trace_time_index::get_or_create_coverage_start()
+    let coverage_start = infra::db::trace_time_index::get_or_create_coverage_start()
         .await
         .map_err(|e| Error::Message(format!("read trace time index coverage marker: {e}")))?;
+    let mut hard_start = coverage_start;
     if let Some(floor) = hard_start_floor {
         hard_start = hard_start.max(floor);
     }
@@ -1853,6 +2228,7 @@ mod tests {
                 hard_start: 0,
                 hard_end: EXPAND_WINDOW * 20,
             },
+            doc_time_min: None,
             deadline: Instant::now(),
         };
         let mut stats = TimerStats::default();
@@ -2150,5 +2526,430 @@ mod tests {
         })
         .await;
         assert_eq!(answer.err(), Some(outage));
+    }
+
+    #[tokio::test]
+    async fn doc_time_min_bounds_fast_path_and_falls_back_on_stale_miss() {
+        use std::sync::{Arc, Mutex};
+
+        let coverage = 10 * DAY_MICROS;
+        let end = 80 * DAY_MICROS;
+        assert_eq!(clamp_hard_start(coverage, None), coverage);
+        assert_eq!(clamp_hard_start(coverage, Some(0)), coverage);
+        assert_eq!(clamp_hard_start(coverage, Some(-5)), coverage);
+        assert_eq!(clamp_hard_start(coverage, Some(5 * DAY_MICROS)), coverage);
+
+        let doc_min = 76 * DAY_MICROS;
+        let clamped = clamp_hard_start(coverage, Some(doc_min));
+        assert_eq!(clamped, doc_min);
+        let windows = locate_windows(clamped, end);
+        assert_eq!(
+            windows,
+            vec![
+                (79 * DAY_MICROS, 80 * DAY_MICROS),
+                (77 * DAY_MICROS, 79 * DAY_MICROS),
+                (76 * DAY_MICROS, 77 * DAY_MICROS),
+            ]
+        );
+
+        // Hit inside [doc_time_min, end] stops without scanning before doc_time_min.
+        let probed = Arc::new(Mutex::new(Vec::new()));
+        let hit_in_fast = TraceTimeRange {
+            start_time: 76 * DAY_MICROS + 10,
+            end_time: 76 * DAY_MICROS + 20,
+        };
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let found = locate_walk_back(
+            coverage,
+            end,
+            Some(doc_min),
+            &mut stats,
+            &mut collector,
+            |start, stop| {
+                let probed = Arc::clone(&probed);
+                async move {
+                    probed.lock().unwrap().push((start, stop));
+                    if (start..stop).contains(&hit_in_fast.start_time) {
+                        Ok(WindowResult::Hit(WindowHit {
+                            range: hit_in_fast,
+                            traces: vec![("t-fast".to_string(), hit_in_fast)],
+                        }))
+                    } else {
+                        Ok(WindowResult::Miss)
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let (range, covered) = found.expect("fast-path hit");
+        assert_eq!(range, hit_in_fast);
+        assert_eq!((covered.start, covered.end), (76 * DAY_MICROS, end));
+        assert!(
+            probed
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|&(start, _)| start >= doc_min)
+        );
+
+        // Stale doc_time_min missing a late older span falls back to authoritative coverage.
+        let late_span = TraceTimeRange {
+            start_time: 20 * DAY_MICROS,
+            end_time: 20 * DAY_MICROS + 50,
+        };
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let found = locate_walk_back(
+            coverage,
+            end,
+            Some(doc_min),
+            &mut stats,
+            &mut collector,
+            |start, stop| async move {
+                if (start..stop).contains(&late_span.start_time) {
+                    Ok(WindowResult::Hit(WindowHit {
+                        range: late_span,
+                        traces: vec![("t-late".to_string(), late_span)],
+                    }))
+                } else {
+                    Ok(WindowResult::Miss)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let (range, covered) = found.expect("authoritative fallback hit");
+        assert_eq!(range, late_span);
+        assert_eq!(covered.end, end);
+        assert!(covered.start <= late_span.start_time);
+        assert!(collector.contains_key("t-late"));
+    }
+
+    #[tokio::test]
+    async fn locate_probes_first_window_sequentially_before_parallel_walk_back() {
+        use std::sync::{Arc, atomic::AtomicUsize};
+
+        let end = 200 * DAY_MICROS;
+        let windows = locate_windows(0, end);
+        assert!(windows.len() >= 6);
+        let first_start = windows[0].0;
+
+        // Recent hit in window 0 must launch only that single window with zero fan-out.
+        let launched = Arc::new(AtomicUsize::new(0));
+        let recent_hit = TraceTimeRange {
+            start_time: first_start + 10,
+            end_time: first_start + 20,
+        };
+        let mut walk = WalkState {
+            clean_end: end,
+            saw_partial: false,
+        };
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let found = probe_locate_windows_leading_first(
+            &windows,
+            &mut walk,
+            &mut stats,
+            &mut collector,
+            &|start, _| {
+                let launched = Arc::clone(&launched);
+                async move {
+                    launched.fetch_add(1, Ordering::SeqCst);
+                    if start == first_start {
+                        Ok(WindowResult::Hit(WindowHit {
+                            range: recent_hit,
+                            traces: vec![("t-recent".to_string(), recent_hit)],
+                        }))
+                    } else {
+                        Ok(WindowResult::Miss)
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let (range, covered) = found.expect("window 0 hit");
+        assert_eq!(range, recent_hit);
+        assert_eq!((covered.start, covered.end), (first_start, end));
+        assert_eq!(launched.load(Ordering::SeqCst), 1);
+
+        // After window 0 misses, older windows fan out 4-way and stop before chunk 1.
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let launched = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Barrier::new(LOCATE_PARALLEL_WINDOWS));
+        let mut walk = WalkState {
+            clean_end: end,
+            saw_partial: false,
+        };
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let hit_range = TraceTimeRange {
+            start_time: windows[3].0 + 10,
+            end_time: windows[3].0 + 20,
+        };
+        let target_start = windows[3].0;
+
+        let found = probe_locate_windows_leading_first(
+            &windows,
+            &mut walk,
+            &mut stats,
+            &mut collector,
+            &|start, _| {
+                let active = Arc::clone(&active);
+                let peak = Arc::clone(&peak);
+                let launched = Arc::clone(&launched);
+                let barrier = Arc::clone(&barrier);
+                async move {
+                    launched.fetch_add(1, Ordering::SeqCst);
+                    if start == first_start {
+                        return Ok(WindowResult::Miss);
+                    }
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    barrier.wait().await;
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    if start == target_start {
+                        Ok(WindowResult::Hit(WindowHit {
+                            range: hit_range,
+                            traces: vec![("t-old".to_string(), hit_range)],
+                        }))
+                    } else {
+                        Ok(WindowResult::Miss)
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        let (range, covered) = found.expect("hit in parallel batch 0");
+        assert_eq!(range, hit_range);
+        assert_eq!((covered.start, covered.end), (target_start, end));
+        assert_eq!(peak.load(Ordering::SeqCst), LOCATE_PARALLEL_WINDOWS);
+        assert_eq!(launched.load(Ordering::SeqCst), 1 + LOCATE_PARALLEL_WINDOWS);
+        assert!(collector.contains_key("t-old"));
+    }
+
+    #[tokio::test]
+    async fn parallel_locate_returns_only_newest_hit_and_cancels_remaining_probes() {
+        use std::sync::{Arc, atomic::AtomicUsize};
+
+        struct CancelCounter {
+            cancelled: Arc<AtomicUsize>,
+            armed: bool,
+        }
+
+        impl Drop for CancelCounter {
+            fn drop(&mut self) {
+                if self.armed {
+                    self.cancelled.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        let end = 200 * DAY_MICROS;
+        let windows = locate_windows(0, end);
+        let first_start = windows[0].0;
+        let newer_start = windows[1].0;
+        let older_start = windows[2].0;
+        let newer_hit = TraceTimeRange {
+            start_time: newer_start + 5,
+            end_time: newer_start + 15,
+        };
+        let older_hit = TraceTimeRange {
+            start_time: older_start + 5,
+            end_time: older_start + 15,
+        };
+
+        let cancelled = Arc::new(AtomicUsize::new(0));
+        let all_started = Arc::new(tokio::sync::Barrier::new(LOCATE_PARALLEL_WINDOWS));
+        let older_done = Arc::new(tokio::sync::Notify::new());
+        let mut walk = WalkState {
+            clean_end: end,
+            saw_partial: false,
+        };
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let found = probe_locate_windows_leading_first(
+            &windows,
+            &mut walk,
+            &mut stats,
+            &mut collector,
+            &|start, _| {
+                let cancelled = Arc::clone(&cancelled);
+                let all_started = Arc::clone(&all_started);
+                let older_done = Arc::clone(&older_done);
+                async move {
+                    let mut guard = CancelCounter {
+                        cancelled,
+                        armed: true,
+                    };
+                    if start == first_start {
+                        guard.armed = false;
+                        return Ok(WindowResult::Miss);
+                    }
+                    all_started.wait().await;
+                    if start == newer_start {
+                        // Finish after older_start so an older hit is already buffered in slots.
+                        older_done.notified().await;
+                        tokio::task::yield_now().await;
+                        guard.armed = false;
+                        Ok(WindowResult::Hit(WindowHit {
+                            range: newer_hit,
+                            traces: vec![("t-new".to_string(), newer_hit)],
+                        }))
+                    } else if start == older_start {
+                        guard.armed = false;
+                        older_done.notify_one();
+                        Ok(WindowResult::Hit(WindowHit {
+                            range: older_hit,
+                            traces: vec![("t-old".to_string(), older_hit)],
+                        }))
+                    } else {
+                        std::future::pending::<()>().await;
+                        unreachable!()
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        let (range, covered) = found.expect("newer hit wins");
+        // Must return only the newest hit without merging the completed older hit.
+        assert_eq!(range, newer_hit);
+        assert_eq!((covered.start, covered.end), (newer_start, end));
+        assert!(collector.contains_key("t-new"));
+        assert!(!collector.contains_key("t-old"));
+        // Pending probes in the same chunk must be dropped immediately on early return.
+        assert_eq!(cancelled.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn partial_empty_window_preserves_right_expansion_and_marks_timeout() {
+        let end = 100 * DAY_MICROS;
+        let windows = locate_windows(0, end);
+        let w0_start = windows[0].0;
+        let w1_start = windows[1].0;
+        let w2_start = windows[2].0;
+        let hit = TraceTimeRange {
+            start_time: w2_start + 10,
+            end_time: w2_start + 20,
+        };
+
+        // Window 0 partial-empty + window 1 clean miss + window 2 hit: covered.end stops at
+        // w0_start.
+        let probe = |start: i64, _| async move {
+            if start == w0_start {
+                Ok(WindowResult::PartialMiss)
+            } else if start == w2_start {
+                Ok(WindowResult::Hit(WindowHit {
+                    range: hit,
+                    traces: vec![("t-hit".to_string(), hit)],
+                }))
+            } else {
+                Ok(WindowResult::Miss)
+            }
+        };
+
+        let mut walk_par = WalkState {
+            clean_end: end,
+            saw_partial: false,
+        };
+        let mut stats_par = TimerStats::default();
+        let mut col_par = HashMap::new();
+        let (_, cov_par) = probe_locate_windows_leading_first(
+            &windows,
+            &mut walk_par,
+            &mut stats_par,
+            &mut col_par,
+            &probe,
+        )
+        .await
+        .unwrap()
+        .expect("parallel hit");
+        assert_eq!((cov_par.start, cov_par.end), (w2_start, w0_start));
+
+        let mut walk_seq = WalkState {
+            clean_end: end,
+            saw_partial: false,
+        };
+        let mut stats_seq = TimerStats::default();
+        let mut col_seq = HashMap::new();
+        let (_, cov_seq) = probe_locate_windows_sequential(
+            &windows,
+            &mut walk_seq,
+            &mut stats_seq,
+            &mut col_seq,
+            &probe,
+        )
+        .await
+        .unwrap()
+        .expect("sequential hit");
+        assert_eq!((cov_seq.start, cov_seq.end), (w2_start, w0_start));
+
+        // Partial-empty window with no hits anywhere must mark timed_out rather than NotFound.
+        let mut stats_miss = TimerStats::default();
+        let mut col_miss = HashMap::new();
+        let none = locate_walk_back(
+            0,
+            end,
+            None,
+            &mut stats_miss,
+            &mut col_miss,
+            |start, _| async move {
+                if start == w1_start {
+                    Ok(WindowResult::PartialMiss)
+                } else {
+                    Ok(WindowResult::Miss)
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert!(none.is_none());
+        assert!(stats_miss.timed_out);
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn oss_locate_walk_back_runs_sequentially() {
+        use std::sync::{Arc, atomic::AtomicUsize};
+
+        let end = 60 * DAY_MICROS;
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut stats = TimerStats::default();
+        let mut collector = HashMap::new();
+        let found = locate_walk_back(0, end, None, &mut stats, &mut collector, |_, _| {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            async move {
+                let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(cur, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                active.fetch_sub(1, Ordering::SeqCst);
+                Ok(WindowResult::Miss)
+            }
+        })
+        .await
+        .unwrap();
+        assert!(found.is_none());
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn abort_query_guard_disarms_and_handles_missing_runtime() {
+        let mut disarmed = AbortQueryGuard::new("org", "trace-1");
+        disarmed.disarm();
+        assert!(!disarmed.armed);
+        drop(disarmed);
+
+        let armed = AbortQueryGuard::new("org", "trace-2");
+        assert!(armed.armed);
+        drop(armed);
     }
 }
