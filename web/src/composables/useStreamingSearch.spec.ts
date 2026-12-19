@@ -251,6 +251,58 @@ describe("useHttpStreaming", () => {
       );
     });
 
+    it("appends lightweight=true on traces/latest_stream only when requested", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 500,
+        json: vi.fn().mockResolvedValue({ message: "x" }),
+        body: new MockReadableStream() as any,
+      });
+
+      await httpStreaming.fetchQueryDataWithHttpStream(
+        {
+          queryReq: {
+            stream_name: "default",
+            filter: "",
+            start_time: 10,
+            end_time: 20,
+            from: 0,
+            size: 25,
+            lightweight: true,
+          },
+          type: "traces",
+          traceId: "trace-lw-1",
+          org_id: "test-org",
+        },
+        mockHandlers,
+      );
+      await flushPromises();
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        expect.stringContaining("/default/traces/latest_stream?"),
+        expect.anything(),
+      );
+      expect(mockFetch.mock.calls.at(-1)[0]).toContain("&lightweight=true");
+
+      await httpStreaming.fetchQueryDataWithHttpStream(
+        {
+          queryReq: {
+            stream_name: "default",
+            filter: "",
+            start_time: 10,
+            end_time: 20,
+            from: 0,
+            size: 25,
+          },
+          type: "traces",
+          traceId: "trace-lw-2",
+          org_id: "test-org",
+        },
+        mockHandlers,
+      );
+      await flushPromises();
+      expect(mockFetch.mock.calls.at(-1)[0]).not.toContain("lightweight=true");
+    });
+
     it("should throw an error when the stream connection fails", async () => {
       vi.spyOn(httpStreaming, "onError");
 

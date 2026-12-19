@@ -17,11 +17,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { computed } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
+import { purgeAllQueries } from "@/composables/query/queryClient";
 
 const findRelatedTelemetry = vi.fn();
 const search = vi.fn();
 const metricsQueryRange = vi.fn();
 const metricsQuery = vi.fn();
+const fetchQueryDataWithHttpStream = vi.fn();
+const cancelStreamQueryBasedOnRequestId = vi.fn();
 
 vi.mock("vuex", () => ({
   useStore: () => ({
@@ -41,6 +44,13 @@ vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
 vi.mock("@/composables/useServiceCorrelation", () => ({
   useServiceCorrelation: () => ({ findRelatedTelemetry }),
 }));
+vi.mock("@/composables/useStreamingSearch", () => ({
+  default: () => ({
+    fetchQueryDataWithHttpStream: (...args: unknown[]) => fetchQueryDataWithHttpStream(...args),
+    cancelStreamQueryBasedOnRequestId: (...args: unknown[]) =>
+      cancelStreamQueryBasedOnRequestId(...args),
+  }),
+}));
 vi.mock("@/services/search", () => ({
   default: {
     search: (...args: unknown[]) => search(...args),
@@ -49,7 +59,7 @@ vi.mock("@/services/search", () => ({
   },
 }));
 
-import TraceLanes from "./TraceLanes.vue";
+import TraceLanes, { clearTraceLanesCache } from "./TraceLanes.vue";
 
 const S = 1_000_000_000; // ns per second
 const START_S = 1793230296.5;
@@ -57,6 +67,7 @@ const END_S = 1793230329.95;
 
 const spans = (extra: Record<string, unknown> = {}) => [
   {
+    trace_id: "trace-1",
     span_id: "root",
     reference_parent_span_id: "",
     start_time: START_S * S,
@@ -84,11 +95,14 @@ const mountLanes = (spanList = spans()) =>
 
 describe("TraceLanes", () => {
   beforeEach(() => {
+    clearTraceLanesCache();
     accessState.value = { allowed: true, visible: true };
     findRelatedTelemetry.mockReset();
     search.mockReset();
     metricsQueryRange.mockReset();
     metricsQuery.mockReset();
+    fetchQueryDataWithHttpStream.mockReset();
+    cancelStreamQueryBasedOnRequestId.mockReset();
   });
 
   it("shows the locked row where the feature is offered but not entitled", async () => {
@@ -142,7 +156,7 @@ describe("TraceLanes", () => {
     );
   });
 
-  it("samples log lines from both ends of the window, each line once", async () => {
+  it("samples log lines from both ends via _search_stream (not one-shot _search), each line once", async () => {
     findRelatedTelemetry.mockResolvedValue({
       correlationData: {
         related_streams: {
@@ -153,18 +167,37 @@ describe("TraceLanes", () => {
     });
     const early = { _timestamp: (START_S + 1) * 1_000_000, message: "start" };
     const late = { _timestamp: (END_S - 1) * 1_000_000, message: "end" };
-    search.mockImplementation(({ query }: { query: { query: { sql: string } } }) =>
-      Promise.resolve({
-        data: { hits: query.query.sql.endsWith("ASC") ? [early, late] : [late] },
-      }),
+    fetchQueryDataWithHttpStream.mockImplementation(
+      (
+        req: { queryReq: { query: { sql: string; size: number } } },
+        handlers: {
+          data: (p: unknown, r: unknown) => void;
+          complete: () => void;
+        },
+      ) => {
+        const hits = req.queryReq.query.sql.endsWith("ASC") ? [early, late] : [late];
+        handlers.data(req, {
+          type: "search_response_hits",
+          content: { results: { hits } },
+        });
+        handlers.complete();
+      },
     );
     const wrapper = mountLanes();
     await flushPromises();
 
-    const sqls = search.mock.calls.map(([arg]) => arg.query.query.sql as string);
+    expect(search).not.toHaveBeenCalled();
+    const sqls = fetchQueryDataWithHttpStream.mock.calls.map(
+      ([req]) => req.queryReq.query.sql as string,
+    );
     expect(sqls.some((sql) => sql.endsWith("ASC"))).toBe(true);
     expect(sqls.some((sql) => sql.endsWith("DESC"))).toBe(true);
-    expect(search.mock.calls.every(([arg]) => arg.query.query.size === 100)).toBe(true);
+    expect(
+      fetchQueryDataWithHttpStream.mock.calls.every(
+        ([req]) =>
+          req.type === "search" && req.pageType === "logs" && req.queryReq.query.size === 100,
+      ),
+    ).toBe(true);
     expect(wrapper.findAll('[data-test="trace-lane-log-tick"]')).toHaveLength(2);
     // The span sidebar asks over the same window with the same options, so one answer serves both.
     expect(findRelatedTelemetry.mock.calls[0].slice(4)).toEqual([
@@ -172,8 +205,44 @@ describe("TraceLanes", () => {
         start: Math.floor((START_S * S) / 1000) - 300_000_000,
         end: Math.floor((END_S * S) / 1000) + 300_000_000,
       },
-      { orByName: true },
+      { orByName: true, signal: expect.any(AbortSignal) },
     ]);
+  });
+
+  it("deduplicates concurrent instances on the same trace and purges cache on logout", async () => {
+    let resolveCorr!: (v: unknown) => void;
+    findRelatedTelemetry.mockImplementation(() => new Promise((r) => (resolveCorr = r)));
+    metricsQueryRange.mockResolvedValue({ data: { data: { result: [] } } });
+    metricsQuery.mockResolvedValue({ data: { data: { result: [] } } });
+
+    const w1 = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    const w2 = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    expect(findRelatedTelemetry).toHaveBeenCalledTimes(1);
+    expect(metricsQueryRange).toHaveBeenCalledTimes(1);
+
+    // Unmounting one subscriber leaves the shared request alive for the remaining subscriber.
+    const sharedSignal = metricsQueryRange.mock.calls[0][0].signal as AbortSignal;
+    w1.unmount();
+    expect(sharedSignal.aborted).toBe(false);
+
+    resolveCorr(null);
+    await flushPromises();
+    expect(w2.find('[data-test="trace-lanes-empty"]').exists()).toBe(true);
+
+    // Re-mounting within TTL hits the cache with zero additional calls.
+    const w3 = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    await flushPromises();
+    expect(findRelatedTelemetry).toHaveBeenCalledTimes(1);
+    w2.unmount();
+    w3.unmount();
+
+    // Logout purge drops the cache so the next mount fetches fresh data.
+    purgeAllQueries();
+    findRelatedTelemetry.mockResolvedValueOnce(null);
+    const w4 = mountLanes(spans({ k8s_pod_name: "api-0" }));
+    await flushPromises();
+    expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+    w4.unmount();
   });
 
   it("shows the restart inside the axis when the scrape grid puts the rise after the spans", async () => {
@@ -205,5 +274,99 @@ describe("TraceLanes", () => {
     expect(left).toBeGreaterThan(0);
     expect(left).toBeLessThanOrEqual(100);
     expect(marker.classes()).not.toContain("bg-error-600");
+  });
+
+  it("does not reuse correlation across steps sharing a service when span fields differ", async () => {
+    findRelatedTelemetry.mockResolvedValue({ correlationData: null });
+    const w1 = mountLanes(spans({ span_id: "step-a", k8s_pod_name: "pod-a" }));
+    const w2 = mountLanes(spans({ span_id: "step-b", k8s_pod_name: "pod-b" }));
+    await flushPromises();
+
+    expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+    w1.unmount();
+    w2.unmount();
+  });
+
+  it("drops purged in-flight lane results and does not emit pod-state after cache purge", async () => {
+    let resolveCorr!: (v: unknown) => void;
+    findRelatedTelemetry.mockReturnValueOnce(new Promise((r) => (resolveCorr = r)));
+    metricsQueryRange.mockResolvedValue({
+      data: {
+        data: {
+          result: [
+            {
+              values: [
+                [START_S, "0"],
+                [END_S, "1"],
+              ],
+            },
+          ],
+        },
+      },
+    });
+    metricsQuery.mockResolvedValue({ data: { data: { result: [] } } });
+
+    const wrapper = mountLanes(spans({ k8s_pod_name: "api-purge" }));
+    purgeAllQueries();
+    resolveCorr({ correlationData: null });
+    await flushPromises();
+
+    expect(wrapper.emitted("pod-state")).toBeFalsy();
+    wrapper.unmount();
+  });
+
+  it("does not cache lanes when the streaming log query ends partially", async () => {
+    findRelatedTelemetry.mockResolvedValue({
+      correlationData: {
+        related_streams: {
+          logs: [{ stream_name: "app_logs", filters: { service_name: "api" } }],
+          metrics: [],
+        },
+      },
+    });
+    fetchQueryDataWithHttpStream.mockImplementation((_req: unknown, callbacks: any) => {
+      callbacks.complete?.({}, { partial: true });
+    });
+
+    const w1 = mountLanes();
+    await flushPromises();
+    const firstMountCalls = fetchQueryDataWithHttpStream.mock.calls.length;
+    expect(firstMountCalls).toBeGreaterThan(0);
+    w1.unmount();
+
+    const w2 = mountLanes();
+    await flushPromises();
+    expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(firstMountCalls * 2);
+    w2.unmount();
+  });
+
+  it("passes AbortSignal to findRelatedTelemetry and aborts on unmount, and reloads on span attribute change", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    findRelatedTelemetry.mockImplementationOnce(
+      (
+        _ctx: unknown,
+        _t: unknown,
+        _m: unknown,
+        _s: unknown,
+        _w: unknown,
+        opts?: { signal?: AbortSignal },
+      ) => {
+        capturedSignal = opts?.signal;
+        return new Promise(() => {});
+      },
+    );
+    const w = mountLanes(spans({ k8s_pod_name: "pod-1" }));
+    expect(capturedSignal?.aborted).toBe(false);
+    w.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    findRelatedTelemetry.mockResolvedValue({ correlationData: null });
+    const wReload = mountLanes(spans({ k8s_pod_name: "pod-initial" }));
+    await flushPromises();
+    const callsBefore = findRelatedTelemetry.mock.calls.length;
+    await wReload.setProps({ spans: spans({ k8s_pod_name: "pod-updated" }) });
+    await flushPromises();
+    expect(findRelatedTelemetry.mock.calls.length).toBeGreaterThan(callsBefore);
+    wReload.unmount();
   });
 });

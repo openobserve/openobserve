@@ -200,6 +200,7 @@ const sessions = {
     endTime,
     from = 0,
     size = 1000,
+    preview,
     timeout,
     signal,
     traceparent,
@@ -211,6 +212,7 @@ const sessions = {
     endTime: number;
     from?: number;
     size?: number;
+    preview?: boolean;
     timeout?: number;
     signal?: AbortSignal;
     traceparent?: string;
@@ -222,6 +224,7 @@ const sessions = {
       start_time: String(startTime),
       end_time: String(endTime),
     });
+    if (preview) params.set("preview", "true");
     if (timeout) params.set("timeout", String(timeout));
     const url = `/api/${orgId}/${encodeURIComponent(
       streamName,

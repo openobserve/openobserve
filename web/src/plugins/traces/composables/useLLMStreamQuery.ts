@@ -158,15 +158,29 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
     /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving. */
-    opts: { rejectIncomplete?: boolean } = {},
+    queryOpts: { rejectIncomplete?: boolean; signal?: AbortSignal } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
+      if (queryOpts.signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const orgId = store.state.selectedOrganization.identifier;
       const traceId = generateTraceContext().traceId;
       activeTraceIds.add(traceId);
       let incomplete = false;
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
       const step = createStreamingHits();
+
+      const onAbort = () => {
+        activeTraceIds.delete(traceId);
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
+        if (opts.cancelOnServer) cancelQueriesOnServer(orgId, [traceId]);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      queryOpts.signal?.addEventListener("abort", onAbort, { once: true });
+      const detachAbort = () => queryOpts.signal?.removeEventListener("abort", onAbort);
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -190,7 +204,7 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
           pageType,
           searchType: "ui",
           traceId,
-          org_id: store.state.selectedOrganization.identifier,
+          org_id: orgId,
         },
         {
           data: (_payload: any, response: any) => {
@@ -211,12 +225,14 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             }
           },
           error: (_payload: any, response: any) => {
+            detachAbort();
             activeTraceIds.delete(traceId);
             reject(streamQueryError(response));
           },
           complete: (_payload: any, end?: StreamEnd) => {
+            detachAbort();
             activeTraceIds.delete(traceId);
-            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
+            if (queryOpts.rejectIncomplete && (incomplete || end?.partial === true)) {
               reject(new IncompleteSearchError("Incomplete stream search"));
               return;
             }

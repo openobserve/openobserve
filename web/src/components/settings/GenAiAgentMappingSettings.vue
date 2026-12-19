@@ -742,7 +742,7 @@ const loadConfig = async () => {
     // fresh org sees the real default fields in the boxes (not empty
     // placeholders) and can edit + save them to org settings. Mirrors the
     // correlation settings pattern (server value → editable field → save → DB).
-    const saved = await genAiAgentMappingService.get(orgId.value);
+    const saved = await genAiAgentMappingService.get(orgId.value, { force: true });
     setReadRules(saved);
     if (isConfigEmpty(saved)) {
       try {

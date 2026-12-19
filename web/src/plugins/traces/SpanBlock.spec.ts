@@ -733,10 +733,10 @@ describe("SpanBlock", () => {
   });
 
   describe("span-block-select-trigger click", () => {
-    it("should emit selectSpan when select trigger div is clicked", async () => {
+    it("should emit selectSpan exactly once when select trigger div is clicked", async () => {
       const trigger = wrapper.find('[data-test="span-block-select-trigger"]');
       await trigger.trigger("click");
-      expect(wrapper.emitted("selectSpan")).toBeTruthy();
+      expect(wrapper.emitted("selectSpan")).toHaveLength(1);
       expect(wrapper.emitted("selectSpan")![0]).toEqual([mockSpan.spanId]);
     });
   });

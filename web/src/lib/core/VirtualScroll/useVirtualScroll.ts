@@ -2,6 +2,7 @@
 
 import {
   computed,
+  onBeforeUnmount,
   onMounted,
   ref,
   toValue,
@@ -32,6 +33,16 @@ export interface UseVirtualScrollOptions {
   dynamicRowHeight?: Ref<boolean>;
   /** Keep the scroll element's offset stable while measured row heights change (a delegated scroller also holds content above the list). */
   preserveScrollOffsetOnRowResize?: MaybeRefOrGetter<boolean>;
+  /** Stable key per item so dynamic heights stay bound to the item across sort/filter/prepend. */
+  getItemKey?: (index: number) => string | number;
+}
+
+export function pxToRem(px: number): string {
+  const rootPx =
+    typeof window !== "undefined" && typeof getComputedStyle === "function"
+      ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      : 16;
+  return `${px / rootPx}rem`;
 }
 
 /**
@@ -48,12 +59,13 @@ export function useVirtualScroll(options: UseVirtualScrollOptions) {
     estimateSize = 40,
     overscan = 5,
     preserveScrollOffsetOnRowResize,
+    getItemKey,
   } = options;
 
   const dynamicRowHeight = options.dynamicRowHeight ?? ref(false);
 
   const scrollMargin = ref(0);
-  const measuredHeights = ref<Record<number, number>>({});
+  let marginResizeObserver: ResizeObserver | null = null;
 
   /**
    * Recompute scrollMargin when using an external scroll target.
@@ -69,42 +81,63 @@ export function useVirtualScroll(options: UseVirtualScrollOptions) {
     }
     const parentRect = parent.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
-    scrollMargin.value = parentRect.top - targetRect.top + target.scrollTop;
+    const next = parentRect.top - targetRect.top + target.scrollTop;
+    if (next !== scrollMargin.value) {
+      scrollMargin.value = next;
+    }
+  }
+
+  function observeMarginLayout() {
+    marginResizeObserver?.disconnect();
+    marginResizeObserver = null;
+    const target = scrollTarget?.value;
+    const parent = parentRef.value;
+    if (!target || !parent || typeof ResizeObserver === "undefined") return;
+    marginResizeObserver = new ResizeObserver(() => updateScrollMargin());
+    marginResizeObserver.observe(target);
+    if (target.firstElementChild && target.firstElementChild !== parent) {
+      marginResizeObserver.observe(target.firstElementChild);
+    }
+    if (parent.parentElement && parent.parentElement !== target) {
+      marginResizeObserver.observe(parent.parentElement);
+    }
   }
 
   onMounted(() => {
     updateScrollMargin();
+    observeMarginLayout();
   });
 
-  // Update scrollMargin whenever the external target changes.
+  onBeforeUnmount(() => {
+    marginResizeObserver?.disconnect();
+    marginResizeObserver = null;
+  });
+
+  // Track both parentRef (may mount asynchronously after loading) and scrollTarget.
   if (scrollTarget) {
-    watch(scrollTarget, () => updateScrollMargin());
+    watch(
+      [parentRef, scrollTarget],
+      () => {
+        updateScrollMargin();
+        observeMarginLayout();
+      },
+      { flush: "post" },
+    );
   }
 
   const virtualizerOptions = computed(() => {
     const base: Record<string, any> = {
       count: items.value.length,
       getScrollElement: () => (scrollTarget?.value as HTMLElement | null) ?? parentRef.value,
-      estimateSize: dynamicRowHeight.value
-        ? (index: number) => measuredHeights.value[index] || estimateSize
-        : () => estimateSize,
+      estimateSize: () => estimateSize,
       overscan,
       scrollMargin: scrollMargin.value,
+      ...(getItemKey ? { getItemKey } : {}),
     };
 
     if (dynamicRowHeight.value && typeof window !== "undefined") {
       base.indexAttribute = "data-virtual-index";
-      base.measureElement = (element: HTMLElement) => {
-        const height = (element as HTMLElement).getBoundingClientRect().height;
-        const index = parseInt(
-          (element as HTMLElement).getAttribute("data-virtual-index") ?? "",
-          10,
-        );
-        if (!isNaN(index)) {
-          measuredHeights.value[index] = height;
-        }
-        return height;
-      };
+      base.measureElement = (element: HTMLElement) => element.getBoundingClientRect().height;
     }
 
     return base as any;
@@ -162,6 +195,7 @@ export function useVirtualScroll(options: UseVirtualScrollOptions) {
     totalSize,
     visibleRange,
     scrollMargin,
+    updateScrollMargin,
     scrollToIndex,
     scrollToTop,
     measure,

@@ -19,6 +19,7 @@ import { useStore } from "vuex";
 import { omit } from "lodash-es";
 import { featureState } from "@/utils/featureGate";
 import { queryClient } from "@/composables/query/queryClient";
+import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { correlationQuery } from "@/services/service_streams.queries";
 import serviceStreamsApi from "@/services/service_streams";
 import settingsApi from "@/services/settings";
@@ -27,6 +28,7 @@ import type {
   ServiceMetadata,
   FieldAlias,
   CorrelationRequest,
+  CorrelationResponse,
   StreamInfo,
 } from "@/services/service_streams";
 import type {
@@ -152,6 +154,7 @@ export function useServiceCorrelation() {
   ): Promise<CorrelationResult | null> {
     error.value = null;
     noMatch.value = false;
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     // Identity config and _correlate are correlation APIs; a locked license would 403 both.
     if (featureState(store.state.zoConfig?.features, "correlation") === "locked") return null;
 
@@ -167,6 +170,7 @@ export function useServiceCorrelation() {
         loadSemanticGroups(),
         loadIdentityConfig(orgIdentifier.value),
       ]);
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
       if (semanticGroups.length === 0) {
         error.value = gt("traces.noSemanticGroupsAvailable");
@@ -200,6 +204,7 @@ export function useServiceCorrelation() {
           end_time: window?.end,
           ...(checkData && window ? { check_data: true, check_streams: checkStreams } : {}),
         };
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         // A data check is its caller's own request, so one caller's abort never ends another's.
         if (correlationRequest.check_data) {
           const answer = await serviceStreamsApi.correlate(
@@ -209,12 +214,29 @@ export function useServiceCorrelation() {
           );
           return answer.data ?? null;
         }
-        return queryClient.fetchQuery(correlationQuery(orgIdentifier.value, correlationRequest));
+        const query = correlationQuery(orgIdentifier.value, correlationRequest);
+        if (signal) {
+          const state = queryClient.getQueryState<CorrelationResponse | null>(query.queryKey);
+          if (state?.data && Date.now() - state.dataUpdatedAt < LIVE_STALE_TIME) {
+            return state.data;
+          }
+          const answer = await serviceStreamsApi.correlate(
+            orgIdentifier.value,
+            correlationRequest,
+            signal,
+          );
+          const data = answer.data ?? null;
+          if (!signal.aborted && data) {
+            queryClient.setQueryData(query.queryKey, data);
+          }
+          return data;
+        }
+        return queryClient.fetchQuery(query);
       };
 
       let correlationData = await ask(dimensions, allDimensions);
       const recordService = allDimensions[SERVICE_GROUP_ID];
-      const byName = !correlationData && orByName && !!recordService;
+      const byName = !signal?.aborted && !correlationData && orByName && !!recordService;
       if (byName) {
         const named = { [SERVICE_GROUP_ID]: recordService };
         correlationData = await ask(named, named);

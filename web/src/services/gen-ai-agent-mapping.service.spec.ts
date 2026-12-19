@@ -15,8 +15,13 @@ vi.mock("./http", () => ({
   }),
 }));
 
-import genAiAgentMappingService, { HARNESS_STRIP_BATCH } from "./gen-ai-agent-mapping.service";
+import genAiAgentMappingService, {
+  clearGenAiAgentMappingCache,
+  HARNESS_STRIP_BATCH,
+} from "./gen-ai-agent-mapping.service";
 import analytics from "./product_analytics";
+import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { purgeAllQueries, purgeOrgQueries } from "@/composables/query/queryClient";
 
 describe("listAgents", () => {
   it("surfaces env and version", async () => {
@@ -306,5 +311,147 @@ describe("stripHarness", () => {
     expect(postMock).toHaveBeenCalledTimes(2);
     expect(postMock.mock.calls[1][1].texts).toEqual(texts.slice(HARNESS_STRIP_BATCH));
     expect(out.map((r) => r.text)).toEqual(texts.map((t) => t.toUpperCase()));
+  });
+});
+
+describe("get — org-scoped cache and purge", () => {
+  beforeEach(() => {
+    getMock.mockReset();
+    putMock.mockReset();
+    clearGenAiAgentMappingCache();
+    vi.useRealTimers();
+  });
+
+  it("caches per org within TTL and keeps separate entries per org", async () => {
+    getMock
+      .mockResolvedValueOnce({ data: { agent_name_fields: ["org_a_field"] } })
+      .mockResolvedValueOnce({ data: { agent_name_fields: ["org_b_field"] } });
+
+    const a1 = await genAiAgentMappingService.get("org-a");
+    const a2 = await genAiAgentMappingService.get("org-a");
+    const b1 = await genAiAgentMappingService.get("org-b");
+
+    expect(a1.agent_name_fields).toEqual(["org_a_field"]);
+    expect(a2.agent_name_fields).toEqual(["org_a_field"]);
+    expect(b1.agent_name_fields).toEqual(["org_b_field"]);
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("deduplicates concurrent in-flight requests for the same org", async () => {
+    let resolveReq!: (v: unknown) => void;
+    getMock.mockReturnValueOnce(new Promise((r) => (resolveReq = r)));
+
+    const p1 = genAiAgentMappingService.get("org-dedupe");
+    const p2 = genAiAgentMappingService.get("org-dedupe");
+    resolveReq({ data: { session_title: "first_request" } });
+    const [r1, r2] = await Promise.all([p1, p2]);
+
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(r1.session_title).toBe("first_request");
+    expect(r2.session_title).toBe("first_request");
+  });
+
+  it("refreshes the cache on save and clears it on org switch or logout purge", async () => {
+    getMock.mockResolvedValueOnce({ data: { agent_name_fields: ["old"] } });
+    await genAiAgentMappingService.get("org-purge");
+
+    putMock.mockResolvedValueOnce({ data: { agent_name_fields: ["updated"] } });
+    await genAiAgentMappingService.save("org-purge", {
+      ...genAiAgentMappingService.emptyConfig(),
+      agent_name_fields: ["updated"],
+    });
+    const afterSave = await genAiAgentMappingService.get("org-purge");
+    expect(afterSave.agent_name_fields).toEqual(["updated"]);
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    purgeOrgQueries("org-purge");
+    getMock.mockResolvedValueOnce({ data: { agent_name_fields: ["after-org-switch"] } });
+    const afterOrg = await genAiAgentMappingService.get("org-purge");
+    expect(afterOrg.agent_name_fields).toEqual(["after-org-switch"]);
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    purgeAllQueries();
+    getMock.mockResolvedValueOnce({ data: { agent_name_fields: ["after-logout"] } });
+    const afterLogout = await genAiAgentMappingService.get("org-purge");
+    expect(afterLogout.agent_name_fields).toEqual(["after-logout"]);
+    expect(getMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("caches permanent 404/403 responses until TTL expiry while retrying transient 500s", async () => {
+    vi.useFakeTimers();
+    const notFound = Object.assign(new Error("not found"), { response: { status: 404 } });
+    getMock.mockRejectedValueOnce(notFound);
+    await expect(genAiAgentMappingService.get("oss-org")).rejects.toBe(notFound);
+    await expect(genAiAgentMappingService.get("oss-org")).rejects.toBe(notFound);
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(NORMAL_STALE_TIME + 1);
+    getMock.mockResolvedValueOnce({ data: { agent_name_fields: ["now-enabled"] } });
+    const recovered = await genAiAgentMappingService.get("oss-org");
+    expect(recovered.agent_name_fields).toEqual(["now-enabled"]);
+    expect(getMock).toHaveBeenCalledTimes(2);
+
+    const transient = Object.assign(new Error("boom"), { response: { status: 500 } });
+    getMock.mockRejectedValueOnce(transient).mockResolvedValueOnce({ data: {} });
+    await expect(genAiAgentMappingService.get("flaky-org")).rejects.toBe(transient);
+    await genAiAgentMappingService.get("flaky-org");
+    expect(getMock).toHaveBeenCalledTimes(4);
+    vi.useRealTimers();
+  });
+
+  it("prevents an older in-flight GET from overwriting a newer save and prevents post-purge PUT from repopulating cache", async () => {
+    let resolveGet!: (v: unknown) => void;
+    getMock.mockReturnValueOnce(new Promise((r) => (resolveGet = r)));
+    putMock.mockResolvedValueOnce({ data: { agent_name_fields: ["saved_field"] } });
+
+    const pendingGet = genAiAgentMappingService.get("org-race");
+    await genAiAgentMappingService.save("org-race", {
+      ...genAiAgentMappingService.emptyConfig(),
+      agent_name_fields: ["saved_field"],
+    });
+    resolveGet({ data: { agent_name_fields: ["stale_field"] } });
+    await pendingGet;
+
+    const current = await genAiAgentMappingService.get("org-race");
+    expect(current.agent_name_fields).toEqual(["saved_field"]);
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    let resolvePut!: (v: unknown) => void;
+    putMock.mockReturnValueOnce(new Promise((r) => (resolvePut = r)));
+    const pendingPut = genAiAgentMappingService.save("org-race", {
+      ...genAiAgentMappingService.emptyConfig(),
+      agent_name_fields: ["post_purge_field"],
+    });
+    purgeAllQueries();
+    resolvePut({ data: { agent_name_fields: ["post_purge_field"] } });
+    await pendingPut;
+
+    getMock.mockResolvedValueOnce({ data: { agent_name_fields: ["fresh_after_purge"] } });
+    const afterPurge = await genAiAgentMappingService.get("org-race");
+    expect(afterPurge.agent_name_fields).toEqual(["fresh_after_purge"]);
+    expect(getMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("prevents a GET started mid-PUT from overwriting the saved config", async () => {
+    let resolvePut!: (v: unknown) => void;
+    let resolveMidGet!: (v: unknown) => void;
+    putMock.mockReturnValueOnce(new Promise((r) => (resolvePut = r)));
+    getMock.mockReturnValueOnce(new Promise((r) => (resolveMidGet = r)));
+
+    const pendingPut = genAiAgentMappingService.save("org-mid-put", {
+      ...genAiAgentMappingService.emptyConfig(),
+      agent_name_fields: ["saved_v2"],
+    });
+    const pendingMidGet = genAiAgentMappingService.get("org-mid-put");
+
+    resolvePut({ data: { agent_name_fields: ["saved_v2"] } });
+    await pendingPut;
+
+    resolveMidGet({ data: { agent_name_fields: ["stale_v1"] } });
+    await pendingMidGet;
+
+    const current = await genAiAgentMappingService.get("org-mid-put");
+    expect(current.agent_name_fields).toEqual(["saved_v2"]);
+    expect(getMock).toHaveBeenCalledTimes(1);
   });
 });

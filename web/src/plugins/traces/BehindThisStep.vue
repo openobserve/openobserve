@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ sentence }}
     </div>
     <TraceLanes
+      v-if="showLanes"
       :spans="subtree"
       :stream-name="timeline.streamName.value"
       :axis-start-us="step.startUs"
@@ -36,7 +37,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @open-logs="timeline.openLogsAt($event.spanId, $event.timestampUs)"
       @pod-state="podState = $event"
     />
-    <div>
+    <div class="flex flex-wrap items-center gap-2">
+      <OButton
+        v-if="correlationAccess.visible"
+        variant="outline"
+        size="xs"
+        :icon-left="showLanes ? 'expand-more' : 'chevron-right'"
+        data-test="behind-this-step-lanes-toggle"
+        @click="showLanes = !showLanes"
+      >
+        {{ t("requestTimeline.logsAndMetrics") }}
+      </OButton>
       <OButton
         variant="outline"
         size="xs"
@@ -53,6 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, defineAsyncComponent, inject, ref } from "vue";
 import { useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import {
   attributionSentence,
   REQUEST_TIMELINE_KEY,
@@ -73,7 +85,9 @@ const POD_SENTENCE: Record<PodState, I18nKey> = {
 };
 
 const { t } = useI18nTyped();
+const correlationAccess = useLockedAffordance("correlation");
 const timeline = inject(REQUEST_TIMELINE_KEY, null);
+const showLanes = ref(false);
 const podState = ref<{ pod: string; state: PodState } | null>(null);
 
 const subtree = computed(() => subtreeOf(timeline?.spans.value ?? [], props.step.spanId));

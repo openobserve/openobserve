@@ -40,16 +40,18 @@ vi.mock("vuex", async (importOriginal) => {
 // ---------------------------------------------------------------------------
 
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mount, VueWrapper, config } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper, config } from "@vue/test-utils";
 import { computed } from "vue";
 import i18n from "@/locales";
+import awsConfig from "@/aws-exports";
 
 import ThreadToolCalls from "./ThreadToolCalls.vue";
 import ThreadView from "./ThreadView.vue";
 import { attributeSteps, REQUEST_TIMELINE_KEY } from "./timeAttribution";
 
-// The lanes query correlation and metrics; the strip's own logic is under test here.
+// `__esModule` is load-bearing: BehindThisStep reaches TraceLanes through defineAsyncComponent.
 vi.mock("./TraceLanes.vue", () => ({
+  __esModule: true,
   default: { name: "TraceLanes", template: '<div data-test="trace-lanes-stub" />' },
 }));
 
@@ -765,6 +767,25 @@ describe("ThreadView", () => {
       expect(timeline.openInWaterfall).toHaveBeenCalledWith("tool-x");
     });
 
+    it("defers TraceLanes mounting inside BehindThisStep until explicitly toggled", async () => {
+      const prevEnterprise = awsConfig.isEnterprise;
+      awsConfig.isEnterprise = "true";
+      try {
+        mountWithTimeline([llm, failed]);
+        await flushPromises();
+        expect(wrapper.find('[data-test="trace-lanes-stub"]').exists()).toBe(false);
+        const toggleBtn = wrapper.find('[data-test="behind-this-step-lanes-toggle"]');
+        expect(toggleBtn.exists()).toBe(true);
+        await toggleBtn.trigger("click");
+        await vi.waitFor(async () => {
+          await flushPromises();
+          expect(wrapper.find('[data-test="trace-lanes-stub"]').exists()).toBe(true);
+        });
+      } finally {
+        awsConfig.isEnterprise = prevEnterprise;
+      }
+    });
+
     it("leaves a quick, healthy turn alone", () => {
       mountWithTimeline([llm]);
       expect(wrapper.find('[data-test^="behind-this-step"]').exists()).toBe(false);
@@ -773,6 +794,21 @@ describe("ThreadView", () => {
     it("shows nothing outside the trace view", () => {
       wrapper = mountThreadView({ spans: [llm, failed] });
       expect(wrapper.find('[data-test^="behind-this-step"]').exists()).toBe(false);
+    });
+  });
+
+  describe("virtualization for long threads", () => {
+    it("switches to virtualized rendering when thread has more than 30 turns", () => {
+      const manySpans = Array.from({ length: 45 }, (_, i) =>
+        makeLLMSpan({
+          trace_id: `trace-${i}`,
+          span_id: `span-${i}`,
+          start_time: BASE_TIME_NS + i * 1_000_000_000,
+        }),
+      );
+      wrapper = mountThreadView({ spans: manySpans });
+      expect(wrapper.find('[data-test="thread-virtual-list"]').exists()).toBe(true);
+      expect(wrapper.findAll(".thread-turn").length).toBeLessThan(45);
     });
   });
 
