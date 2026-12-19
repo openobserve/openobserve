@@ -98,6 +98,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </template>
     <template v-if="!sessionNotFound" #actions>
+      <SessionCrossLinks
+        field-name="session_id"
+        :field-value="sessionId"
+        :range="sessionLinkRange"
+      />
       <OButton
         variant="outline"
         size="sm"
@@ -324,6 +329,7 @@ import { browserOsLabel } from "@/utils/rum/browserOs";
 import { sessionEventsProbeSql, type StepKind } from "@/utils/rum/productAnalyticsQueries";
 import { MAX_KEY_LENGTH } from "@/utils/rum/productAnalyticsModel";
 import ShareButton from "@/components/common/ShareButton.vue";
+import SessionCrossLinks from "@/components/rum/SessionCrossLinks.vue";
 import useRum from "@/composables/rum/useRum";
 import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import analytics from "@/services/product_analytics";
@@ -985,6 +991,14 @@ const eventsWindowUs = (headUs: number, tailUs: number) => {
     start: Math.max(arrival.start - EVENTS_REACH_US, Math.min(arrival.start, startUs - headUs)),
     end: Math.min(arrival.end + EVENTS_REACH_US, Math.max(arrival.end, endUs + tailUs)),
   };
+};
+
+// Never ends before the latest event or log the player has loaded (0 until one is) plus the tail.
+const sessionLinkRange = () => {
+  const { start, end } = isLive.value
+    ? liveWindowUs(0, EVENTS_TAIL_US, eventsWindowUs)
+    : eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US);
+  return { start, end: Math.max(end, lastEventsTs + EVENTS_TAIL_US, lastLogsTs + EVENTS_TAIL_US) };
 };
 
 const retryOptions = () => ({
