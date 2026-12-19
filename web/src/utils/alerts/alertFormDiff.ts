@@ -94,7 +94,6 @@ const FIELD_LABELS: Record<string, I18nKey> = {
   row_template: "alerts.editMode.unsaved.fields.rowTemplate",
   priority: "alerts.editMode.unsaved.fields.priority",
   tags: "alerts.editMode.unsaved.fields.tags",
-  workflows: "alerts.editMode.unsaved.fields.workflows",
   composite_condition: "alerts.editMode.unsaved.fields.composite",
   children: "alerts.editMode.unsaved.fields.children",
   enabled: "alerts.editMode.unsaved.fields.enabled",

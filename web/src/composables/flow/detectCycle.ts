@@ -14,8 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Shared cycle detection for the flow canvases (Pipelines + Workflows). Given
-// the current edges and a proposed new connection, returns true if adding it
+// Cycle detection for the pipeline canvas. Given the current edges and a
+// proposed new connection, returns true if adding it
 // would create a directed cycle.
 //
 // Edge endpoints are read from either the plain `source`/`target` strings or

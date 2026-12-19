@@ -219,8 +219,6 @@ export const defaultAlertValue: any = () => {
     // 0 = fire immediately.
     pending_period_sec: 0,
     destinations: [],
-    // Enterprise-only: workflows linked to this alert (run when it fires).
-    workflows: [],
     template: "",
     context_attributes: [],
     enabled: true,
@@ -1636,7 +1634,6 @@ export function useAlertForm(
         incident_title_template: source.creates_incident
           ? String(source.incident_title_template ?? "").trim() || undefined
           : undefined,
-        workflows: source.workflows ?? [],
         priority: source.priority ?? null,
         tags: source.tags ?? [],
         composite_condition: source.composite_condition,
@@ -2030,10 +2027,6 @@ export function useAlertForm(
 
   const updateWarningDestinations = (destinations: any[]) => {
     setF("warning_destinations", destinations);
-  };
-
-  const updateWorkflows = (workflows: any[]) => {
-    setF("workflows", workflows);
   };
 
   const updateTab = (tab: string) => {
@@ -3034,13 +3027,7 @@ export function useAlertForm(
       // The composite GET names it `folderId`.
       const ownFolder = data.folder_id || data.folderId;
       if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
-      // Guard the enterprise workflows link: the edited alert is expected to
-      // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
-      // partially-populated row is ever passed, default it so an edit-save can't
-      // silently wipe existing links. Must run AFTER the swap above, which
-      // replaces every key on `data`.
-      if (!Array.isArray(data.workflows)) data.workflows = [];
-      // Same guard: the full swap above drops any key the GET omitted, and an undefined list
+      // The full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
       if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
@@ -3681,7 +3668,6 @@ export function useAlertForm(
     updateDestinations,
     updateRecoveryDestinations,
     updateWarningDestinations,
-    updateWorkflows,
     updateTab,
     handleGoToSqlEditor,
     clearMultiWindows,

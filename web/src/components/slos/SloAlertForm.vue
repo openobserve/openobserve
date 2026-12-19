@@ -76,7 +76,6 @@
          picker, refresh/create buttons and error chrome all come with it. -->
     <AlertDestinationsField
       v-model:destinations="form.destinations"
-      v-model:workflows="form.workflows"
       :destination-options="destinationOptions"
       :error="fieldError('destinations') || undefined"
       :notifies-nobody="!hasDeliveryTarget(form)"
@@ -163,7 +162,6 @@ const form = reactive({
   frequencyMinutes: 10,
   silenceMinutes: 30,
   destinations: [] as string[],
-  workflows: [] as string[],
   condition: freshCondition(),
 });
 
@@ -215,7 +213,6 @@ const validation = computed(() =>
     frequencyMinutes: form.frequencyMinutes,
     silenceMinutes: form.silenceMinutes,
     destinations: form.destinations,
-    workflows: form.workflows,
     condition: form.condition,
   }),
 );
@@ -322,7 +319,6 @@ const loadAlert = async () => {
     form.frequencyMinutes = alert.trigger_condition?.frequency ?? 10;
     form.silenceMinutes = alert.trigger_condition?.silence ?? 30;
     form.destinations = [...(alert.destinations ?? [])];
-    form.workflows = [...(alert.workflows ?? [])];
     // A reload replaces the condition: a field the server now omits must not survive from before.
     for (const key of Object.keys(form.condition)) delete form.condition[key];
     Object.assign(form.condition, freshCondition(), alert.query_condition?.slo_condition ?? {});

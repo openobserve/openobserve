@@ -194,7 +194,6 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
     describeDestinations(input.destinationObjects?.value ?? [], t),
   );
 
-  // Names every target with its kind beside it; workflows are stored by id, so they are counted.
   const targetNames = (fd: AlertSectionsFormData): I18nText[] => {
     const named = (name: string, type: I18nText | null) =>
       type ? t("alerts.sections.review.destinationTyped", { name: raw(name), type }) : raw(name);
@@ -205,10 +204,6 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
       return ids.map((name) => named(name, typeOf(name)));
     }
     const names = (fd.destinations ?? []).map((name) => named(name, typeOf(name)));
-    const workflows = fd.workflows?.length ?? 0;
-    if (workflows) {
-      names.push(t("alert_dependencies.countWorkflow", { count: workflows }, workflows));
-    }
     const team = fd.oncall_team?.trim();
     if (team && hasDeliveryTarget({ oncall_team: team })) {
       names.push(named(team, t("alerts.tiers.names.oncall")));

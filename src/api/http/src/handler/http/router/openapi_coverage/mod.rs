@@ -1232,25 +1232,6 @@ mod tests {}
     assert_eq!(parse_router(source), expected);
 }
 
-#[cfg(feature = "enterprise")]
-#[test]
-fn workflow_hook_routes_are_active_only_outside_cloud() {
-    let states: Vec<bool> = parsed_routes()
-        .into_iter()
-        .filter(|route| {
-            route.path.contains("/http_trigger") || route.path.contains("/workflows/hooks/")
-        })
-        .map(|route| route.active)
-        .collect();
-    assert_eq!(states.len(), 9, "{states:?}");
-    assert!(
-        states
-            .iter()
-            .all(|active| *active == cfg!(not(feature = "cloud"))),
-        "{states:?}"
-    );
-}
-
 #[test]
 #[should_panic(expected = "orphan_routes has routes but is never mounted")]
 fn an_unmounted_router_function_fails() {
