@@ -1148,30 +1148,41 @@ describe("usePrebuiltDestinations", () => {
   });
 
   // The http interceptor already shows "Access Required" on a 403.
-  describe("save on 403", () => {
-    const forbidden = { response: { status: 403, data: { message: "Forbidden" } } };
+  describe("save errors", () => {
+    describe.each([
+      ["forbidden", { status: 403 }, false],
+      ["header outage", { status: 503, headers: { "x-o2-authz": "unavailable" } }, false],
+      ["body outage", { status: 503, data: { error_code: "authz_unavailable" } }, false],
+      ["ordinary failure", { status: 503, data: { message: "busy" } }, true],
+    ])("%s", (_, response, localToast) => {
+      it.each([
+        [
+          "createDestination",
+          (inst: any) => inst.createDestination("slack", "s", makeSlackCredentials()),
+        ],
+        [
+          "updateDestination",
+          (inst: any) => inst.updateDestination("slack", "s", "s", makeSlackCredentials()),
+        ],
+        ["convertToPrebuilt", (inst: any) => inst.convertToPrebuilt("s", "slack")],
+      ])(
+        "%s rethrows and only reports errors the interceptor leaves to the form",
+        async (_name, save) => {
+          const error = { response };
+          mockDestCreate.mockRejectedValue(error);
+          mockDestUpdate.mockRejectedValue(error);
+          mockDestGetByName.mockResolvedValue({
+            data: { name: "s", url: "", headers: {}, metadata: {} },
+          });
 
-    it.each([
-      [
-        "createDestination",
-        (inst: any) => inst.createDestination("slack", "s", makeSlackCredentials()),
-      ],
-      [
-        "updateDestination",
-        (inst: any) => inst.updateDestination("slack", "s", "s", makeSlackCredentials()),
-      ],
-      ["convertToPrebuilt", (inst: any) => inst.convertToPrebuilt("s", "slack")],
-    ])("%s rethrows without its own error toast", async (_name, save) => {
-      mockDestCreate.mockRejectedValue(forbidden);
-      mockDestUpdate.mockRejectedValue(forbidden);
-      mockDestGetByName.mockResolvedValue({
-        data: { name: "s", url: "", headers: {}, metadata: {} },
-      });
-
-      await expect(save(usePrebuiltDestinations())).rejects.toBe(forbidden);
-
-      expect(vi.mocked(toast)).not.toHaveBeenCalledWith(
-        expect.objectContaining({ variant: "error" }),
+          const inst = usePrebuiltDestinations();
+          await expect(save(inst)).rejects.toBe(error);
+          expect(inst.isLoading.value).toBe(false);
+          const errors = vi
+            .mocked(toast)
+            .mock.calls.filter(([options]) => options.variant === "error");
+          expect(errors.map(([options]) => options.message)).toEqual(localToast ? ["busy"] : []);
+        },
       );
     });
 

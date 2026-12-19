@@ -250,7 +250,9 @@ describe("useHttpStreaming", () => {
         expect(notifyAuthzUnavailable).toHaveBeenCalledTimes(1);
         expect(mockHandlers.error).toHaveBeenCalledWith(
           mockData,
-          expect.objectContaining({ content: expect.objectContaining({ status: 503 }) }),
+          expect.objectContaining({
+            content: expect.objectContaining({ status: 503, error_code: "authz_unavailable" }),
+          }),
         );
       },
     );
