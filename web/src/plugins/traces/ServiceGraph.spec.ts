@@ -4178,6 +4178,50 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         expect(links.filter((l: any) => l.is_incident_link)).toEqual(drawn);
         expect(links.filter((l: any) => l.lineStyle.type === "dashed")).toHaveLength(2);
       });
+
+      it("keeps each infra edge's drawn bend when a node hover restyles the edges", async () => {
+        const workload = (id: string) => ({
+          id,
+          kind: "workload",
+          label: id,
+          suspect: false,
+          reasons: [],
+        });
+        const incidents = {
+          incidents: [],
+          more: 0,
+          links: [],
+          not_on_graph: [],
+          infra: {
+            nodes: [workload("k8s:workload:a"), workload("k8s:workload:b")],
+            edges: [
+              { from: "payments", to: "k8s:workload:a", kind: "runs_on" },
+              { from: "k8s:workload:a", to: "k8s:workload:b", kind: "flow" },
+            ],
+            named: {},
+          },
+        };
+        const { chart, fire } = await mountWithChart(
+          { incidents: true },
+          { ...topologyResponse, incidents },
+        );
+        const bendOf = (links: any[], from: string, to: string) =>
+          links.find((l) => l.source === from && l.target === to)?.lineStyle.curveness;
+        const drawn = wrapper.vm.chartData.options.series[0].links;
+        chart.setOption.mockClear();
+
+        fire("mouseover", { dataType: "node", data: { id: "payments" } });
+        await flushPromises();
+
+        const links = chart.setOption.mock.calls.at(-1)![0].series[0].links;
+        expect(bendOf(drawn, "k8s:workload:a", "k8s:workload:b")).toBeGreaterThan(0);
+        for (const [from, to] of [
+          ["payments", "k8s:workload:a"],
+          ["k8s:workload:a", "k8s:workload:b"],
+        ]) {
+          expect(bendOf(links, from, to)).toBe(bendOf(drawn, from, to));
+        }
+      });
     });
 
     describe("a focused node", () => {

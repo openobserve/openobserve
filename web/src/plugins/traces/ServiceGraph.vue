@@ -1123,12 +1123,21 @@ export default defineComponent({
       if (resolvedVizType.value !== "graph") return false;
 
       const badges = overlayDraw.value?.badges;
-      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, (edge) =>
-        restingEdgeOpacity(badges, edge.from, edge.to),
+      const drawn = overlayDraw.value ? (chartData.value.options?.series?.[0]?.links ?? []) : [];
+      // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
+      const bends = new Map<string, number>(
+        drawn
+          .filter((link: any) => !link.is_incident_link)
+          .map((link: any) => [`${link.source}|||${link.target}`, link.lineStyle?.curveness ?? 0]),
+      );
+      const links: unknown[] = hoverLinks(
+        dedupedHoverEdges(),
+        hoveredNodeId,
+        (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
+        (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
-        const drawn = chartData.value.options?.series?.[0]?.links ?? [];
         links.push(...drawn.filter((link: any) => link.is_incident_link));
       }
       chart.setOption({ series: [{ links }] }, { notMerge: false, lazyUpdate: false });

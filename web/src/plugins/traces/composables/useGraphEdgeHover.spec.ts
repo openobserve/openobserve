@@ -15,7 +15,6 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
-  FLOW_CURVENESS,
   INFRA_ARROW_SIZE,
   INFRA_EDGE_WIDTH,
   STILL_EDGE_CAP,
@@ -116,15 +115,20 @@ describe("hoverLinks", () => {
       { from: "w1", to: "p", total_requests: 0, edge_kind: "member" },
     ];
 
+    const bend = (edge: { edge_kind?: string }) => (edge.edge_kind === "flow" ? 0.3 : 0.2);
     for (const hovered of [null, "w1", "w2", "a"]) {
-      const [, flow, member] = hoverLinks(mixed, hovered) as Array<Record<string, any>>;
+      const [call, flow, member] = hoverLinks(mixed, hovered, undefined, bend) as Array<
+        Record<string, any>
+      >;
       expect(flow.lineStyle).toMatchObject({
         width: INFRA_EDGE_WIDTH,
         type: "dashed",
         cap: STILL_EDGE_CAP,
-        curveness: FLOW_CURVENESS,
+        curveness: 0.3,
       });
       expect(member.lineStyle).not.toHaveProperty("cap");
+      expect(member.lineStyle.curveness).toBe(0.2);
+      expect(call.lineStyle).not.toHaveProperty("curveness");
       expect(flow.symbol).toEqual(["none", "none"]);
       expect(member.lineStyle.type).toBe("solid");
       expect(member.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);

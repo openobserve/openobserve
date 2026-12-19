@@ -18,7 +18,7 @@ import "@/locales";
 import { cssToken } from "@/utils/theme";
 import {
   convertServiceGraphToNetwork,
-  FLOW_CURVENESS,
+  INFRA_CURVENESS,
   INFRA_EDGE_WIDTH,
   NETWORK_EDGE_WIDTH,
   STILL_EDGE_CAP,
@@ -441,10 +441,28 @@ describe("Kubernetes entities", () => {
     expect(flow.lineStyle).toMatchObject({ width: INFRA_EDGE_WIDTH, type: "dashed" });
     expect(flow.symbol).toEqual(["none", "none"]);
     expect(flow.emphasis.lineStyle.type).toBe("dashed");
-    expect(flow.lineStyle).toMatchObject({ cap: STILL_EDGE_CAP, curveness: FLOW_CURVENESS });
+    expect(flow.lineStyle).toMatchObject({ cap: STILL_EDGE_CAP, curveness: INFRA_CURVENESS });
     expect(flow.emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
     const member = links.find((l: any) => l.source === WORKLOAD && l.target === POD);
     expect(member.lineStyle).not.toHaveProperty("cap");
     expect(links.filter((l: any) => l.lineStyle?.type === "dashed")).toHaveLength(1);
+  });
+
+  it("bends an edge that skips a column, so it never runs through an unrelated workload", () => {
+    const series = drawK8s(
+      [podNode, peerNode, k8sNode],
+      [
+        { from: "orders", to: POD, kind: "runs_on" },
+        { from: POD, to: NODE, kind: "runs_on" },
+      ],
+    ).series[0];
+    const x = (id: string) => dataOf(series, id).x;
+    const to = (source: string, target: string) =>
+      series.links.find((l: any) => l.source === source && l.target === target);
+
+    expect(x("orders")).toBeLessThan(x(PEER));
+    expect(x(PEER)).toBeLessThan(x(POD));
+    expect(to("orders", POD).lineStyle.curveness).toBe(INFRA_CURVENESS);
+    expect(to(POD, NODE).lineStyle.curveness).toBe(0);
   });
 });

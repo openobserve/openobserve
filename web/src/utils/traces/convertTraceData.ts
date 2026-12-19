@@ -1333,8 +1333,8 @@ const INCIDENT_BADGE_CAP = 99;
 export const INCIDENT_RELATED_DASH = [6, 5];
 /** Marks an edge that must not animate: zrender rescales a dash with the view, but never a line cap. */
 export const STILL_EDGE_CAP = "round";
-/** A flow joins two workloads in one column; the bend keeps it off the rows between them. */
-export const FLOW_CURVENESS = 0.3;
+/** Bends an infra edge off the nodes it would cross: a flow within its column, an edge skipping one. */
+export const INFRA_CURVENESS = 0.3;
 /** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
 const BADGE_SYMBOL_SCALE = 84 / 56;
 const nameIconCache = new Map<string, string>();
@@ -2033,6 +2033,8 @@ export const convertServiceGraphToNetwork = (
 
     const flow = edge.edge_kind === "flow";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
+    const skips =
+      !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
     return {
       source: edge.from,
       target: edge.to,
@@ -2044,7 +2046,7 @@ export const convertServiceGraphToNetwork = (
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
         color: edgeColor,
-        curveness: flow ? FLOW_CURVENESS : curveness,
+        curveness: flow || skips ? INFRA_CURVENESS : curveness,
         type: flow ? "dashed" : "solid",
         opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
         ...still,
