@@ -18,23 +18,60 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use config::meta::{feature::Feature, stream::StreamType};
+use config::meta::{feature::Feature, service_graph::ServiceGraphData, stream::StreamType};
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
-    incident_map::reads::{
-        Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
-        STREAMS_IN_FLIGHT, Windows,
+    incident_map::{
+        layer::AroundFacts,
+        reads::{
+            Allowed, Anchored, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Shared,
+            Windows,
+        },
+        stages::{Context, Settled, drawn_services},
     },
     incident_membership::evidence::GroupFields,
 };
-use tokio::sync::Semaphore;
 
 use super::v4::read::M_HOST_LOAD;
-use crate::alerts::incident_links::read_anchors;
+use crate::alerts::incident_links::{read_anchors, read_around};
 
 pub(super) struct Viewer<'a> {
     pub org: &'a str,
     pub user_id: &'a str,
+}
+
+/// The viewer's allowances, and the budget, limiter and row allowances both read steps share.
+pub(super) struct Reads {
+    pub allowed: Allowed,
+    pub shared: Shared,
+}
+
+impl Reads {
+    pub async fn of(viewer: &Viewer<'_>) -> Self {
+        Self {
+            allowed: allowed_reads(viewer).await,
+            shared: Shared::default(),
+        }
+    }
+
+    fn scope<'a>(
+        &'a self,
+        viewer: &'a Viewer<'a>,
+        (trace_streams, window): (&'a [String], (i64, i64)),
+        subject: Option<&'a str>,
+    ) -> ReadScope<'a> {
+        ReadScope {
+            org: viewer.org,
+            trace_streams,
+            windows: Windows::of(window),
+            allowed: self.allowed,
+            budget: &self.shared.budget,
+            limiter: &self.shared.limiter,
+            rows: &self.shared.rows,
+            subject,
+            reader: Reader::Request,
+        }
+    }
 }
 
 /// Reads what anchors the incidents; the read of a failed or unlicensed source is skipped with
@@ -43,21 +80,9 @@ pub(super) async fn read_live(
     viewer: &Viewer<'_>,
     (listed, subject, may_get): (&Listed, Option<&str>, bool),
     (trace_streams, window): (&[String], (i64, i64)),
+    reads: &Reads,
 ) -> Anchored {
-    let budget = Budget::default();
-    let limiter = Semaphore::new(STREAMS_IN_FLIGHT);
-    let rows = Rows::default();
-    let scope = ReadScope {
-        org: viewer.org,
-        trace_streams,
-        windows: Windows::of(window),
-        allowed: allowed_reads(viewer).await,
-        budget: &budget,
-        limiter: &limiter,
-        rows: &rows,
-        subject,
-        reader: Reader::Request,
-    };
+    let scope = reads.scope(viewer, (trace_streams, window), subject);
     let labels: Vec<IncidentLabels> = listed
         .rows
         .iter()
@@ -80,6 +105,18 @@ pub(super) async fn read_live(
         read.await.map_err(|e| e.to_string())
     };
     read_anchors(&scope, &labels, (may_get, &fields), firings).await
+}
+
+/// Stage 5 for at most `max` of the response graph's services, the incidents' first.
+pub(super) async fn read_drawn(
+    viewer: &Viewer<'_>,
+    (ctx, settled, data): (&Context, &Settled, &ServiceGraphData),
+    (trace_streams, window): (&[String], (i64, i64)),
+    (max, reads): (usize, &Reads),
+) -> AroundFacts {
+    let drawn = drawn_services(ctx, settled, data, max);
+    let scope = reads.scope(viewer, (trace_streams, window), ctx.subject.as_deref());
+    read_around(&scope, &drawn, &ctx.anchored.facts.hosts_asked).await
 }
 
 async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
@@ -108,5 +145,33 @@ async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
         Ok(None) => true,
         Ok(Some(streams)) => streams.is_subset(&wanted) && !streams.is_empty(),
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_read_steps_of_one_request_spend_one_budget_limiter_and_row_allowance() {
+        let reads = Reads {
+            allowed: Allowed {
+                traces: true,
+                host_metrics: true,
+            },
+            shared: Shared::default(),
+        };
+        let viewer = Viewer {
+            org: "acme",
+            user_id: "u",
+        };
+        let streams = vec!["default".to_string()];
+        let step = |subject| reads.scope(&viewer, (&streams, (0, 1_000_000)), subject);
+        let (anchors, around) = (step(Some("i1")), step(None));
+        assert!(anchors.budget.take(16 * 1024 * 1024));
+        assert!(!around.budget.take(1) && around.budget.is_spent());
+        assert!(std::ptr::eq(anchors.limiter, around.limiter));
+        assert!(std::ptr::eq(anchors.rows, around.rows));
+        assert_eq!(around.windows, Windows::of((0, 1_000_000)));
     }
 }
