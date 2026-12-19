@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "無効なJSON形式です",
       "invalidJsonFormatInTheUrl": "URL内のJSON形式が無効です",
       "errorParsingJsonFromFile": "ファイル {fileName} からJSONを解析中にエラーが発生しました",
-      "noUrlToShare": "共有するURLがありません"
+      "noUrlToShare": "共有するURLがありません",
+      "authzUnavailable": "権限サービスが一時的に利用できません。数秒後に再試行してください。"
     },
     "sidebar": {
       "folderAddedSuccessfully": "フォルダーが正常に追加されました",

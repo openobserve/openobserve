@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Định dạng JSON không hợp lệ",
       "invalidJsonFormatInTheUrl": "Định dạng JSON không hợp lệ trong URL",
       "errorParsingJsonFromFile": "Lỗi phân tích JSON từ tệp {fileName}",
-      "noUrlToShare": "Không có URL để chia sẻ"
+      "noUrlToShare": "Không có URL để chia sẻ",
+      "authzUnavailable": "Dịch vụ phân quyền tạm thời không khả dụng. Vui lòng thử lại sau vài giây."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Đã thêm thư mục thành công",

@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "无效的 JSON 格式",
       "invalidJsonFormatInTheUrl": "URL 中的 JSON 格式无效",
       "errorParsingJsonFromFile": "从文件 {fileName} 解析 JSON 时出错",
-      "noUrlToShare": "没有可分享的 URL"
+      "noUrlToShare": "没有可分享的 URL",
+      "authzUnavailable": "权限服务暂时不可用，请在几秒后重试。"
     },
     "sidebar": {
       "folderAddedSuccessfully": "文件夹添加成功",

@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "잘못된 JSON 형식입니다.",
       "invalidJsonFormatInTheUrl": "URL에 잘못된 JSON 형식이 있습니다.",
       "errorParsingJsonFromFile": "파일 {fileName}에서 JSON을 구문 분석하는 중 오류가 발생했습니다.",
-      "noUrlToShare": "공유할 URL이 없습니다."
+      "noUrlToShare": "공유할 URL이 없습니다.",
+      "authzUnavailable": "권한 서비스를 일시적으로 사용할 수 없습니다. 몇 초 후에 다시 시도해 주세요."
     },
     "sidebar": {
       "folderAddedSuccessfully": "폴더가 성공적으로 추가되었습니다.",

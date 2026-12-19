@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Formato JSON inválido",
       "invalidJsonFormatInTheUrl": "Formato JSON inválido no URL",
       "errorParsingJsonFromFile": "Erro ao analisar JSON do ficheiro {fileName}",
-      "noUrlToShare": "Nenhum URL para partilhar"
+      "noUrlToShare": "Nenhum URL para partilhar",
+      "authzUnavailable": "O serviço de permissões está temporariamente indisponível. Tente novamente dentro de alguns segundos."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Pasta adicionada com sucesso",

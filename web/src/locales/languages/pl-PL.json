@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Nieprawidłowy format JSON",
       "invalidJsonFormatInTheUrl": "Nieprawidłowy format JSON w adresie URL",
       "errorParsingJsonFromFile": "Błąd podczas analizowania JSON z pliku {fileName}",
-      "noUrlToShare": "Brak adresu URL do udostępnienia"
+      "noUrlToShare": "Brak adresu URL do udostępnienia",
+      "authzUnavailable": "Usługa uprawnień jest tymczasowo niedostępna. Spróbuj ponownie za kilka sekund."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Folder został dodany",

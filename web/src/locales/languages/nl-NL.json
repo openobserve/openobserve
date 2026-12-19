@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidJsonFormatInTheUrl": "Ongeldig JSON-formaat in de URL",
       "errorParsingJsonFromFile": "Fout bij het parseren van JSON uit bestand {fileName}",
-      "noUrlToShare": "Geen URL om te delen"
+      "noUrlToShare": "Geen URL om te delen",
+      "authzUnavailable": "De machtigingsservice is tijdelijk niet beschikbaar. Probeer het over een paar seconden opnieuw."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Map succesvol toegevoegd",

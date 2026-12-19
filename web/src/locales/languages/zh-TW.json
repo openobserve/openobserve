@@ -27950,7 +27950,8 @@
       "invalidJsonFormat": "無效的 JSON 格式",
       "invalidJsonFormatInTheUrl": "URL 中的 JSON 格式無效",
       "errorParsingJsonFromFile": "從檔案 {fileName} 解析 JSON 時發生錯誤",
-      "noUrlToShare": "沒有可分享的 URL"
+      "noUrlToShare": "沒有可分享的 URL",
+      "authzUnavailable": "權限服務暫時無法使用。請在幾秒後重試。"
     },
     "sidebar": {
       "folderAddedSuccessfully": "資料夾新增成功",

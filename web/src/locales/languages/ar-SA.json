@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "صيغة JSON غير صالحة",
       "invalidJsonFormatInTheUrl": "تنسيق JSON غير صالح في الرابط",
       "errorParsingJsonFromFile": "خطأ في تحليل JSON من الملف {fileName}",
-      "noUrlToShare": "لا يوجد رابط لمشاركته"
+      "noUrlToShare": "لا يوجد رابط لمشاركته",
+      "authzUnavailable": "خدمة الأذونات غير متاحة مؤقتًا. يُرجى إعادة المحاولة بعد بضع ثوانٍ."
     },
     "sidebar": {
       "folderAddedSuccessfully": "تمت إضافة المجلد بنجاح",

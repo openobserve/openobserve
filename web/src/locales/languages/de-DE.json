@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Ungültiges JSON-Format",
       "invalidJsonFormatInTheUrl": "Ungültiges JSON-Format in der URL",
       "errorParsingJsonFromFile": "Fehler beim Parsen von JSON aus Datei {fileName}",
-      "noUrlToShare": "Keine URL zum Teilen"
+      "noUrlToShare": "Keine URL zum Teilen",
+      "authzUnavailable": "Der Berechtigungsdienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es in ein paar Sekunden erneut."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Ordner erfolgreich hinzugefügt",

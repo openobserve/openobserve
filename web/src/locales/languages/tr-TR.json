@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Geçersiz JSON biçimi",
       "invalidJsonFormatInTheUrl": "URL'de geçersiz JSON biçimi",
       "errorParsingJsonFromFile": "{fileName} dosyasından JSON ayrıştırılırken hata oluştu",
-      "noUrlToShare": "Paylaşılacak URL yok"
+      "noUrlToShare": "Paylaşılacak URL yok",
+      "authzUnavailable": "İzin hizmeti geçici olarak kullanılamıyor. Lütfen birkaç saniye içinde tekrar deneyin."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Klasör başarıyla eklendi",

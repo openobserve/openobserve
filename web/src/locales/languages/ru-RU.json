@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Недопустимый формат JSON",
       "invalidJsonFormatInTheUrl": "Недопустимый формат JSON в URL",
       "errorParsingJsonFromFile": "Ошибка разбора JSON из файла {fileName}",
-      "noUrlToShare": "Нет URL для публикации"
+      "noUrlToShare": "Нет URL для публикации",
+      "authzUnavailable": "Служба разрешений временно недоступна. Повторите попытку через несколько секунд."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Папка успешно добавлена",

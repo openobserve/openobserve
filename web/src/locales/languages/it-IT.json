@@ -27955,7 +27955,8 @@
       "invalidJsonFormat": "Formato JSON non valido",
       "invalidJsonFormatInTheUrl": "Formato JSON non valido nell'URL",
       "errorParsingJsonFromFile": "Errore durante l'analisi del JSON dal file {fileName}",
-      "noUrlToShare": "Nessun URL da condividere"
+      "noUrlToShare": "Nessun URL da condividere",
+      "authzUnavailable": "Il servizio delle autorizzazioni è temporaneamente non disponibile. Riprova tra qualche secondo."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Cartella aggiunta con successo",

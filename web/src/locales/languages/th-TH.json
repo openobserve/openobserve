@@ -27953,7 +27953,8 @@
       "invalidJsonFormat": "Invalid JSON format",
       "invalidJsonFormatInTheUrl": "Invalid JSON format in the URL",
       "errorParsingJsonFromFile": "Error parsing JSON from file {fileName}",
-      "noUrlToShare": "No URL to share"
+      "noUrlToShare": "No URL to share",
+      "authzUnavailable": "บริการสิทธิ์การใช้งานไม่พร้อมใช้งานชั่วคราว โปรดลองอีกครั้งในอีกไม่กี่วินาที"
     },
     "sidebar": {
       "folderAddedSuccessfully": "Folder added successfully",
