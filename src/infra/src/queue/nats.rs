@@ -220,6 +220,7 @@ impl super::Queue for NatsQueue {
         })?;
         let (tx, rx) = mpsc::channel(1024);
         tokio::task::spawn(async move {
+            let mut failing = false;
             loop {
                 let message = match messages.try_next().await {
                     Ok(Some(message)) => message,
@@ -230,6 +231,21 @@ impl super::Queue for NatsQueue {
                         );
                         break;
                     }
+                    // The client's stream resumes by itself once the server answers again.
+                    Err(e) if is_transient(e.kind()) => {
+                        if !failing {
+                            log::error!(
+                                "Nats consumer messages for stream {stream_name} interrupted, waiting: {e}"
+                            );
+                            failing = true;
+                        }
+                        if tx.is_closed() {
+                            break;
+                        }
+                        // A pull that fails at once must not spin.
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        continue;
+                    }
                     Err(e) => {
                         log::error!(
                             "Failed to get nats consumer messages for stream {}: {}",
@@ -239,6 +255,10 @@ impl super::Queue for NatsQueue {
                         break;
                     }
                 };
+                if failing {
+                    log::info!("Nats consumer messages for stream {stream_name} resumed");
+                    failing = false;
+                }
                 let message = super::Message::from_nats(message);
                 if let Err(error) = tx.send(message).await {
                     log::error!("Failed to send NATS message for {stream_name}: {error}");
@@ -265,6 +285,12 @@ impl super::Queue for NatsQueue {
     async fn purge(&self, _topic: &str, _sequence: usize) -> Result<()> {
         Ok(())
     }
+}
+
+// A cut-off consumer yields these until the server answers again; any other error ends it.
+fn is_transient(kind: jetstream::consumer::pull::MessagesErrorKind) -> bool {
+    use jetstream::consumer::pull::MessagesErrorKind::*;
+    matches!(kind, MissingHeartbeat | Pull | NoResponders)
 }
 
 fn stream_config(

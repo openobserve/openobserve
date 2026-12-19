@@ -30,7 +30,9 @@ use futures::{Stream, StreamExt, ready};
 use tonic::Streaming;
 
 use crate::{
-    datafusion::distributed::remote_scan::query_context::{QueryContext, process_partial_err},
+    datafusion::distributed::remote_scan::{
+        query_context::QueryContext, remote_scan_exec::record_remote_err,
+    },
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
@@ -134,7 +136,12 @@ impl Stream for FlightDecoderStream {
                         self.query_context.is_querier,
                         self.query_context.start.elapsed().as_millis(),
                     );
-                    process_partial_err(self.query_context.partial_err.clone(), e.into());
+                    record_remote_err(
+                        &self.query_context.partial_err,
+                        self.query_context.node.as_ref(),
+                        self.query_context.is_super,
+                        e.into(),
+                    );
                     poll = Poll::Ready(None);
                     break;
                 }

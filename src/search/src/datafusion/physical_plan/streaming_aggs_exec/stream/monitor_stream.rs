@@ -189,6 +189,9 @@ mod tests {
     use datafusion::physical_plan::{memory::MemoryStream, stream::RecordBatchStreamAdapter};
 
     use super::*;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::{
+        SliceSource, StreamingAggsSlice,
+    };
 
     fn state(id: &str, dir: &str) -> Arc<StreamingAggsState> {
         let state = StreamingAggsState::new(id.to_string(), dir.to_string(), None, false);
@@ -223,7 +226,7 @@ mod tests {
     async fn test_remote_partial_err_keeps_window_query_local() {
         async fn run(
             label: &str,
-            read_later: bool,
+            window: WindowFile,
             partial_err: &str,
         ) -> (Arc<StreamingAggsState>, String, String) {
             let schema = Arc::new(Schema::empty());
@@ -240,33 +243,45 @@ mod tests {
             let state = state(&id, &dir);
             let input = Box::pin(MemoryStream::try_new(vec![], schema, None).unwrap());
             let errs = vec![Arc::new(Mutex::new(partial_err.to_string()))];
-            let mut stream = MonitorStream::new(
-                Arc::clone(&state),
-                WindowFile::Durable { read_later },
-                [start, end],
-                cache,
-                input,
-                errs,
-            );
+            let mut stream =
+                MonitorStream::new(Arc::clone(&state), window, [start, end], cache, input, errs);
             assert!(stream.next().await.is_none());
             (state, durable, tmp)
         }
         let exists = |p: &str| std::path::Path::new(p).exists();
+        let durable_window = |read_later| WindowFile::Durable { read_later };
 
-        let (state, durable, tmp) = run("remote_ok", true, "").await;
+        let (state, durable, tmp) = run("remote_ok", durable_window(true), "").await;
         assert!(exists(&durable) && !exists(&tmp));
         drop(state);
         assert!(exists(&durable));
         let _ = std::fs::remove_file(&durable);
 
-        let (state, durable, tmp) = run("remote_err", true, "node down").await;
+        let (state, durable, tmp) = run("remote_err", durable_window(true), "node down").await;
         assert!(!exists(&durable) && exists(&tmp));
         assert_eq!(state.files().len(), 1);
         drop(state);
         assert!(!exists(&tmp));
 
+        // A site skipped before planning leaves no remote error, so its slice is downgraded.
+        let skipped = StreamingAggsSlice {
+            state: self::state("skipped", "skipped"),
+            range: [0, 1],
+            source: SliceSource::Run(durable_window(true)),
+            slice_only: false,
+        }
+        .without_remote_data();
+        let SliceSource::Run(window) = skipped.source else {
+            unreachable!()
+        };
+        let (state, durable, tmp) = run("site_skipped", window, "").await;
+        assert!(!exists(&durable) && exists(&tmp));
+        drop(state);
+        assert!(!exists(&tmp));
+
         // The last slice's window has no later reader, so a partial one is not written at all.
-        let (state, durable, tmp) = run("remote_err_last", false, "node down").await;
+        let (state, durable, tmp) =
+            run("remote_err_last", durable_window(false), "node down").await;
         assert!(!exists(&durable) && !exists(&tmp));
         assert!(state.files().is_empty());
     }

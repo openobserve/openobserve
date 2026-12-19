@@ -57,7 +57,8 @@ pub(super) async fn evaluate(
         .super_cluster
         .enabled;
     let result = promql_service::search::search(trace_id, org, &req, "", 0, super_cluster).await?;
-    let result = complete_rule_result(result)?;
+    let sites = super::scheduler::site_guard::alert_response_sites();
+    let result = complete_rule_result(result, &sites)?;
     rule_results(
         result,
         at,
@@ -82,8 +83,9 @@ pub(super) async fn infer_stream(org: &str, query: &QueryCondition) -> anyhow::R
 
 fn complete_rule_result(
     response: promql_service::search::SearchResponse,
+    sites: &super::scheduler::site_guard::AlertSites,
 ) -> anyhow::Result<PromValue> {
-    if !response.warnings.is_empty() {
+    if !response.warnings.is_empty() && !sites.excuses(&response.warnings) {
         anyhow::bail!("Partial response: {}", response.warnings.join(", "));
     }
     Ok(response.value)
@@ -214,6 +216,13 @@ mod tests {
     #[test]
     fn alerts_reject_partial_promql_results_even_when_empty() {
         use promql_service::search::SearchResponse;
+
+        use crate::alerts::scheduler::site_guard::AlertSites::{AsToday, EvaluatePartial};
+        const MISSING_C: &str = "site r3/scc is not reporting; results exclude its data";
+        let partial_free = || SearchResponse {
+            value: PromValue::Vector(vec![]),
+            warnings: vec![],
+        };
         for value in [
             PromValue::Vector(vec![]),
             PromValue::Matrix(vec![]),
@@ -223,20 +232,18 @@ mod tests {
                 ..Default::default()
             }]),
         ] {
-            let error = complete_rule_result(SearchResponse {
-                value,
-                warnings: vec!["ingester timeout".into()],
-            })
-            .unwrap_err();
+            let partial = |warnings: &[&str]| SearchResponse {
+                value: value.clone(),
+                warnings: warnings.iter().map(|w| w.to_string()).collect(),
+            };
+            let error = complete_rule_result(partial(&["ingester timeout"]), &AsToday).unwrap_err();
             assert!(error.to_string().contains("ingester timeout"));
+            // Partial data is taken only when it lacks nothing but the silent sites.
+            let c = EvaluatePartial(vec!["r3/scc".into()]);
+            assert!(complete_rule_result(partial(&[MISSING_C]), &c).is_ok());
+            assert!(complete_rule_result(partial(&[MISSING_C, "ingester timeout"]), &c).is_err());
         }
-        assert!(
-            complete_rule_result(SearchResponse {
-                value: PromValue::Vector(vec![]),
-                warnings: vec![],
-            })
-            .is_ok()
-        );
+        assert!(complete_rule_result(partial_free(), &AsToday).is_ok());
     }
 
     #[test]

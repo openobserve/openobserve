@@ -40,6 +40,8 @@ use tower::{Layer, Service};
 
 use crate::errors::{Error, ErrorCodes};
 
+const CONNECT_ERR: &str = "connect to gRPC node error";
+
 static CHANNELS: Lazy<RwAHashMap<String, Channel>> = Lazy::new(Default::default);
 
 /// Channel that records a CLIENT span per request and propagates its trace context.
@@ -218,9 +220,14 @@ pub async fn create_channel(grpc_addr: &str) -> Result<Channel, tonic::Status> {
         .await
         .map_err(|err| {
             log::error!("gRPC node: {}, connect err: {:?}", grpc_addr, err);
-            Status::internal("connect to gRPC node error".to_string())
+            Status::internal(CONNECT_ERR.to_string())
         })?;
     Ok(channel)
+}
+
+/// True when `create_channel` failed to reach the node, not on a bad address or TLS setup.
+pub fn is_connect_error(e: &Status) -> bool {
+    e.code() == tonic::Code::Internal && e.message() == CONNECT_ERR
 }
 
 pub async fn make_grpc_search_client<T>(

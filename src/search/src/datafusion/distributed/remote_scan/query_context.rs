@@ -163,12 +163,15 @@ pub fn get_empty_stream(empty_stream: EmptyStream) -> SendableRecordBatchStream 
 }
 
 pub fn process_partial_err(partial_err: Arc<Mutex<String>>, e: tonic::Status) {
+    push_partial_err(&partial_err, &e.to_string());
+}
+
+pub fn push_partial_err(partial_err: &Mutex<String>, msg: &str) {
     let mut guard = partial_err.lock();
-    let partial_err = guard.clone();
-    if partial_err.is_empty() {
-        guard.push_str(e.to_string().as_str());
+    if guard.is_empty() {
+        guard.push_str(msg);
     } else {
-        guard.push_str(format!(" \n {e}").as_str());
+        guard.push_str(&format!(" \n {msg}"));
     }
 }
 

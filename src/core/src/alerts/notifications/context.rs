@@ -118,6 +118,30 @@ pub struct NotificationContext {
     pub slack_thread: Option<SlackThreadHint>,
 }
 
+impl NotificationContext {
+    /// A firing evaluated without some sites names them in `{missing_sites}` and the description.
+    pub fn with_missing_sites(mut self, missing_sites: &[String]) -> Self {
+        if missing_sites.is_empty() {
+            return self;
+        }
+        let line = crate::alerts::scheduler::site_guard::partial_reason(missing_sites);
+        self.render_hints.missing_sites = missing_sites.to_vec();
+        // On one line: a custom JSON template inserts the description raw inside a string.
+        self.alert_description = if self.alert_description.is_empty() {
+            line
+        } else {
+            format!("{} ({line})", self.alert_description)
+        };
+        self
+    }
+
+    /// The line every notification sent from a partial firing shows; `None` when all sites report.
+    pub(crate) fn missing_sites_line(&self) -> Option<String> {
+        let sites = &self.render_hints.missing_sites;
+        (!sites.is_empty()).then(|| crate::alerts::scheduler::site_guard::partial_notice(sites))
+    }
+}
+
 pub type SlackThreadHint = config::meta::slack::AnomalyThreadInfo;
 
 /// Producer choices the renderer honors; the defaults keep the alert output unchanged.
@@ -129,6 +153,8 @@ pub struct RenderHints {
     pub escape_email_attributes: bool,
     /// A producer's test send: every title and subject starts with `[TEST] `.
     pub test_marker: bool,
+    /// The `region/cluster` sites a partial evaluation could not see.
+    pub missing_sites: Vec<String>,
 }
 
 /// Builds a producer's pre-template JSON body only when the legacy rule selects it.

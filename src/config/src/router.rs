@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /// usize indicates the number of parts to skip based on their actual paths.
-const QUERIER_ROUTES: [(&str, usize); 58] = [
+const QUERIER_ROUTES: [(&str, usize); 59] = [
     ("config", 0),               // /config (unauthenticated bootstrap)
     ("config", 2),               // /api/{org_id}/config (authenticated full)
     ("resources/_search", 2),    // /api/{org_id}/resources/_search
@@ -66,6 +66,7 @@ const QUERIER_ROUTES: [(&str, usize); 58] = [
     ("traces/service_graph/topology/current", 2),
     ("service_streams", 2),     // /api/{org_id}/service_streams/...
     ("node/list", 2),           // /api/_meta/node/list
+    ("super_cluster/sites", 2), // /api/_meta/super_cluster/sites/...
     ("gen_ai/data_health", 2),  // /api/{org_id}/gen_ai/data_health
     ("llm/models/unpriced", 2), // /api/{org_id}/llm/models/unpriced
     // Queriers own the built-in GitHub sync, so its node-local sync time lives there.
@@ -307,6 +308,9 @@ mod tests {
             "/api/org1/llm/models/built-in?metadata_only=true"
         ));
         assert!(is_querier_route("/api/org1/llm/models/refresh-built-in"));
+        assert!(is_querier_route(
+            "/api/_meta/super_cluster/sites/r3/scc/set_aside"
+        ));
         assert!(!is_querier_route("/api/org1/llm/models"));
         // the org-level entry must not swallow the OTLP ingest route
         assert!(!is_querier_route("/api/org1/traces"));

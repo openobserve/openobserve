@@ -13,20 +13,31 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use config::get_config;
 
 mod calibration;
 pub mod handlers;
+pub mod paused_notice;
 #[cfg(feature = "enterprise")]
 mod siem;
+pub mod site_guard;
 mod telemetry_advisor;
 pub mod worker;
 
 pub use calibration::{LastRun, last_run};
 
+static GLOBAL_LANES_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 // The main function that creates and runs the scheduler
 pub async fn run() -> Result<(), anyhow::Error> {
     worker::Scheduler::new(scheduler_config()).run().await
+}
+
+/// The global lanes of a site taking over; its region-local lane already runs its AutoObserve row.
+pub async fn run_takeover() -> Result<(), anyhow::Error> {
+    worker::Scheduler::takeover(scheduler_config()).run().await
 }
 
 /// A region the job election passed over claims only its own AutoObserve row.
@@ -35,6 +46,15 @@ pub async fn run_region_local() -> Result<(), anyhow::Error> {
         Some(scheduler) => scheduler.run().await,
         None => Ok(()),
     }
+}
+
+/// Whether this site runs the global lanes now; while false they skip their pulls.
+pub fn global_lanes_active() -> bool {
+    GLOBAL_LANES_ACTIVE.load(Ordering::Acquire)
+}
+
+pub fn set_global_lanes_active(active: bool) {
+    GLOBAL_LANES_ACTIVE.store(active, Ordering::Release);
 }
 
 fn scheduler_config() -> worker::SchedulerConfig {

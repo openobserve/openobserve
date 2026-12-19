@@ -54,6 +54,7 @@ use crate::{
             get_row_column_map, has_delivery_target, send_attempted,
         },
         derived_streams::{DerivedStreamExt, derived_stream_delay_micros},
+        scheduler::site_guard::{AlertSiteCheck, AlertSites},
     },
     dashboards::reports::{
         SendReport, TRIGGER_SOURCE_SCHEDULED, apply_send_result, record_run, run_row,
@@ -633,6 +634,7 @@ async fn dispatch_per_group(
     start_time: Option<i64>,
     triggered_at: i64,
     handler_started_at: i64,
+    missing_sites: &[String],
 ) -> Option<GroupDispatchOutcome> {
     use config::meta::alerts::dispatch::{plan_dispatch, rows_by_group_key};
 
@@ -854,6 +856,7 @@ async fn dispatch_per_group(
                 Some(&item.labels),
                 &[],
                 episode_key.clone().filter(|_| alert.notify_on_recovery),
+                missing_sites,
             )
             .await;
 
@@ -1016,6 +1019,10 @@ async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<
             trigger.module,
             trigger.module_key
         );
+        return Ok(());
+    }
+    // Nothing is searched while an expected site is silent: the result would be saved short.
+    if super::site_guard::park_before_run(trace_id, &trigger).await? {
         return Ok(());
     }
 
@@ -1444,6 +1451,14 @@ async fn handle_composite_alert_trigger(
     if pause_if_nested(&definition).await? {
         return Ok(());
     }
+    // Children read every site too: a silent one skips the run, or marks it partial.
+    let site_check = AlertSiteCheck::before_run();
+    let sites = site_check.before_search();
+    if matches!(sites, AlertSites::Skip(_)) {
+        let definition = &definition.definition;
+        return skip_composite_run(trace_id, trigger, definition, RunOutcome::Skipped, &sites)
+            .await;
+    }
     let mut scheduled_data: config::meta::triggers::ScheduledTriggerData =
         config::utils::json::from_str(&trigger.data).unwrap_or_default();
 
@@ -1529,6 +1544,18 @@ async fn handle_composite_alert_trigger(
         stale_policy,
         now,
     )?;
+    // A site that went silent while the children were read counts as one silent from the start.
+    let sites = site_check.after_run();
+    if matches!(sites, AlertSites::Skip(_)) {
+        let definition = &definition.definition;
+        return skip_composite_run(trace_id, trigger, definition, RunOutcome::Skipped, &sites)
+            .await;
+    }
+    // A clear partial run writes no state, so it cannot close what a silent site may still fire.
+    if sites.is_partial() && !evaluated.result {
+        let definition = &definition.definition;
+        return skip_composite_run(trace_id, trigger, definition, RunOutcome::Normal, &sites).await;
+    }
     let previous =
         infra::table::alert_states::get(&definition.definition.id, ROLLUP_GROUP_KEY).await?;
 
@@ -1703,6 +1730,7 @@ async fn handle_composite_alert_trigger(
                     Some(i32::from(evaluated.result) as f64),
                     None,
                     None,
+                    sites.missing(),
                 )
                 .await
                 {
@@ -1751,6 +1779,7 @@ async fn handle_composite_alert_trigger(
                         None,
                         skip_destinations,
                         None,
+                        sites.missing(),
                     )
                     .await
             };
@@ -1840,7 +1869,7 @@ async fn handle_composite_alert_trigger(
                 &evaluated.children,
             )];
             if !composite_incident_handled && o2_enterprise::enterprise::oncall::is_enabled() {
-                page_for_alert_firing(trace_id, &notification_alert, &rows).await;
+                page_for_alert_firing(trace_id, &notification_alert, &rows, sites.missing()).await;
             }
             delivery_error = crate::alerts::alert::with_unlicensed_page_reason(
                 delivery_error,
@@ -1867,7 +1896,8 @@ async fn handle_composite_alert_trigger(
         } else {
             outcome.clone()
         },
-        error: delivery_error,
+        error: with_partial_reason(delivery_error, &sites),
+        is_partial: sites.is_partial().then_some(true),
         downtime_id: suppressed_by.map(|d| d.id.clone()),
         delivery_attempted: (suppressed_by.is_some() || ack_suppressed_by.is_some())
             .then_some(false),
@@ -2202,6 +2232,11 @@ async fn handle_anomaly_detection_triggers(
                             "anomaly_detections",
                         );
                     }
+                    // A waiting run kept no score: rechecked soon, not at the next interval.
+                    if let Some(message) = &run.waiting_for_sites {
+                        let window = Some((run_start_us, now_micros()));
+                        return super::site_guard::park("", &trigger, message, window).await;
+                    }
                     downtime_id = run.suppressed_by.clone();
                     (
                         anomaly_run_status(&run),
@@ -2308,7 +2343,7 @@ fn detection_ran(outcome: &RunOutcome) -> bool {
 pub(crate) fn anomaly_run_status(
     run: &o2_enterprise::enterprise::anomaly_detection::scheduler::DetectionRunOutcome,
 ) -> RunOutcome {
-    if run.claim_lost || run.ineligible {
+    if run.claim_lost || run.ineligible || run.waiting_for_sites.is_some() {
         RunOutcome::Skipped
     } else if run.suppressed_by.is_some() {
         RunOutcome::Suppressed
@@ -2551,20 +2586,20 @@ pub(crate) async fn impacted_services(
     }
 }
 
-/// Shared by the alert and the incident path so the two cannot drift apart.
+/// Shared by the alert and the incident path so the two cannot drift apart; `opened` gains the
+/// impacted teams' pages it opened, even when a later step fails.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn page_blast_radius(
     org_id: &str,
     origin: &config::meta::oncall::Response,
     dimensions: &std::collections::HashMap<String, String>,
+    opened: &mut Vec<config::meta::oncall::Response>,
 ) -> Result<(), anyhow::Error> {
     use o2_enterprise::enterprise::oncall::escalation;
 
     let now = now_micros();
     match impacted_services(org_id, dimensions).await {
-        Ok(impacted) => escalation::page_impacted(org_id, origin, &impacted, now)
-            .await
-            .map(|_| ()),
+        Ok(impacted) => escalation::page_impacted(org_id, origin, &impacted, now, opened).await,
         Err(why) => escalation::note_no_blast_radius(org_id, &origin.id, &why, now).await,
     }
 }
@@ -2654,13 +2689,14 @@ pub(crate) async fn page_for_alert_firing(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
     rows: &[config::utils::json::Map<String, config::utils::json::Value>],
+    missing_sites: &[String],
 ) {
     if rows.is_empty() || alert.id.is_none() {
         // Nothing fired, or the signal has no stable id to key a record on.
         return;
     }
     let group_dimensions = alert_identity(alert, rows).await;
-    page_for_alert_identity(trace_id, alert, &group_dimensions).await;
+    page_for_alert_identity(trace_id, alert, &group_dimensions, missing_sites).await;
 }
 
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
@@ -2688,10 +2724,12 @@ pub(crate) async fn page_for_alert_identity(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
     group_dimensions: &[HashMap<String, String>],
+    missing_sites: &[String],
 ) {
     let Some(alert_id) = alert.id.as_ref() else {
         return;
     };
+    let started = now_micros();
     // Single-sourced with the incident path: `creates_incident` must not change the severity.
     let priority = alert
         .priority
@@ -2708,9 +2746,11 @@ pub(crate) async fn page_for_alert_identity(
     {
         // Per record, against its own dimensions: a firing that woke two teams has two origins.
         Ok(opened) => {
+            let mut impacted = Vec::new();
             for paged in &opened {
+                let (response, dimensions) = (&paged.response, &paged.dimensions);
                 if let Err(e) =
-                    page_blast_radius(&alert.org_id, &paged.response, &paged.dimensions).await
+                    page_blast_radius(&alert.org_id, response, dimensions, &mut impacted).await
                 {
                     log::error!(
                         "[SCHEDULER trace_id {trace_id}] impacted paging failed for {}/{}: {e}",
@@ -2719,6 +2759,12 @@ pub(crate) async fn page_for_alert_identity(
                     );
                 }
             }
+            let pages: Vec<_> = opened
+                .iter()
+                .map(|paged| &paged.response)
+                .chain(&impacted)
+                .collect();
+            note_missing_sites(&pages, missing_sites, started).await;
             // §2.2: one L0 run for the whole firing, not one per team it woke.
             trigger_rca_for_alert_firing(trace_id, alert, opened).await;
         }
@@ -2727,6 +2773,60 @@ pub(crate) async fn page_for_alert_identity(
                 "[SCHEDULER trace_id {trace_id}] on-call paging failed for {}/{}: {e}",
                 alert.org_id,
                 alert.name
+            );
+        }
+    }
+}
+
+/// The incident path's twin of the alert path's note: its pages, and the incident when this
+/// firing opened it, name the sites a partial evaluation could not see.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn note_partial_incident(
+    org_id: &str,
+    opened_incident: Option<&str>,
+    pages: &[&config::meta::oncall::Response],
+    missing_sites: &[String],
+    started: i64,
+) {
+    if missing_sites.is_empty() {
+        return;
+    }
+    note_missing_sites(pages, missing_sites, started).await;
+    let Some(incident_id) = opened_incident else {
+        return;
+    };
+    let note = super::site_guard::partial_reason(missing_sites);
+    if let Err(e) = crate::autoobserve::incidents::note_decision(org_id, incident_id, &note).await {
+        log::error!(
+            "[SCHEDULER] could not name the missing sites on incident {org_id}/{incident_id}: {e}"
+        );
+    }
+}
+
+/// A page a partial evaluation opened names the sites it could not see on its timeline.
+#[cfg(feature = "enterprise")]
+async fn note_missing_sites(
+    pages: &[&config::meta::oncall::Response],
+    missing_sites: &[String],
+    started: i64,
+) {
+    use config::meta::oncall::response::{ResponseEvent, ResponseEventKind};
+    use o2_enterprise::enterprise::oncall::{escalation::ENGINE_ACTOR, replicate};
+
+    if missing_sites.is_empty() {
+        return;
+    }
+    let note = super::site_guard::partial_reason(missing_sites);
+    for response in pages
+        .iter()
+        .filter(|response| response.opened_at >= started)
+    {
+        let event = ResponseEvent::new(ResponseEventKind::Sys, now_micros(), ENGINE_ACTOR, &note);
+        if let Err(e) = replicate::add_event(&response.org_id, &response.id, &event).await {
+            log::error!(
+                "[SCHEDULER] could not name the missing sites on page {}/{}: {e}",
+                response.org_id,
+                response.id
             );
         }
     }
@@ -3309,6 +3409,7 @@ pub(crate) async fn correlate_muted_incident(
         None,
         Some(downtime),
         history_before,
+        &[],
     )
     .await
     {
@@ -3323,6 +3424,7 @@ pub(crate) async fn correlate_muted_incident(
 /// A repeat still correlates, or a continuous firing lets its incident go stale and auto-resolve.
 /// Returns the cases it touched: a withheld firing still brings new entities to them.
 #[cfg(feature = "enterprise")]
+#[allow(clippy::too_many_arguments)]
 async fn correlate_repeated_incident(
     trace_id: &str,
     alert: &config::meta::alerts::alert::Alert,
@@ -3331,6 +3433,7 @@ async fn correlate_repeated_incident(
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     actual_value: Option<f64>,
     history_before: Option<i64>,
+    missing_sites: &[String],
 ) -> Vec<crate::alerts::incidents::CaseOutcome> {
     let Some(first_row) = rows.first() else {
         return Vec::new();
@@ -3349,6 +3452,7 @@ async fn correlate_repeated_incident(
         actual_value,
         None,
         history_before,
+        missing_sites,
     )
     .await
     {
@@ -3595,6 +3699,100 @@ fn record_incident_notify_failure(row: &mut TriggerData, error: String) -> RunOu
         Some(error),
     ));
     durable
+}
+
+/// A run a silent site stops: recorded as skipped with no retry, and the schedule moves on.
+async fn skip_alert_run(
+    alert: &config::meta::alerts::alert::Alert,
+    trigger: db::scheduler::Trigger,
+    data: ScheduledTriggerData,
+    mut row: TriggerData,
+    sites: &AlertSites,
+    trace_id: &str,
+) -> Result<(), anyhow::Error> {
+    let next_run_at =
+        alert
+            .trigger_condition
+            .get_next_trigger_time(true, alert.tz_offset, false, None)?;
+    let trigger = end_skipped_window(trigger, data, next_run_at);
+    row.status = RunOutcome::Skipped;
+    row.error = sites.reason();
+    row.next_run_at = trigger.next_run_at;
+    log::info!(
+        "[SCHEDULER trace_id {trace_id}] alert {}/{}: {}",
+        trigger.org,
+        trigger.module_key,
+        row.error.as_deref().unwrap_or_default()
+    );
+    let org = trigger.org.clone();
+    db::scheduler::update_trigger(trigger, true, trace_id).await?;
+    publish_triggers_usage(row);
+    super::paused_notice::spawn_paused_notice(&org, alert.firing_destinations(None), sites);
+    Ok(())
+}
+
+/// A composite run a silent site stops, or a clear one on partial data: history only, no state,
+/// and the delivery cycle in flight ends.
+async fn skip_composite_run(
+    trace_id: &str,
+    trigger: db::scheduler::Trigger,
+    definition: &infra::table::entity::alert_composites::Model,
+    status: RunOutcome,
+    sites: &AlertSites,
+) -> Result<(), anyhow::Error> {
+    let now = now_micros();
+    let retries = trigger.retries;
+    let data = config::utils::json::from_str(&trigger.data).unwrap_or_default();
+    let mut trigger = end_skipped_window(trigger, data, now + composite_sweep_secs() * 1_000_000);
+    trigger.status = db::scheduler::TriggerStatus::Waiting;
+    publish_triggers_usage(TriggerData {
+        _timestamp: now,
+        org: trigger.org.clone(),
+        module: TriggerDataType::CompositeAlert,
+        key: format!("{}/{}", definition.name, definition.id),
+        status,
+        error: sites.reason(),
+        is_partial: sites.is_partial().then_some(true),
+        scheduler_trace_id: Some(trace_id.to_string()),
+        retries,
+        is_realtime: trigger.is_realtime,
+        is_silenced: trigger.is_silenced,
+        start_time: now,
+        end_time: now,
+        next_run_at: trigger.next_run_at,
+        #[cfg(feature = "enterprise")]
+        siem: composite_history_siem(definition),
+        ..Default::default()
+    });
+    let org = trigger.org.clone();
+    let _ = infra::scheduler::complete_claim(trigger).await?;
+    let destinations = definition.destinations.as_array().into_iter().flatten();
+    let destinations = destinations.filter_map(|name| name.as_str().map(str::to_string));
+    super::paused_notice::spawn_paused_notice(&org, destinations.collect(), sites);
+    Ok(())
+}
+
+/// The trigger a skipped window leaves: no retry counted, and the window's delivery ledger ends
+/// with it, so a later firing re-sends to every destination. [pure]
+fn end_skipped_window(
+    mut trigger: db::scheduler::Trigger,
+    mut data: ScheduledTriggerData,
+    next_run_at: i64,
+) -> db::scheduler::Trigger {
+    data.reset();
+    trigger.next_run_at = next_run_at;
+    trigger.retries = 0;
+    trigger.data = data.to_json_string();
+    trigger
+}
+
+/// A partial run's error leads with the missing sites, so a delivery error cannot hide them.
+/// [pure]
+fn with_partial_reason(error: Option<String>, sites: &AlertSites) -> Option<String> {
+    match (sites.is_partial().then(|| sites.reason()).flatten(), error) {
+        (Some(reason), Some(error)) => Some(format!("{reason}; {error}")),
+        (reason, error) => reason.or(error),
+    }
 }
 
 #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
@@ -4007,34 +4205,65 @@ async fn handle_alert_triggers(
         ..Default::default()
     };
 
+    // A site the scheduler cannot hear stops the run, or lets it evaluate on partial data.
+    let site_check = AlertSiteCheck::before_run();
+    let sites = site_check.before_search();
+    if matches!(sites, AlertSites::Skip(_)) {
+        return skip_alert_run(
+            &alert,
+            new_trigger,
+            trigger_data,
+            trigger_data_stream,
+            &sites,
+            &query_trace_id,
+        )
+        .await;
+    }
     let evaluation_took = Instant::now();
     // evaluate alert
     #[cfg(feature = "enterprise")]
-    let result = match siem_run.as_ref() {
-        Some(run) => {
-            run.evaluate(&alert, start_time, final_end_time, &query_trace_id)
-                .await
-        }
-        None => {
-            alert
-                .evaluate(
-                    None,
-                    (Some(start_time), final_end_time),
-                    Some(query_trace_id.clone()),
-                )
-                .await
-        }
-    };
+    let result = site_check
+        .evaluate(async {
+            match siem_run.as_ref() {
+                Some(run) => {
+                    run.evaluate(&alert, start_time, final_end_time, &query_trace_id)
+                        .await
+                }
+                None => {
+                    alert
+                        .evaluate(
+                            None,
+                            (Some(start_time), final_end_time),
+                            Some(query_trace_id.clone()),
+                        )
+                        .await
+                }
+            }
+        })
+        .await;
     #[cfg(not(feature = "enterprise"))]
-    let result = alert
-        .evaluate(
+    let result = site_check
+        .evaluate(alert.evaluate(
             None,
             (Some(start_time), final_end_time),
             Some(query_trace_id.clone()),
-        )
+        ))
         .await;
     let evaluation_took = evaluation_took.elapsed().as_secs_f64();
     trigger_data_stream.evaluation_took_in_secs = Some(evaluation_took);
+    // With partial data allowed, a failed evaluation retries as any failure does.
+    let sites = site_check.after_run();
+    if matches!(sites, AlertSites::Skip(_)) {
+        return skip_alert_run(
+            &alert,
+            new_trigger,
+            trigger_data,
+            trigger_data_stream,
+            &sites,
+            &query_trace_id,
+        )
+        .await;
+    }
     if result.is_err() {
         let err = result.err().unwrap();
         trigger_data_stream.status = RunOutcome::Error;
@@ -4122,8 +4351,14 @@ async fn handle_alert_triggers(
         return Err(err);
     }
 
-    #[cfg_attr(not(feature = "enterprise"), allow(unused_mut))]
     let mut trigger_results = result.unwrap();
+    let partial = sites.is_partial();
+    if partial {
+        trigger_data_stream.is_partial = Some(true);
+        trigger_results.group_classification = trigger_results
+            .group_classification
+            .map(config::meta::alerts::grouping::GroupClassification::firing_only);
+    }
     #[cfg(feature = "enterprise")]
     let mut siem_history_before = None;
     #[cfg(feature = "enterprise")]
@@ -4168,6 +4403,7 @@ async fn handle_alert_triggers(
 
     // The clear hook runs before anything reads downtimes for this clear (§6.3).
     if matched_level.is_none()
+        && !partial
         && let Some((firing_started_at, ends_episode)) =
             close_single_row_cycle(&alert, trigger_results.data.is_some(), eval_level, now).await
     {
@@ -4180,6 +4416,7 @@ async fn handle_alert_triggers(
     // Every clear run: on-call pages BEFORE the send, so an undelivered page leaves it open.
     #[cfg(feature = "enterprise")]
     if matched_level.is_none()
+        && !partial
         && o2_enterprise::enterprise::oncall::is_enabled()
         && let Some(alert_id) = alert.id.as_ref()
         && !crate::alerts::recovery::oncall_recovery_withheld(&alert, &folder_id, now).await
@@ -4344,6 +4581,7 @@ async fn handle_alert_triggers(
             )
             .await;
         }
+        trigger_data_stream.error = with_partial_reason(trigger_data_stream.error.take(), &sites);
         publish_triggers_usage(trigger_data_stream);
         return Ok(());
     }
@@ -4469,6 +4707,7 @@ async fn handle_alert_triggers(
             eval_level,
             trigger_results.actual_value,
             siem_history_before,
+            sites.missing(),
         )
         .await;
         // These decisions never deliver, so the branch below cannot dispatch this firing again.
@@ -4530,6 +4769,7 @@ async fn handle_alert_triggers(
                 trigger_results.actual_value,
                 None,
                 siem_history_before,
+                sites.missing(),
             )
             .await
             {
@@ -4592,7 +4832,8 @@ async fn handle_alert_triggers(
         if o2_enterprise::enterprise::oncall::is_enabled() && !incident_handled_notification {
             let identity = unmuted_identity(&alert, &folder_id, &data, now).await;
             if !identity.is_empty() {
-                page_for_alert_identity(&scheduler_trace_id, &alert, &identity).await;
+                page_for_alert_identity(&scheduler_trace_id, &alert, &identity, sites.missing())
+                    .await;
             }
         }
         // Not `unlicensed_reason_for_firing`: a muted group loses no page, a zero-row match does.
@@ -4662,6 +4903,7 @@ async fn handle_alert_triggers(
                 Some(start_time),
                 triggered_at,
                 now,
+                sites.missing(),
             )
             .await
         {
@@ -4760,6 +5002,7 @@ async fn handle_alert_triggers(
                     None,
                     skip_destinations,
                     episode_key.clone(),
+                    sites.missing(),
                 )
                 .await;
             // The incident notification stamped above counts even if only workflows ran here.
@@ -5060,7 +5303,9 @@ async fn handle_alert_triggers(
     // Skipped when per-group dispatch ran: it committed the group plan itself,
     // before sending, and re-running it here would overwrite the delivery
     // state those callbacks just recorded.
-    if let Some(alert_id) = alert.id.as_ref().filter(|_| !multi_alert_dispatched) {
+    // A clear partial run writes no state, so it cannot close what a silent site may still fire.
+    let writes_state = !multi_alert_dispatched && (condition_matched || !partial);
+    if let Some(alert_id) = alert.id.as_ref().filter(|_| writes_state) {
         let _ = persist_alert_run_state(
             &alert,
             &alert_id.to_string(),
@@ -5093,6 +5338,7 @@ async fn handle_alert_triggers(
         "[SCHEDULER trace_id {scheduler_trace_id}] publish_triggers_usage for alert: {}",
         trigger_data_stream.key
     );
+    trigger_data_stream.error = with_partial_reason(trigger_data_stream.error.take(), &sites);
     // publish the triggers as stream
     publish_triggers_usage(trigger_data_stream);
 
@@ -5899,6 +6145,11 @@ async fn handle_derived_stream_triggers(
             new_trigger.retries += 1;
         }
         Ok(trigger_results) => {
+            // A site that went silent during the search left the result short: no save, no move.
+            if let Some(message) = super::site_guard::site_wait() {
+                let window = Some((trigger_data_stream.start_time, end));
+                return super::site_guard::park(&query_trace_id, &trigger, &message, window).await;
+            }
             let is_satisfied = trigger_results
                 .data
                 .as_ref()
@@ -5924,7 +6175,16 @@ async fn handle_derived_stream_triggers(
                     HashMap::new();
                 let mut ingestion_error_msg = None;
 
-                match ExecutablePipeline::new(&pipeline).await {
+                let exec_pl = ExecutablePipeline::new(&pipeline).await;
+                let mut remote_rows = 0;
+                if exec_pl.is_ok()
+                    && let Some(message) = super::site_guard::site_wait()
+                {
+                    let window = Some((trigger_data_stream.start_time, end));
+                    return super::site_guard::park(&query_trace_id, &trigger, &message, window)
+                        .await;
+                }
+                match exec_pl {
                     Err(e) => {
                         let err_msg = format!(
                             "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({org_id}/{pipeline_name}) failed to initialize to ExecutablePipeline. Caused by: {e}"
@@ -5932,7 +6192,10 @@ async fn handle_derived_stream_triggers(
                         log::error!("{err_msg}");
                         ingestion_error_msg = Some(err_msg);
                     }
-                    Ok(exec_pl) => match exec_pl.process_batch(&org_id, local_val, None).await {
+                    Ok(exec_pl) => match exec_pl
+                        .process_batch_counting_remote(&org_id, local_val)
+                        .await
+                    {
                         Err(e) => {
                             let err_msg = format!(
                                 "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({org_id}/{pipeline_name}) failed to process DerivedStream query results. Caused by: {e}"
@@ -5940,7 +6203,8 @@ async fn handle_derived_stream_triggers(
                             log::error!("{err_msg}");
                             ingestion_error_msg = Some(err_msg);
                         }
-                        Ok(pl_results) => {
+                        Ok((pl_results, rows)) => {
+                            remote_rows = rows;
                             for (stream_params, stream_pl_results) in pl_results {
                                 if matches!(
                                     stream_params.stream_type,
@@ -5962,6 +6226,20 @@ async fn handle_derived_stream_triggers(
                 };
 
                 if ingestion_error_msg.is_none() {
+                    // Nothing written yet unless a remote node took rows; a recheck after a write
+                    // would make the retry write it twice.
+                    if remote_rows == 0
+                        && let Some(message) = super::site_guard::site_wait()
+                    {
+                        let window = Some((trigger_data_stream.start_time, end));
+                        return super::site_guard::park(
+                            &query_trace_id,
+                            &trigger,
+                            &message,
+                            window,
+                        )
+                        .await;
+                    }
                     let written =
                         written_for_window(new_trigger_data.written_destinations.as_ref(), end);
                     let (error, wrote) = ingest_derived_stream_results(
@@ -6808,7 +7086,6 @@ async fn handle_backfill_triggers(
                 // Not required, proceed to backfill
             }
             DeletionStatus::Pending => {
-                // Initiate deletion for all destination streams
                 log::info!(
                     "[BACKFILL trace_id {trace_id}] [job_id: {}] Starting deletion for {} destination stream(s), time range {}-{}",
                     job_id,
@@ -6823,6 +7100,10 @@ async fn handle_backfill_triggers(
                 let (start, end) = (config.start_time, config.end_time);
                 let ranges =
                     validated_deletion_ranges(&org_id, &destination_streams, start, end).await;
+                // A delete queued now would empty a range the backfill cannot refill yet.
+                if let Some(message) = super::site_guard::site_wait() {
+                    return super::site_guard::park(trace_id, &trigger, &message, None).await;
+                }
                 let mut error_msg = ranges.as_ref().err().cloned().unwrap_or_default();
                 let mut failed = ranges.is_err();
 
@@ -7108,7 +7389,6 @@ async fn handle_backfill_triggers(
             ));
         }
     };
-
     // 8. Process results through pipeline
     let executable_pipeline = match ExecutablePipeline::new(&pipeline).await {
         Ok(ep) => ep,
@@ -7201,15 +7481,20 @@ async fn handle_backfill_triggers(
             ));
         }
     };
+    if let Some(message) = super::site_guard::site_wait() {
+        let window = Some((query_start_time, query_end_time));
+        return super::site_guard::park(trace_id, &trigger, &message, window).await;
+    }
 
     // Track whether data was found and ingested successfully
     let has_data = results.data.as_ref().is_some_and(|d| !d.is_empty());
-    let mut ingestion_error: Option<String> = None;
+    let mut json_data_by_stream: HashMap<StreamParams, Vec<json::Value>> = HashMap::new();
+    let mut remote_rows = 0;
 
     if let Some(data) = results.data {
         let records: Vec<json::Value> = data.into_iter().map(json::Value::Object).collect();
         match executable_pipeline
-            .process_batch(&trigger.org, records, None)
+            .process_batch_counting_remote(&trigger.org, records)
             .await
         {
             Err(e) => {
@@ -7297,12 +7582,8 @@ async fn handle_backfill_triggers(
 
                 return Err(anyhow::anyhow!("Failed to process batch: {}", error_msg));
             }
-            Ok(pl_results) => {
-                // Collect results by stream for ingestion
-                use std::collections::HashMap;
-                let mut json_data_by_stream: HashMap<StreamParams, Vec<json::Value>> =
-                    HashMap::new();
-
+            Ok((pl_results, rows)) => {
+                remote_rows = rows;
                 for (stream_params, stream_pl_results) in pl_results {
                     if matches!(
                         stream_params.stream_type,
@@ -7318,62 +7599,19 @@ async fn handle_backfill_triggers(
                             .extend(results);
                     }
                 }
-
-                // Ingest results into destination streams
-                for (dest_stream, records) in json_data_by_stream {
-                    let mut request_metadata = pipeline
-                        .get_metadata_by_stream_params(&dest_stream)
-                        .map(|meta| {
-                            let mut meta = meta;
-                            meta.insert("is_backfill".to_string(), "true".to_string());
-                            cluster_rpc::IngestRequestMetadata { data: meta }
-                        });
-                    if request_metadata.is_none() {
-                        let mut metadata = HashMap::new();
-                        metadata.insert("is_backfill".to_string(), "true".to_string());
-                        request_metadata =
-                            Some(cluster_rpc::IngestRequestMetadata { data: metadata });
-                    }
-
-                    let (org_id, stream_name, stream_type): (String, String, String) = (
-                        dest_stream.org_id.into(),
-                        dest_stream.stream_name.into(),
-                        dest_stream.stream_type.to_string(),
-                    );
-                    let records_len = records.len();
-
-                    let req = cluster_rpc::IngestionRequest {
-                        org_id: org_id.clone(),
-                        stream_name: stream_name.clone(),
-                        stream_type: stream_type.clone(),
-                        data: Some(cluster_rpc::IngestionData::from(records)),
-                        ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
-                        metadata: request_metadata,
-                    };
-
-                    match ingestion_service::ingest(req).await {
-                        Ok(resp) if resp.status_code == 200 => {
-                            log::info!(
-                                "[BACKFILL trace_id {trace_id}] [job_id: {}] Backfill data ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}",
-                                job_id
-                            );
-                        }
-                        error => {
-                            let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
-                            log::error!(
-                                "[BACKFILL trace_id {trace_id}] [job_id: {}] Failed to ingest backfill data to destination {org_id}/{stream_name}/{stream_type}: {err}",
-                                job_id
-                            );
-                            ingestion_error = Some(format!(
-                                "Failed to ingest to {org_id}/{stream_name}/{stream_type}: {err}"
-                            ));
-                            break;
-                        }
-                    }
-                }
             }
         }
     }
+    // Nothing written yet unless a remote node took rows; a recheck after a write would make the
+    // retry write it twice.
+    if remote_rows == 0
+        && let Some(message) = super::site_guard::site_wait()
+    {
+        let window = Some((query_start_time, query_end_time));
+        return super::site_guard::park(trace_id, &trigger, &message, window).await;
+    }
+    let ingestion_error =
+        ingest_backfill_results(&pipeline, json_data_by_stream, trace_id, &job_id).await;
 
     // Check if there was an ingestion error and handle retries
     if let Some(error_msg) = &ingestion_error {
@@ -7615,6 +7853,66 @@ async fn handle_backfill_triggers(
     Ok(())
 }
 
+/// Ingests a backfill chunk into its destinations; the first failure, if any.
+async fn ingest_backfill_results(
+    pipeline: &config::meta::pipeline::Pipeline,
+    json_data_by_stream: HashMap<StreamParams, Vec<json::Value>>,
+    trace_id: &str,
+    job_id: &str,
+) -> Option<String> {
+    for (dest_stream, records) in json_data_by_stream {
+        let mut request_metadata =
+            pipeline
+                .get_metadata_by_stream_params(&dest_stream)
+                .map(|meta| {
+                    let mut meta = meta;
+                    meta.insert("is_backfill".to_string(), "true".to_string());
+                    cluster_rpc::IngestRequestMetadata { data: meta }
+                });
+        if request_metadata.is_none() {
+            let mut metadata = HashMap::new();
+            metadata.insert("is_backfill".to_string(), "true".to_string());
+            request_metadata = Some(cluster_rpc::IngestRequestMetadata { data: metadata });
+        }
+
+        let (org_id, stream_name, stream_type): (String, String, String) = (
+            dest_stream.org_id.into(),
+            dest_stream.stream_name.into(),
+            dest_stream.stream_type.to_string(),
+        );
+        let records_len = records.len();
+
+        let req = cluster_rpc::IngestionRequest {
+            org_id: org_id.clone(),
+            stream_name: stream_name.clone(),
+            stream_type: stream_type.clone(),
+            data: Some(cluster_rpc::IngestionData::from(records)),
+            ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
+            metadata: request_metadata,
+        };
+
+        match ingestion_service::ingest(req).await {
+            Ok(resp) if resp.status_code == 200 => {
+                log::info!(
+                    "[BACKFILL trace_id {trace_id}] [job_id: {}] Backfill data ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}",
+                    job_id
+                );
+            }
+            error => {
+                let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
+                log::error!(
+                    "[BACKFILL trace_id {trace_id}] [job_id: {}] Failed to ingest backfill data to destination {org_id}/{stream_name}/{stream_type}: {err}",
+                    job_id
+                );
+                return Some(format!(
+                    "Failed to ingest to {org_id}/{stream_name}/{stream_type}: {err}"
+                ));
+            }
+        }
+    }
+    None
+}
+
 /// The pipeline's scheduled source, refused when a node or the source names another org. [pure]
 fn org_bound_derived_stream(
     pipeline: &config::meta::pipeline::Pipeline,
@@ -7801,7 +8099,12 @@ async fn handle_slo_triggers(mut trigger: db::scheduler::Trigger) -> Result<(), 
 
     let now_secs = now_micros() / 1_000_000;
     let started = now_micros();
+    let mut site_wait = false;
     let (outcome, error) = match crate::slo::job::run_pass(&slo, now_secs).await {
+        Ok(crate::slo::job::PassOutcome::WaitingForSites(message)) => {
+            site_wait = true;
+            (RunOutcome::Skipped, Some(message))
+        }
         Ok(o) => {
             log::debug!("[slo] pass for {slo_id}: {o:?}");
             (RunOutcome::Succeeded, None)
@@ -7815,7 +8118,11 @@ async fn handle_slo_triggers(mut trigger: db::scheduler::Trigger) -> Result<(), 
         }
     };
 
-    trigger.next_run_at = crate::slo::job::next_run_at(slo.definition.slice_interval_secs);
+    trigger.next_run_at = if site_wait {
+        now_micros() + second_micros(super::site_guard::SITE_WAIT_RECHECK_SECS)
+    } else {
+        crate::slo::job::next_run_at(slo.definition.slice_interval_secs)
+    };
     trigger.status = db::scheduler::TriggerStatus::Waiting;
     let published = trigger.clone();
     db::scheduler::update_trigger(trigger, true, "").await?;
@@ -7876,6 +8183,9 @@ async fn handle_slo_backfill_triggers(
         // The trigger stays, so the next tick reloads the job that changed under this chunk.
         Ok(crate::slo::backfill::ChunkOutcome::Superseded) => {
             log::info!("[slo] backfill job of {slo_id} changed during the chunk; reloading");
+        }
+        Err(e) if e.is::<crate::slo::job::WaitingForSites>() => {
+            log::info!("[slo] backfill chunk of {}/{slo_id}: {e}", trigger.org);
         }
         Err(e) => {
             log::error!(
@@ -8048,6 +8358,7 @@ mod tests {
             None,
             now,
             now,
+            &[],
         )
         .await
         .expect("a classified alert with an id dispatches")
@@ -8211,6 +8522,7 @@ mod tests {
             None,
             now,
             now - 1_801 * 1_000_000,
+            &[],
         )
         .await
         .expect("a classified alert with an id dispatches");
@@ -9766,6 +10078,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_skips_the_run_instead_of_counting_a_retry() {
+        let trigger = db::scheduler::Trigger {
+            retries: 2,
+            ..Default::default()
+        };
+        let data = ScheduledTriggerData {
+            last_satisfied_at: Some(5),
+            notified_destinations: vec!["slack".into()],
+            written_destinations: Some(WindowLedger {
+                end: 5,
+                destinations: vec!["slack".into()],
+            }),
+            ..Default::default()
+        };
+        let skipped = end_skipped_window(trigger, data, 60);
+        assert_eq!((skipped.retries, skipped.next_run_at), (0, 60));
+        let data = ScheduledTriggerData::from_json_string(&skipped.data).unwrap();
+        assert!(data.notified_destinations.is_empty() && data.written_destinations.is_none());
+        assert_eq!(data.last_satisfied_at, Some(5));
+    }
+
+    #[test]
     fn test_a_license_denial_leaves_a_composite_to_its_normal_sweep() {
         let denied = Err(crate::alerts::alert::all_workflows_failed_error(
             1,
@@ -10397,7 +10731,8 @@ mod tests {
         for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
             let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
             let rows = [row.as_object().unwrap().clone()];
-            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+            let cases =
+                correlate_repeated_incident("t", &alert, &rows, at, None, None, None, &[]).await;
             joined.extend(cases.into_iter().map(|c| {
                 (
                     c.outcome.incident_id().to_string(),
@@ -10581,11 +10916,17 @@ mod tests {
             claim_lost,
             ineligible,
             suppressed_by: None,
+            waiting_for_sites: None,
         };
         assert_eq!(
             anomaly_run_status(&run(true, true, true, false)),
             RunOutcome::Skipped
         );
+        let waiting = DetectionRunOutcome {
+            waiting_for_sites: Some("waiting for site eu-west/scb".to_string()),
+            ..run(false, false, false, false)
+        };
+        assert_eq!(anomaly_run_status(&waiting), RunOutcome::Skipped);
         assert_eq!(
             anomaly_run_status(&run(true, false, false, true)),
             RunOutcome::Skipped

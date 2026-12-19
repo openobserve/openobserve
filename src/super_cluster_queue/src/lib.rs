@@ -67,7 +67,10 @@ mod system_settings;
 mod templates;
 mod user;
 
+use std::time::{Duration, Instant};
+
 use config::cluster::{LOCAL_NODE, is_offline};
+use infra::db::nats::JetStreamRetry;
 use o2_enterprise::enterprise::super_cluster::queue::{
     AlertsQueue, DashboardsQueue, DestinationsQueue, EvalAnnotationQueuesQueue, EvalDatasetsQueue,
     EvalExperimentsQueue, EvalJobsQueue, EvalPlaygroundSnapshotsQueue, EvalProvidersQueue,
@@ -75,6 +78,9 @@ use o2_enterprise::enterprise::super_cluster::queue::{
     OrgUsersQueue, PipelinesQueue, SchedulerQueue, SchemasQueue, SearchJobsQueue, StatusPagesQueue,
     SuperClusterQueueTrait, SyntheticsQueue, TemplatesQueue,
 };
+
+// `subscribe` returns only on failure; one that lasted this long had bound and consumed first.
+const SUBSCRIBED_AFTER: Duration = Duration::from_secs(30);
 
 fn parse_eval_key(
     key: &str,
@@ -96,6 +102,39 @@ fn parse_eval_key(
             Ok((org_id.to_string(), entity_id.to_string()))
         }
         _ => Err(infra::errors::Error::Message(invalid_message.to_string())),
+    }
+}
+
+// The shared streams can be unreachable at startup, so a queue joins whenever they answer.
+async fn run_queue(queue: Box<dyn SuperClusterQueueTrait + Sync + Send>) {
+    let topic = queue.topic();
+    let mut retry = JetStreamRetry::new(format!(
+        "[SUPER_CLUSTER:sync] create queue for topic \"{topic}\""
+    ));
+    loop {
+        if is_offline() {
+            return;
+        }
+        match queue.create_queue().await {
+            Ok(()) => break retry.succeeded(),
+            Err(e) => retry.failed(&e).await,
+        }
+    }
+    if !LOCAL_NODE.is_compactor() {
+        return;
+    }
+    let mut retry = JetStreamRetry::new(format!(
+        "[SUPER_CLUSTER:sync] subscribe to topic \"{topic}\""
+    ));
+    while !is_offline() {
+        let started = Instant::now();
+        if let Err(e) = queue.subscribe().await {
+            // A subscription that ran was a success: only back-to-back failures grow the pause.
+            if started.elapsed() > SUBSCRIBED_AFTER {
+                retry.reset();
+            }
+            retry.failed(&e).await;
+        }
     }
 }
 
@@ -268,20 +307,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     ];
 
     for queue in queues {
-        queue.create_queue().await?;
-
-        if LOCAL_NODE.is_compactor() {
-            tokio::task::spawn(async move {
-                loop {
-                    if is_offline() {
-                        break;
-                    }
-                    if let Err(e) = queue.subscribe().await {
-                        log::error!("[SUPER_CLUSTER:sync] failed to subscribe: {e}");
-                    }
-                }
-            });
-        }
+        tokio::task::spawn(run_queue(queue));
     }
     // The nodes that consume the queue ask; a region that ran an older build dropped SSO writes.
     if LOCAL_NODE.is_compactor() {

@@ -2975,6 +2975,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
             None,
             None,
             None,
+            &[],
         )
         .await
         {
@@ -3028,7 +3029,8 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     // answers that question if it pages.
     #[cfg(feature = "enterprise")]
     if o2_enterprise::enterprise::oncall::is_enabled() && !incident_paged {
-        crate::alerts::scheduler::handlers::page_for_alert_firing(&trace_id, &alert, &rows).await;
+        crate::alerts::scheduler::handlers::page_for_alert_firing(&trace_id, &alert, &rows, &[])
+            .await;
     }
     #[cfg(feature = "enterprise")]
     let incident_notify_error = with_unlicensed_page_reason(
@@ -3047,6 +3049,7 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
             None,
             skip_destinations,
             None,
+            &[],
         )
         .await;
     // Not from `opened`: a teamless record woke nobody, and a page already open returns nothing.
@@ -3190,6 +3193,8 @@ pub trait AlertExt: Sync + Send + 'static {
         // The firing episode this notification opens or continues. Carried on
         // the trigger so the later resolve has a key PagerDuty recognises.
         episode_id: Option<String>,
+        // Sites a partial evaluation could not see; empty for a complete one.
+        missing_sites: &[String],
     ) -> Result<NotificationOutcome, AlertError>;
 }
 
@@ -3243,6 +3248,7 @@ impl AlertExt for Alert {
         group_labels: Option<&std::collections::BTreeMap<String, String>>,
         skip_destinations: &[String],
         episode_id: Option<String>,
+        missing_sites: &[String],
     ) -> Result<NotificationOutcome, AlertError> {
         let active_destinations = self.destinations_for_level(level);
 
@@ -3412,7 +3418,8 @@ impl AlertExt for Alert {
                         episode_id.clone(),
                         false,
                     )
-                    .await,
+                    .await
+                    .with_missing_sites(missing_sites),
                 );
             }
             let ctx = ctx.as_mut().expect("context built above");
@@ -5814,7 +5821,7 @@ mod send_path_tests {
     async fn a_send_with_nothing_left_to_dispatch_attempts_nothing() {
         let mut alert = Alert::default();
         let unwired = alert
-            .send_notification("t", &[], 0, None, 0, None, None, None, &[], None)
+            .send_notification("t", &[], 0, None, 0, None, None, None, &[], None, &[])
             .await
             .expect("nothing to send is not an error");
         assert!(!unwired.attempted);
@@ -5832,6 +5839,7 @@ mod send_path_tests {
                 None,
                 &alert.destinations,
                 None,
+                &[],
             )
             .await
             .expect("every destination already delivered is not an error");
@@ -5843,7 +5851,7 @@ mod send_path_tests {
         let mut alert = Alert::default();
         alert.template = Some("deleted".to_string());
         let outcome = alert
-            .send_notification("t", &[], 0, None, 0, None, None, None, &[], None)
+            .send_notification("t", &[], 0, None, 0, None, None, None, &[], None, &[])
             .await
             .expect("a template is only needed to render a send");
         assert!(!outcome.attempted);

@@ -280,6 +280,10 @@ impl SchedulerJobPuller {
             .unwrap_or_else(|| "all".to_string());
 
         loop {
+            if !self.may_pull() {
+                interval.tick().await;
+                continue;
+            }
             let cfg = config::get_config();
             // Check how many workers are available
             let trace_id = config::ider::generate_trace_id();
@@ -470,6 +474,11 @@ impl SchedulerJobPuller {
         }
     }
 
+    /// The region-local AutoObserve lane runs on every site; the others follow the global flag.
+    fn may_pull(&self) -> bool {
+        self.module == Some(TriggerModule::AutoObserve) || super::global_lanes_active()
+    }
+
     fn take_idle_slot(&self) -> Option<Arc<OwnedSemaphorePermit>> {
         self.idle_workers
             .clone()
@@ -518,15 +527,12 @@ impl Scheduler {
     /// second half is the point: the flag is off by default, so a lane that only exists behind it
     /// does not exist in any deployment nobody has tuned.
     pub fn new(config: SchedulerConfig) -> Self {
-        let cfg = config::get_config();
-        if cfg.limit.scheduler_per_module_pullers {
-            Self::new_with_modules(config.clone(), resolve_module_configs(&cfg, &config))
-        } else {
-            Self::new_with_shared_and_modules(
-                config.clone(),
-                always_on_module_configs(&cfg, &config),
-            )
-        }
+        Self::global(config, true)
+    }
+
+    /// The global lanes without AutoObserve, which the region-local lane already runs.
+    pub fn takeover(config: SchedulerConfig) -> Self {
+        Self::global(config, false)
     }
 
     /// Only the lanes of a region whose global jobs another region runs; None when it has none.
@@ -554,6 +560,24 @@ impl Scheduler {
         module_configs: Vec<ModuleSchedulerConfig>,
     ) -> Self {
         Self::build(config, module_configs, true)
+    }
+
+    fn global(config: SchedulerConfig, with_autoobserve: bool) -> Self {
+        let cfg = config::get_config();
+        let per_module = cfg.limit.scheduler_per_module_pullers;
+        let mut lanes = if per_module {
+            resolve_module_configs(&cfg, &config)
+        } else {
+            always_on_module_configs(&cfg, &config)
+        };
+        if !with_autoobserve {
+            lanes.retain(|lane| lane.module != TriggerModule::AutoObserve);
+        }
+        if per_module {
+            Self::new_with_modules(config, lanes)
+        } else {
+            Self::new_with_shared_and_modules(config, lanes)
+        }
     }
 
     fn build(
