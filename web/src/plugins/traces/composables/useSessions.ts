@@ -23,6 +23,8 @@ import type { AgentsLoadError } from "@/enterprise/composables/useAgentScope";
 import { isCancelledRequest, useLLMStreamQuery } from "./useLLMStreamQuery";
 import { compactSql } from "../config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { quoteSqlIdentifier } from "@/utils/telemetryCorrelation";
+import { onQueryPurge } from "@/composables/query/queryClient";
 import { unpricedFields } from "../llmDataTrust.utils";
 
 export interface SessionDetail {
@@ -93,6 +95,64 @@ export interface SessionTraceRow {
 export const SESSION_TURNS_PAGE_SIZE = 1000;
 /** Turns are packed by span count so no query hits its LIMIT and drops spans. */
 export const SESSION_SPANS_PER_QUERY = 2000;
+const MAX_TURN_DETAIL_CACHE = 200;
+const TOOL_HOTSPOTS_TRACE_BATCH = 200;
+const ALLOWED_CACHE_COLUMNS = new Set([
+  "gen_ai_usage_cache_read_input_tokens",
+  "gen_ai_usage_cache_creation_input_tokens",
+]);
+
+let turnCacheGen = 0;
+const turnDetailCache = new Map<string, { gen: number; detail: TurnDetail }>();
+const inFlightTurnFetches = new Map<string, Promise<TurnDetail>>();
+const turnKeyRevisions = new Map<string, number>();
+const streamsWithoutToolName = new Set<string>();
+
+export function clearTurnDetailCache(): void {
+  turnCacheGen++;
+  turnDetailCache.clear();
+  inFlightTurnFetches.clear();
+  turnKeyRevisions.clear();
+  streamsWithoutToolName.clear();
+}
+
+onQueryPurge(clearTurnDetailCache);
+
+function sanitizeCacheColumns(cols: string[] = []): string[] {
+  return cols.filter((c) => ALLOWED_CACHE_COLUMNS.has(c));
+}
+
+function isMissingToolNameFieldError(reason: unknown): boolean {
+  const err = reason as
+    | { message?: string; raw?: { content?: { message?: string; error_detail?: string } } }
+    | undefined;
+  const msg = [
+    err?.message,
+    err?.raw?.content?.message,
+    err?.raw?.content?.error_detail,
+    typeof reason === "string" ? reason : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return /(?:No field named\s+["'`]?gen_ai_tool_name["'`]?|Search field not found:\s*["'`]?gen_ai_tool_name["'`]?(?:\b|$)|Column\s+["'`]?gen_ai_tool_name["'`]?\s+not found)/i.test(
+    msg,
+  );
+}
+
+export interface FetchTurnDetailOptions {
+  cacheColumns?: string[];
+  limit?: number;
+  signal?: AbortSignal;
+  bypassCache?: boolean;
+}
+
+export interface ToolHotspotAggregateRow {
+  toolName: string;
+  traceId: string;
+  calls: number;
+  totalDurationUs: number;
+  maxDurationUs: number;
+}
 
 /** Some span queries failed: `rows` holds the spans that loaded, `failedTraceIds` the turns left out. */
 export class PartialSpansError extends Error {
@@ -104,20 +164,26 @@ export class PartialSpansError extends Error {
   }
 }
 
+export class PartialToolHotspotsError extends Error {
+  constructor(
+    readonly rows: ToolHotspotAggregateRow[],
+    readonly failedTraceIds: string[],
+  ) {
+    super("Some tool hotspot queries failed");
+  }
+}
+
 /** `limit` is never below a chunk's span total, so every span of every turn comes back. */
 export function chunkTurnsBySpans(
   turns: Pick<SessionTraceRow, "traceId" | "spanCount">[],
   budget = SESSION_SPANS_PER_QUERY,
+  maxTraces = SESSION_TURNS_PAGE_SIZE,
 ): { traceIds: string[]; limit: number }[] {
   const chunks: { traceIds: string[]; spans: number }[] = [];
   let current: { traceIds: string[]; spans: number } | null = null;
   for (const turn of turns) {
     const spans = Math.max(1, turn.spanCount);
-    if (
-      !current ||
-      current.spans + spans > budget ||
-      current.traceIds.length >= SESSION_TURNS_PAGE_SIZE
-    ) {
+    if (!current || current.spans + spans > budget || current.traceIds.length >= maxTraces) {
       current = { traceIds: [], spans: 0 };
       chunks.push(current);
     }
@@ -149,6 +215,8 @@ export interface TurnDetail {
   otherCalls: number;
   /** Distinct operation names that make up otherCalls — used in the tooltip. */
   otherOps: string[];
+  /** Raw gen_ai spans for this turn when loaded via `fetchTurnDetail`. */
+  spans?: Record<string, unknown>[];
 }
 
 /**
@@ -268,6 +336,10 @@ export function useSessions() {
   const store = useStore();
   let pageController: AbortController | undefined;
   let detailController: AbortController | undefined;
+  const activeTurnRequests = new Map<
+    AbortController,
+    { key: string; request: Promise<TurnDetail> } | null
+  >();
   // `fetchTurnDetail` still uses the raw SQL streaming search to grab
   // the messages of a single trace when its row is expanded — the
   // session-list and session-detail endpoints
@@ -416,6 +488,7 @@ export function useSessions() {
           endTime,
           from: loaded.length,
           size: SESSION_TURNS_PAGE_SIZE,
+          preview: true,
           ...ctx,
         }),
       { onServer: true, signal },
@@ -599,6 +672,7 @@ export function useSessions() {
     traceId: string,
     startTime: number,
     endTime: number,
+    opts: FetchTurnDetailOptions = {},
   ): Promise<TurnDetail> {
     if (!streamName || !traceId || !startTime || !endTime) {
       return {
@@ -610,34 +684,323 @@ export function useSessions() {
         toolCalls: 0,
         otherCalls: 0,
         otherOps: [],
+        spans: [],
       };
     }
-    // Fetch all gen_ai spans for this trace in one query. No
-    // gen_ai_input_messages IS NOT NULL filter, so the LLM/tool call badge
-    // counts can be computed client-side from the same result set rather than
-    // via a second parallel COUNT query.
-    const sql = compactSql(`
-      SELECT
-        gen_ai_input_messages,
-        gen_ai_output_messages,
-        gen_ai_response_model,
-        gen_ai_request_model,
-        gen_ai_operation_name,
-        start_time
-      FROM "${streamName}"
-      WHERE trace_id = ${sqlLiteral(traceId)}
-        AND gen_ai_operation_name IS NOT NULL
-      ORDER BY start_time ASC
-      LIMIT 50
-    `);
+    if (opts.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const orgId = store.state.selectedOrganization?.identifier || "default";
+    const safeCacheCols = sanitizeCacheColumns(opts.cacheColumns);
+    const limit = Math.max(50, opts.limit ?? 200);
+    const cacheKey = `${orgId}|${streamName}|${traceId}|${startTime}|${endTime}|${safeCacheCols.join(",")}|${limit}`;
+    if (!opts.bypassCache) {
+      const cached = turnDetailCache.get(cacheKey);
+      if (cached && cached.gen === turnCacheGen) {
+        turnDetailCache.delete(cacheKey);
+        turnDetailCache.set(cacheKey, cached);
+        return cached.detail;
+      }
+      const inFlight = inFlightTurnFetches.get(cacheKey);
+      if (inFlight && !opts.signal) return inFlight;
+    }
 
-    const hits = await executeQuery(sql, startTime, endTime);
+    const gen = turnCacheGen;
+    const keyRev = (turnKeyRevisions.get(cacheKey) ?? 0) + 1;
+    turnKeyRevisions.set(cacheKey, keyRev);
+    const controller = new AbortController();
+    const onCallerAbort = () => controller.abort();
+    opts.signal?.addEventListener("abort", onCallerAbort, { once: true });
+    activeTurnRequests.set(controller, null);
 
-    // Lazy-import the projection so this composable stays light when only the
-    // list view is in use. Shared with the session-detail turn cards and
-    // ThreadView so all three classify spans identically.
+    const streamKey = `${orgId}|${streamName}`;
+    const quotedStream = quoteSqlIdentifier(streamName);
+    const buildSql = (includeToolName: boolean) =>
+      compactSql(`
+        SELECT
+          span_id, trace_id, operation_name, gen_ai_operation_name,
+          ${includeToolName ? "gen_ai_tool_name," : ""}
+          duration, start_time, end_time,
+          span_status, status_message,
+          gen_ai_request_model, gen_ai_response_model,
+          gen_ai_usage_cost, gen_ai_usage_total_tokens,
+          ${safeCacheCols.map((c) => `${c},`).join(" ")}
+          gen_ai_input_messages, gen_ai_output_messages
+        FROM ${quotedStream}
+        WHERE trace_id = ${sqlLiteral(traceId)}
+          AND gen_ai_operation_name IS NOT NULL
+        ORDER BY start_time ASC
+        LIMIT ${limit}
+      `);
+
+    const request = (async (): Promise<TurnDetail> => {
+      try {
+        let includeToolName = !streamsWithoutToolName.has(streamKey);
+        let hits: unknown[];
+        try {
+          hits = await executeQuery(buildSql(includeToolName), startTime, endTime, "traces", {
+            signal: controller.signal,
+            rejectIncomplete: true,
+          });
+        } catch (err) {
+          if (includeToolName && isMissingToolNameFieldError(err)) {
+            if (gen === turnCacheGen) streamsWithoutToolName.add(streamKey);
+            includeToolName = false;
+            hits = await executeQuery(buildSql(false), startTime, endTime, "traces", {
+              signal: controller.signal,
+              rejectIncomplete: true,
+            });
+          } else {
+            throw err;
+          }
+        }
+        controller.signal.throwIfAborted();
+        const { buildTurnDetail } = await import("../threadView.utils");
+        controller.signal.throwIfAborted();
+        const spans = (hits || []) as Record<string, unknown>[];
+        const detail: TurnDetail = { ...buildTurnDetail(traceId, spans), spans };
+        if (gen === turnCacheGen && turnKeyRevisions.get(cacheKey) === keyRev) {
+          if (turnDetailCache.size >= MAX_TURN_DETAIL_CACHE) {
+            const oldestKey = turnDetailCache.keys().next().value;
+            if (oldestKey !== undefined) turnDetailCache.delete(oldestKey);
+          }
+          turnDetailCache.set(cacheKey, { gen, detail });
+        }
+        return detail;
+      } finally {
+        activeTurnRequests.delete(controller);
+        opts.signal?.removeEventListener("abort", onCallerAbort);
+      }
+    })();
+
+    activeTurnRequests.set(controller, { key: cacheKey, request });
+    if (!opts.bypassCache && !opts.signal) {
+      inFlightTurnFetches.set(cacheKey, request);
+      request
+        .finally(() => {
+          if (inFlightTurnFetches.get(cacheKey) === request) inFlightTurnFetches.delete(cacheKey);
+        })
+        .catch(() => {});
+    }
+    return request;
+  }
+
+  /** Lightweight streaming aggregate for Tool Hotspots without loading message payloads. */
+  async function fetchToolHotspots(
+    streamName: string,
+    turns: (string | Pick<SessionTraceRow, "traceId" | "spanCount">)[],
+    startTime: number,
+    endTime: number,
+    signal?: AbortSignal,
+  ): Promise<ToolHotspotAggregateRow[]> {
+    if (!streamName || !turns.length || !startTime || !endTime) return [];
+    const orgId = store.state.selectedOrganization?.identifier || "default";
+    const streamKey = `${orgId}|${streamName}`;
+    const gen = turnCacheGen;
+    if (streamsWithoutToolName.has(streamKey)) return [];
+    const normalizedTurns = turns
+      .map((item) => (typeof item === "string" ? { traceId: item, spanCount: 10 } : item))
+      .filter((item) => Boolean(item.traceId));
+    if (!normalizedTurns.length) return [];
+    const chunks = chunkTurnsBySpans(
+      normalizedTurns,
+      SESSION_SPANS_PER_QUERY,
+      TOOL_HOTSPOTS_TRACE_BATCH,
+    );
+    const quotedStream = quoteSqlIdentifier(streamName);
+    const pages = await Promise.allSettled(
+      chunks.map(({ traceIds, limit }) => {
+        const inList = traceIds.map(sqlLiteral).join(",");
+        const sql = compactSql(`
+          SELECT
+            gen_ai_tool_name,
+            trace_id,
+            COUNT(*) AS calls,
+            COALESCE(SUM(duration), 0) AS total_duration_us,
+            COALESCE(MAX(duration), 0) AS max_duration_us
+          FROM ${quotedStream}
+          WHERE trace_id IN (${inList})
+            AND gen_ai_operation_name = 'execute_tool'
+          GROUP BY gen_ai_tool_name, trace_id
+          ORDER BY calls DESC, total_duration_us DESC
+          LIMIT ${limit}
+        `);
+        return executeQuery(sql, startTime, endTime, "traces", { signal, rejectIncomplete: true });
+      }),
+    );
+    const rows: ToolHotspotAggregateRow[] = [];
+    const failedTraceIds: string[] = [];
+    let succeededBatches = 0;
+    let hardError: unknown = null;
+    pages.forEach((page, idx) => {
+      if (page.status === "fulfilled") {
+        succeededBatches++;
+        for (const hit of page.value || []) {
+          rows.push({
+            toolName: String(hit.gen_ai_tool_name || ""),
+            traceId: String(hit.trace_id || ""),
+            calls: Number(hit.calls) || 0,
+            totalDurationUs: Number(hit.total_duration_us) || 0,
+            maxDurationUs: Number(hit.max_duration_us) || 0,
+          });
+        }
+      } else if (isMissingToolNameFieldError(page.reason)) {
+        if (gen === turnCacheGen) streamsWithoutToolName.add(streamKey);
+        succeededBatches++;
+      } else {
+        hardError ??= page.reason;
+        failedTraceIds.push(...chunks[idx].traceIds);
+      }
+    });
+    if (failedTraceIds.length === 0) return rows;
+    if (succeededBatches === 0) throw hardError;
+    throw new PartialToolHotspotsError(rows, failedTraceIds);
+  }
+
+  /** Lightweight per-span cache metadata for session-wide KPI parity without transferring message payloads. */
+  async function fetchSessionCacheMetadata(
+    streamName: string,
+    turns: Pick<SessionTraceRow, "traceId" | "spanCount">[],
+    startTime: number,
+    endTime: number,
+    cacheColumns: string[] = [],
+    signal?: AbortSignal,
+  ): Promise<Record<string, unknown>[]> {
+    const safeCacheCols = sanitizeCacheColumns(cacheColumns);
+    if (!streamName || !turns.length || !safeCacheCols.length || !startTime || !endTime) return [];
+    const chunks = chunkTurnsBySpans(turns);
+    const quotedStream = quoteSqlIdentifier(streamName);
+    const usagePredicate = [
+      "COALESCE(gen_ai_usage_total_tokens, 0) > 0",
+      ...safeCacheCols.map((c) => `COALESCE(${c}, 0) > 0`),
+    ].join(" OR ");
+    // Scalar-only WHERE keeps gen_ai_input_messages pruned at the Parquet reader.
+    const pages = await Promise.all(
+      chunks.map(({ traceIds, limit }) => {
+        const inList = traceIds.map(sqlLiteral).join(",");
+        const sql = compactSql(`
+          SELECT
+            span_id, trace_id, start_time, gen_ai_operation_name,
+            gen_ai_request_model, gen_ai_response_model,
+            gen_ai_usage_total_tokens,
+            ${safeCacheCols.join(", ")}
+          FROM ${quotedStream}
+          WHERE trace_id IN (${inList})
+            AND gen_ai_operation_name IN ('chat', 'text_completion', 'generate_content')
+            AND (${usagePredicate})
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `);
+        return executeQuery(sql, startTime, endTime, "traces", { signal, rejectIncomplete: true });
+      }),
+    );
+    return pages.flatMap((rows) => (rows || []) as Record<string, unknown>[]);
+  }
+
+  /** Two-stage search: find candidate traceIds on server, then verify against each candidate turn's full LLM spans. */
+  async function fetchMatchingTurnIds(
+    streamName: string,
+    turns: (string | Pick<SessionTraceRow, "traceId" | "spanCount">)[],
+    query: string,
+    startTime: number,
+    endTime: number,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const trimmed = query.trim();
+    if (!streamName || !turns.length || !trimmed || !startTime || !endTime) return [];
+    const normalized = turns
+      .map((item) => (typeof item === "string" ? { traceId: item, spanCount: 10 } : item))
+      .filter((item) => Boolean(item.traceId));
+    if (!normalized.length) return [];
+
+    const turnById = new Map(normalized.map((t) => [t.traceId, t]));
+    const quotedStream = quoteSqlIdentifier(streamName);
+    const idBatches = chunkTurnsBySpans(
+      normalized,
+      SESSION_SPANS_PER_QUERY,
+      TOOL_HOTSPOTS_TRACE_BATCH,
+    );
+    const lit = sqlLiteral(trimmed);
+    const jsonEscaped = JSON.stringify(trimmed).slice(1, -1);
+    const matchTerms = jsonEscaped !== trimmed ? [lit, sqlLiteral(jsonEscaped)] : [lit];
+    const matchClause = matchTerms
+      .map(
+        (term) =>
+          `str_match_ignore_case(gen_ai_input_messages, ${term}) OR str_match_ignore_case(gen_ai_output_messages, ${term})`,
+      )
+      .join(" OR ");
+    const idPages = await Promise.all(
+      idBatches.map(({ traceIds }) => {
+        const inList = traceIds.map(sqlLiteral).join(",");
+        // Interpolate user search literals after compactSql so repeated spaces inside queries stay verbatim.
+        const sql =
+          `SELECT DISTINCT trace_id FROM ${quotedStream} ` +
+          `WHERE trace_id IN (${inList}) ` +
+          `AND (gen_ai_operation_name IS NULL OR gen_ai_operation_name != 'execute_tool') ` +
+          `AND (${matchClause}) ` +
+          `LIMIT ${traceIds.length}`;
+        return executeQuery(sql, startTime, endTime, "traces", { signal, rejectIncomplete: true });
+      }),
+    );
+
+    const candidateTurns: Pick<SessionTraceRow, "traceId" | "spanCount">[] = [];
+    const seenCandidates = new Set<string>();
+    for (const hits of idPages) {
+      for (const hit of (hits || []) as Record<string, unknown>[]) {
+        const tid = String(hit?.trace_id || "");
+        if (!tid || seenCandidates.has(tid)) continue;
+        seenCandidates.add(tid);
+        candidateTurns.push(turnById.get(tid) ?? { traceId: tid, spanCount: 10 });
+      }
+    }
+    if (!candidateTurns.length) return [];
+
+    // Fetch all non-tool spans for candidate turns so buildTurnDetail checks the true final assistant answer.
+    const spanBatches = chunkTurnsBySpans(
+      candidateTurns,
+      SESSION_SPANS_PER_QUERY,
+      TOOL_HOTSPOTS_TRACE_BATCH,
+    );
+    const spanPages = await Promise.all(
+      spanBatches.map(({ traceIds, limit }) => {
+        const inList = traceIds.map(sqlLiteral).join(",");
+        const sql = compactSql(`
+          SELECT
+            span_id, trace_id, start_time, gen_ai_operation_name,
+            gen_ai_input_messages, gen_ai_output_messages
+          FROM ${quotedStream}
+          WHERE trace_id IN (${inList})
+            AND (gen_ai_operation_name IS NULL OR gen_ai_operation_name != 'execute_tool')
+          ORDER BY start_time ASC
+          LIMIT ${limit}
+        `);
+        return executeQuery(sql, startTime, endTime, "traces", { signal, rejectIncomplete: true });
+      }),
+    );
+
+    const byTrace = new Map<string, Record<string, unknown>[]>();
+    for (const hits of spanPages) {
+      for (const hit of (hits || []) as Record<string, unknown>[]) {
+        const tid = String(hit?.trace_id || "");
+        if (!tid) continue;
+        const list = byTrace.get(tid);
+        if (list) list.push(hit);
+        else byTrace.set(tid, [hit]);
+      }
+    }
+    if (!byTrace.size) return [];
     const { buildTurnDetail } = await import("../threadView.utils");
-    return buildTurnDetail(traceId, hits || []);
+    const needle = trimmed.toLowerCase();
+    const matched: string[] = [];
+    for (const [tid, spans] of byTrace.entries()) {
+      const detail = buildTurnDetail(tid, spans);
+      const userText = detail.userMessage?.content?.toLowerCase() ?? "";
+      const assistantText = detail.assistantMessage?.content?.toLowerCase() ?? "";
+      if (userText.includes(needle) || assistantText.includes(needle)) {
+        matched.push(tid);
+      }
+    }
+    return matched;
   }
 
   /**
@@ -652,27 +1015,55 @@ export function useSessions() {
     cacheColumns: string[] = [],
   ): Promise<any[]> {
     if (!streamName || !turns.length || !startTime || !endTime) return [];
+    const orgId = store.state.selectedOrganization?.identifier || "default";
+    const streamKey = `${orgId}|${streamName}`;
+    const gen = turnCacheGen;
+    const safeCacheCols = sanitizeCacheColumns(cacheColumns);
+    const quotedStream = quoteSqlIdentifier(streamName);
     const chunks = chunkTurnsBySpans(turns);
+    const buildChunkSql = (traceIds: string[], limit: number, includeToolName: boolean) => {
+      const inList = traceIds.map(sqlLiteral).join(",");
+      return compactSql(`
+        SELECT
+          span_id, trace_id, operation_name, gen_ai_operation_name,
+          ${includeToolName ? "gen_ai_tool_name," : ""}
+          duration, start_time, end_time,
+          span_status, status_message,
+          gen_ai_request_model, gen_ai_response_model,
+          gen_ai_usage_cost, gen_ai_usage_total_tokens,
+          ${safeCacheCols.map((c) => `${c},`).join(" ")}
+          gen_ai_input_messages, gen_ai_output_messages
+        FROM ${quotedStream}
+        WHERE trace_id IN (${inList})
+          AND gen_ai_operation_name IS NOT NULL
+        ORDER BY start_time ASC
+        LIMIT ${limit}
+      `);
+    };
     const pages = await Promise.allSettled(
-      chunks.map(({ traceIds, limit }) => {
-        const inList = traceIds.map(sqlLiteral).join(",");
-        const sql = compactSql(`
-          SELECT
-            span_id, trace_id, operation_name, gen_ai_operation_name,
-            gen_ai_tool_name,
-            duration, start_time, end_time,
-            span_status, status_message,
-            gen_ai_request_model, gen_ai_response_model,
-            gen_ai_usage_cost, gen_ai_usage_total_tokens,
-            ${cacheColumns.map((c) => `${c},`).join(" ")}
-            gen_ai_input_messages, gen_ai_output_messages
-          FROM "${streamName}"
-          WHERE trace_id IN (${inList})
-            AND gen_ai_operation_name IS NOT NULL
-          ORDER BY start_time ASC
-          LIMIT ${limit}
-        `);
-        return executeQuery(sql, startTime, endTime);
+      chunks.map(async ({ traceIds, limit }) => {
+        const includeToolName = !streamsWithoutToolName.has(streamKey);
+        try {
+          return await executeQuery(
+            buildChunkSql(traceIds, limit, includeToolName),
+            startTime,
+            endTime,
+            "traces",
+            { rejectIncomplete: true },
+          );
+        } catch (err) {
+          if (includeToolName && isMissingToolNameFieldError(err)) {
+            if (gen === turnCacheGen) streamsWithoutToolName.add(streamKey);
+            return await executeQuery(
+              buildChunkSql(traceIds, limit, false),
+              startTime,
+              endTime,
+              "traces",
+              { rejectIncomplete: true },
+            );
+          }
+          throw err;
+        }
       }),
     );
     // One failed query leaves out only its own turns, not the whole session.
@@ -696,6 +1087,13 @@ export function useSessions() {
       loading.value = false;
     }
     detailController?.abort();
+    for (const [c, entry] of activeTurnRequests) {
+      c.abort();
+      if (entry && inFlightTurnFetches.get(entry.key) === entry.request) {
+        inFlightTurnFetches.delete(entry.key);
+      }
+    }
+    activeTurnRequests.clear();
     cancelAll();
   }
 
@@ -726,6 +1124,10 @@ export function useSessions() {
     fetchSession,
     fetchTurnDetail,
     fetchSessionSpans,
+    fetchToolHotspots,
+    fetchSessionCacheMetadata,
+    fetchMatchingTurnIds,
+    clearTurnDetailCache,
     cancelAll: cancelAllSessionStreams,
   };
 }

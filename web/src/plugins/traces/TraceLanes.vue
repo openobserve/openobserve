@@ -117,15 +117,87 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </div>
 </template>
 
+<script lang="ts">
+import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
+import { onQueryPurge } from "@/composables/query/queryClient";
+import type { CorrelationResponse } from "@/services/service_streams";
+import type { I18nText } from "@/types/i18n";
+import type { PodState } from "./timeAttribution";
+
+interface LogTick {
+  atUs: number;
+  color: string;
+  text: string;
+  spanId: string;
+}
+
+type Lane =
+  | { kind: "logs"; key: string; label: I18nText; ticks: LogTick[] }
+  | { kind: "pod"; key: string; label: I18nText; pod: string; state: PodState; atUs: number | null }
+  | { kind: "metric"; key: string; label: I18nText; points: [number, number][]; max: number };
+
+interface LanesLoadResult {
+  lanes: Lane[];
+  podStates: { pod: string; state: PodState }[];
+  failed: boolean;
+}
+
+interface SharedLanesLoad {
+  key: string;
+  promise: Promise<LanesLoadResult>;
+  controller: AbortController;
+  subscribers: number;
+}
+
+interface SharedCorrelationLoad {
+  promise: Promise<CorrelationResponse | null>;
+  controller: AbortController;
+  waiters: number;
+}
+
+const LANES_CACHE_MAX = 50;
+const CORRELATION_CACHE_MAX = 100;
+const lanesCache = new Map<string, { expiresAt: number; result: LanesLoadResult }>();
+const lanesInFlight = new Map<string, SharedLanesLoad>();
+const traceCorrelationCache = new Map<
+  string,
+  { expiresAt: number; value: CorrelationResponse | null }
+>();
+const traceCorrelationInFlight = new Map<string, SharedCorrelationLoad>();
+let lanesCacheGen = 0;
+
+function setBounded<T>(map: Map<string, T>, key: string, value: T, max: number): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+export function clearTraceLanesCache(): void {
+  lanesCacheGen++;
+  for (const entry of lanesInFlight.values()) entry.controller.abort();
+  lanesInFlight.clear();
+  lanesCache.clear();
+  for (const entry of traceCorrelationInFlight.values()) entry.controller.abort();
+  traceCorrelationInFlight.clear();
+  traceCorrelationCache.clear();
+}
+
+onQueryPurge(clearTraceLanesCache);
+</script>
+
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
-import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import searchService from "@/services/search";
+import useHttpStreaming from "@/composables/useStreamingSearch";
 import { isCancelledRequest } from "@/utils/isCancelledRequest";
 import type { StreamInfo } from "@/services/service_streams";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
@@ -144,27 +216,17 @@ import {
 } from "@/utils/logs/statusParser";
 import { escapeLabel, queryText } from "@/views/Infrastructure/kubernetes2/kubernetesQueries";
 import { parseVector } from "@/views/Infrastructure/kubernetes2/kubernetesModel";
-import { formatLargeNumber } from "@/utils/zincutils";
+import { b64EncodeUnicode, formatLargeNumber, generateTraceContext } from "@/utils/zincutils";
+import { createStreamingHits, mergeHits } from "@/utils/traces/streamingHits";
+import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { spanTimeBounds } from "./threadView.utils";
 import {
   criticalPathServices,
   firstRestartUs,
   spanPod,
   type CriticalService,
-  type PodState,
 } from "./timeAttribution";
-
-interface LogTick {
-  atUs: number;
-  color: string;
-  text: string;
-  spanId: string;
-}
-
-type Lane =
-  | { kind: "logs"; key: string; label: I18nText; ticks: LogTick[] }
-  | { kind: "pod"; key: string; label: I18nText; pod: string; state: PodState; atUs: number | null }
-  | { kind: "metric"; key: string; label: I18nText; points: [number, number][]; max: number };
 
 const props = defineProps<{
   /** Spans whose services and pods the lanes cover; their bounds are the data window. */
@@ -207,6 +269,7 @@ const store = useStore();
 const access = useLockedAffordance("correlation");
 const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 const { findRelatedTelemetry } = useServiceCorrelation();
+const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 
 const lanes = ref<Lane[]>([]);
 /** idle: nothing to load; empty / failed: loaded with no lane (failed: a query errored). */
@@ -229,27 +292,213 @@ const filterPairs = (stream: StreamInfo) =>
     ([field, value]) => value && value !== SELECT_ALL_VALUE && !field.startsWith("_"),
   );
 
-const correlate = (span: Record<string, unknown>, onFail: (error: unknown) => void) =>
-  findRelatedTelemetry(
-    { timestamp: Number(span.start_time), fields: { ...span }, streamName: props.streamName },
-    "traces",
-    5,
-    props.streamName,
-    correlationWindow(
-      Math.floor(Number(span.start_time) / 1000),
-      Math.floor(Number(span.end_time) / 1000),
-    ),
-    { orByName: true },
-  )
-    .then((result) => result?.correlationData ?? null)
+function runStreamingLogQuery(
+  orgId: string,
+  sql: string,
+  from: number,
+  to: number,
+  size: number,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>[]> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const queryTraceId = generateTraceContext().traceId;
+    const step = createStreamingHits();
+    let incomplete = false;
+    let accumulated: Record<string, unknown>[] = [];
+    const metadataHits: Record<string, unknown>[] = [];
+    const useBase64 = Boolean(store.state.zoConfig?.sql_base64_enabled);
+
+    const onAbort = () => {
+      cancelStreamQueryBasedOnRequestId({ trace_id: queryTraceId, org_id: orgId });
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    const detach = () => signal.removeEventListener("abort", onAbort);
+
+    fetchQueryDataWithHttpStream(
+      {
+        queryReq: {
+          query: {
+            sql: useBase64 ? b64EncodeUnicode(sql) : sql,
+            start_time: from,
+            end_time: to,
+            from: 0,
+            size,
+          },
+          ...(useBase64 ? { encoding: "base64" } : {}),
+        },
+        type: "search",
+        pageType: "logs",
+        searchType: "ui",
+        traceId: queryTraceId,
+        org_id: orgId,
+      },
+      {
+        data: (
+          _payload: unknown,
+          response: { type?: string; content?: { results?: { hits?: Record<string, unknown>[] } } },
+        ) => {
+          if (searchFailed(response?.content?.results)) incomplete = true;
+          const hits: Record<string, unknown>[] = response?.content?.results?.hits ?? [];
+          const merge = step(response);
+          if (!hits.length) return;
+          if (response.type === "search_response_hits") {
+            accumulated = mergeHits(accumulated, hits, merge);
+          } else {
+            metadataHits.push(...hits);
+          }
+        },
+        error: (_payload: unknown, err: unknown) => {
+          detach();
+          reject(err);
+        },
+        complete: (_payload: unknown, end?: StreamEnd) => {
+          detach();
+          if (incomplete || end?.partial === true) {
+            reject(new IncompleteSearchError("Incomplete stream search"));
+            return;
+          }
+          resolve(accumulated.length > 0 ? accumulated : metadataHits);
+        },
+      },
+    );
+  });
+}
+
+const CORRELATION_IGNORED_KEYS = new Set([
+  "gen_ai_input_messages",
+  "gen_ai_output_messages",
+  "llm_input",
+  "llm_output",
+  "span_id",
+  "start_time",
+  "end_time",
+  "duration",
+  "_timestamp",
+]);
+
+function spanCorrelationFingerprint(span: Record<string, unknown>): string {
+  const entries = Object.entries(span)
+    .filter(
+      ([k, v]) =>
+        !CORRELATION_IGNORED_KEYS.has(k) &&
+        (typeof v === "string" || typeof v === "number" || typeof v === "boolean"),
+    )
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(entries);
+}
+
+function correlationKeyForService(
+  orgId: string,
+  streamName: string,
+  traceId: string,
+  service: CriticalService,
+): string {
+  const span = service.span;
+  const win = correlationWindow(
+    Math.floor(Number(span.start_time) / 1000),
+    Math.floor(Number(span.end_time) / 1000),
+  );
+  return [
+    orgId,
+    streamName,
+    traceId,
+    service.service,
+    win.start,
+    win.end,
+    spanCorrelationFingerprint(span),
+  ].join("|");
+}
+
+function correlateForTrace(
+  orgId: string,
+  traceId: string,
+  service: CriticalService,
+  gen: number,
+  signal: AbortSignal,
+  onFail: (error: unknown) => void,
+): Promise<CorrelationResponse | null> {
+  if (signal.aborted) return Promise.resolve(null);
+  const corrKey = correlationKeyForService(orgId, props.streamName, traceId, service);
+  const cached = traceCorrelationCache.get(corrKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    traceCorrelationCache.delete(corrKey);
+    traceCorrelationCache.set(corrKey, cached);
+    return Promise.resolve(cached.value);
+  }
+  let entry = traceCorrelationInFlight.get(corrKey);
+  if (entry) {
+    entry.waiters++;
+  } else {
+    const span = service.span;
+    const corrController = new AbortController();
+    const request = findRelatedTelemetry(
+      { timestamp: Number(span.start_time), fields: { ...span }, streamName: props.streamName },
+      "traces",
+      5,
+      props.streamName,
+      correlationWindow(
+        Math.floor(Number(span.start_time) / 1000),
+        Math.floor(Number(span.end_time) / 1000),
+      ),
+      { orByName: true, signal: corrController.signal },
+    ).then((result) => {
+      const data = result?.correlationData ?? null;
+      if (!corrController.signal.aborted && gen === lanesCacheGen) {
+        setBounded(
+          traceCorrelationCache,
+          corrKey,
+          { expiresAt: Date.now() + LIVE_STALE_TIME, value: data },
+          CORRELATION_CACHE_MAX,
+        );
+      }
+      return data;
+    });
+    entry = { promise: request, controller: corrController, waiters: 1 };
+    traceCorrelationInFlight.set(corrKey, entry);
+    const trackedEntry = entry;
+    request
+      .finally(() => {
+        if (traceCorrelationInFlight.get(corrKey) === trackedEntry) {
+          traceCorrelationInFlight.delete(corrKey);
+        }
+      })
+      .catch(() => {});
+  }
+
+  const activeEntry = entry;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    signal.removeEventListener("abort", onCallerAbort);
+    activeEntry.waiters = Math.max(0, activeEntry.waiters - 1);
+    if (activeEntry.waiters === 0) {
+      activeEntry.controller.abort();
+      if (traceCorrelationInFlight.get(corrKey) === activeEntry) {
+        traceCorrelationInFlight.delete(corrKey);
+      }
+    }
+  };
+  const onCallerAbort = () => release();
+  signal.addEventListener("abort", onCallerAbort, { once: true });
+
+  return activeEntry.promise
+    .finally(() => release())
     .catch((error) => {
       onFail(error);
       return null;
     });
+}
 
-type Correlated = { service: CriticalService; data: Awaited<ReturnType<typeof correlate>> };
+type Correlated = { service: CriticalService; data: CorrelationResponse | null };
 
 async function loadLogs(
+  orgId: string,
   correlated: Correlated[],
   from: number,
   to: number,
@@ -278,17 +527,9 @@ async function loadLogs(
       );
       return (["ASC", "DESC"] as const).map((order) => {
         const sql = `SELECT * FROM ${quoteSqlIdentifier(stream.stream_name)} WHERE ${where.join(" AND ")} ORDER BY ${quoteSqlIdentifier(ts)} ${order}`;
-        return searchService
-          .search({
-            org_identifier: org(),
-            signal,
-            query: {
-              query: { sql, start_time: from, end_time: to, from: 0, size: LOG_LINES / 2 },
-            },
-            page_type: "logs",
-          })
-          .then((res) =>
-            (res?.data?.hits ?? []).map((hit: any): LogTick => {
+        return runStreamingLogQuery(orgId, sql, from, to, LOG_LINES / 2, signal)
+          .then((hits) =>
+            hits.map((hit: Record<string, unknown>): LogTick => {
               const severity = resolveLogSeverity(hit);
               const line = SEVERITY_MESSAGE_FIELDS.map((f) => hit[f]).find(Boolean) ?? "";
               return {
@@ -321,6 +562,7 @@ async function loadLogs(
 }
 
 async function loadMetric(
+  orgId: string,
   { service, data }: Correlated,
   from: number,
   to: number,
@@ -338,7 +580,7 @@ async function loadMetric(
     .join(",");
   try {
     const res = await searchService.metrics_query_range({
-      org_identifier: org(),
+      org_identifier: orgId,
       signal,
       query: `max(${stream.stream_name}{${labels}})`,
       start_time: from,
@@ -364,6 +606,7 @@ async function loadMetric(
 
 /** Healthy, restarted or OOMKilled from kube-state-metrics, the data the Kubernetes pages read. */
 async function loadPod(
+  orgId: string,
   pod: string,
   from: number,
   to: number,
@@ -377,7 +620,7 @@ async function loadPod(
   try {
     const [restarts, reasons] = await Promise.all([
       searchService.metrics_query_range({
-        org_identifier: org(),
+        org_identifier: orgId,
         signal,
         query: queryText("P7", matchers),
         start_time: from - POD_PAD_US,
@@ -385,7 +628,7 @@ async function loadPod(
         step: "15s",
       }),
       searchService.metrics_query({
-        org_identifier: org(),
+        org_identifier: orgId,
         signal,
         query: encodeURIComponent(queryText("P3", matchers)),
         end_time: to + POD_PAD_US,
@@ -411,26 +654,40 @@ async function loadPod(
 }
 
 let generation = 0;
-let controller: AbortController | undefined;
+let activeLoad: SharedLanesLoad | null = null;
+
+function releaseActiveLoad(): void {
+  if (!activeLoad) return;
+  const entry = activeLoad;
+  activeLoad = null;
+  entry.subscribers = Math.max(0, entry.subscribers - 1);
+  if (entry.subscribers === 0) {
+    entry.controller.abort();
+    if (lanesInFlight.get(entry.key) === entry) lanesInFlight.delete(entry.key);
+  }
+}
+
 onUnmounted(() => {
   generation++;
-  controller?.abort();
+  releaseActiveLoad();
 });
+
+function applyLanesResult(result: LanesLoadResult): void {
+  lanes.value = result.lanes;
+  status.value = result.lanes.length ? "ready" : result.failed ? "failed" : "empty";
+  for (const podState of result.podStates) emit("pod-state", podState);
+}
 
 async function load() {
   const current = ++generation;
-  controller?.abort();
+  releaseActiveLoad();
   lanes.value = [];
   status.value = "idle";
   const bounds = spanTimeBounds(props.spans);
   if (!access.value.allowed || !bounds || !props.streamName) return;
-  status.value = "loading";
-  let failed = false;
-  controller = new AbortController();
-  const { signal } = controller;
-  const onFail = (error: unknown) => {
-    if (!signal.aborted && !isCancelledRequest(error)) failed = true;
-  };
+
+  const orgId = org();
+  const traceId = String(props.spans[0]?.trace_id ?? "");
   const from = Math.floor(bounds.startNs / 1000);
   const to = Math.ceil(bounds.endNs / 1000);
   const services = criticalPathServices(props.spans).slice(0, MAX_SERVICES);
@@ -438,30 +695,108 @@ async function load() {
   const pods = [...new Set([...services.map((s) => spanPod(s.span)), ...props.spans.map(spanPod)])]
     .filter(Boolean)
     .slice(0, MAX_PODS);
+  const cacheKey = [
+    orgId,
+    props.streamName,
+    traceId,
+    from,
+    to,
+    services.map((s) => correlationKeyForService(orgId, props.streamName, traceId, s)).join(","),
+    pods.join(","),
+  ].join("|");
 
-  const [correlated, podLanes] = await Promise.all([
-    Promise.all(
-      services.map((service) =>
-        correlate(service.span, onFail).then((data) => ({ service, data })),
-      ),
-    ),
-    Promise.all(pods.map((pod) => loadPod(pod, from, to, signal, onFail))),
-  ]);
-  if (current !== generation) return;
-  const [logLane, metricLanes] = await Promise.all([
-    loadLogs(correlated, from, to + 1, signal, onFail),
-    Promise.all(correlated.map((c) => loadMetric(c, from, to, signal, onFail))),
-  ]);
-  if (current !== generation) return;
-  lanes.value = [logLane, ...podLanes, ...metricLanes].filter((lane): lane is Lane => !!lane);
-  status.value = lanes.value.length ? "ready" : failed ? "failed" : "empty";
-  for (const lane of podLanes) if (lane) emit("pod-state", { pod: lane.pod, state: lane.state });
+  const cacheGen = lanesCacheGen;
+  const cached = lanesCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    lanesCache.delete(cacheKey);
+    lanesCache.set(cacheKey, cached);
+    applyLanesResult(cached.result);
+    return;
+  }
+
+  status.value = "loading";
+  let shared = lanesInFlight.get(cacheKey);
+  if (shared) {
+    shared.subscribers++;
+  } else {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const promise = (async (): Promise<LanesLoadResult> => {
+      let failed = false;
+      const onFail = (error: unknown) => {
+        if (!signal.aborted && !isCancelledRequest(error)) failed = true;
+      };
+      const [correlated, podLanes] = await Promise.all([
+        Promise.all(
+          services.map((service) =>
+            correlateForTrace(orgId, traceId, service, cacheGen, signal, onFail).then((data) => ({
+              service,
+              data,
+            })),
+          ),
+        ),
+        Promise.all(pods.map((pod) => loadPod(orgId, pod, from, to, signal, onFail))),
+      ]);
+      if (signal.aborted) return { lanes: [], podStates: [], failed: false };
+      const [logLane, metricLanes] = await Promise.all([
+        loadLogs(orgId, correlated, from, to + 1, signal, onFail),
+        Promise.all(correlated.map((c) => loadMetric(orgId, c, from, to, signal, onFail))),
+      ]);
+      const builtLanes = [logLane, ...podLanes, ...metricLanes].filter(
+        (lane): lane is Lane => !!lane,
+      );
+      const podStates = podLanes
+        .filter((lane): lane is Extract<Lane, { kind: "pod" }> => !!lane)
+        .map((lane) => ({ pod: lane.pod, state: lane.state }));
+      const result: LanesLoadResult = { lanes: builtLanes, podStates, failed };
+      if (!signal.aborted && cacheGen === lanesCacheGen && !failed) {
+        setBounded(
+          lanesCache,
+          cacheKey,
+          { expiresAt: Date.now() + LIVE_STALE_TIME, result },
+          LANES_CACHE_MAX,
+        );
+      }
+      return result;
+    })();
+    promise
+      .finally(() => {
+        if (lanesInFlight.get(cacheKey)?.promise === promise) lanesInFlight.delete(cacheKey);
+      })
+      .catch(() => {});
+    shared = { key: cacheKey, promise, controller, subscribers: 1 };
+    lanesInFlight.set(cacheKey, shared);
+  }
+
+  activeLoad = shared;
+  const result = await shared.promise;
+  if (activeLoad === shared) {
+    activeLoad = null;
+    shared.subscribers = Math.max(0, shared.subscribers - 1);
+  }
+  if (
+    current !== generation ||
+    shared.controller.signal.aborted ||
+    org() !== orgId ||
+    cacheGen !== lanesCacheGen
+  ) {
+    return;
+  }
+  applyLanesResult(result);
 }
 
-// Load More appends spans; the first span id and count say the set changed.
-const loadKey = computed(
-  () =>
-    `${props.streamName}|${access.value.allowed}|${props.spans.length}|${props.spans[0]?.span_id ?? ""}`,
-);
+// Reload when stream, access, bounds, pods, or critical-path service correlation attributes change.
+const loadKey = computed(() => {
+  const bounds = spanTimeBounds(props.spans);
+  const traceId = String(props.spans[0]?.trace_id ?? "");
+  const services = criticalPathServices(props.spans).slice(0, MAX_SERVICES);
+  const pods = [...new Set([...services.map((s) => spanPod(s.span)), ...props.spans.map(spanPod)])]
+    .filter(Boolean)
+    .slice(0, MAX_PODS);
+  const corrSig = services
+    .map((s) => correlationKeyForService(org(), props.streamName, traceId, s))
+    .join(",");
+  return `${props.streamName}|${access.value.allowed}|${props.spans.length}|${bounds?.startNs ?? 0}|${bounds?.endNs ?? 0}|${pods.join(",")}|${corrSig}`;
+});
 watch(loadKey, load, { immediate: true });
 </script>

@@ -106,7 +106,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
           <AiRefreshControls
             data-test="session-detail"
-            :is-loading="refreshing || sessionSpansLoading"
+            :is-loading="
+              refreshing || sessionSpansLoading || toolHotspotsLoading || loadingTurns.size > 0
+            "
             :last-run-at="lastRunAt"
             @refresh="load"
             @cancel="cancel"
@@ -116,7 +118,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Scrollable body — owns its own scroll so the header above stays fixed.
          Pads itself horizontally (the card has no px) so focus rings on edge
          controls aren't clipped by the scroll container's overflow. -->
-        <div class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5">
+        <div
+          ref="pageScrollRef"
+          class="px-page-edge flex min-h-0 flex-1 flex-col overflow-y-auto pt-2.5"
+        >
           <!-- A phone's title row has no room for the ids, so they lead the body in full. -->
           <div v-if="detail && isMobile" class="flex min-w-0 flex-wrap gap-2 pb-2.5">
             <SessionIdentityChips
@@ -493,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </template>
                       </OBanner>
                       <!-- turn list (Collapsed view) -->
-                      <div v-show="viewMode === 'collapsed'" class="flex flex-col gap-2 p-2">
+                      <div v-if="viewMode === 'collapsed'" class="flex flex-col gap-2 p-2">
                         <!-- column headers — clickable sort controls for the three metric bars
                (OTable-style arrows). Aligned to the same grid template as each
                turn row, sticky so they persist on scroll. -->
@@ -526,288 +531,340 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           </button>
                         </div>
                         <div
-                          v-for="trace in filteredTraces"
-                          :key="trace.traceId"
-                          :id="`turn-${turnNumberOf(trace.traceId)}`"
-                          :class="turnRowClass(trace)"
-                          :data-test="`session-turn-row-${trace.traceId}`"
+                          ref="turnListParentRef"
+                          data-test="session-turn-list"
+                          :class="virtualizeTurns ? 'relative w-full' : 'flex flex-col gap-2'"
+                          :style="
+                            virtualizeTurns
+                              ? {
+                                  height: pxToRem(Math.max(0, virtualTurnsTotalSize)),
+                                }
+                              : undefined
+                          "
                         >
-                          <!-- collapsed header (click to expand) -->
                           <div
-                            class="hover:bg-surface-tint-neutral-faint grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_5rem_5rem_5rem] items-center gap-3 px-3 py-[0.6rem]"
-                            :data-test="`session-turn-header-${trace.traceId}`"
-                            @click="toggleTurn(trace.traceId)"
+                            v-for="row in visibleTurnRows"
+                            :key="row.trace.traceId"
+                            :ref="virtualizeTurns ? measureTurnRow : undefined"
+                            :data-virtual-index="virtualizeTurns ? row.index : undefined"
+                            :class="
+                              virtualizeTurns ? 'absolute top-0 left-0 w-full pb-2' : undefined
+                            "
+                            :style="
+                              virtualizeTurns && row.start !== null
+                                ? { transform: `translateY(${pxToRem(row.start)})` }
+                                : undefined
+                            "
                           >
-                            <OIcon
-                              :name="isExpanded(trace.traceId) ? 'expand-more' : 'chevron-right'"
-                              size="sm"
-                              class="text-text-muted flex-shrink-0"
-                            />
-                            <span
-                              class="text-2xs inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full font-bold tabular-nums"
-                              :class="
-                                trace.status === 'error'
-                                  ? 'text-error-500 bg-error-500/15'
-                                  : 'text-status-success-text bg-success-500/15'
-                              "
+                            <div
+                              :id="`turn-${turnNumberOf(row.trace.traceId)}`"
+                              :class="turnRowClass(row.trace)"
+                              :data-test="`session-turn-row-${row.trace.traceId}`"
                             >
-                              {{ turnNumberOf(trace.traceId) }}
-                            </span>
-                            <div class="flex min-w-0 flex-col gap-[0.15rem]">
-                              <!-- In a narrow cell the cache chip wraps under the title instead of overrunning the metrics. -->
-                              <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                                <OTruncatedText
-                                  as="div"
-                                  :tooltip="false"
-                                  class="text-compact text-text-heading max-w-full font-semibold"
-                                >
-                                  {{ turnTitle(trace) }}
-                                </OTruncatedText>
-                                <LLMCacheChip
-                                  v-if="cacheByTrace[trace.traceId]"
-                                  :cache="cacheByTrace[trace.traceId]"
-                                  :data-test="`session-turn-cache-${trace.traceId}`"
-                                />
-                              </div>
-                              <OTruncatedText
-                                as="div"
-                                :tooltip="false"
-                                class="text-xs"
-                                :class="
-                                  trace.status === 'error'
-                                    ? 'text-error-500'
-                                    : 'text-text-secondary'
-                                "
-                              >
-                                {{ secondaryLine(trace) }}
-                              </OTruncatedText>
-                            </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                {{ formatDuration(trace.durationNanos) }}
-                              </span>
-                              <OProgressBar
-                                :value="ratio(trace.durationNanos, maxTurnLat)"
-                                :variant="trace.durationNanos >= 5e9 ? 'warning' : 'default'"
-                                size="xs"
-                              />
-                            </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                <span v-if="!hasUsage(trace)" class="text-text-muted">{{
-                                  NO_VALUE
-                                }}</span>
-                                <LLMCostCell
-                                  v-else
-                                  scope="trace"
-                                  :cost="trace.cost"
-                                  :tokens="trace.tokens"
-                                  :unpriced-tokens="trace.unpricedTokens"
-                                  :unpriced-models="trace.unpricedModels"
-                                  :stream="streamName"
-                                  :time-window="{
-                                    start: sessionEvaluationRange.startTime,
-                                    end: sessionEvaluationRange.endTime,
-                                  }"
-                                  :format="usd"
-                                />
-                              </span>
-                              <OProgressBar :value="ratio(trace.cost, maxTurnCost)" size="xs" />
-                            </div>
-                            <div class="flex min-w-0 flex-col gap-[0.2rem]">
-                              <span
-                                class="text-text-secondary text-right text-xs font-semibold tabular-nums"
-                              >
-                                {{ hasUsage(trace) ? formatTokens(trace.tokens) : NO_VALUE }}
-                              </span>
-                              <OProgressBar :value="ratio(trace.tokens, maxTurnTokens)" size="xs" />
-                            </div>
-                          </div>
-
-                          <!-- expanded body (basic messages + stats; full Ledger is S6) -->
-                          <div
-                            v-if="isExpanded(trace.traceId)"
-                            class="border-border-default bg-surface-base border-t p-3"
-                            :data-test="`session-turn-body-${trace.traceId}`"
-                          >
-                            <!-- loading skeleton -->
-                            <div v-if="sessionSpansLoading" class="flex flex-col gap-[0.4rem]">
-                              <OSkeleton
-                                type="rect"
-                                animation="wave"
-                                class="rounded-default h-[0.7rem] w-[40%]"
-                              />
-                              <OSkeleton
-                                type="rect"
-                                animation="wave"
-                                class="rounded-default h-[0.65rem] w-[90%]"
-                              />
-                              <OSkeleton
-                                type="rect"
-                                animation="wave"
-                                class="rounded-default h-[0.65rem] w-[80%]"
-                              />
-                              <OSkeleton
-                                type="rect"
-                                animation="wave"
-                                class="rounded-default h-[0.65rem] w-[60%]"
-                              />
-                            </div>
-
-                            <!-- The span fetch failed: show Retry, not an empty turn. -->
-                            <OEmptyState
-                              v-else-if="spansFailed.has(trace.traceId)"
-                              size="inline"
-                              variant="error"
-                              :backdrop="false"
-                              :data-test="`session-turn-spans-error-${trace.traceId}`"
-                              :title="t('traces.sessionDetail.spansFailed')"
-                              :action-label="t('traces.sessionDetail.retry')"
-                              :action-id="`turn-spans-retry-${trace.traceId}`"
-                              @action="loadSessionSpans"
-                            />
-
-                            <div v-else class="flex flex-col gap-2.5">
-                              <!-- user block -->
+                              <!-- collapsed header (click to expand) -->
                               <div
-                                class="rounded-default border-border-default bg-surface-base overflow-hidden border"
+                                class="hover:bg-surface-tint-neutral-faint grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)_5rem_5rem_5rem] items-center gap-3 px-3 py-[0.6rem]"
+                                :data-test="`session-turn-header-${row.trace.traceId}`"
+                                @click="toggleTurn(row.trace.traceId)"
                               >
-                                <div
-                                  class="border-border-default flex items-center justify-between border-b px-2.5 py-1.5"
+                                <OIcon
+                                  :name="
+                                    isExpanded(row.trace.traceId) ? 'expand-more' : 'chevron-right'
+                                  "
+                                  size="sm"
+                                  class="text-text-muted flex-shrink-0"
+                                />
+                                <span
+                                  class="text-2xs inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full font-bold tabular-nums"
+                                  :class="
+                                    row.trace.status === 'error'
+                                      ? 'text-error-500 bg-error-500/15'
+                                      : 'text-status-success-text bg-success-500/15'
+                                  "
                                 >
-                                  <span class="text-text-heading text-xs font-bold">
-                                    {{ t("traces.sessionDetail.roles.user") }}
+                                  {{ turnNumberOf(row.trace.traceId) }}
+                                </span>
+                                <div class="flex min-w-0 flex-col gap-[0.15rem]">
+                                  <!-- In a narrow cell the cache chip wraps under the title instead of overrunning the metrics. -->
+                                  <div
+                                    class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"
+                                  >
+                                    <OTruncatedText
+                                      as="div"
+                                      :tooltip="false"
+                                      class="text-compact text-text-heading max-w-full font-semibold"
+                                    >
+                                      {{ turnTitle(row.trace) }}
+                                    </OTruncatedText>
+                                    <LLMCacheChip
+                                      v-if="cacheByTrace[row.trace.traceId]"
+                                      :cache="cacheByTrace[row.trace.traceId]"
+                                      :data-test="`session-turn-cache-${row.trace.traceId}`"
+                                    />
+                                  </div>
+                                  <OTruncatedText
+                                    as="div"
+                                    :tooltip="false"
+                                    class="text-xs"
+                                    :class="
+                                      row.trace.status === 'error'
+                                        ? 'text-error-500'
+                                        : 'text-text-secondary'
+                                    "
+                                  >
+                                    {{ secondaryLine(row.trace) }}
+                                  </OTruncatedText>
+                                </div>
+                                <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                  <span
+                                    class="text-text-secondary text-right text-xs font-semibold tabular-nums"
+                                  >
+                                    {{ formatDuration(row.trace.durationNanos) }}
                                   </span>
-                                  <!-- Harness text hidden by the agent's patterns; Show puts it back. -->
-                                  <OButton
-                                    v-if="turnDetail(trace.traceId)?.harnessHidden"
-                                    variant="link"
-                                    class="text-2xs ms-auto me-2"
-                                    :data-test="`session-turn-harness-${trace.traceId}`"
-                                    @click.stop="revealHarness(trace.traceId)"
+                                  <OProgressBar
+                                    :value="ratio(row.trace.durationNanos, maxTurnLat)"
+                                    :variant="
+                                      row.trace.durationNanos >= 5e9 ? 'warning' : 'default'
+                                    "
+                                    size="xs"
+                                  />
+                                </div>
+                                <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                  <span
+                                    class="text-text-secondary text-right text-xs font-semibold tabular-nums"
+                                  >
+                                    <span v-if="!hasUsage(row.trace)" class="text-text-muted">{{
+                                      NO_VALUE
+                                    }}</span>
+                                    <LLMCostCell
+                                      v-else
+                                      scope="trace"
+                                      :cost="row.trace.cost"
+                                      :tokens="row.trace.tokens"
+                                      :unpriced-tokens="row.trace.unpricedTokens"
+                                      :unpriced-models="row.trace.unpricedModels"
+                                      :stream="streamName"
+                                      :time-window="{
+                                        start: sessionEvaluationRange.startTime,
+                                        end: sessionEvaluationRange.endTime,
+                                      }"
+                                      :format="usd"
+                                    />
+                                  </span>
+                                  <OProgressBar
+                                    :value="ratio(row.trace.cost, maxTurnCost)"
+                                    size="xs"
+                                  />
+                                </div>
+                                <div class="flex min-w-0 flex-col gap-[0.2rem]">
+                                  <span
+                                    class="text-text-secondary text-right text-xs font-semibold tabular-nums"
                                   >
                                     {{
-                                      t(
-                                        "readableSessions.hidden",
-                                        { n: turnDetail(trace.traceId)!.harnessHidden },
-                                        turnDetail(trace.traceId)!.harnessHidden!,
-                                      )
+                                      hasUsage(row.trace)
+                                        ? formatTokens(row.trace.tokens)
+                                        : NO_VALUE
                                     }}
-                                    · {{ t("readableSessions.show") }}
-                                  </OButton>
-                                  <OButton
-                                    v-if="turnDetail(trace.traceId)?.userMessage"
-                                    variant="ghost-muted"
-                                    size="icon-chip"
-                                    icon-left="content-copy"
-                                    :aria-label="t('common.copy')"
-                                    @click="
-                                      copyText(turnDetail(trace.traceId)?.userMessage?.content)
-                                    "
-                                  >
-                                    <OTooltip :content="t('common.copy')" />
-                                  </OButton>
-                                </div>
-                                <div
-                                  class="text-compact text-text-body max-h-48 overflow-y-auto px-3 py-2.5 leading-relaxed break-words whitespace-pre-wrap"
-                                >
-                                  {{
-                                    turnDetail(trace.traceId)?.userMessage?.content ||
-                                    t("traces.sessionDetail.noUserMessage")
-                                  }}
-                                </div>
-                              </div>
-
-                              <!-- tool calls — between user input and assistant output, same
-                     "Show calls" thread used by the Pretty view (ThreadView) -->
-                              <ThreadToolCalls
-                                :tool-calls="toolCallsForTurn(trace.traceId)"
-                                collapsed
-                                @span-selected="onSpanSelected"
-                              />
-
-                              <!-- assistant block -->
-                              <div
-                                class="rounded-default border-border-default bg-surface-base overflow-hidden border"
-                              >
-                                <div
-                                  class="border-border-default flex items-center justify-between border-b px-2.5 py-1.5"
-                                >
-                                  <span
-                                    class="text-text-heading flex items-center gap-1.5 text-xs font-bold"
-                                  >
-                                    {{ t("traces.sessionDetail.roles.assistant") }}
-                                    <OTag
-                                      v-if="turnDetail(trace.traceId)?.model"
-                                      variant="purple-soft"
-                                      size="sm"
-                                    >
-                                      {{ turnDetail(trace.traceId)?.model }}
-                                    </OTag>
                                   </span>
-                                  <OButton
-                                    v-if="turnDetail(trace.traceId)?.assistantMessage"
-                                    variant="ghost-muted"
-                                    size="icon-chip"
-                                    icon-left="content-copy"
-                                    :aria-label="t('common.copy')"
-                                    @click="
-                                      copyText(turnDetail(trace.traceId)?.assistantMessage?.content)
-                                    "
-                                  >
-                                    <OTooltip :content="t('common.copy')" />
-                                  </OButton>
-                                </div>
-                                <!-- assistant content rendered as markdown (headings, tables,
-                       code, bold). v-html is sanitized in renderMarkdown(). -->
-                                <div
-                                  v-if="turnDetail(trace.traceId)?.assistantMessage?.content"
-                                  class="markdown-body text-compact text-text-body max-h-64 overflow-auto px-3 py-2.5 break-words"
-                                  v-html="
-                                    renderMarkdown(
-                                      turnDetail(trace.traceId)?.assistantMessage?.content,
-                                    )
-                                  "
-                                />
-                                <div v-else class="text-compact text-text-muted px-3 py-2.5">
-                                  {{ t("traces.sessionDetail.noAssistantMessage") }}
+                                  <OProgressBar
+                                    :value="ratio(row.trace.tokens, maxTurnTokens)"
+                                    size="xs"
+                                  />
                                 </div>
                               </div>
 
-                              <!-- compact stats footer -->
+                              <!-- expanded body (basic messages + stats; full Ledger is S6) -->
                               <div
-                                class="text-2xs text-text-secondary flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums"
+                                v-if="isExpanded(row.trace.traceId)"
+                                class="border-border-default bg-surface-base border-t p-3"
+                                :data-test="`session-turn-body-${row.trace.traceId}`"
                               >
-                                <span>{{ formatTime(trace.startTimeMicros) }}</span>
-                                <span>· {{ formatDuration(trace.durationNanos) }}</span>
-                                <span v-if="hasUsage(trace)"
-                                  >· {{ t("traces.sessionDetail.currencySymbol")
-                                  }}{{ formatCost(trace.cost) }}</span
+                                <!-- loading skeleton -->
+                                <div
+                                  v-if="isTurnLoading(row.trace.traceId)"
+                                  class="flex flex-col gap-[0.4rem]"
                                 >
-                                <span v-if="hasUsage(trace)"
-                                  >· {{ formatTokens(trace.inputTokens) }}
-                                  {{ t("traces.sessionDetail.tokensArrow") }}
-                                  {{ formatTokens(trace.outputTokens) }}</span
-                                >
-                                <span v-if="turnDetail(trace.traceId)">
-                                  · {{ turnDetail(trace.traceId)!.llmCalls }}
-                                  {{ t("traces.sessionDetail.stats.llmCalls") }} ·
-                                  {{ toolCallsForTurn(trace.traceId).length }}
-                                  {{ t("traces.sessionDetail.stats.toolCalls") }}
-                                </span>
-                                <div class="flex-1"></div>
-                                <OButton
-                                  variant="outline"
-                                  size="sm"
-                                  @click="openTrace(trace.traceId)"
-                                >
-                                  <OIcon name="open-in-new" size="xs" class="me-1" />
-                                  {{ t("traces.sessionDetail.openInTraceExplorer") }}
-                                </OButton>
+                                  <OSkeleton
+                                    type="rect"
+                                    animation="wave"
+                                    class="rounded-default h-[0.7rem] w-[40%]"
+                                  />
+                                  <OSkeleton
+                                    type="rect"
+                                    animation="wave"
+                                    class="rounded-default h-[0.65rem] w-[90%]"
+                                  />
+                                  <OSkeleton
+                                    type="rect"
+                                    animation="wave"
+                                    class="rounded-default h-[0.65rem] w-[80%]"
+                                  />
+                                  <OSkeleton
+                                    type="rect"
+                                    animation="wave"
+                                    class="rounded-default h-[0.65rem] w-[60%]"
+                                  />
+                                </div>
+
+                                <!-- The span fetch failed: show Retry, not an empty turn. -->
+                                <OEmptyState
+                                  v-else-if="spansFailed.has(row.trace.traceId)"
+                                  size="inline"
+                                  variant="error"
+                                  :backdrop="false"
+                                  :data-test="`session-turn-spans-error-${row.trace.traceId}`"
+                                  :title="t('traces.sessionDetail.spansFailed')"
+                                  :action-label="t('traces.sessionDetail.retry')"
+                                  :action-id="`turn-spans-retry-${row.trace.traceId}`"
+                                  @action="loadTurnSpans(row.trace, { bypassCache: true })"
+                                />
+
+                                <div v-else class="flex flex-col gap-2.5">
+                                  <!-- user block -->
+                                  <div
+                                    class="rounded-default border-border-default bg-surface-base overflow-hidden border"
+                                  >
+                                    <div
+                                      class="border-border-default flex items-center justify-between border-b px-2.5 py-1.5"
+                                    >
+                                      <span class="text-text-heading text-xs font-bold">
+                                        {{ t("traces.sessionDetail.roles.user") }}
+                                      </span>
+                                      <!-- Harness text hidden by the agent's patterns; Show puts it back. -->
+                                      <OButton
+                                        v-if="turnDetail(row.trace.traceId)?.harnessHidden"
+                                        variant="link"
+                                        class="text-2xs ms-auto me-2"
+                                        :data-test="`session-turn-harness-${row.trace.traceId}`"
+                                        @click.stop="revealHarness(row.trace.traceId)"
+                                      >
+                                        {{
+                                          t(
+                                            "readableSessions.hidden",
+                                            { n: turnDetail(row.trace.traceId)!.harnessHidden },
+                                            turnDetail(row.trace.traceId)!.harnessHidden!,
+                                          )
+                                        }}
+                                        · {{ t("readableSessions.show") }}
+                                      </OButton>
+                                      <OButton
+                                        v-if="turnDetail(row.trace.traceId)?.userMessage"
+                                        variant="ghost-muted"
+                                        size="icon-chip"
+                                        icon-left="content-copy"
+                                        :aria-label="t('common.copy')"
+                                        @click="
+                                          copyText(
+                                            turnDetail(row.trace.traceId)?.userMessage?.content,
+                                          )
+                                        "
+                                      >
+                                        <OTooltip :content="t('common.copy')" />
+                                      </OButton>
+                                    </div>
+                                    <div
+                                      class="text-compact text-text-body max-h-48 overflow-y-auto px-3 py-2.5 leading-relaxed break-words whitespace-pre-wrap"
+                                    >
+                                      {{
+                                        turnDetail(row.trace.traceId)?.userMessage?.content ||
+                                        t("traces.sessionDetail.noUserMessage")
+                                      }}
+                                    </div>
+                                  </div>
+
+                                  <!-- tool calls — between user input and assistant output, same
+                     "Show calls" thread used by the Pretty view (ThreadView) -->
+                                  <ThreadToolCalls
+                                    :tool-calls="toolCallsForTurn(row.trace.traceId)"
+                                    collapsed
+                                    @span-selected="onSpanSelected"
+                                  />
+
+                                  <!-- assistant block -->
+                                  <div
+                                    class="rounded-default border-border-default bg-surface-base overflow-hidden border"
+                                  >
+                                    <div
+                                      class="border-border-default flex items-center justify-between border-b px-2.5 py-1.5"
+                                    >
+                                      <span
+                                        class="text-text-heading flex items-center gap-1.5 text-xs font-bold"
+                                      >
+                                        {{ t("traces.sessionDetail.roles.assistant") }}
+                                        <OTag
+                                          v-if="turnDetail(row.trace.traceId)?.model"
+                                          variant="purple-soft"
+                                          size="sm"
+                                        >
+                                          {{ turnDetail(row.trace.traceId)?.model }}
+                                        </OTag>
+                                      </span>
+                                      <OButton
+                                        v-if="turnDetail(row.trace.traceId)?.assistantMessage"
+                                        variant="ghost-muted"
+                                        size="icon-chip"
+                                        icon-left="content-copy"
+                                        :aria-label="t('common.copy')"
+                                        @click="
+                                          copyText(
+                                            turnDetail(row.trace.traceId)?.assistantMessage
+                                              ?.content,
+                                          )
+                                        "
+                                      >
+                                        <OTooltip :content="t('common.copy')" />
+                                      </OButton>
+                                    </div>
+                                    <!-- assistant content rendered as markdown (headings, tables,
+                       code, bold). v-html is sanitized in renderMarkdown(). -->
+                                    <div
+                                      v-if="
+                                        turnDetail(row.trace.traceId)?.assistantMessage?.content
+                                      "
+                                      class="markdown-body text-compact text-text-body max-h-64 overflow-auto px-3 py-2.5 break-words"
+                                      v-html="
+                                        renderMarkdown(
+                                          turnDetail(row.trace.traceId)?.assistantMessage?.content,
+                                        )
+                                      "
+                                    />
+                                    <div v-else class="text-compact text-text-muted px-3 py-2.5">
+                                      {{ t("traces.sessionDetail.noAssistantMessage") }}
+                                    </div>
+                                  </div>
+
+                                  <!-- compact stats footer -->
+                                  <div
+                                    class="text-2xs text-text-secondary flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums"
+                                  >
+                                    <span>{{ formatTime(row.trace.startTimeMicros) }}</span>
+                                    <span>· {{ formatDuration(row.trace.durationNanos) }}</span>
+                                    <span v-if="hasUsage(row.trace)"
+                                      >· {{ t("traces.sessionDetail.currencySymbol")
+                                      }}{{ formatCost(row.trace.cost) }}</span
+                                    >
+                                    <span v-if="hasUsage(row.trace)"
+                                      >· {{ formatTokens(row.trace.inputTokens) }}
+                                      {{ t("traces.sessionDetail.tokensArrow") }}
+                                      {{ formatTokens(row.trace.outputTokens) }}</span
+                                    >
+                                    <span v-if="turnDetail(row.trace.traceId)">
+                                      · {{ turnDetail(row.trace.traceId)!.llmCalls }}
+                                      {{ t("traces.sessionDetail.stats.llmCalls") }} ·
+                                      {{ toolCallsForTurn(row.trace.traceId).length }}
+                                      {{ t("traces.sessionDetail.stats.toolCalls") }}
+                                    </span>
+                                    <div class="flex-1"></div>
+                                    <OButton
+                                      variant="outline"
+                                      size="sm"
+                                      @click="openTrace(row.trace.traceId)"
+                                    >
+                                      <OIcon name="open-in-new" size="xs" class="me-1" />
+                                      {{ t("traces.sessionDetail.openInTraceExplorer") }}
+                                    </OButton>
+                                  </div>
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -850,8 +907,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         </div>
                         <ThreadView
                           v-else
+                          ref="threadViewRef"
                           :spans="sessionSpans"
                           :show-summary="false"
+                          :scroll-target="pageScrollRef"
+                          :turn-numbers="turnNumbers"
                           condense-turns
                           clamp-messages
                           @span-selected="onSpanSelected"
@@ -863,6 +923,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             >
                               <li
                                 v-for="trace in filteredTraces"
+                                :id="`turn-${turnNumberOf(trace.traceId)}`"
                                 :key="trace.traceId"
                                 class="flex flex-col gap-1 px-3 py-2"
                                 :data-test="`session-pretty-turn-${trace.traceId}`"
@@ -932,9 +993,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{ t("traces.sessionDetail.rail.toolHotspots") }}
                       </span>
                     </div>
-                    <!-- Turns whose spans failed to load are missing from the list. -->
                     <div
-                      v-if="!sessionSpansLoading && spansFailed.size"
+                      v-if="
+                        (!toolHotspotsLoading && toolHotspotFailedIds.size) ||
+                        (!sessionSpansLoading && spansFailed.size)
+                      "
                       class="border-border-default text-2xs text-error-500 flex items-center gap-2 border-b px-3 py-1.5"
                       data-test="session-tool-hotspots-failed"
                     >
@@ -942,16 +1005,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         {{
                           t(
                             "traces.sessionDetail.rail.toolsFailed",
-                            { n: spansFailed.size },
-                            spansFailed.size,
+                            { n: toolHotspotsFailedCount },
+                            toolHotspotsFailedCount,
                           )
                         }}
                       </span>
-                      <OButton variant="outline" size="xs" @click="loadSessionSpans">
+                      <OButton variant="outline" size="xs" @click="retryToolHotspots">
                         {{ t("traces.sessionDetail.retry") }}
                       </OButton>
                     </div>
-                    <div v-if="sessionSpansLoading" class="flex flex-col gap-[0.4rem] p-2.5">
+                    <div
+                      v-if="toolHotspotsLoading || (viewMode === 'pretty' && sessionSpansLoading)"
+                      class="flex flex-col gap-[0.4rem] p-2.5"
+                    >
                       <OSkeleton
                         v-for="n in 3"
                         :key="n"
@@ -1033,7 +1099,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </span>
                     </div>
                     <OEmptyState
-                      v-else-if="!spansFailed.size"
+                      v-else-if="!spansFailed.size && !toolHotspotFailedIds.size"
                       size="slim"
                       data-test="session-tool-hotspots-empty"
                       :title="t('traces.sessionDetail.rail.noTools')"
@@ -1198,6 +1264,7 @@ import {
   computed,
   defineAsyncComponent,
   watch,
+  type ComponentPublicInstance,
 } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import useSmartBack from "@/composables/useSmartBack";
@@ -1207,9 +1274,11 @@ import { timestampToTimezoneDate } from "@/utils/timezone";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   PartialSpansError,
+  PartialToolHotspotsError,
   useSessions,
   type SessionDetail,
   type SessionTraceRow,
+  type ToolHotspotAggregateRow,
   type TurnDetail,
 } from "./composables/useSessions";
 import {
@@ -1218,9 +1287,11 @@ import {
   classify,
   classifyCacheUse,
   getOutputRaw,
+  maxOf,
   toolCallParts,
   type TurnCacheUse,
 } from "./threadView.utils";
+import { pxToRem, useVirtualScroll } from "@/lib/core/VirtualScroll/useVirtualScroll";
 import { patternsForAgent, type HarnessPatternRule, type HarnessStripped } from "./harnessText";
 import genAiAgentMappingService from "@/services/gen-ai-agent-mapping.service";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
@@ -1274,9 +1345,25 @@ const route = useRoute();
 const router = useRouter();
 const store = useStore();
 
-const { fetchSession, fetchSessionSpans, cancelAll } = useSessions();
+const {
+  fetchSession,
+  fetchTurnDetail,
+  fetchSessionSpans,
+  fetchToolHotspots,
+  fetchSessionCacheMetadata,
+  fetchMatchingTurnIds,
+  clearTurnDetailCache,
+  cancelAll,
+} = useSessions();
+const pageScrollRef = ref<HTMLElement | null>(null);
+const turnListParentRef = ref<HTMLElement | null>(null);
+const threadViewRef = ref<InstanceType<typeof ThreadView> | null>(null);
+const VIRTUALIZE_TURNS_THRESHOLD = 30;
 const detail = ref<SessionDetail | null>(null);
 const traces = shallowRef<SessionTraceRow[]>([]);
+const viewMode = ref<"collapsed" | "pretty">("collapsed");
+const sessionSpans = shallowRef<Record<string, unknown>[]>([]);
+let unmounted = false;
 const loading = ref(false);
 // A refresh keeps the session on screen; only the first load shows the skeleton.
 const refreshing = ref(false);
@@ -1405,11 +1492,11 @@ const sessionStats = computed(() => {
   const avgLat = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : 0;
   // Per-session p95 over a handful of turns is statistically meaningless (it
   // collapses to the max), so we surface the slowest turn honestly instead.
-  const slowestLat = lats.length ? Math.max(...lats) : 0;
+  const slowestLat = lats.length ? maxOf(lats, 0) : 0;
   const slowestTurn = turnNumber(Math.max(0, lats.indexOf(slowestLat)));
 
   const costs = rows.map((tr) => tr.cost);
-  const maxCost = costs.length ? Math.max(...costs) : 0;
+  const maxCost = costs.length ? maxOf(costs, 0) : 0;
   const peakIndex = Math.max(0, costs.indexOf(maxCost));
   const peakTurn = turnNumber(peakIndex);
   // Whether the peak turn's cost is a price at all: a turn whose tokens are all
@@ -1676,11 +1763,84 @@ const kpiCards = computed<
   ];
 });
 
-// Classified across the loaded turns, so an earlier turn's cache use makes a later turn's a miss.
-const cacheUses = computed(() =>
-  classifyCacheUse(sessionSpans.value.filter((s) => classify(s) === "llm_turn")),
+// Session-wide lightweight cache metadata keeps KPIs stable regardless of which turns are expanded.
+const sessionCacheByTrace = shallowRef<Map<string, Record<string, unknown>[]>>(new Map());
+const sessionCacheMetaLoaded = ref(false);
+const sessionCacheMetaFailed = ref(false);
+let loadedCacheColsKey = "";
+let cacheMetaGen = 0;
+
+async function loadSessionCacheMetadata(targetTraces: SessionTraceRow[], merge: boolean) {
+  const cols = sessionCacheColumns();
+  const colsKey = cols.join(",");
+  if (!cols.length || !targetTraces.length) {
+    if (!merge) {
+      sessionCacheByTrace.value = new Map();
+      sessionCacheMetaLoaded.value = !cols.length;
+      sessionCacheMetaFailed.value = false;
+      loadedCacheColsKey = colsKey;
+    }
+    return;
+  }
+  // If older turns introduced a previously absent cache column, re-query all loaded turns with the full column set.
+  const isFullRequery = !merge || colsKey !== loadedCacheColsKey;
+  const effectiveTargets = isFullRequery ? traces.value : targetTraces;
+  if (isFullRequery) {
+    cacheMetaGen++;
+    sessionCacheMetaFailed.value = false;
+  }
+  loadedCacheColsKey = colsKey;
+  const gen = cacheMetaGen;
+  try {
+    const rows = await fetchSessionCacheMetadata(
+      streamName.value,
+      effectiveTargets,
+      sessionEvaluationRange.value.startTime,
+      sessionEvaluationRange.value.endTime,
+      cols,
+    );
+    if (gen !== cacheMetaGen || unmounted) return;
+    const grouped = new Map<string, Record<string, unknown>[]>();
+    for (const row of rows) {
+      const tid = String(row.trace_id || "");
+      if (!tid) continue;
+      const list = grouped.get(tid);
+      if (list) list.push(row);
+      else grouped.set(tid, [row]);
+    }
+    const next = new Map(sessionCacheByTrace.value);
+    for (const tr of effectiveTargets) {
+      const list = grouped.get(tr.traceId);
+      if (list?.length) next.set(tr.traceId, list);
+      else next.delete(tr.traceId);
+    }
+    sessionCacheByTrace.value = next;
+    sessionCacheMetaLoaded.value = !sessionCacheMetaFailed.value;
+  } catch (e: unknown) {
+    if (gen !== cacheMetaGen || unmounted || isCancelledRequest(e)) return;
+    sessionCacheMetaFailed.value = true;
+    sessionCacheMetaLoaded.value = false;
+    console.error("Session cache metadata fetch error:", e);
+  }
+}
+
+const sessionCacheSpans = computed(() =>
+  [...sessionCacheByTrace.value.values()]
+    .flat()
+    .sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0)),
 );
-// Counts the calls whose spans are loaded; empty until then or when the session never caches.
+
+const cacheSourceSpans = computed(() => {
+  if (sessionCacheMetaLoaded.value) return sessionCacheSpans.value;
+  if (viewMode.value === "pretty") {
+    return sessionSpans.value.filter((s) => classify(s) === "llm_turn");
+  }
+  return [];
+});
+
+// Classified across session-wide spans so an earlier turn's cache use classifies later misses accurately.
+const cacheUses = computed(() => classifyCacheUse(cacheSourceSpans.value));
+// Counts the calls across the loaded session; empty until metadata arrives or when the session never caches.
 const cacheCalls = computed(() => {
   const uses = [...cacheUses.value.values()];
   return { calls: uses.length, hits: uses.filter((u) => u.state === "hit").length };
@@ -1688,7 +1848,7 @@ const cacheCalls = computed(() => {
 // A collapsed row sums its turn's calls, as the Pretty view's condensed turn does.
 const cacheByTrace = computed<Record<string, TurnCacheUse>>(() => {
   const out: Record<string, TurnCacheUse> = {};
-  for (const s of sessionSpans.value) {
+  for (const s of cacheSourceSpans.value) {
     const use = cacheUses.value.get(String(s.span_id));
     if (use) out[String(s.trace_id)] = addCacheUse(out[String(s.trace_id)], use);
   }
@@ -1749,22 +1909,79 @@ const modelOptions = computed(() => {
 });
 
 const expandedTurns = reactive<Record<string, boolean>>({});
+const loadedTurnDetails = shallowRef<Record<string, TurnDetail>>({});
+const loadingTurns = ref<Set<string>>(new Set());
 
-// Per-turn detail is DERIVED from the session spans we already fetch eagerly
-// (`sessionSpans`) — the SAME single source that powers the Pretty view and the
-// Tool Hotspots. This guarantees the collapsed turn body, the tool hotspots, and
-// the transcript can never disagree. Spans are grouped by `trace_id`; the
-// per-trace projection lives in `threadView.utils` alongside ThreadView's, so
-// the two views classify spans identically.
+// Server-side message search matches unopened turns without coupling filtering to expanded state.
+const searchMatchedTraceIds = shallowRef<Set<string> | null>(null);
+let searchGen = 0;
+let searchTimer: ReturnType<typeof setTimeout> | null = null;
+let searchController: AbortController | null = null;
+
+function cancelMessageSearch() {
+  searchGen++;
+  if (searchTimer) {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+  }
+  searchController?.abort();
+  searchController = null;
+}
+
+watch(
+  [searchText, traces],
+  ([rawQuery, currentTraces]) => {
+    cancelMessageSearch();
+    searchMatchedTraceIds.value = null;
+    const q = rawQuery.trim();
+    if (!q || !currentTraces.length || !streamName.value) {
+      return;
+    }
+    const qLower = q.toLowerCase();
+    const pendingTurns = currentTraces.filter((tr) => {
+      const hay = [tr.traceId, tr.model || "", tr.turnUserMessage || ""].join(" ").toLowerCase();
+      return !hay.includes(qLower);
+    });
+    if (!pendingTurns.length) {
+      searchMatchedTraceIds.value = new Set();
+      return;
+    }
+    const gen = ++searchGen;
+    searchTimer = setTimeout(async () => {
+      searchTimer = null;
+      const controller = new AbortController();
+      searchController = controller;
+      try {
+        const ids = await fetchMatchingTurnIds(
+          streamName.value,
+          pendingTurns,
+          q,
+          sessionEvaluationRange.value.startTime,
+          sessionEvaluationRange.value.endTime,
+          controller.signal,
+        );
+        if (gen !== searchGen || unmounted) return;
+        searchMatchedTraceIds.value = new Set(ids);
+      } catch (e: unknown) {
+        if (gen !== searchGen || isCancelledRequest(e)) return;
+        searchMatchedTraceIds.value = null;
+        console.error("Session message search error:", e);
+      }
+    }, 200);
+  },
+  { flush: "post" },
+);
+
 const rawTurnDetails = computed<Record<string, TurnDetail>>(() => {
-  const byTrace: Record<string, any[]> = {};
+  const out: Record<string, TurnDetail> = { ...loadedTurnDetails.value };
+  const missingByTrace: Record<string, Record<string, unknown>[]> = {};
   for (const s of sessionSpans.value) {
     const tid = String(s.trace_id || "");
-    if (!tid) continue;
-    (byTrace[tid] ||= []).push(s);
+    if (!tid || tid in out) continue;
+    (missingByTrace[tid] ||= []).push(s);
   }
-  const out: Record<string, TurnDetail> = {};
-  for (const tid of Object.keys(byTrace)) out[tid] = buildTurnDetail(tid, byTrace[tid]);
+  for (const tid of Object.keys(missingByTrace))
+    out[tid] = buildTurnDetail(tid, missingByTrace[tid]);
   return out;
 });
 // The same, with harness text hidden in the user message.
@@ -1791,12 +2008,8 @@ const filteredTraces = computed(() => {
     if (modelFilter.value !== "all" && !tr.models.includes(modelFilter.value)) return false;
     if (q) {
       const hay = [tr.traceId, tr.model || "", tr.turnUserMessage || ""].join(" ").toLowerCase();
-      if (!hay.includes(q)) {
-        const td = turnDetailsByTrace.value[tr.traceId];
-        const msgHay = [td?.userMessage?.content || "", td?.assistantMessage?.content || ""]
-          .join(" ")
-          .toLowerCase();
-        if (!msgHay.includes(q)) return false;
+      if (!hay.includes(q) && !searchMatchedTraceIds.value?.has(tr.traceId)) {
+        return false;
       }
     }
     return true;
@@ -1815,9 +2028,68 @@ const filteredTraces = computed(() => {
 function isExpanded(traceId: string): boolean {
   return !!expandedTurns[traceId];
 }
+function isTurnLoading(traceId: string): boolean {
+  return loadingTurns.value.has(traceId) || sessionSpansLoading.value;
+}
 function turnDetail(traceId: string): (TurnDetail & { harnessHidden?: number }) | undefined {
   return turnDetailsByTrace.value[traceId];
 }
+
+const virtualizeTurns = computed(
+  () => viewMode.value === "collapsed" && filteredTraces.value.length > VIRTUALIZE_TURNS_THRESHOLD,
+);
+const virtualTurnItemsSource = computed(() => (virtualizeTurns.value ? filteredTraces.value : []));
+const dynamicTurnRowHeight = ref(true);
+const {
+  virtualItems: virtualTurnItems,
+  totalSize: virtualTurnsTotalSize,
+  scrollMargin: virtualTurnsScrollMargin,
+  updateScrollMargin: updateTurnScrollMargin,
+  scrollToIndex: scrollTurnToIndex,
+  measureElement: measureTurnElement,
+} = useVirtualScroll({
+  items: virtualTurnItemsSource,
+  parentRef: turnListParentRef,
+  scrollTarget: pageScrollRef,
+  estimateSize: 68,
+  overscan: 8,
+  dynamicRowHeight: dynamicTurnRowHeight,
+  preserveScrollOffsetOnRowResize: true,
+  getItemKey: (index) => virtualTurnItemsSource.value[index]?.traceId ?? index,
+});
+
+// Forward null on unmount so TanStack purges disconnected elements from its ResizeObserver cache.
+function measureTurnRow(node: Element | ComponentPublicInstance | null) {
+  measureTurnElement(node instanceof Element ? node : null);
+}
+
+const visibleTurnRows = computed(() => {
+  if (!virtualizeTurns.value) {
+    return filteredTraces.value.map((trace, index) => ({
+      trace,
+      index,
+      start: null as number | null,
+    }));
+  }
+  const items = virtualTurnItems.value;
+  // Zero-height headless containers (jsdom) yield no virtual items before layout; render a bounded slice.
+  if (!items.length && filteredTraces.value.length) {
+    return filteredTraces.value.slice(0, 16).map((trace, index) => ({
+      trace,
+      index,
+      start: index * 68,
+    }));
+  }
+  return items
+    .map((item) => ({
+      trace: filteredTraces.value[item.index],
+      index: item.index,
+      start: item.start - virtualTurnsScrollMargin.value,
+    }))
+    .filter((row): row is { trace: SessionTraceRow; index: number; start: number } =>
+      Boolean(row.trace),
+    );
+});
 
 // Includes calls an LLM output requested that no execute_tool span carries, as the Pretty view does.
 const toolCallsByTrace = computed<Record<string, any[]>>(() => {
@@ -1869,17 +2141,13 @@ function toolCallsForTurn(traceId: string): any[] {
 
 function toggleTurn(traceId: string) {
   expandedTurns[traceId] = !expandedTurns[traceId];
-  // Detail is derived from sessionSpans; make sure those are (being) fetched.
-  if (expandedTurns[traceId]) loadSessionSpans();
+  if (expandedTurns[traceId]) {
+    const trace = traces.value.find((tr) => tr.traceId === traceId);
+    if (trace) void loadTurnSpans(trace);
+  }
 }
 
-// ── View mode: Collapsed (turn list) vs Pretty (ThreadView transcript) ──
-// Pretty reuses the existing ThreadView, which renders from raw spans — fetched
-// once on first switch (all gen_ai spans across the session's traces).
-const viewMode = ref<"collapsed" | "pretty">("collapsed");
-const sessionSpans = shallowRef<Record<string, unknown>[]>([]);
-let unmounted = false;
-
+// ── Harness patterns: strip agent-injected prompt wrappers ──
 const harnessRules = ref<HarnessPatternRule[]>([]);
 const revealedHarness = ref<Set<string>>(new Set());
 // Must pick the agent the same way the Sessions list does, so patterns match.
@@ -1963,17 +2231,180 @@ let spanGen = 0;
 const sessionSpansLoading = computed(() => spanLoads.value > 0);
 // Turns whose spans are in `sessionSpans` or on their way.
 const spansRequested = new Set<string>();
+// Retained from before a refresh solely so a partial failure does not blank a visible turn.
+const staleSpanTraceIds = new Set<string>();
 const spansFailed = ref<Set<string>>(new Set());
 
 // Swaps in the fetched turns' spans so a refreshed turn neither keeps stale rows nor duplicates them.
 function mergeTurnSpans(replaced: Set<string>, rows: Record<string, unknown>[]) {
+  for (const tid of replaced) staleSpanTraceIds.delete(tid);
   sessionSpans.value = [
     ...sessionSpans.value.filter((span) => !replaced.has(String(span.trace_id))),
     ...rows,
   ].sort((a, b) => (Number(a.start_time) || 0) - (Number(b.start_time) || 0));
 }
 
-// Fetches the spans of the loaded turns that have none yet and merges them in.
+function sessionCacheColumns(): string[] {
+  // A non-zero session total proves the stream has that column; selecting a missing one fails.
+  return [
+    detail.value?.cacheReadInputTokens && "gen_ai_usage_cache_read_input_tokens",
+    detail.value?.cacheCreationInputTokens && "gen_ai_usage_cache_creation_input_tokens",
+  ].filter((c): c is string => !!c);
+}
+
+async function loadTurnSpans(trace: SessionTraceRow, opts: { bypassCache?: boolean } = {}) {
+  const { traceId } = trace;
+  if (!opts.bypassCache && spansRequested.has(traceId)) return;
+  spansRequested.add(traceId);
+  if (spansFailed.value.has(traceId)) {
+    const nextFailed = new Set(spansFailed.value);
+    nextFailed.delete(traceId);
+    spansFailed.value = nextFailed;
+  }
+  const gen = spanGen;
+  const nextLoading = new Set(loadingTurns.value);
+  nextLoading.add(traceId);
+  loadingTurns.value = nextLoading;
+  try {
+    const result = await fetchTurnDetail(
+      streamName.value,
+      traceId,
+      sessionEvaluationRange.value.startTime,
+      sessionEvaluationRange.value.endTime,
+      {
+        cacheColumns: sessionCacheColumns(),
+        limit: Math.max(50, trace.spanCount || 0),
+        bypassCache: opts.bypassCache,
+      },
+    );
+    if (gen !== spanGen) return;
+    if (Array.isArray(result.spans)) {
+      mergeTurnSpans(new Set([traceId]), result.spans);
+      if (result.spans.length > 0) {
+        loadedTurnDetails.value = { ...loadedTurnDetails.value, [traceId]: result };
+      } else if (traceId in loadedTurnDetails.value) {
+        const nextDetails = { ...loadedTurnDetails.value };
+        delete nextDetails[traceId];
+        loadedTurnDetails.value = nextDetails;
+      }
+    } else if (
+      result.userMessage ||
+      result.assistantMessage ||
+      result.llmCalls ||
+      result.toolCalls
+    ) {
+      loadedTurnDetails.value = { ...loadedTurnDetails.value, [traceId]: result };
+    }
+  } catch (e: unknown) {
+    if (gen !== spanGen || isCancelledRequest(e)) return;
+    console.error("Turn detail fetch error:", e);
+    spansRequested.delete(traceId);
+    spansFailed.value = new Set([...spansFailed.value, traceId]);
+  } finally {
+    if (gen === spanGen) {
+      const done = new Set(loadingTurns.value);
+      done.delete(traceId);
+      loadingTurns.value = done;
+    }
+  }
+}
+
+// Per-trace tool hotspot rows so initial load and Load Older Turns merge independently without racing.
+const toolHotspotsByTrace = shallowRef<Map<string, ToolHotspotAggregateRow[]>>(new Map());
+const toolHotspotsActiveLoads = ref(0);
+const toolHotspotsLoading = computed(() => toolHotspotsActiveLoads.value > 0);
+const toolHotspotFailedIds = ref<Set<string>>(new Set());
+// Scoped to refresh and cancel only so concurrent older-turn batches never discard the initial page.
+let toolHotspotsGen = 0;
+
+function mergeToolHotspotRows(
+  coveredTraceIds: string[],
+  rows: ToolHotspotAggregateRow[],
+  failedTraceIds: string[] = [],
+) {
+  const failedSet = new Set(failedTraceIds);
+  const grouped = new Map<string, ToolHotspotAggregateRow[]>();
+  for (const row of rows) {
+    if (!row.traceId || failedSet.has(row.traceId)) continue;
+    const list = grouped.get(row.traceId);
+    if (list) list.push(row);
+    else grouped.set(row.traceId, [row]);
+  }
+  const next = new Map(toolHotspotsByTrace.value);
+  const nextFailed = new Set(toolHotspotFailedIds.value);
+  for (const tid of coveredTraceIds) {
+    if (failedSet.has(tid)) {
+      nextFailed.add(tid);
+    } else {
+      nextFailed.delete(tid);
+      const list = grouped.get(tid);
+      if (list?.length) next.set(tid, list);
+      else next.delete(tid);
+    }
+  }
+  toolHotspotsByTrace.value = next;
+  toolHotspotFailedIds.value = nextFailed;
+}
+
+async function loadToolHotspots(targetTraces?: SessionTraceRow[], merge = false) {
+  if (!fetchToolHotspots) return;
+  const targets = (targetTraces ?? traces.value).filter((tr) => Boolean(tr.traceId));
+  if (!targets.length) {
+    if (!merge) {
+      toolHotspotsByTrace.value = new Map();
+      toolHotspotFailedIds.value = new Set();
+    }
+    return;
+  }
+  const gen = toolHotspotsGen;
+  toolHotspotsActiveLoads.value++;
+  if (!merge) toolHotspotFailedIds.value = new Set();
+  const targetIds = targets.map((tr) => tr.traceId);
+  try {
+    const rows = await fetchToolHotspots(
+      streamName.value,
+      targets,
+      sessionEvaluationRange.value.startTime,
+      sessionEvaluationRange.value.endTime,
+    );
+    if (gen !== toolHotspotsGen) return;
+    mergeToolHotspotRows(targetIds, rows);
+  } catch (e: unknown) {
+    if (gen !== toolHotspotsGen || isCancelledRequest(e)) return;
+    console.error("Tool hotspots aggregate error:", e);
+    if (e instanceof PartialToolHotspotsError) {
+      mergeToolHotspotRows(targetIds, e.rows, e.failedTraceIds);
+    } else {
+      toolHotspotFailedIds.value = new Set([...toolHotspotFailedIds.value, ...targetIds]);
+    }
+  } finally {
+    if (gen === toolHotspotsGen) {
+      toolHotspotsActiveLoads.value = Math.max(0, toolHotspotsActiveLoads.value - 1);
+    }
+  }
+}
+
+function retryToolHotspots() {
+  if (toolHotspotFailedIds.value.size) {
+    const failedTargets = traces.value.filter((tr) => toolHotspotFailedIds.value.has(tr.traceId));
+    if (failedTargets.length) void loadToolHotspots(failedTargets, true);
+  }
+  if (spansFailed.value.size) {
+    if (viewMode.value === "pretty") {
+      void loadSessionSpans();
+    } else {
+      for (const tid of [...spansFailed.value]) {
+        const tr = traces.value.find((row) => row.traceId === tid);
+        if (tr) void loadTurnSpans(tr, { bypassCache: true });
+      }
+    }
+  }
+}
+
+const toolHotspotsFailedCount = computed(
+  () => new Set([...toolHotspotFailedIds.value, ...spansFailed.value]).size,
+);
+
 async function loadSessionSpans() {
   const pending = traces.value.filter((tr) => !spansRequested.has(tr.traceId));
   if (!pending.length) return;
@@ -1986,21 +2417,21 @@ async function loadSessionSpans() {
   const gen = spanGen;
   spanLoads.value++;
   try {
-    // The details endpoint widens the window to the whole session, so turns can start before `from`.
-    // A non-zero session total proves the stream has that column; selecting a missing one fails.
-    const cacheColumns = [
-      detail.value?.cacheReadInputTokens && "gen_ai_usage_cache_read_input_tokens",
-      detail.value?.cacheCreationInputTokens && "gen_ai_usage_cache_creation_input_tokens",
-    ].filter((c): c is string => !!c);
     const rows = await fetchSessionSpans(
       streamName.value,
       pending,
       sessionEvaluationRange.value.startTime,
       sessionEvaluationRange.value.endTime,
-      cacheColumns,
+      sessionCacheColumns(),
     );
     if (gen !== spanGen) return;
-    mergeTurnSpans(new Set(pending.map((tr) => tr.traceId)), rows);
+    const replacedIds = new Set(pending.map((tr) => tr.traceId));
+    mergeTurnSpans(replacedIds, rows);
+    if (Object.keys(loadedTurnDetails.value).some((tid) => replacedIds.has(tid))) {
+      const next = { ...loadedTurnDetails.value };
+      for (const tid of replacedIds) delete next[tid];
+      loadedTurnDetails.value = next;
+    }
   } catch (e: any) {
     if (gen !== spanGen) return;
     console.error("Session spans fetch error:", e?.raw ?? e);
@@ -2037,10 +2468,16 @@ async function loadOlderTurns() {
       traces.value,
     );
     if (gen !== loadGen) return;
+    const previousIds = new Set(traces.value.map((tr) => tr.traceId));
     detail.value = result.detail;
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
-    loadSessionSpans();
+    const added = result.traces.filter((tr) => !previousIds.has(tr.traceId));
+    if (added.length) {
+      void loadToolHotspots(added, true);
+      void loadSessionCacheMetadata(added, true);
+    }
+    if (viewMode.value === "pretty") void loadSessionSpans();
   } catch (e: any) {
     if (gen !== loadGen || isCancelledRequest(e)) return;
     console.error("Older session turns fetch error:", e?.message, e?.raw ?? e);
@@ -2104,11 +2541,14 @@ interface ToolHotspot {
 }
 const toolHotspots = computed<ToolHotspot[]>(() => {
   const agg: Record<string, Omit<ToolHotspot, "turns"> & { turnsSet: Set<number> }> = {};
-  for (const s of Object.values(toolCallsByTrace.value).flat()) {
-    const name = String(s.tool_name || s.gen_ai_tool_name || s.operation_name || "tool");
-    // Span `duration` is in microseconds; the rail formats nanoseconds.
-    const dur = (Number(s.duration) || 0) * 1000;
-    const tokens = Number(s.gen_ai_usage_total_tokens) || 0;
+  const addTool = (
+    name: string,
+    traceId: string,
+    calls: number,
+    durationNanos: number,
+    maxDurNanos: number,
+    tokens = 0,
+  ) => {
     const a =
       agg[name] ||
       (agg[name] = {
@@ -2116,23 +2556,39 @@ const toolHotspots = computed<ToolHotspot[]>(() => {
         durationNanos: 0,
         calls: 0,
         tokens: 0,
-        topTraceId: s.trace_id,
+        topTraceId: traceId,
         topDur: -1,
         turnsSet: new Set<number>(),
       });
-    a.durationNanos += dur;
-    a.calls += 1;
+    a.durationNanos += durationNanos;
+    a.calls += calls;
     a.tokens += tokens;
-    const turnNum = turnNumberOf(String(s.trace_id));
+    const turnNum = turnNumberOf(traceId);
     if (turnNum > 0) a.turnsSet.add(turnNum);
-    if (dur > a.topDur) {
-      a.topDur = dur;
-      a.topTraceId = s.trace_id;
+    if (maxDurNanos > a.topDur) {
+      a.topDur = maxDurNanos;
+      a.topTraceId = traceId;
+    }
+  };
+
+  const unnamedLabel = t("traces.threadView.unknown");
+  // Prefer loaded spans per trace so expanded traces reflect synthetic calls and never double-count unnamed tools.
+  const loadedTraces = new Set(Object.keys(toolCallsByTrace.value));
+  for (const [traceId, calls] of Object.entries(toolCallsByTrace.value)) {
+    for (const s of calls) {
+      const name = String(s.tool_name || s.gen_ai_tool_name || s.operation_name || unnamedLabel);
+      const dur = (Number(s.duration) || 0) * 1000;
+      const tokens = Number(s.gen_ai_usage_total_tokens) || 0;
+      addTool(name, traceId, 1, dur, dur, tokens);
     }
   }
-  // Rank by call count — tool span `duration` is unreliable (many report 0ms,
-  // a backend gap), so calls is the meaningful hotspot signal; tie-break by the
-  // summed duration. Attach the sorted list of turns each tool ran in.
+  for (const [traceId, rows] of toolHotspotsByTrace.value.entries()) {
+    if (loadedTraces.has(traceId)) continue;
+    for (const row of rows) {
+      const name = row.toolName || unnamedLabel;
+      addTool(name, row.traceId, row.calls, row.totalDurationUs * 1000, row.maxDurationUs * 1000);
+    }
+  }
   return Object.values(agg)
     .map(({ turnsSet, ...rest }) => ({
       ...rest,
@@ -2141,11 +2597,8 @@ const toolHotspots = computed<ToolHotspot[]>(() => {
     .sort((x, y) => y.calls - x.calls || y.durationNanos - x.durationNanos);
 });
 
-// Jump to a turn (1-based): clear filters so it's visible, expand it, then
-// scroll it into view and briefly flash it. Wired from the KPI chips, the
-// ribbon bars, and the panel jump buttons.
 const flashTurn = ref<number | null>(null);
-function jumpToTurn(n: number) {
+async function jumpToTurn(n: number) {
   searchText.value = "";
   statusFilter.value = "all";
   modelFilter.value = "all";
@@ -2153,16 +2606,33 @@ function jumpToTurn(n: number) {
   sortDir.value = "asc";
   const trace = turnAt(n);
   if (!trace) return;
-  expandedTurns[trace.traceId] = true;
-  loadSessionSpans();
-  nextTick(() => {
-    const el = document.getElementById(`turn-${n}`);
-    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  if (viewMode.value === "pretty") {
+    await nextTick();
+    if (!threadViewRef.value?.scrollToTrace(trace.traceId)) {
+      document
+        .getElementById(`turn-${n}`)
+        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
     flashTurn.value = n;
     setTimeout(() => {
       if (flashTurn.value === n) flashTurn.value = null;
     }, 1400);
-  });
+    return;
+  }
+  expandedTurns[trace.traceId] = true;
+  void loadTurnSpans(trace);
+  await nextTick();
+  if (virtualizeTurns.value) {
+    updateTurnScrollMargin();
+    const idx = filteredTraces.value.findIndex((tr) => tr.traceId === trace.traceId);
+    if (idx >= 0) scrollTurnToIndex(idx, { align: "center" });
+  } else {
+    document.getElementById(`turn-${n}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+  flashTurn.value = n;
+  setTimeout(() => {
+    if (flashTurn.value === n) flashTurn.value = null;
+  }, 1400);
 }
 
 // "Filter Errors" (Errors KPI, > 3 errors): narrow the conversation to error
@@ -2250,7 +2720,14 @@ function turnRowClass(trace: SessionTraceRow): string {
 let loadGen = 0;
 
 async function load() {
-  if (refreshing.value || loadingOlderTurns.value || sessionSpansLoading.value) cancel();
+  if (
+    refreshing.value ||
+    loadingOlderTurns.value ||
+    sessionSpansLoading.value ||
+    toolHotspotsLoading.value ||
+    loadingTurns.value.size > 0
+  )
+    cancel();
   hotspotsShown.cost = MAX_HOTSPOTS;
   hotspotsShown.latency = MAX_HOTSPOTS;
   if (!sessionId.value || !streamName.value) {
@@ -2274,15 +2751,47 @@ async function load() {
     traces.value = result.traces;
     hasOlderTurns.value = result.hasOlder;
     lastRunAt.value = Date.now();
-    // A refresh re-fetches every turn's spans, so a running turn's reply and tool calls catch up.
     spanGen++;
+    toolHotspotsGen++;
+    cacheMetaGen++;
+    cancelMessageSearch();
     spanLoads.value = 0;
+    toolHotspotsActiveLoads.value = 0;
+    loadingTurns.value = new Set();
     spansRequested.clear();
     spansFailed.value = new Set();
-    // Fetch the session spans in the background — powers the rail's Tool
-    // Hotspots and makes the Pretty view instant. Not awaited (the page is
-    // usable from `traces` alone).
-    loadSessionSpans();
+    const currentIds = new Set(result.traces.map((tr) => tr.traceId));
+    for (const tid of Object.keys(expandedTurns)) {
+      if (!currentIds.has(tid)) delete expandedTurns[tid];
+    }
+    // Evict removed/collapsed turns' spans; retain only currently displayed turns as stale fallback until refresh lands.
+    const keepForFallback = (tid: string) =>
+      currentIds.has(tid) && (viewMode.value === "pretty" || Boolean(expandedTurns[tid]));
+    staleSpanTraceIds.clear();
+    sessionSpans.value = sessionSpans.value.filter((span) => {
+      const tid = String(span.trace_id || "");
+      if (!keepForFallback(tid)) return false;
+      staleSpanTraceIds.add(tid);
+      return true;
+    });
+    loadedTurnDetails.value = {};
+    sessionCacheByTrace.value = new Map();
+    sessionCacheMetaLoaded.value = false;
+    sessionCacheMetaFailed.value = false;
+    loadedCacheColsKey = "";
+    toolHotspotsByTrace.value = new Map();
+    toolHotspotFailedIds.value = new Set();
+    searchMatchedTraceIds.value = null;
+    clearTurnDetailCache?.();
+    void loadToolHotspots(result.traces, false);
+    void loadSessionCacheMetadata(result.traces, false);
+    if (viewMode.value === "pretty") {
+      void loadSessionSpans();
+    } else {
+      for (const tr of result.traces) {
+        if (expandedTurns[tr.traceId]) void loadTurnSpans(tr, { bypassCache: true });
+      }
+    }
   } catch (e: any) {
     if (gen !== loadGen || isCancelledRequest(e)) return;
     error.value = e?.message || t("traces.sessionDetails.failedToLoadSession");
@@ -2303,11 +2812,21 @@ function cancel() {
   loadGen++;
   loadingOlderTurns.value = false;
   spanGen++;
+  toolHotspotsGen++;
+  cacheMetaGen++;
+  cancelMessageSearch();
   cancelAll();
   loading.value = false;
   refreshing.value = false;
   spanLoads.value = 0;
-  const loaded = new Set(sessionSpans.value.map((span) => span.trace_id));
+  toolHotspotsActiveLoads.value = 0;
+  loadingTurns.value = new Set();
+  const loaded = new Set([
+    ...sessionSpans.value
+      .map((span) => String(span.trace_id))
+      .filter((tid) => !staleSpanTraceIds.has(tid)),
+    ...Object.keys(loadedTurnDetails.value),
+  ]);
   for (const traceId of [...spansRequested]) {
     if (!loaded.has(traceId)) spansRequested.delete(traceId);
   }

@@ -3911,6 +3911,7 @@ const fetchTraceMeta = (
             // A time sort stops at the newest partition holding the trace and bounds it there;
             // a duration sort reads every partition and summarises the trace over the whole window.
             sort_by: "duration",
+            lightweight: true,
           },
           type: "traces",
           traceId: requestId,
@@ -4000,6 +4001,7 @@ const fetchTracesByDimensions = (signal: AbortSignal): Promise<any[]> => {
               end_time: props.timeRange.endTime,
               from: 0,
               size: 10,
+              lightweight: true,
             },
             type: "traces",
             traceId,

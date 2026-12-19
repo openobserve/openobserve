@@ -260,11 +260,13 @@ const useHttpStreaming = () => {
         timeout,
         sort_by,
         sort_order,
+        lightweight,
       } = queryReq;
       url = `/${stream_name}/traces/latest_stream?filter=${encodeURIComponent(filter || "")}&start_time=${start_time}&end_time=${end_time}&from=${from ?? 0}&size=${size ?? 25}`;
       if (timeout) url += `&timeout=${timeout}`;
       if (sort_by) url += `&sort_by=${encodeURIComponent(sort_by)}`;
       if (sort_order) url += `&sort_order=${sort_order}`;
+      if (lightweight) url += `&lightweight=true`;
     }
 
     url = `${store.state.API_ENDPOINT}/api/${org_id}` + url;
@@ -391,7 +393,7 @@ const useHttpStreaming = () => {
 
         // For Safari compatibility: manually read the stream and send chunks to worker
         const reader = readableStream.getReader();
-        const decoder = new TextDecoder();
+        let fallbackDecoder: TextDecoder | null = null;
 
         (async () => {
           try {
@@ -420,13 +422,24 @@ const useHttpStreaming = () => {
                 break;
               }
 
-              // Decode and send chunks to the worker
-              const chunk = decoder.decode(value, { stream: true });
-              worker.postMessage({
-                action: "processChunk",
-                traceId,
-                chunk,
-              });
+              // Transfer raw bytes directly so UTF-8 decoding stays off the main thread.
+              if (value instanceof Uint8Array) {
+                const bytes =
+                  value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
+                    ? value
+                    : value.slice();
+                worker.postMessage({ action: "processChunk", traceId, chunk: bytes }, [
+                  bytes.buffer,
+                ]);
+              } else {
+                fallbackDecoder ??= new TextDecoder();
+                const chunk = fallbackDecoder.decode(value, { stream: true });
+                worker.postMessage({
+                  action: "processChunk",
+                  traceId,
+                  chunk,
+                });
+              }
             }
           } catch (error) {
             // Handle AbortError gracefully - this is expected when stream is cancelled

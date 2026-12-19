@@ -986,6 +986,18 @@ describe("TraceDetails", () => {
       }
     });
 
+    it("keeps the lanes off by default even for an LLM trace until explicitly enabled", async () => {
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      try {
+        await mountSpans(supportBot);
+        expect(lanesToggle().attributes("aria-checked")).toBe("false");
+        expect(wrapper.find('[data-test="trace-lanes"]').exists()).toBe(false);
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("keeps the lanes off and names nothing for a plain trace", async () => {
       const previous = config.isEnterprise;
       config.isEnterprise = "true";

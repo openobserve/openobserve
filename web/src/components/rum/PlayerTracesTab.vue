@@ -696,6 +696,7 @@ async function fetchTraceMetadata(
           end_time: searchEndTime,
           from: 0,
           size: 1000,
+          lightweight: true,
         },
         type: "traces",
         traceId,

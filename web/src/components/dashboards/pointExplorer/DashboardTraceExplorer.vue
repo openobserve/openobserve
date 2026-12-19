@@ -140,6 +140,7 @@ function search(): Promise<void> {
         size: PAGE_SIZE,
         sort_by: sortBy.value,
         sort_order: sortOrder.value,
+        lightweight: true,
       },
       type: "traces",
       traceId,

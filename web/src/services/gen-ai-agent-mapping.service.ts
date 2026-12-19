@@ -11,6 +11,8 @@ import http from "./http";
 import analytics from "./product_analytics";
 import type { HarnessPatternRule, HarnessStripped } from "@/plugins/traces/harnessText";
 import { RETENTION_MS } from "@/plugins/traces/versionCompare/constants";
+import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
+import { onQueryPurge } from "@/composables/query/queryClient";
 
 /** One arm (A or B) of a version-compare request — mirrors the backend
  * `CompareArm` struct (`src/core/src/traces/agent_signals/api.rs`). Times are
@@ -194,6 +196,57 @@ export async function fetchDefaultGenAiAgentMapping(): Promise<GenAiAgentMapping
   return normalizeConfig(await response.json());
 }
 
+interface MappingCacheEntry {
+  expiresAt: number;
+  value?: GenAiAgentMappingConfig;
+  error?: unknown;
+}
+
+const PERMANENT_MAPPING_ERROR_STATUSES = new Set([403, 404, 501]);
+const mappingCache = new Map<string, MappingCacheEntry>();
+const mappingInFlight = new Map<string, Promise<GenAiAgentMappingConfig>>();
+const mappingOrgRevisions = new Map<string, number>();
+let mappingCacheGen = 0;
+
+function bumpOrgRevision(key: string): number {
+  const next = (mappingOrgRevisions.get(key) ?? 0) + 1;
+  mappingOrgRevisions.set(key, next);
+  return next;
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+export function clearGenAiAgentMappingCache(): void {
+  mappingCacheGen++;
+  mappingCache.clear();
+  mappingInFlight.clear();
+  mappingOrgRevisions.clear();
+}
+
+onQueryPurge(clearGenAiAgentMappingCache);
+
+function httpStatusOf(err: unknown): number | undefined {
+  const status = (err as { response?: { status?: unknown } })?.response?.status;
+  return typeof status === "number" ? status : undefined;
+}
+
 const genAiAgentMappingService = {
   emptyConfig,
   listAgents: async (
@@ -232,17 +285,88 @@ const genAiAgentMappingService = {
         })),
     };
   },
-  get: async (orgIdentifier: string) => {
-    const response = await http().get(`/api/${orgIdentifier}/settings/gen_ai/agent_mapping`);
-    return normalizeConfig(response.data);
+  get: async (
+    orgIdentifier: string,
+    opts?: { force?: boolean; signal?: AbortSignal },
+  ): Promise<GenAiAgentMappingConfig> => {
+    if (opts?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const key = orgIdentifier || "";
+    if (!opts?.force) {
+      const cached = mappingCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) {
+        if (cached.error !== undefined) throw cached.error;
+        if (cached.value) return normalizeConfig(cached.value);
+      }
+      const inFlight = mappingInFlight.get(key);
+      if (inFlight) return normalizeConfig(await raceWithSignal(inFlight, opts?.signal));
+    }
+
+    const gen = mappingCacheGen;
+    const rev = mappingOrgRevisions.get(key) ?? 0;
+    const url = `/api/${orgIdentifier}/settings/gen_ai/agent_mapping`;
+    const request = (
+      opts?.signal ? http().get(url, { signal: opts.signal }) : http().get(url)
+    ).then(
+      (response) => {
+        const normalized = normalizeConfig(response.data);
+        if (gen === mappingCacheGen && (mappingOrgRevisions.get(key) ?? 0) === rev) {
+          mappingCache.set(key, {
+            expiresAt: Date.now() + NORMAL_STALE_TIME,
+            value: normalized,
+          });
+        }
+        return normalized;
+      },
+      (err) => {
+        const status = httpStatusOf(err);
+        if (
+          gen === mappingCacheGen &&
+          (mappingOrgRevisions.get(key) ?? 0) === rev &&
+          status !== undefined &&
+          PERMANENT_MAPPING_ERROR_STATUSES.has(status)
+        ) {
+          mappingCache.set(key, {
+            expiresAt: Date.now() + NORMAL_STALE_TIME,
+            error: err,
+          });
+        }
+        throw err;
+      },
+    );
+
+    if (!opts?.force && !opts?.signal) {
+      mappingInFlight.set(key, request);
+      request
+        .finally(() => {
+          if (mappingInFlight.get(key) === request) mappingInFlight.delete(key);
+        })
+        .catch(() => {});
+    }
+    return normalizeConfig(await request);
   },
   save: async (orgIdentifier: string, config: GenAiAgentMappingConfig) => {
+    const key = orgIdentifier || "";
+    const gen = mappingCacheGen;
+    const rev = bumpOrgRevision(key);
+    mappingInFlight.delete(key);
     const response = await http().put(
       `/api/${orgIdentifier}/settings/gen_ai/agent_mapping`,
       normalizeConfig(config),
     );
     analytics.track("gen_ai_agent_mapping_saved");
-    return normalizeConfig(response.data);
+    const saved = normalizeConfig(response.data);
+    if (gen === mappingCacheGen && mappingOrgRevisions.get(key) === rev) {
+      // Bump again so any GET that started mid-PUT has a stale revision and cannot overwrite saved config.
+      bumpOrgRevision(key);
+      mappingInFlight.delete(key);
+      mappingCache.set(key, {
+        expiresAt: Date.now() + NORMAL_STALE_TIME,
+        value: saved,
+      });
+    }
+    return normalizeConfig(saved);
   },
   /** Uses the server's patterns engine so results match the Sessions list. */
   stripHarness: async (

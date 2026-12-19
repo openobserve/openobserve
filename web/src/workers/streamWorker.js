@@ -1,26 +1,26 @@
-// Worker to handle stream processing
-// This offloads decoding and parsing from the main thread
-let activeBuffers = {};
+const activeStreams = new Map();
+const MAX_UNFINISHED_FRAME_BYTES = 10 * 1024 * 1024;
 
-// Per-traceId flag: true only for traces streams where nanosecond start_time/end_time
-// fields need exact string copies injected before JSON.parse rounds them.
-let patchNsMap = {};
-
-// Per-traceId flag: true once the server's `[[DONE]]` sentinel arrived; a body that ends without it was cut short.
-let doneMap = {};
+function utf8ByteLength(text) {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) bytes += 1;
+    else if (code <= 0x7ff) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      bytes += 4;
+      i++;
+    } else bytes += 3;
+  }
+  return bytes;
+}
 
 // Regex targets only 19+ digit integers — nanosecond epoch timestamps.
-// µs (16-digit) and ms (13-digit) values are safely representable and untouched.
-// (?<!\\) skips escaped-quote sequences inside JSON string values.
 const NS_FIELDS_RE = /(?<!\\)"(start_time|end_time)"\s*:\s*(\d{19,})/g;
 
-// Matches any bare JSON integer value — any field name, any nesting depth —
-// with 16+ digits, the digit count of Number.MAX_SAFE_INTEGER (9007199254740991),
-// the minimum length where precision loss becomes possible. Kept in sync with
-// web/src/utils/nsFieldsPatch.ts, which this worker cannot import (no ES modules
-// here without bundler support).
+// Matches bare JSON integers with 16+ digits; kept in sync with web/src/utils/nsFieldsPatch.ts.
 const UNSAFE_INT_RE = /(?<!\\)"((?:[^"\\]|\\.)*)"\s*:\s*(-?\d{16,})(?=\s*[,}\]])/g;
-const MAX_SAFE_INTEGER_DIGITS = "9007199254740991"; // Number.MAX_SAFE_INTEGER
+const MAX_SAFE_INTEGER_DIGITS = "9007199254740991";
 
 function exceedsMaxSafeInteger(digits) {
   const unsigned = digits[0] === "-" ? digits.slice(1) : digits;
@@ -29,10 +29,7 @@ function exceedsMaxSafeInteger(digits) {
     : unsigned > MAX_SAFE_INTEGER_DIGITS;
 }
 
-// Quotes any integer field value outside JS's safe integer range so JSON.parse
-// can't silently round it — e.g. a user-defined `userid` field (#14376). Skips
-// start_time/end_time, which patchNs handles separately (kept numeric, with an
-// exact-value shadow field) since other code still expects them to be numbers.
+// Quotes integers outside JS safe range so JSON.parse does not round them; start_time/end_time stay numeric.
 function patchUnsafeIntegers(text) {
   UNSAFE_INT_RE.lastIndex = 0;
   return text.replace(UNSAFE_INT_RE, (match, key, digits) => {
@@ -46,103 +43,195 @@ function safeParseJson(text, patchNs) {
   return JSON.parse(patchUnsafeIntegers(withNs));
 }
 
-// Helper function to extract data from message line
 function extractData(line) {
   return line.startsWith("data:") ? line.slice(6) : line.slice(5);
 }
 
-// Handle messages from main thread
-self.onmessage = async (event) => {
+// Stores incomplete chunks in an array and scans only `tail + text` to avoid O(N^2) ConsString flattening.
+export function extractCompleteFrames(state, text, chunkByteLength) {
+  state.chunks ??= [];
+  state.tail ??= "";
+  state.bufferedBytes ??= 0;
+
+  if (!text) {
+    if (typeof chunkByteLength === "number" && chunkByteLength > 0) {
+      const nextBuffered = state.bufferedBytes + chunkByteLength;
+      if (nextBuffered > MAX_UNFINISHED_FRAME_BYTES) {
+        state.chunks = [];
+        state.bufferedBytes = 0;
+        state.tail = "";
+        throw new RangeError("SSE unfinished frame buffer exceeded 10 MB limit");
+      }
+      state.bufferedBytes = nextBuffered;
+    }
+    return [];
+  }
+
+  const tailLen = state.tail.length;
+  const window = state.tail + text;
+  let lfIdx = window.indexOf("\n\n", 0);
+  let crlfIdx = window.indexOf("\r\n\r\n", 0);
+
+  if (lfIdx === -1 && crlfIdx === -1) {
+    const addedBytes = typeof chunkByteLength === "number" ? chunkByteLength : utf8ByteLength(text);
+    const nextBuffered = state.bufferedBytes + addedBytes;
+    if (nextBuffered > MAX_UNFINISHED_FRAME_BYTES) {
+      state.chunks = [];
+      state.bufferedBytes = 0;
+      state.tail = "";
+      throw new RangeError("SSE unfinished frame buffer exceeded 10 MB limit");
+    }
+    state.chunks.push(text);
+    state.bufferedBytes = nextBuffered;
+    state.tail = window.length > 3 ? window.slice(-3) : window;
+    return [];
+  }
+
+  const frames = [];
+  let frameStart = 0;
+  let hasPrefix = state.chunks.length > 0;
+
+  while (lfIdx !== -1 || crlfIdx !== -1) {
+    let delimIdx;
+    let delimLen;
+    if (lfIdx !== -1 && (crlfIdx === -1 || lfIdx < crlfIdx)) {
+      delimIdx = lfIdx;
+      delimLen = 2;
+    } else {
+      delimIdx = crlfIdx;
+      delimLen = 4;
+    }
+
+    let frame;
+    if (hasPrefix) {
+      const prefix = state.chunks.join("");
+      frame =
+        delimIdx < tailLen
+          ? prefix.slice(0, prefix.length - (tailLen - delimIdx))
+          : prefix + text.slice(0, delimIdx - tailLen);
+      state.chunks = [];
+      state.bufferedBytes = 0;
+      hasPrefix = false;
+    } else {
+      frame = window.slice(frameStart, delimIdx);
+    }
+
+    if (frame.trim()) frames.push(frame);
+    frameStart = delimIdx + delimLen;
+    if (lfIdx !== -1 && lfIdx < frameStart) lfIdx = window.indexOf("\n\n", frameStart);
+    if (crlfIdx !== -1 && crlfIdx < frameStart) crlfIdx = window.indexOf("\r\n\r\n", frameStart);
+  }
+
+  const remainder = window.slice(frameStart);
+  const remainderBytes = remainder ? utf8ByteLength(remainder) : 0;
+  if (remainderBytes > MAX_UNFINISHED_FRAME_BYTES) {
+    state.chunks = [];
+    state.bufferedBytes = 0;
+    state.tail = "";
+    throw new RangeError("SSE unfinished frame buffer exceeded 10 MB limit");
+  }
+  if (remainder) {
+    state.chunks = [remainder];
+    state.bufferedBytes = remainderBytes;
+    state.tail = remainder.length > 3 ? remainder.slice(-3) : remainder;
+  } else {
+    state.chunks = [];
+    state.bufferedBytes = 0;
+    state.tail = "";
+  }
+  return frames;
+}
+
+function decodeChunk(state, chunk) {
+  if (typeof chunk === "string") return chunk;
+  if (chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk)) {
+    state.decoder ??= new TextDecoder();
+    return state.decoder.decode(chunk, { stream: true });
+  }
+  return "";
+}
+
+export const handleWorkerMessage = async (event) => {
   const { action, traceId, chunk } = event.data;
 
   switch (action) {
     case "startStream":
-      // For Safari compatibility, we receive chunks instead of streams
-      activeBuffers[traceId] = "";
-      patchNsMap[traceId] = !!event.data.patchNsFields;
-      doneMap[traceId] = false;
+      activeStreams.set(traceId, {
+        chunks: [],
+        bufferedBytes: 0,
+        tail: "",
+        decoder: null,
+        patchNs: !!event.data.patchNsFields,
+        done: false,
+      });
       break;
 
     case "processChunk":
-      // Process individual chunk (Safari compatibility)
-      if (activeBuffers[traceId] !== undefined) {
+      if (activeStreams.has(traceId)) {
         processChunk(traceId, chunk);
       }
       break;
 
-    case "endStream":
-      // Stream ended, send end notification
+    case "endStream": {
+      const state = activeStreams.get(traceId);
+      if (state?.decoder) {
+        const tail = state.decoder.decode();
+        if (tail) processChunk(traceId, tail);
+      }
       self.postMessage({
         type: "end",
         traceId,
-        data: { partial: doneMap[traceId] !== true },
+        data: { partial: state?.done !== true },
       });
-
-      delete activeBuffers[traceId];
-      delete patchNsMap[traceId];
-      delete doneMap[traceId];
+      activeStreams.delete(traceId);
       break;
+    }
 
     case "cancelStream":
-      delete activeBuffers[traceId];
-      delete patchNsMap[traceId];
-      delete doneMap[traceId];
+      activeStreams.delete(traceId);
       break;
 
     case "closeAll":
-      activeBuffers = {};
-      patchNsMap = {};
-      doneMap = {};
+      activeStreams.clear();
       break;
   }
 };
 
-// Process a chunk for a given traceId
+if (typeof self !== "undefined") {
+  self.onmessage = handleWorkerMessage;
+}
+
 function processChunk(traceId, chunk) {
-  let buffer = activeBuffers[traceId] || "";
+  const state = activeStreams.get(traceId);
+  if (!state) return;
 
   try {
-    // Add chunk to buffer
-    buffer += chunk;
-
-    // Process complete messages
-    const messages = buffer.split("\n\n");
-    // Keep the last potentially incomplete message in buffer
-    buffer = messages.pop() || "";
-    activeBuffers[traceId] = buffer;
-
-    const lines = messages.filter((line) => line.trim());
-
-    // Collect all parsed events from this chunk into a batch
+    const rawByteLength =
+      chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk) ? chunk.byteLength : undefined;
+    const text = decodeChunk(state, chunk);
+    const lines = extractCompleteFrames(state, text, rawByteLength);
     const batch = [];
 
-    // Process each complete line
     for (let i = 0; i < lines.length; i++) {
       try {
-        const msgLines = lines[i].split("\n");
-        // Check if this is an event line
+        const msgLines = lines[i].split(/\r?\n/);
 
         if (msgLines.length > 1) {
           const eventType = msgLines[0].startsWith("event:")
             ? msgLines[0].slice(7).trim()
             : msgLines[0].slice(6).trim();
 
-          //TODO: Logic is duplicated for event:search_response and event:search_response_hits
-          // Create method to handle this
           if (msgLines[1]?.startsWith("data:") || msgLines[1]?.startsWith("data: ")) {
             const data = extractData(msgLines[1]);
 
             try {
-              // Try to parse as JSON
-              const json = safeParseJson(data, patchNsMap[traceId]);
-
+              const json = safeParseJson(data, state.patchNs);
               batch.push({
                 type: eventType,
                 traceId,
                 data: json,
               });
             } catch (parseErr) {
-              // If JSON parsing fails, send raw data
               batch.push({
                 type: "error",
                 traceId,
@@ -154,17 +243,15 @@ function processChunk(traceId, chunk) {
 
         if (msgLines[0]?.startsWith("data:") || msgLines[0]?.startsWith("data: ")) {
           const data = extractData(msgLines[0]);
-          if (data.trim() === "[[DONE]]") doneMap[traceId] = true;
+          if (data.trim() === "[[DONE]]") state.done = true;
           try {
-            // Try to parse as JSON
-            const json = safeParseJson(data, patchNsMap[traceId]);
+            const json = safeParseJson(data, state.patchNs);
             batch.push({
               type: "data",
               traceId,
               data: json,
             });
-          } catch (parseErr) {
-            // If JSON parsing fails, send raw data
+          } catch {
             batch.push({
               type: "data",
               traceId,
@@ -181,12 +268,9 @@ function processChunk(traceId, chunk) {
       }
     }
 
-    // Send all events from this chunk as a single batch message
     if (batch.length === 1) {
-      // Single event — send directly for backwards compatibility
       self.postMessage(batch[0]);
     } else if (batch.length > 1) {
-      // Multiple events — send as batch
       self.postMessage({
         type: "batch",
         traceId,
@@ -194,7 +278,9 @@ function processChunk(traceId, chunk) {
       });
     }
   } catch (error) {
-    // Send error to main thread
+    if (error instanceof RangeError) {
+      activeStreams.delete(traceId);
+    }
     self.postMessage({
       type: "error",
       traceId,

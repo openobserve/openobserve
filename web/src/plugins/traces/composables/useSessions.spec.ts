@@ -51,12 +51,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   useSessions,
   chunkTurnsBySpans,
+  clearTurnDetailCache,
   PartialSpansError,
+  PartialToolHotspotsError,
   SESSION_TURNS_PAGE_SIZE,
 } from "./useSessions";
+import { purgeAllQueries } from "@/composables/query/queryClient";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearTurnDetailCache();
   // List state is a module-scoped singleton (it survives the component
   // unmount/remount cycle in the app). Reset it between tests so each starts
   // from a clean slate.
@@ -490,6 +494,7 @@ describe("useSessions — fetchSession: empty API response", () => {
       endTime: 2000,
       from: 0,
       size: 1000,
+      preview: true,
       signal: expect.any(AbortSignal),
       traceparent: "00-tp",
     });
@@ -807,7 +812,9 @@ describe("useSessions — fetchSessionSpans", () => {
     expect(sql).toContain("gen_ai_tool_name");
     expect(sql).not.toMatch(/\btool_name\b/);
     expect(sql).not.toContain("tool_args");
-    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000);
+    expect(mockExecuteQuery).toHaveBeenCalledWith(sql, 1000, 2000, "traces", {
+      rejectIncomplete: true,
+    });
     expect(result).toEqual([{ span_id: "span-1" }]);
   });
 
@@ -1031,5 +1038,301 @@ describe("useSessions — cancelAll", () => {
     const { cancelAll } = useSessions();
     cancelAll();
     expect(mockCancelAll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useSessions — fetchTurnDetail lazy caching, dedupe & abort", () => {
+  it("caches per traceId and deduplicates concurrent in-flight requests", async () => {
+    let resolveQuery!: (rows: unknown[]) => void;
+    mockExecuteQuery.mockReturnValueOnce(new Promise((r) => (resolveQuery = r)));
+
+    const { fetchTurnDetail, clearTurnDetailCache } = useSessions();
+    const p1 = fetchTurnDetail("default", "t-1", 1000, 2000);
+    const p2 = fetchTurnDetail("default", "t-1", 1000, 2000);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(1);
+
+    resolveQuery([
+      {
+        span_id: "s1",
+        trace_id: "t-1",
+        gen_ai_operation_name: "chat",
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hi" }]),
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "hello" }]),
+      },
+    ]);
+    const [d1, d2] = await Promise.all([p1, p2]);
+    expect(d1.userMessage?.content).toBe("hi");
+    expect(d2.assistantMessage?.content).toBe("hello");
+    expect(d1.spans).toHaveLength(1);
+
+    // Re-expanding hits cache without another query.
+    const d3 = await fetchTurnDetail("default", "t-1", 1000, 2000);
+    expect(d3.assistantMessage?.content).toBe("hello");
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(1);
+
+    // Cache invalidation or bypassCache re-fetches.
+    clearTurnDetailCache();
+    mockExecuteQuery.mockResolvedValueOnce([]);
+    await fetchTurnDetail("default", "t-1", 1000, 2000);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts in-flight turn detail fetches on cancelAll and caller AbortSignal", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    mockExecuteQuery.mockImplementationOnce(
+      (_sql: string, _s: number, _e: number, _t: string, opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal;
+        return new Promise((_res, rej) => {
+          opts?.signal?.addEventListener("abort", () =>
+            rej(new DOMException("Aborted", "AbortError")),
+          );
+        });
+      },
+    );
+
+    const { fetchTurnDetail, cancelAll } = useSessions();
+    const p = fetchTurnDetail("default", "t-abort", 1000, 2000);
+    expect(capturedSignal?.aborted).toBe(false);
+    cancelAll();
+    expect(capturedSignal?.aborted).toBe(true);
+    await expect(p).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("keys cache by limit, rejects pre-aborted signals before lookup, and fences older fetches against bypassCache", async () => {
+    mockExecuteQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+
+    const { fetchTurnDetail } = useSessions();
+    await fetchTurnDetail("default", "t-lim", 1000, 2000, { limit: 50 });
+    await fetchTurnDetail("default", "t-lim", 1000, 2000, { limit: 300 });
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(2);
+    expect(mockExecuteQuery.mock.calls[0][4]).toMatchObject({ rejectIncomplete: true });
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      fetchTurnDetail("default", "t-lim", 1000, 2000, { limit: 50, signal: aborted.signal }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+
+    let resolveOlder!: (rows: unknown[]) => void;
+    let resolveBypass!: (rows: unknown[]) => void;
+    mockExecuteQuery
+      .mockReturnValueOnce(new Promise((r) => (resolveOlder = r)))
+      .mockReturnValueOnce(new Promise((r) => (resolveBypass = r)));
+
+    const pOlder = fetchTurnDetail("default", "t-race", 1000, 2000);
+    const pBypass = fetchTurnDetail("default", "t-race", 1000, 2000, { bypassCache: true });
+
+    resolveBypass([
+      {
+        span_id: "s-new",
+        trace_id: "t-race",
+        gen_ai_operation_name: "chat",
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "fresh" }]),
+      },
+    ]);
+    await pBypass;
+
+    resolveOlder([
+      {
+        span_id: "s-old",
+        trace_id: "t-race",
+        gen_ai_operation_name: "chat",
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "stale" }]),
+      },
+    ]);
+    await pOlder;
+
+    const cached = await fetchTurnDetail("default", "t-race", 1000, 2000);
+    expect(cached.assistantMessage?.content).toBe("fresh");
+
+    purgeAllQueries();
+    mockExecuteQuery.mockResolvedValueOnce([]);
+    await fetchTurnDetail("default", "t-race", 1000, 2000);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(5);
+  });
+
+  it("retries fetchTurnDetail without gen_ai_tool_name on structured missing-field error", async () => {
+    mockExecuteQuery
+      .mockRejectedValueOnce(new Error("Search field not found: gen_ai_tool_name"))
+      .mockResolvedValueOnce([]);
+
+    const { fetchTurnDetail } = useSessions();
+    await fetchTurnDetail("my-stream", "t-no-tool-col", 1000, 2000);
+    expect(mockExecuteQuery).toHaveBeenCalledTimes(2);
+    expect(mockExecuteQuery.mock.calls[0][0]).toContain("gen_ai_tool_name");
+    expect(mockExecuteQuery.mock.calls[1][0]).not.toContain("gen_ai_tool_name");
+  });
+});
+
+describe("useSessions — fetchToolHotspots lightweight aggregate", () => {
+  it("queries GROUP BY gen_ai_tool_name, trace_id over _search_stream without message blobs", async () => {
+    mockExecuteQuery.mockResolvedValueOnce([
+      {
+        gen_ai_tool_name: "read_file",
+        trace_id: "t-1",
+        calls: 3,
+        total_duration_us: 900,
+        max_duration_us: 500,
+      },
+    ]);
+
+    const { fetchToolHotspots } = useSessions();
+    const rows = await fetchToolHotspots("default", ["t-1", "t-2"], 1000, 2000);
+    const sql = mockExecuteQuery.mock.calls[0][0] as string;
+    expect(sql).toContain("GROUP BY gen_ai_tool_name, trace_id");
+    expect(sql).toContain("ORDER BY calls DESC, total_duration_us DESC");
+    expect(sql).toContain("gen_ai_operation_name = 'execute_tool'");
+    expect(sql).not.toContain("gen_ai_input_messages");
+    expect(sql).not.toContain("gen_ai_output_messages");
+    expect(mockExecuteQuery.mock.calls[0][4]).toMatchObject({ rejectIncomplete: true });
+    expect(rows).toEqual([
+      {
+        toolName: "read_file",
+        traceId: "t-1",
+        calls: 3,
+        totalDurationUs: 900,
+        maxDurationUs: 500,
+      },
+    ]);
+  });
+
+  it("falls back cleanly on structured missing gen_ai_tool_name but rethrows unrelated schema errors", async () => {
+    mockExecuteQuery.mockRejectedValueOnce(new Error("Search field not found: gen_ai_tool_name"));
+    const { fetchToolHotspots } = useSessions();
+    await expect(fetchToolHotspots("default", ["t-1"], 1000, 2000)).resolves.toEqual([]);
+
+    clearTurnDetailCache();
+    mockExecuteQuery.mockRejectedValueOnce(new Error("Schema error: type mismatch in duration"));
+    await expect(fetchToolHotspots("default", ["t-1"], 1000, 2000)).rejects.toThrow(
+      "type mismatch",
+    );
+  });
+
+  it("preserves failed batch traceIds in PartialToolHotspotsError when a span-bounded batch fails", async () => {
+    const turns = [
+      { traceId: "t-a", spanCount: 1500 },
+      { traceId: "t-b", spanCount: 1500 },
+    ];
+    mockExecuteQuery
+      .mockResolvedValueOnce([
+        {
+          gen_ai_tool_name: "grep",
+          trace_id: "t-a",
+          calls: 2,
+          total_duration_us: 200,
+          max_duration_us: 100,
+        },
+      ])
+      .mockRejectedValueOnce(new Error("500 batch fail"));
+
+    const { fetchToolHotspots } = useSessions();
+    await expect(fetchToolHotspots("default", turns, 1000, 2000)).rejects.toBeInstanceOf(
+      PartialToolHotspotsError,
+    );
+  });
+
+  it("does not misclassify an unrelated missing-field or column-type error referencing gen_ai_tool_name", async () => {
+    mockExecuteQuery.mockRejectedValueOnce(
+      new Error("No field named other_col. Valid fields are duration, gen_ai_tool_name"),
+    );
+    const { fetchToolHotspots } = useSessions();
+    await expect(fetchToolHotspots("default", ["t-1"], 1000, 2000)).rejects.toThrow("other_col");
+
+    mockExecuteQuery.mockRejectedValueOnce(
+      new Error("Column 'gen_ai_tool_name' has incompatible types"),
+    );
+    await expect(fetchToolHotspots("default", ["t-1"], 1000, 2000)).rejects.toThrow(
+      "incompatible types",
+    );
+  });
+
+  it("keeps gen_ai_input_messages out of fetchSessionCacheMetadata WHERE and rejects partial batch failures", async () => {
+    mockExecuteQuery.mockResolvedValueOnce([]);
+    const { fetchSessionCacheMetadata } = useSessions();
+    await fetchSessionCacheMetadata("default", [{ traceId: "t-1", spanCount: 5 }], 1000, 2000, [
+      "gen_ai_usage_cache_read_input_tokens",
+    ]);
+    const sql = mockExecuteQuery.mock.calls[0][0] as string;
+    expect(sql).not.toContain("gen_ai_input_messages");
+    expect(sql).toContain("COALESCE(gen_ai_usage_total_tokens, 0) > 0");
+
+    mockExecuteQuery
+      .mockResolvedValueOnce([{ span_id: "s-1", trace_id: "t-a" }])
+      .mockRejectedValueOnce(new Error("cache meta batch failed"));
+    await expect(
+      fetchSessionCacheMetadata(
+        "default",
+        [
+          { traceId: "t-a", spanCount: 1500 },
+          { traceId: "t-b", spanCount: 1500 },
+        ],
+        1000,
+        2000,
+        ["gen_ai_usage_cache_read_input_tokens"],
+      ),
+    ).rejects.toThrow("cache meta batch failed");
+  });
+
+  it("verifies fetchMatchingTurnIds against each candidate turn's full LLM spans to reject raw JSON keys and intermediate replies", async () => {
+    // Stage 1 finds candidate t-1; Stage 2 fetches full LLM spans and rejects JSON key "role".
+    mockExecuteQuery.mockResolvedValueOnce([{ trace_id: "t-1" }]).mockResolvedValueOnce([
+      {
+        span_id: "s-1",
+        trace_id: "t-1",
+        start_time: 100,
+        gen_ai_operation_name: "chat",
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hello" }]),
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "world" }]),
+      },
+    ]);
+    const { fetchMatchingTurnIds } = useSessions();
+    await expect(fetchMatchingTurnIds("default", ["t-1"], "role", 1000, 2000)).resolves.toEqual([]);
+
+    // Intermediate reply matches substring, but final assistant reply does not -> excluded.
+    mockExecuteQuery.mockResolvedValueOnce([{ trace_id: "t-1" }]).mockResolvedValueOnce([
+      {
+        span_id: "s-1",
+        trace_id: "t-1",
+        start_time: 100,
+        gen_ai_operation_name: "chat",
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hello" }]),
+        gen_ai_output_messages: JSON.stringify([
+          { role: "assistant", content: "intermediate-only" },
+        ]),
+      },
+      {
+        span_id: "s-2",
+        trace_id: "t-1",
+        start_time: 200,
+        gen_ai_operation_name: "chat",
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hello" }]),
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "final-answer" }]),
+      },
+    ]);
+    await expect(
+      fetchMatchingTurnIds("default", ["t-1"], "intermediate-only", 1000, 2000),
+    ).resolves.toEqual([]);
+
+    // Final assistant reply matches -> included.
+    mockExecuteQuery.mockResolvedValueOnce([{ trace_id: "t-1" }]).mockResolvedValueOnce([
+      {
+        span_id: "s-1",
+        trace_id: "t-1",
+        start_time: 100,
+        gen_ai_operation_name: "chat",
+        gen_ai_input_messages: JSON.stringify([{ role: "user", content: "hello" }]),
+        gen_ai_output_messages: JSON.stringify([{ role: "assistant", content: "secret-answer" }]),
+      },
+    ]);
+    await expect(
+      fetchMatchingTurnIds("default", ["t-1"], "secret-answer", 1000, 2000),
+    ).resolves.toEqual(["t-1"]);
+  });
+
+  it("preserves limits above 2000 in fetchTurnDetail for very large turns", async () => {
+    mockExecuteQuery.mockResolvedValueOnce([]);
+    const { fetchTurnDetail } = useSessions();
+    await fetchTurnDetail("default", "t-huge", 1000, 2000, { limit: 3500 });
+    expect(mockExecuteQuery.mock.calls[0][0]).toContain("LIMIT 3500");
   });
 });

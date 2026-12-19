@@ -506,3 +506,151 @@ describe("streamWorker", () => {
     });
   });
 });
+
+describe("streamWorker — incremental SSE framing (real worker)", () => {
+  let posted;
+  let workerModule;
+
+  beforeEach(async () => {
+    posted = [];
+    vi.stubGlobal("self", {
+      postMessage: (msg) => posted.push(msg),
+      onmessage: null,
+    });
+    vi.resetModules();
+    workerModule = await import("@/workers/streamWorker.js");
+  });
+
+  it("handles \\n + \\n delimiter split across adjacent chunks", async () => {
+    await workerModule.handleWorkerMessage({
+      data: { action: "startStream", traceId: "split-lf" },
+    });
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "split-lf", chunk: 'data: {"ok":true}\n' },
+    });
+    expect(posted).toHaveLength(0);
+
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "split-lf", chunk: "\n" },
+    });
+    expect(posted).toEqual([{ type: "data", traceId: "split-lf", data: { ok: true } }]);
+  });
+
+  it("handles CRLF \\r\\n\\r\\n frames split across arbitrary chunk boundaries", async () => {
+    await workerModule.handleWorkerMessage({
+      data: { action: "startStream", traceId: "split-crlf" },
+    });
+    const chunks = [
+      'event: search_response_hits\r\ndata: {"n":1}\r\n\r',
+      '\ndata: {"n":2}\r\n',
+      "\r\n",
+    ];
+    for (const chunk of chunks) {
+      await workerModule.handleWorkerMessage({
+        data: { action: "processChunk", traceId: "split-crlf", chunk },
+      });
+    }
+    expect(posted).toEqual([
+      { type: "search_response_hits", traceId: "split-crlf", data: { n: 1 } },
+      { type: "data", traceId: "split-crlf", data: { n: 2 } },
+    ]);
+  });
+
+  it("decodes Uint8Array chunks including split multi-byte UTF-8 characters", async () => {
+    await workerModule.handleWorkerMessage({
+      data: { action: "startStream", traceId: "bin-1" },
+    });
+    const encoded = new TextEncoder().encode('data: {"emoji":"🚀"}\n\ndata: [[DONE]]\n\n');
+    const rocketStart = encoded.indexOf(0xf0);
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "bin-1", chunk: encoded.slice(0, rocketStart + 2) },
+    });
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "bin-1", chunk: encoded.slice(rocketStart + 2) },
+    });
+    await workerModule.handleWorkerMessage({
+      data: { action: "endStream", traceId: "bin-1" },
+    });
+
+    expect(posted[0]).toEqual({
+      type: "batch",
+      traceId: "bin-1",
+      events: [
+        { type: "data", traceId: "bin-1", data: { emoji: "🚀" } },
+        { type: "data", traceId: "bin-1", data: "[[DONE]]" },
+      ],
+    });
+    expect(posted[1]).toEqual({ type: "end", traceId: "bin-1", data: { partial: false } });
+  });
+
+  it("accumulates large multi-chunk payloads in chunks without concatenating until delimiter", () => {
+    const state = { chunks: [], bufferedBytes: 0, tail: "" };
+    const body = "a".repeat(250_000);
+    const full = `data: {"payload":"${body}"}\n\n`;
+    const step = 2048;
+    const allFrames = [];
+    for (let i = 0; i < full.length; i += step) {
+      const part = full.slice(i, i + step);
+      const frames = workerModule.extractCompleteFrames(state, part);
+      allFrames.push(...frames);
+      if (allFrames.length === 0) {
+        expect(state.chunks.length).toBeGreaterThan(0);
+        expect(state.tail.length).toBeLessThanOrEqual(3);
+      }
+    }
+    expect(allFrames).toHaveLength(1);
+    expect(JSON.parse(allFrames[0].slice(6)).payload.length).toBe(250_000);
+    expect(state.chunks).toEqual([]);
+    expect(state.bufferedBytes).toBe(0);
+    expect(state.tail).toBe("");
+  });
+
+  it("handles many LF frames in one chunk without rescanning absent CRLF delimiters", () => {
+    const state = { chunks: [], bufferedBytes: 0, tail: "" };
+    const chunk = Array.from({ length: 500 }, (_, i) => `data: {"i":${i}}\n\n`).join("");
+    const frames = workerModule.extractCompleteFrames(state, chunk);
+    expect(frames).toHaveLength(500);
+    expect(frames[0]).toBe('data: {"i":0}');
+    expect(frames[499]).toBe('data: {"i":499}');
+    expect(state.bufferedBytes).toBe(0);
+  });
+
+  it("handles prototype-property traceIds safely via Map storage", async () => {
+    for (const traceId of ["__proto__", "constructor", "toString"]) {
+      await workerModule.handleWorkerMessage({ data: { action: "startStream", traceId } });
+      await workerModule.handleWorkerMessage({
+        data: { action: "processChunk", traceId, chunk: 'data: {"ok":1}\n\n' },
+      });
+      await workerModule.handleWorkerMessage({ data: { action: "endStream", traceId } });
+    }
+    expect(posted.filter((m) => m.type === "data")).toHaveLength(3);
+  });
+
+  it("enforces the 10 MB unfinished-frame cap using true UTF-8 byte lengths", async () => {
+    await workerModule.handleWorkerMessage({
+      data: { action: "startStream", traceId: "oversized" },
+    });
+    // 3-byte UTF-8 CJK char: 4M chars = 12 MB UTF-8 (> 10 MB) even though length < 10M.
+    const cjk = "漢".repeat(2_000_000);
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "oversized", chunk: cjk },
+    });
+    expect(posted).toHaveLength(0);
+    await workerModule.handleWorkerMessage({
+      data: { action: "processChunk", traceId: "oversized", chunk: cjk },
+    });
+    expect(posted).toHaveLength(1);
+    expect(posted[0].type).toBe("error");
+    expect(posted[0].traceId).toBe("oversized");
+  });
+
+  it("enforces the 10 MB cap even when decoded text is empty (buffered split UTF-8 bytes)", () => {
+    const state = { chunks: [], bufferedBytes: 0, tail: "" };
+    workerModule.extractCompleteFrames(state, "", 6 * 1024 * 1024);
+    expect(state.bufferedBytes).toBe(6 * 1024 * 1024);
+    expect(() => workerModule.extractCompleteFrames(state, "", 5 * 1024 * 1024)).toThrow(
+      RangeError,
+    );
+    expect(state.bufferedBytes).toBe(0);
+  });
+});

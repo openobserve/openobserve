@@ -612,7 +612,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :label="t('requestTimeline.logsAndMetrics')"
               size="sm"
               data-test="trace-details-lanes-toggle"
-              @update:model-value="lanesOverride = $event === true"
+              @update:model-value="showLanes = $event === true"
             />
             <OButton
               v-if="activeTab === 'waterfall' && askAiVisible"
@@ -2174,9 +2174,8 @@ export default defineComponent({
     const timeHeadlines = computed(() =>
       mergedHeadlines(headlineSteps(timeSteps.value), t, timeSteps.value),
     );
-    // The lanes follow the trace kind until the user flips the switch.
-    const lanesOverride = ref<boolean | null>(null);
-    const showLanes = computed(() => lanesOverride.value ?? hasLLMSpans.value);
+    // Deferred until explicitly toggled on so LLM traces do not fan out correlation/log/metric calls on open.
+    const showLanes = ref(false);
 
     const hasPreviewableSpans = computed(() => {
       const spans = effectiveSpanList.value;
@@ -4098,7 +4097,6 @@ export default defineComponent({
       relayToAiChat,
       explainTrace,
       timeHeadlines,
-      lanesOverride,
       showLanes,
       logsAtUs,
       openLogsAt,
