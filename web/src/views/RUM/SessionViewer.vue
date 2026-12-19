@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
           <OIcon name="person" size="sm" />
           <OTruncatedText>{{
-            sessionDetails.user_email || t("common.unknownUser")
+            sessionDetails.user_label || t("common.unknownUser")
           }}</OTruncatedText>
         </div>
         <div class="flex min-w-0 items-center gap-1.5 text-xs">
@@ -308,7 +308,9 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import searchService from "@/services/search";
 import useQuery from "@/composables/useQuery";
-import useSessionsReplay from "@/composables/useSessionReplay";
+import useSessionsReplay, {
+  createEmptySessionReplaySelection,
+} from "@/composables/useSessionReplay";
 import usePerformance from "@/composables/rum/usePerformance";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -336,6 +338,11 @@ import {
   getUUID,
 } from "@/utils/zincutils";
 import { sqlEquals, sqlIn } from "@/utils/query/sqlFilterBuilder";
+import {
+  firstRumEventIdentity,
+  resolveRumSessionUserLabel,
+  type RumSessionUserIdentity,
+} from "@/utils/rum/sessionUserIdentity";
 import { collapseViewDocuments } from "@/utils/rum/viewDocuments";
 import { RUM_CORRELATION_TRACES_STREAM, normalizeTraceId, rumField } from "@/utils/rum/fields";
 import useCorrelatedTracesStream, {
@@ -644,16 +651,36 @@ const forwardToEventTime = computed(() => {
   return relativeTime;
 });
 
-const sessionDetails = ref({
+const sessionMetadata = ref({
   date: "",
   duration: "",
   browser: "",
   os: "",
   ip: "",
-  user_email: "",
   city: "",
   country: "",
   id: "",
+});
+const eventIdentity = shallowRef<RumSessionUserIdentity>({});
+const organizationIdentifier = computed(() => store.state.selectedOrganization.identifier);
+const selectedSessionInScope = () => {
+  const selected = sessionState.data.selectedSession;
+  if (
+    selected?.session_id === sessionId.value &&
+    selected.identity_org === organizationIdentifier.value
+  ) {
+    return selected;
+  }
+  return undefined;
+};
+const sessionDetails = computed(() => {
+  const identity = sessionMetadata.value.id ? selectedSessionInScope() : undefined;
+  return {
+    ...sessionMetadata.value,
+    user_label: identity
+      ? (resolveRumSessionUserLabel(identity) ?? resolveRumSessionUserLabel(eventIdentity.value))
+      : null,
+  };
 });
 
 const browserOs = computed(() =>
@@ -848,20 +875,36 @@ async function ensureReplaySchema(): Promise<StreamLookup> {
   return readStreamSchema("_sessionreplay");
 }
 
-async function rumColumns(): Promise<Record<string, boolean>> {
-  if (!performanceState.data.streams?._rumdata?.schema) await readStreamSchema("_rumdata");
-  const fields = performanceState.data.streams?._rumdata?.schema ?? {};
-  return Object.fromEntries(Object.keys(fields).map((f) => [f, true]));
+let viewerColumns: Promise<Record<string, boolean>> | undefined;
+
+function rumColumns(): Promise<Record<string, boolean>> {
+  viewerColumns ??= getStream("_rumdata", "logs", true)
+    .then((stream) =>
+      Object.fromEntries((stream?.schema ?? []).map(({ name }: { name: string }) => [name, true])),
+    )
+    .catch(() => {
+      viewerColumns = undefined;
+      return {};
+    });
+  return viewerColumns;
 }
 
+const readUserIdentity = (hit: RumSessionUserIdentity) => ({
+  user_name: hit.user_name ?? null,
+  user_email: hit.user_email ?? null,
+  user_id: hit.user_id ?? null,
+});
+
 async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> {
+  const org = organizationIdentifier.value;
   const schema = await rumColumns();
+  if (cancelled || organizationIdentifier.value !== org) return "missing";
   const range = routeRangeUs();
   isLoading.value.push(true);
   try {
     const res = await searchService.search(
       {
-        org_identifier: store.state.selectedOrganization.identifier,
+        org_identifier: org,
         query: {
           query: {
             sql: sessionEventsProbeSql(String(getSessionId.value), schema),
@@ -875,18 +918,19 @@ async function loadEventsOnlySession(): Promise<"found" | "missing" | "failed"> 
       },
       "RUM",
     );
+    if (cancelled || organizationIdentifier.value !== org) return "missing";
     const hit = res?.data?.hits?.[0];
     if (!hit || hit.start_time === null || hit.start_time === undefined) return "missing";
-    const stored = sessionState.data.selectedSession;
-    const existingSpent =
-      stored?.session_id === String(getSessionId.value) ? Number(stored?.time_spent) : 0;
+    const stored = selectedSessionInScope();
+    const existingSpent = Number(stored?.time_spent) || 0;
     sessionState.data.selectedSession = {
-      ...sessionState.data.selectedSession,
-      session_id: String(getSessionId.value),
+      ...(stored ?? createEmptySessionReplaySelection()),
+      session_id: sessionId.value,
+      identity_org: org,
       start_time: Number(hit.start_time),
       end_time: Number(hit.end_time),
       time_spent: existingSpent > 0 ? existingSpent : Number(hit.end_time) - Number(hit.start_time),
-      user_email: hit.user_email,
+      ...(stored && resolveRumSessionUserLabel(stored) ? {} : readUserIdentity(hit)),
       source: hit.source,
       browser: hit.browser,
       os: hit.os,
@@ -913,12 +957,16 @@ const failSessionLoad = () => {
 };
 
 async function openSession(): Promise<void> {
+  const org = organizationIdentifier.value;
+  const isCurrent = () => !cancelled && organizationIdentifier.value === org;
   const replay = await ensureReplaySchema();
+  if (!isCurrent()) return;
   if (replay === "failed") return failSessionLoad();
   if (replay === "present") await getSession();
-  if (sessionLoadFailed.value) return;
+  if (!isCurrent() || sessionLoadFailed.value) return;
   if (replay === "missing" || sessionNotFound.value) {
     const found = await loadEventsOnlySession();
+    if (!isCurrent()) return;
     if (found === "failed") return failSessionLoad();
     segmentsLoading.value = false;
     if (found === "missing") {
@@ -944,13 +992,12 @@ onBeforeMount(async () => {
 });
 
 const getSessionDetails = () => {
-  sessionDetails.value = {
+  sessionMetadata.value = {
     date: getFormattedDate(sessionState.data.selectedSession?.start_time),
     duration: formatSessionDuration(Number(sessionState.data.selectedSession?.time_spent)),
     browser: sessionState.data.selectedSession?.browser,
     os: sessionState.data.selectedSession?.os,
     ip: sessionState.data.selectedSession?.ip,
-    user_email: sessionState.data.selectedSession?.user_email || t("common.unknownUser"),
     city: sessionState.data.selectedSession?.city || t("common.unknown"),
     country: sessionState.data.selectedSession?.country || t("common.unknown"),
     id: sessionState.data.selectedSession?.session_id,
@@ -1010,6 +1057,7 @@ const searchWithRetry = (req: any, options: RetryOptions = { isCancelled: () => 
 
 const getSession = async () => {
   let geoFields = "";
+  const org = organizationIdentifier.value;
 
   if (performanceState.data.streams["_sessionreplay"]["schema"]["geo_info_city"]) {
     geoFields += "min(geo_info_city) as city,";
@@ -1046,6 +1094,7 @@ const getSession = async () => {
   isLoading.value.push(true);
   try {
     const res: any = await searchWithRetry(req, retryOptions());
+    if (cancelled || organizationIdentifier.value !== org) return;
     sessionLoadFailed.value = false;
     if (res.data.hits.length === 0) {
       sessionNotFound.value = true;
@@ -1055,9 +1104,11 @@ const getSession = async () => {
     }
 
     const hit = res.data.hits[0];
+    const stored = selectedSessionInScope();
     sessionState.data.selectedSession = {
-      ...sessionState.data.selectedSession,
+      ...(stored ?? createEmptySessionReplaySelection()),
       ...hit,
+      identity_org: org,
       type: hit.source,
       time_spent: hit.end_time - hit.start_time,
       timestamp: hit.zo_sql_timestamp,
@@ -1393,7 +1444,7 @@ const extendSessionEnd = (endMs: number) => {
   if (!session || !(endMs > (Number(session.end_time) || 0))) return;
   session.end_time = endMs;
   session.time_spent = endMs - Number(session.start_time);
-  sessionDetails.value.duration = formatSessionDuration(Number(session.time_spent));
+  sessionMetadata.value.duration = formatSessionDuration(Number(session.time_spent));
 };
 
 // A body is kept only if its id is in the manifest and not stored yet, so ties and duplicate rows are dropped.
@@ -2132,6 +2183,10 @@ const isNewerRumEvent = (key: string, hit: any, field: string) => {
 
 // A re-sent view merges into the stored one (latest document, earliest date), because a view is updated under the same view_id; other rows are kept once.
 const addRumEvents = (hits: any[]) => {
+  const selected = selectedSessionInScope();
+  if (!cancelled && selected && !resolveRumSessionUserLabel(selected)) {
+    eventIdentity.value = firstRumEventIdentity(hits, eventIdentity.value);
+  }
   const start = Number(sessionState.data.selectedSession?.start_time);
   const field = timestampField();
   let changed = false;
@@ -2187,12 +2242,6 @@ const getSessionEvents = () => {
     fetchFailedRequests(eventsWindowUs(EVENTS_TAIL_US, EVENTS_TAIL_US)),
   ])
     .then(([hits, failed]: [any[], any[]]) => {
-      // Test the SOURCE field, not the rendered value: user_email is filled with
-      // t("common.unknownUser") when absent, so comparing it to the English
-      // literal stopped this backfill firing in every non-English locale.
-      if (!sessionState.data.selectedSession?.user_email)
-        sessionDetails.value.user_email = hits[0]?.usr_email;
-
       addRumEvents([...hits, ...failed]);
       publishEvents();
       void refreshServerStatuses();
