@@ -75,6 +75,22 @@ pub static SERVICE_SIGNALS_SCAN_RECORDS: Lazy<IntCounterVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
+/// The `reason` label values of the window failure counter.
+pub const SERVICE_SIGNALS_FAILURE_REASONS: [&str; 2] = ["source_read", "other"];
+
+pub static SERVICE_SIGNALS_WINDOW_FAILURES: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "service_signals_window_failures_total",
+            "Failed service signals window attempts; reason source_read is a rollup read that failed before the window wrote anything.",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["reason"],
+    )
+    .expect("Metric created")
+});
+
 pub(super) fn register(registry: &prometheus::Registry) {
     registry
         .register(Box::new(SERVICE_SIGNALS_STEP_SECONDS.clone()))
@@ -85,6 +101,12 @@ pub(super) fn register(registry: &prometheus::Registry) {
     registry
         .register(Box::new(SERVICE_SIGNALS_SCAN_RECORDS.clone()))
         .expect("Metric registered");
+    registry
+        .register(Box::new(SERVICE_SIGNALS_WINDOW_FAILURES.clone()))
+        .expect("Metric registered");
+    for reason in SERVICE_SIGNALS_FAILURE_REASONS {
+        SERVICE_SIGNALS_WINDOW_FAILURES.with_label_values(&[reason]);
+    }
     // Every step exports 0 from start, so a node that never ran a window shows 0, not no data.
     for step in SERVICE_SIGNALS_STEPS {
         SERVICE_SIGNALS_SEARCHES.with_label_values(&[step]);
@@ -122,6 +144,14 @@ mod tests {
                     "{name} {step}"
                 );
             }
+        }
+        for reason in SERVICE_SIGNALS_FAILURE_REASONS {
+            assert!(
+                text.lines().any(|line| line
+                    .starts_with("zo_service_signals_window_failures_total")
+                    && line.contains(&format!("reason=\"{reason}\""))),
+                "{reason}"
+            );
         }
         assert!(text.contains("zo_service_signals_step_seconds_count{"));
         assert!(text.contains("cluster=\""));
