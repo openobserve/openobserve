@@ -47,13 +47,13 @@ use crate::{
             utils::is_place_holder_or_empty,
         },
         physical_plan::empty_exec::NewEmptyExec,
-        request::Request,
+        request::PartitionRequest,
     },
     sql::Sql,
 };
 
 pub fn generate_remote_scan_rules(
-    req: &Request,
+    req: &PartitionRequest,
     sql: &Sql,
     context: RemoteScanContext,
 ) -> Arc<dyn PhysicalOptimizerRule + Send + Sync> {
@@ -98,7 +98,7 @@ pub struct RemoteScanRule {
 
 impl RemoteScanRule {
     pub fn new(
-        req: Request,
+        req: PartitionRequest,
         nodes: Vec<Arc<dyn NodeInfo>>,
         file_id_lists: HashMap<TableReference, Vec<Vec<i64>>>,
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
@@ -132,7 +132,7 @@ impl RemoteScanRule {
     ) -> Self {
         use tracing_opentelemetry::OpenTelemetrySpanExt;
         let remote_scan_nodes = RemoteScanNodes::new(
-            Request::default(),
+            PartitionRequest::default(),
             vec![],
             file_id_lists,
             HashMap::new(),
@@ -978,7 +978,7 @@ mod tests {
             .map(|_| Arc::new(config::meta::cluster::Node::default()) as Arc<dyn NodeInfo>)
             .collect();
         let remote_scan_nodes = Arc::new(RemoteScanNodes::new(
-            Request::default(),
+            PartitionRequest::default(),
             nodes,
             file_id_lists,
             HashMap::new(),

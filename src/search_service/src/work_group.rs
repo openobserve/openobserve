@@ -13,8 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::{get_config, meta::cluster::Node, metrics, utils::took_watcher::TookWatcher};
+use std::time::Instant;
+
+use config::{get_config, meta::cluster::Node, metrics};
 use infra::{
+    dist_lock,
     errors::{Error, Result},
     file_list::FileId,
 };
@@ -22,13 +25,20 @@ use infra::{
 use {
     crate::QueryPhase,
     config::meta::search::SearchEventType,
-    infra::{dist_lock, errors::ErrorCodes},
-    o2_enterprise::enterprise::search::{WorkGroup, work_group::ConcurrencyStatus},
+    infra::errors::ErrorCodes,
+    o2_enterprise::enterprise::{
+        common::config::get_config as get_o2_config,
+        search::{
+            WorkGroup,
+            admission::{NodeSlotGuard, acquire_node_slots},
+            work_group::ConcurrencyStatus,
+        },
+    },
     tokio::sync::oneshot,
 };
 
 use super::{QueryTracker, utils::AsyncDefer};
-use crate::datafusion::request::Request;
+use crate::datafusion::request::PartitionRequest;
 
 /// Guard that automatically releases work group lock when dropped
 pub struct DeferredLock {
@@ -37,6 +47,109 @@ pub struct DeferredLock {
     pub work_group: Option<WorkGroup>,
     pub work_group_str: String,
     _guard: AsyncDefer,
+}
+
+/// Counts a leader search as pending, then running once admitted; dropping it uncounts it.
+pub struct QueryGauge {
+    org_id: String,
+    running: bool,
+}
+
+impl QueryGauge {
+    pub fn pending(org_id: &str) -> Self {
+        metrics::QUERY_PENDING_NUMS
+            .with_label_values(&[org_id])
+            .inc();
+        Self {
+            org_id: org_id.to_string(),
+            running: false,
+        }
+    }
+
+    pub fn running(org_id: &str) -> Self {
+        let mut gauge = Self::pending(org_id);
+        gauge.mark_running();
+        gauge
+    }
+
+    pub fn mark_running(&mut self) {
+        if self.running {
+            return;
+        }
+
+        self.running = true;
+        metrics::QUERY_PENDING_NUMS
+            .with_label_values(&[&self.org_id])
+            .dec();
+        metrics::QUERY_RUNNING_NUMS
+            .with_label_values(&[&self.org_id])
+            .inc();
+    }
+}
+
+impl Drop for QueryGauge {
+    fn drop(&mut self) {
+        let gauge = if self.running {
+            &metrics::QUERY_RUNNING_NUMS
+        } else {
+            &metrics::QUERY_PENDING_NUMS
+        };
+        gauge.with_label_values(&[&self.org_id]).dec();
+    }
+}
+
+/// A cluster leader search admitted to run: it holds its queue place and node slots and counts
+/// as running until dropped.
+pub struct Admission {
+    /// Milliseconds the search waited in the queue and for node slots.
+    pub waited: usize,
+    /// The work group the search runs in; only enterprise picks one.
+    pub work_group: Option<String>,
+    _lock: DeferredLock,
+    _gauge: QueryGauge,
+    #[cfg(feature = "enterprise")]
+    _node_slots: Option<NodeSlotGuard>,
+}
+
+impl Admission {
+    /// Waits in the work group queue, then for node slots, until `deadline`, and adds the work
+    /// group to `req`.
+    pub async fn acquire(
+        query_tracker: &QueryTracker,
+        req: &mut PartitionRequest,
+        deadline: Instant,
+        nodes: &[Node],
+        files: &[&FileId],
+    ) -> Result<Self> {
+        let trace_id = query_tracker.trace_id();
+        let mut gauge = QueryGauge::pending(&req.org_id);
+        let lock =
+            acquire_work_group_lock(query_tracker, req, deadline, "logs", nodes, files).await?;
+        req.add_work_group(Some(lock.work_group_str.clone()));
+
+        #[cfg(feature = "enterprise")]
+        let work_group = lock.work_group.clone().unwrap_or(WorkGroup::Short);
+        #[cfg(feature = "enterprise")]
+        let (node_slots, slot_wait) =
+            reserve_node_slots(trace_id, nodes, &work_group, deadline).await?;
+        #[cfg(not(feature = "enterprise"))]
+        let slot_wait = 0;
+        let waited = lock.took_wait + slot_wait;
+        log::info!("[trace_id {trace_id}] flight->search: total wait in queue took: {waited} ms");
+
+        gauge.mark_running();
+        Ok(Self {
+            waited,
+            #[cfg(feature = "enterprise")]
+            work_group: Some(work_group.to_string()),
+            #[cfg(not(feature = "enterprise"))]
+            work_group: None,
+            _lock: lock,
+            _gauge: gauge,
+            #[cfg(feature = "enterprise")]
+            _node_slots: node_slots,
+        })
+    }
 }
 
 /// The shared state one admission touches: the NATS admission lock and the search queue.
@@ -112,12 +225,11 @@ impl QueueAdmission<'_> {
 )]
 pub async fn check_work_group(
     query_tracker: &QueryTracker,
-    org_id: &str,
-    timeout: u64,
-    stop_watch: &mut TookWatcher,
+    deadline: Instant,
     caller: &str,
 ) -> Result<DeferredLock> {
     let trace_id = query_tracker.trace_id();
+    let start = Instant::now();
     let cfg = get_config();
     let work_group_str = "global".to_string();
 
@@ -125,24 +237,20 @@ pub async fn check_work_group(
     let locker = if cfg.common.local_mode || !cfg.common.feature_query_queue_enabled {
         None
     } else {
-        infra::dist_lock::lock_with_trace_id(trace_id, &locker_key, timeout)
+        let secs = secs_left(deadline).unwrap_or(1);
+        dist_lock::lock_with_trace_id(trace_id, &locker_key, secs)
             .await
-            .map_err(|e| {
-                metrics::QUERY_PENDING_NUMS
-                    .with_label_values(&[org_id])
-                    .dec();
-                Error::Message(e.to_string())
-            })?
+            .map_err(|e| Error::Message(e.to_string()))?
     };
 
-    let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
+    let took_wait = start.elapsed().as_millis() as usize;
     log::info!("[trace_id {trace_id}] {caller}->search: wait in queue took: {took_wait} ms");
 
     // Create cleanup guard
     let trace_id_owned = trace_id.to_string();
     let caller_owned = caller.to_string();
     let guard = AsyncDefer::new(async move {
-        if let Err(e) = infra::dist_lock::unlock_with_trace_id(&trace_id_owned, &locker).await {
+        if let Err(e) = dist_lock::unlock_with_trace_id(&trace_id_owned, &locker).await {
             log::error!(
                 "[trace_id {trace_id_owned}] {caller_owned}->search: failed to unlock: {e:?}"
             );
@@ -158,7 +266,6 @@ pub async fn check_work_group(
 
 /// Enterprise version: Uses workgroup concurrency control with waiting
 #[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
 #[tracing::instrument(
     name = "service:search:work_group:check",
     skip_all,
@@ -169,21 +276,20 @@ pub async fn check_work_group(
     org_id: &str,
     user_id: Option<&str>,
     search_type: Option<SearchEventType>,
-    timeout: u64,
+    deadline: Instant,
     work_group: WorkGroup,
-    stop_watch: &mut TookWatcher,
     caller: &str,
 ) -> Result<DeferredLock> {
     let trace_id = query_tracker.trace_id();
+    let start = Instant::now();
     let work_group_str = work_group.to_string();
     let locker_key = format!("/search/cluster_queue/{work_group_str}");
 
     // Check all three concurrency levels (global, org, user) and add to the workgroup queue
     let slot = work_group_checking(
         query_tracker,
-        stop_watch,
+        deadline,
         org_id,
-        timeout,
         &locker_key,
         &work_group,
         user_id,
@@ -192,17 +298,11 @@ pub async fn check_work_group(
     )
     .await?;
 
-    let took_wait = stop_watch.record_split("queue_wait").as_millis() as usize;
+    let took_wait = start.elapsed().as_millis() as usize;
     log::info!("[trace_id {trace_id}] {caller}->search: wait in queue took: {took_wait} ms");
 
-    let org_id_owned = org_id.to_string();
-    let guard = AsyncDefer::new(async move {
-        // Dropping the slot deletes this search's queue row.
-        drop(slot);
-        metrics::QUERY_RUNNING_NUMS
-            .with_label_values(&[&org_id_owned])
-            .dec();
-    });
+    // Dropping the slot deletes this search's queue row.
+    let guard = AsyncDefer::new(async move { drop(slot) });
 
     Ok(DeferredLock {
         took_wait,
@@ -219,9 +319,8 @@ pub async fn check_work_group(
 #[tracing::instrument(name = "service:search:work_group:checking", skip_all, fields(user_id = user_id))]
 pub async fn work_group_checking(
     query_tracker: &QueryTracker,
-    stop_watch: &mut TookWatcher,
+    deadline: Instant,
     org_id: &str,
-    timeout: u64,
     locker_key: &str,
     work_group: &WorkGroup,
     user_id: Option<&str>,
@@ -232,9 +331,6 @@ pub async fn work_group_checking(
     let abort_receiver = match query_tracker.abort_receiver(QueryPhase::Queued) {
         Ok(receiver) => receiver,
         Err(err) => {
-            metrics::QUERY_PENDING_NUMS
-                .with_label_values(&[org_id])
-                .dec();
             log::warn!(
                 "[trace_id {trace_id}] search->cluster: request canceled, missing work-group registration: {err}"
             );
@@ -252,22 +348,15 @@ pub async fn work_group_checking(
         search_type,
     };
     // Boxed: the nested admission future otherwise overflows the layout depth of its callers.
-    let res = Box::pin(admit(
+    Box::pin(admit(
         &admission,
         trace_id,
         org_id,
-        stop_watch,
-        timeout,
+        deadline,
         abort_receiver,
         caller,
     ))
-    .await;
-    if res.is_err() {
-        metrics::QUERY_PENDING_NUMS
-            .with_label_values(&[org_id])
-            .dec();
-    }
-    res
+    .await
 }
 
 /// Acquire work group lock with automatic work group prediction (enterprise)
@@ -281,27 +370,20 @@ pub async fn work_group_checking(
 #[cfg(not(feature = "enterprise"))]
 pub async fn acquire_work_group_lock(
     query_tracker: &QueryTracker,
-    req: &Request,
-    stop_watch: &mut TookWatcher,
+    _req: &PartitionRequest,
+    deadline: Instant,
     caller: &str,
     _nodes: &[Node],
     _file_id_list_vec: &[&FileId],
 ) -> Result<DeferredLock> {
-    check_work_group(
-        query_tracker,
-        &req.org_id,
-        req.timeout as u64,
-        stop_watch,
-        caller,
-    )
-    .await
+    check_work_group(query_tracker, deadline, caller).await
 }
 
 #[cfg(feature = "enterprise")]
 pub async fn acquire_work_group_lock(
     query_tracker: &QueryTracker,
-    req: &Request,
-    stop_watch: &mut TookWatcher,
+    req: &PartitionRequest,
+    deadline: Instant,
     caller: &str,
     nodes: &[Node],
     file_id_list_vec: &[&FileId],
@@ -327,12 +409,31 @@ pub async fn acquire_work_group_lock(
         &req.org_id,
         user_id,
         search_type,
-        req.timeout as u64,
+        deadline,
         work_group,
-        stop_watch,
         caller,
     )
     .await
+}
+
+/// Reserves the search's slots on its nodes when slot admission is on; returns the wait in ms.
+#[cfg(feature = "enterprise")]
+async fn reserve_node_slots(
+    trace_id: &str,
+    nodes: &[Node],
+    work_group: &WorkGroup,
+    deadline: Instant,
+) -> Result<(Option<NodeSlotGuard>, usize)> {
+    if get_o2_config().work_group.max_nodes_per_query == 0 {
+        return Ok((None, 0));
+    }
+
+    let start = Instant::now();
+    let remaining_ms = deadline.saturating_duration_since(start).as_millis() as u64;
+    let guard = acquire_node_slots(trace_id, nodes, work_group, remaining_ms).await?;
+    let took = start.elapsed().as_millis() as usize;
+    log::info!("[trace_id {trace_id}] flight->search: wait in node slot queue took: {took} ms");
+    Ok((Some(guard), took))
 }
 
 /// Admits the search and returns its slot, which deletes the queue row when dropped.
@@ -341,34 +442,14 @@ async fn admit(
     adm: &QueueAdmission<'_>,
     trace_id: &str,
     org_id: &str,
-    stop_watch: &TookWatcher,
-    timeout: u64,
+    deadline: Instant,
     mut abort: oneshot::Receiver<()>,
     caller: &str,
 ) -> Result<AsyncDefer> {
-    let deadline_ms = timeout * 1000;
     let slot = if adm.in_order() {
-        admit_in_order(
-            adm,
-            trace_id,
-            org_id,
-            stop_watch,
-            deadline_ms,
-            &mut abort,
-            caller,
-        )
-        .await?
+        admit_in_order(adm, trace_id, org_id, deadline, &mut abort, caller).await?
     } else {
-        admit_polling(
-            adm,
-            trace_id,
-            org_id,
-            stop_watch,
-            deadline_ms,
-            &mut abort,
-            caller,
-        )
-        .await?
+        admit_polling(adm, trace_id, org_id, deadline, &mut abort, caller).await?
     };
     // A cancel during the attempt would otherwise run the search; returning drops `slot`.
     if !matches!(abort.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
@@ -383,25 +464,23 @@ async fn admit_in_order(
     adm: &QueueAdmission<'_>,
     trace_id: &str,
     org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
+    deadline: Instant,
     abort: &mut oneshot::Receiver<()>,
     caller: &str,
 ) -> Result<AsyncDefer> {
-    let elapsed = stop_watch.total_millis();
-    if elapsed >= deadline_ms {
+    let Some(lock_secs) = secs_left(deadline) else {
         return Err(queue_timeout(trace_id, org_id, caller));
-    }
-    let lock = match adm.lock((deadline_ms - elapsed).div_ceil(1000)).await {
+    };
+    let lock = match adm.lock(lock_secs).await {
         Ok(lock) => lock,
-        Err(_) if stop_watch.total_millis() >= deadline_ms => {
+        Err(_) if Instant::now() >= deadline => {
             return Err(queue_timeout(trace_id, org_id, caller));
         }
         Err(e) => return Err(e),
     };
     let mut waited = false;
     let admitted = loop {
-        if stop_watch.total_millis() >= deadline_ms {
+        if Instant::now() >= deadline {
             break Err(queue_timeout(trace_id, org_id, caller));
         }
         match adm.need_wait().await {
@@ -442,30 +521,19 @@ async fn admit_polling(
     adm: &QueueAdmission<'_>,
     trace_id: &str,
     org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
+    deadline: Instant,
     abort: &mut oneshot::Receiver<()>,
     caller: &str,
 ) -> Result<AsyncDefer> {
     let mut waited = false;
     loop {
-        let elapsed = stop_watch.total_millis();
-        if elapsed >= deadline_ms {
+        let Some(lock_secs) = secs_left(deadline) else {
             return Err(queue_timeout(trace_id, org_id, caller));
-        }
+        };
         let (wait, status) = adm.need_wait().await?;
         if !wait {
-            let lock_secs = (deadline_ms - elapsed).div_ceil(1000);
-            if let Some(slot) = try_admit(
-                adm,
-                lock_secs,
-                trace_id,
-                org_id,
-                stop_watch,
-                deadline_ms,
-                caller,
-            )
-            .await?
+            if let Some(slot) =
+                try_admit(adm, lock_secs, trace_id, org_id, deadline, caller).await?
             {
                 if waited {
                     log::info!(
@@ -487,19 +555,17 @@ async fn admit_polling(
 
 /// Takes the admission lock, rechecks every cap, inserts when still free and releases the lock.
 #[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
 async fn try_admit(
     adm: &QueueAdmission<'_>,
     lock_secs: u64,
     trace_id: &str,
     org_id: &str,
-    stop_watch: &TookWatcher,
-    deadline_ms: u64,
+    deadline: Instant,
     caller: &str,
 ) -> Result<Option<AsyncDefer>> {
     let lock = match adm.lock(lock_secs).await {
         Ok(lock) => lock,
-        Err(_) if stop_watch.total_millis() >= deadline_ms => {
+        Err(_) if Instant::now() >= deadline => {
             return Err(queue_timeout(trace_id, org_id, caller));
         }
         Err(e) => return Err(e),
@@ -536,6 +602,12 @@ async fn insert(adm: &QueueAdmission<'_>, trace_id: &str, caller: &str) -> Resul
     Ok(slot)
 }
 
+/// Whole seconds left before `deadline`, rounded up; `None` once it has passed.
+fn secs_left(deadline: Instant) -> Option<u64> {
+    let left = deadline.checked_duration_since(Instant::now())?;
+    (!left.is_zero()).then(|| (left.as_millis().max(1) as u64).div_ceil(1000))
+}
+
 #[cfg(feature = "enterprise")]
 fn queue_timeout(trace_id: &str, org_id: &str, caller: &str) -> Error {
     metrics::QUERY_TIMEOUT_NUMS
@@ -552,4 +624,57 @@ fn canceled_in_queue(trace_id: &str) -> Error {
     Error::ErrorCode(ErrorCodes::SearchCancelQuery(format!(
         "[trace_id {trace_id}] search->cluster: waiting in queue was canceled"
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    /// (pending, running) for `org_id`; each test uses its own org, as the gauges are global.
+    fn counted(org_id: &str) -> (i64, i64) {
+        (
+            metrics::QUERY_PENDING_NUMS
+                .with_label_values(&[org_id])
+                .get(),
+            metrics::QUERY_RUNNING_NUMS
+                .with_label_values(&[org_id])
+                .get(),
+        )
+    }
+
+    #[test]
+    fn a_gauge_dropped_while_pending_uncounts_it() {
+        let org = "gauge_pending_org";
+        let gauge = QueryGauge::pending(org);
+        assert_eq!(counted(org), (1, 0));
+
+        drop(gauge);
+        assert_eq!(counted(org), (0, 0));
+    }
+
+    #[test]
+    fn a_gauge_moves_to_running_once_and_drops_to_zero() {
+        let org = "gauge_running_org";
+        let mut gauge = QueryGauge::pending(org);
+        gauge.mark_running();
+        gauge.mark_running();
+        assert_eq!(counted(org), (0, 1));
+
+        drop(gauge);
+        assert_eq!(counted(org), (0, 0));
+
+        drop(QueryGauge::running(org));
+        assert_eq!(counted(org), (0, 0));
+    }
+
+    #[test]
+    fn secs_left_rounds_up_and_ends_at_the_deadline() {
+        let now = Instant::now();
+        assert_eq!(secs_left(now + Duration::from_millis(1500)), Some(2));
+        assert_eq!(secs_left(now + Duration::from_secs(30)), Some(30));
+        assert_eq!(secs_left(now), None);
+        assert_eq!(secs_left(now - Duration::from_secs(1)), None);
+    }
 }

@@ -15,7 +15,7 @@
 
 use config::meta::{
     dashboards::usage_report::DashboardInfo,
-    search::{RawStreams, Request},
+    search::{RawStreams, Request, SearchEventType},
     stream::StreamType,
 };
 
@@ -120,8 +120,7 @@ pub enum SearchMode {
     Partitions,
     /// The whole window as one search: no partitions, paging or re-sorting.
     WholeWindow,
-    /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
-    /// limit, so the result can report that the limit cut rows off.
+    /// Partitions folded into one result.
     FoldedPartitions,
 }
 
@@ -155,6 +154,26 @@ pub(crate) enum Usage {
     Always,
     /// Only the search types that no outer caller reports.
     ByType,
+}
+
+impl Usage {
+    pub(crate) fn should_report(self, search_type: Option<SearchEventType>) -> bool {
+        match self {
+            Self::Always => true,
+            Self::ByType => search_type.is_some_and(|t| {
+                !matches!(
+                    t,
+                    SearchEventType::UI
+                        | SearchEventType::Dashboards
+                        | SearchEventType::Values
+                        | SearchEventType::Other
+                        | SearchEventType::Alerts
+                        | SearchEventType::DerivedStream
+                        | SearchEventType::PublicDashboard
+                )
+            }),
+        }
+    }
 }
 
 /// How a search applies the max query range of its streams.
@@ -192,6 +211,18 @@ mod tests {
         assert_eq!(input.range_limit, RangeLimit::Skip);
         assert_eq!(input.usage, Usage::ByType);
         assert_eq!(input.user_id, None);
+    }
+
+    #[test]
+    fn usage_by_type_skips_types_an_outer_caller_reports() {
+        use config::meta::search::SearchEventType as T;
+        assert!(Usage::ByType.should_report(Some(T::SearchJob)));
+        assert!(Usage::ByType.should_report(Some(T::RUM)));
+        assert!(!Usage::ByType.should_report(Some(T::UI)));
+        assert!(!Usage::ByType.should_report(Some(T::Alerts)));
+        assert!(!Usage::ByType.should_report(None));
+        assert!(Usage::Always.should_report(Some(T::Alerts)));
+        assert!(Usage::Always.should_report(None));
     }
 
     #[test]

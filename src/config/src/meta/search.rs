@@ -229,7 +229,8 @@ pub struct Query {
     pub end_time: i64,
     #[serde(default)]
     pub from: i64,
-    // `QUERY_WITH_NO_LIMIT`: no cap; other `<= 0`: `query_default_limit`; `Default`: 10.
+    /// Rows to return; the SQL's outermost LIMIT wins. `-999` or below: no limit; other `<= 0`:
+    /// `ZO_QUERY_DEFAULT_LIMIT` rows, flagged capped when more rows exist. Omitted: that default.
     #[serde(default = "default_size")]
     pub size: i64,
     /// For `SELECT *` on streams wider than `quick_mode_num_fields`, reads only some columns.

@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::meta::search::SearchEventContext;
+use std::future::Future;
+
+use config::meta::search::{ScanStats, SearchEventContext};
+use infra::errors::Result;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::search::{QueryManager, TaskStatus};
 #[cfg(feature = "enterprise")]
@@ -144,10 +147,6 @@ impl QueryRegistration {
     pub fn tracker(&self) -> &QueryTracker {
         &self.0
     }
-
-    pub fn finish(self) -> Option<String> {
-        None
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +165,27 @@ impl QueryTracker {
     pub fn query_id(&self) -> &str {
         &self.query_id
     }
+}
+
+/// Resolves when the running query is cancelled; errs when it was cancelled already.
+#[cfg(feature = "enterprise")]
+pub fn abort_signal(query_tracker: &QueryTracker) -> Result<impl Future<Output = ()> + Send> {
+    let receiver = query_tracker.abort_receiver(QueryPhase::Running)?;
+    Ok(async move {
+        let _ = receiver.await;
+    })
+}
+
+/// Without enterprise a query cannot be cancelled, so the signal never fires.
+#[cfg(not(feature = "enterprise"))]
+pub fn abort_signal(_query_tracker: &QueryTracker) -> Result<impl Future<Output = ()> + Send> {
+    Ok(std::future::pending())
+}
+
+/// Adds the files a query reads to its status; without enterprise there is no status.
+pub fn report_file_stats(_query_tracker: &QueryTracker, _stats: &ScanStats) {
+    #[cfg(feature = "enterprise")]
+    _query_tracker.add_file_stats(_stats);
 }
 
 #[cfg(test)]
