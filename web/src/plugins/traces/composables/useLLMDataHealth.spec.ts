@@ -21,6 +21,8 @@ vi.mock("@/services/gen-ai-data-health.service", () => ({
 }));
 
 import { useLLMDataHealth } from "./useLLMDataHealth";
+import { clearInsightsCaches } from "../llmInsightsCache";
+import { purgeAllQueries } from "@/composables/query/queryClient";
 
 const params = { stream_name: "llm", start_time: 1, end_time: 2, agent: "a" };
 
@@ -36,6 +38,7 @@ const response = (samples?: string[]) => ({
 
 beforeEach(() => {
   getDataHealth.mockReset();
+  clearInsightsCaches();
 });
 
 describe("useLLMDataHealth — samples in the load", () => {
@@ -77,7 +80,11 @@ describe("useLLMDataHealth — samples", () => {
 
     getDataHealth.mockResolvedValueOnce(response(["t1", "t2"]));
     await h.fetchSamples();
-    expect(getDataHealth.mock.calls[1]).toEqual(["org", { ...params, include_samples: true }]);
+    expect(getDataHealth.mock.calls[1]).toEqual([
+      "org",
+      { ...params, include_samples: true },
+      expect.any(AbortSignal),
+    ]);
     expect(h.samples.value).toEqual({ missing_session_id: ["t1", "t2"], zero_duration_spans: [] });
 
     // Loaded for this scope: reopening the drawer costs nothing.
@@ -148,7 +155,7 @@ describe("useLLMDataHealth — scope changes", () => {
     getDataHealth.mockResolvedValueOnce(response());
     await h.fetchHealth("org", params);
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));
-    void h.fetchHealth("org", { ...params, start_time: 5, end_time: 6 });
+    void h.fetchHealth("org", { ...params, start_time: 120_000, end_time: 240_000 });
     expect(h.health.value).toBeNull();
 
     h.cancel();
@@ -161,7 +168,7 @@ describe("useLLMDataHealth — scope changes", () => {
     getDataHealth.mockResolvedValueOnce(response(["t1"]));
     await h.fetchHealth("org", { ...params, include_samples: true });
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));
-    void h.fetchHealth("org", { ...params, start_time: 5, end_time: 6 });
+    void h.fetchHealth("org", { ...params, start_time: 120_000, end_time: 240_000 });
     expect(h.samples.value).toBeNull();
 
     h.cancel();
@@ -173,12 +180,16 @@ describe("useLLMDataHealth — scope changes", () => {
     getDataHealth.mockResolvedValueOnce(response());
     await h.fetchHealth("org", params);
     getDataHealth.mockReturnValueOnce(new Promise(() => {}));
-    void h.fetchHealth("org", { ...params, start_time: 5, end_time: 6 });
+    void h.fetchHealth("org", { ...params, start_time: 120_000, end_time: 240_000 });
 
     h.cancel();
     getDataHealth.mockResolvedValueOnce(response(["t1"]));
     await h.fetchSamples();
-    expect(getDataHealth.mock.calls[2]).toEqual(["org", { ...params, include_samples: true }]);
+    expect(getDataHealth.mock.calls[2]).toEqual([
+      "org",
+      { ...params, include_samples: true },
+      expect.any(AbortSignal),
+    ]);
     expect(h.samples.value).toEqual({ missing_session_id: ["t1"], zero_duration_spans: [] });
   });
 
@@ -194,5 +205,78 @@ describe("useLLMDataHealth — scope changes", () => {
     expect(h.health.value).toBeNull();
     expect(h.checkedWindow.value).toBeNull();
     expect(h.loading.value).toBe(false);
+  });
+
+  it("aborts in-flight requests on supersede, cancel, and reset, and ignores abort errors", async () => {
+    const h = useLLMDataHealth();
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", params);
+    const firstSignal = getDataHealth.mock.calls[0][2] as AbortSignal;
+    expect(firstSignal.aborted).toBe(false);
+
+    const aborted = Promise.withResolvers<unknown>();
+    getDataHealth.mockReturnValueOnce(aborted.promise);
+    const pending = h.fetchHealth("org", { ...params, agent: "b" });
+    expect(firstSignal.aborted).toBe(true);
+    const secondSignal = getDataHealth.mock.calls[1][2] as AbortSignal;
+
+    h.cancel();
+    expect(secondSignal.aborted).toBe(true);
+    aborted.reject(Object.assign(new Error("aborted"), { name: "CanceledError" }));
+    await pending;
+    expect(h.error.value).toBe(false);
+
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchHealth("org", { ...params, agent: "c" });
+    const thirdSignal = getDataHealth.mock.calls[2][2] as AbortSignal;
+    h.reset();
+    expect(thirdSignal.aborted).toBe(true);
+  });
+
+  it("serves cached health responses within the same bucket unless refresh is true", async () => {
+    const h = useLLMDataHealth();
+    const wide = { ...params, start_time: 60_000, end_time: 180_000 };
+    getDataHealth.mockResolvedValueOnce(response());
+    await h.fetchHealth("org", wide);
+    expect(getDataHealth).toHaveBeenCalledTimes(1);
+
+    await h.fetchHealth("org", { ...params, start_time: 60_500, end_time: 180_500 });
+    expect(getDataHealth).toHaveBeenCalledTimes(1);
+    expect(h.checkedWindow.value).toEqual({ start: 60_000, end: 180_000 });
+
+    getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 2 } });
+    await h.fetchHealth("org", { ...wide, refresh: true });
+    expect(getDataHealth).toHaveBeenCalledTimes(2);
+    expect(h.health.value?.checked_at).toBe(2);
+  });
+
+  it("uses exact keys for sub-minute windows, aborts samples on cancel when idle, and drops purged writes", async () => {
+    const h = useLLMDataHealth();
+    const base = 1_700_000_000_000_000;
+    getDataHealth.mockResolvedValueOnce(response());
+    await h.fetchHealth("org", { ...params, start_time: base, end_time: base + 10_000_000 });
+    getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 2 } });
+    await h.fetchHealth("org", {
+      ...params,
+      start_time: base + 20_000_000,
+      end_time: base + 30_000_000,
+    });
+    expect(getDataHealth).toHaveBeenCalledTimes(2);
+
+    getDataHealth.mockReturnValueOnce(new Promise(() => {}));
+    void h.fetchSamples();
+    const sampleSignal = getDataHealth.mock.calls[2][2] as AbortSignal;
+    h.cancel();
+    expect(sampleSignal.aborted).toBe(true);
+
+    const pending = Promise.withResolvers<unknown>();
+    getDataHealth.mockReturnValueOnce(pending.promise);
+    const req = h.fetchHealth("org", { ...params, start_time: 60_000, end_time: 180_000 });
+    purgeAllQueries();
+    pending.resolve({ data: { ...response().data, checked_at: 99 } });
+    await req;
+    getDataHealth.mockResolvedValueOnce({ data: { ...response().data, checked_at: 100 } });
+    await h.fetchHealth("org", { ...params, start_time: 60_000, end_time: 180_000 });
+    expect(h.health.value?.checked_at).toBe(100);
   });
 });

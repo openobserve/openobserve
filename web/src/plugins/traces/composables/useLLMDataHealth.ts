@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref } from "vue";
+import { getCurrentScope, onScopeDispose, ref } from "vue";
 import { isAxiosError } from "axios";
 import {
   getDataHealth,
@@ -21,9 +21,33 @@ import {
   type DataHealthParams,
   type DataHealthResponse,
 } from "@/services/gen-ai-data-health.service";
+import { bucketRange, createSelectionCache } from "../llmInsightsCache";
+import { isCancelledRequest } from "./useLLMStreamQuery";
 import type { TimeWindow } from "../llmDataTrust.utils";
 
 export type DataHealthSamples = Partial<Record<DataHealthCheckId, string[]>>;
+
+interface CachedDataHealth {
+  data: DataHealthResponse;
+  checkedWindow: TimeWindow;
+  params: DataHealthParams;
+}
+
+const dataHealthCache = createSelectionCache<CachedDataHealth>();
+
+function cacheKey(orgId: string, p: DataHealthParams): string {
+  const { start, end } = bucketRange(p.start_time, p.end_time);
+  return JSON.stringify([
+    orgId,
+    p.stream_name,
+    p.agent || "",
+    p.agent_id || "",
+    p.env || "",
+    p.version || "",
+    start,
+    end,
+  ]);
+}
 
 /** What a response describes: org, scope and window, but not `refresh`. */
 function scopeKey(orgId: string, p: DataHealthParams): string {
@@ -58,6 +82,8 @@ export function useLLMDataHealth() {
   const samplesLoading = ref(false);
   let seq = 0;
   let samplesSeq = 0;
+  let healthController: AbortController | null = null;
+  let samplesController: AbortController | null = null;
   type Scope = { orgId: string; params: DataHealthParams };
   let last: Scope | null = null;
   let lastKey = "";
@@ -72,6 +98,8 @@ export function useLLMDataHealth() {
 
   function clearSamples() {
     samplesSeq++;
+    samplesController?.abort();
+    samplesController = null;
     samples.value = null;
     samplesLoading.value = false;
   }
@@ -82,6 +110,23 @@ export function useLLMDataHealth() {
       return;
     }
     const key = scopeKey(orgId, params);
+    const ck = cacheKey(orgId, params);
+    const withSamples = !!params.include_samples;
+    const cached = !params.refresh && !withSamples ? dataHealthCache.get(ck) : undefined;
+    if (cached !== undefined) {
+      healthController?.abort();
+      healthController = null;
+      seq++;
+      clearSamples();
+      lastKey = key;
+      last = { orgId, params: cached.params };
+      health.value = cached.data;
+      checkedWindow.value = cached.checkedWindow;
+      loading.value = false;
+      error.value = false;
+      unsupported.value = false;
+      return;
+    }
     if (!loading.value)
       shown = {
         health: health.value,
@@ -97,34 +142,53 @@ export function useLLMDataHealth() {
       lastKey = key;
     }
     const mine = ++seq;
-    const withSamples = !!params.include_samples;
-    last = { orgId, params: { ...params, include_samples: false } };
+    const cacheGen = dataHealthCache.getGeneration();
+    healthController?.abort();
+    const controller = new AbortController();
+    healthController = controller;
+    const baseParams: DataHealthParams = { ...params, include_samples: false };
+    last = { orgId, params: baseParams };
     clearSamples();
     loading.value = true;
     error.value = false;
     unsupported.value = false;
     try {
-      const res = await getDataHealth(orgId, { ...last.params, include_samples: withSamples });
-      if (mine !== seq) return;
+      const res = await getDataHealth(
+        orgId,
+        { ...baseParams, include_samples: withSamples },
+        controller.signal,
+      );
+      if (mine !== seq || controller.signal.aborted) return;
+      const window: TimeWindow = { start: params.start_time, end: params.end_time };
+      dataHealthCache.set(
+        ck,
+        { data: res.data, checkedWindow: window, params: baseParams },
+        cacheGen,
+      );
       health.value = res.data;
-      checkedWindow.value = { start: params.start_time, end: params.end_time };
+      checkedWindow.value = window;
       if (withSamples) samples.value = samplesOf(res.data);
     } catch (e) {
-      if (mine !== seq) return;
+      if (mine !== seq || controller.signal.aborted || isCancelledRequest(e)) return;
       console.error("LLM data health fetch error:", e);
       health.value = null;
       checkedWindow.value = null;
       error.value = true;
       unsupported.value = isAxiosError(e) && e.response?.status === 404;
     } finally {
-      if (mine === seq) loading.value = false;
+      if (mine === seq) {
+        if (healthController === controller) healthController = null;
+        loading.value = false;
+      }
     }
   }
 
-  /** The check has no abort, so a cancelled one runs on and its answer is dropped; the last check stays shown. */
   function cancel() {
+    if (samplesLoading.value || samplesController) clearSamples();
     if (!loading.value) return;
     seq++;
+    healthController?.abort();
+    healthController = null;
     loading.value = false;
     health.value = shown.health;
     checkedWindow.value = shown.checkedWindow;
@@ -139,22 +203,34 @@ export function useLLMDataHealth() {
     if (!last || samples.value !== null || samplesLoading.value) return;
     const { orgId, params } = last;
     const mine = ++samplesSeq;
+    samplesController?.abort();
+    const controller = new AbortController();
+    samplesController = controller;
     samplesLoading.value = true;
     try {
-      const res = await getDataHealth(orgId, { ...params, include_samples: true });
-      if (mine !== samplesSeq) return;
+      const res = await getDataHealth(
+        orgId,
+        { ...params, include_samples: true },
+        controller.signal,
+      );
+      if (mine !== samplesSeq || controller.signal.aborted) return;
       samples.value = samplesOf(res.data);
     } catch (e) {
-      if (mine !== samplesSeq) return;
+      if (mine !== samplesSeq || controller.signal.aborted || isCancelledRequest(e)) return;
       console.error("LLM data health samples fetch error:", e);
       samples.value = {};
     } finally {
-      if (mine === samplesSeq) samplesLoading.value = false;
+      if (mine === samplesSeq) {
+        if (samplesController === controller) samplesController = null;
+        samplesLoading.value = false;
+      }
     }
   }
 
   function reset() {
     seq++;
+    healthController?.abort();
+    healthController = null;
     last = null;
     lastKey = "";
     clearSamples();
@@ -164,6 +240,8 @@ export function useLLMDataHealth() {
     error.value = false;
     unsupported.value = false;
   }
+
+  if (getCurrentScope()) onScopeDispose(reset);
 
   return {
     health,

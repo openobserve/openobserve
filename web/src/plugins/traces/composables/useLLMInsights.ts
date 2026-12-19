@@ -181,6 +181,8 @@ export function useLLMInsights() {
         {
           data: (_payload: any, response: any) => {
             const step = hitsStep(response);
+            // Ignore non-hits frames (e.g. metadata repeating cached hits) to avoid double counting.
+            if (response?.type && response.type !== "search_response_hits") return;
             const hits: any[] = response.content?.results?.hits || [];
             if (hits.length > 0) onData(hits, step === "replace");
           },
@@ -383,14 +385,16 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
+    options?: { includeLatency?: boolean },
   ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
     if (!streamName || !startTime || !endTime) return null;
+    const includeLatency = options?.includeLatency ?? true;
     const seq = ++fetchSeq;
     const isLatest = () => seq === fetchSeq;
     // The load this one supersedes resolves null; its queries stop scanning on the server.
     abortActive();
     loading.value = true;
-    p95Loading.value = true;
+    p95Loading.value = includeLatency;
     p95Unavailable.value = false;
     error.value = null;
 
@@ -433,23 +437,24 @@ export function useLLMInsights() {
         if (isLatest()) loading.value = false;
       });
 
-    // Separate whole-window P95 with its own loader — never blocks the strip.
-    // On failure the card shows "—" instead of failing the whole page.
-    const p95Promise = fetchLatency(streamName, startTime, endTime, agent, extraFilter)
-      .then((p95DurationMicros) => {
-        own.p95 = p95DurationMicros;
-      })
-      .catch((e: any) => {
-        console.error("LLM Insights P95 fetch error:", e);
-        own.p95 = 0;
-        own.p95Failed = true;
-      })
-      .finally(() => {
-        if (!isLatest()) return;
-        kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
-        p95Unavailable.value = !!own.p95Failed;
-        p95Loading.value = false;
-      });
+    // Separate whole-window P95 with its own loader — skipped when callers discard it.
+    const p95Promise = includeLatency
+      ? fetchLatency(streamName, startTime, endTime, agent, extraFilter)
+          .then((p95DurationMicros) => {
+            own.p95 = p95DurationMicros;
+          })
+          .catch((e: any) => {
+            console.error("LLM Insights P95 fetch error:", e);
+            own.p95 = 0;
+            own.p95Failed = true;
+          })
+          .finally(() => {
+            if (!isLatest()) return;
+            kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
+            p95Unavailable.value = !!own.p95Failed;
+            p95Loading.value = false;
+          })
+      : Promise.resolve();
 
     await Promise.all([summaryPromise, p95Promise]);
     // Superseded or failed: nothing for the caller to cache.

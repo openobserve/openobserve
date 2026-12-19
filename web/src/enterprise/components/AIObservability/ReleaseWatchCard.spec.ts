@@ -13,19 +13,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import type * as Vuex from "vuex";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
+import { clearInsightsCaches } from "@/plugins/traces/llmInsightsCache";
+import { releaseWatchMuteKey } from "./releaseWatch";
 
 // Never settles: the card's queries are in flight until something cancels them.
 const mockExecuteQuery = vi.fn(() => new Promise<unknown[]>(() => {}));
 const mockCancelAll = vi.fn();
+const mockGetStream = vi.fn().mockResolvedValue({ schema: [] });
 vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({ executeQuery: mockExecuteQuery, cancelAll: mockCancelAll }),
 }));
 vi.mock("@/composables/useStreams", () => ({
-  default: () => ({ getStream: vi.fn().mockResolvedValue({ schema: [] }) }),
+  default: () => ({ getStream: mockGetStream }),
 }));
 vi.mock("vuex", async (importOriginal) => ({
   ...(await importOriginal<typeof Vuex>()),
@@ -46,6 +49,14 @@ const variant = (version: string, firstSeen: number) =>
   }) as GenAiAgentListItem;
 
 describe("ReleaseWatchCard", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    clearInsightsCaches();
+    localStorage.clear();
+    mockExecuteQuery.mockImplementation(() => new Promise<unknown[]>(() => {}));
+    mockGetStream.mockResolvedValue({ schema: [] });
+  });
+
   it("cancels its in-flight queries when it unmounts", async () => {
     const wrapper = mount(ReleaseWatchCard, {
       props: {
@@ -60,5 +71,67 @@ describe("ReleaseWatchCard", () => {
     wrapper.unmount();
 
     expect(mockCancelAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels prior in-flight queries when reloaded for a different pair", async () => {
+    const wrapper = mount(ReleaseWatchCard, {
+      props: {
+        variants: [variant("1", 1_700_000_000_000_000), variant("2", 1_700_100_000_000_000)],
+        stream: "s1",
+      },
+    });
+    await flushPromises();
+    expect(mockCancelAll).not.toHaveBeenCalled();
+
+    await wrapper.setProps({
+      variants: [variant("2", 1_700_100_000_000_000), variant("3", 1_700_200_000_000_000)],
+    });
+    await flushPromises();
+    expect(mockCancelAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips schema and queries when muted, keeps the unmute note, and loads on unmute", async () => {
+    const v1 = variant("1", 1_700_000_000_000_000);
+    const v2 = variant("2", 1_700_100_000_000_000);
+    localStorage.setItem(releaseWatchMuteKey("default", "s1", v2), "1");
+
+    const wrapper = mount(ReleaseWatchCard, {
+      props: { variants: [v1, v2], stream: "s1" },
+    });
+    await flushPromises();
+
+    expect(mockGetStream).not.toHaveBeenCalled();
+    expect(mockExecuteQuery).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="release-watch-muted"]').exists()).toBe(true);
+
+    await wrapper.find('[data-test="release-watch-unmute"]').trigger("click");
+    await flushPromises();
+
+    expect(mockGetStream).toHaveBeenCalledTimes(1);
+    expect(mockExecuteQuery).toHaveBeenCalled();
+  });
+
+  it("does not cache failed comparisons and does not query if unmounted during getStream", async () => {
+    const v1 = variant("1", 1_700_000_000_000_000);
+    const v2 = variant("2", 1_700_100_000_000_000);
+    mockExecuteQuery.mockRejectedValue(new Error("boom"));
+    const first = mount(ReleaseWatchCard, { props: { variants: [v1, v2], stream: "s1" } });
+    await flushPromises();
+    const callsAfterFail = mockExecuteQuery.mock.calls.length;
+    first.unmount();
+
+    const second = mount(ReleaseWatchCard, { props: { variants: [v1, v2], stream: "s1" } });
+    await flushPromises();
+    expect(mockExecuteQuery.mock.calls.length).toBeGreaterThan(callsAfterFail);
+    second.unmount();
+
+    mockExecuteQuery.mockClear();
+    const pendingSchema = Promise.withResolvers<{ schema: unknown[] }>();
+    mockGetStream.mockReturnValueOnce(pendingSchema.promise);
+    const third = mount(ReleaseWatchCard, { props: { variants: [v1, v2], stream: "s1" } });
+    third.unmount();
+    pendingSchema.resolve({ schema: [] });
+    await flushPromises();
+    expect(mockExecuteQuery).not.toHaveBeenCalled();
   });
 });

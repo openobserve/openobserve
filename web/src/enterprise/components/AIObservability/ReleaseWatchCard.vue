@@ -131,6 +131,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useStreams from "@/composables/useStreams";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
+import { quantizeRange } from "@/composables/query/queryClient";
 import { formatTimeWithSuffix } from "@/utils/zincutils";
 import { formatCost } from "@/utils/llmUtils";
 import { timestampToTimezoneDate } from "@/utils/timezone";
@@ -144,12 +145,17 @@ import {
   versionFailuresSql,
   versionWindowSql,
   watchPair,
+  releaseWatchCache,
   releaseWatchMuteKey,
   type WatchMetric,
   type WindowMeasures,
 } from "./releaseWatch";
 
-const props = defineProps<{ variants: GenAiAgentListItem[]; stream: string }>();
+const props = defineProps<{
+  variants: GenAiAgentListItem[];
+  stream: string;
+  refreshKey?: number;
+}>();
 const emit = defineEmits<{
   (e: "open-compare", pair: { next: GenAiAgentListItem; prev: GenAiAgentListItem }): void;
 }>();
@@ -158,7 +164,10 @@ const { t } = useI18nTyped();
 const store = useStore();
 const { getStream } = useStreams(t);
 const { executeQuery, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
-onUnmounted(cancelAll);
+onUnmounted(() => {
+  seq++;
+  cancelAll();
+});
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));
@@ -167,6 +176,7 @@ const metrics = ref<WatchMetric[]>([]);
 const introduced = ref<Array<{ cls: string; traces: number }>>([]);
 const muted = ref(false);
 let seq = 0;
+let lastRefreshKey = props.refreshKey;
 
 const muteKey = () =>
   pair.value
@@ -181,8 +191,12 @@ const shown = computed(
   () => !!pair.value && !!measures.value && measures.value.next.sessions >= WATCH_MIN_SESSIONS,
 );
 const visible = computed(() => shown.value && !muted.value);
-// A muted release keeps a one-line note with Unmute, so the mute can be undone.
-const mutedVisible = computed(() => shown.value && muted.value);
+const mutedVisible = computed(
+  () =>
+    !!pair.value &&
+    muted.value &&
+    (measures.value === null || measures.value.next.sessions >= WATCH_MIN_SESSIONS),
+);
 
 function format(id: WatchMetric["id"], v: number) {
   if (id === "failureRate") return raw(`${v.toFixed(1)}%`);
@@ -192,6 +206,8 @@ function format(id: WatchMetric["id"], v: number) {
 
 function mute() {
   muted.value = true;
+  seq++;
+  cancelAll();
   try {
     localStorage.setItem(muteKey(), "1");
   } catch {
@@ -206,6 +222,7 @@ function unmute() {
   } catch {
     // Storage unavailable: nothing was stored.
   }
+  if (measures.value === null) void load();
 }
 
 // Each version's first WATCH_WINDOW_US, capped at now.
@@ -215,6 +232,10 @@ const windowOf = (v: GenAiAgentListItem) => {
 };
 
 async function load() {
+  if (seq > 0) cancelAll();
+  const mine = ++seq;
+  const forced = props.refreshKey !== lastRefreshKey;
+  lastRefreshKey = props.refreshKey;
   const p = pair.value;
   measures.value = null;
   if (!p || !props.stream) return;
@@ -223,33 +244,85 @@ async function load() {
   } catch {
     muted.value = false;
   }
-  const mine = ++seq;
+  if (muted.value) return;
   const wp = windowOf(p.prev);
   const wn = windowOf(p.next);
+  const qp = quantizeRange(wp.start, wp.end);
+  const qn = quantizeRange(wn.start, wn.end);
+  const orgId = store.state.selectedOrganization?.identifier ?? "";
+  const ck = JSON.stringify([
+    orgId,
+    props.stream,
+    p.prev.name,
+    p.prev.env ?? "",
+    p.prev.version ?? "",
+    p.prev.first_seen ?? 0,
+    !!p.prev.tracks_subagents,
+    p.prev.has_owner_column !== false,
+    p.prev.has_env_column !== false,
+    p.next.name,
+    p.next.env ?? "",
+    p.next.version ?? "",
+    p.next.first_seen ?? 0,
+    !!p.next.tracks_subagents,
+    p.next.has_owner_column !== false,
+    p.next.has_env_column !== false,
+    qp.start,
+    qp.end,
+    qn.start,
+    qn.end,
+  ]);
+  const cached = !forced ? releaseWatchCache.get(ck) : undefined;
+  if (cached) {
+    measures.value = cached.measures;
+    metrics.value = cached.metrics;
+    introduced.value = cached.introduced;
+    return;
+  }
+  const cacheGen = releaseWatchCache.getGeneration();
   const schema = await getStream(props.stream, "traces", true).catch(() => null);
+  if (mine !== seq) return;
   const fields: string[] = (schema?.schema ?? []).map((f: any) => f.name);
   const hasMsg = fields.includes("status_message");
   const run = (sql: string, w: { start: number; end: number }) =>
     sql
-      ? (executeQuery(sql, w.start, w.end).catch(() => []) as Promise<any[]>)
+      ? (executeQuery(sql, w.start, w.end, "traces", { rejectIncomplete: true }) as Promise<any[]>)
       : Promise.resolve([]);
-  const [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
-    run(versionWindowSql(props.stream, p.prev), wp),
-    run(versionWindowSql(props.stream, p.next), wn),
-    run(versionFailuresSql(props.stream, p.prev, hasMsg), wp),
-    run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
-  ]);
+  let prevRow: any[];
+  let nextRow: any[];
+  let prevMsgs: any[];
+  let nextMsgs: any[];
+  try {
+    [prevRow, nextRow, prevMsgs, nextMsgs] = await Promise.all([
+      run(versionWindowSql(props.stream, p.prev), wp),
+      run(versionWindowSql(props.stream, p.next), wn),
+      run(versionFailuresSql(props.stream, p.prev, hasMsg), wp),
+      run(versionFailuresSql(props.stream, p.next, hasMsg), wn),
+    ]);
+  } catch {
+    return;
+  }
   if (mine !== seq) return;
-  measures.value = { prev: toMeasures(prevRow[0]), next: toMeasures(nextRow[0]) };
-  metrics.value = compareWindows(measures.value.prev, measures.value.next);
-  introduced.value = introducedClasses(
+  const nextMeasures = { prev: toMeasures(prevRow[0]), next: toMeasures(nextRow[0]) };
+  const nextMetrics = compareWindows(nextMeasures.prev, nextMeasures.next);
+  const nextIntroduced = introducedClasses(
     prevMsgs.map((r) => String(r.msg ?? "")),
     nextMsgs.map((r) => String(r.msg ?? "")),
     errorClass,
   );
+  if (schema !== null) {
+    releaseWatchCache.set(
+      ck,
+      { measures: nextMeasures, metrics: nextMetrics, introduced: nextIntroduced },
+      cacheGen,
+    );
+  }
+  measures.value = nextMeasures;
+  metrics.value = nextMetrics;
+  introduced.value = nextIntroduced;
 }
 
-// Keyed by agent and env too, since another pair can carry the same versions.
+// Keyed by both variants' identity and first_seen so a rollout update or env switch reloads cleanly.
 watch(
   () => {
     const p = pair.value;
@@ -257,10 +330,19 @@ watch(
       p?.next.name,
       p?.next.env,
       p?.next.version,
+      p?.next.first_seen,
+      !!p?.next.tracks_subagents,
+      p?.next.has_owner_column !== false,
+      p?.next.has_env_column !== false,
       p?.prev.name,
       p?.prev.env,
       p?.prev.version,
+      p?.prev.first_seen,
+      !!p?.prev.tracks_subagents,
+      p?.prev.has_owner_column !== false,
+      p?.prev.has_env_column !== false,
       props.stream,
+      props.refreshKey,
       store.state.selectedOrganization?.identifier,
     ]);
   },
