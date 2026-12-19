@@ -117,7 +117,7 @@ function pick(wrapper: ReturnType<typeof mountHost>) {
 
 beforeEach(() => {
   mockListQueues.mockReset().mockResolvedValue([QUEUE]);
-  mockAddToQueue.mockReset().mockResolvedValue(1);
+  mockAddToQueue.mockReset().mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
   mockToast.mockReset();
 });
 

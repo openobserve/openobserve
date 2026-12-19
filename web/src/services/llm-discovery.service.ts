@@ -20,8 +20,8 @@ import analytics from "@/services/product_analytics";
 // ─── LLM Annotation · Discovery ─────────────────────────────────────────────
 // Discovery is the stateless triage list: "find unhealthy traces/spans/sessions
 // worth reviewing" → bulk Add-to-queue. Bound to:
-//   GET  /api/{org}/discovery                        — list unhealthy items
-//   POST /api/{org}/annotation_queues/{queueId}/items — enqueue one item
+//   GET  /api/{org}/discovery                              — list unhealthy items
+//   POST /api/{org}/annotation_queues/{queueId}/items/batch — enqueue batch of items
 // The view consumes ONLY the normalized (flat, camelCase) row below.
 
 export type DiscoveryScope = "span" | "trace" | "session";
@@ -145,6 +145,22 @@ export interface DiscoverySearchResult {
 /** The API's page-size ceiling (`size` is validated to 1..100 server-side). */
 export const DISCOVERY_MAX_PAGE_SIZE = 100;
 
+const batchEnqueueItemErrorSchema = z.object({
+  index: z.number().int().nonnegative(),
+  refType: z.string(),
+  refId: z.string(),
+  status: z.number().int(),
+  error: z.string(),
+});
+
+const batchEnqueueResponseSchema = z.object({
+  enqueued: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  errors: z.array(batchEnqueueItemErrorSchema),
+});
+
+export type BatchEnqueueResult = z.infer<typeof batchEnqueueResponseSchema>;
+
 const base = (org: string) => `/api/${org}/discovery`;
 
 /** `context.input` is whatever the trace stream held — a plain string for simple
@@ -211,6 +227,16 @@ function normalize(d: any): LlmDiscoveryItem {
   };
 }
 
+function accountsForEveryItem(result: BatchEnqueueResult, count: number): boolean {
+  const { enqueued, skipped, errors } = result;
+  const indexes = new Set(errors.map((error) => error.index));
+  return (
+    enqueued + skipped + errors.length === count &&
+    indexes.size === errors.length &&
+    errors.every((error) => error.index < count)
+  );
+}
+
 const llmDiscoveryService = {
   async search(orgId: string, params: DiscoverySearchParams): Promise<DiscoverySearchResult> {
     const res = await http().get(base(orgId), {
@@ -241,29 +267,27 @@ const llmDiscoveryService = {
     };
   },
 
-  /**
-   * Add the given discovered objects to a review queue. The backend enqueues one
-   * object per request, so we fan out; the reference (trace id + start time) is
-   * required per item for the Workbench score/annotation window.
-   */
+  /** Adds the items in one request. The page size keeps a selection under the API's 500-item cap. */
   async addToQueue(
     orgId: string,
     queueId: string,
     items: Pick<LlmDiscoveryItem, "scope" | "targetId" | "traceId" | "refTimestamp">[],
-  ): Promise<number> {
-    const url = `/api/${orgId}/annotation_queues/${queueId}/items`;
-    await Promise.all(
-      items.map((it) =>
-        http().post(url, {
-          refType: it.scope,
-          refId: it.targetId,
-          refTraceId: it.traceId ?? undefined,
-          refTraceStartTime: it.refTimestamp,
-        }),
-      ),
-    );
-    analytics.track("llm_discovery_items_queued", { count: items.length });
-    return items.length;
+  ): Promise<BatchEnqueueResult> {
+    const res = await http().post(`/api/${orgId}/annotation_queues/${queueId}/items/batch`, {
+      items: items.map((it) => ({
+        refType: it.scope,
+        refId: it.targetId,
+        refTraceId: it.traceId ?? undefined,
+        refTraceStartTime: it.refTimestamp,
+      })),
+    });
+    const parsed = batchEnqueueResponseSchema.safeParse(res.data);
+    if (!parsed.success || !accountsForEveryItem(parsed.data, items.length)) {
+      throw new Error("Malformed batch enqueue response");
+    }
+    const { enqueued } = parsed.data;
+    if (enqueued > 0) analytics.track("llm_discovery_items_queued", { count: enqueued });
+    return parsed.data;
   },
 };
 

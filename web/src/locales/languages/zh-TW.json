@@ -20882,6 +20882,7 @@
       "annotate": {
         "button": "加入標註佇列",
         "success": "已加入 {queue}",
+        "alreadyQueued": "已在 {queue} 中",
         "error": "無法將此項目加入標註佇列"
       },
       "dataset": {
@@ -20967,6 +20968,9 @@
         "manageQueues": "管理標註佇列"
       },
       "addSuccess": "已加入 {queue} — 該列會留在 Discovery，標註佇列會追蹤其審查狀態。",
+      "addSuccessWithSkipped": "已加入 {enqueued} 項至 {queue}（{skipped} 項已在佇列中）。",
+      "addAlreadyQueued": "所選的 {count} 項皆已在 {queue} 中。",
+      "addPartial": "已加入 {enqueued} 項至 {queue}，{skipped} 項已在佇列中，{failed} 項失敗。失敗項目將維持選取狀態。",
       "addError": "無法將項目加入標註佇列",
       "openQueue": "開啟標註佇列",
       "queuesError": "無法載入標註佇列"

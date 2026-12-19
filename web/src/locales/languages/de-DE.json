@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Zur Annotations-Warteschlange hinzufügen",
         "success": "Zu {queue} hinzugefügt",
+        "alreadyQueued": "Bereits in {queue}",
         "error": "Das Element konnte nicht zur Annotations-Warteschlange hinzugefügt werden"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Annotations-Warteschlangen verwalten"
       },
       "addSuccess": "Zu {queue} hinzugefügt – die Zeile bleibt in Discovery, und die Annotations-Warteschlange verfolgt ihren Überprüfungsstatus.",
+      "addSuccessWithSkipped": "{enqueued} zu {queue} hinzugefügt ({skipped} bereits in der Warteschlange).",
+      "addAlreadyQueued": "Alle {count} ausgewählten Elemente sind bereits in {queue}.",
+      "addPartial": "{enqueued} zu {queue} hinzugefügt, {skipped} bereits in der Warteschlange, {failed} fehlgeschlagen. Fehlgeschlagene Elemente bleiben ausgewählt.",
       "addError": "Elemente konnten nicht zur Annotations-Warteschlange hinzugefügt werden",
       "openQueue": "Annotations-Warteschlange öffnen",
       "queuesError": "Annotations-Warteschlangen konnten nicht geladen werden"

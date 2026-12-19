@@ -14,10 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { ref } from "vue";
+import { useQueryClient } from "@tanstack/vue-query";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import llmQueuesService, { type LlmQueue } from "@/services/llm-queues.service";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 import llmDiscoveryService from "@/services/llm-discovery.service";
 
 export interface EnqueueTarget {
@@ -31,6 +33,7 @@ export interface EnqueueTarget {
 /** Lazily loads the org's queues and adds one trace, span or session to a picked queue. */
 export function useEnqueueTarget(target: () => EnqueueTarget) {
   const { t } = useI18nTyped();
+  const queryClient = useQueryClient();
   const store = useStore();
   const queues = ref<LlmQueue[]>([]);
   const loading = ref(false);
@@ -53,14 +56,31 @@ export function useEnqueueTarget(target: () => EnqueueTarget) {
   }
 
   async function enqueue(queue: LlmQueue): Promise<boolean> {
-    if (submitting.value) return false;
+    const currentOrg = orgId();
+    if (submitting.value || !currentOrg) return false;
     submitting.value = true;
     try {
-      await llmDiscoveryService.addToQueue(orgId(), queue.id, [target()]);
-      toast({
-        variant: "success",
-        message: t("aiObservability.traceActions.annotate.success", { queue: queue.name }),
-      });
+      const result = await llmDiscoveryService.addToQueue(currentOrg, queue.id, [target()]);
+      if (result.enqueued > 0) {
+        void queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(currentOrg) });
+      }
+      if (result.errors.length > 0) {
+        toast({ variant: "error", message: t("aiObservability.traceActions.annotate.error") });
+        return false;
+      }
+      toast(
+        result.skipped > 0
+          ? {
+              variant: "info",
+              message: t("aiObservability.traceActions.annotate.alreadyQueued", {
+                queue: queue.name,
+              }),
+            }
+          : {
+              variant: "success",
+              message: t("aiObservability.traceActions.annotate.success", { queue: queue.name }),
+            },
+      );
       return true;
     } catch {
       toast({ variant: "error", message: t("aiObservability.traceActions.annotate.error") });

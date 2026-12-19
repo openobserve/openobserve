@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Açıklama kuyruğuna ekle",
         "success": "{queue} kuyruğuna eklendi",
+        "alreadyQueued": "Zaten {queue} kuyruğunda",
         "error": "Bu öğe açıklama kuyruğuna eklenemedi"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Açıklama kuyruklarını yönet"
       },
       "addSuccess": "{queue} kuyruğuna eklendi — satır Discovery'de kalır ve açıklama kuyruğu inceleme durumunu izler.",
+      "addSuccessWithSkipped": "{enqueued} öğe {queue} kuyruğuna eklendi ({skipped} öğe zaten kuyrukta).",
+      "addAlreadyQueued": "Seçilen {count} öğenin tamamı zaten {queue} kuyruğunda.",
+      "addPartial": "{enqueued} öğe {queue} kuyruğuna eklendi, {skipped} öğe zaten kuyrukta, {failed} başarısız. Başarısız öğeler seçili kalır.",
       "addError": "Öğeler açıklama kuyruğuna eklenemedi",
       "openQueue": "Açıklama kuyruğunu aç",
       "queuesError": "Açıklama kuyrukları yüklenemedi"

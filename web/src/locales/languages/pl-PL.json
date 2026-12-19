@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Dodaj do kolejki adnotacji",
         "success": "Dodano do kolejki {queue}",
+        "alreadyQueued": "Już w kolejce {queue}",
         "error": "Nie udało się dodać tego elementu do kolejki adnotacji"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Zarządzaj kolejkami adnotacji"
       },
       "addSuccess": "Dodano do {queue} — wiersz pozostaje w Discovery, a kolejka adnotacji śledzi jego status przeglądu.",
+      "addSuccessWithSkipped": "Dodano {enqueued} do {queue} ({skipped} już w kolejce).",
+      "addAlreadyQueued": "Wszystkie {count} zaznaczone elementy są już w {queue}.",
+      "addPartial": "Dodano {enqueued} do {queue}, {skipped} już w kolejce, {failed} nie powiodło się. Nieudane elementy pozostają zaznaczone.",
       "addError": "Nie udało się dodać elementów do kolejki adnotacji",
       "openQueue": "Otwórz kolejkę adnotacji",
       "queuesError": "Nie udało się załadować kolejek adnotacji"

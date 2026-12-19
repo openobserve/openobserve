@@ -20887,6 +20887,7 @@
       "annotate": {
         "button": "Aggiungi alla coda di annotazione",
         "success": "Aggiunto a {queue}",
+        "alreadyQueued": "Già in {queue}",
         "error": "Impossibile aggiungere questo elemento alla coda di annotazione"
       },
       "dataset": {
@@ -20972,6 +20973,9 @@
         "manageQueues": "Gestisci le code di annotazione"
       },
       "addSuccess": "Aggiunto a {queue}: la riga resta in Discovery e la coda di annotazione ne tiene traccia dello stato di revisione.",
+      "addSuccessWithSkipped": "Aggiunti {enqueued} a {queue} ({skipped} già in coda).",
+      "addAlreadyQueued": "Tutti i {count} elementi selezionati sono già in {queue}.",
+      "addPartial": "Aggiunti {enqueued} a {queue}, {skipped} già in coda, {failed} non riusciti. Gli elementi non riusciti restano selezionati.",
       "addError": "Impossibile aggiungere gli elementi alla coda di annotazione",
       "openQueue": "Apri coda di annotazione",
       "queuesError": "Impossibile caricare le code di annotazione"
