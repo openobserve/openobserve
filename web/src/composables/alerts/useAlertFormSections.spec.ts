@@ -65,7 +65,7 @@ const every = (minutes: number, over: Record<string, unknown> = {}) => ({
 describe("useAlertFormSections", () => {
   it("counts a problem the save found outside the form against its section", () => {
     const { errorCounts } = setup(scheduled(), {}, { errors: { notify: 1 } });
-    expect(errorCounts.value).toEqual({ watch: 0, condition: 0, notify: 1 });
+    expect(errorCounts.value).toEqual({ watch: 0, condition: 0, notify: 1, autoresolve: 0 });
   });
 
   it("counts invalid fields per section from the form's field meta, but not the header's name", () => {
@@ -76,7 +76,7 @@ describe("useAlertFormSections", () => {
       destinations: { errors: ["Required"] },
       "trigger_condition.threshold": { errors: [] },
     });
-    expect(errorCounts.value).toEqual({ watch: 1, condition: 1, notify: 1 });
+    expect(errorCounts.value).toEqual({ watch: 1, condition: 1, notify: 1, autoresolve: 0 });
   });
 
   const perService = {
@@ -230,5 +230,6 @@ describe("sectionOfField", () => {
     expect(sectionOfField("name")).toBe("notify");
     expect(sectionOfField("row_template_type")).toBe("notify");
     expect(sectionOfField("trigger_condition.silence")).toBe("condition");
+    expect(sectionOfField("_ui.autoresolve.goal")).toBe("autoresolve");
   });
 });

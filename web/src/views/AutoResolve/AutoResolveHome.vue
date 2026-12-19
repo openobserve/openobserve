@@ -53,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OTabs>
     </template>
 
-    <div v-if="activeTab === 'home'" class="flex flex-col gap-6 py-6">
+    <div v-if="activeTab === 'home'" class="flex flex-col gap-4 py-4">
       <div v-if="summaryForbidden" data-test="autoresolve-home-summary-forbidden">
         <OEmptyState preset="no-access" :description="summaryRefusal" />
       </div>

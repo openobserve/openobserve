@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :secondary-button-label="mode === 'list' ? t('common.close') : undefined"
     :primary-button-label="mode === 'list' && canAct ? t('common.add') : undefined"
     primary-button-data-test="alert-autoresolve-drawer-add"
-    :primary-button-disabled="!block?.canAdd"
+    :primary-button-disabled="!block?.canTry"
     :primary-button-loading="block?.adding"
     data-test="alert-autoresolve-drawer"
     @update:open="(value) => emit('update:open', value)"
@@ -39,6 +39,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-else>
       <!-- Kept mounted behind the other modes, so text typed in the box is there on the way back. -->
       <AlertAutoResolveBlock
+        v-if="!entry"
         v-show="mode === 'list'"
         ref="block"
         :alert="target"
@@ -46,28 +47,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         nested
         :not-attached="notAttached"
         :retrying="attach.isPending.value"
-        @use-saved="openPicker(null)"
         @swap="openPicker"
         @edit="openEdit"
         @retry="retry"
       />
       <AlertAutoResolvePicker
         v-if="mode === 'pick'"
+        :key="opened"
         :alert="target"
         :swapping="swapping"
         :busy="remove.isPending.value || attach.isPending.value"
         :refusal="pickRefusal"
         @attach="onAttach"
-        @cancel="toList"
-        @back="toList"
+        @cancel="done"
+        @back="done"
       />
       <AutoResolveSavedForm
         v-else-if="mode === 'edit' && editing"
         :key="editing.id"
         :saved="editing"
         :max-connections="maxConnections"
-        @saved="toList"
-        @cancel="toList"
+        @saved="done"
+        @cancel="done"
       >
         <template #before-impact>
           <OInput
@@ -106,6 +107,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   linkedAlerts,
   linkForAlert,
+  type AlertAutoResolveDrawerEntry,
   type AlertAutoResolveNotAttached,
   type AlertAutoResolveTarget,
   type LinkedAlerts,
@@ -122,11 +124,15 @@ const props = withDefaults(
     };
     /** The person may change the alert. */
     canAct?: boolean;
+    /** Set by a host that shows the rows itself: the drawer opens on this and closes when it is done. */
+    entry?: AlertAutoResolveDrawerEntry | null;
   }>(),
-  { canAct: true },
+  { canAct: true, entry: null },
 );
 
-const emit = defineEmits<{ "update:open": [value: boolean] }>();
+const emit = defineEmits<{
+  "update:open": [value: boolean];
+}>();
 
 type Mode = "list" | "pick" | "edit";
 
@@ -165,7 +171,11 @@ const mode = ref<Mode>("list");
 const swapping = ref<AutoResolveSaved | null>(null);
 const editing = ref<AutoResolveSaved | null>(null);
 const pickRefusal = ref<I18nText | null>(null);
-const notAttached = ref<AlertAutoResolveNotAttached | null>(null);
+/** A host that shows the rows binds this, so its list shows the pick that was not attached. */
+const notAttached = defineModel<AlertAutoResolveNotAttached[]>("notAttached", {
+  default: () => [],
+});
+const withoutPick = (id: string) => notAttached.value.filter((one) => one.saved.id !== id);
 const block = ref<InstanceType<typeof AlertAutoResolveBlock> | null>(null);
 
 const toList = () => {
@@ -175,15 +185,13 @@ const toList = () => {
   pickRefusal.value = null;
 };
 
-watch(
-  () => [props.open, props.alert.id],
-  () => {
-    toList();
-    notAttached.value = null;
-  },
-);
+/** Back to the rows: the drawer's own list, or the host's, which the closed drawer uncovers. */
+const done = () => {
+  if (props.entry) emit("update:open", false);
+  else toList();
+};
 
-const openPicker = (old: AutoResolveSaved | null) => {
+const openPicker = (old: AutoResolveSaved) => {
   pickRefusal.value = null;
   swapping.value = old;
   mode.value = "pick";
@@ -193,6 +201,27 @@ const openEdit = (saved: AutoResolveSaved) => {
   editing.value = saved;
   mode.value = "edit";
 };
+
+// Each opening by a host gets a fresh picker; the drawer's own list keeps one while it is open.
+const opened = ref(0);
+
+watch(
+  () => [props.open, props.alert.id],
+  () => {
+    const entry = props.entry;
+    if (!entry) {
+      toList();
+      // A host's closed drawer shows no list of its own, so what the host holds is not its to clear.
+      if (props.open) notAttached.value = [];
+      return;
+    }
+    // A closing drawer keeps what it shows until it is gone.
+    if (!props.open) return;
+    opened.value += 1;
+    if (entry.mode === "edit") openEdit(entry.saved);
+    else openPicker(entry.swapping);
+  },
+);
 
 const editingAlerts = computed<LinkedAlerts>(() => {
   if (!editing.value) return { names: [], hidden: 0 };
@@ -205,10 +234,8 @@ const title = computed<I18nText>(() => {
   if (mode.value === "edit" && editing.value) {
     return t("alerts.autoresolve.drawer.editTitle", { name: raw(editing.value.name) });
   }
-  if (mode.value === "pick") {
-    return swapping.value
-      ? t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) })
-      : t("alerts.autoresolve.add.useSaved");
+  if (mode.value === "pick" && swapping.value) {
+    return t("alerts.autoresolve.drawer.swapTitle", { name: raw(swapping.value.name) });
   }
   return t("alerts.autoresolve.drawer.title", { alert: raw(props.alert.name) });
 });
@@ -238,7 +265,7 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
   }
   try {
     await attach.mutateAsync({ id: pick.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
+    notAttached.value = withoutPick(pick.id);
   } catch (err) {
     const refusal = savedRefusal(err, t);
     if (old && oldLink) {
@@ -246,8 +273,8 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
       const back = { id: old.id, alertId: props.alert.id, kind: "alert" as const };
       const restored = await attach.mutateAsync(back).catch(() => null);
       if (!restored) {
-        notAttached.value = { saved: pick, refusal };
-        toList();
+        notAttached.value = [...withoutPick(pick.id), { saved: pick, refusal }];
+        done();
         return;
       }
       // The link came back under a new id, which the next swap has to remove.
@@ -257,17 +284,20 @@ const onAttach = async (pick: AutoResolveSaved, old: AutoResolveSaved | null) =>
     pickRefusal.value = refusal;
     return;
   }
-  toList();
+  done();
 };
 
-const retry = async () => {
-  const failed = notAttached.value;
-  if (!failed) return;
+const retry = async (failed: AlertAutoResolveNotAttached) => {
   try {
     await attach.mutateAsync({ id: failed.saved.id, alertId: props.alert.id, kind: "alert" });
-    notAttached.value = null;
+    notAttached.value = withoutPick(failed.saved.id);
   } catch (err) {
-    notAttached.value = { saved: failed.saved, refusal: savedRefusal(err, t) };
+    const refusal = savedRefusal(err, t);
+    notAttached.value = notAttached.value.map((one) =>
+      one.saved.id === failed.saved.id ? { saved: failed.saved, refusal } : one,
+    );
   }
 };
+
+defineExpose({ retry, retrying: computed(() => attach.isPending.value) });
 </script>

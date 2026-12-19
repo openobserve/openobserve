@@ -914,6 +914,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </AlertOptionalGroup>
               </div>
             </AlertFormSection>
+
+            <AlertAutoResolveSection
+              v-if="autoResolveEnabled"
+              ref="autoResolveSection"
+              :alert-id="isEditingAlert ? editAlertId : ''"
+              :name="String(formData.name ?? '')"
+              :creates-incident="autoResolveCreatesIncident"
+              :unsupported="formData.is_real_time !== 'false' || isAnomalyMode"
+              :locked-text="sectionLockedText('autoresolve')"
+              :pending="formData._ui?.autoresolve ?? NO_AUTORESOLVE"
+              @update:pending="(held) => setF('_ui.autoresolve', held)"
+            />
           </AlertSectionScroll>
           <!-- Optional settings the sections do not show teleport into these slots; one control, one home. -->
           <div
@@ -960,11 +972,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
               </div>
             </section>
-            <AlertFormAutoResolve
-              class="mx-4 my-2 max-lg:mx-3"
-              :alert="modelValue"
-              :is-real-time="formData.is_real_time"
-            />
           </div>
         </div>
 
@@ -1188,6 +1195,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :text="t('alertStarter.whoToTell.nobodyTold')"
           data-test="add-alert-nobody-told"
         />
+        <p
+          v-if="autoResolveSection?.saveLine"
+          class="text-text-secondary m-0 min-w-0 text-xs"
+          data-test="add-alert-autoresolve-save-line"
+        >
+          {{ autoResolveSection.saveLine }}
+        </p>
         <OButton
           data-test="add-alert-cancel-btn"
           variant="outline"
@@ -1385,7 +1399,6 @@ import QueryConfig from "./steps/QueryConfig.vue";
 import AlertSettings from "./steps/AlertSettings.vue";
 import CompareWithPast from "./steps/CompareWithPast.vue";
 import Advanced from "./steps/Advanced.vue";
-import AlertFormAutoResolve from "./AlertFormAutoResolve.vue";
 import InlineSelectFolderDropdown from "../common/sidebar/InlineSelectFolderDropdown.vue";
 import PreviewAlert from "./PreviewAlert.vue";
 import AnomalyDetectionConfig from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.vue";
@@ -1468,6 +1481,9 @@ import { provideAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import { generateSqlQuery } from "@/utils/alerts/alertQueryBuilder";
 import { useAlertSettingFind } from "@/composables/alerts/useAlertSettingFind";
 import AlertFormSection from "./AlertFormSection.vue";
+import AlertAutoResolveSection from "./AlertAutoResolveSection.vue";
+import { noAlertAutoResolvePending } from "@/utils/autoresolve/alertAutoResolve";
+import type { AlertSavedOptions } from "@/utils/alerts/alertEditorDraft";
 import AlertOptionalGroup from "./AlertOptionalGroup.vue";
 import AlertQueryPreview from "./AlertQueryPreview.vue";
 import AlertTierPlace from "./AlertTierPlace.vue";
@@ -1505,6 +1521,7 @@ import { countCompleteConditions } from "@/utils/alerts/alertCondition";
 import config from "@/aws-exports";
 import {
   AGGREGATION_ENABLED_FIELD,
+  ALERT_AUTORESOLVE_SECTION,
   ALERT_SECTIONS,
   type AlertSectionId,
   type AlertSectionSlot,
@@ -1591,7 +1608,6 @@ export default defineComponent({
     AlertSettings,
     CompareWithPast,
     Advanced,
-    AlertFormAutoResolve,
     PreviewAlert,
     AnomalyDetectionConfig,
     AnomalyDataPreview,
@@ -1623,6 +1639,7 @@ export default defineComponent({
     AlertLookAlike,
     AlertBacktest,
     AlertFormSection,
+    AlertAutoResolveSection,
     AlertOptionalGroup,
     AlertQueryPreview,
     AlertTierPlace,
@@ -1636,13 +1653,13 @@ export default defineComponent({
     const store = useStore();
     let saved = false;
     // Bound once the draft exists; a save reports to the draft first, which decides whether the host navigates.
-    let onFormSaved: ((folderId?: string) => void) | null = null;
+    let onFormSaved: ((folderId?: string, options?: AlertSavedOptions) => void) | null = null;
     const formEmit = ((event: string, ...args: unknown[]) => {
       if (event === "update:list") {
         // A save leaves the form on purpose, so the leave guard lets that navigation through.
         saved = true;
         if (onFormSaved) {
-          onFormSaved(args[0] as string | undefined);
+          onFormSaved(args[0] as string | undefined, args[1] as AlertSavedOptions | undefined);
           return;
         }
       }
@@ -1669,11 +1686,19 @@ export default defineComponent({
     const goToSection = (requested: string) => {
       formTab.value = "condition";
       // A step this alert type drops says its one sentence in step 2; real-time alerts skip step 2.
-      const known = ALERT_SECTIONS.some((s) => s.id === requested) ? requested : "condition";
+      const known = formSections.value.some((s) => s.id === requested) ? requested : "condition";
       const id =
         known === "condition" && alertForm.formData.value.is_real_time === "true" ? "watch" : known;
       sectionScrollRef.value?.scrollToSection(id);
     };
+    const autoResolveSection = ref<InstanceType<typeof AlertAutoResolveSection> | null>(null);
+    // The gate of the incident drawer's AutoResolve section and of the alert list's wrench.
+    const autoResolveEnabled = computed(
+      () => config.isEnterprise === "true" && store.state.zoConfig?.autoresolve_enabled === true,
+    );
+    const formSections = computed(() =>
+      autoResolveEnabled.value ? [...ALERT_SECTIONS, ALERT_AUTORESOLVE_SECTION] : ALERT_SECTIONS,
+    );
     const alertForm = useAlertForm(props, formEmit, {
       showSection: goToSection,
       showTab: (tab) => (formTab.value = tab === "advanced" ? "advanced" : "condition"),
@@ -1687,7 +1712,8 @@ export default defineComponent({
           saveAwaitsCheck.value = !compositeValidation.value;
           return "condition";
         }
-        if (!queryHeld.value) return undefined;
+        if (!queryHeld.value)
+          return autoResolveSection.value?.holdsSave() ? "autoresolve" : undefined;
         toast({
           variant: "error",
           message:
@@ -1699,6 +1725,22 @@ export default defineComponent({
             ),
         });
         return "watch";
+      },
+      afterCreate: async ({ id }) => {
+        const refusal = id ? await autoResolveSection.value?.saveWithAlert(id) : null;
+        if (!refusal) return undefined;
+        // The alert exists, so the form opens it for editing, where the section says what was not written.
+        return {
+          message: alertForm.t("alerts.autoresolve.form.alertSavedOnly"),
+          to: {
+            name: "editAlert",
+            params: { alert_id: id },
+            query: {
+              org_identifier: store.state.selectedOrganization.identifier,
+              folder: editFolderId.value,
+            },
+          },
+        };
       },
     });
     const alertEditorDraft = useAlertEditorDraft({
@@ -1713,9 +1755,9 @@ export default defineComponent({
       modelValue: () => props.modelValue,
     });
     alertForm.onBeforeConflictReload(() => alertEditorDraft.draft.discard());
-    onFormSaved = (folderId) => {
+    onFormSaved = (folderId, options) => {
       void calibrationHandoff.recordSaved();
-      alertEditorDraft.handleSaved(folderId);
+      alertEditorDraft.handleSaved(folderId, options);
     };
     // The handoff waits for the restore choice, so a draft decides before any patch lands.
     onMounted(async () => {
@@ -1731,7 +1773,14 @@ export default defineComponent({
       await alertForm.formReady;
       const opened = alertForm.router.currentRoute.value.query;
       // An edit opens at the top, where its stream, starter and limit are.
-      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
+      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) {
+        // A refused AutoResolve brings the saved alert back here, so it opens at that section.
+        if (autoResolveSection.value?.needsLook) {
+          activeSection.value = "autoresolve";
+          sectionScrollRef.value?.scrollToSection("autoresolve");
+        }
+        return;
+      }
       // On a phone a focused field scrolls the page past the alert type and opens the keyboard.
       if (opened.prefill || !lgUp.value) return;
       await nextTick();
@@ -2094,10 +2143,10 @@ export default defineComponent({
     const sentenceThreshold = ref(false);
     watch(activeSection, (now, left) => {
       if (now === "notify") nameDue.value = true;
-      // A jump past a section (a link to a setting) passes it too, so it says what it needs.
-      const passed = ALERT_SECTIONS.slice(
+      // A jump past a section (a read-back link, the find field) passes it too, so it says what it needs.
+      const passed = formSections.value.slice(
         0,
-        ALERT_SECTIONS.findIndex((x) => x.id === now),
+        formSections.value.findIndex((x) => x.id === now),
       );
       visitedSections.value = new Set([...visitedSections.value, left, ...passed.map((x) => x.id)]);
     });
@@ -2182,6 +2231,12 @@ export default defineComponent({
       const id = alertForm.activeFolderId.value;
       return (Array.isArray(id) ? id[0] : id) || undefined;
     });
+    // The server decides on the saved value, so an unsaved switch does not change what attaching does.
+    const autoResolveCreatesIncident = computed(() =>
+      isEditingAlert.value
+        ? props.modelValue?.creates_incident === true
+        : incidentsEnabled.value && alertForm.formData.value.creates_incident === true,
+    );
     // Switching the measure off drops the aggregation from the payload, so the switch is tracked with the values.
     const trackedValues = computed(() => ({
       ...alertForm.formData.value,
@@ -3327,6 +3382,11 @@ export default defineComponent({
       sectionTargets,
       setSectionTarget,
       saveDefaults,
+      formSections,
+      autoResolveSection,
+      autoResolveEnabled,
+      autoResolveCreatesIncident,
+      NO_AUTORESOLVE: noAlertAutoResolvePending(),
       isEditingAlert,
       editAlertId,
       editFolderId,

@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ORadioGroup
         v-else
         :model-value="selectedId"
-        :label="t('alerts.autoresolve.add.useSaved')"
+        :label="t('alerts.autoresolve.add.savedLabel')"
         :disabled="busy"
         orientation="vertical"
         @update:model-value="(id) => (selectedId = String(id))"

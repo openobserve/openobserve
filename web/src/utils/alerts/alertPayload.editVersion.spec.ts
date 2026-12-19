@@ -13,8 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import alertsService from "@/services/alerts";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import {
   editVersionOf,
   isEditConflict,
@@ -46,6 +47,44 @@ const contextWith = (editVersion: { value: string | null }) => ({
   activeFolderId: { value: "default" },
   handleAlertError: vi.fn(),
   editVersion,
+});
+
+describe("the JSON editor save of a new alert runs the host's step with the alert's id", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const newAlert = () => {
+    const { id: _id, ...json } = editedJson();
+    return json;
+  };
+  const contextFor = (afterCreate: Mock) => ({
+    ...contextWith({ value: null }),
+    props: { isUpdated: false },
+    router: { replace: vi.fn() },
+    afterCreate,
+  });
+
+  it("then tells the host to show its list", async () => {
+    (alertsService.create_by_alert_id as any).mockResolvedValue({ data: { id: "a-new" } });
+    const context = contextFor(vi.fn().mockResolvedValue(undefined));
+
+    expect(await prepareAndSaveAlert(newAlert(), context)).toBe(true);
+
+    expect(context.afterCreate).toHaveBeenCalledWith({ id: "a-new" });
+    expect(context.emit).toHaveBeenCalledWith("update:list", "default", undefined);
+    expect(context.router.replace).not.toHaveBeenCalled();
+  });
+
+  it("goes where the step sends it instead of the list when the step did not finish", async () => {
+    (alertsService.create_by_alert_id as any).mockResolvedValue({ data: { id: "a-new" } });
+    const to = { name: "editAlert", params: { alert_id: "a-new" } };
+    const context = contextFor(vi.fn().mockResolvedValue({ to, message: "Alert saved only." }));
+
+    await prepareAndSaveAlert(newAlert(), context);
+
+    expect(context.emit).toHaveBeenCalledWith("update:list", "default", { navigate: false });
+    expect(context.router.replace).toHaveBeenCalledWith(to);
+    expect(toast).toHaveBeenCalledWith({ variant: "warning", message: "Alert saved only." });
+  });
 });
 
 describe("the JSON editor save keeps the edit version", () => {

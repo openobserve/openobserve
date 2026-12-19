@@ -463,6 +463,35 @@ describe("AddAlertView.vue", () => {
       expect(seeded.stream_type).toBe("logs");
     });
 
+    it("loads the alert when the new-alert form moves on to edit what it just saved", async () => {
+      router.addRoute({ path: "/alerts/add", name: "addAlert", component: { template: "<i />" } });
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [{ id: 1 }] } as any);
+      vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({
+        data: { id: "a-new", name: "just-saved" },
+      } as any);
+      await router.push({ name: "addAlert" });
+      const wrapper = mount(AddAlertView, {
+        global: { plugins: [store, router], stubs: { AddAlert: AddAlertStub } },
+      });
+      await flushPromises();
+      expect(wrapper.findComponent(AddAlertStub).props("isUpdated")).toBe(false);
+
+      await router.replace({ name: "editAlert", params: { alert_id: "a-new" } });
+      await flushPromises();
+
+      expect(alertsService.get_by_alert_id).toHaveBeenCalledWith("test-org", "a-new", undefined);
+      const form = wrapper.findComponent(AddAlertStub);
+      expect(form.props("isUpdated")).toBe(true);
+      expect(form.props("modelValue")).toMatchObject({ name: "just-saved" });
+
+      await router.push({ name: "addAlert" });
+      await flushPromises();
+
+      const fresh = wrapper.findComponent(AddAlertStub);
+      expect(fresh.props("isUpdated")).toBe(false);
+      expect(fresh.props("modelValue")).toBeUndefined();
+    });
+
     it("fetches the alert with the folder it was opened from", async () => {
       // The server checks folder-scoped grants against this folder; without it they never match.
       vi.mocked(destinationService.list).mockResolvedValue({ data: [{ id: 1 }] } as any);
