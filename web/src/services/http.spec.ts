@@ -60,11 +60,25 @@ vi.mock("@/composables/useAccessStore", () => ({
 }));
 const { addLicenseDeniedError } = vi.hoisted(() => ({ addLicenseDeniedError: vi.fn() }));
 vi.mock("@/composables/useLicenseDenials", () => ({ addLicenseDeniedError }));
+const { toast, toastRecords } = vi.hoisted(() => ({
+  toast: vi.fn(),
+  toastRecords: [] as { id: string; open: boolean }[],
+}));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast, toastRecords, dismissAll: vi.fn() }));
+vi.mock("@/types/i18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/types/i18n")>()),
+  gt: (key: string) => key,
+}));
 
 import config from "../aws-exports";
 import store from "../stores";
 import axios from "axios";
-import http, { attemptTokenRefresh, refreshSession, REFUSED_REFRESH_RETRY_DELAY_MS } from "./http";
+import http, {
+  attemptTokenRefresh,
+  notifyAuthzUnavailable,
+  refreshSession,
+  REFUSED_REFRESH_RETRY_DELAY_MS,
+} from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
 
 // ---------------------------------------------------------------------------
@@ -667,6 +681,110 @@ describe("401 handling", () => {
     };
     await expect(onRejected(error)).rejects.toBe(error);
     expect(store.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("503 permission-service outage", () => {
+  let onRejected: (error: any) => Promise<any>;
+  const unavailable = (
+    response: { headers?: Record<string, string>; data?: unknown },
+    requestConfig: Record<string, unknown> = {},
+  ) => ({
+    response: { status: 503, headers: {}, data: {}, ...response },
+    request: { responseURL: "http://localhost:5080/api/acme/streams" },
+    config: { url: "/api/acme/streams", ...requestConfig },
+  });
+  const outageHeader = { headers: { "x-o2-authz": "unavailable" } };
+
+  beforeEach(() => {
+    toast.mockReset();
+    let nextId = 0;
+    toast.mockImplementation(() => {
+      const id = String(++nextId);
+      toastRecords.push({ id, open: true });
+      return Object.assign(() => {}, { id });
+    });
+    toastRecords.length = 0;
+    recordForbidden.mockClear();
+    vi.mocked(store.dispatch).mockClear();
+    vi.mocked(axios.create).mockReturnValue({
+      interceptors: {
+        request: { use: vi.fn() },
+        response: { use: (_ok: unknown, rejected: typeof onRejected) => (onRejected = rejected) },
+      },
+    } as any);
+    http();
+    (config as any).isEnterprise = "true";
+  });
+
+  afterEach(() => {
+    (config as any).isEnterprise = "false";
+    toastRecords.length = 0;
+  });
+
+  it.each([
+    ["the x-o2-authz header", outageHeader],
+    ["the authz_unavailable error_code", { data: { error_code: "authz_unavailable" } }],
+  ])("shows one warning toast for an outage named by %s, and still rejects", async (_, body) => {
+    const error = unavailable(body);
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      variant: "warning",
+      message: "toastMessages.common.authzUnavailable",
+    });
+    expect(recordForbidden).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("shows one toast for 20 failed requests while it is open, and a new one after it closes", async () => {
+    await Promise.allSettled(
+      Array.from({ length: 20 }, () => onRejected(unavailable(outageHeader))),
+    );
+    expect(toast).toHaveBeenCalledTimes(1);
+
+    toastRecords[0].open = false;
+    await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
+    expect(toast).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares the open outage toast with a streaming search that hits the same outage", async () => {
+    await expect(onRejected(unavailable(outageHeader))).rejects.toBeDefined();
+    notifyAuthzUnavailable();
+    expect(toast).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a 503 that is not a permission-service outage untouched", async () => {
+    const error = unavailable({ data: { error_code: "draining" } });
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).not.toHaveBeenCalled();
+    expect(recordForbidden).not.toHaveBeenCalled();
+  });
+
+  it("stays silent when the caller renders the outage itself", async () => {
+    const error = unavailable(outageHeader, { silentAuthzUnavailable: true });
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it.each([["silentForbidden"], ["skipAccessToast"]])(
+    "still shows the outage toast for a call that only renders its own 403 (%s)",
+    async (flag) => {
+      const error = unavailable(outageHeader, { [flag]: true });
+      await expect(onRejected(error)).rejects.toBe(error);
+      expect(toast).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps a real 403 deny on the access boundary with no outage toast", async () => {
+    const error = {
+      response: { status: 403, headers: {}, data: {} },
+      request: { responseURL: "http://localhost:5080/api/acme/streams" },
+      config: { url: "/api/acme/streams" },
+    };
+    await expect(onRejected(error)).rejects.toBe(error);
+    expect(recordForbidden).toHaveBeenCalledTimes(1);
+    expect(toast).not.toHaveBeenCalled();
   });
 });
 
