@@ -1033,6 +1033,15 @@ pub async fn patch(
     }
 }
 
+/// Names what blocked a Test: this toolset's own recent one, or the caller's of another toolset.
+fn test_wait_message(blocked: &capabilities::TestWait) -> &'static str {
+    if blocked.by_user {
+        "You tested a toolset moments ago; please wait"
+    } else {
+        "This toolset was tested moments ago; please wait"
+    }
+}
+
 pub async fn test(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1046,13 +1055,10 @@ pub async fn test(
         &user_email.user_id,
         Instant::now(),
     );
-    if let Err(wait) = admitted {
-        return AiErrorEnvelope::new(
-            AiErrorCode::RateLimited,
-            "This toolset was tested moments ago; please wait",
-        )
-        .retry_after(Some(wait.as_secs().max(1)))
-        .into_response();
+    if let Err(blocked) = admitted {
+        return AiErrorEnvelope::new(AiErrorCode::RateLimited, test_wait_message(&blocked))
+            .retry_after(Some(blocked.wait.as_secs().max(1)))
+            .into_response();
     }
     let toolset = match infra::table::org_ai_toolsets::get(&org_id, &id).await {
         Ok(Some(t)) => t,
@@ -1793,15 +1799,22 @@ async fn write_update(
             if locked.updated_at != read_updated_at {
                 return Edit::Keep(None);
             }
-            let next = OrgToolset {
-                data: with_locked_connection(locked, updated.data),
-                ..updated
-            };
-            Edit::Write(Box::new(next.clone()), Some(next))
+            let (data, dropped) = with_locked_connection(locked, updated.data);
+            let next = OrgToolset { data, ..updated };
+            Edit::Write(Box::new(next.clone()), Some((next, dropped)))
         })
         .await;
         match written {
-            Ok(Some(Some(saved))) => return Ok((saved, None)),
+            Ok(Some(Some((saved, dropped)))) => {
+                // As Disconnect does: the old connection's health says nothing of a toolset
+                // nobody has connected.
+                if dropped
+                    && let Err(e) = infra::table::org_ai_toolsets::clear_health(org_id, id).await
+                {
+                    log::warn!("[org_id:{org_id}] toolset {id} health not cleared: {e}");
+                }
+                return Ok((saved, None));
+            }
             Ok(Some(None)) => continue,
             Ok(None) => {
                 return Err(MetaHttpResponse::not_found(format!(
@@ -1816,18 +1829,21 @@ async fn write_update(
     )))
 }
 
-/// `data` with the locked row's server-owned connection fields when it is the same connection.
-fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> Option<String> {
-    let raw = data?;
+/// `data` with the locked row's server-owned connection fields when it is the same connection, and
+/// whether the update dropped a connection the locked row held.
+fn with_locked_connection(locked: &OrgToolset, data: Option<String>) -> (Option<String>, bool) {
+    let Some(raw) = data else {
+        return (None, false);
+    };
     let Ok(mut next) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return Some(raw);
+        return (Some(raw), false);
     };
     let locked = locked
         .data
         .as_deref()
         .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
-    oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
-    Some(next.to_string())
+    let dropped = oauth_code::keep_locked_auth(locked.as_ref(), &mut next);
+    (Some(next.to_string()), dropped)
 }
 
 /// Sets each toolset's agent name, and flags the ones an older toolset's name pushed to a
@@ -3606,15 +3622,42 @@ mod tests {
             json!({"url": "https://mcp.example.com/mcp", "auth": auth})
         };
         let locked = row("mcp", auth("c", Some("renewed")));
-        let kept = with_locked_connection(&locked, Some(auth("c", None).to_string())).unwrap();
-        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let (kept, dropped) = with_locked_connection(&locked, Some(auth("c", None).to_string()));
+        assert!(!dropped, "nothing connection-related changed");
+        let kept: serde_json::Value = serde_json::from_str(&kept.unwrap()).unwrap();
         assert_eq!(kept["auth"]["access_token"], "renewed");
         assert_eq!(kept["auth"]["connected_as"], "bot");
-        let forged =
+        let (forged, dropped) =
             with_locked_connection(&locked, Some(auth("other", Some("forged")).to_string()));
+        assert!(
+            dropped,
+            "a changed client drops the connection and so its health"
+        );
         let forged: serde_json::Value = serde_json::from_str(&forged.unwrap()).unwrap();
         assert!(forged["auth"].get("access_token").is_none(), "{forged}");
-        assert_eq!(with_locked_connection(&locked, None), None);
+        assert_eq!(with_locked_connection(&locked, None), (None, false));
+        // A scope change drops it too; an unconnected row has nothing to drop.
+        let mut scoped = auth("c", None);
+        scoped["auth"]["scope"] = "admin".into();
+        assert!(with_locked_connection(&locked, Some(scoped.to_string())).1);
+        let never = row("mcp", auth("c", None));
+        assert!(!with_locked_connection(&never, Some(scoped.to_string())).1);
+    }
+
+    #[test]
+    fn a_refused_test_says_whether_the_toolset_or_the_caller_was_tested() {
+        let blocked = |by_user| capabilities::TestWait {
+            wait: Duration::from_secs(3),
+            by_user,
+        };
+        assert_eq!(
+            test_wait_message(&blocked(false)),
+            "This toolset was tested moments ago; please wait"
+        );
+        assert_eq!(
+            test_wait_message(&blocked(true)),
+            "You tested a toolset moments ago; please wait"
+        );
     }
 
     #[test]
