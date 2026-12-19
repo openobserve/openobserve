@@ -355,6 +355,19 @@ pub async fn range(
     Ok(matrix_of(response, query)?.value)
 }
 
+/// [range] with the engine's warnings, for a reader that must not act on a partial result, and
+/// the read timeout. A `timeout_secs` of 0 is the engine's default.
+pub async fn range_fetched(
+    org: &str,
+    query: &str,
+    (start, end, step): (i64, i64, i64),
+    timeout_secs: i64,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+    let range = (start, end, step);
+    let response = run_query(org, query, range, CallerKind::Interactive, timeout_secs).await?;
+    matrix_of(response, query)
+}
+
 /// Sum of a scalar-shaped result (`sum(...)`); no rows or NaN read as zero.
 pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
     rows.iter().map(|r| count(r.sample.value)).sum()
@@ -3291,5 +3304,33 @@ mod tests {
             [["b"], ["a"]],
             "the v4 series is not the collector view's"
         );
+    }
+
+    #[test]
+    fn test_a_range_read_keeps_the_engines_warnings_and_its_series() {
+        use promql_service::search::SearchResponse;
+        let series = RangeValue::default();
+        let partial = SearchResponse {
+            value: Value::Matrix(vec![series.clone()]),
+            warnings: vec!["node 2 failed".to_string()],
+        };
+        let kept = matrix_of(partial, "q").unwrap();
+        assert_eq!(kept.value.len(), 1);
+        assert_eq!(kept.warnings, ["node 2 failed"]);
+        let single = SearchResponse {
+            value: Value::Range(series),
+            warnings: vec![],
+        };
+        assert_eq!(matrix_of(single, "q").unwrap().value.len(), 1);
+        let none = SearchResponse {
+            value: Value::None,
+            warnings: vec![],
+        };
+        assert!(matrix_of(none, "q").unwrap().value.is_empty());
+        let scalar = SearchResponse {
+            value: Value::Float(1.0),
+            warnings: vec![],
+        };
+        assert!(matrix_of(scalar, "q").is_err());
     }
 }

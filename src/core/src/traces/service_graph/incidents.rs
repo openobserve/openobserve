@@ -16,12 +16,13 @@
 //! The reads of the incident part of a topology response: what the viewer may read, and the
 //! reads that anchor the incidents.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, future::Future, sync::Arc};
 
 use config::meta::{feature::Feature, service_graph::ServiceGraphData, stream::StreamType};
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
     incident_map::{
+        kube::{KUBE_PRESENCE_STREAM, KUBE_STREAMS},
         layer::AroundFacts,
         reads::{
             Allowed, Anchored, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Shared,
@@ -116,7 +117,7 @@ pub(super) async fn read_drawn(
 ) -> AroundFacts {
     let drawn = drawn_services(ctx, settled, data, max);
     let scope = reads.scope(viewer, (trace_streams, window), ctx.subject.as_deref());
-    read_around(&scope, &drawn, &ctx.anchored.facts.hosts_asked).await
+    read_around(&scope, &drawn, &ctx.anchored.facts).await
 }
 
 async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
@@ -126,12 +127,35 @@ async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
         traces: licensed(&[Feature::Traces]),
         host_metrics: licensed(&[Feature::Metrics, Feature::HostMonitoring])
             && host_load_readable(viewer).await,
+        kubernetes: kubernetes_allowed(
+            licensed(&[Feature::Metrics, Feature::KubernetesMonitoring]),
+            metrics_readable(viewer, KUBE_STREAMS),
+            infra::schema::exists(viewer.org, StreamType::Metrics, KUBE_PRESENCE_STREAM),
+        )
+        .await,
     }
 }
 
+/// The cheap guards first: the stream lookup runs only for a licensed, permitted viewer.
+async fn kubernetes_allowed(
+    licensed: bool,
+    readable: impl Future<Output = bool>,
+    present: impl Future<Output = bool>,
+) -> bool {
+    licensed && readable.await && present.await
+}
+
 async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
+    metrics_readable(viewer, &[M_HOST_LOAD]).await
+}
+
+/// Whether the viewer can read every one of these metric streams.
+async fn metrics_readable(viewer: &Viewer<'_>, names: &[&str]) -> bool {
     let checker = crate::authz::active_checker();
-    let wanted = HashSet::from([(StreamType::Metrics, M_HOST_LOAD.to_string())]);
+    let wanted: HashSet<_> = names
+        .iter()
+        .map(|name| (StreamType::Metrics, name.to_string()))
+        .collect();
     let readable = crate::authz::list::readable_streams(
         checker.as_ref(),
         crate::authz::list::SITE_SERVICE_GRAPH,
@@ -141,9 +165,17 @@ async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
         &crate::authz::list::Scope::every(),
     )
     .await;
+    all_readable(readable, &wanted)
+}
+
+/// `None` means RBAC lets the viewer read every stream; an outage reads none.
+fn all_readable<E>(
+    readable: Result<Option<crate::authz::list::StreamSet>, E>,
+    wanted: &crate::authz::list::StreamSet,
+) -> bool {
     match readable {
         Ok(None) => true,
-        Ok(Some(streams)) => streams.is_subset(&wanted) && !streams.is_empty(),
+        Ok(Some(streams)) => !streams.is_empty() && streams == *wanted,
         Err(_) => false,
     }
 }
@@ -152,12 +184,36 @@ async fn host_load_readable(viewer: &Viewer<'_>) -> bool {
 mod tests {
     use super::*;
 
+    fn streams(names: &[&str]) -> crate::authz::list::StreamSet {
+        let named = names.iter();
+        named
+            .map(|n| (StreamType::Metrics, n.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_viewer_reads_a_set_of_streams_only_when_every_one_is_readable() {
+        let wanted = streams(&["kube_pod_info", "kube_node_info"]);
+        let answer = |some: Option<&[&str]>| Ok::<_, ()>(some.map(streams));
+        assert!(all_readable(answer(None), &wanted));
+        assert!(all_readable(
+            answer(Some(&["kube_pod_info", "kube_node_info"])),
+            &wanted
+        ));
+        assert!(!all_readable(answer(Some(&["kube_pod_info"])), &wanted));
+        assert!(!all_readable(answer(Some(&[])), &wanted));
+        assert!(!all_readable(Err::<Option<_>, _>(()), &wanted));
+        let one = streams(&[M_HOST_LOAD]);
+        assert!(all_readable(answer(Some(&[M_HOST_LOAD])), &one));
+    }
+
     #[test]
     fn the_two_read_steps_of_one_request_spend_one_budget_limiter_and_row_allowance() {
         let reads = Reads {
             allowed: Allowed {
                 traces: true,
                 host_metrics: true,
+                kubernetes: false,
             },
             shared: Shared::default(),
         };
@@ -173,5 +229,32 @@ mod tests {
         assert!(std::ptr::eq(anchors.limiter, around.limiter));
         assert!(std::ptr::eq(anchors.rows, around.rows));
         assert_eq!(around.windows, Windows::of((0, 1_000_000)));
+    }
+
+    #[tokio::test]
+    async fn the_stream_lookup_runs_only_after_the_licence_and_the_stream_permission() {
+        use std::cell::Cell;
+        let (readable_asked, present_asked) = (Cell::new(false), Cell::new(false));
+        let readable = |answer: bool| {
+            let asked = &readable_asked;
+            async move {
+                asked.set(true);
+                answer
+            }
+        };
+        let present = |answer: bool| {
+            let asked = &present_asked;
+            async move {
+                asked.set(true);
+                answer
+            }
+        };
+        assert!(!kubernetes_allowed(false, readable(true), present(true)).await);
+        assert!(!readable_asked.get() && !present_asked.get());
+        assert!(!kubernetes_allowed(true, readable(false), present(true)).await);
+        assert!(readable_asked.get() && !present_asked.get());
+        assert!(!kubernetes_allowed(true, readable(true), present(false)).await);
+        assert!(present_asked.get());
+        assert!(kubernetes_allowed(true, readable(true), present(true)).await);
     }
 }

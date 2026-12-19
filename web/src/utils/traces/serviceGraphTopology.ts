@@ -123,7 +123,7 @@ export function mapTopologyResponse(raw: Pick<TopologyResponse, "nodes" | "edges
   return { nodes, edges };
 }
 
-const DRAWN_KINDS: readonly string[] = ["host", "managed_db"];
+const DRAWN_KINDS: readonly string[] = ["host", "managed_db", "pod", "workload", "k8s_node"];
 
 // An entity that shares a graph node's id yields to it, so a malformed response never replaces a service.
 function drawnEntities(overlay: IncidentOverlay | undefined, graphIds: Set<string>): DrawnEntity[] {

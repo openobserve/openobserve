@@ -17,6 +17,7 @@ import {
   INFRA_ARROW_SIZE,
   INFRA_EDGE_WIDTH,
   NETWORK_EDGE_WIDTH,
+  STILL_EDGE_CAP,
 } from "@/utils/traces/convertTraceData";
 
 interface HoverEdge {
@@ -46,6 +47,7 @@ export function hoverLinks(
   edges: readonly HoverEdge[],
   hoveredNodeId: string | null,
   restOpacity: (edge: HoverEdge) => number = () => 0.6,
+  bendOf: (edge: HoverEdge) => number = () => 0,
 ) {
   return edges.map((edge) => {
     const isAdj =
@@ -56,10 +58,13 @@ export function hoverLinks(
       // Keeps the native edge tooltip off after the merge.
       tooltip: { show: false },
       ...(edge.edge_kind ? { symbolSize: [0, INFRA_ARROW_SIZE] } : {}),
+      ...(edge.edge_kind === "flow" ? { symbol: ["none", "none"] } : {}),
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
-        type: isAdj && !edge.edge_kind ? "dashed" : "solid",
+        type: edge.edge_kind === "flow" || (isAdj && !edge.edge_kind) ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
+        ...(edge.edge_kind ? { curveness: bendOf(edge) } : {}),
+        ...(edge.edge_kind === "flow" ? { cap: STILL_EDGE_CAP } : {}),
       },
     };
   });

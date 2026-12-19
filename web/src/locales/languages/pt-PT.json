@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Base de dados gerida"
+            "managed_db": "Base de dados gerida",
+            "pod": "Pod",
+            "workload": "Carga de trabalho",
+            "k8s_node": "Nó do Kubernetes"
           },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controlador: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} pod não saudável ou ancorado adicional não apresentado | {count} pods não saudáveis ou ancorados adicionais não apresentados",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instância",
@@ -20234,7 +20247,10 @@
         "tool": "Ferramentas",
         "model": "Modelos",
         "host": "Hosts",
-        "managed_db": "Bases de dados geridas"
+        "managed_db": "Bases de dados geridas",
+        "pod": "Pods",
+        "workload": "Cargas de trabalho",
+        "k8s_node": "Nós do Kubernetes"
       },
       "loading": "A carregar gráfico de serviço...",
       "retry": "Tentar novamente",

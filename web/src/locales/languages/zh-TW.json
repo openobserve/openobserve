@@ -14864,8 +14864,21 @@
         "infra": {
           "kind": {
             "host": "主機",
-            "managed_db": "受管資料庫"
+            "managed_db": "受管資料庫",
+            "pod": "Pod",
+            "workload": "工作負載",
+            "k8s_node": "Kubernetes 節點"
           },
+          "cluster": "叢集：{value}",
+          "namespace": "命名空間：{value}",
+          "controller": "控制器：{kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} 個更多未顯示的不健康或已錨定 Pod | {count} 個更多未顯示的不健康或已錨定 Pod",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "執行個體",
@@ -20229,7 +20242,10 @@
         "tool": "工具",
         "model": "模型",
         "host": "主機",
-        "managed_db": "受管資料庫"
+        "managed_db": "受管資料庫",
+        "pod": "Pod",
+        "workload": "工作負載",
+        "k8s_node": "Kubernetes 節點"
       },
       "loading": "正在載入服務圖表...",
       "retry": "重試",

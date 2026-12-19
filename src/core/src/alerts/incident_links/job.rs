@@ -371,6 +371,7 @@ async fn read_nodes(
         allowed: Allowed {
             traces: o2_enterprise::enterprise::license::check_features(&[Feature::Traces]),
             host_metrics: false,
+            kubernetes: false,
         },
         budget: &budget,
         limiter: &Semaphore::new(STREAMS_IN_FLIGHT),

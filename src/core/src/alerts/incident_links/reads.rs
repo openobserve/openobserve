@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The reads behind an incident's anchors: firing labels, host liveness, addresses and host
-//! services. A read that fails leaves its entities unknown.
+//! The reads behind an incident's anchors: firing labels, Kubernetes state, host liveness,
+//! addresses and placement. A read that fails leaves its entities unknown.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -31,12 +31,18 @@ use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
-        layer::{AroundFacts, HostService, Liveness},
+        kube::{UnhealthyNodes, UnhealthyPods},
+        kube_facts::{KubeFacts, KubeReads, unread_pods},
+        layer::{AroundFacts, Facts, Liveness},
+        placement::{
+            PlacementLookup, PlacementRow, host_services_of, placement_rows_of, pod_placements_of,
+        },
+        pods::Pods,
         reads::{
             AddressLists, Anchored, AroundReads, Columns, IncidentLabels, LIVE_SECS, Lookups,
             Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts, around_hosts,
-            calls_of, charge, host_names_bytes, host_services_of, liveness_of, read_named,
-            rows_room, run_stage, stage_within_caps, within,
+            calls_of, charge, host_names_bytes, liveness_of, read_named, rows_room, run_stage,
+            stage_within_caps, within,
         },
         stages::Drawn,
     },
@@ -45,43 +51,67 @@ use o2_enterprise::enterprise::alerts::{
 use search_service::input::SearchInput;
 use serde_json::Value;
 
+use super::kube_reads::{read_found, read_fresh, read_unhealthy};
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
-/// Stage 5: the hosts the drawn services run on, then those hosts' liveness; the linker reads
-/// nothing here, and `asked` are the hosts the anchor reads already looked up.
-pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, asked: &[String]) -> AroundFacts {
+/// Stage 5, read together: where the drawn services run, their hosts' liveness and the pods the
+/// placement rows named; the linker reads nothing here, and `before` is what stages 1 to 3 read.
+pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -> AroundFacts {
     let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
-    read_around_when(scope, drawn, asked, present).await
+    read_around_when(scope, drawn, before, present).await
 }
 
 /// `host_load_present` is only awaited after the cheap guards, so the lookup runs when a scan
-/// would.
+/// would. Without host metrics only the host part is skipped; the Kubernetes part still reads.
 async fn read_around_when(
     scope: &ReadScope<'_>,
     drawn: &Drawn,
-    asked: &[String],
+    before: &Facts,
     host_load_present: impl Future<Output = bool>,
 ) -> AroundFacts {
-    if scope.reader == Reader::Linker || !scope.allowed.host_metrics || drawn.names.is_empty() {
+    let kubernetes = scope.allowed.kubernetes;
+    if scope.reader == Reader::Linker
+        || drawn.names.is_empty()
+        || !(scope.allowed.host_metrics || kubernetes)
+    {
         return AroundFacts::default();
     }
-    if !host_load_present.await {
+    let hosts = scope.allowed.host_metrics && host_load_present.await;
+    if !(hosts || kubernetes) {
         return AroundFacts::default();
     }
-    let host_services = read_placement(scope, &Query::Around(&drawn.names)).await;
-    let rows = host_services.as_deref().unwrap_or_default();
-    let (hosts, hosts_cut) = around_hosts(rows, asked, &drawn.names);
-    let liveness = read_liveness(scope, &hosts).await;
-    around_facts(AroundReads {
+    let lookup = PlacementLookup::around(&drawn.names, (hosts, kubernetes));
+    let placement = read_placement(scope, &Query::Around(&lookup)).await;
+    let rows = placement.as_deref().unwrap_or_default();
+    let host_read = async {
+        match hosts {
+            true => {
+                let (found, cut) =
+                    around_hosts(&host_services_of(rows), &before.hosts_asked, &drawn.names);
+                (cut, read_liveness(scope, &found).await)
+            }
+            false => (false, Ok(HashMap::new())),
+        }
+    };
+    let pod_read = async {
+        match kubernetes {
+            true => Some(read_fresh_pods(scope, rows, &before.kube).await),
+            false => None,
+        }
+    };
+    let ((hosts_cut, liveness), pods) = tokio::join!(host_read, pod_read);
+    let reads = AroundReads {
         services_cut: drawn.cut,
-        host_services,
+        placement,
         hosts_cut,
         liveness,
-    })
+        pods,
+    };
+    around_facts(&before.kube, reads)
 }
 
-/// Reads firing labels, then liveness, host services and calls together, then which addresses a
-/// service answers on; `may_get` is whether the viewer may read firing labels.
+/// Reads firing labels, then I4 and I6, then I3 with liveness, then addresses with placement;
+/// `may_get` is whether the viewer may read firing labels.
 pub async fn read_anchors<R, Fut>(
     scope: &ReadScope<'_>,
     incidents: &[IncidentLabels<'_>],
@@ -93,28 +123,75 @@ where
     Fut: Future<Output = Result<FiringEvidence, String>>,
 {
     let mut found = Anchored::default();
-    read_named(
+    let kubernetes = scope.allowed.kubernetes && scope.reader == Reader::Request;
+    let firings = read_named(
         scope,
         incidents,
         (may_get, fields),
         firing_reader,
         &mut found,
-    )
-    .await;
-    let lookups = Lookups::of(&found, incidents, scope);
+    );
+    let unhealthy = async {
+        match kubernetes {
+            true => Some(read_unhealthy(scope).await),
+            false => None,
+        }
+    };
+    let ((), unhealthy) = tokio::join!(firings, unhealthy);
+    let mut lookups = Lookups::of(&found, incidents, scope);
+    let (liveness, kube) = tokio::join!(
+        read_liveness(scope, &lookups.hosts),
+        read_kube(scope, &lookups, unhealthy)
+    );
+    lookups.record_kube(&mut found, kube);
+    let names = found
+        .facts
+        .kube
+        .service_names(&found.facts.named, scope.subject);
+    lookups.add_services(&found, scope.subject, &names);
+    let placement = lookups.placement(&found, kubernetes);
     let answering = async {
         let calls = read_calls(scope, &lookups.lists).await;
         let heard = lookups.heard(&calls);
         let answers = read_answers(scope, &heard.asked).await;
         (calls, answers, heard)
     };
-    let (liveness, services, (calls, answers, heard)) = tokio::join!(
-        read_liveness(scope, &lookups.hosts),
-        read_host_services(scope, &lookups.hosts),
-        answering
-    );
+    let query = Query::Placement(&placement);
+    let (services, (calls, answers, heard)) =
+        tokio::join!(read_placement(scope, &query), answering);
     lookups.record(&mut found, ((liveness, services, calls, answers), heard));
     found
+}
+
+/// Stage 2's I3, with stage 1's I4 and I6 results; `None` when Kubernetes is not read at all.
+async fn read_kube(
+    scope: &ReadScope<'_>,
+    lookups: &Lookups,
+    unhealthy: Option<(
+        Result<UnhealthyPods, String>,
+        Result<UnhealthyNodes, String>,
+    )>,
+) -> Option<KubeReads> {
+    let (pods, nodes) = unhealthy?;
+    let kube = lookups.kube.as_ref()?;
+    let found = read_found(scope, kube, &pods).await;
+    Some(KubeReads {
+        unhealthy_pods: pods,
+        unhealthy_nodes: nodes,
+        found,
+    })
+}
+
+/// Stage 6: I3 for the pods stage 5 found that earlier stages did not read.
+async fn read_fresh_pods(
+    scope: &ReadScope<'_>,
+    rows: &[PlacementRow],
+    before: &KubeFacts,
+) -> Result<Pods, String> {
+    let (fresh, cut) = unread_pods(pod_placements_of(rows), before);
+    let mut pods = read_fresh(scope, &fresh).await?;
+    pods.complete &= !cut;
+    Ok(pods)
 }
 
 async fn read_liveness(
@@ -172,7 +249,7 @@ async fn read_calls(scope: &ReadScope<'_>, lists: &AddressLists) -> Result<Vec<C
     if lists.is_empty() && !lists.rds {
         return Ok(Vec::new());
     }
-    calls_of(per_stream(scope, &Query::Calls(lists)).await?, scope.reader)
+    calls_of(per_stream(scope, &Query::Calls(lists)).await?)
 }
 
 async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet<String>, String> {
@@ -184,21 +261,17 @@ async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet
     ))
 }
 
-async fn read_host_services(
-    scope: &ReadScope<'_>,
-    hosts: &[String],
-) -> Result<Vec<HostService>, String> {
-    if hosts.is_empty() {
-        return Ok(Vec::new());
-    }
-    read_placement(scope, &Query::HostServices(hosts)).await
-}
-
 async fn read_placement(
     scope: &ReadScope<'_>,
     query: &Query<'_>,
-) -> Result<Vec<HostService>, String> {
-    Ok(host_services_of(&per_stream(scope, query).await?))
+) -> Result<Vec<PlacementRow>, String> {
+    let (Query::Placement(lookup) | Query::Around(lookup)) = query else {
+        return Ok(Vec::new());
+    };
+    if lookup.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(placement_rows_of(&per_stream(scope, query).await?))
 }
 
 /// One SQL per readable trace stream under one deadline; once the rows or the budget run out no
@@ -326,6 +399,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -368,6 +442,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -444,6 +519,7 @@ mod tests {
                 allowed: Allowed {
                     traces: false,
                     host_metrics: false,
+                    kubernetes: false,
                 },
                 budget: &budget,
                 limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -488,12 +564,20 @@ mod tests {
             allowed: Allowed {
                 traces,
                 host_metrics,
+                kubernetes: false,
             },
             budget: &shared.budget,
             limiter: &shared.limiter,
             rows: &shared.rows,
             subject: None,
             reader,
+        }
+    }
+
+    fn asked_vm1() -> Facts {
+        Facts {
+            hosts_asked: vec!["vm1".to_string()],
+            ..Default::default()
         }
     }
 
@@ -509,7 +593,7 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope(&shared, &streams, (Reader::Linker, true));
-        let facts = read_around(&scope, &drawn(&["orders"], true), &["vm1".to_string()]).await;
+        let facts = read_around(&scope, &drawn(&["orders"], true), &asked_vm1()).await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert!(facts.notes.is_empty());
         assert!(!shared.budget.is_spent());
@@ -523,14 +607,65 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &[],
+            &Facts::default(),
             std::future::ready(true),
         )
         .await;
         assert!(facts.host_services.is_empty() && facts.liveness.is_empty());
         assert!(facts.notes.is_empty());
-        let tally = scope.tally(&Query::Around(&[]));
+        let tally = scope.tally(&Query::Around(&PlacementLookup::default()));
         assert_eq!(tally.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn stage_5_without_host_metrics_still_reads_pods_when_kubernetes_is_allowed() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
+        scope.allowed.kubernetes = true;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &Facts::default(),
+            std::future::ready(true),
+        )
+        .await;
+        assert_eq!(
+            facts.notes,
+            ["infra:host_services_partial"],
+            "the scan was tried"
+        );
+        assert!(facts.liveness.is_empty() && facts.host_services.is_empty());
+        scope.allowed.kubernetes = false;
+        let quiet = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &Facts::default(),
+            std::future::ready(true),
+        )
+        .await;
+        assert!(
+            quiet.notes.is_empty(),
+            "no host metrics and no Kubernetes read nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn stage_5_without_a_host_load_stream_but_with_kubernetes_still_scans_for_pods() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope(&shared, &streams, (Reader::Request, true));
+        scope.allowed.kubernetes = true;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &Facts::default(),
+            std::future::ready(false),
+        )
+        .await;
+        assert_eq!(facts.notes, ["infra:host_services_partial"]);
     }
 
     #[tokio::test]
@@ -541,12 +676,12 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &[],
+            &Facts::default(),
             std::future::ready(false),
         )
         .await;
         assert!(facts.host_services.is_empty() && facts.notes.is_empty());
-        let tally = scope.tally(&Query::Around(&[]));
+        let tally = scope.tally(&Query::Around(&PlacementLookup::default()));
         assert_eq!(tally.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(!shared.budget.is_spent());
     }
@@ -561,7 +696,13 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope(&shared, &streams, (Reader::Linker, true));
-        read_around_when(&scope, &drawn(&["orders"], false), &[], lookup).await;
+        read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &Facts::default(),
+            lookup,
+        )
+        .await;
         assert!(!asked.get());
     }
 
@@ -570,8 +711,13 @@ mod tests {
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         let scope = around_scope_with(&shared, &streams, (Reader::Request, false, true));
-        let facts =
-            read_around_when(&scope, &drawn(&[], false), &[], std::future::ready(true)).await;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&[], false),
+            &Facts::default(),
+            std::future::ready(true),
+        )
+        .await;
         assert!(facts.host_services.is_empty() && facts.notes.is_empty());
     }
 
@@ -583,7 +729,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], true),
-            &[],
+            &Facts::default(),
             std::future::ready(true),
         )
         .await;
@@ -603,7 +749,7 @@ mod tests {
         let facts = read_around_when(
             &scope,
             &drawn(&["orders"], false),
-            &[],
+            &Facts::default(),
             std::future::ready(true),
         )
         .await;
@@ -622,6 +768,7 @@ mod tests {
             allowed: Allowed {
                 traces: false,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -646,6 +793,7 @@ mod tests {
             allowed: Allowed {
                 traces: true,
                 host_metrics: false,
+                kubernetes: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),

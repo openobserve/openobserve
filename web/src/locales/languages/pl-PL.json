@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Zarządzana baza danych"
+            "managed_db": "Zarządzana baza danych",
+            "pod": "Pod",
+            "workload": "Obciążenie",
+            "k8s_node": "Węzeł Kubernetes"
           },
+          "cluster": "Klaster: {value}",
+          "namespace": "Przestrzeń nazw: {value}",
+          "controller": "Kontroler: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} dodatkowy niezdrowy lub zakotwiczony pod nie jest wyświetlany | {count} dodatkowych niezdrowych lub zakotwiczonych podów nie jest wyświetlanych",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instancja",
@@ -20234,7 +20247,10 @@
         "tool": "Narzędzia",
         "model": "Modele",
         "host": "Hosty",
-        "managed_db": "Zarządzane bazy danych"
+        "managed_db": "Zarządzane bazy danych",
+        "pod": "Pody",
+        "workload": "Obciążenia",
+        "k8s_node": "Węzły Kubernetes"
       },
       "loading": "Ładowanie grafu usług...",
       "retry": "Ponów",
