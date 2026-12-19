@@ -37,7 +37,7 @@ export const ToString = (o: any) => {
 };
 
 export const byString = (o: any, s: string) => {
-  if (s == undefined) {
+  if (s == undefined || o === null || typeof o !== "object") {
     return "";
   }
   if (s in o) {
@@ -51,20 +51,24 @@ export const byString = (o: any, s: string) => {
   // eg.2, o = {"a1.b1": "1234", "a1":"233", "a2":"334"}, s = "a1.b1"
   // eg.3, o = {"a1.b1": {"c1": "123"}, "a1":"233", "a2":"334"}, s = "a1.b1.c1"
   // eg.4, o = {"a1": [{"b1":"12", "b2":"222"}], "a2":"334"}, s = "a1"
-  for (let i = 0, n = a.length; i < n; ++i) {
+  for (let i = 0, n = a.length; i < n;) {
+    if (o === null || typeof o !== "object") {
+      return "";
+    }
     let flag = false;
     for (let j = n; j > i; j--) {
       // Priority matching (longest)
       const key = a.slice(i, j).join(".");
-      if (typeof o == "object" && key in o) {
+      if (key in o) {
         o = o[key];
+        i = j;
         flag = true;
         break;
       }
     }
 
-    if (flag == false) {
-      o = "";
+    if (!flag) {
+      return "";
     }
   }
   return ToString(o);
