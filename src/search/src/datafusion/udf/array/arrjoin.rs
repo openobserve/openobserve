@@ -49,7 +49,6 @@ pub static ARR_JOIN_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arrjoin function for datafusion
 pub fn arr_join_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arrjoin");
     if args.len() != 2 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(
