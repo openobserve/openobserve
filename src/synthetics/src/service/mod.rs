@@ -249,4 +249,42 @@ mod tests {
             "run_synthetic_now resets region-local state only"
         );
     }
+
+    /// A folder row written without its OpenFGA tuples is never registered
+    /// afterwards, because every later create finds the row and skips them. So
+    /// the raw table write lives only in `create_default_synthetics_folder`.
+    #[test]
+    fn folders_are_only_created_where_they_are_registered_in_openfga() {
+        // Assembled at runtime, or this line would count as a call itself.
+        let raw_create = ["folders::", "get_or_create("].concat();
+        let module = include_str!("mod.rs");
+
+        let calls: usize = [
+            module,
+            include_str!("checks.rs"),
+            include_str!("composition.rs"),
+            include_str!("composition_lock.rs"),
+            include_str!("crypto.rs"),
+            include_str!("locations.rs"),
+            include_str!("runs.rs"),
+            include_str!("tokens.rs"),
+            include_str!("variables.rs"),
+        ]
+        .iter()
+        .map(|source| source.matches(&raw_create).count())
+        .sum();
+        assert_eq!(
+            calls, 1,
+            "create folders through create_default_synthetics_folder"
+        );
+
+        let start = module
+            .find("pub async fn create_default_synthetics_folder")
+            .expect("create_default_synthetics_folder moved");
+        let end = start + module[start..].find("\n}\n").expect("function end");
+        assert!(
+            module[start..end].contains(&raw_create),
+            "the one raw folder write must be the registering one"
+        );
+    }
 }

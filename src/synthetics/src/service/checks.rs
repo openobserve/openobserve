@@ -527,17 +527,11 @@ pub async fn move_synthetics(
     let conn = get_orm_client_rw().await;
 
     // Resolve slug → KSUID PK. Auto-create the default folder when necessary,
-    // matching the behaviour of create_synthetic.
+    // matching the behaviour of create_synthetic. It must go through
+    // create_default_synthetics_folder: a folder row created without its
+    // OpenFGA tuples stays unregistered, as later creates find it and skip them.
     let dst_pk = if dst_folder_id == DEFAULT_FOLDER {
-        let folder = Folder {
-            folder_id: DEFAULT_FOLDER.to_owned(),
-            name: "default".to_owned(),
-            description: "default".to_owned(),
-            icon: None,
-        };
-        folders::get_or_create(org_id, folder, FolderType::Synthetics)
-            .await
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        create_default_synthetics_folder(org_id).await?;
         folders::get_pk_by_name(org_id, DEFAULT_FOLDER, FolderType::Synthetics)
             .await
             .map_err(|e| anyhow::anyhow!(e.to_string()))?
