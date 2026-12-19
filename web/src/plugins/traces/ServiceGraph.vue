@@ -1114,6 +1114,17 @@ export default defineComponent({
       return hoverEdges;
     };
 
+    // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
+    const drawnBends = computed(() => {
+      const bends = new Map<string, number>();
+      if (!overlayDraw.value) return bends;
+      for (const link of chartData.value.options?.series?.[0]?.links ?? []) {
+        const bend = link.lineStyle?.curveness;
+        if (bend && !link.is_incident_link) bends.set(`${link.source}|||${link.target}`, bend);
+      }
+      return bends;
+    });
+
     const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
       if (!chart) return false;
@@ -1123,13 +1134,7 @@ export default defineComponent({
       if (resolvedVizType.value !== "graph") return false;
 
       const badges = overlayDraw.value?.badges;
-      const drawn = overlayDraw.value ? (chartData.value.options?.series?.[0]?.links ?? []) : [];
-      // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
-      const bends = new Map<string, number>(
-        drawn
-          .filter((link: any) => !link.is_incident_link)
-          .map((link: any) => [`${link.source}|||${link.target}`, link.lineStyle?.curveness ?? 0]),
-      );
+      const bends = drawnBends.value;
       const links: unknown[] = hoverLinks(
         dedupedHoverEdges(),
         hoveredNodeId,
@@ -1138,6 +1143,7 @@ export default defineComponent({
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {
+        const drawn = chartData.value.options?.series?.[0]?.links ?? [];
         links.push(...drawn.filter((link: any) => link.is_incident_link));
       }
       chart.setOption({ series: [{ links }] }, { notMerge: false, lazyUpdate: false });
