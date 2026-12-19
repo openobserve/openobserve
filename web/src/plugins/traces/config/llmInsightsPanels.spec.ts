@@ -192,8 +192,11 @@ describe("renderPanelSql", () => {
 });
 
 describe("cost and token trends add up to the tiles", () => {
-  const render = (id: string) =>
-    renderPanelSql(LLM_INSIGHTS_PANELS.find((p) => p.id === id)!.query.sql, {
+  const render = (id: string, includeAgentOnly = false) => {
+    const panel = LLM_INSIGHTS_PANELS.find((p) => p.id === id)!;
+    const template =
+      includeAgentOnly && panel.query.agentOnlySql ? panel.query.agentOnlySql : panel.query.sql;
+    return renderPanelSql(template, {
       stream: "s",
       startTime: 0,
       endTime: 1,
@@ -201,8 +204,9 @@ describe("cost and token trends add up to the tiles", () => {
       agentFilter: "gen_ai_agent_name = 'a'",
       unattributedLabel: "Unattributed",
     });
+  };
 
-  // Each branch reads only the spans that carry the usage columns it sums.
+  // Each agent-only fallback reads only the spans carrying the usage columns it sums.
   const usageSpans: Record<string, string> = {
     "cost-trend": "(gen_ai_usage_cost IS NOT NULL)",
     "token-trend":
@@ -210,20 +214,38 @@ describe("cost and token trends add up to the tiles", () => {
       "OR gen_ai_usage_total_tokens IS NOT NULL)",
   };
 
-  it("adds the traces whose cost is only on their agent spans as an Unattributed series", () => {
-    const sql = render("cost-trend");
-    expect(sql).toContain("UNION ALL");
-    expect(sql).toContain("'Unattributed' as model");
-    // Judged per trace (not per bucket), so a split trace never counts twice.
-    expect(sql).toContain("MIN(_timestamp) as first_ts");
-    expect(sql).toContain("GROUP BY trace_id HAVING");
-    // The agent scope applies to both halves.
-    expect(sql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(2);
+  it("uses flat single-pass SQL (no UNION ALL, no GROUP BY trace_id, no window) by default", () => {
+    const costSql = render("cost-trend");
+    expect(costSql).not.toContain("UNION ALL");
+    expect(costSql).not.toContain("GROUP BY trace_id");
+    expect(costSql).not.toContain("OVER (");
+    expect(costSql.match(/FROM "s"/g)).toHaveLength(1);
+    expect(costSql).toContain("histogram(_timestamp, '1 hour') as ts");
+    expect(costSql).toContain("GROUP BY ts, gen_ai_response_model");
+    expect(costSql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(1);
+
+    const tokenSql = render("token-trend");
+    expect(tokenSql).not.toContain("UNION ALL");
+    expect(tokenSql).not.toContain("GROUP BY trace_id");
+    expect(tokenSql).not.toContain("OVER (");
+    expect(tokenSql.match(/FROM "s"/g)).toHaveLength(1);
+    expect(tokenSql).toContain("histogram(_timestamp, '1 hour') as ts");
+    expect(tokenSql).toContain(
+      "WHERE gen_ai_operation_name IS NOT NULL AND (gen_ai_agent_name = 'a')",
+    );
+    expect(tokenSql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(1);
   });
 
-  it("sums the agent spans of an agent-only trace in both trends", () => {
+  it("preserves exact agent-only UNION ALL fallback in agentOnlySql for streams with agent-only usage", () => {
+    const costSql = render("cost-trend", true);
+    expect(costSql).toContain("UNION ALL");
+    expect(costSql).toContain("'Unattributed' as model");
+    expect(costSql).toContain("MIN(_timestamp) as first_ts");
+    expect(costSql).toContain("GROUP BY trace_id HAVING");
+    expect(costSql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(2);
+
     for (const id of ["cost-trend", "token-trend"]) {
-      const sql = render(id);
+      const sql = render(id, true);
       expect(sql).toContain(
         `FROM "s" WHERE trace_id IS NOT NULL AND ${usageSpans[id]} ` +
           `AND (gen_ai_agent_name = 'a') GROUP BY trace_id`,
@@ -232,13 +254,28 @@ describe("cost and token trends add up to the tiles", () => {
       expect(sql).not.toContain("MAX(CASE WHEN gen_ai_operation_name = 'invoke_agent'");
       expect(sql).not.toContain("JOIN");
     }
+
+    const tokenSql = render("token-trend", true);
+    expect(tokenSql).toContain("UNION ALL");
+    expect(tokenSql).toContain(
+      "gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_input_tokens",
+    );
+    expect(tokenSql).toContain(
+      "gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_output_tokens",
+    );
+    expect(tokenSql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(2);
   });
 
-  it("adds agent-span-only tokens to the token trend", () => {
-    const sql = render("token-trend");
-    expect(sql).toContain("UNION ALL");
-    expect(sql).toContain("gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_input_tokens");
-    expect(sql.match(/AND \(gen_ai_agent_name = 'a'\)/g)).toHaveLength(2);
+  it("scans the stream once per panel across all 6 default panels (zero UNION ALL)", () => {
+    let totalScans = 0;
+    for (const panel of LLM_INSIGHTS_PANELS) {
+      const sql = render(panel.id);
+      expect(sql, `panel ${panel.id} should not use UNION ALL`).not.toMatch(/\bUNION\s+ALL\b/i);
+      const scans = sql.match(/FROM "s"/g)?.length ?? 0;
+      expect(scans, `panel ${panel.id} FROM scan count`).toBe(1);
+      totalScans += scans;
+    }
+    expect(totalScans).toBe(LLM_INSIGHTS_PANELS.length);
   });
 });
 

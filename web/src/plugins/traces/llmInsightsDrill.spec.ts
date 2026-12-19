@@ -13,12 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   addSearchClause,
   equalsClause,
   loadTraceList,
+  MAX_INLINE_TRACE_IDS,
+  resolvedSearchFilterSql,
+  resolveSearchTraceIds,
   searchFilterSql,
+  searchTraceIdsSql,
   topTraceRows,
   traceCandidatesSql,
   traceListSql,
@@ -26,6 +30,7 @@ import {
   type TraceListSelection,
   whileCurrent,
 } from "./llmInsightsDrill";
+import { clearInsightsCaches } from "./llmInsightsCache";
 import { autoHistogramBucketMicros } from "./config/llmInsightsPanels";
 import { traceUsageSum } from "./llmAttribution";
 import { IncompleteSearchError } from "@/utils/searchComplete";
@@ -52,6 +57,218 @@ describe("insights search filter", () => {
 
   it("wraps a search with an OR so the clause narrows all of it", () => {
     expect(addSearchClause("a = 1 OR b = 2", "c = 3")).toBe("(a = 1 OR b = 2) and c = 3");
+  });
+});
+
+describe("insights search filter single-pass trace_id resolution", () => {
+  beforeEach(() => {
+    clearInsightsCaches();
+  });
+
+  it("builds a distinct trace_id lookup with limit + 1 to detect truncation", () => {
+    expect(searchTraceIdsSql("default", " gen_ai_response_model = 'gpt-4o' ")).toBe(
+      `SELECT DISTINCT trace_id FROM "default" WHERE trace_id IS NOT NULL ` +
+        `AND (gen_ai_response_model = 'gpt-4o') LIMIT ${MAX_INLINE_TRACE_IDS + 1}`,
+    );
+    expect(searchTraceIdsSql("default", "x = 1", 10)).toBe(
+      `SELECT DISTINCT trace_id FROM "default" WHERE trace_id IS NOT NULL AND (x = 1) LIMIT 11`,
+    );
+    expect(searchTraceIdsSql("default", "   ")).toBe("");
+  });
+
+  it("formats resolved trace IDs safely and escapes adversarial SQL-injection payloads", () => {
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: [] })).toBe("1=0");
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: ["t1", "t2"] })).toBe(
+      "trace_id IN ('t1','t2')",
+    );
+    const adversarial = resolvedSearchFilterSql("default", "x = 1", {
+      traceIds: ["' OR 1=1 --", "a\\' OR 1=1 --"],
+    });
+    expect(adversarial).toBe("trace_id IN (''' OR 1=1 --',('a\\' || ''' OR 1=1 --'))");
+    expect(adversarial).not.toContain("IN (' OR 1=1");
+  });
+
+  it("falls back to the subquery when trace IDs are null or exceed MAX_INLINE_TRACE_IDS", () => {
+    const expected = `trace_id IN (SELECT trace_id FROM "default" WHERE (x = 1))`;
+    expect(resolvedSearchFilterSql("default", "x = 1", null)).toBe(expected);
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: null })).toBe(expected);
+    const overCap = Array.from({ length: MAX_INLINE_TRACE_IDS + 1 }, (_, i) => `t${i}`);
+    expect(resolvedSearchFilterSql("default", "x = 1", { traceIds: overCap })).toBe(expected);
+  });
+
+  it("deduplicates concurrent resolutions for the same scope+window and caches the result", async () => {
+    const deferred = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const run = vi.fn(() => deferred.promise);
+    const base = {
+      org: "org-1",
+      stream: "default",
+      startTime: 1_700_000_000_000_000,
+      endTime: 1_700_001_000_000_000,
+      search: "user_id = 'u1'",
+      run,
+    };
+
+    const p1 = resolveSearchTraceIds(base);
+    const p2 = resolveSearchTraceIds(base);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    deferred.resolve([{ trace_id: "t1" }, { trace_id: "t2" }, { trace_id: "t1" }]);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual({ traceIds: ["t1", "t2"] });
+    expect(r2).toEqual({ traceIds: ["t1", "t2"] });
+
+    // Subsequent call for the same scope+window hits the cache without running again.
+    const r3 = await resolveSearchTraceIds(base);
+    expect(r3).toEqual({ traceIds: ["t1", "t2"] });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to null when server returns more than MAX_INLINE_TRACE_IDS rows or errors", async () => {
+    const truncatedRows = Array.from({ length: MAX_INLINE_TRACE_IDS + 1 }, (_, i) => ({
+      trace_id: `t${i}`,
+    }));
+    const runTruncated = vi.fn(async () => truncatedRows);
+    const truncated = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "x = 1",
+      run: runTruncated,
+    });
+    expect(truncated).toEqual({ traceIds: null });
+
+    const runError = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const errored = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "y = 2",
+      run: runError,
+    });
+    expect(errored).toEqual({ traceIds: null });
+    // Errors are not cached so a subsequent retry can succeed.
+    const retry = await resolveSearchTraceIds({
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "y = 2",
+      run: vi.fn(async () => [{ trace_id: "recovered" }]),
+    });
+    expect(retry).toEqual({ traceIds: ["recovered"] });
+  });
+
+  it("respects per-caller AbortSignal and generation cache fencing on clearInsightsCaches", async () => {
+    let innerSignal: AbortSignal | undefined;
+    const deferred = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const run = vi.fn((_sql: string, signal: AbortSignal) => {
+      innerSignal = signal;
+      return deferred.promise;
+    });
+    const c1 = new AbortController();
+    const c2 = new AbortController();
+    const base = {
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "z = 1",
+      run,
+    };
+
+    const p1 = resolveSearchTraceIds({ ...base, signal: c1.signal });
+    const p2 = resolveSearchTraceIds({ ...base, signal: c2.signal });
+    // Aborting one waiter must not cancel the shared query while another waiter is active.
+    c1.abort();
+    await expect(p1).rejects.toMatchObject({ name: "AbortError" });
+    expect(innerSignal?.aborted).toBe(false);
+
+    // Clearing insights caches bumps generation and aborts in-flight lookups immediately.
+    clearInsightsCaches();
+    expect(innerSignal?.aborted).toBe(true);
+    await expect(p2).rejects.toMatchObject({ name: "AbortError" });
+    deferred.resolve([{ trace_id: "stale" }]);
+
+    // The stale resolution must not have been written into the cleared cache.
+    const freshRun = vi.fn(async () => [{ trace_id: "fresh" }]);
+    const fresh = await resolveSearchTraceIds({ ...base, run: freshRun });
+    expect(fresh).toEqual({ traceIds: ["fresh"] });
+    expect(freshRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents a slow superseded lookup from overwriting a newer forced refresh in cache", async () => {
+    const slow = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const fast = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const base = {
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "k = 1",
+    };
+
+    const pSlow = resolveSearchTraceIds({ ...base, run: () => slow.promise });
+    const pFast = resolveSearchTraceIds({ ...base, force: true, run: () => fast.promise });
+
+    fast.resolve([{ trace_id: "fresh" }]);
+    expect(await pFast).toEqual({ traceIds: ["fresh"] });
+
+    slow.resolve([{ trace_id: "stale" }]);
+    await pSlow;
+
+    const verifyRun = vi.fn(async () => [{ trace_id: "unexpected" }]);
+    expect(await resolveSearchTraceIds({ ...base, run: verifyRun })).toEqual({
+      traceIds: ["fresh"],
+    });
+    expect(verifyRun).not.toHaveBeenCalled();
+  });
+
+  it("aborts displaced forced-refresh entries as well as the latest entry on clearInsightsCaches", async () => {
+    const signals: AbortSignal[] = [];
+    const slow1 = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const slow2 = Promise.withResolvers<Array<{ trace_id: string }>>();
+    const base = {
+      org: "org-1",
+      stream: "default",
+      startTime: 100,
+      endTime: 200,
+      search: "disp = 1",
+    };
+
+    const p1 = resolveSearchTraceIds({
+      ...base,
+      run: (_sql, signal) => {
+        signals.push(signal);
+        return slow1.promise;
+      },
+    });
+    const p2 = resolveSearchTraceIds({
+      ...base,
+      force: true,
+      run: (_sql, signal) => {
+        signals.push(signal);
+        return slow2.promise;
+      },
+    });
+    expect(signals).toHaveLength(2);
+
+    clearInsightsCaches();
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(true);
+    await expect(p1).rejects.toMatchObject({ name: "AbortError" });
+    await expect(p2).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("keys cache on exact startTime and endTime rather than minute buckets", async () => {
+    const run = vi.fn(async () => [{ trace_id: "t1" }]);
+    const base = { org: "org-1", stream: "default", search: "m = 1", run };
+    await resolveSearchTraceIds({ ...base, startTime: 60_000_000, endTime: 120_000_000 });
+    await resolveSearchTraceIds({ ...base, startTime: 60_001_000, endTime: 120_001_000 });
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

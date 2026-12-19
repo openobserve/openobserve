@@ -23,10 +23,18 @@ import {
   type LLMPanelDef,
 } from "./config/llmInsightsPanels";
 import { ATTRIBUTION_COLUMNS, traceUsageSum } from "./llmAttribution";
-import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
+import { sqlIn, sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 import { LLM_EVENT_TIME_FORMAT } from "@/utils/llmUtils";
+import {
+  onInsightsCacheClear,
+  searchTraceIdsCache,
+  type ResolvedSearchTraceIds,
+} from "./llmInsightsCache";
+import { isCancelledRequest } from "./composables/useLLMStreamQuery";
+
+export type { ResolvedSearchTraceIds };
 
 /** A clicked chart point: the series value and, on a time axis, the bucket start (µs). */
 export interface LLMPanelDrill {
@@ -52,9 +60,204 @@ export function addSearchClause(search: string, clause: string): string {
   return /\bor\b/i.test(q) ? `(${q}) and ${clause}` : `${q} and ${clause}`;
 }
 
+/** Cap inline trace_id literals so DataFusion planning stays fast; above this fall back to subquery. */
+export const MAX_INLINE_TRACE_IDS = 500;
+
 export function searchFilterSql(stream: string, search: string): string {
   const q = search.trim();
   return q ? `trace_id IN (SELECT trace_id FROM ${quoteStream(stream)} WHERE (${q}))` : "";
+}
+
+/** Single-pass distinct trace_id lookup (limit + 1 detects truncation for safe subquery fallback). */
+export function searchTraceIdsSql(
+  stream: string,
+  search: string,
+  limit = MAX_INLINE_TRACE_IDS,
+): string {
+  const q = search.trim();
+  if (!q) return "";
+  return `SELECT DISTINCT trace_id FROM ${quoteStream(stream)} WHERE trace_id IS NOT NULL AND (${q}) LIMIT ${limit + 1}`;
+}
+
+/** Inline trace_id IN list when resolved under cap; falls back to searchFilterSql otherwise. */
+export function resolvedSearchFilterSql(
+  stream: string,
+  search: string,
+  resolved?: ResolvedSearchTraceIds | null,
+): string {
+  const q = search.trim();
+  if (!q) return "";
+  if (!resolved || resolved.traceIds === null || resolved.traceIds.length > MAX_INLINE_TRACE_IDS) {
+    return searchFilterSql(stream, q);
+  }
+  return sqlIn("trace_id", resolved.traceIds);
+}
+
+/** Exact-window cache key so moving start/end within a minute never reuses another window's IDs. */
+export function searchTraceIdsCacheKey(
+  org: string,
+  stream: string,
+  startTime: number,
+  endTime: number,
+  search: string,
+): string {
+  return `${org}::${stream}::${search.trim()}::${startTime}-${endTime}`;
+}
+
+export interface ResolveSearchTraceIdsParams {
+  org: string;
+  stream: string;
+  startTime: number;
+  endTime: number;
+  search: string;
+  force?: boolean;
+  signal?: AbortSignal;
+  run: (sql: string, signal: AbortSignal) => Promise<Array<{ trace_id?: unknown }>>;
+}
+
+interface InFlightSearchEntry {
+  id: number;
+  generation: number;
+  promise: Promise<ResolvedSearchTraceIds>;
+  controller: AbortController;
+  waiters: number;
+}
+
+let inFlightSearchEntrySeq = 0;
+const inFlightSearchTraceIds = new Map<string, InFlightSearchEntry>();
+// Tracks displaced forced-refresh entries too so cache purge aborts every live lookup.
+const allInFlightSearchEntries = new Set<InFlightSearchEntry>();
+
+export function clearInFlightSearchTraceIds(): void {
+  const entries = [...allInFlightSearchEntries];
+  allInFlightSearchEntries.clear();
+  inFlightSearchTraceIds.clear();
+  for (const entry of entries) {
+    entry.controller.abort();
+  }
+}
+
+onInsightsCacheClear(clearInFlightSearchTraceIds);
+
+function abortError(): Error {
+  return Object.assign(new Error("Aborted"), { name: "AbortError" });
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(abortError());
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/** Resolves matching trace IDs once per stream+window+q; returns { traceIds: null } on cap or error. */
+export async function resolveSearchTraceIds(
+  params: ResolveSearchTraceIdsParams,
+): Promise<ResolvedSearchTraceIds> {
+  const q = params.search.trim();
+  if (!q || !params.stream) return { traceIds: [] };
+  if (params.signal?.aborted) throw abortError();
+  const key = searchTraceIdsCacheKey(
+    params.org,
+    params.stream,
+    params.startTime,
+    params.endTime,
+    q,
+  );
+  if (!params.force) {
+    const cached = searchTraceIdsCache.get(key);
+    if (cached !== undefined) return cached;
+  }
+
+  const cacheGen = searchTraceIdsCache.getGeneration();
+  let entry = !params.force ? inFlightSearchTraceIds.get(key) : undefined;
+  if (!entry || entry.generation !== cacheGen) {
+    const sql = searchTraceIdsSql(params.stream, q, MAX_INLINE_TRACE_IDS);
+    const controller = new AbortController();
+    const id = ++inFlightSearchEntrySeq;
+    const canCommitCache = () =>
+      !controller.signal.aborted &&
+      inFlightSearchTraceIds.get(key)?.id === id &&
+      searchTraceIdsCache.getGeneration() === cacheGen;
+
+    const created: InFlightSearchEntry = {
+      id,
+      generation: cacheGen,
+      controller,
+      waiters: 0,
+      promise: raceWithAbort(params.run(sql, controller.signal), controller.signal)
+        .then((hits): ResolvedSearchTraceIds => {
+          if (!Array.isArray(hits) || hits.length > MAX_INLINE_TRACE_IDS) {
+            const truncated: ResolvedSearchTraceIds = { traceIds: null };
+            if (canCommitCache()) searchTraceIdsCache.set(key, truncated, cacheGen);
+            return truncated;
+          }
+          const unique = new Set<string>();
+          for (const row of hits) {
+            if (typeof row?.trace_id === "string" && row.trace_id.length > 0) {
+              unique.add(row.trace_id);
+              if (unique.size > MAX_INLINE_TRACE_IDS) {
+                const truncated: ResolvedSearchTraceIds = { traceIds: null };
+                if (canCommitCache()) searchTraceIdsCache.set(key, truncated, cacheGen);
+                return truncated;
+              }
+            }
+          }
+          const resolved: ResolvedSearchTraceIds = { traceIds: [...unique] };
+          if (canCommitCache()) searchTraceIdsCache.set(key, resolved, cacheGen);
+          return resolved;
+        })
+        .catch((err: unknown): ResolvedSearchTraceIds => {
+          if (controller.signal.aborted || isCancelledRequest(err)) {
+            throw err;
+          }
+          return { traceIds: null };
+        })
+        .finally(() => {
+          allInFlightSearchEntries.delete(created);
+          if (inFlightSearchTraceIds.get(key)?.id === id) {
+            inFlightSearchTraceIds.delete(key);
+          }
+        }),
+    };
+    allInFlightSearchEntries.add(created);
+    inFlightSearchTraceIds.set(key, created);
+    entry = created;
+  }
+
+  const active = entry;
+  active.waiters++;
+  const onCallerAbort = () => {
+    active.waiters--;
+    if (active.waiters <= 0) {
+      allInFlightSearchEntries.delete(active);
+      if (inFlightSearchTraceIds.get(key)?.id === active.id) {
+        inFlightSearchTraceIds.delete(key);
+      }
+      active.controller.abort();
+    }
+  };
+  params.signal?.addEventListener("abort", onCallerAbort, { once: true });
+  try {
+    return await raceWithAbort(active.promise, params.signal);
+  } finally {
+    params.signal?.removeEventListener("abort", onCallerAbort);
+    if (!params.signal?.aborted) {
+      active.waiters--;
+    }
+  }
 }
 
 /** What a click selected: a series value, errored traces, or both, in a time range (µs). */

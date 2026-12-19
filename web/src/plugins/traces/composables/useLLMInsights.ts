@@ -25,10 +25,10 @@ import {
   llmCallUsageSum,
   usageSpanFilter,
 } from "../config/llmInsightsPanels";
-import { traceUsageSum } from "../llmAttribution";
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import { cancelQueriesOnServer, streamQueryError } from "./useLLMStreamQuery";
 import { createStreamingHits } from "@/utils/traces/streamingHits";
+import { IncompleteSearchError, searchFailed } from "@/utils/searchComplete";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
 
@@ -98,11 +98,11 @@ export function useLLMInsights() {
     errorRate: [],
   });
   const loading = ref(false);
-  // Separate flag for the P95 card — it rides its own whole-window query, so
-  // the rest of the strip (histogram-backed) never blocks on it.
   const p95Loading = ref(false);
-  // The P95 query failed: the card shows "—" instead of a fake 0.
+  // Set when combined counts+P95 fails and the non-P95 fallback succeeds.
   const p95Unavailable = ref(false);
+  // True when the current window contains agent-span-only usage (gates panel UNION ALL fallback).
+  const hasAgentOnlyUsage = ref(false);
   const error = ref<string | null>(null);
   const hasLoadedOnce = ref(false);
   const availableStreams = ref<string[]>([]);
@@ -156,6 +156,9 @@ export function useLLMInsights() {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
       const hitsStep = createStreamingHits();
+      let streamingAggs = false;
+      let awaitingPartitionHits = false;
+      let incomplete = false;
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -180,20 +183,38 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
+            if (searchFailed(response?.content?.results)) incomplete = true;
             const step = hitsStep(response);
+            const frameStreamingAggs = !!(
+              response?.content?.streaming_aggs ?? response?.content?.results?.streaming_aggs
+            );
+            streamingAggs ||= frameStreamingAggs;
+            if (response?.type === "search_response_metadata") {
+              awaitingPartitionHits = true;
+              return;
+            }
             // Ignore non-hits frames (e.g. metadata repeating cached hits) to avoid double counting.
             if (response?.type && response.type !== "search_response_hits") return;
             const hits: any[] = response.content?.results?.hits || [];
-            if (hits.length > 0) onData(hits, step === "replace");
+            // An authoritative empty replacement under streaming_aggs clears earlier partition rows.
+            const emptyReplace =
+              hits.length === 0 && streamingAggs && (awaitingPartitionHits || frameStreamingAggs);
+            if (streamingAggs && awaitingPartitionHits) awaitingPartitionHits = false;
+            const replace = step === "replace" || emptyReplace;
+            if (hits.length > 0 || replace) onData(hits, replace);
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
             reject(streamQueryError(response));
           },
-          complete: () => {
+          complete: (_payload?: any, end?: StreamEnd) => {
             settleCancelled.delete(traceId);
             activeTraceIds = activeTraceIds.filter((t) => t !== traceId);
+            if (incomplete || end?.partial === true) {
+              reject(new IncompleteSearchError("Incomplete stream search"));
+              return;
+            }
             resolve();
           },
           reset: () => {},
@@ -202,33 +223,7 @@ export function useLLMInsights() {
     });
   }
 
-  // Own query because percentiles don't add across buckets. LLM calls only;
-  // child/tool spans would drag the tail down.
-  async function fetchLatency(
-    streamName: string,
-    startTime: number,
-    endTime: number,
-    agent?: GenAiAgentListItem | null,
-    extraFilter = "",
-  ): Promise<number> {
-    const sql = compactSql(`
-      SELECT
-        COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration
-      FROM ${quoteStream(streamName)}
-      ${scopeWhere(agent, streamName, extraFilter, LLM_SPAN_FILTER)}
-    `);
-
-    let p95 = 0;
-    await executeQuery(sql, streamName, startTime, endTime, (hits) => {
-      p95 = Number(hits[0].p95_duration) || 0;
-    });
-    return p95;
-  }
-
-  /**
-   * Totals use whole-window queries since distinct counts aren't additive across buckets.
-   * A trace counts when it has an LLM span; usage is summed per trace over the spans carrying it.
-   */
+  /** Totals use whole-window counts/p95 since distinct counts and percentiles don't add across buckets. */
   async function fetchSummary(
     streamName: string,
     startTime: number,
@@ -236,9 +231,15 @@ export function useLLMInsights() {
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
     costStatusTracked = false,
-  ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
-    // One size must cover every bucket — there's no pagination here. 10_000
-    // is a wide margin (even a 1-year window at a coarse interval stays under).
+    includeLatency = true,
+    isLatest: () => boolean = () => true,
+  ): Promise<{
+    totals: LLMKPI;
+    series: LLMSparklineSeries;
+    p95Failed: boolean;
+    hasAgentOnlyUsage: boolean;
+  }> {
+    // One size must cover every bucket — there's no pagination here.
     const size = 10_000;
 
     const stream = quoteStream(streamName);
@@ -247,10 +248,11 @@ export function useLLMInsights() {
     const where = (spans: string) => scopeWhere(agent, streamName, extraFilter, spans);
     const [tokens, cost] = ["gen_ai_usage_total_tokens", "gen_ai_usage_cost"];
     const usageSpans = usageSpanFilter([tokens, cost]);
-    // Agent attributes sit on every span of an agent trace (the integration contract, as Sessions assumes),
-    // so an errored child span is an LLM span and errors count from the same rows as traces.
     const errored = `span_status = 'ERROR' AND ${LLM_SPAN_FILTER}`;
     // One scan and no subquery, so it stays on the streaming-aggregation path; agentSql adds the rest.
+    const approxClause = costStatusTracked
+      ? `, COUNT(*) FILTER (WHERE gen_ai_usage_cost_status = 'approximate' AND ${usageSpans}) as approximate_spans`
+      : "";
     const mainSql = compactSql(`
       SELECT
         histogram(_timestamp) as ts,
@@ -259,7 +261,7 @@ export function useLLMInsights() {
         approx_distinct(trace_id) FILTER (WHERE ${errored}) as error_count,
         ${llmCallUsageSum(tokens)} as llm_tokens,
         ${llmCallUsageSum(cost)} as llm_cost,
-        COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE ${LLM_SPAN_FILTER}), 0) as p95_duration
+        COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE ${LLM_SPAN_FILTER}), 0) as p95_duration${approxClause}
       FROM ${stream}
       ${where(`(${LLM_SPAN_FILTER} OR ${usageSpans})`)}
       GROUP BY ts
@@ -280,31 +282,27 @@ export function useLLMInsights() {
       GROUP BY ts
       ORDER BY ts
     `);
-    const countsSql = compactSql(`
+    const countsBaseSql = compactSql(`
       SELECT
         approx_distinct(trace_id) as trace_count,
         approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count
       FROM ${stream}
       ${where(LLM_SPAN_FILTER)}
     `);
-    // A span without usage adds nothing to its trace's sums, so the grouping never reads it.
-    const usageSql = compactSql(`
-      SELECT
-        SUM(tokens) as total_tokens,
-        SUM(cost) as total_cost${costStatusTracked ? ", SUM(approximate) as approximate_spans" : ""}
-      FROM (
-        SELECT trace_id,
-          ${traceUsageSum(tokens)} as tokens,
-          ${traceUsageSum(cost)} as cost${costStatusTracked ? ", COUNT(*) FILTER (WHERE gen_ai_usage_cost_status = 'approximate') as approximate" : ""}
-        FROM ${stream}
-        ${where(usageSpans)}
-        GROUP BY trace_id
-      )
-    `);
+    const countsSql = includeLatency
+      ? compactSql(`
+          SELECT
+            approx_distinct(trace_id) as trace_count,
+            approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count,
+            COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration
+          FROM ${stream}
+          ${where(LLM_SPAN_FILTER)}
+        `)
+      : countsBaseSql;
 
     const buckets: Record<string, unknown>[] = [];
     const agentByTs = new Map<unknown, { tokens: number; cost: number }>();
-    const totals = {
+    const totals: LLMKPI = {
       requestCount: 0,
       traceCount: 0,
       errorCount: 0,
@@ -312,7 +310,10 @@ export function useLLMInsights() {
       totalCost: 0,
       approximateSpans: 0,
       costStatusTracked,
+      p95DurationMicros: 0,
     };
+    let p95Failed = false;
+    let siblingFailed = false;
 
     const histogram = executeQuery(
       mainSql,
@@ -325,15 +326,34 @@ export function useLLMInsights() {
         buckets.push(...hits);
       },
       size,
-    );
-    const counts = executeQuery(countsSql, streamName, startTime, endTime, (hits) => {
-      totals.traceCount = Number(hits[0].trace_count) || 0;
-      totals.errorCount = Number(hits[0].error_count) || 0;
+    ).catch((err) => {
+      siblingFailed = true;
+      throw err;
     });
-    const usage = executeQuery(usageSql, streamName, startTime, endTime, (hits) => {
-      totals.totalTokens = Number(hits[0].total_tokens) || 0;
-      totals.totalCost = Number(hits[0].total_cost) || 0;
-      totals.approximateSpans = Number(hits[0].approximate_spans) || 0;
+    let countTotals = { traceCount: 0, errorCount: 0, p95DurationMicros: 0 };
+    const counts = executeQuery(countsSql, streamName, startTime, endTime, (hits, replace) => {
+      if (replace) countTotals = { traceCount: 0, errorCount: 0, p95DurationMicros: 0 };
+      if (!hits.length) return;
+      countTotals.traceCount = Number(hits[0].trace_count) || 0;
+      countTotals.errorCount = Number(hits[0].error_count) || 0;
+      if (includeLatency) {
+        countTotals.p95DurationMicros = Number(hits[0].p95_duration) || 0;
+      }
+    }).catch(async (err) => {
+      // Degrade only P95 when the combined counts+P95 scan fails while the rest of the strip succeeds.
+      if (!includeLatency || !isLatest() || siblingFailed) throw err;
+      const retryTotals = { traceCount: 0, errorCount: 0, p95DurationMicros: 0 };
+      await executeQuery(countsBaseSql, streamName, startTime, endTime, (hits, replace) => {
+        if (replace) {
+          retryTotals.traceCount = 0;
+          retryTotals.errorCount = 0;
+        }
+        if (!hits.length) return;
+        retryTotals.traceCount = Number(hits[0].trace_count) || 0;
+        retryTotals.errorCount = Number(hits[0].error_count) || 0;
+      });
+      p95Failed = true;
+      countTotals = retryTotals;
     });
     const agentParts = executeQuery(
       agentSql,
@@ -351,8 +371,14 @@ export function useLLMInsights() {
         }
       },
       size,
-    );
-    await Promise.all([histogram, counts, usage, agentParts]);
+    ).catch((err) => {
+      siblingFailed = true;
+      throw err;
+    });
+    await Promise.all([histogram, counts, agentParts]);
+    totals.traceCount = countTotals.traceCount;
+    totals.errorCount = countTotals.errorCount;
+    totals.p95DurationMicros = countTotals.p95DurationMicros;
 
     const series: LLMSparklineSeries = {
       cost: [],
@@ -365,17 +391,29 @@ export function useLLMInsights() {
       const parts = agentByTs.get(row.ts);
       const traceCount = Number(row.trace_count) || 0;
       const errorCount = Number(row.error_count) || 0;
+      const llmTokens = Number(row.llm_tokens) || 0;
+      const llmCost = Number(row.llm_cost) || 0;
 
-      series.tokens.push((Number(row.llm_tokens) || 0) + (parts?.tokens ?? 0));
-      series.cost.push((Number(row.llm_cost) || 0) + (parts?.cost ?? 0));
+      series.tokens.push(llmTokens + (parts?.tokens ?? 0));
+      series.cost.push(llmCost + (parts?.cost ?? 0));
       series.traces.push(traceCount);
       series.p95Micros.push(Number(row.p95_duration) || 0);
       series.errorRate.push(traceCount > 0 ? (errorCount / traceCount) * 100 : 0);
 
       totals.requestCount += Number(row.request_count) || 0;
+      totals.totalTokens += llmTokens;
+      totals.totalCost += llmCost;
+      totals.approximateSpans =
+        (totals.approximateSpans ?? 0) + (Number(row.approximate_spans) || 0);
+    }
+    let foundAgentOnly = false;
+    for (const parts of agentByTs.values()) {
+      totals.totalTokens += parts.tokens;
+      totals.totalCost += parts.cost;
+      if (parts.tokens > 0 || parts.cost > 0) foundAgentOnly = true;
     }
 
-    return { totals, series };
+    return { totals, series, p95Failed, hasAgentOnlyUsage: foundAgentOnly };
   }
 
   async function fetchAll(
@@ -386,7 +424,11 @@ export function useLLMInsights() {
     extraFilter = "",
     costStatusTracked = false,
     options?: { includeLatency?: boolean },
-  ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
+  ): Promise<{
+    kpi: LLMKPI;
+    sparklines: LLMSparklineSeries;
+    hasAgentOnlyUsage: boolean;
+  } | null> {
     if (!streamName || !startTime || !endTime) return null;
     const includeLatency = options?.includeLatency ?? true;
     const seq = ++fetchSeq;
@@ -398,79 +440,64 @@ export function useLLMInsights() {
     p95Unavailable.value = false;
     error.value = null;
 
-    // The returned snapshot (KPI cache) is built from these, never from the shared refs.
-    const own: {
-      summary?: { totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries };
-      p95: number;
-      p95Failed?: boolean;
-    } = { p95: 0 };
+    // The returned snapshot (KPI cache) is built from this, never from the shared refs.
+    let summary:
+      | {
+          totals: LLMKPI;
+          series: LLMSparklineSeries;
+          p95Failed: boolean;
+          hasAgentOnlyUsage: boolean;
+        }
+      | undefined;
 
-    // Resolves independently of P95 so the strip never waits on the slower query.
-    const summaryPromise = fetchSummary(
-      streamName,
-      startTime,
-      endTime,
-      agent,
-      extraFilter,
-      costStatusTracked,
-    )
-      .then((summary) => {
-        own.summary = summary;
-        if (!isLatest()) return;
-        const { totals, series } = summary;
-        sparklines.value = series;
-        // Preserve whatever the (independent) P95 query has set so far — it's
-        // patched into `p95DurationMicros` separately when it resolves.
-        kpi.value = {
-          ...EMPTY_KPI,
-          ...totals,
-          p95DurationMicros: kpi.value.p95DurationMicros,
-        };
-        hasLoadedOnce.value = true;
-      })
-      .catch((e: any) => {
-        if (!isLatest()) return;
-        error.value = e?.message || gt("traces.failedToFetchLlmInsights");
-        console.error("LLM Insights summary fetch error:", e);
-      })
-      .finally(() => {
-        if (isLatest()) loading.value = false;
-      });
+    try {
+      summary = await fetchSummary(
+        streamName,
+        startTime,
+        endTime,
+        agent,
+        extraFilter,
+        costStatusTracked,
+        includeLatency,
+        isLatest,
+      );
+      if (!isLatest()) return null;
+      sparklines.value = summary.series;
+      kpi.value = { ...EMPTY_KPI, ...summary.totals };
+      p95Unavailable.value = summary.p95Failed;
+      hasAgentOnlyUsage.value = summary.hasAgentOnlyUsage;
+      hasLoadedOnce.value = true;
+    } catch (e: unknown) {
+      if (!isLatest()) return null;
+      const message = (e as { message?: string } | null)?.message;
+      error.value = message || gt("traces.failedToFetchLlmInsights");
+      console.error("LLM Insights summary fetch error:", e);
+    } finally {
+      if (isLatest()) {
+        loading.value = false;
+        p95Loading.value = false;
+      }
+    }
 
-    // Separate whole-window P95 with its own loader — skipped when callers discard it.
-    const p95Promise = includeLatency
-      ? fetchLatency(streamName, startTime, endTime, agent, extraFilter)
-          .then((p95DurationMicros) => {
-            own.p95 = p95DurationMicros;
-          })
-          .catch((e: any) => {
-            console.error("LLM Insights P95 fetch error:", e);
-            own.p95 = 0;
-            own.p95Failed = true;
-          })
-          .finally(() => {
-            if (!isLatest()) return;
-            kpi.value = { ...kpi.value, p95DurationMicros: own.p95 };
-            p95Unavailable.value = !!own.p95Failed;
-            p95Loading.value = false;
-          })
-      : Promise.resolve();
-
-    await Promise.all([summaryPromise, p95Promise]);
-    // Superseded or failed: nothing for the caller to cache.
-    if (!isLatest() || !own.summary) return null;
+    if (!isLatest() || !summary) return null;
     return {
-      kpi: { ...EMPTY_KPI, ...own.summary.totals, p95DurationMicros: own.p95 },
-      sparklines: own.summary.series,
+      kpi: { ...EMPTY_KPI, ...summary.totals },
+      sparklines: summary.series,
+      hasAgentOnlyUsage: summary.hasAgentOnlyUsage,
     };
   }
 
   /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
-  function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
+  function restore(snapshot: {
+    kpi: LLMKPI;
+    sparklines: LLMSparklineSeries;
+    hasAgentOnlyUsage?: boolean;
+  }) {
     fetchSeq++;
     abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
+    hasAgentOnlyUsage.value = !!snapshot.hasAgentOnlyUsage;
     error.value = null;
     loading.value = false;
     p95Loading.value = false;
@@ -484,6 +511,7 @@ export function useLLMInsights() {
     loading,
     p95Loading,
     p95Unavailable,
+    hasAgentOnlyUsage,
     error,
     hasLoadedOnce,
     availableStreams,

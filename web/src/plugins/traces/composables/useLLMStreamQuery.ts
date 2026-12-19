@@ -161,16 +161,37 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
      * backwards compatibility with LLM Insights; pass `"logs"` for log streams
      * (e.g. `_llm_scores`), `"metrics"` for metric streams, etc. */
     pageType: "traces" | "logs" | "metrics" = "traces",
-    /** `rejectIncomplete`: a partial or errored answer rejects with `IncompleteSearchError` instead of resolving. */
-    opts: { rejectIncomplete?: boolean } = {},
+    /** `rejectIncomplete`: reject partial/errored streams; `signal`: cancel only this query's traceId. */
+    queryOpts: { rejectIncomplete?: boolean; signal?: AbortSignal } = {},
   ): Promise<any[]> {
     return new Promise((resolve, reject) => {
+      if (queryOpts.signal?.aborted) {
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        return;
+      }
       const traceId = generateTraceContext().traceId;
+      const orgId = store.state.selectedOrganization.identifier;
       activeTraceIds.add(traceId);
+      let settled = false;
       let incomplete = false;
       let accumulated: any[] = [];
       const metadataHits: any[] = [];
       const step = createStreamingHits();
+
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        activeTraceIds.delete(traceId);
+        cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
+        if (opts.cancelOnServer) cancelQueriesOnServer(orgId, [traceId]);
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      };
+      queryOpts.signal?.addEventListener("abort", onAbort, { once: true });
+      const cleanup = () => {
+        settled = true;
+        activeTraceIds.delete(traceId);
+        queryOpts.signal?.removeEventListener("abort", onAbort);
+      };
 
       // SQL's own LIMIT becomes `size` so the backend doesn't scan more rows than needed.
       const size = querySize(sql);
@@ -194,10 +215,11 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
           pageType,
           searchType: "ui",
           traceId,
-          org_id: store.state.selectedOrganization.identifier,
+          org_id: orgId,
         },
         {
           data: (_payload: any, response: any) => {
+            if (settled) return;
             // Hits arrive on `search_response_hits` events; the preceding
             // `search_response_metadata` event can carry the same hits again
             // (e.g. cached results). Accumulating from both duplicates every
@@ -215,12 +237,14 @@ export function useLLMStreamQuery(opts: { cancelOnServer?: boolean } = {}) {
             }
           },
           error: (_payload: any, response: any) => {
-            activeTraceIds.delete(traceId);
+            if (settled) return;
+            cleanup();
             reject(streamQueryError(response));
           },
           complete: (_payload: any, end?: StreamEnd) => {
-            activeTraceIds.delete(traceId);
-            if (opts.rejectIncomplete && (incomplete || end?.partial === true)) {
+            if (settled) return;
+            cleanup();
+            if (queryOpts.rejectIncomplete && (incomplete || end?.partial === true)) {
               reject(new IncompleteSearchError("Incomplete stream search"));
               return;
             }

@@ -138,7 +138,7 @@ import {
   getDistinctSeriesColors,
 } from "@/utils/dashboard/colorPalette";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
-import { costAttributionCache, selectionKey } from "./llmInsightsCache";
+import { costAttributionCache, hasSearchFilterScope, selectionKey } from "./llmInsightsCache";
 import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import {
   ATTRIBUTION_ATTRIBUTES,
@@ -155,6 +155,9 @@ const props = defineProps<{
   scope: string;
   startTime: number;
   endTime: number;
+  /** True only when the window contains agent-span-only usage needing the UNION ALL branch. */
+  includeAgentOnly?: boolean;
+  exactWindow?: boolean;
   refreshKey?: number;
 }>();
 const emit = defineEmits<{ (e: "filter", dim: FilterDim, value: string): void }>();
@@ -346,8 +349,14 @@ async function load() {
     loading.value = false;
     return;
   }
-  const cols = { hasCostStatus: known.has("gen_ai_usage_cost_status") };
-  const ck = `${by}::${selectionKey(org(), stream, scope, startTime, endTime)}`;
+  const cols = {
+    hasCostStatus: known.has("gen_ai_usage_cost_status"),
+    includeAgentOnly: !!props.includeAgentOnly,
+  };
+  const agentTag = by === "model" ? (cols.includeAgentOnly ? "1" : "0") : "0";
+  const exact = !!props.exactWindow || hasSearchFilterScope(scope);
+  const key = selectionKey(org(), stream, scope, startTime, endTime, exact);
+  const ck = `${by}::${agentTag}::${key}`;
   const cached = !forced ? costAttributionCache.get(ck) : undefined;
   if (cached !== undefined) {
     hits.value = cached;
@@ -376,7 +385,15 @@ async function load() {
 
 // One watcher, so a stream change that also moves the scope loads once, after the stream's schema is known.
 watch(
-  () => [props.stream, dim.value, props.scope, props.startTime, props.endTime, props.refreshKey],
+  () => [
+    props.stream,
+    dim.value,
+    props.scope,
+    props.startTime,
+    props.endTime,
+    props.includeAgentOnly,
+    props.refreshKey,
+  ],
   load,
   { immediate: true },
 );
