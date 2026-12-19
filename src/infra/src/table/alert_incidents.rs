@@ -3178,6 +3178,31 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     sources: &[String],
     severity: Option<&str>,
 ) -> Result<Vec<String>, errors::Error> {
+    merge_cases_absorbing_with(conn, org_id, target, sources, severity, |_, _| {}).await
+}
+
+/// [`merge_cases`] that also hands `absorb` the target's group values and each locked source's,
+/// so what the sources name is kept in the same transaction.
+pub async fn merge_cases_absorbing(
+    org_id: &str,
+    target: &str,
+    sources: &[String],
+    severity: Option<&str>,
+    absorb: impl FnMut(&mut serde_json::Value, &serde_json::Value),
+) -> Result<Vec<String>, errors::Error> {
+    let conn = get_orm_client_rw().await;
+    merge_cases_absorbing_with(conn, org_id, target, sources, severity, absorb).await
+}
+
+/// [`merge_cases_absorbing`] on a given connection.
+pub async fn merge_cases_absorbing_with<C: TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    target: &str,
+    sources: &[String],
+    severity: Option<&str>,
+    mut absorb: impl FnMut(&mut serde_json::Value, &serde_json::Value),
+) -> Result<Vec<String>, errors::Error> {
     let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let missing = || Error::DbError(DbError::SeaORMError("Incident not found".to_string()));
     let txn = conn.begin().await.map_err(db_err)?;
@@ -3200,6 +3225,7 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     let (mut first, mut last) = (into.first_alert_at, into.last_alert_at);
     let mut historical = into.historical;
     let mut count = into.alert_count;
+    let mut group_values = into.group_values.clone();
     let mut closed = Vec::new();
     for source in sources {
         let from = found(source)
@@ -3207,6 +3233,7 @@ pub async fn merge_cases_with<C: TransactionTrait>(
             .await
             .map_err(db_err)?
             .ok_or_else(missing)?;
+        absorb(&mut group_values, &from.group_values);
         let firings = alert_incident_alerts::Entity::find()
             .filter(alert_incident_alerts::Column::IncidentId.eq(source.as_str()))
             .all(&txn)
@@ -3261,6 +3288,7 @@ pub async fn merge_cases_with<C: TransactionTrait>(
     active.first_alert_at = Set(first);
     active.last_alert_at = Set(last);
     active.historical = Set(historical);
+    active.group_values = Set(group_values);
     if let Some(severity) = severity {
         active.severity = Set(severity.to_string());
     }
@@ -6190,6 +6218,52 @@ mod tests {
             .unwrap();
         assert_eq!(left, 0);
         assert_eq!(merged.alert_count, 3);
+    }
+
+    #[tokio::test]
+    async fn a_merge_keeps_what_the_locked_sources_name_in_its_transaction() {
+        let db = incidents_db().await;
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(alert_incident_alerts::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let target = alert_fired_into(&db, "siem-1", "open", 50).await;
+        let source = alert_fired_into(&db, "siem-2", "open", 10).await;
+        let named = |id: &str, host: &str| {
+            let (db, id, host) = (&db, id.to_string(), host.to_string());
+            async move {
+                let row = alert_incidents::Entity::find_by_id(id).one(db).await;
+                let mut active: alert_incidents::ActiveModel = row.unwrap().unwrap().into();
+                active.group_values = Set(serde_json::json!({ "host": host }));
+                active.update(db).await.unwrap();
+            }
+        };
+        named(&target, "host-1").await;
+        // Written after the handler read the source, as a firing joining it would.
+        named(&source, "host-3").await;
+        let mut seen = Vec::new();
+        merge_cases_absorbing_with(
+            &db,
+            "acme",
+            &target,
+            std::slice::from_ref(&source),
+            None,
+            |into, from| {
+                seen.push(from["host"].clone());
+                into["also"] = from["host"].clone();
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(seen, [serde_json::json!("host-3")]);
+        let merged = alert_incidents::Entity::find_by_id(target)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            merged.group_values,
+            serde_json::json!({"host": "host-1", "also": "host-3"})
+        );
     }
 
     #[tokio::test]

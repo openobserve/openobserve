@@ -53,6 +53,11 @@ describe("securityCases service", () => {
     });
   });
 
+  it("reads the people a case can be assigned to from the Security API", async () => {
+    await securityCases.listAssignees("acme");
+    expect(client.get).toHaveBeenCalledWith("/api/acme/security/assignees");
+  });
+
   it("caps a lookup at the ids the server accepts", async () => {
     const ids = Array.from({ length: MAX_LOOKUP_IDS + 3 }, (_, i) => `a${i}`);
     await securityCases.lookup("acme", ids);
