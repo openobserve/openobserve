@@ -14,8 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use config::{
@@ -24,6 +26,10 @@ use config::{
         search::Request,
         service_identity::{AliasRow, alias_key},
         stream::{StreamStats, StreamType},
+    },
+    metrics::service_signals::{
+        SERVICE_SIGNALS_SCAN_RECORDS, SERVICE_SIGNALS_SEARCHES, SERVICE_SIGNALS_STEP_SECONDS,
+        SERVICE_SIGNALS_STEPS,
     },
     utils::time::{SECOND_MICRO_SECS, now_micros},
 };
@@ -52,7 +58,9 @@ use crate::traces::service_graph::v4::{
 };
 
 tokio::task_local! {
-    pub(super) static QUERY_COUNT: std::cell::Cell<u64>;
+    pub(super) static QUERY_COUNT: Cell<u64>;
+    static STEP: StepScope;
+    static WINDOW_STEPS: Cell<[Duration; SERVICE_SIGNALS_STEPS.len()]>;
 }
 
 // An org runs this many windows of time per tick, so its one evaluation covers several windows.
@@ -127,11 +135,78 @@ enum Step {
     Evaluate,
 }
 
+/// The fixed `step` label of the step metrics; no label names an org or a stream.
+/// The order matches `SERVICE_SIGNALS_STEPS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(super) enum SignalStep {
+    RollupTraces,
+    RollupRum,
+    DetectRead,
+    /// Detection's metadata DB reads and writes: epoch, ownership check, first seen, table writes.
+    DetectMeta,
+    DetectMap,
+    VerdictRead,
+    VerdictEval,
+    Write,
+}
+
+impl SignalStep {
+    fn as_str(self) -> &'static str {
+        SERVICE_SIGNALS_STEPS[self as usize]
+    }
+}
+
+/// The step a search counts under, and the time its nested steps took.
+struct StepScope {
+    step: SignalStep,
+    nested: Cell<Duration>,
+}
+
 /// Each org's trace and RUM source streams.
 type Sources = BTreeMap<String, Vec<(String, StreamType)>>;
 
+/// Counts a search for the window's log line, including a settled cache hit.
 pub(super) fn record_query() {
     let _ = QUERY_COUNT.try_with(|count| count.set(count.get().saturating_add(1)));
+}
+
+/// Counts a search that the step sent to a querier.
+pub(crate) fn record_search() {
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SERVICE_SIGNALS_SEARCHES
+            .with_label_values(&[step.as_str()])
+            .inc();
+    }
+}
+
+/// Runs `work` as `step`: its searches count under it, and its time without nested steps.
+pub(super) async fn measured<T>(step: SignalStep, work: impl std::future::Future<Output = T>) -> T {
+    let started = Instant::now();
+    let scope = StepScope {
+        step,
+        nested: Cell::new(Duration::ZERO),
+    };
+    let (out, nested) = STEP
+        .scope(scope, async {
+            let out = work.await;
+            (out, STEP.with(|scope| scope.nested.get()))
+        })
+        .await;
+    let elapsed = started.elapsed();
+    let _ = STEP.try_with(|outer| outer.nested.set(outer.nested.get() + elapsed));
+    let own = elapsed.saturating_sub(nested);
+    let added = WINDOW_STEPS.try_with(|steps| {
+        let mut totals = steps.get();
+        totals[step as usize] += own;
+        steps.set(totals);
+    });
+    if added.is_err() {
+        SERVICE_SIGNALS_STEP_SECONDS
+            .with_label_values(&[step.as_str()])
+            .observe(own.as_secs_f64());
+    }
+    out
 }
 
 pub async fn process_service_signals() -> Result<(), anyhow::Error> {
@@ -188,7 +263,11 @@ pub async fn process_org_window(
         generation: now_micros(),
     };
     let (out, ring) = process_org_window_owned(org, streams, start, end, &ownership).await?;
-    super::verdicts::evaluate(org, &ring, None, &ownership).await?;
+    per_window(measured(
+        SignalStep::VerdictEval,
+        super::verdicts::evaluate(org, &ring, None, &ownership),
+    ))
+    .await?;
     super::verdicts::emit_pending(org, &ring, &ownership).await?;
     Ok(out)
 }
@@ -210,8 +289,10 @@ pub(super) async fn query(
             .with_size(page_size as i64)
             .with_regions(vec!["local".to_string()], vec![config::get_cluster_name()]);
         record_query();
+        record_search();
         let input = SearchInput::internal(config::ider::generate(), org, kind, request);
         let response = search_service::search(input).await?;
+        record_scan(response.scan_records);
         anyhow::ensure!(!response.is_partial, "partial service signals search");
         response
             .hits
@@ -244,11 +325,12 @@ async fn process_org_window_owned(
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<(WindowOutput, Ring)> {
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
-            let result = process_org_window_body(org, streams, start, end, ownership).await;
+        .scope(Cell::new(0), async {
+            let result =
+                per_window(process_org_window_body(org, streams, start, end, ownership)).await;
             log::info!(
                 "[ServiceSignals] org={org} window_end={end} queries={}",
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -293,9 +375,17 @@ async fn process_org_window_body(
             if !missing.is_empty() {
                 continue;
             }
-            trace_rows(org, &cols, &ctx, &identity, &mut out).await?;
+            measured(
+                SignalStep::RollupTraces,
+                trace_rows(org, &cols, &ctx, &identity, &mut out),
+            )
+            .await?;
         } else {
-            rum_rows(org, &cols, &ctx, &identity, &mut out, ownership).await?;
+            measured(
+                SignalStep::RollupRum,
+                rum_rows(org, &cols, &ctx, &identity, &mut out, ownership),
+            )
+            .await?;
         }
     }
     ownership.check().await?;
@@ -310,8 +400,11 @@ async fn process_org_window_body(
     .await?;
     ownership.check().await?;
     learn_aliases(org, &out.pods, end, ownership).await?;
-    let ring =
-        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership).await?;
+    let ring = measured(
+        SignalStep::DetectMap,
+        super::deploys::detect(org, end, end - start, &out.signals, &out.pods, ownership),
+    )
+    .await?;
     let filled = super::k8s_versions::without_span_texts(
         org,
         bounded_observations(
@@ -502,7 +595,7 @@ async fn tick_locked(now: i64, ownership: &Ownership<'_>) -> Result<(), anyhow::
             rescan: interval,
         },
         &now_micros,
-        || tokio::time::sleep(std::time::Duration::from_micros(interval.unsigned_abs())),
+        || tokio::time::sleep(Duration::from_micros(interval.unsigned_abs())),
         |seen: BTreeSet<String>| async move {
             let horizon = now_micros() - behind;
             let latest = align_down(horizon, interval);
@@ -977,12 +1070,16 @@ async fn evaluate_dirty(org: &str, ring: &Ring, ownership: &Ownership<'_>) -> an
         .get(org)
         .cloned();
     QUERY_COUNT
-        .scope(std::cell::Cell::new(0), async {
-            let result = super::verdicts::evaluate(org, ring, due.as_ref(), ownership).await;
+        .scope(Cell::new(0), async {
+            let result = per_window(measured(
+                SignalStep::VerdictEval,
+                super::verdicts::evaluate(org, ring, due.as_ref(), ownership),
+            ))
+            .await;
             log::info!(
                 "[ServiceSignals] org={org} evaluated_at={} queries={}",
                 ring.end,
-                QUERY_COUNT.with(std::cell::Cell::get)
+                QUERY_COUNT.with(Cell::get)
             );
             result
         })
@@ -1064,6 +1161,35 @@ where
             return Ok(rows);
         }
     }
+}
+
+fn record_scan(records: usize) {
+    if let Ok(step) = STEP.try_with(|scope| scope.step) {
+        SERVICE_SIGNALS_SCAN_RECORDS
+            .with_label_values(&[step.as_str()])
+            .inc_by(records as u64);
+    }
+}
+
+/// Runs one window or evaluation, then observes each step it ran once, with its summed time.
+async fn per_window<T>(work: impl std::future::Future<Output = T>) -> T {
+    let (out, totals) = WINDOW_STEPS
+        .scope(
+            Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+            async {
+                let out = work.await;
+                (out, WINDOW_STEPS.with(Cell::get))
+            },
+        )
+        .await;
+    for (step, total) in SERVICE_SIGNALS_STEPS.iter().zip(totals) {
+        if !total.is_zero() {
+            SERVICE_SIGNALS_STEP_SECONDS
+                .with_label_values(&[step])
+                .observe(total.as_secs_f64());
+        }
+    }
+    out
 }
 
 fn ensure_owned(lost: &tokio::sync::watch::Receiver<bool>) -> Result<(), anyhow::Error> {
@@ -2098,5 +2224,82 @@ mod tests {
         );
         assert_eq!(confidence("k8s_workload", "split"), ("proposed", "low"));
         assert_eq!(confidence("rename", "checkout"), ("proposed", "high"));
+    }
+
+    #[tokio::test]
+    async fn a_step_counts_its_searches_and_its_time_without_nested_steps() {
+        let searches = |step: SignalStep| {
+            SERVICE_SIGNALS_SEARCHES
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let scanned = |step: SignalStep| {
+            SERVICE_SIGNALS_SCAN_RECORDS
+                .with_label_values(&[step.as_str()])
+                .get()
+        };
+        let (read, read_records) = (
+            searches(SignalStep::VerdictRead),
+            scanned(SignalStep::VerdictRead),
+        );
+        let totals = WINDOW_STEPS
+            .scope(
+                Cell::new([Duration::ZERO; SERVICE_SIGNALS_STEPS.len()]),
+                async {
+                    measured(SignalStep::VerdictEval, async {
+                        measured(SignalStep::VerdictRead, async {
+                            record_query();
+                            record_search();
+                            record_search();
+                            record_scan(3);
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        })
+                        .await;
+                        let (step, nested) = STEP.with(|scope| (scope.step, scope.nested.get()));
+                        assert_eq!(step, SignalStep::VerdictEval, "the outer step is back");
+                        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+                    })
+                    .await;
+                    WINDOW_STEPS.with(Cell::get)
+                },
+            )
+            .await;
+        let eval = totals[SignalStep::VerdictEval as usize];
+        let nested = totals[SignalStep::VerdictRead as usize];
+        assert!(nested >= Duration::from_millis(50), "{nested:?}");
+        assert!(
+            eval < nested,
+            "the outer step leaves out its nested step: {eval:?} vs {nested:?}"
+        );
+        // Counters are global to the test binary, so another test can add to them.
+        assert!(searches(SignalStep::VerdictRead) >= read + 2);
+        assert!(scanned(SignalStep::VerdictRead) >= read_records + 3);
+
+        let reads = || {
+            SERVICE_SIGNALS_STEP_SECONDS
+                .with_label_values(&["detect_read"])
+                .get_sample_count()
+        };
+        let before = reads();
+        per_window(async {
+            for _ in 0..3 {
+                measured(SignalStep::DetectRead, async {}).await;
+            }
+        })
+        .await;
+        assert!(reads() > before, "a window observes the steps it ran");
+        assert!(
+            STEP.try_with(|scope| scope.step).is_err(),
+            "no step outside"
+        );
+    }
+
+    #[test]
+    fn each_step_names_its_label() {
+        assert_eq!(SignalStep::RollupTraces.as_str(), "rollup_traces");
+        assert_eq!(SignalStep::DetectMeta.as_str(), "detect_meta");
+        assert_eq!(SignalStep::DetectMap.as_str(), "detect_map");
+        assert_eq!(SignalStep::Write.as_str(), "write");
+        assert_eq!(SignalStep::Write as usize + 1, SERVICE_SIGNALS_STEPS.len());
     }
 }
