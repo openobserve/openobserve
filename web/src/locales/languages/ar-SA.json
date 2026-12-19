@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "مضيف",
-            "managed_db": "قاعدة بيانات مُدارة"
+            "managed_db": "قاعدة بيانات مُدارة",
+            "pod": "Pod",
+            "workload": "عبء العمل",
+            "k8s_node": "عقدة Kubernetes"
           },
+          "cluster": "العنقود: {value}",
+          "namespace": "مساحة الاسم: {value}",
+          "controller": "المتحكم: {kind}",
+          "controllerKind": {
+            "deployment": "النشر",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "المهمة"
+          },
+          "more": "{count} وحدة Pod إضافية غير سليمة أو مثبتة غير معروضة | {count} وحدات Pod إضافية غير سليمة أو مثبتة غير معروضة",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "مثيل",
@@ -20234,7 +20247,10 @@
         "tool": "الأدوات",
         "model": "النماذج",
         "host": "المضيفون",
-        "managed_db": "قواعد البيانات المُدارة"
+        "managed_db": "قواعد البيانات المُدارة",
+        "pod": "Pods",
+        "workload": "أعباء العمل",
+        "k8s_node": "عقد Kubernetes"
       },
       "loading": "رسم بياني خدمة التحميل...",
       "retry": "إعادة المحاولة",

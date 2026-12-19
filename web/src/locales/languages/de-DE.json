@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Verwaltete Datenbank"
+            "managed_db": "Verwaltete Datenbank",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes-Knoten"
           },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} weiterer fehlerhafter oder verankerter Pod wird nicht angezeigt | {count} weitere fehlerhafte oder verankerte Pods werden nicht angezeigt",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instanz",
@@ -20234,7 +20247,10 @@
         "tool": "Werkzeuge",
         "model": "Modelle",
         "host": "Hosts",
-        "managed_db": "Verwaltete Datenbanken"
+        "managed_db": "Verwaltete Datenbanken",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes-Knoten"
       },
       "loading": "Lade Service-Graph...",
       "retry": "Wiederholen",

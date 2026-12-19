@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Máy chủ",
-            "managed_db": "Cơ sở dữ liệu được quản lý"
+            "managed_db": "Cơ sở dữ liệu được quản lý",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Node Kubernetes"
           },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} pod không lành mạnh hoặc được neo khác không được hiển thị | {count} pod không lành mạnh hoặc được neo khác không được hiển thị",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Phiên bản",
@@ -20234,7 +20247,10 @@
         "tool": "Công cụ",
         "model": "Mô hình",
         "host": "Máy chủ",
-        "managed_db": "Cơ sở dữ liệu được quản lý"
+        "managed_db": "Cơ sở dữ liệu được quản lý",
+        "pod": "Pod",
+        "workload": "Workload",
+        "k8s_node": "Node Kubernetes"
       },
       "loading": "Đang tải biểu đồ dịch vụ...",
       "retry": "Thử lại",

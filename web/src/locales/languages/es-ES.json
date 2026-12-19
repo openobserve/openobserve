@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Base de datos gestionada"
+            "managed_db": "Base de datos gestionada",
+            "pod": "Pod",
+            "workload": "Carga de trabajo",
+            "k8s_node": "Nodo de Kubernetes"
           },
+          "cluster": "Clúster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controlador: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} pod más no mostrado, en mal estado o anclado | {count} pods más no mostrados, en mal estado o anclados",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instancia",
@@ -20234,7 +20247,10 @@
         "tool": "Herramientas",
         "model": "Modelos",
         "host": "Hosts",
-        "managed_db": "Bases de datos gestionadas"
+        "managed_db": "Bases de datos gestionadas",
+        "pod": "Pods",
+        "workload": "Cargas de trabajo",
+        "k8s_node": "Nodos de Kubernetes"
       },
       "loading": "Cargando gráfico de servicio...",
       "retry": "Reintentar",

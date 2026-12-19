@@ -6607,12 +6607,25 @@
         },
         "forbidden": "788da6cc822f672d",
         "infra": {
+          "cluster": "da6f07323d836788",
+          "controller": "252095aa48332b53",
+          "controllerKind": {
+            "daemonset": "397e5d540873e91c",
+            "deployment": "870a8ffd98f4f2bd",
+            "job": "ad617a0fdd57e3f4",
+            "statefulset": "34cbec34ca367e4e"
+          },
           "kind": {
             "host": "4a823118b9ba8baa",
-            "managed_db": "4953b99dbb04c612"
+            "k8s_node": "ccfdcdb9174246f1",
+            "managed_db": "4953b99dbb04c612",
+            "pod": "0a6bb8b01de10156",
+            "workload": "ba3c74c1a18f50a1"
           },
           "managedDb": "f440a4bc1e74b438",
+          "more": "0eb3e234daadf665",
           "namedBy": "5278da3ae6c513ea",
+          "namespace": "f7c7612b9ecd7812",
           "role": {
             "cluster": "c137a7f43e23f7ff",
             "instance": "425f233626b3cd02"
@@ -43545,12 +43558,15 @@
         "database": "7b180047ed9121ac",
         "external": "68c114ea9c8c6604",
         "host": "bba9af131107680a",
+        "k8s_node": "2b067f8cab592c67",
         "managed_db": "efd4193e1cb53225",
         "model": "d17d2d78d76e6a6c",
+        "pod": "9836b5eeec47f42e",
         "queue": "be77db1156d1f1b5",
         "rpc": "8f7520013b0ae42e",
         "service": "604dce445e326d95",
-        "tool": "ea93d6a262ecb87a"
+        "tool": "ea93d6a262ecb87a",
+        "workload": "84bd9e2accdbd0d6"
       },
       "layout": "a511909161e1b84f",
       "legendLikelyCause": "37df288399804af4",

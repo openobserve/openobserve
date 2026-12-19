@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Ana bilgisayar",
-            "managed_db": "Yönetilen veritabanı"
+            "managed_db": "Yönetilen veritabanı",
+            "pod": "Pod",
+            "workload": "İş yükü",
+            "k8s_node": "Kubernetes düğümü"
           },
+          "cluster": "Küme: {value}",
+          "namespace": "Ad alanı: {value}",
+          "controller": "Denetleyici: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} daha fazla sağlıksız veya sabitlenmiş pod gösterilmiyor | {count} daha fazla sağlıksız veya sabitlenmiş pod gösterilmiyor",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Örnek",
@@ -20234,7 +20247,10 @@
         "tool": "Araçlar",
         "model": "Modeller",
         "host": "Ana bilgisayarlar",
-        "managed_db": "Yönetilen veritabanları"
+        "managed_db": "Yönetilen veritabanları",
+        "pod": "Podlar",
+        "workload": "İş yükleri",
+        "k8s_node": "Kubernetes düğümleri"
       },
       "loading": "Hizmet grafiği yükleniyor...",
       "retry": "Tekrar dene",

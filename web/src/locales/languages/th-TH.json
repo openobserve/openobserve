@@ -14867,8 +14867,21 @@
         "infra": {
           "kind": {
             "host": "โฮสต์",
-            "managed_db": "ฐานข้อมูลแบบมีการจัดการ"
+            "managed_db": "ฐานข้อมูลแบบมีการจัดการ",
+            "pod": "Pod",
+            "workload": "เวิร์กโหลด",
+            "k8s_node": "โหนด Kubernetes"
           },
+          "cluster": "คลัสเตอร์: {value}",
+          "namespace": "เนมสเปซ: {value}",
+          "controller": "คอนโทรลเลอร์: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "พอดเพิ่มเติม {count} รายการที่ไม่ปกติหรือถูกตรึงไว้ไม่ได้แสดง | พอดเพิ่มเติม {count} รายการที่ไม่ปกติหรือถูกตรึงไว้ไม่ได้แสดง",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "อินสแตนซ์",
@@ -20232,7 +20245,10 @@
         "tool": "Tools",
         "model": "Models",
         "host": "โฮสต์",
-        "managed_db": "ฐานข้อมูลแบบมีการจัดการ"
+        "managed_db": "ฐานข้อมูลแบบมีการจัดการ",
+        "pod": "พอด",
+        "workload": "เวิร์กโหลด",
+        "k8s_node": "โหนด Kubernetes"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",

@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Хост",
-            "managed_db": "Управляемая база данных"
+            "managed_db": "Управляемая база данных",
+            "pod": "Под",
+            "workload": "Рабочая нагрузка",
+            "k8s_node": "Узел Kubernetes"
           },
+          "cluster": "Кластер: {value}",
+          "namespace": "Пространство имён: {value}",
+          "controller": "Контроллер: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} нездоровый или привязанный под не показан | {count} нездоровых или привязанных подов не показано",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Экземпляр",
@@ -20234,7 +20247,10 @@
         "tool": "Инструменты",
         "model": "Модели",
         "host": "Хосты",
-        "managed_db": "Управляемые базы данных"
+        "managed_db": "Управляемые базы данных",
+        "pod": "Поды",
+        "workload": "Рабочие нагрузки",
+        "k8s_node": "Узлы Kubernetes"
       },
       "loading": "Загрузка графа сервисов...",
       "retry": "Повторить",
