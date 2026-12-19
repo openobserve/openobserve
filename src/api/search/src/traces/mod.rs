@@ -251,6 +251,7 @@ pub async fn traces_write(
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
         ("sort_by" = Option<String>, Query, description = "sort by field: start_time, duration (default: start_time)"),
         ("sort_order" = Option<String>, Query, description = "sort order: asc, desc (default: desc)"),
+        ("lightweight" = Option<bool>, Query, description = "When true on an LLM trace stream, omit heavy message and model-array projections while keeping core trace and scalar usage fields"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = LatestTracesAnswer, example = json!({
@@ -382,6 +383,7 @@ pub async fn get_latest_traces(
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
         ("sort_by" = Option<String>, Query, description = "sort by field: start_time, duration (default: start_time); see the endpoint description for the limits of the streamed duration sort"),
         ("sort_order" = Option<String>, Query, description = "sort order: asc, desc (default: desc)"),
+        ("lightweight" = Option<bool>, Query, description = "When true on an LLM trace stream, omit heavy message and model-array projections while keeping core trace and scalar usage fields"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "text/event-stream"),

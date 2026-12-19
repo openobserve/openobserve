@@ -186,27 +186,21 @@ impl TraceSearchContext {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LlmTraceProjection {
+    #[default]
+    Full,
+    Lightweight,
+}
+
 pub fn build_llm_trace_query(
     stream_name: &str,
     validated: &schema_compat::ValidatedLlmSchema,
     extra_selects: &str,
+    projection: LlmTraceProjection,
 ) -> String {
     let stream_ident = quote_identifier(stream_name);
-    let first_msg_clause = if validated.has_gen_ai {
-        if validated.has_input_messages {
-            format!(
-                "FIRST_VALUE(gen_ai_input_messages ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '')"
-            )
-        } else {
-            "''".to_string()
-        }
-    } else if validated.has_input_messages {
-        format!(
-            "FIRST_VALUE(llm_input ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE llm_input IS NOT NULL AND llm_input != '')"
-        )
-    } else {
-        "''".to_string()
-    };
+    let lightweight = projection == LlmTraceProjection::Lightweight;
 
     if validated.has_gen_ai {
         // Same per-trace rule as Session Detail and Users: LLM calls, else the trace's agents.
@@ -223,6 +217,18 @@ pub fn build_llm_trace_query(
         let input_tokens_expr = usage("gen_ai_usage_input_tokens");
         let output_tokens_expr = usage("gen_ai_usage_output_tokens");
         let cost_expr = usage("gen_ai_usage_cost");
+        let (unpriced_selects, heavy_selects) = if lightweight {
+            (validated.unpriced_tokens_select(), String::new())
+        } else {
+            let first_msg_clause = first_input_message_expr(validated);
+            (
+                validated.unpriced_selects(),
+                format!(
+                    "array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
+                     {first_msg_clause} as gen_ai_input_messages, "
+                ),
+            )
+        };
         format!(
             "SELECT trace_id, min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
             min(start_time) as trace_start_time, max(end_time) as trace_end_time, \
@@ -231,18 +237,25 @@ pub fn build_llm_trace_query(
             {output_tokens_expr} as gen_ai_usage_details_output, \
             {total_tokens_expr}, \
             {cost_expr} as gen_ai_usage_cost_details, \
-            {}, \
-            array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
-            {first_msg_clause} as gen_ai_input_messages, \
+            {unpriced_selects}, \
+            {heavy_selects}\
             {extra_selects} \
-            FROM {stream_ident}",
-            validated.unpriced_selects()
+            FROM {stream_ident}"
         )
     } else {
         let total_tokens_expr = if validated.has_total_tokens {
             "sum(llm_usage_tokens_total) as gen_ai_usage_details_total"
         } else {
             "0 as gen_ai_usage_details_total"
+        };
+        let heavy_selects = if lightweight {
+            String::new()
+        } else {
+            let first_msg_clause = first_input_message_expr(validated);
+            format!(
+                "array_agg(DISTINCT llm_model_name) FILTER (WHERE llm_model_name IS NOT NULL AND llm_model_name != '') as gen_ai_response_models, \
+                 {first_msg_clause} as gen_ai_input_messages, "
+            )
         };
         format!(
             "SELECT trace_id, min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
@@ -252,8 +265,7 @@ pub fn build_llm_trace_query(
             sum(llm_usage_tokens_output) as gen_ai_usage_details_output, \
             {total_tokens_expr}, \
             sum(llm_usage_cost_total) as gen_ai_usage_cost_details, \
-            array_agg(DISTINCT llm_model_name) FILTER (WHERE llm_model_name IS NOT NULL AND llm_model_name != '') as gen_ai_response_models, \
-            {first_msg_clause} as gen_ai_input_messages, \
+            {heavy_selects}\
             {extra_selects} \
             FROM {stream_ident}"
         )
@@ -277,6 +289,20 @@ pub fn trace_id_list_sql(trace_ids: &[String]) -> String {
         .map(|id| quote_sql_string(id))
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn first_input_message_expr(validated: &schema_compat::ValidatedLlmSchema) -> String {
+    if !validated.has_input_messages {
+        return "''".to_string();
+    }
+    let col = if validated.has_gen_ai {
+        "gen_ai_input_messages"
+    } else {
+        "llm_input"
+    };
+    format!(
+        "FIRST_VALUE({col} ORDER BY {TIMESTAMP_COL_NAME} ASC) FILTER (WHERE {col} IS NOT NULL AND {col} != '')"
+    )
 }
 
 fn build_service_breakdown_query(
@@ -385,8 +411,15 @@ mod tests {
     fn test_build_llm_trace_query_quotes_stream_name() {
         for has_gen_ai in [true, false] {
             let validated = schema_compat::ValidatedLlmSchema::fallback(has_gen_ai);
-            let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
-            assert!(sql.ends_with("FROM \"default\""), "{sql}");
+            for projection in [LlmTraceProjection::Full, LlmTraceProjection::Lightweight] {
+                let sql = build_llm_trace_query(
+                    "default",
+                    &validated,
+                    "count(*) AS span_count",
+                    projection,
+                );
+                assert!(sql.ends_with("FROM \"default\""), "{sql}");
+            }
         }
     }
 
@@ -394,7 +427,12 @@ mod tests {
     fn test_build_llm_trace_query_escapes_quote_in_stream_name() {
         for has_gen_ai in [true, false] {
             let validated = schema_compat::ValidatedLlmSchema::fallback(has_gen_ai);
-            let sql = build_llm_trace_query("evil\" x", &validated, "count(*) AS span_count");
+            let sql = build_llm_trace_query(
+                "evil\" x",
+                &validated,
+                "count(*) AS span_count",
+                LlmTraceProjection::Full,
+            );
             assert!(sql.ends_with("FROM \"evil\"\" x\""), "{sql}");
         }
     }
@@ -404,7 +442,12 @@ mod tests {
         let mut validated = schema_compat::ValidatedLlmSchema::fallback(true);
         validated.has_total_tokens = true;
         validated.has_operation_name = true;
-        let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
+        let sql = build_llm_trace_query(
+            "default",
+            &validated,
+            "count(*) AS span_count",
+            LlmTraceProjection::Full,
+        );
         let llm_call = "(gen_ai_operation_name IS NULL OR gen_ai_operation_name IN \
                         ('chat', 'text_completion', 'generate_content', 'embeddings'))";
         // LLM-call usage, else the usage of the trace's agent spans.
@@ -429,12 +472,98 @@ mod tests {
     fn test_build_llm_trace_query_plain_sums_without_operation_name() {
         let mut validated = schema_compat::ValidatedLlmSchema::fallback(true);
         validated.has_total_tokens = true;
-        let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
+        let sql = build_llm_trace_query(
+            "default",
+            &validated,
+            "count(*) AS span_count",
+            LlmTraceProjection::Full,
+        );
         assert!(sql.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_details_input"));
         assert!(sql.contains("sum(gen_ai_usage_output_tokens) as gen_ai_usage_details_output"));
         assert!(sql.contains("sum(gen_ai_usage_total_tokens) as gen_ai_usage_details_total"));
         assert!(sql.contains("sum(gen_ai_usage_cost) as gen_ai_usage_cost_details"));
         assert!(!sql.contains("gen_ai_operation_name"), "{sql}");
+    }
+
+    #[test]
+    fn test_build_llm_trace_query_lightweight_omits_messages_and_array_agg() {
+        let mut gen_ai = schema_compat::ValidatedLlmSchema::fallback(true);
+        gen_ai.has_input_messages = true;
+        gen_ai.has_total_tokens = true;
+        gen_ai.has_cost_status = true;
+        gen_ai.has_operation_name = true;
+
+        let full = build_llm_trace_query(
+            "default",
+            &gen_ai,
+            "count(*) AS span_count",
+            LlmTraceProjection::Full,
+        );
+        assert!(full.contains("FIRST_VALUE(gen_ai_input_messages"));
+        assert!(full.contains("array_agg(DISTINCT gen_ai_response_model)"));
+        assert!(full.contains("as gen_ai_unpriced_models"));
+
+        let light = build_llm_trace_query(
+            "default",
+            &gen_ai,
+            "count(*) AS span_count",
+            LlmTraceProjection::Lightweight,
+        );
+        assert!(
+            !light.contains("FIRST_VALUE(gen_ai_input_messages"),
+            "{light}"
+        );
+        assert!(!light.contains("gen_ai_input_messages"), "{light}");
+        assert!(!light.contains("array_agg"), "{light}");
+        assert!(light.contains("as gen_ai_usage_details_input"), "{light}");
+        assert!(light.contains("as gen_ai_usage_details_output"), "{light}");
+        assert!(light.contains("as gen_ai_usage_details_total"), "{light}");
+        assert!(light.contains("as gen_ai_usage_cost_details"), "{light}");
+        assert!(light.contains("as gen_ai_unpriced_tokens"), "{light}");
+        assert!(
+            light.ends_with("count(*) AS span_count FROM \"default\""),
+            "{light}"
+        );
+
+        let mut legacy = schema_compat::ValidatedLlmSchema::fallback(false);
+        legacy.has_input_messages = true;
+        legacy.has_total_tokens = true;
+        let legacy_full = build_llm_trace_query(
+            "legacy",
+            &legacy,
+            "count(*) AS span_count",
+            LlmTraceProjection::Full,
+        );
+        assert!(legacy_full.contains("FIRST_VALUE(llm_input"));
+        assert!(legacy_full.contains("array_agg(DISTINCT llm_model_name)"));
+
+        let legacy_light = build_llm_trace_query(
+            "legacy",
+            &legacy,
+            "count(*) AS span_count",
+            LlmTraceProjection::Lightweight,
+        );
+        assert!(
+            !legacy_light.contains("FIRST_VALUE(llm_input"),
+            "{legacy_light}"
+        );
+        assert!(
+            !legacy_light.contains("gen_ai_input_messages"),
+            "{legacy_light}"
+        );
+        assert!(!legacy_light.contains("array_agg"), "{legacy_light}");
+        assert!(
+            legacy_light.contains("sum(llm_usage_tokens_input)"),
+            "{legacy_light}"
+        );
+        assert!(
+            legacy_light.contains("sum(llm_usage_cost_total)"),
+            "{legacy_light}"
+        );
+        assert!(
+            legacy_light.ends_with("count(*) AS span_count FROM \"legacy\""),
+            "{legacy_light}"
+        );
     }
 
     #[test]

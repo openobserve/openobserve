@@ -27,7 +27,8 @@ use search_service::input::CacheMode;
 
 use super::{
     query::{
-        DURATION_CANDIDATE_SELECT, build_llm_trace_query, build_trace_query, trace_id_list_sql,
+        DURATION_CANDIDATE_SELECT, LlmTraceProjection, build_llm_trace_query, build_trace_query,
+        trace_id_list_sql,
     },
     response::TraceResponseItem,
 };
@@ -78,7 +79,7 @@ impl TraceListPlan {
         let mut request = base_request.clone();
         request.query.sql = format!(
             "{} WHERE trace_id IN ({}) GROUP BY trace_id",
-            self.select_sql(stream_name, false),
+            self.select_sql(stream_name, false, self.llm_projection()),
             trace_id_list_sql(trace_ids)
         );
         request.query.from = 0;
@@ -97,8 +98,20 @@ impl TraceListPlan {
         self.is_filtered() || (self.mode == TraceListMode::Streaming && self.sort.by_duration)
     }
 
+    fn llm_projection(&self) -> LlmTraceProjection {
+        if self.options.lightweight {
+            LlmTraceProjection::Lightweight
+        } else {
+            LlmTraceProjection::Full
+        }
+    }
+
     fn sql(&self, stream_name: &str) -> String {
-        let sql = self.select_sql(stream_name, self.sort.ranks_by_candidate(self.mode));
+        let sql = self.select_sql(
+            stream_name,
+            self.sort.ranks_by_candidate(self.mode),
+            self.llm_projection(),
+        );
         let filter = self.filter();
         let order = self.sort.sql(self.mode);
         if filter.is_empty() {
@@ -109,13 +122,20 @@ impl TraceListPlan {
     }
 
     // Only the streamed descending duration Q1 reads the candidate; Q2a and other sorts skip it.
-    fn select_sql(&self, stream_name: &str, with_candidate: bool) -> String {
+    fn select_sql(
+        &self,
+        stream_name: &str,
+        with_candidate: bool,
+        projection: LlmTraceProjection,
+    ) -> String {
         let mut extra_selects = self.columns.aggregate_selects();
         if with_candidate {
             extra_selects = format!("{DURATION_CANDIDATE_SELECT}, {extra_selects}");
         }
         match &self.llm_schema {
-            Some(llm_schema) => build_llm_trace_query(stream_name, llm_schema, &extra_selects),
+            Some(llm_schema) => {
+                build_llm_trace_query(stream_name, llm_schema, &extra_selects, projection)
+            }
             None => build_trace_query(stream_name, &extra_selects),
         }
     }
@@ -142,6 +162,7 @@ pub struct TraceListOptions {
     timeout: i64,
     pub cache: CacheMode,
     pub range_error: String,
+    pub lightweight: bool,
 }
 
 impl TraceListOptions {
@@ -180,6 +201,9 @@ impl TraceListOptions {
                 .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
             cache: CacheMode::from_flags(get_use_cache_from_request(query), false),
             range_error: String::new(),
+            lightweight: query
+                .get("lightweight")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
         };
         let trace_time = query
             .get("trace_id")
@@ -776,5 +800,123 @@ mod tests {
             ("Worker".to_string(), "v1".to_string())
         );
         assert_eq!(pick("service_count"), "3");
+    }
+
+    #[test]
+    fn lightweight_option_defaults_false_and_skips_heavy_llm_projections() {
+        let mut llm = schema_compat::ValidatedLlmSchema::fallback(true);
+        llm.has_input_messages = true;
+        llm.has_total_tokens = true;
+        llm.has_cost_status = true;
+
+        for (raw, expected) in [
+            (None, false),
+            (Some("false"), false),
+            (Some("0"), false),
+            (Some("invalid"), false),
+            (Some("true"), true),
+            (Some("TRUE"), true),
+            (Some("1"), true),
+        ] {
+            let mut q = query();
+            if let Some(value) = raw {
+                q.insert("lightweight".to_string(), value.to_string());
+            }
+            for mode in [TraceListMode::Complete, TraceListMode::Streaming] {
+                let options = TraceListOptions::parse(&q, mode).unwrap();
+                assert_eq!(options.lightweight, expected, "{raw:?} {mode:?}");
+                let plan = TraceListPlan {
+                    options,
+                    sort: TraceSort::parse(&q).unwrap(),
+                    columns: TraceColumns::default(),
+                    llm_schema: Some(llm.clone()),
+                    mode,
+                };
+                let sql = plan.sql("llm_traces");
+                let summary = plan.summary_request(
+                    "llm_traces",
+                    &Request::default(),
+                    &["t1".to_string()],
+                    (100, 200),
+                );
+                for query_sql in [&sql, &summary.query.sql] {
+                    assert_eq!(
+                        query_sql.contains("FIRST_VALUE(gen_ai_input_messages"),
+                        !expected,
+                        "{raw:?} {mode:?}: {query_sql}"
+                    );
+                    assert_eq!(
+                        query_sql.contains("array_agg("),
+                        !expected,
+                        "{raw:?} {mode:?}: {query_sql}"
+                    );
+                    assert!(query_sql.contains("count(*) AS span_count"));
+                    assert!(query_sql.contains("gen_ai_usage_details_input"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recompute_all_keeps_full_q1_unless_lightweight_is_requested() {
+        let mut llm = schema_compat::ValidatedLlmSchema::fallback(true);
+        llm.has_input_messages = true;
+        llm.has_cost_status = true;
+
+        for (mode, filter, sort_by) in [
+            (
+                TraceListMode::Complete,
+                "service_name = 'api'",
+                "start_time",
+            ),
+            (
+                TraceListMode::Streaming,
+                "service_name = 'api'",
+                "start_time",
+            ),
+            (TraceListMode::Streaming, "", "duration"),
+        ] {
+            for lightweight in [false, true] {
+                let mut q = query();
+                if !filter.is_empty() {
+                    q.insert("filter".to_string(), filter.to_string());
+                }
+                q.insert("sort_by".to_string(), sort_by.to_string());
+                if lightweight {
+                    q.insert("lightweight".to_string(), "true".to_string());
+                }
+                let plan = TraceListPlan {
+                    options: TraceListOptions::parse(&q, mode).unwrap(),
+                    sort: TraceSort::parse(&q).unwrap(),
+                    columns: TraceColumns::default(),
+                    llm_schema: Some(llm.clone()),
+                    mode,
+                };
+                assert!(plan.recompute_all(), "{mode:?} {filter} {sort_by}");
+
+                let q1_sql = plan.sql("llm_traces");
+                let q2_sql = plan
+                    .summary_request(
+                        "llm_traces",
+                        &Request::default(),
+                        &["t1".to_string()],
+                        (1, 2),
+                    )
+                    .query
+                    .sql;
+                for sql in [&q1_sql, &q2_sql] {
+                    assert_eq!(
+                        sql.contains("FIRST_VALUE(gen_ai_input_messages"),
+                        !lightweight,
+                        "{sql}"
+                    );
+                    assert_eq!(
+                        sql.contains("array_agg(DISTINCT gen_ai_response_model)"),
+                        !lightweight,
+                        "{sql}"
+                    );
+                }
+            }
+        }
     }
 }

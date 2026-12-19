@@ -175,9 +175,8 @@ pub(super) struct ValidatedLlmSchema {
 }
 
 impl ValidatedLlmSchema {
-    /// Per-row unpriced token sum and unpriced model list; zero / absent when the stream
-    /// predates the cost marker.
-    pub(super) fn unpriced_selects(&self) -> String {
+    /// Scalar unpriced-token sum; zero when the stream predates the cost marker.
+    pub(super) fn unpriced_tokens_select(&self) -> String {
         if !self.has_gen_ai || !self.has_cost_status {
             return "0 as gen_ai_unpriced_tokens".to_string();
         }
@@ -187,7 +186,19 @@ impl ValidatedLlmSchema {
             "COALESCE(gen_ai_usage_input_tokens, 0) + COALESCE(gen_ai_usage_output_tokens, 0)"
         };
         format!(
-            "COALESCE(sum(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN {tokens} ELSE 0 END), 0) as gen_ai_unpriced_tokens, \
+            "COALESCE(sum(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN {tokens} ELSE 0 END), 0) as gen_ai_unpriced_tokens"
+        )
+    }
+
+    /// Per-row unpriced token sum and unpriced model list; zero / absent when the stream
+    /// predates the cost marker.
+    pub(super) fn unpriced_selects(&self) -> String {
+        let tokens = self.unpriced_tokens_select();
+        if !self.has_gen_ai || !self.has_cost_status {
+            return tokens;
+        }
+        format!(
+            "{tokens}, \
              array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_usage_cost_status = 'unpriced' \
              AND gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_unpriced_models"
         )
