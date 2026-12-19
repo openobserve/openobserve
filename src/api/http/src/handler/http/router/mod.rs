@@ -3636,6 +3636,7 @@ fn search_routes_with(llm_eval: bool) -> Router {
         if llm_eval {
             router
                 .route("/{org_id}/annotation_queues/{queue_id}/items", post(annotation_queues::enqueue_annotation_queue_item))
+                .route("/{org_id}/annotation_queues/{queue_id}/items/batch", post(annotation_queues::enqueue_annotation_queue_items_batch).layer(DefaultBodyLimit::max(annotation_queues::MAX_BATCH_ENQUEUE_BODY_BYTES)))
                 .route("/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}", get(annotation_queues::get_annotation_queue_item))
                 .route("/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}/reviews", get(annotation_queues::list_annotation_queue_item_reviews))
                 .route("/{org_id}/annotation_queues/{queue_id}/items/{queue_item_id}/push_to_dataset", post(datasets::push_annotation_queue_item_to_dataset))

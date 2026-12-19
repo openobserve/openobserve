@@ -19,6 +19,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::annotations::{AnnotationScoreRequestBody, AnnotationTargetMetadataRequestBody};
 
+pub const MAX_BATCH_ENQUEUE_ITEMS: usize = 500;
+
 #[derive(Clone, Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateAnnotationQueueRequestBody {
@@ -102,6 +104,30 @@ pub struct EnqueueAnnotationQueueItemRequestBody {
     /// Reference trace start time in microseconds. Required for every scope and
     /// used as the lower bound for Workbench score/annotation searches.
     pub ref_trace_start_time: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BatchEnqueueAnnotationQueueItemsRequestBody {
+    pub items: Vec<EnqueueAnnotationQueueItemRequestBody>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchEnqueueItemErrorResponseBody {
+    pub index: usize,
+    pub ref_type: String,
+    pub ref_id: String,
+    pub status: u16,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchEnqueueAnnotationQueueItemsResponseBody {
+    pub enqueued: usize,
+    pub skipped: usize,
+    pub errors: Vec<BatchEnqueueItemErrorResponseBody>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema)]
@@ -632,5 +658,59 @@ mod tests {
                 "status": "reviewed"
             }));
         assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn batch_enqueue_deserializes_camel_case_and_rejects_unknown_fields() {
+        let body: BatchEnqueueAnnotationQueueItemsRequestBody =
+            serde_json::from_value(serde_json::json!({
+                "items": [
+                    {
+                        "refType": "span",
+                        "refId": "span-1",
+                        "refTraceId": "trace-1",
+                        "refTraceStartTime": 100
+                    },
+                    {
+                        "refType": "trace",
+                        "refId": "trace-2",
+                        "refTraceStartTime": 200
+                    }
+                ]
+            }))
+            .unwrap();
+        assert_eq!(body.items.len(), 2);
+        assert_eq!(body.items[0].ref_trace_id.as_deref(), Some("trace-1"));
+        assert_eq!(body.items[1].ref_trace_id, None);
+
+        let unknown: Result<BatchEnqueueAnnotationQueueItemsRequestBody, _> =
+            serde_json::from_value(serde_json::json!({
+                "items": [],
+                "extra": true
+            }));
+        assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn batch_enqueue_response_serializes_camel_case() {
+        let response = BatchEnqueueAnnotationQueueItemsResponseBody {
+            enqueued: 2,
+            skipped: 1,
+            errors: vec![BatchEnqueueItemErrorResponseBody {
+                index: 3,
+                ref_type: "span".to_string(),
+                ref_id: "span-9".to_string(),
+                status: 403,
+                error: "forbidden".to_string(),
+            }],
+        };
+        let value = serde_json::to_value(response).unwrap();
+        assert_eq!(value["enqueued"], 2);
+        assert_eq!(value["skipped"], 1);
+        assert_eq!(value["errors"][0]["index"], 3);
+        assert_eq!(value["errors"][0]["refType"], "span");
+        assert_eq!(value["errors"][0]["refId"], "span-9");
+        assert_eq!(value["errors"][0]["status"], 403);
+        assert_eq!(value["errors"][0]["error"], "forbidden");
     }
 }

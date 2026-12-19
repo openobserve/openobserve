@@ -30,11 +30,12 @@ vi.mock("@/services/http", () => ({
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
 import analytics from "@/services/product_analytics";
-import llmDiscoveryService from "./llm-discovery.service";
+import llmDiscoveryService, { PartialBatchEnqueueError } from "./llm-discovery.service";
 
 beforeEach(() => {
   mockGet.mockReset();
   mockPost.mockReset();
+  vi.mocked(analytics.track).mockClear();
 });
 
 afterEach(() => {
@@ -331,28 +332,148 @@ describe("llmDiscoveryService.search", () => {
 });
 
 describe("llmDiscoveryService.addToQueue", () => {
-  it("posts one enqueue request per item with the reference fields", async () => {
-    mockPost.mockResolvedValue({ data: {} });
+  it("posts one batch request for N items", async () => {
+    mockPost.mockResolvedValue({ data: { enqueued: 2, skipped: 0, errors: [] } });
 
-    const count = await llmDiscoveryService.addToQueue("acme", "queue-1", [
+    const result = await llmDiscoveryService.addToQueue("acme", "queue-1", [
       { scope: "span", targetId: "span-1", traceId: "trace-1", refTimestamp: 100 },
       { scope: "trace", targetId: "trace-2", traceId: null, refTimestamp: 200 },
     ]);
 
-    expect(count).toBe(2);
+    expect(result).toEqual({ enqueued: 2, skipped: 0, errors: [] });
     expect(analytics.track).toHaveBeenCalledWith("llm_discovery_items_queued", { count: 2 });
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost).toHaveBeenCalledWith(
+      "/api/acme/annotation_queues/queue-1/items/batch",
+      {
+        items: [
+          {
+            refType: "span",
+            refId: "span-1",
+            refTraceId: "trace-1",
+            refTraceStartTime: 100,
+          },
+          {
+            refType: "trace",
+            refId: "trace-2",
+            refTraceId: undefined,
+            refTraceStartTime: 200,
+          },
+        ],
+      },
+      undefined,
+    );
+  });
+
+  it("chunks requests at 500 items when N > 500 and aggregates totals", async () => {
+    mockPost
+      .mockResolvedValueOnce({ data: { enqueued: 499, skipped: 1, errors: [] } })
+      .mockResolvedValueOnce({
+        data: {
+          enqueued: 0,
+          skipped: 0,
+          errors: [
+            { index: 0, refType: "trace", refId: "trace-500", status: 403, error: "denied" },
+          ],
+        },
+      });
+    const items = Array.from({ length: 501 }, (_, i) => ({
+      scope: "trace" as const,
+      targetId: `trace-${i}`,
+      traceId: null,
+      refTimestamp: i + 1,
+    }));
+    const controller = new AbortController();
+
+    const result = await llmDiscoveryService.addToQueue("acme", "queue-1", items, {
+      signal: controller.signal,
+    });
+
     expect(mockPost).toHaveBeenCalledTimes(2);
-    expect(mockPost).toHaveBeenNthCalledWith(1, "/api/acme/annotation_queues/queue-1/items", {
-      refType: "span",
-      refId: "span-1",
-      refTraceId: "trace-1",
-      refTraceStartTime: 100,
+    expect(mockPost.mock.calls[0][1].items).toHaveLength(500);
+    expect(mockPost.mock.calls[0][2]).toEqual({ signal: controller.signal });
+    expect(mockPost.mock.calls[1][1].items).toHaveLength(1);
+    expect(mockPost.mock.calls[1][2]).toEqual({ signal: controller.signal });
+    expect(result).toEqual({
+      enqueued: 499,
+      skipped: 1,
+      errors: [{ index: 500, refType: "trace", refId: "trace-500", status: 403, error: "denied" }],
     });
-    expect(mockPost).toHaveBeenNthCalledWith(2, "/api/acme/annotation_queues/queue-1/items", {
-      refType: "trace",
-      refId: "trace-2",
-      refTraceId: undefined,
-      refTraceStartTime: 200,
+    expect(analytics.track).toHaveBeenCalledWith("llm_discovery_items_queued", { count: 499 });
+  });
+
+  it("returns empty summary without HTTP calls when items is empty", async () => {
+    const result = await llmDiscoveryService.addToQueue("acme", "queue-1", []);
+
+    expect(result).toEqual({ enqueued: 0, skipped: 0, errors: [] });
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("rejects empty, count-mismatched, out-of-range, or duplicate-index batch responses", async () => {
+    const twoItems = [
+      { scope: "trace" as const, targetId: "trace-1", traceId: null, refTimestamp: 100 },
+      { scope: "trace" as const, targetId: "trace-2", traceId: null, refTimestamp: 200 },
+    ];
+    for (const badData of [
+      {},
+      { enqueued: 1, skipped: 0, errors: [] },
+      {
+        enqueued: 0,
+        skipped: 0,
+        errors: [
+          { index: 0, refType: "trace", refId: "trace-1", status: 400, error: "bad" },
+          { index: 0, refType: "trace", refId: "trace-1", status: 400, error: "dup" },
+        ],
+      },
+      {
+        enqueued: 1,
+        skipped: 0,
+        errors: [{ index: 2, refType: "trace", refId: "trace-2", status: 400, error: "oob" }],
+      },
+    ]) {
+      mockPost.mockResolvedValueOnce({ data: badData });
+      await expect(llmDiscoveryService.addToQueue("acme", "queue-1", twoItems)).rejects.toThrow(
+        "Malformed batch enqueue response",
+      );
+    }
+    expect(analytics.track).not.toHaveBeenCalled();
+  });
+
+  it("preserves committed progress in PartialBatchEnqueueError when a later chunk fails", async () => {
+    const chunk2Error = new Error("gateway timeout");
+    mockPost
+      .mockResolvedValueOnce({
+        data: {
+          enqueued: 498,
+          skipped: 1,
+          errors: [{ index: 3, refType: "trace", refId: "trace-3", status: 403, error: "denied" }],
+        },
+      })
+      .mockRejectedValueOnce(chunk2Error);
+    const items = Array.from({ length: 505 }, (_, i) => ({
+      scope: "trace" as const,
+      targetId: `trace-${i}`,
+      traceId: null,
+      refTimestamp: i + 1,
+    }));
+
+    let caught: unknown;
+    try {
+      await llmDiscoveryService.addToQueue("acme", "queue-1", items);
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(PartialBatchEnqueueError);
+    const partial = caught as PartialBatchEnqueueError;
+    expect(partial.cause).toBe(chunk2Error);
+    expect(partial.processedCount).toBe(500);
+    expect(partial.totalCount).toBe(505);
+    expect(partial.committed).toEqual({
+      enqueued: 498,
+      skipped: 1,
+      errors: [{ index: 3, refType: "trace", refId: "trace-3", status: 403, error: "denied" }],
     });
+    expect(analytics.track).toHaveBeenCalledWith("llm_discovery_items_queued", { count: 498 });
   });
 });

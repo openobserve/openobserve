@@ -21,6 +21,8 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
+import { queryClient } from "@/composables/query/queryClient";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 
 const mockListQueues = vi.fn();
 const mockAddToQueue = vi.fn();
@@ -75,7 +77,7 @@ async function mountMenu(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   mockListQueues.mockReset().mockResolvedValue([{ id: "q1", name: "Safety", allowedRefTypes: [] }]);
-  mockAddToQueue.mockReset().mockResolvedValue(1);
+  mockAddToQueue.mockReset().mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
   mockToast.mockReset();
 });
 
@@ -124,7 +126,8 @@ describe("TraceAnnotateMenu", () => {
     expect(traceMenu.find(".add-to-queue-menu").attributes("data-scope")).toBe("trace");
   });
 
-  it("enqueues with the trace reference and reports it", async () => {
+  it("enqueues with the trace reference, invalidates queue cache, and reports it", async () => {
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
     const wrapper = await mountMenu();
     const queue = { id: "q1", name: "Safety", allowedRefTypes: [] };
 
@@ -139,12 +142,29 @@ describe("TraceAnnotateMenu", () => {
         refTimestamp: 1_700_000_000_000_000,
       },
     ]);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: llmQueueKeys.all("test-org") });
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
     expect(wrapper.emitted("annotated")?.[0]).toEqual([queue]);
+    invalidateSpy.mockRestore();
   });
 
   it("surfaces a failed enqueue", async () => {
     mockAddToQueue.mockRejectedValueOnce(new Error("nope"));
+    const wrapper = await mountMenu();
+
+    await (wrapper.vm as any).$.setupState.enqueue({ id: "q1", name: "Safety" });
+    await flushPromises();
+
+    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    expect(wrapper.emitted("annotated")).toBeUndefined();
+  });
+
+  it("treats HTTP 200 item errors as a failed enqueue without emitting annotated", async () => {
+    mockAddToQueue.mockResolvedValueOnce({
+      enqueued: 0,
+      skipped: 0,
+      errors: [{ index: 0, refType: "span", refId: "span-1", status: 403, error: "denied" }],
+    });
     const wrapper = await mountMenu();
 
     await (wrapper.vm as any).$.setupState.enqueue({ id: "q1", name: "Safety" });

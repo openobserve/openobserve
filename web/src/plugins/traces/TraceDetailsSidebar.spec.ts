@@ -3506,7 +3506,9 @@ describe("TraceDetailsSidebar — add span to queue", () => {
 
   it("loads the queues once and adds the span itself, so a closing menu can't drop the add", async () => {
     const listSpy = vi.spyOn(llmQueuesService, "list").mockResolvedValue([SAFETY_QUEUE]);
-    const addSpy = vi.spyOn(llmDiscoveryService, "addToQueue").mockResolvedValue(1);
+    const addSpy = vi
+      .spyOn(llmDiscoveryService, "addToQueue")
+      .mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
     const w = mountSidebar({ showAnnotateButtons: true }, queueStub);
     const submenu = w.findComponent(queueStub.AddToQueueSubmenu);
 

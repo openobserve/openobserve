@@ -22302,6 +22302,9 @@
         "manageQueues": "Gerir filas de anotação"
       },
       "addSuccess": "Adicionado a {queue} — a linha permanece em Discovery e a fila de anotação acompanha o estado da revisão.",
+      "addSuccessWithSkipped": "Adicionados {enqueued} a {queue} ({skipped} já na fila).",
+      "addAlreadyQueued": "Todos os {count} itens selecionados já estão em {queue}.",
+      "addPartial": "Adicionados {enqueued} a {queue}, {skipped} já na fila, {failed} falharam. Os itens que falharam permanecem selecionados.",
       "addError": "Não foi possível adicionar itens à fila de anotação",
       "openQueue": "Abrir fila de anotação",
       "queuesError": "Não foi possível carregar as filas de anotação"

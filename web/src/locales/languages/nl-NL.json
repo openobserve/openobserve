@@ -22302,6 +22302,9 @@
         "manageQueues": "Annotatiewachtrijen beheren"
       },
       "addSuccess": "Toegevoegd aan {queue} — de rij blijft in Discovery staan en de annotatiewachtrij houdt de beoordelingsstatus bij.",
+      "addSuccessWithSkipped": "{enqueued} toegevoegd aan {queue} ({skipped} al in wachtrij).",
+      "addAlreadyQueued": "Alle {count} geselecteerde items staan al in {queue}.",
+      "addPartial": "{enqueued} toegevoegd aan {queue}, {skipped} al in wachtrij, {failed} mislukt. Mislukte items blijven geselecteerd.",
       "addError": "Toevoegen van items aan de annotatiewachtrij mislukt",
       "openQueue": "Annotatiewachtrij openen",
       "queuesError": "Annotatiewachtrijen laden mislukt"
