@@ -2720,6 +2720,47 @@ describe("AlertList - filters from the Overview links", () => {
   });
 
   it.each([
+    ["a permission-service outage", { status: 503, data: { error_code: "authz_unavailable" } }],
+    ["a server error", { status: 500, data: {} }],
+  ])(
+    "leaves the skeleton for the status error when the first load fails with %s, with one toast, and a retry loads",
+    async (_, response) => {
+      alertsDB = [{ ...makeAlert(1), last_outcome: "firing" } as any];
+      alertsSvc.listByFolderId.mockImplementation(async () => ({ data: { list: alertsDB } }));
+      alertsSvc.listByFolderId.mockRejectedValueOnce({ response });
+      vi.mocked(toast).mockClear();
+      const wrapper = await withQuery({});
+
+      expect(wrapper.vm.loading).toBe(false);
+      expect(wrapper.vm.fetching).toBe(false);
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(true);
+      const errorToasts = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+      expect(errorToasts).toHaveLength(response.status === 503 ? 0 : 1);
+
+      await wrapper.get('[data-test="alert-list-empty-status-retry"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
+      expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-1"]);
+    },
+  );
+
+  it("adds no template or destination toast to the outage toast when those reads fail in an outage", async () => {
+    const outage = {
+      response: { status: 503, headers: {}, data: { error_code: "authz_unavailable" } },
+    };
+    queryClient.clear();
+    templatesSvc.list.mockRejectedValue(outage);
+    destinationsSvc.list.mockRejectedValue(outage);
+    vi.mocked(toast).mockClear();
+    const wrapper = await withQuery({});
+
+    expect(wrapper.exists()).toBe(true);
+    expect(templatesSvc.list).toHaveBeenCalled();
+    expect(destinationsSvc.list).toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error")).toEqual([]);
+  });
+
+  it.each([
     [
       "edit",
       async (vm: any, row: any) => {

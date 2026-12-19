@@ -27952,7 +27952,8 @@
       "invalidJsonFormat": "Invalid JSON format",
       "invalidJsonFormatInTheUrl": "Invalid JSON format in the URL",
       "errorParsingJsonFromFile": "Error parsing JSON from file {fileName}",
-      "noUrlToShare": "No URL to share"
+      "noUrlToShare": "No URL to share",
+      "authzUnavailable": "Permission service is temporarily unavailable. Please retry in a few seconds."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Folder added successfully",
