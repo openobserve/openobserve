@@ -209,12 +209,12 @@ async fn read_flows(
     if scope.reader == Reader::Linker || !gated {
         return BTreeSet::new();
     }
-    let lookup = flow_lookup((before, around), &drawn.names);
-    if lookup.workloads.is_empty() {
+    let workloads = flow_lookup((before, around), &drawn.names);
+    if workloads.is_empty() {
         return BTreeSet::new();
     }
-    let read = read_flow_pairs(scope, &lookup.workloads).await;
-    settle_flows(read, lookup.cut, notes)
+    let read = read_flow_pairs(scope, &workloads).await;
+    settle_flows(read, notes)
 }
 
 async fn read_liveness(
