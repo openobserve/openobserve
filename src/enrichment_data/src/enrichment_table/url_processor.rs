@@ -55,13 +55,18 @@
 //! - CSV parsing handles incomplete lines across chunk boundaries
 //! - Batch processing (10k records) limits in-memory accumulation
 
-use std::sync::LazyLock as Lazy;
+use std::{collections::HashMap, sync::LazyLock as Lazy};
 
 use anyhow::{Result, anyhow};
-use config::{get_config, meta::enrichment_table::*, utils::json};
+use config::{
+    get_config,
+    meta::{enrichment_table::*, stream::StreamType},
+    utils::json,
+};
 use db;
 use futures::StreamExt;
 use reqwest::Client;
+use schema::stream_schema_exists;
 use tokio::sync::mpsc;
 
 // ============================================================================
@@ -1651,10 +1656,6 @@ async fn process_enrichment_table_url(
     );
 
     // Get schema from stream_schema_map
-    use std::collections::HashMap;
-
-    use config::meta::stream::StreamType;
-    use schema::stream_schema_exists;
 
     let mut stream_schema_map: HashMap<String, infra::schema::SchemaCache> = HashMap::new();
     stream_schema_exists(
@@ -1746,8 +1747,6 @@ async fn save_enrichment_batch(
     append_data: bool,
     is_first_batch: bool,
 ) -> Result<(arrow_schema::Schema, i64)> {
-    use std::collections::HashMap;
-
     use config::{
         SIZE_IN_MB, TIMESTAMP_COL_NAME,
         cluster::LOCAL_NODE,

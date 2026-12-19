@@ -3424,15 +3424,16 @@ pub async fn list_alert_tags(
     Query(query): Query<ListAlertTagsQuery>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    // Bounded (PT-8b): 1,000 alerts x 64 tags is 64,000 values, so "return
+    // everything" is not an option the response size can afford.
+    const DEFAULT_LIMIT: usize = 100;
+    const MAX_LIMIT: usize = 1000;
+
     #[cfg(not(feature = "enterprise"))]
     let user_id = None;
     #[cfg(feature = "enterprise")]
     let user_id = Some(user_email.user_id.as_str());
 
-    // Bounded (PT-8b): 1,000 alerts x 64 tags is 64,000 values, so "return
-    // everything" is not an option the response size can afford.
-    const DEFAULT_LIMIT: usize = 100;
-    const MAX_LIMIT: usize = 1000;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
     // Resolve the caller's VISIBLE alerts through the same permission path the

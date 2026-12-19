@@ -1645,6 +1645,8 @@ pub(crate) fn is_dashboard_permitted(
 
 #[cfg(test)]
 mod tests {
+    use std::hash::{Hash, Hasher};
+
     use config::meta::dashboards::v8;
 
     use super::*;
@@ -2117,7 +2119,6 @@ mod tests {
         assert_eq!(leaf.case_insensitive, None);
         assert_eq!(serde_json::to_string(&leaf).unwrap(), json);
 
-        use std::hash::{Hash, Hasher};
         let mut actual = std::hash::DefaultHasher::new();
         leaf.hash(&mut actual);
         let mut derived = std::hash::DefaultHasher::new();

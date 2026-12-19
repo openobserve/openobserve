@@ -361,6 +361,8 @@ fn spaced(code: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use db::sso_binding::BindingState::{Bound, Provisional};
+
     use super::*;
 
     const AT: i64 = 1_795_862_520_000_000;
@@ -492,7 +494,6 @@ mod tests {
             assert!(body.contains("If this wasn't you, contact your administrator."));
         }
 
-        use db::sso_binding::BindingState::{Bound, Provisional};
         #[rustfmt::skip]
         let codes = [
             ("a code binds a new identity", None, true),

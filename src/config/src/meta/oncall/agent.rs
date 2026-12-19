@@ -1110,7 +1110,10 @@ pub fn is_false_suppress(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        super::subject::{SubjectRef, SubjectType},
+        *,
+    };
 
     const P1: AlertPriority = AlertPriority::P1;
     const P2: AlertPriority = AlertPriority::P2;
@@ -2568,7 +2571,6 @@ mod tests {
         );
 
         // §4: suppression is a verdict about THIS firing, which per-firing keying enforces.
-        use super::super::subject::{SubjectRef, SubjectType};
         let firing = SubjectRef::new(SubjectType::Alert, "al_fds", 1);
         assert_ne!(
             firing.storage_key(),
