@@ -17,7 +17,7 @@
 //! addresses and placement. A read that fails leaves its entities unknown.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     future::Future,
     sync::{Arc, atomic::AtomicUsize},
     time::Duration,
@@ -31,7 +31,7 @@ use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
-        flows::{FlowFacts, flow_lookup},
+        flows::{FlowPair, flow_lookup},
         kube::{UnhealthyNodes, UnhealthyPods},
         kube_facts::{KubeFacts, KubeReads, unread_pods},
         layer::{AroundFacts, Facts, Liveness},
@@ -55,9 +55,8 @@ use serde_json::Value;
 use super::kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy};
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
-/// Stages 5 to 7, read together: where the drawn services run, their hosts' liveness, the pods the
-/// placement rows named and their workloads' flows; the linker reads nothing here, and `before` is
-/// what stages 1 to 3 read.
+/// Stages 5 to 7 read together: the drawn services' placement, hosts' liveness, pods and flows;
+/// the linker reads nothing here, and `before` is what stages 1 to 3 read.
 pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -> AroundFacts {
     let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
     read_around_when(scope, drawn, before, present).await
@@ -205,17 +204,17 @@ async fn read_flows(
     drawn: &Drawn,
     (before, around): (&KubeFacts, &KubeFacts),
     notes: &mut Vec<String>,
-) -> FlowFacts {
+) -> BTreeSet<FlowPair> {
     let gated = scope.allowed.flows && scope.allowed.kubernetes;
     if scope.reader == Reader::Linker || !gated {
-        return FlowFacts::default();
+        return BTreeSet::new();
     }
     let lookup = flow_lookup((before, around), &drawn.names, &drawn.anchored);
     if lookup.workloads.is_empty() {
-        return FlowFacts::default();
+        return BTreeSet::new();
     }
     let read = read_flow_pairs(scope, &lookup.workloads).await;
-    settle_flows(Some(read), lookup.cut, notes)
+    settle_flows(read, lookup.cut, notes)
 }
 
 async fn read_liveness(
@@ -872,7 +871,6 @@ mod tests {
 
     #[tokio::test]
     async fn stage_7_reads_no_flows_without_the_flow_gate_or_for_the_linker() {
-        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         assert!(!shared.budget.take(usize::MAX));
@@ -881,18 +879,17 @@ mod tests {
         let before = orders_on_a_workload();
         let drawn = drawn(&["orders"], false);
         let off = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
-        assert_eq!(off.flows.state, FlowState::Unread);
+        assert!(off.flows.is_empty());
         assert!(!off.notes.iter().any(|n| n.starts_with("infra:flows")));
         scope.allowed.flows = true;
         scope.reader = Reader::Linker;
         let linker = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
-        assert_eq!(linker.flows.state, FlowState::Unread);
+        assert!(linker.flows.is_empty());
         assert!(linker.notes.is_empty());
     }
 
     #[tokio::test]
     async fn stage_7_without_kubernetes_reads_no_flows_even_with_the_flow_gate() {
-        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         assert!(!shared.budget.take(usize::MAX));
@@ -906,13 +903,12 @@ mod tests {
             std::future::ready(true),
         )
         .await;
-        assert_eq!(facts.flows.state, FlowState::Unread);
+        assert!(facts.flows.is_empty());
         assert!(!facts.notes.iter().any(|n| n.starts_with("infra:flows")));
     }
 
     #[tokio::test]
     async fn stage_7_with_no_workload_to_ask_about_reads_nothing_and_says_nothing() {
-        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         assert!(!shared.budget.take(usize::MAX));
@@ -926,13 +922,12 @@ mod tests {
             std::future::ready(true),
         )
         .await;
-        assert_eq!(facts.flows.state, FlowState::Unread);
+        assert!(facts.flows.is_empty());
         assert!(!facts.notes.iter().any(|n| n.starts_with("infra:flows")));
     }
 
     #[tokio::test]
     async fn a_flow_read_the_spent_budget_stops_leaves_r4_out_with_a_note() {
-        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
         let shared = Shared::default();
         let streams = vec!["default".to_string()];
         assert!(!shared.budget.take(usize::MAX));
@@ -946,8 +941,7 @@ mod tests {
             std::future::ready(true),
         )
         .await;
-        assert_eq!(facts.flows.state, FlowState::Incomplete);
-        assert!(facts.flows.pairs.is_empty());
+        assert!(facts.flows.is_empty());
         assert!(facts.notes.iter().any(|n| n == "infra:flows_unreadable"));
     }
 
