@@ -13,12 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { createStore } from "vuex";
-import { createRouter, createWebHistory } from "vue-router";
+import { createMemoryHistory, createRouter, createWebHistory } from "vue-router";
 import i18n from "@/locales";
 import { b64EncodeStandard } from "@/utils/zincutils";
 import type { McpCredential } from "@/composables/useMcpCredential";
@@ -419,5 +419,58 @@ describe("McpServerCard with the assistant", () => {
     expect(w.find('[data-test="ai-integrations-mcp-copy-config-btn"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-integrations-mcp-deeplink-token-note"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-integrations-mcp-install-btn"]').exists()).toBe(true);
+  });
+});
+
+describe("McpServerCard client from the URL", () => {
+  const blank = { template: "<div />" };
+  const mounted: ReturnType<typeof mount>[] = [];
+  afterEach(() => mounted.splice(0).forEach((w) => w.unmount()));
+
+  async function mountAt(search: string) {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: blank }],
+    });
+    await router.push(`/${search}`);
+    const w = mount(McpServerCard, {
+      props: { subs: { url: "https://o2.example.com", org: "default", token: "t" } },
+      global: {
+        plugins: [i18n, router, createStore({ state: { zoConfig: { sso_enabled: false } } })],
+        stubs: { OCodeBlock: CODE_BLOCK_STUB },
+      },
+    });
+    mounted.push(w);
+    await flushPromises();
+    return { w, router };
+  }
+  const selected = (w: ReturnType<typeof mount>) =>
+    w.findAllComponents({ name: "OTabs" }).at(-1)!.props("modelValue");
+
+  it("opens on the client named by ?client= and keeps the default for an unknown id", async () => {
+    expect(selected((await mountAt("?client=windsurf")).w)).toBe("windsurf");
+    expect(selected((await mountAt("?client=nope")).w)).toBe("claudeCode");
+    expect(selected((await mountAt("")).w)).toBe("claudeCode");
+  });
+
+  it("switches client when the URL changes while the card is open, and ignores an unknown id", async () => {
+    const { w, router } = await mountAt("?client=cursor");
+    await router.push("/?client=codex");
+    await flushPromises();
+    expect(selected(w)).toBe("codex");
+    await router.push("/?client=nope");
+    await flushPromises();
+    expect(selected(w)).toBe("codex");
+  });
+
+  it("re-applies a repeat pick whose URL already names the client, then drops the nonce", async () => {
+    const { w, router } = await mountAt("?client=cursor");
+    w.findAllComponents({ name: "OTabs" }).at(-1)!.vm.$emit("update:modelValue", "windsurf");
+    await flushPromises();
+    expect(selected(w)).toBe("windsurf");
+    await router.push("/?client=cursor&palette_intent=a");
+    await flushPromises();
+    expect(selected(w)).toBe("cursor");
+    expect(router.currentRoute.value.query).toEqual({ client: "cursor" });
   });
 });
