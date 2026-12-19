@@ -203,9 +203,9 @@ describe("TracesNoEventsState", () => {
   describe("ask-ai door", () => {
     const DOOR = '[data-test="ai-entry-empty-result-troubleshoot"]';
 
-    it("should render the door when the window overlaps data", async () => {
+    it("should render the door when there are no stream stats", async () => {
       // streamResults.list is empty -> streamDocTimeRange undefined ->
-      // windowHasStreamData true and jumpTarget null, so the door shows.
+      // jumpTarget null, so the door shows.
       const localWrapper = mountComponentWithStore();
       for (let i = 0; i < 3; i++) {
         await vi.dynamicImportSettled();
@@ -314,6 +314,92 @@ describe("TracesNoEventsState", () => {
       );
       // Expand-range card was removed from the component — it should not be present.
       expect(localWrapper.find('[data-test="traces-no-events-expand-range-card"]').exists()).toBe(
+        false,
+      );
+
+      localWrapper.unmount();
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 4. Stale stream stats (doc_time_max lags behind live data)
+  // -------------------------------------------------------------------------
+  describe("stale stream stats", () => {
+    const FOUR_DAYS_US = 4 * 24 * 60 * 60 * 1_000_000;
+    const FIFTEEN_MINS_US = 15 * 60 * 1_000_000;
+    const windowEnd = 1_800_000_000_000_000;
+    const staleProps = {
+      // Stats say the last data is 4 days before a 15-minute window.
+      streamDocTimeRange: { min: 1_000_000, max: windowEnd - FIFTEEN_MINS_US - FOUR_DAYS_US },
+      queryWindowUs: { start: windowEnd - FIFTEEN_MINS_US, end: windowEnd },
+    };
+
+    it("asks to relax filters with Ask AI and no jump card when a filter is applied, even if stats lag", async () => {
+      mockSearchObj.data.editorValue = "service_name='api'";
+      const localWrapper = mountComponentWithStore(staleProps);
+      for (let i = 0; i < 3; i++) {
+        await vi.dynamicImportSettled();
+        await flushPromises();
+      }
+
+      const descWithFilters = i18n.global
+        .t("traces.noEvents.descWithFilters")
+        .replace(/<[^>]+>/g, "");
+      expect(localWrapper.text()).toContain(descWithFilters);
+      expect(localWrapper.text()).not.toContain(i18n.global.t("traces.noEvents.descOutOfRange"));
+      expect(localWrapper.find('[data-test="traces-no-events-jump-to-data-card"]').exists()).toBe(
+        false,
+      );
+      expect(localWrapper.find('[data-test="ai-entry-empty-result-troubleshoot"]').exists()).toBe(
+        true,
+      );
+
+      localWrapper.unmount();
+    });
+
+    it("still offers the jump card when no filter is applied and stats lag", async () => {
+      mockSearchObj.data.editorValue = "";
+      const localWrapper = mountComponentWithStore(staleProps);
+      await flushPromises();
+
+      expect(localWrapper.find('[data-test="traces-no-events-jump-to-data-card"]').exists()).toBe(
+        true,
+      );
+      expect(localWrapper.text()).toContain(i18n.global.t("traces.noEvents.descOutOfRange"));
+
+      localWrapper.unmount();
+    });
+
+    it("offers the jump card with a filter when the window ends before the stream's first record", async () => {
+      mockSearchObj.data.editorValue = "service_name='api'";
+      const localWrapper = mountComponentWithStore({
+        streamDocTimeRange: { min: windowEnd, max: windowEnd + FOUR_DAYS_US },
+        queryWindowUs: {
+          start: windowEnd - FOUR_DAYS_US - FIFTEEN_MINS_US,
+          end: windowEnd - FOUR_DAYS_US,
+        },
+      });
+      await flushPromises();
+
+      expect(localWrapper.find('[data-test="traces-no-events-jump-to-data-card"]').exists()).toBe(
+        true,
+      );
+      expect(localWrapper.text()).toContain(i18n.global.t("traces.noEvents.descOutOfRange"));
+
+      localWrapper.unmount();
+    });
+
+    it("asks to relax filters when a filter is applied and there are no stream stats", async () => {
+      mockSearchObj.data.editorValue = "service_name='api'";
+      mockSearchObj.data.streamResults.list = [];
+      const localWrapper = mountComponentWithStore();
+      await flushPromises();
+
+      const descWithFilters = i18n.global
+        .t("traces.noEvents.descWithFilters")
+        .replace(/<[^>]+>/g, "");
+      expect(localWrapper.text()).toContain(descWithFilters);
+      expect(localWrapper.find('[data-test="traces-no-events-jump-to-data-card"]').exists()).toBe(
         false,
       );
 
