@@ -42,6 +42,7 @@ use crate::{
 const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 /// Caps inline `trace_id IN (...)` so large pages fall back instead of bloating SQL parsing.
 const SUMMARY_TRACE_ID_LIMIT: usize = 1000;
+const MAX_JSON_DEPTH: usize = 16;
 
 /// Session-list pagination deliberately avoids an exact count query because
 /// counting every distinct session is more expensive than fetching one page.
@@ -74,6 +75,39 @@ struct SummaryScope {
     trace_ids: Option<Vec<String>>,
     start_time: i64,
     end_time: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SessionTraceDetailsOptions {
+    has_ref_parent_id: bool,
+    has_infer: bool,
+    messages: SessionDetailsMessages,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SessionDetailsMessages {
+    #[default]
+    Full,
+    Preview,
+}
+
+impl SessionDetailsMessages {
+    fn from_query(query: &HashMap<String, String>) -> Self {
+        if query
+            .get("preview")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+        {
+            Self::Preview
+        } else {
+            Self::Full
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UserMessagePick {
+    First,
+    Last,
 }
 
 /// GetLatestSessions
@@ -521,6 +555,7 @@ pub async fn get_latest_sessions(
         ("start_time" = Option<i64>, Query, description = "Caller range start in microseconds; optional, must be supplied together with end_time. The effective range is the union of this range and the indexed session range — it is never narrowed."),
         ("end_time" = Option<i64>, Query, description = "Caller range end in microseconds; optional, must be supplied together with start_time"),
         ("hint_ts" = Option<i64>, Query, description = "Optional time hint in microseconds for the session time index lookup"),
+        ("preview" = Option<bool>, Query, description = "When true, trim gen_ai_input_messages to a 400-character preview of the last user message"),
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
     ),
     responses(
@@ -603,6 +638,7 @@ pub async fn get_session_details(
     let timeout = query
         .get("timeout")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
+    let messages = SessionDetailsMessages::from_query(&query);
 
     let stream_type = StreamType::Traces;
     let schema = infra::schema::get_stream_schema_from_cache(
@@ -786,8 +822,15 @@ pub async fn get_session_details(
         })
         .unwrap_or(false);
 
+    let details_options = SessionTraceDetailsOptions {
+        has_ref_parent_id,
+        has_infer,
+        messages,
+    };
+    let is_paginated = from > 0 || trace_ids.len() < total;
     let hits = match fetch_session_trace_hits(
         &trace_ids,
+        is_paginated.then_some((session_id_columns.as_slice(), session_id.as_str())),
         &mut req,
         cache,
         &trace_id,
@@ -796,8 +839,7 @@ pub async fn get_session_details(
         user_id_opt,
         &stream_name,
         &validated,
-        has_ref_parent_id,
-        has_infer,
+        details_options,
         effective_range.start_time,
         // The index range is a closed interval; searches are half-open.
         effective_range.end_time.saturating_add(1),
@@ -887,8 +929,46 @@ fn session_trace_page(
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn fetch_session_harness_agent(
+    paginated_session: Option<(&[String], &str)>,
+    base_req: &Request,
+    cache: CacheMode,
+    req_trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id_opt: Option<&str>,
+    stream_name: &str,
+) -> Option<String> {
+    let (session_id_columns, session_id) = paginated_session?;
+    if session_id_columns.is_empty() {
+        return None;
+    }
+    let mut agent_req = base_req.clone();
+    agent_req.query.sql =
+        build_session_harness_agent_sql(stream_name, session_id_columns, session_id);
+    agent_req.query.from = 0;
+    agent_req.query.size = 1;
+
+    let resp = search_service::search(
+        SearchInput::new(req_trace_id, org_id, stream_type, agent_req)
+            .with_cache(cache)
+            .with_user_id(user_id_opt)
+            .with_range_limit(RangeLimit::Skip),
+    )
+    .await
+    .ok()?;
+    resp.hits
+        .first()
+        .and_then(|hit| hit.get("agent_name"))
+        .and_then(json::Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(String::from)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn fetch_session_trace_hits(
     trace_ids: &[String],
+    paginated_session: Option<(&[String], &str)>,
     req: &mut Request,
     cache: CacheMode,
     req_trace_id: &str,
@@ -897,13 +977,12 @@ async fn fetch_session_trace_hits(
     user_id_opt: Option<String>,
     stream_name: &str,
     validated: &super::schema_compat::ValidatedLlmSchema,
-    has_ref_parent_id: bool,
-    has_infer: bool,
+    options: SessionTraceDetailsOptions,
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<SessionTraceResponseItem>, infra::errors::Error> {
     let trace_id_predicate = traces::session::trace_id_predicate(trace_ids);
-    let service_key_expr = if has_infer {
+    let service_key_expr = if options.has_infer {
         "COALESCE(infer_service_name, service_name)"
     } else {
         "service_name"
@@ -911,7 +990,7 @@ async fn fetch_session_trace_hits(
     req.query.sql = build_session_trace_details_sql(
         stream_name,
         validated,
-        has_ref_parent_id,
+        options.has_ref_parent_id,
         service_key_expr,
         &trace_id_predicate,
     );
@@ -928,13 +1007,45 @@ async fn fetch_session_trace_hits(
     )
     .await?;
 
+    let harness_patterns = if options.messages == SessionDetailsMessages::Preview
+        && validated.has_gen_ai
+        && validated.has_input_messages
+    {
+        let config =
+            db::system_settings::get_cached_saved_gen_ai_agent_mapping_config(org_id).await;
+        if config.harness_patterns.is_empty() {
+            None
+        } else {
+            let session_agent = fetch_session_harness_agent(
+                paginated_session,
+                req,
+                cache,
+                req_trace_id,
+                org_id,
+                stream_type,
+                user_id_opt.as_deref(),
+                stream_name,
+            )
+            .await
+            .or_else(|| session_harness_agent(&resp.hits).map(String::from));
+            session_agent.and_then(|agent| {
+                let agents = HashSet::from([agent.as_str()]);
+                harness_by_agent(&config.harness_patterns, &agents).remove(&agent)
+            })
+        }
+    } else {
+        None
+    };
+
     let mut traces_data: HashMap<String, SessionTraceResponseItem> =
         HashMap::with_capacity(resp.hits.len());
     let mut multi_service_tids: Vec<String> = Vec::new();
     let mut multi_service_total = 0;
 
     for item in resp.hits {
-        let Some((tid, service_count, hit)) = build_session_trace_response_item(&item) else {
+        let Some((tid, service_count, hit)) =
+            build_session_trace_response_item(&item, options.messages, harness_patterns.as_deref())
+        else {
             continue;
         };
         if service_count > 1 {
@@ -946,7 +1057,7 @@ async fn fetch_session_trace_hits(
 
     if !multi_service_tids.is_empty() {
         let multi_trace_id_predicate = traces::session::trace_id_predicate(&multi_service_tids);
-        let svc_type_select = if has_infer {
+        let svc_type_select = if options.has_infer {
             ", max(infer_service_type) AS service_type"
         } else {
             ""
@@ -1004,6 +1115,30 @@ async fn fetch_session_trace_hits(
         .iter()
         .filter_map(|tid| traces_data.remove(tid))
         .collect())
+}
+
+fn build_session_harness_agent_sql(
+    stream_name: &str,
+    session_id_columns: &[String],
+    session_id: &str,
+) -> String {
+    let stream_ident = traces::session::quote_identifier(stream_name);
+    let session_predicate = session_id_columns
+        .iter()
+        .map(|col| {
+            format!(
+                "{} = {}",
+                traces::session::quote_identifier(col),
+                traces::session::quote_sql_string(session_id)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!(
+        "SELECT FIRST_VALUE(gen_ai_agent_name ORDER BY {TIMESTAMP_COL_NAME} ASC) \
+         FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '') as agent_name \
+         FROM {stream_ident} WHERE ({session_predicate})"
+    )
 }
 
 fn build_session_service_breakdown_sql(
@@ -1159,6 +1294,8 @@ fn build_session_trace_details_sql(
 
 fn build_session_trace_response_item(
     item: &json::Value,
+    messages: SessionDetailsMessages,
+    harness_patterns: Option<&[config::meta::gen_ai::CompiledHarnessPattern]>,
 ) -> Option<(String, i64, SessionTraceResponseItem)> {
     let tid = item.get("trace_id")?.as_str()?.to_string();
     let mut user_ids = item
@@ -1285,7 +1422,12 @@ fn build_session_trace_response_item(
             item.get("gen_ai_usage_cost_net_cache_impact")
                 .unwrap_or_default(),
         ),
-        gen_ai_input_messages: item.get("gen_ai_input_messages").cloned(),
+        gen_ai_input_messages: match messages {
+            SessionDetailsMessages::Full => item.get("gen_ai_input_messages").cloned(),
+            SessionDetailsMessages::Preview => item
+                .get("gen_ai_input_messages")
+                .and_then(|value| preview_turn_input_messages(value, harness_patterns)),
+        },
         agent_name: item
             .get("agent_name")
             .and_then(|v| v.as_str())
@@ -2022,7 +2164,7 @@ fn normalize_latest_session_hits(
             (Some(text), Some(patterns)) => {
                 let stripped = config::meta::gen_ai::strip_harness(&text, patterns);
                 (
-                    truncate_message(stripped.text, FIRST_MESSAGE_LEN),
+                    truncate_message(&stripped.text, FIRST_MESSAGE_LEN),
                     stripped.hidden,
                     stripped.only,
                 )
@@ -2134,113 +2276,398 @@ fn session_title(request: &str) -> String {
     format!("{}…", cut.trim_end())
 }
 
-fn truncate_message(value: String, max_len: usize) -> Option<String> {
-    if value.trim().is_empty() {
-        return None;
+fn take_chars(value: &str, max_len: usize) -> String {
+    if value.len() <= max_len {
+        value.to_string()
+    } else {
+        value.chars().take(max_len).collect()
     }
-    Some(value.chars().take(max_len).collect())
 }
 
-fn content_value_to_text(value: &json::Value) -> Option<String> {
+fn truncate_message(value: &str, max_len: usize) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(take_chars(trimmed, max_len))
+}
+
+fn non_null_field<'a>(
+    obj: &'a json::Map<String, json::Value>,
+    key: &str,
+) -> Option<&'a json::Value> {
+    obj.get(key).filter(|value| !value.is_null())
+}
+
+fn message_body(obj: &json::Map<String, json::Value>) -> Option<&json::Value> {
+    ["content", "text", "parts", "contents", "blocks"]
+        .into_iter()
+        .find_map(|key| non_null_field(obj, key))
+}
+
+fn is_user_role(role: &str) -> bool {
+    role.eq_ignore_ascii_case("user") || role.eq_ignore_ascii_case("human")
+}
+
+fn is_known_message_role(role: &str) -> bool {
+    [
+        "system",
+        "developer",
+        "user",
+        "human",
+        "assistant",
+        "model",
+        "ai",
+        "tool",
+        "function",
+    ]
+    .iter()
+    .any(|known| role.eq_ignore_ascii_case(known))
+}
+
+fn unwrap_message_object(value: &json::Value) -> Option<&json::Map<String, json::Value>> {
+    let obj = value.as_object()?;
+    if is_non_message_record(obj) {
+        return None;
+    }
+    if non_null_field(obj, "role").is_none()
+        && message_body(obj).is_none()
+        && let Some(inner) = obj.get("message").and_then(json::Value::as_object)
+    {
+        return (!is_non_message_record(inner)).then_some(inner);
+    }
+    Some(obj)
+}
+
+fn normalize_message_object(
+    value: &json::Value,
+) -> Option<(Option<&str>, &json::Map<String, json::Value>)> {
+    let obj = unwrap_message_object(value)?;
+    if obj.get("type").and_then(json::Value::as_str) == Some("constructor")
+        && obj.contains_key("lc")
+        && let Some(kwargs) = obj.get("kwargs").and_then(json::Value::as_object)
+    {
+        let class_role = obj
+            .get("id")
+            .and_then(json::Value::as_array)
+            .and_then(|id| id.last())
+            .and_then(json::Value::as_str)
+            .map(|name| {
+                name.strip_suffix("MessageChunk")
+                    .or_else(|| name.strip_suffix("Message"))
+                    .unwrap_or(name)
+            })
+            .filter(|role| !role.is_empty());
+        let role = non_null_field(kwargs, "role")
+            .and_then(json::Value::as_str)
+            .or_else(|| non_null_field(kwargs, "type").and_then(json::Value::as_str))
+            .or(class_role);
+        return Some((role, kwargs));
+    }
+    if non_null_field(obj, "role").is_none()
+        && let Some(data) = obj.get("data").and_then(json::Value::as_object)
+        && let Some(msg_type) = obj.get("type").and_then(json::Value::as_str)
+        && is_known_message_role(msg_type)
+    {
+        let role = non_null_field(data, "role")
+            .and_then(json::Value::as_str)
+            .or(Some(msg_type));
+        return Some((role, data));
+    }
+    let role = non_null_field(obj, "role").and_then(json::Value::as_str);
+    Some((role, obj))
+}
+
+fn flatten_message_slice(values: &[json::Value]) -> Vec<&json::Value> {
+    if !values.is_empty() && values.iter().all(json::Value::is_array) {
+        values
+            .iter()
+            .filter_map(json::Value::as_array)
+            .flat_map(|batch| batch.iter())
+            .collect()
+    } else {
+        values.iter().collect()
+    }
+}
+
+fn content_value_to_text_with_depth(
+    value: &json::Value,
+    max_len: usize,
+    depth: usize,
+) -> Option<String> {
+    if depth == 0 {
+        return None;
+    }
     match value {
         json::Value::Null => None,
-        json::Value::Bool(value) => Some(value.to_string()),
-        json::Value::Number(value) => Some(value.to_string()),
-        json::Value::String(value) => (!value.trim().is_empty()).then(|| value.to_string()),
+        json::Value::Bool(value) => Some(take_chars(&value.to_string(), max_len)),
+        json::Value::Number(value) => Some(take_chars(&value.to_string(), max_len)),
+        json::Value::String(value) => truncate_message(value, max_len),
         json::Value::Array(values) => {
-            let parts: Vec<String> = values.iter().filter_map(content_value_to_text).collect();
-            (!parts.is_empty()).then(|| parts.join("\n"))
+            let mut out = String::new();
+            let mut remaining = max_len;
+            for item in values {
+                if remaining == 0 || (!out.is_empty() && remaining == 1) {
+                    break;
+                }
+                let limit = if out.is_empty() {
+                    remaining
+                } else {
+                    remaining - 1
+                };
+                let Some(part) = content_value_to_text_with_depth(item, limit, depth - 1) else {
+                    continue;
+                };
+                if !out.is_empty() {
+                    out.push('\n');
+                    remaining -= 1;
+                }
+                let taken = take_chars(&part, remaining);
+                remaining = remaining.saturating_sub(taken.chars().count());
+                out.push_str(&taken);
+            }
+            (!out.is_empty()).then_some(out)
         }
         json::Value::Object(value) => {
-            if let Some(part_type) = value.get("type").and_then(|value| value.as_str()) {
-                if part_type == "text" {
-                    return value
-                        .get("content")
-                        .or_else(|| value.get("text"))
-                        .and_then(content_value_to_text);
+            if let Some(inner) = non_null_field(value, "message_content") {
+                return content_value_to_text_with_depth(inner, max_len, depth - 1);
+            }
+            if let Some(part_type) = value.get("type").and_then(json::Value::as_str) {
+                if matches!(part_type, "text" | "input_text" | "output_text") {
+                    return non_null_field(value, "content")
+                        .or_else(|| non_null_field(value, "text"))
+                        .and_then(|v| content_value_to_text_with_depth(v, max_len, depth - 1));
                 }
                 return None;
             }
-
-            value
-                .get("text")
-                .or_else(|| value.get("content"))
-                .or_else(|| value.get("parts"))
-                .and_then(content_value_to_text)
+            message_body(value)
+                .and_then(|v| content_value_to_text_with_depth(v, max_len, depth - 1))
         }
     }
 }
 
-fn any_value_to_text(value: &json::Value) -> Option<String> {
-    content_value_to_text(value).or_else(|| match value {
-        json::Value::Null => None,
+fn within_json_depth(value: &json::Value, max_depth: usize) -> bool {
+    match value {
+        json::Value::Array(items) => {
+            max_depth > 0
+                && items
+                    .iter()
+                    .all(|item| within_json_depth(item, max_depth - 1))
+        }
+        json::Value::Object(map) => {
+            max_depth > 0
+                && map
+                    .values()
+                    .all(|item| within_json_depth(item, max_depth - 1))
+        }
+        _ => true,
+    }
+}
+
+fn is_non_message_record(obj: &json::Map<String, json::Value>) -> bool {
+    if let Some(record_type) = obj.get("type").and_then(json::Value::as_str)
+        && (matches!(
+            record_type,
+            "function_call"
+                | "function_call_output"
+                | "tool_call"
+                | "tool_result"
+                | "tool_use"
+                | "tool_call_response"
+                | "server_tool_call"
+                | "server_tool_call_response"
+                | "redacted_thinking"
+        ) || (record_type == "reasoning"
+            && obj.get("summary").is_some_and(json::Value::is_array)))
+    {
+        return true;
+    }
+    message_body(obj).is_none()
+        && (["tool_call", "functionCall", "function_call", "toolUse"]
+            .into_iter()
+            .any(|key| obj.get(key).is_some_and(json::Value::is_object))
+            || obj.contains_key("tool_calls")
+            || obj.get("toolName").is_some_and(json::Value::is_string))
+}
+
+fn any_value_to_text_with_depth(
+    value: &json::Value,
+    max_len: usize,
+    depth: usize,
+) -> Option<String> {
+    if depth == 0 {
+        return None;
+    }
+    if value.as_object().is_some_and(is_non_message_record) {
+        return None;
+    }
+    content_value_to_text_with_depth(value, max_len, depth).or_else(|| match value {
+        json::Value::Null | json::Value::String(_) => None,
         json::Value::Array(value) if value.is_empty() => None,
         json::Value::Object(value) if value.is_empty() => None,
-        _ => json::to_string(value).ok(),
+        _ if !within_json_depth(value, depth) => None,
+        _ => json::to_string(value)
+            .ok()
+            .and_then(|s| truncate_message(&s, max_len)),
     })
 }
 
-/// Extract the first user message from an OTEL `gen_ai_input_messages` AnyValue.
+fn has_non_blank_user_message(value: &json::Value) -> bool {
+    extract_last_user_message(value, FIRST_MESSAGE_LEN).is_some()
+}
+
+// Matches SessionDetails' earliest-turn agent choice regardless of GROUP BY hit order.
+fn session_harness_agent(hits: &[json::Value]) -> Option<&str> {
+    let mut candidates: Vec<(i64, &str, &str, Option<&json::Value>)> = hits
+        .iter()
+        .filter_map(|hit| {
+            let agent = hit
+                .get("agent_name")
+                .and_then(json::Value::as_str)
+                .filter(|name| !name.is_empty())?;
+            let start = json::get_int_value(hit.get("trace_start_time").unwrap_or_default());
+            let tid = hit
+                .get("trace_id")
+                .and_then(json::Value::as_str)
+                .unwrap_or_default();
+            Some((start, tid, agent, hit.get("gen_ai_input_messages")))
+        })
+        .collect();
+    candidates.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    candidates
+        .iter()
+        .find(|(_, _, _, raw)| raw.is_some_and(has_non_blank_user_message))
+        .or_else(|| candidates.first())
+        .map(|(_, _, agent, _)| *agent)
+}
+
+fn harness_only_preview(
+    full: &str,
+    only: Option<&str>,
+    patterns: &[config::meta::gen_ai::CompiledHarnessPattern],
+) -> Option<String> {
+    if full.chars().count() <= FIRST_MESSAGE_LEN {
+        return truncate_message(full, FIRST_MESSAGE_LEN);
+    }
+    // Preserve a closed tag placeholder so long harness-only turns still match client tag rules.
+    only.filter(|tag| *tag != "regex")
+        .map(|tag| format!("<{tag}></{tag}>"))
+        .filter(|placeholder| {
+            placeholder.chars().count() <= FIRST_MESSAGE_LEN
+                && config::meta::gen_ai::strip_harness(placeholder, patterns)
+                    .only
+                    .is_some()
+        })
+}
+
+fn preview_turn_input_messages(
+    value: &json::Value,
+    harness_patterns: Option<&[config::meta::gen_ai::CompiledHarnessPattern]>,
+) -> Option<json::Value> {
+    let text = match harness_patterns.filter(|p| !p.is_empty()) {
+        Some(patterns) => {
+            // Hide harness text before the cut, or a long wrapper pushes the request past it.
+            let full = extract_last_user_message(value, usize::MAX)?;
+            let stripped = config::meta::gen_ai::strip_harness(&full, patterns);
+            truncate_message(&stripped.text, FIRST_MESSAGE_LEN)
+                .or_else(|| harness_only_preview(&full, stripped.only.as_deref(), patterns))?
+        }
+        None => extract_last_user_message(value, FIRST_MESSAGE_LEN)?,
+    };
+    Some(json::json!([{ "role": "user", "content": text }]))
+}
+
 fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
+    extract_user_message_with_depth(value, max_len, UserMessagePick::First, MAX_JSON_DEPTH)
+}
+
+fn extract_last_user_message(value: &json::Value, max_len: usize) -> Option<String> {
+    extract_user_message_with_depth(value, max_len, UserMessagePick::Last, MAX_JSON_DEPTH)
+}
+
+fn extract_message_text(message: &json::Value, max_len: usize, depth: usize) -> Option<String> {
+    let (role, body_obj) = normalize_message_object(message)?;
+    if !role.is_some_and(is_user_role) || is_non_message_record(body_obj) {
+        return None;
+    }
+    message_body(body_obj)
+        .and_then(|body| content_value_to_text_with_depth(body, max_len, depth))
+        .and_then(|text| truncate_message(&text, max_len))
+}
+
+fn extract_roleless_item_text(item: &json::Value, max_len: usize, depth: usize) -> Option<String> {
+    if depth == 0 {
+        return None;
+    }
+    if item.is_object() {
+        let (_, obj) = normalize_message_object(item)?;
+        if is_non_message_record(obj) {
+            return None;
+        }
+        if let Some(body) = message_body(obj) {
+            return content_value_to_text_with_depth(body, max_len, depth - 1);
+        }
+    }
+    any_value_to_text_with_depth(item, max_len, depth - 1)
+}
+
+fn extract_user_message_with_depth(
+    value: &json::Value,
+    max_len: usize,
+    pick: UserMessagePick,
+    depth: usize,
+) -> Option<String> {
+    if depth == 0 {
+        return None;
+    }
     match value {
         json::Value::Null => None,
         json::Value::String(value) => match json::from_str::<json::Value>(value) {
-            Ok(json::Value::String(parsed)) => truncate_message(parsed, max_len),
-            Ok(parsed) => extract_first_user_message(&parsed, max_len),
-            Err(_) => truncate_message(value.to_string(), max_len),
+            Ok(json::Value::String(parsed)) => truncate_message(&parsed, max_len),
+            Ok(parsed) => extract_user_message_with_depth(&parsed, max_len, pick, depth - 1),
+            Err(_) => truncate_message(value, max_len),
         },
         json::Value::Array(values) => {
-            let contains_messages = values.iter().any(|value| {
-                value
-                    .as_object()
-                    .is_some_and(|value| value.contains_key("role"))
-            });
-
-            if contains_messages {
-                for message in values {
-                    let Some(message) = message.as_object() else {
-                        continue;
-                    };
-                    let role = message
-                        .get("role")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("");
-                    if !role.eq_ignore_ascii_case("user") && !role.eq_ignore_ascii_case("human") {
-                        continue;
-                    }
-
-                    if let Some(content) = message
-                        .get("content")
-                        .or_else(|| message.get("text"))
-                        .or_else(|| message.get("parts"))
-                        .and_then(content_value_to_text)
-                        .and_then(|value| truncate_message(value, max_len))
-                    {
-                        return Some(content);
-                    }
+            let items = flatten_message_slice(values);
+            let contains_messages = items
+                .iter()
+                .any(|item| normalize_message_object(item).is_some_and(|(role, _)| role.is_some()));
+            let extract = |item: &json::Value| {
+                if contains_messages {
+                    extract_message_text(item, max_len, depth - 1)
+                } else {
+                    extract_roleless_item_text(item, max_len, depth - 1)
                 }
-                return None;
+            };
+            match pick {
+                UserMessagePick::First => items.into_iter().find_map(extract),
+                UserMessagePick::Last => items.into_iter().rev().find_map(extract),
             }
-
-            any_value_to_text(value).and_then(|value| truncate_message(value, max_len))
         }
-        json::Value::Object(value) => {
-            if let Some(messages) = value.get("messages").or_else(|| value.get("contents")) {
-                return extract_first_user_message(messages, max_len);
+        json::Value::Object(_) => {
+            let (role, obj) = normalize_message_object(value)?;
+            if let Some(role) = role {
+                if !is_user_role(role) || is_non_message_record(obj) {
+                    return None;
+                }
+                return message_body(obj)
+                    .and_then(|body| content_value_to_text_with_depth(body, max_len, depth - 1));
             }
-
-            if let Some(role) = value.get("role").and_then(|value| value.as_str())
-                && !role.eq_ignore_ascii_case("user")
-                && !role.eq_ignore_ascii_case("human")
-            {
+            if is_non_message_record(obj) {
                 return None;
             }
-
-            any_value_to_text(&json::Value::Object(value.clone()))
-                .and_then(|value| truncate_message(value, max_len))
+            if let Some(messages) =
+                non_null_field(obj, "messages").or_else(|| non_null_field(obj, "contents"))
+            {
+                return extract_user_message_with_depth(messages, max_len, pick, depth - 1);
+            }
+            if let Some(body) = message_body(obj) {
+                return content_value_to_text_with_depth(body, max_len, depth - 1);
+            }
+            any_value_to_text_with_depth(value, max_len, depth - 1)
         }
         json::Value::Bool(_) | json::Value::Number(_) => {
-            any_value_to_text(value).and_then(|value| truncate_message(value, max_len))
+            any_value_to_text_with_depth(value, max_len, depth - 1)
         }
     }
 }
@@ -2346,7 +2773,8 @@ mod tests {
             "gen_ai_input_messages": "[]"
         });
 
-        let (_, service_count, hit) = build_session_trace_response_item(&item).unwrap();
+        let (_, service_count, hit) =
+            build_session_trace_response_item(&item, SessionDetailsMessages::Full, None).unwrap();
 
         assert_eq!(service_count, 1);
         assert_eq!(hit.spans, [3, 1]);
@@ -2387,9 +2815,13 @@ mod tests {
         assert!(!details(false, true).contains("gen_ai_agent_name"));
 
         let item = |agent: &str| json!({"trace_id": "t", "trace_start_time": 1, "trace_end_time": 2, "agent_name": agent});
-        let (_, _, hit) = build_session_trace_response_item(&item("omp")).unwrap();
+        let (_, _, hit) =
+            build_session_trace_response_item(&item("omp"), SessionDetailsMessages::Full, None)
+                .unwrap();
         assert_eq!(hit.agent_name.as_deref(), Some("omp"));
-        let (_, _, hit) = build_session_trace_response_item(&item("")).unwrap();
+        let (_, _, hit) =
+            build_session_trace_response_item(&item(""), SessionDetailsMessages::Full, None)
+                .unwrap();
         assert_eq!(hit.agent_name, None);
     }
 
@@ -3701,6 +4133,442 @@ mod tests {
         assert_eq!(
             with_partial_warning("clamped".to_string(), true),
             format!("clamped; {partial_msg}")
+        );
+    }
+
+    #[test]
+    fn session_details_messages_parses_preview_query_param() {
+        let mut query = HashMap::new();
+        assert_eq!(
+            SessionDetailsMessages::from_query(&query),
+            SessionDetailsMessages::Full
+        );
+        for (value, expected) in [
+            ("true", SessionDetailsMessages::Preview),
+            ("TRUE", SessionDetailsMessages::Preview),
+            ("1", SessionDetailsMessages::Preview),
+            ("false", SessionDetailsMessages::Full),
+            ("0", SessionDetailsMessages::Full),
+            ("yes", SessionDetailsMessages::Full),
+        ] {
+            query.insert("preview".to_string(), value.to_string());
+            assert_eq!(
+                SessionDetailsMessages::from_query(&query),
+                expected,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn session_trace_response_item_preview_extracts_last_user_message_and_truncates_utf8() {
+        let long_question = format!("café 🚀 {}", "é".repeat(500));
+        let raw_messages = serde_json::to_string(&json!([
+            {"role": "system", "content": "s".repeat(1000)},
+            {"role": "user", "content": "turn 1 question"},
+            {"role": "assistant", "content": "turn 1 answer"},
+            {"role": "user", "content": long_question},
+            {"role": "user", "content": "   "},
+            {"role": "assistant", "content": "working on it"}
+        ]))
+        .unwrap();
+        let base_item = |messages: serde_json::Value| {
+            json!({
+                "trace_id": "t-preview",
+                "trace_start_time": 100,
+                "trace_end_time": 200,
+                "gen_ai_input_messages": messages
+            })
+        };
+
+        let (_, _, full_hit) = build_session_trace_response_item(
+            &base_item(json!(raw_messages)),
+            SessionDetailsMessages::Full,
+            None,
+        )
+        .unwrap();
+        assert_eq!(full_hit.gen_ai_input_messages, Some(json!(raw_messages)));
+
+        let (_, _, preview_hit) = build_session_trace_response_item(
+            &base_item(json!(raw_messages)),
+            SessionDetailsMessages::Preview,
+            None,
+        )
+        .unwrap();
+        let expected_preview: String = long_question.chars().take(FIRST_MESSAGE_LEN).collect();
+        assert_eq!(
+            preview_hit.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": expected_preview}]))
+        );
+
+        let envelope = json!({
+            "messages": [
+                {"role": "user", "content": "first"},
+                {"role": "human", "parts": [{"type": "text", "content": "second ask"}]}
+            ]
+        });
+        let (_, _, env_hit) = build_session_trace_response_item(
+            &base_item(envelope),
+            SessionDetailsMessages::Preview,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            env_hit.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": "second ask"}]))
+        );
+
+        let malformed = format!("[{{\"role\":\"user\",\"content\":\"{}", "🚀".repeat(500));
+        let (_, _, malformed_hit) = build_session_trace_response_item(
+            &base_item(json!(malformed)),
+            SessionDetailsMessages::Preview,
+            None,
+        )
+        .unwrap();
+        let expected_malformed: String = malformed.chars().take(FIRST_MESSAGE_LEN).collect();
+        assert_eq!(
+            malformed_hit.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": expected_malformed}]))
+        );
+
+        let (_, _, json_prompt_hit) = build_session_trace_response_item(
+            &base_item(json!([{"role": "user", "content": "[]"}])),
+            SessionDetailsMessages::Preview,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            json_prompt_hit.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": "[]"}]))
+        );
+
+        for empty in [
+            json!("[]"),
+            json!(""),
+            json!(null),
+            json!([{"role": "assistant", "content": "only reply"}]),
+        ] {
+            let (_, _, empty_hit) = build_session_trace_response_item(
+                &base_item(empty),
+                SessionDetailsMessages::Preview,
+                None,
+            )
+            .unwrap();
+            assert_eq!(empty_hit.gen_ai_input_messages, None);
+        }
+    }
+
+    #[test]
+    fn session_trace_response_item_preview_handles_wrapped_batches_and_part_aliases() {
+        let preview = |messages: serde_json::Value| {
+            let item = json!({
+                "trace_id": "t-alias",
+                "trace_start_time": 100,
+                "trace_end_time": 200,
+                "gen_ai_input_messages": messages
+            });
+            build_session_trace_response_item(&item, SessionDetailsMessages::Preview, None)
+                .unwrap()
+                .2
+                .gen_ai_input_messages
+        };
+
+        assert_eq!(
+            preview(json!([{"message": {"role": "system", "content": "secret policy"}}])),
+            None
+        );
+        assert_eq!(
+            preview(json!({"message": {"role": "system", "content": "secret policy"}})),
+            None
+        );
+        assert_eq!(
+            preview(json!({"role": "assistant", "contents": [{"type": "text", "text": "reply"}]})),
+            None
+        );
+        assert_eq!(preview(json!({"role": "user"})), None);
+        assert_eq!(
+            preview(json!({"message": {"content": "wrapped plain"}})),
+            Some(json!([{"role": "user", "content": "wrapped plain"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {"message": {"role": "system", "content": "sys"}},
+                {"message": {"role": "user", "content": "first wrapped"}},
+                {"message": {"role": "assistant", "content": "ans"}},
+                {"message": {"role": "user", "content": "last wrapped"}}
+            ])),
+            Some(json!([{"role": "user", "content": "last wrapped"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                [{"role": "system", "content": "sys"}, {"role": "user", "content": "batch 1"}],
+                [{"role": "user", "content": "batch 2"}, {"role": "assistant", "content": "done"}]
+            ])),
+            Some(json!([{"role": "user", "content": "batch 2"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {"role": "user", "content": "earlier plain ask"},
+                {"role": "assistant", "content": "reply"},
+                {"role": "user", "content": [{"type": "input_text", "text": "latest responses ask"}]}
+            ])),
+            Some(json!([{"role": "user", "content": "latest responses ask"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {"role": "user", "blocks": [{"type": "text", "text": "llama block ask"}]}
+            ])),
+            Some(json!([{"role": "user", "content": "llama block ask"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {
+                    "role": "user",
+                    "contents": [
+                        {"message_content": {"type": "text", "text": "openinference ask"}}
+                    ]
+                }
+            ])),
+            Some(json!([{"role": "user", "content": "openinference ask"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {
+                    "role": "user",
+                    "content": null,
+                    "blocks": [{"type": "text", "content": null, "text": "nullish block ask"}]
+                }
+            ])),
+            Some(json!([{"role": "user", "content": "nullish block ask"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                {
+                    "lc": 1,
+                    "type": "constructor",
+                    "id": ["langchain_core", "messages", "system", "SystemMessage"],
+                    "kwargs": {"content": "secret policy"}
+                }
+            ])),
+            None
+        );
+        assert_eq!(
+            preview(json!([
+                [
+                    {
+                        "lc": 1,
+                        "type": "constructor",
+                        "id": ["langchain_core", "messages", "system", "SystemMessage"],
+                        "kwargs": {"content": "secret"}
+                    },
+                    {
+                        "lc": 1,
+                        "type": "constructor",
+                        "id": ["langchain_core", "messages", "human", "HumanMessage"],
+                        "kwargs": {"content": "lc ask 1"}
+                    }
+                ],
+                [
+                    {
+                        "lc": 1,
+                        "type": "constructor",
+                        "id": ["langchain_core", "messages", "human", "HumanMessageChunk"],
+                        "kwargs": {"content": "lc ask 2"}
+                    }
+                ]
+            ])),
+            Some(json!([{"role": "user", "content": "lc ask 2"}]))
+        );
+
+        assert_eq!(
+            preview(json!([
+                [
+                    {"type": "system", "data": {"content": "secret"}},
+                    {"type": "human", "data": {"content": "dict ask 1"}}
+                ],
+                [
+                    {"type": "human", "data": {"content": null, "text": "dict ask 2"}},
+                    {"type": "ai", "data": {"content": "dict reply"}}
+                ]
+            ])),
+            Some(json!([{"role": "user", "content": "dict ask 2"}]))
+        );
+        assert_eq!(
+            preview(json!([{"type": "system", "data": {"content": "secret"}}])),
+            None
+        );
+
+        assert_eq!(
+            preview(json!([{"content": "first"}, {"content": "second"}])),
+            Some(json!([{"role": "user", "content": "second"}]))
+        );
+        assert_eq!(
+            extract_first_user_message(&json!([{"content": "first"}, {"content": "second"}]), 400),
+            Some("first".to_string())
+        );
+        assert_eq!(
+            preview(json!([
+                {"type": "function_call", "name": "lookup", "arguments": "{}"},
+                {"type": "function_call_output", "call_id": "c1", "output": "42"}
+            ])),
+            None
+        );
+        assert_eq!(
+            preview(json!([
+                {"type": "tool_call", "name": "ls"},
+                {"type": "tool_result", "content": "Cargo.toml"}
+            ])),
+            None
+        );
+        assert_eq!(
+            preview(json!([
+                {"content": "user ask"},
+                {"type": "function_call_output", "call_id": "c1", "output": "42"}
+            ])),
+            Some(json!([{"role": "user", "content": "user ask"}]))
+        );
+        assert_eq!(
+            preview(json!([{"type": "tool_result", "message": {"content": "42"}}])),
+            None
+        );
+        assert_eq!(
+            preview(json!([{"message": {"type": "tool_result", "content": "42"}}])),
+            None
+        );
+        assert_eq!(
+            preview(json!(["ask", "   "])),
+            Some(json!([{"role": "user", "content": "ask"}]))
+        );
+        let padded = format!("{}Hello", " ".repeat(399));
+        assert_eq!(
+            preview(json!([{"role": "user", "content": padded}])),
+            Some(json!([{"role": "user", "content": "Hello"}]))
+        );
+
+        let mut deep = json!("leaf");
+        for _ in 0..=MAX_JSON_DEPTH {
+            deep = json!({"messages": deep});
+        }
+        assert_eq!(preview(deep), None);
+
+        let mut deep_arr = json!({"prompt": "nested"});
+        for _ in 0..=MAX_JSON_DEPTH {
+            deep_arr = json!([deep_arr]);
+        }
+        assert_eq!(preview(deep_arr), None);
+    }
+
+    #[test]
+    fn session_trace_response_item_preview_strips_harness_before_truncation() {
+        let long_tag = "t".repeat(210);
+        let patterns = config::meta::gen_ai::compile_harness_patterns(&[
+            "tag system-reminder".to_string(),
+            "tag job".to_string(),
+            format!("tag {long_tag}"),
+            r"regex \[INTERNAL\].*".to_string(),
+        ]);
+        let wrapper = format!("<system-reminder>{}</system-reminder>", "x".repeat(600));
+        let item = |messages: serde_json::Value| {
+            json!({
+                "trace_id": "t-harness",
+                "trace_start_time": 100,
+                "trace_end_time": 200,
+                "agent_name": "omp",
+                "gen_ai_input_messages": messages
+            })
+        };
+
+        let (_, _, hit) = build_session_trace_response_item(
+            &item(json!([
+                {"role": "user", "content": "older turn"},
+                {"role": "user", "content": format!("{wrapper}\nFix the durations please")}
+            ])),
+            SessionDetailsMessages::Preview,
+            Some(&patterns),
+        )
+        .unwrap();
+        assert_eq!(
+            hit.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": "Fix the durations please"}]))
+        );
+
+        let (_, _, only_harness) = build_session_trace_response_item(
+            &item(json!([{"role": "user", "content": "<job>nightly</job>"}])),
+            SessionDetailsMessages::Preview,
+            Some(&patterns),
+        )
+        .unwrap();
+        assert_eq!(
+            only_harness.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": "<job>nightly</job>"}]))
+        );
+
+        let (_, _, long_only_harness) = build_session_trace_response_item(
+            &item(json!([{"role": "user", "content": wrapper}])),
+            SessionDetailsMessages::Preview,
+            Some(&patterns),
+        )
+        .unwrap();
+        assert_eq!(
+            long_only_harness.gen_ai_input_messages,
+            Some(json!([{"role": "user", "content": "<system-reminder></system-reminder>"}]))
+        );
+        let stripped = config::meta::gen_ai::strip_harness(
+            long_only_harness.gen_ai_input_messages.unwrap()[0]["content"]
+                .as_str()
+                .unwrap(),
+            &patterns,
+        );
+        assert_eq!(stripped.only.as_deref(), Some("system-reminder"));
+
+        let long_regex = format!("[INTERNAL] {}", "z".repeat(600));
+        let (_, _, long_regex_only) = build_session_trace_response_item(
+            &item(json!([{"role": "user", "content": long_regex}])),
+            SessionDetailsMessages::Preview,
+            Some(&patterns),
+        )
+        .unwrap();
+        assert_eq!(long_regex_only.gen_ai_input_messages, None);
+
+        let oversized_tag_msg = format!("<{long_tag}>x</{long_tag}>");
+        let (_, _, oversized_tag_only) = build_session_trace_response_item(
+            &item(json!([{"role": "user", "content": oversized_tag_msg}])),
+            SessionDetailsMessages::Preview,
+            Some(&patterns),
+        )
+        .unwrap();
+        assert_eq!(oversized_tag_only.gen_ai_input_messages, None);
+
+        let unordered_hits = vec![
+            json!({"trace_id": "t3", "trace_start_time": 300, "agent_name": "subagent", "gen_ai_input_messages": "[{\"role\":\"user\",\"content\":\"later\"}]"}),
+            json!({"trace_id": "t1", "trace_start_time": 100, "agent_name": "sys-only", "gen_ai_input_messages": "[{\"role\":\"system\",\"content\":\"policy\"}]"}),
+            json!({"trace_id": "t2", "trace_start_time": 200, "agent_name": "primary", "gen_ai_input_messages": "[{\"role\":\"user\",\"content\":\"\\nHello\"}]"}),
+        ];
+        assert_eq!(session_harness_agent(&unordered_hits), Some("primary"));
+        assert!(has_non_blank_user_message(
+            &json!([{"role": "user", "content": "\nHello"}])
+        ));
+
+        let agent_sql = build_session_harness_agent_sql(
+            "bench\"traces",
+            &[
+                "gen_ai_conversation_id".to_string(),
+                "session_id".to_string(),
+            ],
+            "sess'1",
+        );
+        assert_eq!(
+            agent_sql,
+            "SELECT FIRST_VALUE(gen_ai_agent_name ORDER BY _timestamp ASC) \
+             FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '') as agent_name \
+             FROM \"bench\"\"traces\" WHERE (\"gen_ai_conversation_id\" = 'sess''1' OR \"session_id\" = 'sess''1')"
         );
     }
 }
