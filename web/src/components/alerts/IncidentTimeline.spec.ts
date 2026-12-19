@@ -112,6 +112,26 @@ describe("IncidentTimeline - fetchEvents", () => {
     expect(w.vm.events).toHaveLength(2);
   });
 
+  it("drops a standing approval whose run never started a change", async () => {
+    (incidentsService.getEvents as any).mockResolvedValue({
+      data: {
+        events: [
+          makeEvent({
+            type: "autoresolve_decided",
+            data: { run_id: "r1", reason: "standing_approval" },
+          }),
+          makeEvent({
+            type: "autoresolve_ended",
+            data: { run_id: "r1", change_started: false },
+          }),
+        ],
+      },
+    });
+    const w = await mountComp();
+    await flushPromises();
+    expect(w.vm.events.map((e: any) => e.type)).toEqual(["autoresolve_ended"]);
+  });
+
   it("folds each analysis run into one badge with its step count, steps open on demand", async () => {
     const at = (min: number) => 1700000000000000 + min * 60_000_000;
     const ai = (type: string, min: number, user_id?: string) =>
@@ -157,6 +177,28 @@ describe("IncidentTimeline - fetchEvents", () => {
     await flushPromises();
     expect(w.vm.events).toEqual([]);
     expect(w.vm.loading).toBe(false);
+  });
+
+  it("shows an error with Retry instead of the empty state when the read fails", async () => {
+    (incidentsService.getEvents as any).mockRejectedValue(new Error("fail"));
+    const w = await mountComp();
+    await flushPromises();
+    expect(w.find('[data-test="incident-timeline-load-error"]').exists()).toBe(true);
+    expect(w.text()).not.toContain("No activity yet");
+
+    (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [makeEvent()] } });
+    await (w.vm as any).fetchEvents();
+    await flushPromises();
+    expect(w.find('[data-test="incident-timeline-load-error"]').exists()).toBe(false);
+  });
+
+  it("matches the current user by the full email, the form events carry", async () => {
+    const previous = store.state.userInfo;
+    store.state.userInfo = { ...previous, email: "alice@example.com" };
+    const w = await mountComp();
+    await flushPromises();
+    expect((w.vm as any).getCurrentUserId()).toBe("alice@example.com");
+    store.state.userInfo = previous;
   });
 
   it("sets loading to false after success", async () => {
@@ -352,37 +394,6 @@ describe("IncidentTimeline - getEventBadgeText", () => {
     const w = await mountComp();
     await flushPromises();
     expect((w.vm as any).getEventBadgeText({ type: "CustomEvent" })).toBe("CustomEvent");
-  });
-});
-
-describe("IncidentTimeline - getSeverityColor", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (incidentsService.getEvents as any).mockResolvedValue({ data: { events: [] } });
-  });
-
-  it("returns red for P1", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P1")).toBe("var(--color-error-500)");
-  });
-
-  it("returns orange for P2", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P2")).toBe("var(--color-orange-500)");
-  });
-
-  it("returns blue for P4", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P4")).toBe("var(--color-blue-500)");
-  });
-
-  it("returns gray for unknown severity", async () => {
-    const w = await mountComp();
-    await flushPromises();
-    expect((w.vm as any).getSeverityColor("P99")).toBe("var(--color-grey-500)");
   });
 });
 
@@ -591,6 +602,22 @@ describe("IncidentTimeline - submitComment", () => {
       "incident-1",
       "test comment",
     );
+  });
+
+  it("a comment posted during the first events read shows without waiting for a poll", async () => {
+    let release!: (value: unknown) => void;
+    (incidentsService.getEvents as any)
+      .mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
+      .mockResolvedValue({ data: { events: [makeEvent({ type: "Comment" })] } });
+    const w = await mountComp({ incidentId: "incident-first-read-comment" });
+    w.vm.commentText = "early";
+    const posting = (w.vm as any).submitComment();
+    await flushPromises();
+    release({ data: { events: [] } });
+    await posting;
+    await flushPromises();
+    expect(incidentsService.getEvents).toHaveBeenCalledTimes(2);
+    expect((w.vm as any).events).toHaveLength(1);
   });
 
   it("clears commentText after successful submit", async () => {

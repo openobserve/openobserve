@@ -248,6 +248,37 @@ mod tests {
         );
     }
 
+    /// An exact grid off every step multiple: output steps sit on `start + k * W`, and the first
+    /// bucket `(start, start + W]` reads no inner step at or before the requested start.
+    #[tokio::test]
+    async fn test_an_unaligned_grid_buckets_only_inner_steps_after_its_start() {
+        let start = T + 163 * SECOND;
+        let width = 9 * MINUTE;
+        let first = start + width;
+        let got = samples(
+            "min_over_time(timestamp(vector(1))[9m:1m])",
+            first,
+            first + 2 * width,
+            width,
+        )
+        .await;
+        let steps: Vec<i64> = got.iter().map(|&(t, _)| t).collect();
+        assert_eq!(steps, vec![first, first + width, first + 2 * width]);
+        for (t, earliest) in got {
+            assert!(earliest * 1e6 > (t - width) as f64, "{t}: read {earliest}");
+        }
+        assert_eq!(
+            samples(
+                "min_over_time(timestamp(vector(1))[9m:1m])",
+                first,
+                first,
+                width
+            )
+            .await,
+            vec![(first, (T + 3 * MINUTE) as f64 / 1e6)]
+        );
+    }
+
     #[tokio::test]
     async fn test_root_subquery_of_an_instant_query_keeps_inner_timestamps() {
         let inner = |from: i64| -> Vec<(i64, f64)> {

@@ -363,6 +363,12 @@ const SKIPPED: Record<string, string> = {
   SuspectChangeState: "agent claim stored for metrics; UI reads code-derived ShownChangeState",
   TimelineStatus: "agent input; UI reads the evidence-checked TimelineView",
   ReceiptEvent: "sent by the phone app on its receipts call; the web never receives it",
+  RcaEdition: "rides the run's context_used capabilities; the UI does not read the edition",
+  DisproofFinding: "grade disproof notes stay in the record; the UI reads card.confidence",
+  DisproofCheckKind: "agent ledger check kind; the UI renders the report, not ledger checks",
+  DisproofCheckResult: "agent ledger check result; the UI renders the report, not ledger checks",
+  SavedBy: "run record bookkeeping and a metrics label; the UI does not branch on it",
+  VerdictSource: "run record bookkeeping; the UI reads the delivered verdict, not its source",
 };
 
 // ── The re-check ────────────────────────────────────────────────────────────

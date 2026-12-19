@@ -2419,21 +2419,13 @@ async fn correlate_rows(
         )
         .await;
     }
-    if siem
-        && !matches!(
-            outcome,
-            IncidentCorrelationOutcome::NewIncidentCreated { .. }
-        )
-        && let Err(e) =
-            infra::table::alert_incidents::mark_security_case(&alert.org_id, outcome.incident_id())
-                .await
-    {
-        log::error!(
-            "[incidents] could not mark {}/{} a security case: {e}",
-            alert.org_id,
-            outcome.incident_id()
-        );
-    }
+    // A reopened ops incident also reports `NewIncidentCreated`; only a created one opened as a
+    // case.
+    let case_marked = !siem
+        || correlation.created
+        || mark_joined_case(&alert.org_id, outcome.incident_id()).await;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = case_marked;
     // Re-read before paging: a check an earlier join spawned may have moved this alert out.
     if moved_out_since_join(&alert.org_id, &outcome, correlation.created, &subject.id).await {
         return Ok(Some(CorrelatedIncident {
@@ -2542,7 +2534,7 @@ async fn correlate_rows(
                 incident_id,
                 &subject.id,
             );
-        } else {
+        } else if case_marked {
             start_unmuted_incident_rca(&alert.org_id, incident_id, routed_origin.as_ref()).await;
         }
     }
@@ -6303,6 +6295,10 @@ async fn join_ops_incident(
         )
         .await;
     };
+    // Before this join starts a run, so the run's context is built with the case's history blocked.
+    let case_marked = !subject.security_case
+        || existing.security_case
+        || mark_joined_case(org_id, &existing.id).await;
 
     // The write decides under its row lock, so two firings cannot both take the reopen.
     let recorded = match infra::table::incident_events::record_alert(
@@ -6433,7 +6429,12 @@ async fn join_ops_incident(
 
     if is_new_alert_type {
         // A new alert type changes the picture: a fresh run, unless the check moves it out.
-        if subject.membership_checked() {
+        if !case_marked {
+            log::warn!(
+                "[incidents] no run starts for {org_id}/{}: not marked a case",
+                existing.id
+            );
+        } else if subject.membership_checked() {
             membership_on_join(org_id, &existing.id, &subject.id, muted_by, remembered).await;
         } else if muted_by.is_none() {
             start_automatic_rca(
@@ -6807,6 +6808,17 @@ async fn moved_still_firing(removal: &infra::table::alert_incidents::MemberRemov
         Err(e) => {
             log::warn!("[incidents] firings of moved incident {moved} not read: {e}");
             true
+        }
+    }
+}
+
+/// Marks an existing incident a security case; `false`, logged, when the mark failed.
+async fn mark_joined_case(org_id: &str, incident_id: &str) -> bool {
+    match infra::table::alert_incidents::mark_security_case(org_id, incident_id).await {
+        Ok(()) => true,
+        Err(e) => {
+            log::error!("[incidents] could not mark {org_id}/{incident_id} a security case: {e}");
+            false
         }
     }
 }
@@ -8075,7 +8087,29 @@ pub async fn trigger_rca_for_incident(
     let context =
         rca_service::build_incident_context(&org_id, &incident_id, previous_analysis, evidence)
             .await;
-    let context = rca_service::rca_context_json(&context);
+    let mut context = rca_service::rca_context_json(&context);
+    // The row was read on the primary, so a case marked before this start is honoured here.
+    if incident.security_case {
+        super::rca_capabilities::block_history(&mut context);
+    }
+    // A session copied from a run that read history would hand that history to this one.
+    let resume = match resume {
+        Some(seed)
+            if super::rca_turn::history_newly_blocked_since(
+                &org_id,
+                &seed.source_run_id,
+                &context,
+            )
+            .await =>
+        {
+            log::info!(
+                "[INCIDENTS::RCA] Run {run_id} starts fresh: run {} read history the case blocks",
+                seed.source_run_id
+            );
+            None
+        }
+        other => other,
+    };
 
     #[cfg(feature = "cloud")]
     {
@@ -15495,6 +15529,66 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    /// The join itself marks the ops incident a case, before anything it starts builds a run.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_security_firing_marks_the_ops_incident_it_joins_before_any_run() {
+        use config::meta::alerts::incidents::{IncidentSeverity, KeyType};
+
+        use crate::alerts::rca_runs::tests::db;
+
+        const HOUR: i64 = 3_600_000_000;
+        let _db = db().await;
+        let org = format!("siem_join_ops_{}", config::ider::ksuid());
+        let group = HashMap::from([("service".to_string(), "api".to_string())]);
+        let firing = |id: &str, security_case: bool| CorrelationSubject {
+            siem_case_window: None,
+            case_activity: None,
+            case_entity: None,
+            detection: None,
+            security_case,
+            ..joining_subject(id, IncidentSeverity::P3, "", None, HOUR)
+        };
+        let ops = firing("latency", false);
+        let opened = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &ops,
+            HOUR,
+            "dims",
+            "api",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let id = opened.outcome.incident_id().to_string();
+        let siem = firing("waf-sqli", true);
+        let joined = find_or_create_incident(
+            &org,
+            &group,
+            KeyType::Primary,
+            &siem,
+            HOUR + 60_000_000,
+            "dims",
+            "api",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            &joined.outcome,
+            IncidentCorrelationOutcome::NewAlertTypeJoined { incident_id, .. } if *incident_id == id
+        ));
+        let row = infra::table::alert_incidents::get_rw(&org, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(row.security_case);
     }
 
     /// A P1/P2 case on an entity takes it out of the roll-ups that list it.

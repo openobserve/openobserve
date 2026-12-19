@@ -18,6 +18,7 @@ import type { AlertHistorySummaryRow } from "@/services/alerts.queries";
 import { isFiringOutcome } from "@/utils/alerts/runOutcome";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { getCronIntervalInMinutes } from "@/utils/queryUtils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 import {
   incidentRangeEnd,
   incidentTime,
@@ -348,3 +349,35 @@ export function lastWeekOf(
 
 export const firingRange = (zone: string, first: number, last: number) =>
   `${incidentTime(zone, first)} → ${incidentRangeEnd(zone, first, last)}`;
+
+/** The alert's own evaluation window ending at a firing: its period back from `at` (µs). */
+export const alertLogsWindow = (at: number, periodMinutes: number | undefined) => ({
+  from: at - (periodMinutes ?? 0) * MINUTE_US,
+  to: at,
+});
+
+/** Logs page running the alert's SQL over the window; Logs reads an absent quick_mode as on. */
+export const alertLogsLocation = (
+  streamName: string,
+  sql: string,
+  window: { from: number; to: number },
+  org: string,
+) => ({
+  path: "/logs",
+  query: {
+    stream_type: "logs",
+    stream: streamName,
+    from: window.from,
+    to: window.to,
+    sql_mode: "true",
+    query: b64EncodeUnicode(sql),
+    org_identifier: org,
+    quick_mode: "false",
+  },
+});
+
+export const alertDetailLocation = (alertId: string, org: string, folder?: string) => ({
+  name: "alertDetail",
+  params: { alert_id: alertId },
+  query: { org_identifier: org, folder },
+});

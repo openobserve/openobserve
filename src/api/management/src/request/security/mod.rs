@@ -202,8 +202,10 @@ pub async fn guard_siem_composite(
 #[cfg(feature = "enterprise")]
 pub async fn incident_touches_siem(org_id: &str, incident_id: &str) -> bool {
     // A converted alert's old firings predate its detection, so the alert's kind cannot decide.
-    match infra::table::alert_incidents::security_case_of(org_id, incident_id).await {
-        Ok(marked) => marked.unwrap_or(false),
+    // The primary, so a case marked a moment ago already reads as a case.
+    let ids = [incident_id.to_string()];
+    match infra::table::alert_incidents::security_cases_of(org_id, &ids).await {
+        Ok(marked) => marked.get(incident_id).copied().unwrap_or(false),
         Err(e) => {
             log::error!("[SECURITY] reading the case marker of {org_id}/{incident_id}: {e}");
             true
