@@ -1044,6 +1044,7 @@ pub async fn handle_otlp_request(
                         SpanContext {
                             name: &span.name,
                             start_nanos: start_time,
+                            end_nanos: end_time,
                             is_error: span
                                 .status
                                 .as_ref()

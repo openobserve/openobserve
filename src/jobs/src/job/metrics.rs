@@ -311,8 +311,7 @@ async fn update_memory_budget_metrics() {
     }
 }
 
-/// `None` for the DataFusion pools, which update their gauge as they reserve, and for the
-/// AutoObserve listener, whose enterprise caches set their own.
+/// `None` for consumers that update their own gauge directly as entries change.
 async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
     let used = match consumer {
         MemoryConsumer::MemTable => metrics::INGEST_MEMTABLE_ARROW_BYTES
@@ -335,6 +334,7 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         }
         MemoryConsumer::MetricsResultCache => promql_service::search::get_cache_stats().await.2,
         MemoryConsumer::IndexResultCache => search::tantivy::cache::GLOBAL_CACHE.memory_size(),
+        MemoryConsumer::GenAiHealthCache => return None,
         MemoryConsumer::MemoryQueue => metrics::QUEUE_MEMORY_USED_BYTES
             .with_label_values(&[infra::queue::memory::BACKEND_LABEL])
             .get() as usize,

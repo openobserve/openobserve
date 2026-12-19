@@ -24,28 +24,33 @@
 //! column is handled per check, never an error.
 
 use std::{
-    collections::HashMap,
-    sync::{LazyLock, Mutex},
+    collections::{BTreeMap, HashMap},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use axum::{extract::Path, response::Response};
 use config::{
+    memory::{MemoryConsumer, memory_budget},
     meta::{
         model_pricing::{COST_STATUS_COLUMN, CostStatus, MatchKind},
         search::Request as SearchRequest,
         stream::StreamType,
     },
+    metrics::MEMORY_BUDGET_USED_BYTES,
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
 use search_service::input::{RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
+use tokio::sync::OnceCell;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const CACHE_TTL_MICROS: i64 = 60 * 1_000_000;
-const CACHE_MAX_ENTRIES: usize = 512;
 const WINDOW_QUANTUM_MICROS: i64 = 60 * 1_000_000;
 const MAX_SAMPLES: usize = 3;
 /// Recent matching spans scanned for sample trace ids; deduped in Rust down to `MAX_SAMPLES`.
@@ -54,6 +59,9 @@ const MAX_MODELS: usize = 20;
 const MAX_UNPRICED_ROWS: usize = 100;
 /// Agent names listed per unpriced model row; `agent_count` keeps the full distinct count.
 pub const MAX_AGENT_NAMES: usize = 10;
+const CACHE_ENTRY_OVERHEAD: usize = std::mem::size_of::<(CacheKey, CacheSlot)>()
+    + std::mem::size_of::<(u64, CacheKey)>()
+    + std::mem::size_of::<((i64, u64), CacheKey)>();
 
 const LLM_SPAN_COLUMN: &str = "gen_ai_operation_name";
 const AGENT_NAME_COLUMN: &str = "gen_ai_agent_name";
@@ -64,6 +72,14 @@ const AGENT_ENV_COLUMN: &str = "gen_ai_agent_env";
 const AGENT_VERSION_COLUMN: &str = "gen_ai_agent_version";
 const TOKENS_COLUMN: &str = "gen_ai_usage_total_tokens";
 const COST_COLUMN: &str = "gen_ai_usage_cost";
+const CHECK_IDS: [CheckId; 4] = [
+    CheckId::UnpricedModels,
+    CheckId::MissingAgentIdentity,
+    CheckId::ZeroDurationSpans,
+    CheckId::MissingSessionId,
+];
+
+static HEALTH_CACHE: LazyLock<HealthCacheStore> = LazyLock::new(|| HealthCacheStore::new(true));
 
 #[derive(Debug, Clone, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -122,6 +138,12 @@ pub struct ModelUsage {
     pub tokens: i64,
 }
 
+impl ModelUsage {
+    fn heap_bytes(&self) -> usize {
+        self.model.as_ref().map_or(0, String::capacity)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct HealthCheck {
     pub id: CheckId,
@@ -164,6 +186,18 @@ impl HealthCheck {
             samples: include_samples.then(Vec::new),
         }
     }
+
+    fn heap_bytes(&self) -> usize {
+        let models = self.models.as_ref().map_or(0, |ms| {
+            ms.capacity() * std::mem::size_of::<ModelUsage>()
+                + ms.iter().map(ModelUsage::heap_bytes).sum::<usize>()
+        });
+        let samples = self.samples.as_ref().map_or(0, |ss| {
+            ss.capacity() * std::mem::size_of::<String>()
+                + ss.iter().map(String::capacity).sum::<usize>()
+        });
+        models + samples
+    }
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -171,6 +205,17 @@ pub struct DataHealthResponse {
     /// When the checks ran, microseconds.
     pub checked_at: i64,
     pub checks: Vec<HealthCheck>,
+}
+
+impl DataHealthResponse {
+    fn heap_bytes(&self) -> usize {
+        self.checks.capacity() * std::mem::size_of::<HealthCheck>()
+            + self
+                .checks
+                .iter()
+                .map(HealthCheck::heap_bytes)
+                .sum::<usize>()
+    }
 }
 
 /// How a check selects affected spans on a given stream schema.
@@ -224,12 +269,548 @@ struct HealthScan {
     unpriced_tokens: i64,
 }
 
-const CHECK_IDS: [CheckId; 4] = [
-    CheckId::UnpricedModels,
-    CheckId::MissingAgentIdentity,
-    CheckId::ZeroDurationSpans,
-    CheckId::MissingSessionId,
-];
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct UnpricedModelsQuery {
+    pub stream_name: String,
+    pub start_time: i64,
+    pub end_time: i64,
+}
+
+/// A model whose spans in the window were priced approximately or not at all.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UnpricedModelRow {
+    /// Null for spans that carry no model name: they have tokens but nothing to price.
+    pub model: Option<String>,
+    pub status: CostStatus,
+    pub spans: i64,
+    pub tokens: i64,
+    /// Cost recorded at ingest (0 for unpriced spans).
+    pub cost: f64,
+    /// Up to [`MAX_AGENT_NAMES`] agent names that sent the model.
+    pub agents: Vec<String>,
+    /// Distinct agent names behind the row, including those past the cap.
+    pub agent_count: i64,
+}
+
+impl UnpricedModelRow {
+    fn heap_bytes(&self) -> usize {
+        let agents = self.agents.capacity() * std::mem::size_of::<String>()
+            + self.agents.iter().map(String::capacity).sum::<usize>();
+        self.model.as_ref().map_or(0, String::capacity) + agents
+    }
+}
+
+/// The models ingest marked unpriced or approximate in a window: the [`MAX_UNPRICED_ROWS`]
+/// (model, status) rows with the most tokens, and totals over every marked span.
+#[derive(Debug, Default, Clone)]
+pub struct UnpricedModels {
+    pub rows: Vec<UnpricedModelRow>,
+    /// Distinct models behind every marked span (spans without a model name count as one).
+    pub model_count: i64,
+    /// Tokens on every marked span.
+    pub tokens: i64,
+    /// `rows` leaves some of the `model_count` models out.
+    pub truncated: bool,
+}
+
+impl UnpricedModels {
+    fn heap_bytes(&self) -> usize {
+        self.rows.capacity() * std::mem::size_of::<UnpricedModelRow>()
+            + self
+                .rows
+                .iter()
+                .map(UnpricedModelRow::heap_bytes)
+                .sum::<usize>()
+    }
+}
+
+/// A cached [`UnpricedModels`] listing; today's prices are applied after the cache, so a
+/// price added or muted shows on the next request.
+#[derive(Clone)]
+struct CachedUnpriced {
+    checked_at: i64,
+    listing: UnpricedModels,
+}
+
+impl CachedUnpriced {
+    fn heap_bytes(&self) -> usize {
+        self.listing.heap_bytes()
+    }
+}
+
+/// The search window after the caller's max query range for the stream is applied; the cache
+/// keys on it, so it is cut here instead of in each search.
+#[derive(Debug)]
+struct Window {
+    start: i64,
+    end: i64,
+}
+
+impl Window {
+    async fn for_stream(org_id: &str, user_id: &str, stream: &str, start: i64, end: i64) -> Self {
+        let max_hours = search_service::query_range::get_max_query_range(
+            &[stream.to_string()],
+            org_id,
+            user_id,
+            StreamType::Traces,
+        )
+        .await;
+        Self::clamped(start, end, max_hours)
+    }
+
+    fn clamped(start: i64, end: i64, max_hours: i64) -> Self {
+        let max_micros = max_hours * 3600 * 1_000_000;
+        if max_hours > 0 && end - start > max_micros {
+            Self {
+                start: end - max_micros,
+                end,
+            }
+        } else {
+            Self { start, end }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum CacheKey {
+    Health(Arc<str>),
+    Unpriced(Arc<str>),
+}
+
+impl CacheKey {
+    fn health(key: String) -> Self {
+        Self::Health(Arc::from(key))
+    }
+
+    fn unpriced(key: String) -> Self {
+        Self::Unpriced(Arc::from(key))
+    }
+
+    fn heap_bytes(&self) -> usize {
+        let len = match self {
+            Self::Health(k) | Self::Unpriced(k) => k.len(),
+        };
+        len + 2 * std::mem::size_of::<usize>()
+    }
+}
+
+#[derive(Clone)]
+enum CacheEntry {
+    Health(DataHealthResponse),
+    Unpriced(CachedUnpriced),
+}
+
+impl CacheEntry {
+    fn checked_at(&self) -> i64 {
+        match self {
+            Self::Health(resp) => resp.checked_at,
+            Self::Unpriced(cached) => cached.checked_at,
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        match self {
+            Self::Health(resp) => resp.heap_bytes(),
+            Self::Unpriced(cached) => cached.heap_bytes(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct HealthCache {
+    entries: HashMap<CacheKey, CacheSlot>,
+    lru_order: BTreeMap<u64, CacheKey>,
+    expiry_order: BTreeMap<(i64, u64), CacheKey>,
+    bytes: usize,
+    seq: u64,
+}
+
+impl HealthCache {
+    fn get(&mut self, key: &CacheKey, now: i64) -> (Option<CacheEntry>, Option<usize>) {
+        let expired = self
+            .entries
+            .get(key)
+            .is_some_and(|slot| now.saturating_sub(slot.entry.checked_at()) >= CACHE_TTL_MICROS);
+        if expired {
+            let removed = self.remove_entry(key);
+            if removed {
+                self.maybe_shrink();
+            }
+            return (None, removed.then_some(self.bytes));
+        }
+        let Some(slot) = self.entries.get_mut(key) else {
+            return (None, None);
+        };
+        let old_seq = slot.last_used;
+        self.seq = self.seq.wrapping_add(1);
+        slot.last_used = self.seq;
+        let entry = slot.entry.clone();
+        // Reuse the stored key handle so hits never pin the caller's temporary allocation.
+        if let Some(stored_key) = self.lru_order.remove(&old_seq) {
+            self.lru_order.insert(self.seq, stored_key);
+        }
+        (Some(entry), None)
+    }
+
+    /// Drops expired entries first, then evicts LRU entries until the new value fits `quota`.
+    fn insert(&mut self, key: CacheKey, entry: CacheEntry, quota: usize) -> Option<usize> {
+        let prev_bytes = self.bytes;
+        let now = entry.checked_at();
+        let entry_bytes = slot_bytes(&key, &entry);
+        self.remove_entry(&key);
+        self.drop_expired(now);
+        if quota == 0 || entry_bytes > quota {
+            self.maybe_shrink();
+            return (self.bytes != prev_bytes).then_some(self.bytes);
+        }
+        let mut evicted = false;
+        while self.bytes.saturating_add(entry_bytes) > quota {
+            let Some((_, victim)) = self.lru_order.pop_first() else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&victim) {
+                self.expiry_order
+                    .remove(&(removed.entry.checked_at(), removed.insert_seq));
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+                evicted = true;
+            }
+        }
+        if evicted {
+            self.maybe_shrink();
+        }
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        self.bytes = self.bytes.saturating_add(entry_bytes);
+        self.lru_order.insert(seq, key.clone());
+        self.expiry_order.insert((now, seq), key.clone());
+        self.entries.insert(
+            key,
+            CacheSlot {
+                entry,
+                bytes: entry_bytes,
+                insert_seq: seq,
+                last_used: seq,
+            },
+        );
+        (self.bytes != prev_bytes).then_some(self.bytes)
+    }
+
+    fn remove_entry(&mut self, key: &CacheKey) -> bool {
+        let Some(removed) = self.entries.remove(key) else {
+            return false;
+        };
+        self.lru_order.remove(&removed.last_used);
+        self.expiry_order
+            .remove(&(removed.entry.checked_at(), removed.insert_seq));
+        self.bytes = self.bytes.saturating_sub(removed.bytes);
+        true
+    }
+
+    fn drop_expired(&mut self, now: i64) {
+        let mut dropped = false;
+        while let Some((&(checked_at, _), _)) = self.expiry_order.first_key_value() {
+            if now.saturating_sub(checked_at) < CACHE_TTL_MICROS {
+                break;
+            }
+            if let Some((_, key)) = self.expiry_order.pop_first()
+                && let Some(removed) = self.entries.remove(&key)
+            {
+                self.lru_order.remove(&removed.last_used);
+                self.bytes = self.bytes.saturating_sub(removed.bytes);
+                dropped = true;
+            }
+        }
+        if dropped {
+            self.maybe_shrink();
+        }
+    }
+
+    fn maybe_shrink(&mut self) {
+        let cap = self.entries.capacity();
+        if cap > 1024 && self.entries.len().saturating_mul(4) < cap {
+            self.entries.shrink_to_fit();
+        }
+    }
+}
+
+struct CacheSlot {
+    entry: CacheEntry,
+    bytes: usize,
+    insert_seq: u64,
+    last_used: u64,
+}
+
+type FlightCell = OnceCell<Result<CacheEntry, String>>;
+type InFlightMap = Mutex<HashMap<CacheKey, Arc<FlightCell>>>;
+
+struct HealthCacheStore {
+    cache: Mutex<HealthCache>,
+    in_flight: InFlightMap,
+    used_bytes: AtomicUsize,
+    record_metric: bool,
+}
+
+impl HealthCacheStore {
+    fn new(record_metric: bool) -> Self {
+        Self {
+            cache: Mutex::new(HealthCache::default()),
+            in_flight: Mutex::new(HashMap::new()),
+            used_bytes: AtomicUsize::new(0),
+            record_metric,
+        }
+    }
+
+    fn get(&self, key: &CacheKey, now: i64) -> Option<CacheEntry> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let (entry, updated_bytes) = cache.get(key, now);
+        if let Some(bytes) = updated_bytes {
+            self.record_bytes(bytes);
+        }
+        entry
+    }
+
+    fn put(&self, key: CacheKey, entry: CacheEntry, quota: usize) {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(bytes) = cache.insert(key, entry, quota) {
+            self.record_bytes(bytes);
+        }
+    }
+
+    /// Coalesces concurrent cold misses for the same key; errors are never cached or retained.
+    async fn get_or_compute<Fut>(
+        &self,
+        key: CacheKey,
+        now: i64,
+        quota: usize,
+        compute: impl FnOnce() -> Fut,
+    ) -> Result<CacheEntry, anyhow::Error>
+    where
+        Fut: Future<Output = Result<CacheEntry, anyhow::Error>>,
+    {
+        if let Some(hit) = self.get(&key, now) {
+            return Ok(hit);
+        }
+        let waiter = WaiterGuard {
+            in_flight: &self.in_flight,
+            key: &key,
+            cell: Some(shared_cell(&self.in_flight, key.clone())),
+        };
+        let cell = waiter.cell.as_ref().expect("waiter holds cell until drop");
+        let key_ref = &key;
+        let outcome = cell
+            .get_or_init(|| async move {
+                let result = if let Some(hit) = self.get(key_ref, now) {
+                    Ok(hit)
+                } else {
+                    match compute().await {
+                        Ok(entry) => {
+                            self.put(key_ref.clone(), entry.clone(), quota);
+                            Ok(entry)
+                        }
+                        Err(err) => Err(err.to_string()),
+                    }
+                };
+                remove_flight(&self.in_flight, key_ref, cell);
+                result
+            })
+            .await;
+        let result = match outcome {
+            Ok(entry) => Ok(entry.clone()),
+            Err(msg) => Err(anyhow::anyhow!("{msg}")),
+        };
+        drop(waiter);
+        result
+    }
+
+    // Updated while holding `self.cache` so gauge writes cannot land out of order.
+    fn record_bytes(&self, bytes: usize) {
+        self.used_bytes.store(bytes, Ordering::Relaxed);
+        if self.record_metric {
+            MEMORY_BUDGET_USED_BYTES
+                .with_label_values(&[MemoryConsumer::GenAiHealthCache.name()])
+                .set(bytes as i64);
+        }
+    }
+}
+
+/// Cleans up `in_flight` only when the last waiter drops, so follower takeover stays coalesced.
+struct WaiterGuard<'a> {
+    in_flight: &'a InFlightMap,
+    key: &'a CacheKey,
+    cell: Option<Arc<FlightCell>>,
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        let Some(cell) = self.cell.take() else {
+            return;
+        };
+        let mut cells = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        let is_same = cells
+            .get(self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &cell));
+        // Drop under the map lock so concurrent cancellations cannot both observe count > 1.
+        drop(cell);
+        if is_same
+            && cells
+                .get(self.key)
+                .is_some_and(|current| Arc::strong_count(current) == 1)
+        {
+            cells.remove(self.key);
+        }
+    }
+}
+
+/// GetGenAiDataHealth
+///
+/// #{"ratelimit_module":"Traces", "ratelimit_module_operation":"list"}#
+#[utoipa::path(
+    get,
+    path = "/{org_id}/gen_ai/data_health",
+    context_path = "/api",
+    tag = "GenAI Settings",
+    operation_id = "GetGenAiDataHealth",
+    summary = "AI data health checks",
+    description = "Counts LLM spans with no model price, no agent identity, zero duration, or no session id in a trace stream and window. Pass include_samples=true for sample trace ids per failing check. Results are cached for about a minute; pass refresh=true to recompute.",
+    params(("org_id" = String, Path, description = "Organization ID"), DataHealthQuery),
+    responses(
+        (status = 200, description = "Data health checks", body = DataHealthResponse),
+        (status = 400, description = "Invalid query"),
+        (status = 403, description = "Forbidden"),
+        (status = 429, description = "Search not allowed for the organization"),
+        (status = 500, description = "Internal server error")
+    ),
+    security(("Authorization" = [])),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "AI data health: count LLM spans with no model price, no agent identity, zero duration or no session id in a trace stream; pass agent to scope to one app", "category": "traces"}))
+    )
+)]
+pub async fn get_data_health(
+    Path(org_id): Path<String>,
+    openobserve_api_common::extractors::Headers(user_email): openobserve_api_common::extractors::Headers<
+        openobserve_core::auth::UserEmail,
+    >,
+    axum::extract::Query(query): axum::extract::Query<DataHealthQuery>,
+) -> Response {
+    if let Err(e) = validate_window(query.start_time, query.end_time) {
+        return MetaHttpResponse::bad_request(e);
+    }
+    let user_id = &user_email.user_id;
+    if let Err(resp) = authorize_read(&org_id, user_id, &query.stream_name).await {
+        return resp;
+    }
+
+    let window = Window::for_stream(
+        &org_id,
+        user_id,
+        &query.stream_name,
+        query.start_time,
+        query.end_time,
+    )
+    .await;
+    let entry_key = CacheKey::health(cache_key(&org_id, &query, &window));
+    let now = now_micros();
+    let quota = memory_budget().quota(MemoryConsumer::GenAiHealthCache);
+    let org_ref = org_id.as_str();
+    let query_ref = &query;
+    let window_ref = &window;
+    let compute = || async move {
+        if query_ref.include_samples && !query_ref.refresh {
+            let mut aggregate_query = query_ref.clone();
+            aggregate_query.include_samples = false;
+            let aggregate_key = CacheKey::health(cache_key(org_ref, &aggregate_query, window_ref));
+            if let Some(CacheEntry::Health(mut cached)) = HEALTH_CACHE.get(&aggregate_key, now) {
+                populate_samples(org_ref, user_id, query_ref, window_ref, &mut cached.checks)
+                    .await?;
+                return Ok::<_, anyhow::Error>(CacheEntry::Health(cached));
+            }
+        }
+        let checks = compute_checks(org_ref, user_id, query_ref, window_ref).await?;
+        Ok(CacheEntry::Health(DataHealthResponse {
+            checked_at: now,
+            checks,
+        }))
+    };
+    let result = if query.refresh {
+        let computed = compute().await;
+        if let Ok(ref entry) = computed {
+            HEALTH_CACHE.put(entry_key, entry.clone(), quota);
+        }
+        computed
+    } else {
+        HEALTH_CACHE
+            .get_or_compute(entry_key, now, quota, compute)
+            .await
+    };
+    match result {
+        Ok(CacheEntry::Health(resp)) => MetaHttpResponse::json(resp),
+        Ok(CacheEntry::Unpriced(_)) => unreachable!("health cache key stores health responses"),
+        Err(e) => {
+            log::error!(
+                "[gen_ai_health] checks failed for {org_id}/{}: {e}",
+                query.stream_name
+            );
+            MetaHttpResponse::internal_error("Failed to run data health checks")
+        }
+    }
+}
+
+/// Models in `stream` that ingest marked unpriced or approximate during the window, cached
+/// for [`CACHE_TTL_MICROS`] per org, stream and window.
+pub async fn unpriced_models(
+    org_id: &str,
+    user_id: &str,
+    query: &UnpricedModelsQuery,
+) -> Result<UnpricedModels, anyhow::Error> {
+    let Some(cols) = stream_columns(org_id, &query.stream_name).await else {
+        return Ok(UnpricedModels::default());
+    };
+    let Some(sql) = unpriced_list_sql(&query.stream_name, &cols) else {
+        return Ok(UnpricedModels::default());
+    };
+    let totals_sql = breakdown_totals_sql(&query.stream_name, &listed_status_pred(), &cols);
+    let window = Window::for_stream(
+        org_id,
+        user_id,
+        &query.stream_name,
+        query.start_time,
+        query.end_time,
+    )
+    .await;
+    let key = unpriced_cache_key(org_id, &query.stream_name, &window);
+    cached_unpriced(key, now_micros(), async {
+        let (hits, totals) = tokio::try_join!(
+            run_sql(org_id, user_id, sql, &window, MAX_UNPRICED_ROWS),
+            run_sql(org_id, user_id, totals_sql, &window, 1),
+        )?;
+        Ok(unpriced_listing(&hits, totals.first()))
+    })
+    .await
+}
+
+/// Validates the window and applies the trace endpoints' search allowance and stream access
+/// gates.
+pub async fn authorize_unpriced(
+    org_id: &str,
+    user_id: &str,
+    query: &UnpricedModelsQuery,
+) -> Result<(), Response> {
+    validate_window(query.start_time, query.end_time).map_err(MetaHttpResponse::bad_request)?;
+    authorize_read(org_id, user_id, &query.stream_name).await
+}
+
+pub fn cache_used_bytes() -> usize {
+    HEALTH_CACHE.used_bytes.load(Ordering::Relaxed)
+}
+
+/// A model's pricing gap is closed when today's definitions match its name exactly; a
+/// family-pattern match only approximates it. Pricing gaps marks such rows "Priced for new
+/// spans" by the same rule, so the check and the page agree.
+pub(crate) fn priced_now(resolved: Option<&DefinitionMatch>) -> bool {
+    resolved.is_some_and(|r| r.match_kind == MatchKind::Exact)
+}
 
 fn quote_ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
@@ -446,13 +1027,6 @@ fn model_from(hit: &json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A model's pricing gap is closed when today's definitions match its name exactly; a
-/// family-pattern match only approximates it. Pricing gaps marks such rows "Priced for new
-/// spans" by the same rule, so the check and the page agree.
-pub(crate) fn priced_now(resolved: Option<&DefinitionMatch>) -> bool {
-    resolved.is_some_and(|r| r.match_kind == MatchKind::Exact)
-}
-
 /// Whether every model behind the unpriced spans has a price now: the check then passes, while
 /// its counts keep the spans recorded at $0, which the cost tile still reads as a lower bound.
 /// Spans without a model name, or models past the listed rows, keep it failing.
@@ -548,39 +1122,6 @@ fn all_pass(total: i64, include_samples: bool) -> Vec<HealthCheck> {
         .iter()
         .map(|&id| HealthCheck::new(id, 0, total, include_samples))
         .collect()
-}
-
-/// The search window after the caller's max query range for the stream is applied; the cache
-/// keys on it, so it is cut here instead of in each search.
-#[derive(Debug)]
-struct Window {
-    start: i64,
-    end: i64,
-}
-
-impl Window {
-    async fn for_stream(org_id: &str, user_id: &str, stream: &str, start: i64, end: i64) -> Self {
-        let max_hours = search_service::query_range::get_max_query_range(
-            &[stream.to_string()],
-            org_id,
-            user_id,
-            StreamType::Traces,
-        )
-        .await;
-        Self::clamped(start, end, max_hours)
-    }
-
-    fn clamped(start: i64, end: i64, max_hours: i64) -> Self {
-        let max_micros = max_hours * 3600 * 1_000_000;
-        if max_hours > 0 && end - start > max_micros {
-            Self {
-                start: end - max_micros,
-                end,
-            }
-        } else {
-            Self { start, end }
-        }
-    }
 }
 
 async fn run_sql(
@@ -709,20 +1250,24 @@ async fn compute_checks(
     Ok(checks)
 }
 
-/// A cached value and the time it was computed, for the [`CACHE_TTL_MICROS`] caches here.
-trait CheckedAt {
-    fn checked_at(&self) -> i64;
+fn slot_bytes(key: &CacheKey, entry: &CacheEntry) -> usize {
+    CACHE_ENTRY_OVERHEAD + key.heap_bytes() + entry.heap_bytes()
 }
 
-impl CheckedAt for DataHealthResponse {
-    fn checked_at(&self) -> i64 {
-        self.checked_at
+fn shared_cell(in_flight: &InFlightMap, key: CacheKey) -> Arc<FlightCell> {
+    let mut cells = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+    cells.entry(key).or_default().clone()
+}
+
+fn remove_flight(in_flight: &InFlightMap, key: &CacheKey, cell: &Arc<FlightCell>) {
+    let mut cells = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+    if cells
+        .get(key)
+        .is_some_and(|current| Arc::ptr_eq(current, cell))
+    {
+        cells.remove(key);
     }
 }
-
-type TtlCache<V> = LazyLock<Mutex<HashMap<String, V>>>;
-
-static CACHE: TtlCache<DataHealthResponse> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Keyed by the window after the caller's max query range, so callers with different range
 /// limits never share an entry.
@@ -738,45 +1283,6 @@ fn cache_key(org_id: &str, q: &DataHealthQuery, window: &Window) -> String {
         window.end / WINDOW_QUANTUM_MICROS,
         q.include_samples,
     )
-}
-
-fn cache_get<V: CheckedAt + Clone>(
-    cache: &Mutex<HashMap<String, V>>,
-    key: &str,
-    now: i64,
-) -> Option<V> {
-    let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cache
-        .get(key)
-        .filter(|r| now - r.checked_at() < CACHE_TTL_MICROS)
-        .cloned()
-}
-
-/// Inserts `value`, first dropping expired entries and then, if the map is still full, only
-/// the oldest entry, so one new scope never evicts every warm one.
-fn insert_bounded<V: CheckedAt>(
-    cache: &mut HashMap<String, V>,
-    key: String,
-    value: V,
-    max_entries: usize,
-) {
-    let now = value.checked_at();
-    cache.retain(|_, r| now - r.checked_at() < CACHE_TTL_MICROS);
-    if cache.len() >= max_entries
-        && !cache.contains_key(&key)
-        && let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, r)| r.checked_at())
-            .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
-    }
-    cache.insert(key, value);
-}
-
-fn cache_put<V: CheckedAt>(cache: &Mutex<HashMap<String, V>>, key: String, value: V) {
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    insert_bounded(&mut cache, key, value, CACHE_MAX_ENTRIES);
 }
 
 fn validate_window(start_time: i64, end_time: i64) -> Result<(), &'static str> {
@@ -811,117 +1317,6 @@ async fn authorize_read(org_id: &str, user_id: &str, stream: &str) -> Result<(),
     #[cfg(not(feature = "enterprise"))]
     let _ = (org_id, user_id, stream);
     Ok(())
-}
-
-/// GetGenAiDataHealth
-///
-/// #{"ratelimit_module":"Traces", "ratelimit_module_operation":"list"}#
-#[utoipa::path(
-    get,
-    path = "/{org_id}/gen_ai/data_health",
-    context_path = "/api",
-    tag = "GenAI Settings",
-    operation_id = "GetGenAiDataHealth",
-    summary = "AI data health checks",
-    description = "Counts LLM spans with no model price, no agent identity, zero duration, or no session id in a trace stream and window. Pass include_samples=true for sample trace ids per failing check. Results are cached for about a minute; pass refresh=true to recompute.",
-    params(("org_id" = String, Path, description = "Organization ID"), DataHealthQuery),
-    responses(
-        (status = 200, description = "Data health checks", body = DataHealthResponse),
-        (status = 400, description = "Invalid query"),
-        (status = 403, description = "Forbidden"),
-        (status = 429, description = "Search not allowed for the organization"),
-        (status = 500, description = "Internal server error")
-    ),
-    security(("Authorization" = [])),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "AI data health: count LLM spans with no model price, no agent identity, zero duration or no session id in a trace stream; pass agent to scope to one app", "category": "traces"}))
-    )
-)]
-pub async fn get_data_health(
-    Path(org_id): Path<String>,
-    openobserve_api_common::extractors::Headers(user_email): openobserve_api_common::extractors::Headers<
-        openobserve_core::auth::UserEmail,
-    >,
-    axum::extract::Query(query): axum::extract::Query<DataHealthQuery>,
-) -> Response {
-    if let Err(e) = validate_window(query.start_time, query.end_time) {
-        return MetaHttpResponse::bad_request(e);
-    }
-    let user_id = &user_email.user_id;
-    if let Err(resp) = authorize_read(&org_id, user_id, &query.stream_name).await {
-        return resp;
-    }
-
-    let window = Window::for_stream(
-        &org_id,
-        user_id,
-        &query.stream_name,
-        query.start_time,
-        query.end_time,
-    )
-    .await;
-    let key = cache_key(&org_id, &query, &window);
-    let now = now_micros();
-    if !query.refresh
-        && let Some(cached) = cache_get(&CACHE, &key, now)
-    {
-        return MetaHttpResponse::json(cached);
-    }
-    let result = async {
-        if query.include_samples && !query.refresh {
-            let mut aggregate_query = query.clone();
-            aggregate_query.include_samples = false;
-            let aggregate_key = cache_key(&org_id, &aggregate_query, &window);
-            if let Some(mut cached) = cache_get(&CACHE, &aggregate_key, now) {
-                populate_samples(&org_id, user_id, &query, &window, &mut cached.checks).await?;
-                return Ok::<_, anyhow::Error>(cached);
-            }
-        }
-        let checks = compute_checks(&org_id, user_id, &query, &window).await?;
-        Ok(DataHealthResponse {
-            checked_at: now,
-            checks,
-        })
-    }
-    .await;
-    match result {
-        Ok(resp) => {
-            cache_put(&CACHE, key, resp.clone());
-            MetaHttpResponse::json(resp)
-        }
-        Err(e) => {
-            log::error!(
-                "[gen_ai_health] checks failed for {org_id}/{}: {e}",
-                query.stream_name
-            );
-            MetaHttpResponse::internal_error("Failed to run data health checks")
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
-pub struct UnpricedModelsQuery {
-    pub stream_name: String,
-    pub start_time: i64,
-    pub end_time: i64,
-}
-
-/// A model whose spans in the window were priced approximately or not at all.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct UnpricedModelRow {
-    /// Null for spans that carry no model name: they have tokens but nothing to price.
-    pub model: Option<String>,
-    pub status: CostStatus,
-    pub spans: i64,
-    pub tokens: i64,
-    /// Cost recorded at ingest (0 for unpriced spans).
-    pub cost: f64,
-    /// Up to [`MAX_AGENT_NAMES`] agent names that sent the model.
-    pub agents: Vec<String>,
-    /// Distinct agent names behind the row, including those past the cap.
-    pub agent_count: i64,
 }
 
 /// The spans the Unpriced tab lists: marked unpriced or approximate. `free` spans have a price.
@@ -999,19 +1394,6 @@ fn parse_unpriced_row(hit: &json::Value) -> Option<UnpricedModelRow> {
     })
 }
 
-/// The models ingest marked unpriced or approximate in a window: the [`MAX_UNPRICED_ROWS`]
-/// (model, status) rows with the most tokens, and totals over every marked span.
-#[derive(Debug, Default, Clone)]
-pub struct UnpricedModels {
-    pub rows: Vec<UnpricedModelRow>,
-    /// Distinct models behind every marked span (spans without a model name count as one).
-    pub model_count: i64,
-    /// Tokens on every marked span.
-    pub tokens: i64,
-    /// `rows` leaves some of the `model_count` models out.
-    pub truncated: bool,
-}
-
 fn unpriced_listing(hits: &[json::Value], totals: Option<&json::Value>) -> UnpricedModels {
     // The raw value, so a '' model and a missing one stay apart as they do in the totals.
     let listed = hits
@@ -1030,22 +1412,6 @@ fn unpriced_listing(hits: &[json::Value], totals: Option<&json::Value>) -> Unpri
     }
 }
 
-/// A cached [`UnpricedModels`] listing; today's prices are applied after the cache, so a
-/// price added or muted shows on the next request.
-#[derive(Clone)]
-struct CachedUnpriced {
-    checked_at: i64,
-    listing: UnpricedModels,
-}
-
-impl CheckedAt for CachedUnpriced {
-    fn checked_at(&self) -> i64 {
-        self.checked_at
-    }
-}
-
-static UNPRICED_CACHE: TtlCache<CachedUnpriced> = LazyLock::new(|| Mutex::new(HashMap::new()));
-
 /// Keyed by org, stream and the window after the caller's max query range, to the minute.
 fn unpriced_cache_key(org_id: &str, stream: &str, window: &Window) -> String {
     format!(
@@ -1056,69 +1422,26 @@ fn unpriced_cache_key(org_id: &str, stream: &str, window: &Window) -> String {
 }
 
 /// The cached listing under `key` when it is younger than [`CACHE_TTL_MICROS`], else the
-/// result of `compute`, cached on success.
+/// result of `compute`, cached on success and coalesced across concurrent callers.
 async fn cached_unpriced(
     key: String,
     now: i64,
     compute: impl Future<Output = Result<UnpricedModels, anyhow::Error>>,
 ) -> Result<UnpricedModels, anyhow::Error> {
-    if let Some(cached) = cache_get(&UNPRICED_CACHE, &key, now) {
-        return Ok(cached.listing);
+    let quota = memory_budget().quota(MemoryConsumer::GenAiHealthCache);
+    match HEALTH_CACHE
+        .get_or_compute(CacheKey::unpriced(key), now, quota, || async move {
+            let listing = compute.await?;
+            Ok(CacheEntry::Unpriced(CachedUnpriced {
+                checked_at: now,
+                listing,
+            }))
+        })
+        .await?
+    {
+        CacheEntry::Unpriced(cached) => Ok(cached.listing),
+        CacheEntry::Health(_) => unreachable!("unpriced cache key stores unpriced listings"),
     }
-    let listing = compute.await?;
-    cache_put(
-        &UNPRICED_CACHE,
-        key,
-        CachedUnpriced {
-            checked_at: now,
-            listing: listing.clone(),
-        },
-    );
-    Ok(listing)
-}
-
-/// Models in `stream` that ingest marked unpriced or approximate during the window, cached
-/// for [`CACHE_TTL_MICROS`] per org, stream and window.
-pub async fn unpriced_models(
-    org_id: &str,
-    user_id: &str,
-    query: &UnpricedModelsQuery,
-) -> Result<UnpricedModels, anyhow::Error> {
-    let Some(cols) = stream_columns(org_id, &query.stream_name).await else {
-        return Ok(UnpricedModels::default());
-    };
-    let Some(sql) = unpriced_list_sql(&query.stream_name, &cols) else {
-        return Ok(UnpricedModels::default());
-    };
-    let totals_sql = breakdown_totals_sql(&query.stream_name, &listed_status_pred(), &cols);
-    let window = Window::for_stream(
-        org_id,
-        user_id,
-        &query.stream_name,
-        query.start_time,
-        query.end_time,
-    )
-    .await;
-    let key = unpriced_cache_key(org_id, &query.stream_name, &window);
-    cached_unpriced(key, now_micros(), async {
-        let (hits, totals) = tokio::try_join!(
-            run_sql(org_id, user_id, sql, &window, MAX_UNPRICED_ROWS),
-            run_sql(org_id, user_id, totals_sql, &window, 1),
-        )?;
-        Ok(unpriced_listing(&hits, totals.first()))
-    })
-    .await
-}
-
-/// Validates the window and applies the trace endpoints' search allowance and stream access
-/// gates.
-pub async fn authorize_unpriced(
-    org_id: &str,
-    user_id: &str,
-    query: &UnpricedModelsQuery,
-) -> Result<(), Response> {
-    validate_window(query.start_time, query.end_time).map_err(MetaHttpResponse::bad_request)?;
-    authorize_read(org_id, user_id, &query.stream_name).await
 }
 
 #[cfg(test)]
@@ -1773,63 +2096,299 @@ mod tests {
         );
     }
 
-    fn resp(checked_at: i64) -> DataHealthResponse {
-        DataHealthResponse {
+    fn resp(checked_at: i64) -> CacheEntry {
+        CacheEntry::Health(DataHealthResponse {
             checked_at,
             checks: vec![],
+        })
+    }
+
+    fn test_slot_bytes(key: &str, checked_at: i64) -> usize {
+        slot_bytes(&CacheKey::health(key.into()), &resp(checked_at))
+    }
+
+    fn assert_cache_invariants(cache: &HealthCache) {
+        assert_eq!(cache.entries.len(), cache.lru_order.len());
+        assert_eq!(cache.entries.len(), cache.expiry_order.len());
+        let expected_bytes: usize = cache.entries.values().map(|slot| slot.bytes).sum();
+        assert_eq!(cache.bytes, expected_bytes);
+    }
+
+    fn cache_key_names(cache: &HealthCache) -> Vec<String> {
+        let mut keys: Vec<_> = cache
+            .entries
+            .keys()
+            .map(|k| match k {
+                CacheKey::Health(s) | CacheKey::Unpriced(s) => s.to_string(),
+            })
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    async fn wait_for_flight_refs(store: &HealthCacheStore, key: &CacheKey, target: usize) {
+        for _ in 0..128 {
+            let refs = store
+                .in_flight
+                .lock()
+                .unwrap()
+                .get(key)
+                .map_or(0, Arc::strong_count);
+            if refs == target {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
+        panic!("in_flight strong_count did not reach {target}");
     }
 
     #[test]
-    fn a_full_cache_evicts_expired_then_only_the_oldest() {
+    fn memory_budget_evicts_expired_then_lru_and_enforces_quota() {
         let now = 10 * CACHE_TTL_MICROS;
-        let mut cache = HashMap::new();
-        insert_bounded(&mut cache, "old".into(), resp(now - 3), 3);
-        insert_bounded(&mut cache, "mid".into(), resp(now - 2), 3);
-        insert_bounded(&mut cache, "new".into(), resp(now - 1), 3);
-        // Full: the oldest goes, the warm entries stay.
-        insert_bounded(&mut cache, "next".into(), resp(now), 3);
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["mid", "new", "next"]);
-        // Replacing a present key evicts nothing.
-        insert_bounded(&mut cache, "mid".into(), resp(now), 3);
-        assert_eq!(cache.len(), 3);
-        // Expired entries are dropped before any live one.
-        insert_bounded(
-            &mut cache,
-            "late".into(),
-            resp(now - 1 + CACHE_TTL_MICROS),
-            3,
+        let per_entry = test_slot_bytes("aaa", now);
+        let quota = per_entry * 3;
+        let mut cache = HealthCache::default();
+
+        assert_eq!(
+            cache.insert(CacheKey::health("old".into()), resp(now - 3), quota),
+            Some(per_entry)
         );
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["late", "mid", "next"]);
+        cache.insert(CacheKey::health("mid".into()), resp(now - 2), quota);
+        cache.insert(CacheKey::health("new".into()), resp(now - 1), quota);
+        assert_eq!(cache.bytes, quota);
+        assert_cache_invariants(&cache);
+
+        // Cache hit updates LRU order without changing tracked byte usage or pinning caller's Arc.
+        let caller_key = CacheKey::health("old".into());
+        let (hit, bytes_delta) = cache.get(&caller_key, now);
+        assert!(hit.is_some());
+        assert_eq!(bytes_delta, None);
+        let (CacheKey::Health(stored_arc), CacheKey::Health(lru_arc), CacheKey::Health(caller_arc)) = (
+            cache.entries.get_key_value(&caller_key).unwrap().0,
+            cache.lru_order.last_key_value().unwrap().1,
+            &caller_key,
+        ) else {
+            panic!("expected health keys");
+        };
+        assert!(Arc::ptr_eq(stored_arc, lru_arc));
+        assert!(!Arc::ptr_eq(lru_arc, caller_arc));
+
+        cache.insert(CacheKey::health("nxt".into()), resp(now), quota);
+        assert_eq!(cache_key_names(&cache), ["new", "nxt", "old"]);
+        assert!(cache.bytes <= quota);
+        assert_cache_invariants(&cache);
+
+        // Expired entries are dropped before evicting any live entry.
+        cache.insert(
+            CacheKey::health("end".into()),
+            resp(now - 1 + CACHE_TTL_MICROS),
+            quota,
+        );
+        assert_eq!(cache_key_names(&cache), ["end", "nxt"]);
+        assert!(cache.bytes <= quota);
+        assert_cache_invariants(&cache);
+
+        // Entries larger than quota or under zero quota are skipped without dropping live ones.
+        cache.insert(CacheKey::health("huge".into()), resp(now), per_entry - 1);
+        assert!(!cache.entries.contains_key(&CacheKey::health("huge".into())));
+        assert_eq!(cache.entries.len(), 2);
+        assert_cache_invariants(&cache);
+
+        let mut zero = HealthCache::default();
+        assert_eq!(
+            zero.insert(CacheKey::health("aaa".into()), resp(now), 0),
+            None
+        );
+        assert!(zero.entries.is_empty());
+        assert_cache_invariants(&zero);
+
+        // Store tracks exact used_bytes atomically across puts, hits, and expiry.
+        let store = HealthCacheStore::new(false);
+        let store_key = CacheKey::health("aaa".into());
+        store.put(store_key.clone(), resp(now), quota);
+        assert_eq!(store.used_bytes.load(Ordering::Relaxed), per_entry);
+        assert!(store.get(&store_key, now).is_some());
+        assert_eq!(store.used_bytes.load(Ordering::Relaxed), per_entry);
+        assert!(store.get(&store_key, now + CACHE_TTL_MICROS).is_none());
+        assert_eq!(store.used_bytes.load(Ordering::Relaxed), 0);
     }
 
     #[test]
     fn an_insert_drops_every_expired_entry_and_keeps_every_live_one() {
         let now = 10 * CACHE_TTL_MICROS;
-        let mut cache = HashMap::new();
-        insert_bounded(&mut cache, "live".into(), resp(now - 1), 4);
-        insert_bounded(
-            &mut cache,
-            "staler".into(),
+        let quota = test_slot_bytes("staler", now) * 10;
+        let mut cache = HealthCache::default();
+        cache.insert(CacheKey::health("live".into()), resp(now - 1), quota);
+        cache.insert(
+            CacheKey::health("staler".into()),
             resp(now - CACHE_TTL_MICROS - 5),
-            4,
+            quota,
         );
-        insert_bounded(
-            &mut cache,
-            "stale".into(),
-            resp(now - CACHE_TTL_MICROS - 3),
-            4,
+        cache.insert(
+            CacheKey::health("stale".into()),
+            resp(now - CACHE_TTL_MICROS - 5),
+            quota,
         );
-        assert_eq!(cache.len(), 3);
-        // Not full, so only the TTL sweep can remove anything.
-        insert_bounded(&mut cache, "next".into(), resp(now), 4);
-        let mut keys: Vec<_> = cache.keys().cloned().collect();
-        keys.sort();
-        assert_eq!(keys, ["live", "next"]);
+        assert_eq!(cache.entries.len(), 3);
+        assert_cache_invariants(&cache);
+
+        cache.insert(CacheKey::health("next".into()), resp(now), quota);
+        assert_eq!(cache_key_names(&cache), ["live", "next"]);
+        assert_cache_invariants(&cache);
+    }
+
+    #[tokio::test]
+    async fn singleflight_coalesces_concurrent_misses_and_never_poisons_on_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let store = Arc::new(HealthCacheStore::new(false));
+        let runs = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(tokio::sync::Notify::new());
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let key = CacheKey::health("org\u{1f}default\u{1f}1\u{1f}2".into());
+        let now = 1_000 * CACHE_TTL_MICROS;
+        let quota = 1024 * 1024;
+
+        let s1 = Arc::clone(&store);
+        let r1 = Arc::clone(&runs);
+        let b1 = Arc::clone(&barrier);
+        let e1 = Arc::clone(&entered);
+        let k1 = key.clone();
+        let t1 = tokio::spawn(async move {
+            s1.get_or_compute(k1, now, quota, || async move {
+                r1.fetch_add(1, Ordering::SeqCst);
+                e1.notify_one();
+                b1.notified().await;
+                Ok(resp(now))
+            })
+            .await
+        });
+        entered.notified().await;
+
+        let s2 = Arc::clone(&store);
+        let r2 = Arc::clone(&runs);
+        let k2 = key.clone();
+        let t2 = tokio::spawn(async move {
+            s2.get_or_compute(k2, now, quota, || async move {
+                r2.fetch_add(1, Ordering::SeqCst);
+                Ok(resp(now + 1))
+            })
+            .await
+        });
+        wait_for_flight_refs(&store, &key, 3).await;
+        barrier.notify_waiters();
+
+        let (res1, res2) = tokio::join!(t1, t2);
+        assert_eq!(res1.unwrap().unwrap().checked_at(), now);
+        assert_eq!(res2.unwrap().unwrap().checked_at(), now);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        assert!(store.in_flight.lock().unwrap().is_empty());
+
+        let err_key = CacheKey::health("org\u{1f}failing\u{1f}1\u{1f}2".into());
+        let err = store
+            .get_or_compute(err_key.clone(), now, quota, || async {
+                Err(anyhow::anyhow!("boom"))
+            })
+            .await;
+        assert!(err.is_err());
+        assert!(store.get(&err_key, now).is_none());
+        assert!(store.in_flight.lock().unwrap().is_empty());
+
+        let retry = store
+            .get_or_compute(err_key.clone(), now, quota, || async move { Ok(resp(now)) })
+            .await
+            .unwrap();
+        assert_eq!(retry.checked_at(), now);
+        assert!(store.get(&err_key, now).is_some());
+    }
+
+    #[tokio::test]
+    async fn singleflight_keeps_cell_registered_when_leader_cancels_with_active_waiters() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let store = Arc::new(HealthCacheStore::new(false));
+        let runs = Arc::new(AtomicUsize::new(0));
+        let leader_entered = Arc::new(tokio::sync::Notify::new());
+        let follower_entered = Arc::new(tokio::sync::Notify::new());
+        let follower_release = Arc::new(tokio::sync::Notify::new());
+        let key = CacheKey::health("org\u{1f}cancel\u{1f}1\u{1f}2".into());
+        let now = 1_000 * CACHE_TTL_MICROS;
+        let quota = 1024 * 1024;
+
+        let s_a = Arc::clone(&store);
+        let r_a = Arc::clone(&runs);
+        let le_a = Arc::clone(&leader_entered);
+        let k_a = key.clone();
+        let leader = tokio::spawn(async move {
+            s_a.get_or_compute(k_a, now, quota, || async move {
+                r_a.fetch_add(1, Ordering::SeqCst);
+                le_a.notify_one();
+                std::future::pending::<Result<CacheEntry, anyhow::Error>>().await
+            })
+            .await
+        });
+        leader_entered.notified().await;
+
+        let s_b = Arc::clone(&store);
+        let r_b = Arc::clone(&runs);
+        let fe_b = Arc::clone(&follower_entered);
+        let fr_b = Arc::clone(&follower_release);
+        let k_b = key.clone();
+        let follower_b = tokio::spawn(async move {
+            s_b.get_or_compute(k_b, now, quota, || async move {
+                r_b.fetch_add(1, Ordering::SeqCst);
+                fe_b.notify_one();
+                fr_b.notified().await;
+                Ok(resp(now + 42))
+            })
+            .await
+        });
+        wait_for_flight_refs(&store, &key, 3).await;
+
+        // Abort leader A; follower B takes over and the in-flight cell stays registered for C.
+        leader.abort();
+        let _ = leader.await;
+        follower_entered.notified().await;
+        wait_for_flight_refs(&store, &key, 2).await;
+
+        let s_c = Arc::clone(&store);
+        let r_c = Arc::clone(&runs);
+        let k_c = key.clone();
+        let follower_c = tokio::spawn(async move {
+            s_c.get_or_compute(k_c, now, quota, || async move {
+                r_c.fetch_add(1, Ordering::SeqCst);
+                Ok(resp(now + 99))
+            })
+            .await
+        });
+        wait_for_flight_refs(&store, &key, 3).await;
+
+        follower_release.notify_waiters();
+        let (res_b, res_c) = tokio::join!(follower_b, follower_c);
+        assert_eq!(res_b.unwrap().unwrap().checked_at(), now + 42);
+        assert_eq!(res_c.unwrap().unwrap().checked_at(), now + 42);
+        // Only aborted leader A and promoted follower B ran compute; C coalesced onto B.
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        assert!(store.in_flight.lock().unwrap().is_empty());
+
+        // Single caller cancelled removes its own cell cleanly without leaking in_flight.
+        let solo_key = CacheKey::health("org\u{1f}solo-cancel\u{1f}1\u{1f}2".into());
+        let solo_entered = Arc::new(tokio::sync::Notify::new());
+        let s_solo = Arc::clone(&store);
+        let se = Arc::clone(&solo_entered);
+        let sk = solo_key.clone();
+        let solo = tokio::spawn(async move {
+            s_solo
+                .get_or_compute(sk, now, quota, || async move {
+                    se.notify_one();
+                    std::future::pending::<Result<CacheEntry, anyhow::Error>>().await
+                })
+                .await
+        });
+        solo_entered.notified().await;
+        solo.abort();
+        let _ = solo.await;
+        assert!(store.in_flight.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

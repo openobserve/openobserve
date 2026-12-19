@@ -73,6 +73,8 @@ impl GenAiAttributes {
     /// Time to first chunk in a streaming response (seconds, Float64).
     /// Note: spec status is Development at the time of writing; subject to churn.
     pub const RESPONSE_TIME_TO_FIRST_CHUNK: &'static str = "gen_ai.response.time_to_first_chunk";
+    /// OTel Gen-AI server time to first token (seconds, Float64).
+    pub const SERVER_TIME_TO_FIRST_TOKEN: &'static str = "gen_ai.server.time_to_first_token";
 
     // Gen-AI Prompt
     pub const PROMPT_NAME: &'static str = "gen_ai.prompt.name";
@@ -160,6 +162,8 @@ impl GenAiExtensions {
     /// The root agent's stable id: `gen_ai.main_agent.id`, else a flat agent's own id. Stored
     /// as `gen_ai_root_agent_id`. OO extension.
     pub const ROOT_AGENT_ID: &'static str = "gen_ai.root_agent.id";
+    /// Completion start timestamp in Unix microseconds; flattens to `gen_ai_completion_start_time`.
+    pub const COMPLETION_START_TIME: &'static str = "gen_ai.completion_start_time";
 }
 
 pub struct LLMAttributes;

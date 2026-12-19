@@ -33,6 +33,9 @@ pub async fn run() -> Result<(), anyhow::Error> {
         "agent_signals",
         get_o2_config().agent_signals.processing_interval_secs,
         {
+            if !super::ai_factory::is_job_cluster("AGENT_SIGNALS::JOB").await {
+                continue;
+            }
             log::debug!("[AGENT_SIGNALS::JOB] Running agent signals processing");
             if let Err(e) = agent_signals::process_agent_signals().await {
                 log::error!("[AGENT_SIGNALS::JOB] Processing failed: {e}");
@@ -41,4 +44,19 @@ pub async fn run() -> Result<(), anyhow::Error> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ai_factory::may_roll;
+
+    #[test]
+    fn super_cluster_gate_runs_only_on_claimant() {
+        assert!(may_roll(false, "", "region-a"));
+        assert!(may_roll(false, "region-b", "region-a"));
+        assert!(may_roll(true, "region-a", "region-a"));
+        assert!(!may_roll(true, "", "region-a"));
+        assert!(!may_roll(true, "region-b", "region-a"));
+        assert!(!may_roll(true, "region-gone", "region-a"));
+    }
 }

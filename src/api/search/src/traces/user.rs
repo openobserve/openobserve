@@ -17,7 +17,7 @@ use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
-        search::{PaginatedResponse, Request},
+        search::{PaginatedResponse, Request, Response as SearchResponse},
         stream::StreamType,
         traces::session::quote_identifier,
     },
@@ -38,6 +38,16 @@ use crate::{
     },
     search::error_utils::map_error_to_http_response,
 };
+
+#[derive(Debug, PartialEq, Serialize)]
+struct UserResponseItem {
+    user_id: String,
+    first_event: i64,
+    last_event: i64,
+    total_events: u32,
+    gen_ai_usage_total_tokens: i64,
+    gen_ai_usage_cost: f64,
+}
 
 /// GetLatestUsers
 ///
@@ -135,10 +145,12 @@ pub async fn get_latest_users(
 
     let from = query
         .get("from")
-        .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
+        .map_or(0, |v| v.parse::<i64>().unwrap_or(0))
+        .max(0);
     let size = query
         .get("size")
-        .map_or(10, |v| v.parse::<i64>().unwrap_or(10));
+        .map_or(10, |v| v.parse::<i64>().unwrap_or(10))
+        .max(0);
     let mut start_time = query
         .get("start_time")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
@@ -173,13 +185,6 @@ pub async fn get_latest_users(
         .get("timeout")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0));
 
-    // user_id may appear on the first span only or on all spans of a trace.
-    // gen_ai_*/llm_* fields may be on different spans than user_id.
-    // So we must: get user→trace_id mapping first, then query by trace_id
-    // (which captures ALL spans) to get accurate usage totals.
-    //
-    // Detect schema generation up front so both Phase 1 (user-id column) and
-    // Phase 2 (token/cost columns) pick consistent names.
     let stream_type = StreamType::Traces;
     let layout =
         super::schema_compat::stream_llm_layout(org_id.as_str(), stream_name.as_str(), stream_type)
@@ -192,181 +197,111 @@ pub async fn get_latest_users(
     let user_id_col = llm_cols.user_id;
     let user_id_opt = Some(user_id.to_string());
 
-    // Get paginated user list with trace_ids per user
-    let query_sql = build_latest_users_page_sql(&stream_name, user_id_col, &filter);
+    let query_sql = build_latest_users_page_sql(&stream_name, user_id_col, &filter, layout);
+    let total_sql = build_latest_users_total_sql(&stream_name, user_id_col, &filter);
     if let Some(response) =
         super::check_sql_permissions(&org_id, user_id, &query_sql, &trace_id).await
     {
         return response;
     }
+    if let Some(response) =
+        super::check_sql_permissions(&org_id, user_id, &total_sql, &trace_id).await
+    {
+        return response;
+    }
 
-    let mut req = Request::new(query_sql, start_time, end_time)
-        .with_from(from)
-        .with_size(size)
-        .with_timeout(timeout);
     let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
+    let total_req = Request::new(total_sql, start_time, end_time)
+        .with_size(1)
+        .with_timeout(timeout);
 
-    let resp_search = match search_service::search(
-        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
-            .with_cache(cache)
-            .with_user_id(user_id_opt.as_deref())
-            .with_range_limit(RangeLimit::Skip),
-    )
-    .instrument(http_span.clone())
-    .await
-    {
-        Ok(res) => res,
-        Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/traces/user",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/traces/user",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            log::error!("get users latest data error: {err:?}");
-            return map_error_to_http_response(&err, Some(trace_id));
-        }
-    };
-    if resp_search.hits.is_empty() {
-        return MetaHttpResponse::json(PaginatedResponse {
-            took: resp_search.took,
-            total: 0,
-            from,
-            size,
-            hits: vec![],
-            trace_id,
-            function_error: range_error,
-        });
-    }
-
-    // Parse user_id -> trace_ids from Phase 1 results
-    let (llm_user_ids, user_trace_ids) = parse_user_trace_ids(&resp_search.hits, user_id_col);
-
-    // Collect all unique trace_ids across users
-    let all_trace_ids: Vec<String> = user_trace_ids
-        .values()
-        .flat_map(|ids| ids.iter().cloned())
-        .collect::<hashbrown::HashSet<String>>()
-        .into_iter()
-        .collect();
-
-    // Phase 2: Get per-trace details by querying with trace_id (captures ALL spans)
-    // Sanitize trace IDs before interpolating into SQL: allow only hex chars and hyphens.
-    // Trace IDs originate from ingested data and could contain injected SQL if not validated.
-    let sanitized_ids: Vec<String> = all_trace_ids
-        .iter()
-        .map(|tid| {
-            tid.chars()
-                .filter(|c| c.is_ascii_hexdigit() || *c == '-')
-                .collect::<String>()
-        })
-        .filter(|tid| !tid.is_empty())
-        .collect();
-    let trace_ids_sql = sanitized_ids.join("','");
-    req.query.sql = build_user_trace_usage_sql(&stream_name, &trace_ids_sql, layout);
-    req.query.from = 0;
-    req.query.size = all_trace_ids.len() as i64;
-
-    let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match search_service::search(
-        SearchInput::new(&trace_id, &org_id, stream_type, req)
-            .with_cache(cache)
-            .with_user_id(user_id_opt.as_deref())
-            .with_range_limit(RangeLimit::Skip),
-    )
-    .instrument(http_span.clone())
-    .await
-    {
-        Ok(res) => res,
-        Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/traces/user",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/traces/user",
-                    "500",
-                    &org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            log::error!("get users trace details error: {err:?}");
-            return map_error_to_http_response(&err, Some(trace_id));
-        }
-    };
-    for item in resp.hits {
-        let tid = match item.get("trace_id").and_then(|v| v.as_str()) {
-            Some(s) => s.to_string(),
-            None => continue,
+    let (users_data, total) = if size == 0 {
+        // Never send LIMIT 0: DataFusion expands size 0 into the default 10k row limit.
+        let resp_total = match search_service::search(
+            SearchInput::new(&trace_id, &org_id, stream_type, total_req)
+                .with_cache(cache)
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
+        )
+        .instrument(http_span.clone())
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                return user_error_response(&org_id, stream_type, start, &err, trace_id);
+            }
         };
-        trace_details.insert(
-            tid,
-            TraceDetail {
-                start_time: json::get_int_value(item.get("trace_start_time").unwrap_or_default()),
-                end_time: json::get_int_value(item.get("trace_end_time").unwrap_or_default()),
-                gen_ai_usage_total_tokens: json::get_int_value(
-                    item.get("gen_ai_usage_details_total").unwrap_or_default(),
-                ),
-                gen_ai_usage_cost: json::get_float_value(
-                    item.get("gen_ai_usage_cost_details").unwrap_or_default(),
-                ),
-            },
-        );
-    }
+        append_partial_warning(&mut range_error, &resp_total);
+        (Vec::new(), parse_total_users(&resp_total.hits))
+    } else {
+        // Fetch one extra grouped row to detect `has_more` and skip total scan on short page 1.
+        let page_req = Request::new(query_sql, start_time, end_time)
+            .with_from(from)
+            .with_size(size.saturating_add(1))
+            .with_timeout(timeout);
+        let resp_page = match search_service::search(
+            SearchInput::new(&trace_id, &org_id, stream_type, page_req)
+                .with_cache(cache)
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
+        )
+        .instrument(http_span.clone())
+        .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                return user_error_response(&org_id, stream_type, start, &err, trace_id);
+            }
+        };
+        append_partial_warning(&mut range_error, &resp_page);
 
-    // Aggregate per user from trace details
-    let users_data = aggregate_users(&llm_user_ids, &user_trace_ids, &trace_details);
+        let page_size = usize::try_from(size).unwrap_or(usize::MAX);
+        let mut users_data = parse_user_items(&resp_page.hits);
+        let has_more = users_data.len() > page_size;
+        users_data.truncate(page_size);
+
+        let total = if from == 0 && !has_more {
+            users_data.len()
+        } else {
+            match search_service::search(
+                SearchInput::new(&trace_id, &org_id, stream_type, total_req)
+                    .with_cache(cache)
+                    .with_user_id(user_id_opt.as_deref())
+                    .with_range_limit(RangeLimit::Skip),
+            )
+            .instrument(http_span.clone())
+            .await
+            {
+                Ok(resp_total) => {
+                    append_partial_warning(&mut range_error, &resp_total);
+                    resolve_total_users(
+                        parse_total_users(&resp_total.hits),
+                        from,
+                        users_data.len(),
+                        has_more,
+                    )
+                }
+                Err(err) => {
+                    log::warn!(
+                        "[trace_id {trace_id}] get users total count failed, using lower bound: {err:?}"
+                    );
+                    append_warning(
+                        &mut range_error,
+                        "Total user count query failed; total is a lower bound",
+                    );
+                    resolve_total_users(0, from, users_data.len(), has_more)
+                }
+            }
+        };
+        (users_data, total)
+    };
 
     let time = start.elapsed().as_secs_f64();
-    metrics::HTTP_RESPONSE_TIME
-        .with_label_values(&[
-            "/api/org/traces/user",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .observe(time);
-    metrics::HTTP_INCOMING_REQUESTS
-        .with_label_values(&[
-            "/api/org/traces/user",
-            "200",
-            &org_id,
-            stream_type.as_str(),
-            "",
-            "",
-        ])
-        .inc();
+    record_user_metrics(&org_id, stream_type, "200", time);
 
     MetaHttpResponse::json(PaginatedResponse {
         took: (time * 1000.0) as usize,
-        total: users_data.len(),
+        total,
         from,
         size,
         hits: users_data
@@ -378,464 +313,358 @@ pub async fn get_latest_users(
     })
 }
 
-#[derive(Default, Clone, Debug)]
-struct TraceDetail {
-    start_time: i64,
-    end_time: i64,
-    gen_ai_usage_total_tokens: i64,
-    gen_ai_usage_cost: f64,
+fn user_error_response(
+    org_id: &str,
+    stream_type: StreamType,
+    start: std::time::Instant,
+    err: &infra::errors::Error,
+    trace_id: String,
+) -> Response {
+    record_user_metrics(org_id, stream_type, "500", start.elapsed().as_secs_f64());
+    log::error!("get users latest data error: {err:?}");
+    map_error_to_http_response(err, Some(trace_id))
 }
 
-#[derive(Debug, Serialize)]
-struct UserResponseItem {
-    user_id: String,
-    first_event: i64,
-    last_event: i64,
-    total_events: u32,
-    gen_ai_usage_total_tokens: i64,
-    gen_ai_usage_cost: f64,
+fn record_user_metrics(org_id: &str, stream_type: StreamType, status: &str, elapsed: f64) {
+    let labels = [
+        "/api/org/traces/user",
+        status,
+        org_id,
+        stream_type.as_str(),
+        "",
+        "",
+    ];
+    metrics::HTTP_RESPONSE_TIME
+        .with_label_values(&labels)
+        .observe(elapsed);
+    metrics::HTTP_INCOMING_REQUESTS
+        .with_label_values(&labels)
+        .inc();
 }
 
-impl UserResponseItem {
-    fn from_trace_details(user_id: String, total_events: usize, details: &[TraceDetail]) -> Self {
-        let mut first_event: i64 = 0;
-        let mut last_event: i64 = 0;
-        let mut usage_total: i64 = 0;
-        let mut cost_total: f64 = 0.0;
-        for detail in details {
-            if first_event == 0 || detail.start_time < first_event {
-                first_event = detail.start_time;
-            }
-            if detail.end_time > last_event {
-                last_event = detail.end_time;
-            }
-            usage_total += detail.gen_ai_usage_total_tokens;
-            cost_total += detail.gen_ai_usage_cost;
-        }
-        UserResponseItem {
-            user_id,
-            first_event,
-            last_event,
-            total_events: total_events as u32,
-            gen_ai_usage_total_tokens: usage_total,
-            gen_ai_usage_cost: cost_total,
-        }
+fn append_warning(base: &mut String, warning: &str) {
+    if warning.is_empty() {
+        return;
     }
+    if !base.is_empty() {
+        base.push_str("; ");
+    }
+    base.push_str(warning);
 }
 
-fn parse_user_trace_ids(
-    hits: &[json::Value],
-    user_id_col: &str,
-) -> (Vec<String>, HashMap<String, Vec<String>>) {
-    let mut user_trace_ids: HashMap<String, Vec<String>> = HashMap::with_capacity(hits.len());
-    let mut llm_user_ids: Vec<String> = Vec::with_capacity(hits.len());
-    for item in hits {
-        let llm_user_id = match item.get(user_id_col).and_then(|v| v.as_str()) {
-            Some(s) => s.to_string(),
-            None => continue,
-        };
-        let trace_ids: Vec<String> = item
-            .get("trace_ids")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
+fn append_partial_warning(base: &mut String, resp: &SearchResponse) {
+    if !resp.is_partial && resp.function_error.is_empty() {
+        return;
+    }
+    let warning = if resp.function_error.is_empty() {
+        "Partial search results returned".to_string()
+    } else {
+        resp.function_error.join("; ")
+    };
+    append_warning(base, &warning);
+}
+
+/// Preserves the SQL page order so consecutive pages remain consistent.
+fn parse_user_items(hits: &[json::Value]) -> Vec<UserResponseItem> {
+    hits.iter()
+        .filter_map(|item| {
+            let user_id = item.get("user_id").and_then(|v| v.as_str())?.to_string();
+            let total_events = item
+                .get("total_events")
+                .map_or(0, json::get_int_value)
+                .max(0);
+            Some(UserResponseItem {
+                user_id,
+                first_event: item.get("first_event").map_or(0, json::get_int_value),
+                last_event: item.get("last_event").map_or(0, json::get_int_value),
+                total_events: u32::try_from(total_events).unwrap_or(u32::MAX),
+                gen_ai_usage_total_tokens: item
+                    .get("gen_ai_usage_total_tokens")
+                    .map_or(0, json::get_int_value),
+                gen_ai_usage_cost: item
+                    .get("gen_ai_usage_cost")
+                    .map_or(0.0, json::get_float_value),
             })
-            .unwrap_or_default();
-        llm_user_ids.push(llm_user_id.clone());
-        user_trace_ids.insert(llm_user_id, trace_ids);
-    }
-    (llm_user_ids, user_trace_ids)
+        })
+        .collect()
 }
 
-fn aggregate_users(
-    llm_user_ids: &[String],
-    user_trace_ids: &HashMap<String, Vec<String>>,
-    trace_details: &HashMap<String, TraceDetail>,
-) -> Vec<UserResponseItem> {
-    let mut users_data: Vec<UserResponseItem> = Vec::with_capacity(llm_user_ids.len());
-    for llm_user_id in llm_user_ids {
-        let trace_ids = match user_trace_ids.get(llm_user_id) {
-            Some(ids) => ids,
-            None => continue,
-        };
-        let details: Vec<TraceDetail> = trace_ids
-            .iter()
-            .filter_map(|tid| trace_details.get(tid).cloned())
-            .collect();
-        users_data.push(UserResponseItem::from_trace_details(
-            llm_user_id.clone(),
-            trace_ids.len(),
-            &details,
-        ));
-    }
-    users_data.sort_by_key(|k| std::cmp::Reverse(k.last_event));
-    users_data
+fn parse_total_users(hits: &[json::Value]) -> usize {
+    hits.first()
+        .and_then(|hit| hit.get("total_users"))
+        .map_or(0, json::get_int_value)
+        .max(0) as usize
 }
 
-fn build_latest_users_page_sql(stream_name: &str, user_id_col: &str, filter: &str) -> String {
+fn resolve_total_users(approx_total: usize, from: i64, page_len: usize, has_more: bool) -> usize {
+    let offset = usize::try_from(from).unwrap_or(0);
+    if page_len == 0 && !has_more {
+        if offset == 0 { 0 } else { approx_total }
+    } else {
+        let floor = offset
+            .saturating_add(page_len)
+            .saturating_add(usize::from(has_more));
+        approx_total.max(floor)
+    }
+}
+
+fn user_where_clause(user_id_col: &str, filter: &str) -> String {
     // Parentheses keep an OR in the filter from escaping the user-id predicate it is ANDed onto.
-    let user_filter = if filter.is_empty() {
+    if filter.is_empty() {
         format!("{user_id_col} IS NOT NULL AND {user_id_col} != ''")
     } else {
         format!("{user_id_col} IS NOT NULL AND {user_id_col} != '' AND ({filter})")
-    };
-    let stream_ident = quote_identifier(stream_name);
-    format!(
-        "SELECT {user_id_col}, \
-        min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
-        array_agg(DISTINCT trace_id) as trace_ids \
-        FROM {stream_ident} \
-        WHERE {user_filter} \
-        GROUP BY {user_id_col} \
-        ORDER BY zo_sql_timestamp DESC"
-    )
+    }
 }
 
-fn build_user_trace_usage_sql(
+fn build_latest_users_page_sql(
     stream_name: &str,
-    trace_ids_sql: &str,
+    user_id_col: &str,
+    filter: &str,
     layout: super::schema_compat::StreamLlmLayout,
 ) -> String {
     let stream_ident = quote_identifier(stream_name);
-    if layout.has_gen_ai {
-        let usage = |column: &str| super::session::usage_rule(column, layout.has_operation_name);
-        let total_tokens_expr = usage("gen_ai_usage_total_tokens");
-        let cost_expr = usage("gen_ai_usage_cost");
-        let trace_filter = format!("trace_id IN ('{trace_ids_sql}')");
-        format!(
-            "SELECT trace_id, \
-            min(start_time) as trace_start_time, \
-            max(end_time) as trace_end_time, \
-            {total_tokens_expr} as gen_ai_usage_details_total, \
-            {cost_expr} as gen_ai_usage_cost_details \
-            FROM {stream_ident} \
-            WHERE {trace_filter} \
-            GROUP BY trace_id"
+    let user_filter = user_where_clause(user_id_col, filter);
+    let (total_tokens_expr, cost_expr) = if layout.has_gen_ai {
+        (
+            super::session::usage_rule("gen_ai_usage_total_tokens", layout.has_operation_name),
+            super::session::usage_rule("gen_ai_usage_cost", layout.has_operation_name),
         )
     } else {
-        // Legacy `_o2_llm` schema (pre-PR #11626): tokens live under
-        // `llm_usage_tokens_total` and cost under `llm_usage_cost_total`.
-        format!(
-            "SELECT trace_id, \
-            min(start_time) as trace_start_time, \
-            max(end_time) as trace_end_time, \
-            sum(llm_usage_tokens_total) as gen_ai_usage_details_total, \
-            sum(llm_usage_cost_total) as gen_ai_usage_cost_details \
-            FROM {stream_ident} \
-            WHERE trace_id IN ('{trace_ids_sql}') \
-            GROUP BY trace_id"
+        (
+            "sum(llm_usage_tokens_total)".to_string(),
+            "sum(llm_usage_cost_total)".to_string(),
         )
-    }
+    };
+    // Join distinct (user, trace) pairs to per-trace usage with filters in WHERE so shared traces,
+    // child-span usage, match_all(), and subquery filters all preserve exact semantics.
+    format!(
+        "SELECT ut.user_id as user_id, \
+        min(tu.trace_start_time) as first_event, \
+        max(tu.trace_end_time) as last_event, \
+        max(tu.trace_last_ts) as zo_sql_timestamp, \
+        count(*) as total_events, \
+        COALESCE(sum(tu.trace_total_tokens), 0) as gen_ai_usage_total_tokens, \
+        COALESCE(sum(tu.trace_cost), 0) as gen_ai_usage_cost \
+        FROM (SELECT DISTINCT {user_id_col} as user_id, trace_id \
+        FROM {stream_ident} \
+        WHERE {user_filter}) ut \
+        JOIN (SELECT trace_id, \
+        min(start_time) as trace_start_time, \
+        max(end_time) as trace_end_time, \
+        max({TIMESTAMP_COL_NAME}) as trace_last_ts, \
+        {total_tokens_expr} as trace_total_tokens, \
+        {cost_expr} as trace_cost \
+        FROM {stream_ident} \
+        GROUP BY trace_id) tu \
+        ON ut.trace_id = tu.trace_id \
+        GROUP BY ut.user_id \
+        ORDER BY zo_sql_timestamp DESC, user_id ASC"
+    )
+}
+
+fn build_latest_users_total_sql(stream_name: &str, user_id_col: &str, filter: &str) -> String {
+    let stream_ident = quote_identifier(stream_name);
+    let user_filter = user_where_clause(user_id_col, filter);
+    format!(
+        "SELECT approx_distinct({user_id_col}) as total_users \
+        FROM {stream_ident} \
+        WHERE {user_filter}"
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::*;
+    use super::{super::schema_compat::StreamLlmLayout, *};
 
     #[test]
-    fn test_parse_user_trace_ids_empty() {
-        let (ids, map) = parse_user_trace_ids(&[], "user_id");
-        assert!(ids.is_empty());
-        assert!(map.is_empty());
+    fn parse_user_items_preserves_sql_sort_order_and_fields() {
+        let hits = vec![
+            json!({
+                "user_id": "user-newer-ts",
+                "first_event": 500,
+                "last_event": 1000,
+                "total_events": 3,
+                "gen_ai_usage_total_tokens": 450,
+                "gen_ai_usage_cost": 0.03
+            }),
+            json!({
+                "user_id": "user-older-ts-longer-span",
+                "first_event": 100,
+                "last_event": 9000,
+                "total_events": 1,
+                "gen_ai_usage_total_tokens": 200,
+                "gen_ai_usage_cost": 0.01
+            }),
+            json!({"other": "missing_user_id"}),
+        ];
+        let items = parse_user_items(&hits);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].user_id, "user-newer-ts");
+        assert_eq!(items[0].first_event, 500);
+        assert_eq!(items[0].last_event, 1000);
+        assert_eq!(items[0].total_events, 3);
+        assert_eq!(items[0].gen_ai_usage_total_tokens, 450);
+        assert!((items[0].gen_ai_usage_cost - 0.03).abs() < 1e-10);
+        assert_eq!(items[1].user_id, "user-older-ts-longer-span");
     }
 
     #[test]
-    fn test_parse_user_trace_ids_basic() {
-        let hits = vec![
-            json!({"user_id": "user-1", "trace_ids": ["t1", "t2"]}),
-            json!({"user_id": "user-2", "trace_ids": ["t3"]}),
-        ];
-        let (ids, map) = parse_user_trace_ids(&hits, "user_id");
-        assert_eq!(ids, vec!["user-1", "user-2"]);
+    fn total_users_query_and_resolution_enforce_pagination_floor() {
+        let unfiltered = build_latest_users_total_sql("a\"b", "user_id", "");
         assert_eq!(
-            map.get("user-1").unwrap(),
-            &vec!["t1".to_string(), "t2".to_string()]
+            unfiltered,
+            "SELECT approx_distinct(user_id) as total_users \
+             FROM \"a\"\"b\" \
+             WHERE user_id IS NOT NULL AND user_id != ''"
         );
-        assert_eq!(map.get("user-2").unwrap(), &vec!["t3".to_string()]);
+        let filtered = build_latest_users_total_sql("a\"b", "user_id", "service_name = 'api'");
+        assert_eq!(
+            filtered,
+            "SELECT approx_distinct(user_id) as total_users \
+             FROM \"a\"\"b\" \
+             WHERE user_id IS NOT NULL AND user_id != '' AND (service_name = 'api')"
+        );
+        assert_eq!(parse_total_users(&[json!({"total_users": 420})]), 420);
+        assert_eq!(parse_total_users(&[]), 0);
+
+        assert_eq!(resolve_total_users(420, 0, 10, true), 420);
+        // HLL undercount must never hide the next page when the extra row proved `has_more`.
+        assert_eq!(resolve_total_users(9, 0, 10, true), 11);
+        assert_eq!(resolve_total_users(18, 10, 10, true), 21);
+        assert_eq!(resolve_total_users(18, 10, 10, false), 20);
+        assert_eq!(resolve_total_users(0, 10, 10, true), 21);
+        assert_eq!(resolve_total_users(5, 0, 0, false), 0);
+        assert_eq!(resolve_total_users(50, 100, 0, false), 50);
     }
 
     #[test]
-    fn test_parse_user_trace_ids_skips_missing_col() {
-        let hits = vec![
-            json!({"other": "value"}),
-            json!({"user_id": "user-1", "trace_ids": ["t1"]}),
-        ];
-        let (ids, map) = parse_user_trace_ids(&hits, "user_id");
-        assert_eq!(ids.len(), 1);
-        assert!(map.contains_key("user-1"));
+    fn append_warning_and_partial_warning_preserve_all_messages() {
+        let mut msg = String::new();
+        let clean = SearchResponse::default();
+        append_partial_warning(&mut msg, &clean);
+        assert!(msg.is_empty());
+
+        let partial = SearchResponse {
+            is_partial: true,
+            ..Default::default()
+        };
+        append_partial_warning(&mut msg, &partial);
+        assert_eq!(msg, "Partial search results returned");
+
+        let with_err = SearchResponse {
+            is_partial: true,
+            function_error: vec!["node timeout".to_string()],
+            ..Default::default()
+        };
+        append_partial_warning(&mut msg, &with_err);
+        assert_eq!(msg, "Partial search results returned; node timeout");
+
+        append_warning(
+            &mut msg,
+            "Total user count query failed; total is a lower bound",
+        );
+        assert_eq!(
+            msg,
+            "Partial search results returned; node timeout; \
+             Total user count query failed; total is a lower bound"
+        );
     }
 
     #[test]
-    fn test_parse_user_trace_ids_no_trace_ids_array() {
-        let hits = vec![json!({"user_id": "user-1"})];
-        let (ids, map) = parse_user_trace_ids(&hits, "user_id");
-        assert_eq!(ids, vec!["user-1"]);
-        assert!(map.get("user-1").unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_aggregate_users_empty() {
-        let result = aggregate_users(&[], &HashMap::new(), &HashMap::new());
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn test_aggregate_users_single_user_two_traces() {
-        let user_ids = vec!["user-1".to_string()];
-        let mut user_trace_ids = HashMap::new();
-        user_trace_ids.insert(
-            "user-1".to_string(),
-            vec!["t1".to_string(), "t2".to_string()],
-        );
-        let mut trace_details = HashMap::new();
-        trace_details.insert(
-            "t1".to_string(),
-            TraceDetail {
-                start_time: 1000,
-                end_time: 2000,
-                gen_ai_usage_total_tokens: 150,
-                gen_ai_usage_cost: 0.01,
-            },
-        );
-        trace_details.insert(
-            "t2".to_string(),
-            TraceDetail {
-                start_time: 500,
-                end_time: 3000,
-                gen_ai_usage_total_tokens: 300,
-                gen_ai_usage_cost: 0.02,
-            },
-        );
-
-        let result = aggregate_users(&user_ids, &user_trace_ids, &trace_details);
-        assert_eq!(result.len(), 1);
-        let u = &result[0];
-        assert_eq!(u.user_id, "user-1");
-        assert_eq!(u.first_event, 500);
-        assert_eq!(u.last_event, 3000);
-        assert_eq!(u.total_events, 2);
-        assert_eq!(u.gen_ai_usage_total_tokens, 450);
-        assert!((u.gen_ai_usage_cost - 0.03).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_aggregate_users_sorted_descending_by_last_event() {
-        let user_ids = vec!["user-1".to_string(), "user-2".to_string()];
-        let mut user_trace_ids = HashMap::new();
-        user_trace_ids.insert("user-1".to_string(), vec!["t1".to_string()]);
-        user_trace_ids.insert("user-2".to_string(), vec!["t2".to_string()]);
-        let mut trace_details = HashMap::new();
-        trace_details.insert(
-            "t1".to_string(),
-            TraceDetail {
-                start_time: 100,
-                end_time: 200,
-                gen_ai_usage_total_tokens: 0,
-                gen_ai_usage_cost: 0.0,
-            },
-        );
-        trace_details.insert(
-            "t2".to_string(),
-            TraceDetail {
-                start_time: 500,
-                end_time: 9000,
-                gen_ai_usage_total_tokens: 0,
-                gen_ai_usage_cost: 0.0,
-            },
-        );
-
-        let result = aggregate_users(&user_ids, &user_trace_ids, &trace_details);
-        assert_eq!(result.len(), 2);
-        assert!(result[0].last_event >= result[1].last_event);
-    }
-
-    #[test]
-    fn test_aggregate_users_missing_trace_detail() {
-        let user_ids = vec!["user-1".to_string()];
-        let mut user_trace_ids = HashMap::new();
-        user_trace_ids.insert("user-1".to_string(), vec!["missing".to_string()]);
-
-        let result = aggregate_users(&user_ids, &user_trace_ids, &HashMap::new());
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0].first_event, 0);
-        assert_eq!(result[0].total_events, 1);
-    }
-
-    #[test]
-    fn test_aggregate_users_first_event_is_earliest_start() {
-        let user_ids = vec!["user-1".to_string()];
-        let mut user_trace_ids = HashMap::new();
-        user_trace_ids.insert(
-            "user-1".to_string(),
-            vec!["t1".to_string(), "t2".to_string(), "t3".to_string()],
-        );
-        let mut trace_details = HashMap::new();
-        for (id, start) in [("t1", 300i64), ("t2", 100i64), ("t3", 200i64)] {
-            trace_details.insert(
-                id.to_string(),
-                TraceDetail {
-                    start_time: start,
-                    end_time: start + 50,
-                    gen_ai_usage_total_tokens: 0,
-                    gen_ai_usage_cost: 0.0,
-                },
+    fn user_sql_authorizes_every_stream_referenced_by_filters() {
+        for filter in [
+            "user_id IN (SELECT user_id FROM \"other\")",
+            "1=1) UNION SELECT user_id FROM \"other\" WHERE (1=1",
+        ] {
+            assert!(config::utils::sql::validate_optional_where_fragment(filter).is_ok());
+            let page_sql = build_latest_users_page_sql(
+                "default",
+                "user_id",
+                filter,
+                StreamLlmLayout::default(),
             );
+            let total_sql = build_latest_users_total_sql("default", "user_id", filter);
+            for sql in [&page_sql, &total_sql] {
+                let tables = openobserve_core::authz::resolve_sql_tables(sql).unwrap();
+                let names: Vec<_> = tables.iter().map(|t| t.table()).collect();
+                assert!(
+                    names.contains(&"default") && names.contains(&"other"),
+                    "{sql}"
+                );
+            }
         }
-
-        let result = aggregate_users(&user_ids, &user_trace_ids, &trace_details);
-        assert_eq!(result[0].first_event, 100);
-        assert_eq!(result[0].last_event, 350);
     }
 
     #[test]
-    fn test_from_trace_details_empty() {
-        let user = UserResponseItem::from_trace_details("user-1".to_string(), 0, &[]);
-        assert_eq!(user.user_id, "user-1");
-        assert_eq!(user.first_event, 0);
-        assert_eq!(user.last_event, 0);
-        assert_eq!(user.total_events, 0);
-        assert_eq!(user.gen_ai_usage_total_tokens, 0);
-        assert_eq!(user.gen_ai_usage_cost, 0.0);
-    }
-
-    #[test]
-    fn test_from_trace_details_single_trace() {
-        let details = vec![TraceDetail {
-            start_time: 1000,
-            end_time: 2000,
-            gen_ai_usage_total_tokens: 100,
-            gen_ai_usage_cost: 0.05,
-        }];
-        let user = UserResponseItem::from_trace_details("user-1".to_string(), 1, &details);
-        assert_eq!(user.user_id, "user-1");
-        assert_eq!(user.first_event, 1000);
-        assert_eq!(user.last_event, 2000);
-        assert_eq!(user.total_events, 1);
-        assert_eq!(user.gen_ai_usage_total_tokens, 100);
-        assert!((user.gen_ai_usage_cost - 0.05).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_from_trace_details_multiple_traces() {
-        let details = vec![
-            TraceDetail {
-                start_time: 500,
-                end_time: 1500,
-                gen_ai_usage_total_tokens: 100,
-                gen_ai_usage_cost: 0.01,
-            },
-            TraceDetail {
-                start_time: 1000,
-                end_time: 3000,
-                gen_ai_usage_total_tokens: 200,
-                gen_ai_usage_cost: 0.02,
-            },
-        ];
-        let user = UserResponseItem::from_trace_details("user-1".to_string(), 2, &details);
-        assert_eq!(user.first_event, 500);
-        assert_eq!(user.last_event, 3000);
-        assert_eq!(user.total_events, 2);
-        assert_eq!(user.gen_ai_usage_total_tokens, 300);
-        assert!((user.gen_ai_usage_cost - 0.03).abs() < 1e-10);
-    }
-
-    #[test]
-    fn test_from_trace_details_total_events_independent_of_details_len() {
-        let details = vec![];
-        let user = UserResponseItem::from_trace_details("user-1".to_string(), 5, &details);
-        assert_eq!(user.total_events, 5);
-        assert_eq!(user.first_event, 0);
-        assert_eq!(user.last_event, 0);
-    }
-
-    #[test]
-    fn user_page_sql_names_every_stream_a_filter_reaches() {
-        let filter = "1=1) UNION SELECT user_id FROM \"other\" WHERE (1=1";
-        assert!(config::utils::sql::validate_optional_where_fragment(filter).is_ok());
-        let sql = build_latest_users_page_sql("default", "user_id", filter);
-        let tables = openobserve_core::authz::resolve_sql_tables(&sql).unwrap();
-        let names: Vec<_> = tables.iter().map(|t| t.table()).collect();
-        assert!(names.contains(&"default") && names.contains(&"other"));
-    }
-
-    #[test]
-    fn user_page_sql_splices_a_filter_and_quotes_the_stream() {
-        let sql = build_latest_users_page_sql("default", "user_id", "service_name = 'api'");
-        assert!(sql.contains("FROM \"default\""));
-        assert!(
-            sql.contains("WHERE user_id IS NOT NULL AND user_id != '' AND (service_name = 'api')")
-        );
-        let or_filter = build_latest_users_page_sql("default", "user_id", "a = 1 OR b = 2");
-        assert!(or_filter.contains("AND (a = 1 OR b = 2)"));
-
-        let unfiltered = build_latest_users_page_sql("default", "llm_user_id", "");
-        assert!(
-            unfiltered.contains(
-                "WHERE llm_user_id IS NOT NULL AND llm_user_id != '' GROUP BY llm_user_id"
-            )
-        );
-        assert!(!unfiltered.contains("AND service_name"));
-
-        let quoted = build_latest_users_page_sql("a\"b", "user_id", "");
-        assert!(quoted.contains("FROM \"a\"\"b\""));
-        assert!(!quoted.contains("FROM \"a\"b\""));
-    }
-
-    #[test]
-    fn user_trace_usage_sql_quotes_the_stream_for_both_schemas() {
-        use super::super::schema_compat::StreamLlmLayout;
-        let current = build_user_trace_usage_sql(
+    fn user_page_sql_joins_distinct_user_traces_to_per_trace_usage_with_where_filters() {
+        let current = build_latest_users_page_sql(
             "a\"b",
-            "abc-1",
+            "user_id",
+            "match_all('timeout') AND user_id = 'Alice'",
             StreamLlmLayout {
-                has_gen_ai: true,
-                has_operation_name: false,
-            },
-        );
-        let legacy = build_user_trace_usage_sql("a\"b", "abc-1", StreamLlmLayout::default());
-        for sql in [&current, &legacy] {
-            assert!(sql.contains("FROM \"a\"\"b\""));
-            assert!(sql.contains("WHERE trace_id IN ('abc-1')"));
-            assert!(!sql.contains("FROM \"a\"b\""));
-        }
-        assert!(current.contains("sum(gen_ai_usage_total_tokens) as gen_ai_usage_details_total"));
-        assert!(current.contains("sum(gen_ai_usage_cost) as gen_ai_usage_cost_details"));
-        assert!(!current.contains("gen_ai_operation_name"));
-        assert!(legacy.contains("sum(llm_usage_tokens_total) as gen_ai_usage_details_total"));
-        assert!(legacy.contains("sum(llm_usage_cost_total) as gen_ai_usage_cost_details"));
-    }
-
-    #[test]
-    fn user_trace_usage_sql_uses_the_per_trace_usage_rule() {
-        let sql = build_user_trace_usage_sql(
-            "default",
-            "abc-1",
-            super::super::schema_compat::StreamLlmLayout {
                 has_gen_ai: true,
                 has_operation_name: true,
             },
         );
+        assert!(current.contains(
+            "FROM (SELECT DISTINCT user_id as user_id, trace_id FROM \"a\"\"b\" \
+             WHERE user_id IS NOT NULL AND user_id != '' \
+             AND (match_all('timeout') AND user_id = 'Alice')) ut"
+        ));
+        assert!(!current.contains("FROM \"a\"b\""));
+        assert!(!current.contains("max(CASE WHEN"));
+        assert!(!current.contains("max(user_id)"));
+        assert!(
+            current.contains("FROM \"a\"\"b\" GROUP BY trace_id) tu ON ut.trace_id = tu.trace_id")
+        );
+        assert!(current.contains("max(tu.trace_last_ts) as zo_sql_timestamp"));
+        assert!(current.contains("count(*) as total_events"));
+        assert!(!current.contains("count(DISTINCT trace_id)"));
+        assert!(
+            current.ends_with("GROUP BY ut.user_id ORDER BY zo_sql_timestamp DESC, user_id ASC")
+        );
+        assert!(!current.contains("array_agg"));
+        assert!(!current.contains("trace_id IN"));
         let llm_call = "(gen_ai_operation_name IS NULL OR gen_ai_operation_name IN \
                         ('chat', 'text_completion', 'generate_content', 'embeddings'))";
-        // LLM-call usage, else the usage of the trace's agent spans.
         for (column, alias) in [
-            ("gen_ai_usage_total_tokens", "gen_ai_usage_details_total"),
-            ("gen_ai_usage_cost", "gen_ai_usage_cost_details"),
+            ("gen_ai_usage_total_tokens", "trace_total_tokens"),
+            ("gen_ai_usage_cost", "trace_cost"),
         ] {
-            assert!(sql.contains(&format!(
+            assert!(current.contains(&format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {llm_call} THEN {column} ELSE 0 END), 0), \
                  sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN {column} END), 0) \
                  as {alias}"
             )));
         }
-        // Only this page's traces are read, in one aggregate.
+
+        let no_op = build_latest_users_page_sql(
+            "default",
+            "user_id",
+            "a = 1 OR b = 2",
+            StreamLlmLayout {
+                has_gen_ai: true,
+                has_operation_name: false,
+            },
+        );
+        assert!(no_op.contains("AND (a = 1 OR b = 2)) ut"));
+        assert!(no_op.contains("sum(gen_ai_usage_total_tokens) as trace_total_tokens"));
+        assert!(no_op.contains("sum(gen_ai_usage_cost) as trace_cost"));
+        assert!(!no_op.contains("gen_ai_operation_name"));
+
+        let legacy =
+            build_latest_users_page_sql("default", "llm_user_id", "", StreamLlmLayout::default());
+        assert!(legacy.contains(
+            "SELECT DISTINCT llm_user_id as user_id, trace_id FROM \"default\" \
+             WHERE llm_user_id IS NOT NULL AND llm_user_id != ''"
+        ));
+        assert!(legacy.contains("sum(llm_usage_tokens_total) as trace_total_tokens"));
+        assert!(legacy.contains("sum(llm_usage_cost_total) as trace_cost"));
         assert!(
-            sql.ends_with("FROM \"default\" WHERE trace_id IN ('abc-1') GROUP BY trace_id"),
-            "{sql}"
+            legacy.ends_with("GROUP BY ut.user_id ORDER BY zo_sql_timestamp DESC, user_id ASC")
         );
     }
 }
