@@ -84,23 +84,23 @@ impl MonitorStream {
         // A failed remote node ends its stream cleanly; keep its window query-local so later
         // slices of this search still add it, but no other query reuses it.
         let mut window = self.window;
-        if matches!(window, WindowFile::Durable { .. }) && self.has_remote_partial_err() {
+        if matches!(window, WindowFile::Persistent { .. }) && self.has_remote_partial_err() {
             log::warn!(
                 "[streaming_id: {}] a remote node returned a partial error, not caching the window for other queries",
                 self.state.id
             );
-            window = window.without_remote_data();
+            window = window.with_partial_data();
         }
         if window == WindowFile::Skip {
             return Ok(());
         }
 
-        let durable = matches!(window, WindowFile::Durable { .. });
+        let persistent = matches!(window, WindowFile::Persistent { .. });
         let file_name = generate_aggregation_cache_file_name(
             &self.state.id,
             self.range[0],
             self.range[1],
-            durable,
+            persistent,
         );
         let file_path = get_cache_file_path(&self.state.cache_dir, &file_name);
         let records = self.root_cache_buf.lock().take_data();
@@ -111,6 +111,7 @@ impl MonitorStream {
             self.schema.clone(),
             records,
             self.state.overwrite_cache,
+            persistent,
         );
         log::info!(
             "[streaming_id: {}] cache_record_batches_to_disk time: {} ms",
@@ -119,9 +120,9 @@ impl MonitorStream {
         );
 
         match written {
-            Ok(()) => self.state.add_file(&file_path, !durable),
+            Ok(()) => self.state.add_file(&file_path, !persistent),
             // Later slices merge every window, so a lost one would silently undercount them.
-            Err(e) if window.read_later() => {
+            Err(e) if window.read_by_later_slices() => {
                 return Err(DataFusionError::Execution(format!(
                     "[streaming_id: {}] failed to write the window {file_path}: {e}",
                     self.state.id
@@ -207,7 +208,9 @@ mod tests {
         ));
         let mut stream = MonitorStream::new(
             state("failed-partition", "failed-partition"),
-            WindowFile::Durable { read_later: true },
+            WindowFile::Persistent {
+                read_by_later_slices: true,
+            },
             [0, 1],
             cache.clone(),
             input,
@@ -223,7 +226,7 @@ mod tests {
     async fn test_remote_partial_err_keeps_window_query_local() {
         async fn run(
             label: &str,
-            read_later: bool,
+            read_by_later_slices: bool,
             partial_err: &str,
         ) -> (Arc<StreamingAggsState>, String, String) {
             let schema = Arc::new(Schema::empty());
@@ -231,43 +234,45 @@ mod tests {
             let id = format!("monitor_{label}_{}", config::ider::generate());
             let (start, end) = (0, 60_000_000);
             let dir = format!("org_t/logs/{id}/1");
-            let path = |durable| {
-                let name = generate_aggregation_cache_file_name(&id, start, end, durable);
+            let path = |persistent| {
+                let name = generate_aggregation_cache_file_name(&id, start, end, persistent);
                 infra::cache::file_data::disk::get_file_path(&get_cache_file_path(&dir, &name))
                     .unwrap()
             };
-            let (durable, tmp) = (path(true), path(false));
+            let (persistent, tmp) = (path(true), path(false));
             let state = state(&id, &dir);
             let input = Box::pin(MemoryStream::try_new(vec![], schema, None).unwrap());
             let errs = vec![Arc::new(Mutex::new(partial_err.to_string()))];
             let mut stream = MonitorStream::new(
                 Arc::clone(&state),
-                WindowFile::Durable { read_later },
+                WindowFile::Persistent {
+                    read_by_later_slices,
+                },
                 [start, end],
                 cache,
                 input,
                 errs,
             );
             assert!(stream.next().await.is_none());
-            (state, durable, tmp)
+            (state, persistent, tmp)
         }
         let exists = |p: &str| std::path::Path::new(p).exists();
 
-        let (state, durable, tmp) = run("remote_ok", true, "").await;
-        assert!(exists(&durable) && !exists(&tmp));
+        let (state, persistent, tmp) = run("remote_ok", true, "").await;
+        assert!(exists(&persistent) && !exists(&tmp));
         drop(state);
-        assert!(exists(&durable));
-        let _ = std::fs::remove_file(&durable);
+        assert!(exists(&persistent));
+        let _ = std::fs::remove_file(&persistent);
 
-        let (state, durable, tmp) = run("remote_err", true, "node down").await;
-        assert!(!exists(&durable) && exists(&tmp));
+        let (state, persistent, tmp) = run("remote_err", true, "node down").await;
+        assert!(!exists(&persistent) && exists(&tmp));
         assert_eq!(state.files().len(), 1);
         drop(state);
         assert!(!exists(&tmp));
 
         // The last slice's window has no later reader, so a partial one is not written at all.
-        let (state, durable, tmp) = run("remote_err_last", false, "node down").await;
-        assert!(!exists(&durable) && !exists(&tmp));
+        let (state, persistent, tmp) = run("remote_err_last", false, "node down").await;
+        assert!(!exists(&persistent) && !exists(&tmp));
         assert!(state.files().is_empty());
     }
 
@@ -292,7 +297,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_lost_window_fails_only_when_read_later() {
+    async fn test_lost_window_fails_only_when_read_by_later_slices() {
         async fn run(window: WindowFile) -> Option<Result<RecordBatch>> {
             // The disk cache refuses a key that escapes its root, so the write fails.
             let state = state("monitor_lost_window", "../escapes");
@@ -305,13 +310,18 @@ mod tests {
 
         assert!(matches!(run(WindowFile::QueryLocal).await, Some(Err(_))));
         assert!(matches!(
-            run(WindowFile::Durable { read_later: true }).await,
+            run(WindowFile::Persistent {
+                read_by_later_slices: true
+            })
+            .await,
             Some(Err(_))
         ));
         assert!(
-            run(WindowFile::Durable { read_later: false })
-                .await
-                .is_none()
+            run(WindowFile::Persistent {
+                read_by_later_slices: false
+            })
+            .await
+            .is_none()
         );
     }
 }
