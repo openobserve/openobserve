@@ -14,9 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import {
+  FLOW_CURVENESS,
   INFRA_ARROW_SIZE,
   INFRA_EDGE_WIDTH,
   NETWORK_EDGE_WIDTH,
+  STILL_EDGE_CAP,
 } from "@/utils/traces/convertTraceData";
 
 interface HoverEdge {
@@ -61,6 +63,7 @@ export function hoverLinks(
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
         type: edge.edge_kind === "flow" || (isAdj && !edge.edge_kind) ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
+        ...(edge.edge_kind === "flow" ? { cap: STILL_EDGE_CAP, curveness: FLOW_CURVENESS } : {}),
       },
     };
   });

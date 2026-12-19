@@ -1333,6 +1333,8 @@ const INCIDENT_BADGE_CAP = 99;
 export const INCIDENT_RELATED_DASH = [6, 5];
 /** Marks an edge that must not animate: zrender rescales a dash with the view, but never a line cap. */
 export const STILL_EDGE_CAP = "round";
+/** A flow joins two workloads in one column; the bend keeps it off the rows between them. */
+export const FLOW_CURVENESS = 0.3;
 /** A badged symbol's box is 84 units wide against 56, so its size grows by this to keep the disc. */
 const BADGE_SYMBOL_SCALE = 84 / 56;
 const nameIconCache = new Map<string, string>();
@@ -1658,14 +1660,12 @@ const MIN_NETWORK_LABEL_FONT_SIZE = 7;
 /** A highlighted agent's disc against its neighbours'. */
 const AGENT_DISC_SCALE = 1.3;
 
-// Entity columns after the graph's, left to right; an unlisted kind joins the last.
 const ENTITY_COLUMNS: readonly (readonly string[])[] = [
   ["workload"],
   ["pod"],
   ["k8s_node", "host", "managed_db"],
 ];
 
-// Columns past the last graph column, 1-based, counting only the ones that hold an entity.
 function entityColumnRanks(entities: { id: string; service_type?: string }[]): Map<string, number> {
   const column = (kind?: string) => {
     const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(kind ?? ""));
@@ -2031,31 +2031,34 @@ export const convertServiceGraphToNetwork = (
 
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
 
-    const lineType = edge.edge_kind === "flow" ? "dashed" : "solid";
+    const flow = edge.edge_kind === "flow";
+    const still = flow ? { cap: STILL_EDGE_CAP } : {};
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
-      symbol: edge.edge_kind === "flow" ? ["none", "none"] : ["none", "arrow"],
+      symbol: flow ? ["none", "none"] : ["none", "arrow"],
       symbolSize: [0, edge.edge_kind ? INFRA_ARROW_SIZE : 10],
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
         color: edgeColor,
-        curveness: curveness,
-        type: lineType, // solid by default — no animation at rest
+        curveness: flow ? FLOW_CURVENESS : curveness,
+        type: flow ? "dashed" : "solid",
         opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
+        ...still,
       },
       label: {
         show: false,
       },
       emphasis: {
         lineStyle: {
-          type: lineType,
+          type: flow ? "dashed" : "solid",
           width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
           opacity: 1,
           color: edgeColor,
+          ...still,
         },
       },
     };

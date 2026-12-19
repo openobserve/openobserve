@@ -116,8 +116,7 @@ describe("infrastructure and the impact walk", () => {
     const kinds = ["pod", "workload", "k8s_node"];
     for (const kind of kinds) {
       g.nodes.push(node(`k8s:${kind}:a`, { service_type: kind, entity: { kind } }));
-      g.edges.push(edge("c1", `k8s:${kind}:a`, { edge_kind: "runs_on", total_requests: 0 }));
-      g.edges.push(edge("c2", `k8s:${kind}:a`, { edge_kind: "runs_on", total_requests: 0 }));
+      g.edges.push(edge("mon", `k8s:${kind}:a`), edge("sess", `k8s:${kind}:a`));
     }
 
     const out = foldIncidentNeighbours(g, options());

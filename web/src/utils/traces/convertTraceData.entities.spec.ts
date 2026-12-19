@@ -18,8 +18,10 @@ import "@/locales";
 import { cssToken } from "@/utils/theme";
 import {
   convertServiceGraphToNetwork,
+  FLOW_CURVENESS,
   INFRA_EDGE_WIDTH,
   NETWORK_EDGE_WIDTH,
+  STILL_EDGE_CAP,
 } from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
 import type { IncidentOverlay, InfraNode } from "@/utils/incidents/incidentMap";
@@ -439,6 +441,10 @@ describe("Kubernetes entities", () => {
     expect(flow.lineStyle).toMatchObject({ width: INFRA_EDGE_WIDTH, type: "dashed" });
     expect(flow.symbol).toEqual(["none", "none"]);
     expect(flow.emphasis.lineStyle.type).toBe("dashed");
+    expect(flow.lineStyle).toMatchObject({ cap: STILL_EDGE_CAP, curveness: FLOW_CURVENESS });
+    expect(flow.emphasis.lineStyle.cap).toBe(STILL_EDGE_CAP);
+    const member = links.find((l: any) => l.source === WORKLOAD && l.target === POD);
+    expect(member.lineStyle).not.toHaveProperty("cap");
     expect(links.filter((l: any) => l.lineStyle?.type === "dashed")).toHaveLength(1);
   });
 });

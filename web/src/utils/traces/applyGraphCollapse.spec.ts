@@ -263,8 +263,20 @@ describe("applyGraphCollapse — Kubernetes entities", () => {
       ],
       edges: [
         ...dbs.map((d) => ({ from: "svc", to: d.id, total_requests: 2, failed_requests: 0 })),
-        { from: "pg", to: "k8s:workload:c/ns/statefulset/pg", edge_kind: "served_by" },
-        { from: "k8s:workload:c/ns/statefulset/pg", to: "k8s:pod:c/ns/pg-0", edge_kind: "member" },
+        {
+          from: "pg",
+          to: "k8s:workload:c/ns/statefulset/pg",
+          edge_kind: "served_by",
+          total_requests: 0,
+          failed_requests: 0,
+        },
+        {
+          from: "k8s:workload:c/ns/statefulset/pg",
+          to: "k8s:pod:c/ns/pg-0",
+          edge_kind: "member",
+          total_requests: 0,
+          failed_requests: 0,
+        },
       ],
     };
 
