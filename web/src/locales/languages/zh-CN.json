@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "主机",
-            "managed_db": "托管数据库"
+            "managed_db": "托管数据库",
+            "pod": "Pod",
+            "workload": "工作负载",
+            "k8s_node": "Kubernetes 节点"
           },
+          "cluster": "集群：{value}",
+          "namespace": "命名空间：{value}",
+          "controller": "控制器：{kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "另有 {count} 个不健康或已锚定的 Pod 未显示 | 另有 {count} 个不健康或已锚定的 Pod 未显示",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "实例",
@@ -20234,7 +20247,10 @@
         "tool": "工具",
         "model": "模型",
         "host": "主机",
-        "managed_db": "托管数据库"
+        "managed_db": "托管数据库",
+        "pod": "Pod",
+        "workload": "工作负载",
+        "k8s_node": "Kubernetes 节点"
       },
       "loading": "正在加载服务图...",
       "retry": "重试",

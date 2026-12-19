@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Beheerde database"
+            "managed_db": "Beheerde database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes-node"
           },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} meer ongezonde of verankerde pod niet weergegeven | {count} meer ongezonde of verankerde pods niet weergegeven",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instance",
@@ -20234,7 +20247,10 @@
         "tool": "Tools",
         "model": "Modellen",
         "host": "Hosts",
-        "managed_db": "Beheerde databases"
+        "managed_db": "Beheerde databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes-nodes"
       },
       "loading": "Servicegraph laden...",
       "retry": "Opnieuw proberen",

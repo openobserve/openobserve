@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "ホスト",
-            "managed_db": "マネージドデータベース"
+            "managed_db": "マネージドデータベース",
+            "pod": "Pod",
+            "workload": "ワークロード",
+            "k8s_node": "Kubernetes ノード"
           },
+          "cluster": "クラスター: {value}",
+          "namespace": "名前空間: {value}",
+          "controller": "コントローラー: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "他に {count} 件の異常またはアンカーされた Pod が表示されていません | 他に {count} 件の異常またはアンカーされた Pod が表示されていません",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "インスタンス",
@@ -20234,7 +20247,10 @@
         "tool": "ツール",
         "model": "モデル",
         "host": "ホスト",
-        "managed_db": "マネージドデータベース"
+        "managed_db": "マネージドデータベース",
+        "pod": "Pod",
+        "workload": "ワークロード",
+        "k8s_node": "Kubernetes ノード"
       },
       "loading": "サービスグラフを読み込んでいます...",
       "retry": "再試行",

@@ -14869,8 +14869,21 @@
         "infra": {
           "kind": {
             "host": "호스트",
-            "managed_db": "관리형 데이터베이스"
+            "managed_db": "관리형 데이터베이스",
+            "pod": "파드",
+            "workload": "워크로드",
+            "k8s_node": "쿠버네티스 노드"
           },
+          "cluster": "클러스터: {value}",
+          "namespace": "네임스페이스: {value}",
+          "controller": "컨트롤러: {kind}",
+          "controllerKind": {
+            "deployment": "디플로이먼트",
+            "statefulset": "스테이트풀셋",
+            "daemonset": "데몬셋",
+            "job": "작업"
+          },
+          "more": "{count}개의 비정상 또는 고정된 파드가 더 표시되지 않음 | {count}개의 비정상 또는 고정된 파드가 더 표시되지 않음",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "인스턴스",
@@ -20234,7 +20247,10 @@
         "tool": "도구",
         "model": "모델",
         "host": "호스트",
-        "managed_db": "관리형 데이터베이스"
+        "managed_db": "관리형 데이터베이스",
+        "pod": "파드",
+        "workload": "워크로드",
+        "k8s_node": "쿠버네티스 노드"
       },
       "loading": "서비스 그래프 로딩 중...",
       "retry": "재시도",
