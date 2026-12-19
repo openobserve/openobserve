@@ -22,8 +22,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::Engine;
-#[cfg(feature = "enterprise")]
-use common::meta::user::AuthTokensExt;
 use common::meta::user::{AuthTokens, UserOrgRole};
 use config::{
     meta::{feature::Feature, user::UserRole},
@@ -33,7 +31,12 @@ use lru::LruCache;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "enterprise")]
-use {crate::users::get_user, db::user::is_root_user, o2_openfga::meta::mapping::OFGA_MODELS};
+use {
+    crate::users::get_user,
+    db::user::is_root_user,
+    o2_enterprise::enterprise::support_session::{SUPPORT_SESSION_PREFIX, live_root_session},
+    o2_openfga::meta::mapping::OFGA_MODELS,
+};
 
 pub const V2_API_PREFIX: &str = "v2";
 /// Modules routed as `/v2/{org_id}/{module}`; any other path names its org in the first segment.
@@ -65,28 +68,20 @@ static PASSWORD_HASH: LazyLock<Mutex<LruCache<String, String>>> =
 pub async fn get_user_email_from_auth_str(auth_str: &str) -> Option<String> {
     if let Some((_, email)) = native_session(auth_str) {
         Some(email.to_string())
+    } else if let Some(root) = support_session_root(auth_str) {
+        Some(root)
     } else if auth_str.starts_with("Basic") {
         let decoded = config::utils::base64::decode(auth_str.strip_prefix("Basic")?.trim()).ok()?;
         get_user_details(decoded).map(|value| value.0)
     } else if auth_str.starts_with("Bearer") {
         common::utils::jwt::get_user_name_from_token(auth_str).await
-    } else if auth_str.starts_with("{\"auth_ext\":") {
-        let auth_tokens: AuthTokensExt =
-            config::utils::json::from_str(auth_str).unwrap_or_default();
-        if auth_tokens.has_expired() {
-            return None;
-        }
-        let decoded =
-            config::utils::base64::decode(auth_tokens.auth_ext.strip_prefix("auth_ext")?.trim())
-                .ok()?;
-        get_user_details(decoded).map(|value| value.0)
     } else {
         None
     }
 }
 
 /// The user a credential the server verified names: a native session or a valid Dex token. A
-/// Basic or `auth_ext` credential is not checked here, so it names nobody.
+/// Basic credential is not checked here, so it names nobody.
 #[cfg(any(feature = "enterprise", test))]
 pub async fn verified_user_email_from_auth_str(auth_str: &str) -> Option<String> {
     if let Some((_, email)) = native_session(auth_str) {
@@ -745,17 +740,7 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
     if let Some(cookie) = cookies.get("auth_tokens") {
         let access_token = auth_tokens_access_token(cookie);
         if access_token.is_empty() {
-            // If cookie was set but access token is still empty
-            // we check auth_ext cookie to get the token.
-            cookies
-                .get("auth_ext")
-                .map(|cookie| {
-                    let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-                    reject_forged_session_marker(
-                        std::str::from_utf8(&val).unwrap_or_default().to_string(),
-                    )
-                })
-                .unwrap_or_default()
+            String::new()
         } else if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
             access_token
         } else if let Some(session_key) = access_token.strip_prefix("session ") {
@@ -763,9 +748,6 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
         } else {
             format!("Bearer {access_token}")
         }
-    } else if let Some(cookie) = cookies.get("auth_ext") {
-        let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-        reject_forged_session_marker(std::str::from_utf8(&val).unwrap_or_default().to_string())
     } else if let Some(auth_header) = headers.get("Authorization") {
         let Ok(auth_str) = auth_header.to_str() else {
             return String::new();
@@ -838,6 +820,14 @@ pub fn cookie_session_id(headers: &HeaderMap) -> Option<String> {
 /// Turns a session id into the credential the validator checks; empty when no live row holds it.
 pub async fn resolve_session(session_id: &str) -> String {
     match crate::db::session::get(session_id).await {
+        // Checked against the table on every request, so an ended root session stops at once.
+        #[cfg(feature = "enterprise")]
+        Ok(token) if token.starts_with(SUPPORT_SESSION_PREFIX) => {
+            match live_root_session(session_id, &token).await {
+                Some(_) => format!("{SESSION_AUTH_MARKER}{session_id}::{token}"),
+                None => String::new(),
+            }
+        }
         Ok(token)
             if token.starts_with("Basic ")
                 || token.starts_with("Bearer ")
@@ -861,35 +851,13 @@ pub fn native_session(auth: &str) -> Option<(&str, &str)> {
     Some((session_id, email))
 }
 
-/// Constructs the login URL with the provided parameters.
-///
-/// # Arguments
-///
-/// * `base_url` - The base URL of the authentication service.
-/// * `time` - The request time.
-/// * `exp_in` - The expiration time.
-/// * `auth` - The authentication token.
-///
-/// # Returns
-///
-/// The constructed login URL.
-pub fn generate_presigned_url(
-    username: &str,
-    password: &str,
-    salt: &str,
-    base_url: &str,
-    exp_in: i64,
-    time: i64,
-) -> String {
-    // let time = chrono::Utc::now().timestamp();
-    let stage1 = get_hash(password, salt);
-    let stage2 = get_hash(&format!("{}{}", stage1, time), salt);
-    let stage3 = get_hash(&format!("{}{}", stage2, exp_in), salt);
-
-    let user_pass = format!("{username}:{stage3}");
-    let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
-
-    format!("{base_url}/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}")
+/// The root email a server-resolved root-session credential acts as.
+#[cfg(feature = "enterprise")]
+fn support_session_root(auth: &str) -> Option<String> {
+    let (_, token) = auth.strip_prefix(SESSION_AUTH_MARKER)?.split_once("::")?;
+    token
+        .starts_with(SUPPORT_SESSION_PREFIX)
+        .then(|| config::get_config().auth.root_user_email.clone())
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -1087,6 +1055,8 @@ pub async fn extract_auth_expiry_and_user_id(
         return (None, None);
     } else if let Some((_, email)) = native_session(&auth_str) {
         return (None, Some(email.to_string()));
+    } else if let Some(root) = support_session_root(&auth_str) {
+        return (None, Some(root));
     } else if auth_str.starts_with("Basic") {
         let user_id = get_user_email_from_auth_str(&auth_str).await;
         return (None, user_id);
@@ -1146,29 +1116,6 @@ mod tests {
         assert!(!is_valid_email("user@.com"));
         assert!(!is_valid_email("user@com"));
         assert!(!is_valid_email("user@domain..com"));
-    }
-
-    #[test]
-    fn test_generate_presigned_url() {
-        let password = "password";
-        let salt = "saltsalt";
-        let username = "user";
-        let base_url = "https://example.com";
-        let exp_in = 3600;
-        let time = 1634567890;
-
-        let expected_url = format!(
-            "{}/auth/login?request_time={}&exp_in={}&auth={}",
-            base_url,
-            time,
-            exp_in,
-            "dXNlcjokYXJnb24yZCR2PTE2JG09MjA0OCx0PTQscD0yJGMyRnNkSE5oYkhRJGNwTElHZzdEaFl1Vi9nSWxMaCtRZksrS29Vd2ZFaGVpdHkwc3Z0c243Y1E="
-        );
-
-        let generated_url =
-            generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert_eq!(generated_url, expected_url);
     }
 
     #[cfg(feature = "enterprise")]
@@ -1245,23 +1192,6 @@ mod tests {
         let hash =
             "$argon2d$v=16$m=2048,t=4,p=2$VGVzdFNhbHQ$CZzrFPtqjY4mIPYwoDztCJ3OGD5M0P37GH4QddwrbZk";
         assert_eq!(get_hash("Pass#123", "TestSalt"), hash);
-    }
-
-    #[tokio::test]
-    async fn test_get_hash_for_pass() {
-        let pass1 = get_hash("Pass#123", "openobserve");
-        let time = chrono::Utc::now().timestamp();
-        let pass2 = get_hash(&format!("{}{}", pass1, time), "openobserve");
-        let exp_in = 600;
-        let pass3 = get_hash(&format!("{}{}", pass2, exp_in), "openobserve");
-        println!("time: {time}");
-        println!("pass3: {pass3}");
-
-        let user_pass = format!("{}:{}", "b@b.com", pass3);
-        let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
-        println!(
-            "http://localhost:5080/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}"
-        );
     }
 
     #[test]
@@ -1344,31 +1274,6 @@ mod tests {
         assert!(!is_valid_email("user@.example.com"));
         assert!(!is_valid_email("user.@example.com")); // trailing dot in local part
         assert!(!is_valid_email("user@example.com trailing")); // trailing garbage
-    }
-
-    #[test]
-    fn test_generate_presigned_url_variations() {
-        let username = "testuser";
-        let password = "testpass";
-        let salt = "testsalt";
-        let base_url = "https://auth.example.com";
-        let exp_in = 7200;
-        let time = 1600000000;
-
-        let url = generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert!(url.starts_with(base_url));
-        assert!(url.contains("/auth/login"));
-        assert!(url.contains(&format!("request_time={time}")));
-        assert!(url.contains(&format!("exp_in={exp_in}")));
-        assert!(url.contains("auth="));
-
-        // Test with different parameters
-        let url2 = generate_presigned_url(username, password, salt, base_url, exp_in, time + 1);
-        assert_ne!(url, url2); // Different time should generate different URL
-
-        let url3 = generate_presigned_url("different", password, salt, base_url, exp_in, time);
-        assert_ne!(url, url3); // Different username should generate different URL
     }
 
     #[tokio::test]
@@ -1502,20 +1407,6 @@ mod tests {
                 "ordinary credentials must pass through unchanged"
             );
         }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn auth_ext_with_an_overflowing_request_time_is_expired() {
-        let auth_ext = format!(
-            "auth_ext {}",
-            config::utils::base64::encode("u@example.com:x")
-        );
-        let auth = format!(
-            r#"{{"auth_ext":"{auth_ext}","refresh_token":"","request_time":{},"expires_in":300}}"#,
-            i64::MIN
-        );
-        assert_eq!(get_user_email_from_auth_str(&auth).await, None);
     }
 
     // Each URI is what the extractor sees once axum has stripped the `/api` mount.
@@ -1794,6 +1685,11 @@ mod tests {
             (
                 Some("sa@x.io"),
                 "Session::s2::Basic c2E6dG9rZW4=",
+                Err(ServiceAccount),
+            ),
+            (
+                Some("root@x.io"),
+                r#"Session::s3::Support {"email":"e@x.io"}"#,
                 Err(ServiceAccount),
             ),
             (None, "Basic dXNlcjpwdw==", Err(NoUser)),

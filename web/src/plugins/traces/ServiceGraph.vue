@@ -833,6 +833,24 @@ export default defineComponent({
       ...(props.incidents
         ? [
             {
+              key: "workload",
+              label: t("traces.serviceGraph.kind.workload"),
+              count: kindCounts.value.workload,
+              toggleable: true,
+            },
+            {
+              key: "pod",
+              label: t("traces.serviceGraph.kind.pod"),
+              count: kindCounts.value.pod,
+              toggleable: true,
+            },
+            {
+              key: "k8s_node",
+              label: t("traces.serviceGraph.kind.k8s_node"),
+              count: kindCounts.value.k8s_node,
+              toggleable: true,
+            },
+            {
               key: "host",
               label: t("traces.serviceGraph.kind.host"),
               count: kindCounts.value.host,
@@ -1096,6 +1114,17 @@ export default defineComponent({
       return hoverEdges;
     };
 
+    // A merge replaces each link's style, so an infra edge keeps the bend it was drawn with.
+    const drawnBends = computed(() => {
+      const bends = new Map<string, number>();
+      if (!overlayDraw.value) return bends;
+      for (const link of chartData.value.options?.series?.[0]?.links ?? []) {
+        const bend = link.lineStyle?.curveness;
+        if (bend && !link.is_incident_link) bends.set(`${link.source}|||${link.target}`, bend);
+      }
+      return bends;
+    });
+
     const applyEdgeStylesForHover = (hoveredNodeId: string | null) => {
       const chart = chartRendererRef.value?.chart;
       if (!chart) return false;
@@ -1105,8 +1134,12 @@ export default defineComponent({
       if (resolvedVizType.value !== "graph") return false;
 
       const badges = overlayDraw.value?.badges;
-      const links: unknown[] = hoverLinks(dedupedHoverEdges(), hoveredNodeId, (edge) =>
-        restingEdgeOpacity(badges, edge.from, edge.to),
+      const bends = drawnBends.value;
+      const links: unknown[] = hoverLinks(
+        dedupedHoverEdges(),
+        hoveredNodeId,
+        (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
+        (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {

@@ -598,6 +598,7 @@ pub async fn create_org(
     org: &mut Organization,
     user_email: &str,
     _make_billed_member_of: Option<String>,
+    _free_limit_exempt: bool,
 ) -> Result<
     (
         Organization,
@@ -623,20 +624,12 @@ pub async fn create_org(
     {
         let o2cfg = o2_enterprise::enterprise::common::config::get_config();
         let orgs = list_orgs_by_user(user_email).await?;
-        let mut free_org_count = 0;
         let mut payer_org_checked = false;
         for org in orgs {
-            let billings = get_billing_by_org_id(&org.identifier).await?;
-            if billings.is_none() {
-                free_org_count += 1;
-            }
-
-            // this check here allows us to use same db call to check eligibility if possible
-            // instead of having to make another db call when we already had info of this org
             if let Some(oid) = _make_billed_member_of.as_ref()
                 && &org.identifier == oid
             {
-                let Some(billing) = billings else {
+                let Some(billing) = get_billing_by_org_id(&org.identifier).await? else {
                     return Err(anyhow::anyhow!(
                         "org {oid} is not a paid org, so cannot make the new org billing member"
                     ));
@@ -650,11 +643,16 @@ pub async fn create_org(
                 payer_org_checked = true;
             }
         }
-        // if we allow creating a new org, the free org count would be max+1
-        // hence check of >= rather than >
-        if free_org_count >= o2cfg.cloud.max_free_orgs_allowed {
+        if o2_enterprise::enterprise::cloud::mailbox::free_org_limit_reached(
+            user_email,
+            _free_limit_exempt,
+        )
+        .await?
+        {
             return Err(anyhow::anyhow!(
-                "A user cannot be part of more than {} free organizations.",
+                "Can't join another free organization. One person can be in up to {} free \
+                 organizations, and addresses that differ only by a +tag or letter case count as \
+                 one person. Leave a free organization or move one to a paid plan, then try again.",
                 o2cfg.cloud.max_free_orgs_allowed
             ));
         }
@@ -1108,7 +1106,10 @@ fn not_invited(
         NotInvitedReason::DomainNotAllowed => format!("Email domain not allowed for {email}"),
         NotInvitedReason::InvalidEmail => format!("Invalid email address {email}"),
         NotInvitedReason::FreeOrgLimit => format!(
-            "Invitee {email} is already part of {} free organizations, cannot be invited in this organization.",
+            "Can't be invited to another free organization: {email}. One person can be in up to {} \
+             free organizations, and addresses that differ only by a +tag or letter case count as \
+             one person. Ask them to leave a free organization, or invite them from a paid \
+             organization.",
             free_org_limit.unwrap_or_default()
         ),
     };
@@ -1142,23 +1143,23 @@ fn invite_not_found(lookup: anyhow::Error) -> anyhow::Error {
 
 /// Refuses joining a free org when the user is already in the maximum number of free orgs.
 #[cfg(feature = "cloud")]
-async fn refuse_free_org_limit(org_id: &str, user_email: &str) -> Result<(), anyhow::Error> {
+async fn refuse_free_org_limit(
+    org_id: &str,
+    user_email: &str,
+    exempt: bool,
+) -> Result<(), anyhow::Error> {
     if get_billing_by_org_id(org_id).await?.is_some() {
         return Ok(());
     }
     let max = o2_enterprise::enterprise::common::config::get_config()
         .cloud
         .max_free_orgs_allowed;
-    let mut free_org_count = 0;
-    for org in list_orgs_by_user(user_email).await? {
-        if get_billing_by_org_id(&org.identifier).await?.is_none() {
-            free_org_count += 1;
-        }
-    }
-    // Counting the org being joined, the user would be at count + 1.
-    if free_org_count >= max {
+    if o2_enterprise::enterprise::cloud::mailbox::free_org_limit_reached(user_email, exempt).await?
+    {
         return Err(anyhow::anyhow!(
-            "User is already a part of {max} free organization. A user cannot join more than {max} free organizations."
+            "Can't join another free organization. One person can be in up to {max} free \
+             organizations, and addresses that differ only by a +tag or letter case count as one \
+             person. Leave a free organization or move one to a paid plan, then try again."
         ));
     }
     Ok(())
@@ -1522,18 +1523,10 @@ async fn refuse_invitee(
     if get_billing_by_org_id(org_id).await?.is_none() {
         // A free org may invite only someone whose other orgs are all paid, since a user can be in
         // at most one free org; a paid org invites anyone.
+        use o2_enterprise::enterprise::cloud::mailbox;
+
         let o2cfg = o2_enterprise::enterprise::common::config::get_config();
-        let mut free_org_count = 0;
-        let invitee_orgs = list_orgs_by_user(invitee).await?;
-        for org in invitee_orgs {
-            let billings = get_billing_by_org_id(&org.identifier).await?;
-            if billings.is_none() {
-                free_org_count += 1;
-            }
-        }
-        // if we allow the invite the potential count would be max+1 (after accepting)
-        // hence >= instead of >
-        if free_org_count >= o2cfg.cloud.max_free_orgs_allowed {
+        if mailbox::free_org_limit_reached(invitee, mailbox::invitee_exempt(invitee)).await? {
             let limit = Some(o2cfg.cloud.max_free_orgs_allowed);
             let code = NotInvitedReason::FreeOrgLimit;
             return Ok(Some(not_invited(invitee, code, limit)));
@@ -1610,7 +1603,11 @@ async fn send_invite_email(invite: &SentInvite<'_>, invitee: &str, token: &str) 
 }
 
 #[cfg(feature = "cloud")]
-pub async fn accept_invitation(user_email: &str, invite_token: &str) -> Result<(), anyhow::Error> {
+pub async fn accept_invitation(
+    user_email: &str,
+    invite_token: &str,
+    exempt: bool,
+) -> Result<(), anyhow::Error> {
     use std::str::FromStr;
 
     use crate::db::org_users::get_cached_user_org;
@@ -1630,7 +1627,7 @@ pub async fn accept_invitation(user_email: &str, invite_token: &str) -> Result<(
         Some(org) => org,
         None => return Err(anyhow::anyhow!("Organization doesn't exist")),
     };
-    refuse_free_org_limit(&org_id, user_email).await?;
+    refuse_free_org_limit(&org_id, user_email, exempt).await?;
 
     // The database decides: a declined, revoked, accepted or expired invitation changes no row.
     if !org_invites::claim(invite_token, user_email, OrgInviteStatus::Accepted).await? {

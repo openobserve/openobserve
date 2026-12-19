@@ -15,10 +15,12 @@
 
 import { computed, toValue, type MaybeRefOrGetter } from "vue";
 import { useQuery } from "@tanstack/vue-query";
-import { useRcaFollow } from "@/components/ai-assistant/shell/rcaFollow";
 import { INCIDENT_PAGE } from "@/components/ai-assistant/shell/threadsBar";
 import { incidentsQuery } from "@/services/incidents.queries";
 import { alertRcaRuns } from "@/utils/incidents/rcaCell";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import i18n from "@/locales";
+import { raw } from "@/types/i18n";
 
 /** The alert list's Follow in thread: which alerts fired into an open incident that has a run. */
 export function useAlertRcaFollow(org: MaybeRefOrGetter<string>) {
@@ -35,8 +37,15 @@ export function useAlertRcaFollow(org: MaybeRefOrGetter<string>) {
 
   const followAlert = (alertId: string, invoker: HTMLElement | null = null) => {
     const run = runFor(alertId);
-    // The assistant runtime is built on first use, so a list that never follows a run never builds it.
-    if (run) useRcaFollow().follow({ org: toValue(org), ...run }, invoker);
+    if (!run) return;
+    const target = { org: toValue(org), ...run };
+    // The assistant runtime loads on first follow, so the list page does not download it.
+    import("@/components/ai-assistant/shell/rcaFollow").then(
+      // An org switch during the download drops the follow, so the new org never shows the old one's run.
+      (m) => toValue(org) === target.org && m.useRcaFollow().follow(target, invoker),
+      () =>
+        toast({ variant: "error", message: raw(i18n.global.t("emptyState.loadError.reloadPage")) }),
+    );
   };
 
   return { runFor, followAlert };

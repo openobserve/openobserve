@@ -161,6 +161,28 @@ describe("useLogsUrl (4c C7b)", () => {
   });
 
   describe("initShownSearchFromUrl", () => {
+    it("records SQL mode off for a sql_mode link whose query cannot be read, and on for a readable one", () => {
+      initShownSearchFromUrl({ stream: "app", sql_mode: "true", query: "!!!not-base64!!!" });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(false);
+      expect(shownSearch.logs?.inputs.query).toBe("");
+
+      initShownSearchFromUrl({
+        stream: "app",
+        sql_mode: "true",
+        query: btoa('SELECT * FROM "app"'),
+      });
+      expect(shownSearch.logs?.inputs.sqlMode).toBe(true);
+    });
+
+    it("reads a standard-base64 link query whose + arrived as a space", () => {
+      initShownSearchFromUrl({
+        stream: "app",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      });
+      expect(shownSearch.logs?.inputs.query).toBe("str_match(message, '>>')");
+    });
+
     it("names the link the user opened before anything ran", () => {
       initShownSearchFromUrl({
         stream: "app,web",

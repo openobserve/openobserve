@@ -275,8 +275,12 @@ export const CAPABILITIES_NOT_ENTITLED: Readonly<AssistantCapabilitiesResponse> 
   can_chat: false,
 });
 
-// Assistant calls render their own 403 and handle 401 without the interceptor's logout-and-reload.
-const ASSISTANT_REQUEST: AxiosRequestConfig = { silentForbidden: true, assistantManaged: true };
+// Assistant calls render their own 403 and 503 and handle 401 without the interceptor's logout-and-reload.
+const ASSISTANT_REQUEST: AxiosRequestConfig = {
+  silentForbidden: true,
+  silentAuthzUnavailable: true,
+  assistantManaged: true,
+};
 
 // A cancel must outlive the page that sent it (sign-out, tab close), which only fetch's keepalive gives.
 const KEEPALIVE_REQUEST: AxiosRequestConfig = {

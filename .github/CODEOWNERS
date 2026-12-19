@@ -1,25 +1,33 @@
-/.github/CODEOWNERS @hengfeiyang @oasisk
+/.github/CODEOWNERS @oasisk @hengfeiyang
 
-/src/lib.rs @hengfeiyang @oasisk
-/src/main.rs @hengfeiyang @oasisk
+/src/lib.rs @oasisk @hengfeiyang @haohuaijin
 
-/src/compaction/ @hengfeiyang @haohuaijin
+/src/compaction/ @hengfeiyang @haohuaijin @uddhavdave
 /src/flight/ @hengfeiyang @haohuaijin
-/src/infra/ @hengfeiyang @haohuaijin
-/src/ingester/ @hengfeiyang @haohuaijin
-/src/ingestion_common/ @hengfeiyang @haohuaijin
+/src/infra/src/bloom @hengfeiyang @haohuaijin
+/src/infra/src/cache @hengfeiyang @haohuaijin
+/src/infra/src/client @hengfeiyang @haohuaijin
+/src/infra/src/cluster @hengfeiyang @haohuaijin
+/src/infra/src/coordinator @hengfeiyang @haohuaijin @Subhra264
+/src/infra/src/file_list @hengfeiyang @haohuaijin
+/src/infra/src/queue @hengfeiyang @haohuaijin @uddhavdave
+/src/infra/src/runtime @hengfeiyang @haohuaijin
+/src/infra/src/storage @hengfeiyang @haohuaijin @YashodhanJoshi1
+/src/infra/src/lib.rs @hengfeiyang @haohuaijin
+/src/ingester/ @oasisk @hengfeiyang @haohuaijin
+/src/ingestion_common/ @oasisk @hengfeiyang @haohuaijin
 /src/metrics_index/ @hengfeiyang @haohuaijin
 /src/node/ @hengfeiyang @haohuaijin
 /src/promql/ @hengfeiyang @haohuaijin
 /src/promql_service/ @hengfeiyang @haohuaijin
-/src/proto/ @hengfeiyang @haohuaijin
+/src/proto/ @oasisk @hengfeiyang @haohuaijin
 /src/search/ @hengfeiyang @haohuaijin
 /src/search_service/ @hengfeiyang @haohuaijin
 /src/tantivy_utils/ @hengfeiyang @haohuaijin
 /src/wal/ @hengfeiyang @haohuaijin
 
-/src/core/src/ingestion/ @hengfeiyang @haohuaijin
-/src/core/src/logs/ @hengfeiyang @haohuaijin
+/src/core/src/ingestion/ @oasisk @hengfeiyang @haohuaijin
+/src/core/src/logs/ @oasisk @hengfeiyang @haohuaijin
 /src/core/src/metrics/ @hengfeiyang @haohuaijin
 /src/core/src/profiles/ @hengfeiyang @haohuaijin
 /src/core/src/ratelimit/ @hengfeiyang @haohuaijin

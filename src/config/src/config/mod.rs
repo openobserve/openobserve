@@ -3205,7 +3205,11 @@ pub struct Limit {
     pub wal_runtime_worker_num: usize, // equals to mem_table_bucket_num if 0
     #[env_config(name = "ZO_CALCULATE_STATS_INTERVAL", default = 600)] // seconds
     pub calculate_stats_interval: u64,
-    #[env_config(name = "ZO_HTTP_SHUTDOWN_TIMEOUT", default = 5)] // seconds
+    #[env_config(
+        name = "ZO_HTTP_SHUTDOWN_TIMEOUT",
+        default = 5,
+        help = "Seconds a stopping node waits for open HTTP requests, and then again for open gRPC calls, before it cuts them. Values below 1 count as 1."
+    )]
     pub http_shutdown_timeout: u64,
     #[env_config(name = "ZO_HTTP_SLOW_LOG_THRESHOLD", default = 5)] // seconds
     pub http_slow_log_threshold: u64,
