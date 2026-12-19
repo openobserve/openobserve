@@ -55,6 +55,7 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 // Store
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -617,6 +618,14 @@ export function usePrebuiltDestinations() {
     }
   }
 
+  function reportSaveError(error: any) {
+    if (error?.response?.status === 403 || isAuthzOutageError(error)) return;
+    toast({
+      variant: "error",
+      message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+    });
+  }
+
   /**
    * Create a prebuilt destination with auto-linked template
    *
@@ -707,12 +716,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;
@@ -815,12 +820,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message: requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;
@@ -876,13 +877,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alerts.prebuilt.conversionSuccess"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      console.error("Failed to convert destination:", error);
-      toast({
-        variant: "error",
-        message: error.response?.data?.error || error.response?.data?.message || error.message,
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;

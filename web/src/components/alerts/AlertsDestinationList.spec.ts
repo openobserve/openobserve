@@ -475,6 +475,30 @@ describe("AlertsDestinationList", () => {
       );
     });
 
+    it.each(["single", "bulk"])(
+      "does not repeat the outage toast for a %s delete",
+      async (kind) => {
+        wrapper = mountComponent();
+        await flushPromises();
+        const vm = wrapper.vm as any;
+        const outage = { response: { status: 503, headers: { "x-o2-authz": "unavailable" } } };
+        vi.mocked(toast).mockClear();
+        if (kind === "single") {
+          vi.mocked(destinationService.delete).mockRejectedValueOnce(outage);
+          vm.confirmDelete.data = vm.destinations[0];
+          vm.deleteDestination();
+          await flushPromises();
+          expect(destinationService.delete).toHaveBeenCalled();
+        } else {
+          vi.mocked(destinationService.bulkDelete).mockRejectedValueOnce(outage);
+          vm.handleSelectedIdsUpdate(["destination-1"]);
+          await vm.bulkDeleteDestinations();
+          expect(destinationService.bulkDelete).toHaveBeenCalled();
+        }
+        expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+      },
+    );
+
     it("drops the deleted row in place, without refetching the list", async () => {
       wrapper = mountComponent();
       await flushPromises();

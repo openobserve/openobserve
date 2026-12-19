@@ -601,6 +601,7 @@ import {
 } from "@/utils/slackAppDestination";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useOForm, type FormFieldPath } from "@/lib/forms/Form/useOForm";
 import {
   makeAddDestinationSchema,
@@ -1567,57 +1568,28 @@ function saveCustomDestination(value: AddDestinationForm) {
     payload.metadata = withPayloadFormat(props.destination?.metadata, value.payload_format);
   }
 
-  if (isUpdatingDestination.value) {
-    track("Button Click", {
-      button: "Update Destination",
-      page: "Add Destination",
-    });
-    return saveDestinationWrite
-      .mutateAsync({ destination_name: value.name, data: payload })
-      .then(() => {
-        dismiss();
-        finishSave();
-        toast({
-          variant: "success",
-          message: t("alert_destinations.saved"),
-        });
-      })
-      .catch((err: any) => {
-        dismiss();
-        if (err.response?.status == 403) {
-          return;
-        }
-        toast({
-          variant: "error",
-          message: err.response?.data?.error || err.response?.data?.message,
-        });
+  track("Button Click", {
+    button: isUpdatingDestination.value ? "Update Destination" : "Create Destination",
+    page: "Add Destination",
+  });
+  return saveDestinationWrite
+    .mutateAsync({ destination_name: value.name, data: payload })
+    .then(() => {
+      dismiss();
+      finishSave();
+      toast({
+        variant: "success",
+        message: t("alert_destinations.saved"),
       });
-  } else {
-    track("Button Click", {
-      button: "Create Destination",
-      page: "Add Destination",
-    });
-    return saveDestinationWrite
-      .mutateAsync({ destination_name: value.name, data: payload })
-      .then(() => {
-        dismiss();
-        finishSave();
-        toast({
-          variant: "success",
-          message: t("alert_destinations.saved"),
-        });
-      })
-      .catch((err: any) => {
-        dismiss();
-        if (err.response?.status == 403) {
-          return;
-        }
-        toast({
-          variant: "error",
-          message: err.response?.data?.error || err.response?.data?.message,
-        });
+    })
+    .catch((err: any) => {
+      dismiss();
+      if (err.response?.status === 403 || isAuthzOutageError(err)) return;
+      toast({
+        variant: "error",
+        message: err.response?.data?.error || err.response?.data?.message,
       });
-  }
+    });
 }
 
 // Add/remove operate on the apiHeaders array via push/removeFieldValue; the
