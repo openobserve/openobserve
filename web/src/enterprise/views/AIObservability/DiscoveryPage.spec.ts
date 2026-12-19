@@ -23,6 +23,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "@/composables/query/queryClient";
 import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
+import { PartialBatchEnqueueError } from "@/services/llm-discovery.service";
 
 import { ref } from "vue";
 import type * as Vuex from "vuex";
@@ -60,13 +61,16 @@ const mockApplyRelative = vi.fn((_period: string) => {
   mockTimeRange.value = { startTime: 300, endTime: 400 };
 });
 
-vi.mock("@/services/llm-discovery.service", () => ({
-  default: {
-    search: (...args: any[]) => mockSearch(...args),
-    addToQueue: (...args: any[]) => mockAddToQueue(...args),
-  },
-  DISCOVERY_MAX_PAGE_SIZE: 100,
-}));
+vi.mock("@/services/llm-discovery.service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/llm-discovery.service")>();
+  return {
+    ...actual,
+    default: {
+      search: (...args: any[]) => mockSearch(...args),
+      addToQueue: (...args: any[]) => mockAddToQueue(...args),
+    },
+  };
+});
 
 vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
   useLLMStreamQuery: () => ({ executeQuery: mockEvaluatorQuery, cancelAll: vi.fn() }),
@@ -253,7 +257,7 @@ async function mountPage(features: Record<string, string> = {}) {
 beforeEach(() => {
   localStorage.clear();
   mockSearch.mockReset().mockResolvedValue(searchResult());
-  mockAddToQueue.mockReset().mockResolvedValue(1);
+  mockAddToQueue.mockReset().mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
   mockListQueues.mockReset().mockResolvedValue([]);
   mockToast.mockReset();
   mockPush.mockReset();
@@ -606,21 +610,32 @@ describe("DiscoveryPage fetching", () => {
 });
 
 describe("DiscoveryPage add to queue", () => {
-  it("enqueues a single row and refetches", async () => {
+  it("enqueues a single row, invalidates queue cache once, and refetches", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 1, skipped: 0, errors: [] });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
     const wrapper = await mountPage();
     const row = (wrapper.vm as any).$.setupState.items[0];
 
     await (wrapper.vm as any).$.setupState.addToQueue({ id: "q1", name: "Safety" }, [row]);
     await flushPromises();
 
-    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", [row]);
+    expect(mockAddToQueue).toHaveBeenCalledWith(
+      "test-org",
+      "q1",
+      [row],
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: llmQueueKeys.all("test-org") });
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "success", action: expect.anything() }),
     );
     expect(mockSearch).toHaveBeenCalledTimes(2);
+    invalidateSpy.mockRestore();
   });
 
-  it("enqueues a multi-row selection through the same path", async () => {
+  it("enqueues a multi-row selection through the same batch path", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 2, skipped: 0, errors: [] });
     const wrapper = await mountPage();
     const state = (wrapper.vm as any).$.setupState;
     const rows = [state.items[0], { ...state.items[0], targetId: "trace-2" }];
@@ -628,9 +643,13 @@ describe("DiscoveryPage add to queue", () => {
     await state.addToQueue({ id: "q1", name: "Safety" }, rows);
     await flushPromises();
 
-    // One call carrying every row — the service fans out the per-item POSTs.
     expect(mockAddToQueue).toHaveBeenCalledTimes(1);
-    expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", rows);
+    expect(mockAddToQueue).toHaveBeenCalledWith(
+      "test-org",
+      "q1",
+      rows,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 
   describe("queue controls follow the shared eval gate", () => {
@@ -697,6 +716,138 @@ describe("DiscoveryPage add to queue", () => {
 
     expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
     expect(mockSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves failed row selection and shows localized summary on partial item failures", async () => {
+    const row1 = searchResult().items[0];
+    const row2 = { ...row1, targetId: "trace-2" };
+    mockSearch.mockResolvedValue({ ...searchResult(), items: [row1, row2] });
+    mockAddToQueue.mockResolvedValueOnce({
+      enqueued: 1,
+      skipped: 0,
+      errors: [{ index: 1, refType: "trace", refId: "trace-2", status: 403, error: "denied" }],
+    });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    state.selectedIds = ["trace-1", "trace-2"];
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, [row1, row2]);
+    await flushPromises();
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "error",
+        message: "Added 1 to Safety, 0 already queued, 1 failed. Failed items remain selected.",
+      }),
+    );
+    expect(state.selectedIds).toEqual(["trace-2"]);
+    invalidateSpy.mockRestore();
+  });
+
+  it("skips queue cache invalidation when all selected items were already queued", async () => {
+    mockAddToQueue.mockResolvedValueOnce({ enqueued: 0, skipped: 2, errors: [] });
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+    await flushPromises();
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "success",
+        message: "All 2 selected items are already in Safety.",
+      }),
+    );
+    invalidateSpy.mockRestore();
+  });
+
+  it("invalidates queue cache and preserves failed plus unprocessed rows on PartialBatchEnqueueError", async () => {
+    const row1 = searchResult().items[0];
+    const row2 = { ...row1, targetId: "trace-2" };
+    const row3 = { ...row1, targetId: "trace-3" };
+    mockSearch.mockResolvedValue({ ...searchResult(), items: [row1, row2, row3] });
+    mockAddToQueue.mockRejectedValueOnce(
+      new PartialBatchEnqueueError(
+        new Error("chunk 2 failed"),
+        {
+          enqueued: 1,
+          skipped: 0,
+          errors: [{ index: 1, refType: "trace", refId: "trace-2", status: 403, error: "denied" }],
+        },
+        2,
+        3,
+      ),
+    );
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+
+    await state.addToQueue({ id: "q1", name: "Safety" }, [row1, row2, row3]);
+    await flushPromises();
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(state.selectedIds).toEqual(["trace-2", "trace-3"]);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "error",
+        message: "Added 1 to Safety, 0 already queued, 2 failed. Failed items remain selected.",
+      }),
+    );
+    invalidateSpy.mockRestore();
+  });
+
+  it("ignores overlapping addToQueue submissions while one is in flight", async () => {
+    let resolveFirst!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const row = state.items[0];
+
+    const first = state.addToQueue({ id: "q1", name: "Safety" }, [row]);
+    await state.addToQueue({ id: "q2", name: "Other" }, [row]);
+    expect(mockAddToQueue).toHaveBeenCalledTimes(1);
+
+    resolveFirst({ enqueued: 1, skipped: 0, errors: [] });
+    await first;
+    await flushPromises();
+    expect(state.addingId).toBeNull();
+  });
+
+  it("aborts in-flight enqueue on unmount without post-unmount toast or refetch", async () => {
+    let capturedSignal: AbortSignal | undefined;
+    let resolveReq!: (val: { enqueued: number; skipped: number; errors: [] }) => void;
+    mockAddToQueue.mockImplementationOnce(
+      (_org: string, _q: string, _rows: unknown[], opts?: { signal?: AbortSignal }) => {
+        capturedSignal = opts?.signal;
+        return new Promise((resolve) => {
+          resolveReq = resolve;
+        });
+      },
+    );
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries").mockClear();
+    const wrapper = await mountPage();
+    const state = (wrapper.vm as any).$.setupState;
+    const pending = state.addToQueue({ id: "q1", name: "Safety" }, [state.items[0]]);
+
+    wrapper.unmount();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    resolveReq({ enqueued: 1, skipped: 0, errors: [] });
+    await pending;
+    await flushPromises();
+
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(mockSearch).toHaveBeenCalledTimes(1);
+    invalidateSpy.mockRestore();
   });
 });
 

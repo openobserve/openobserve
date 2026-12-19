@@ -405,13 +405,17 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import llmDiscoveryService, {
   DISCOVERY_MAX_PAGE_SIZE,
+  PartialBatchEnqueueError,
+  type BatchEnqueueItemError,
   type DiscoveryQueueStatus,
   type DiscoveryScope,
   type DiscoveryScopeTotals,
   type LlmDiscoveryItem,
   type LlmDiscoveryIssue,
 } from "@/services/llm-discovery.service";
+import { useQueryClient } from "@tanstack/vue-query";
 import type { LlmQueue } from "@/services/llm-queues.service";
+import { llmQueueKeys } from "@/services/llm-queues.service.querykeys";
 import { useLazyQueues } from "@/enterprise/components/AIObservability/useEnqueueTarget";
 import { splitDuration } from "@/plugins/traces/llmInsightsDashboard.utils";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -425,6 +429,7 @@ import type { AiDrawerTrace } from "@/plugins/traces/AiTraceDrawer.types";
 defineOptions({ name: "AIDiscoveryPage" });
 
 const { t } = useI18nTyped();
+const queryClient = useQueryClient();
 const store = useStore();
 // Enqueue follows the eval engine like every other eval entry: hidden where it is off, locked on OSS.
 const evalsEnabled = computed(() => !hidesOnlineEvalEntries(store.state.zoConfig));
@@ -743,7 +748,7 @@ function durationLabel(row: LlmDiscoveryItem) {
 let seq = 0;
 let inflight: AbortController | null = null;
 
-async function fetchItems() {
+async function fetchItems(options?: { preserveSelectedIds?: string[] }) {
   if (!orgId.value) return;
   const mine = ++seq;
   inflight?.abort();
@@ -764,7 +769,14 @@ async function fetchItems() {
     items.value = res.items;
     total.value = res.total;
     scopeTotals.value = res.scopeTotals;
-    selectedIds.value = [];
+    if (options?.preserveSelectedIds) {
+      const keep = new Set(options.preserveSelectedIds);
+      selectedIds.value = res.items
+        .filter((item) => keep.has(item.targetId))
+        .map((item) => item.targetId);
+    } else {
+      selectedIds.value = [];
+    }
     lastRunAt.value = Date.now();
   } catch {
     if (mine !== seq) return;
@@ -976,36 +988,147 @@ function openEvaluator(issue: LlmDiscoveryIssue) {
 const BULK = "__bulk__";
 const { queues, loading: queuesLoading, loadQueues } = useLazyQueues(() => orgId.value);
 const addingId = ref<string | null>(null);
+let addSeq = 0;
+let addAbortController: AbortController | null = null;
+let isUnmounted = false;
+
+function isAbortError(err: unknown): boolean {
+  const name = (err as { name?: string } | null)?.name;
+  return name === "CanceledError" || name === "AbortError";
+}
+
+function failedTargetIds(
+  rows: LlmDiscoveryItem[],
+  errors: BatchEnqueueItemError[],
+  unprocessedStart?: number,
+): string[] {
+  const ids = new Set<string>();
+  for (const err of errors) {
+    ids.add(rows[err.index]?.targetId ?? err.refId);
+  }
+  if (unprocessedStart !== undefined) {
+    for (let i = unprocessedStart; i < rows.length; i++) {
+      ids.add(rows[i].targetId);
+    }
+  }
+  return [...ids];
+}
+
+function openQueueAction(queue: LlmQueue) {
+  return {
+    label: t("aiObservability.discovery.openQueue"),
+    handler: () =>
+      router.push({
+        name: "aiQueueWorkbench",
+        params: { id: queue.id },
+        query: orgQuery.value,
+      }),
+  };
+}
 
 async function addToQueue(queue: LlmQueue, rows: LlmDiscoveryItem[]) {
-  if (!rows.length || !orgId.value) return;
+  const currentOrg = orgId.value;
+  if (!rows.length || !currentOrg || addingId.value !== null) return;
+  const mine = ++addSeq;
+  const controller = new AbortController();
+  addAbortController = controller;
   addingId.value = rows.length === 1 ? rows[0].targetId : BULK;
   try {
-    await llmDiscoveryService.addToQueue(orgId.value, queue.id, rows);
+    const result = await llmDiscoveryService.addToQueue(currentOrg, queue.id, rows, {
+      signal: controller.signal,
+    });
+    if (isUnmounted || mine !== addSeq) {
+      if (result.enqueued > 0) {
+        void queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(currentOrg) });
+      }
+      return;
+    }
+    if (result.errors.length > 0 && result.enqueued === 0 && result.skipped === 0) {
+      toast({ variant: "error", message: t("aiObservability.discovery.addError") });
+      return;
+    }
+    const invalidate =
+      result.enqueued > 0
+        ? queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(currentOrg) })
+        : Promise.resolve();
+    if (result.errors.length > 0) {
+      const failedIds = failedTargetIds(rows, result.errors);
+      toast({
+        variant: "error",
+        message: t("aiObservability.discovery.addPartial", {
+          enqueued: result.enqueued,
+          skipped: result.skipped,
+          failed: failedIds.length,
+          queue: queue.name,
+        }),
+        action: openQueueAction(queue),
+      });
+      await Promise.all([invalidate, fetchItems({ preserveSelectedIds: failedIds })]);
+      return;
+    }
+    const message =
+      result.enqueued === 0 && result.skipped > 0
+        ? t("aiObservability.discovery.addAlreadyQueued", {
+            count: result.skipped,
+            queue: queue.name,
+          })
+        : result.skipped > 0
+          ? t("aiObservability.discovery.addSuccessWithSkipped", {
+              enqueued: result.enqueued,
+              skipped: result.skipped,
+              queue: queue.name,
+            })
+          : t("aiObservability.discovery.addSuccess", { queue: queue.name });
     toast({
       variant: "success",
-      message: t("aiObservability.discovery.addSuccess", { queue: queue.name }),
-      action: {
-        label: t("aiObservability.discovery.openQueue"),
-        handler: () =>
-          router.push({
-            name: "aiQueueWorkbench",
-            params: { id: queue.id },
-            query: orgQuery.value,
-          }),
-      },
+      message,
+      action: openQueueAction(queue),
     });
-    await fetchItems();
-  } catch {
+    await Promise.all([invalidate, fetchItems()]);
+  } catch (err) {
+    if (err instanceof PartialBatchEnqueueError) {
+      const { enqueued, skipped, errors } = err.committed;
+      const invalidate =
+        enqueued > 0
+          ? queryClient.invalidateQueries({ queryKey: llmQueueKeys.all(currentOrg) })
+          : Promise.resolve();
+      if (isUnmounted || mine !== addSeq) {
+        void invalidate;
+        return;
+      }
+      const failedIds = failedTargetIds(rows, errors, err.processedCount);
+      if (!isAbortError(err.cause)) {
+        toast({
+          variant: "error",
+          message: t("aiObservability.discovery.addPartial", {
+            enqueued,
+            skipped,
+            failed: failedIds.length,
+            queue: queue.name,
+          }),
+          action: enqueued + skipped > 0 ? openQueueAction(queue) : undefined,
+        });
+      }
+      if (enqueued > 0 || skipped > 0) {
+        await Promise.all([invalidate, fetchItems({ preserveSelectedIds: failedIds })]);
+      }
+      return;
+    }
+    if (isUnmounted || mine !== addSeq || isAbortError(err)) return;
     toast({ variant: "error", message: t("aiObservability.discovery.addError") });
   } finally {
-    addingId.value = null;
+    if (mine === addSeq) {
+      addAbortController = null;
+      addingId.value = null;
+    }
   }
 }
 
 onMounted(fetchItems);
 onBeforeUnmount(() => {
+  isUnmounted = true;
   cancel();
+  addAbortController?.abort();
   cancelEvaluatorQueries();
 });
 </script>

@@ -1300,6 +1300,7 @@ struct EnterpriseAiPaths;
     openobserve_api_management::request::annotation_queues::create_annotation_queue,
     openobserve_api_management::request::annotation_queues::delete_annotation_queue,
     openobserve_api_management::request::annotation_queues::enqueue_annotation_queue_item,
+    openobserve_api_management::request::annotation_queues::enqueue_annotation_queue_items_batch,
     openobserve_api_management::request::annotation_queues::get_annotation_queue,
     openobserve_api_management::request::annotation_queues::get_annotation_queue_item,
     openobserve_api_management::request::annotation_queues::list_annotation_queue_item_reviews,

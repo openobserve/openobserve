@@ -117,7 +117,7 @@ function pick(wrapper: ReturnType<typeof mountHost>) {
 
 beforeEach(() => {
   mockListQueues.mockReset().mockResolvedValue([QUEUE]);
-  mockAddToQueue.mockReset().mockResolvedValue(1);
+  mockAddToQueue.mockReset().mockResolvedValue({ enqueued: 1, skipped: 0, errors: [] });
   mockToast.mockReset();
 });
 
@@ -141,10 +141,11 @@ describe("AddToQueueSubmenu", () => {
     expect(wrapper.emitted("select")?.[0]).toEqual([QUEUE]);
   });
 
-  it("finishes the add after the menu closes and keeps the queues across reopens", async () => {
+  it("finishes the add after the menu closes and refreshes queues after enqueue", async () => {
     const wrapper = mountHost();
     await wrapper.find(".sub-trigger").trigger("click");
     await flushPromises();
+    expect(mockListQueues).toHaveBeenCalledTimes(1);
     pick(wrapper);
     await flushPromises();
 
@@ -156,7 +157,7 @@ describe("AddToQueueSubmenu", () => {
     await flushPromises();
     await wrapper.find(".sub-trigger").trigger("click");
     await flushPromises();
-    expect(mockListQueues).toHaveBeenCalledTimes(1);
+    expect(mockListQueues).toHaveBeenCalledTimes(2);
     expect(wrapper.find(".items").attributes("data-queues")).toBe("1");
   });
 

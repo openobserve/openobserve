@@ -20,8 +20,8 @@ import analytics from "@/services/product_analytics";
 // ─── LLM Annotation · Discovery ─────────────────────────────────────────────
 // Discovery is the stateless triage list: "find unhealthy traces/spans/sessions
 // worth reviewing" → bulk Add-to-queue. Bound to:
-//   GET  /api/{org}/discovery                        — list unhealthy items
-//   POST /api/{org}/annotation_queues/{queueId}/items — enqueue one item
+//   GET  /api/{org}/discovery                              — list unhealthy items
+//   POST /api/{org}/annotation_queues/{queueId}/items/batch — enqueue batch of items
 // The view consumes ONLY the normalized (flat, camelCase) row below.
 
 export type DiscoveryScope = "span" | "trace" | "session";
@@ -145,6 +145,47 @@ export interface DiscoverySearchResult {
 /** The API's page-size ceiling (`size` is validated to 1..100 server-side). */
 export const DISCOVERY_MAX_PAGE_SIZE = 100;
 
+/** The API's batch-enqueue ceiling (`items` is capped at 500 server-side). */
+export const MAX_BATCH_ENQUEUE_ITEMS = 500;
+
+const batchEnqueueItemErrorSchema = z.object({
+  index: z.number().int().nonnegative(),
+  refType: z.string(),
+  refId: z.string(),
+  status: z.number().int(),
+  error: z.string(),
+});
+
+const batchEnqueueResponseSchema = z.object({
+  enqueued: z.number().int().nonnegative(),
+  skipped: z.number().int().nonnegative(),
+  errors: z.array(batchEnqueueItemErrorSchema),
+});
+
+export type BatchEnqueueItemError = z.infer<typeof batchEnqueueItemErrorSchema>;
+export type BatchEnqueueResult = z.infer<typeof batchEnqueueResponseSchema>;
+
+export class PartialBatchEnqueueError extends Error {
+  readonly committed: BatchEnqueueResult;
+  readonly processedCount: number;
+  readonly totalCount: number;
+  readonly cause: unknown;
+
+  constructor(
+    cause: unknown,
+    committed: BatchEnqueueResult,
+    processedCount: number,
+    totalCount: number,
+  ) {
+    super(cause instanceof Error ? cause.message : "Batch enqueue failed mid-way");
+    this.name = "PartialBatchEnqueueError";
+    this.cause = cause;
+    this.committed = committed;
+    this.processedCount = processedCount;
+    this.totalCount = totalCount;
+  }
+}
+
 const base = (org: string) => `/api/${org}/discovery`;
 
 /** `context.input` is whatever the trace stream held — a plain string for simple
@@ -241,29 +282,87 @@ const llmDiscoveryService = {
     };
   },
 
-  /**
-   * Add the given discovered objects to a review queue. The backend enqueues one
-   * object per request, so we fan out; the reference (trace id + start time) is
-   * required per item for the Workbench score/annotation window.
-   */
+  /** Enqueue discovered items in chunks of `MAX_BATCH_ENQUEUE_ITEMS`; throws `PartialBatchEnqueueError` if a later chunk fails. */
   async addToQueue(
     orgId: string,
     queueId: string,
     items: Pick<LlmDiscoveryItem, "scope" | "targetId" | "traceId" | "refTimestamp">[],
-  ): Promise<number> {
-    const url = `/api/${orgId}/annotation_queues/${queueId}/items`;
-    await Promise.all(
-      items.map((it) =>
-        http().post(url, {
+    options?: { signal?: AbortSignal },
+  ): Promise<BatchEnqueueResult> {
+    if (!items.length) {
+      return { enqueued: 0, skipped: 0, errors: [] };
+    }
+    const url = `/api/${orgId}/annotation_queues/${queueId}/items/batch`;
+    const config = options?.signal ? { signal: options.signal } : undefined;
+    let enqueued = 0;
+    let skipped = 0;
+    const errors: BatchEnqueueItemError[] = [];
+
+    for (let offset = 0; offset < items.length; offset += MAX_BATCH_ENQUEUE_ITEMS) {
+      const chunk = items.slice(offset, offset + MAX_BATCH_ENQUEUE_ITEMS);
+      const payload = {
+        items: chunk.map((it) => ({
           refType: it.scope,
           refId: it.targetId,
           refTraceId: it.traceId ?? undefined,
           refTraceStartTime: it.refTimestamp,
-        }),
-      ),
-    );
-    analytics.track("llm_discovery_items_queued", { count: items.length });
-    return items.length;
+        })),
+      };
+      let res: { data?: unknown };
+      try {
+        res = await http().post(url, payload, config);
+      } catch (err) {
+        if (offset > 0) {
+          if (enqueued > 0) {
+            analytics.track("llm_discovery_items_queued", { count: enqueued });
+          }
+          throw new PartialBatchEnqueueError(
+            err,
+            { enqueued, skipped, errors },
+            offset,
+            items.length,
+          );
+        }
+        throw err;
+      }
+      const parsed = batchEnqueueResponseSchema.safeParse(res?.data);
+      const valid =
+        parsed.success &&
+        parsed.data.enqueued + parsed.data.skipped + parsed.data.errors.length === chunk.length &&
+        (() => {
+          const seen = new Set<number>();
+          for (const itemErr of parsed.data.errors) {
+            if (itemErr.index >= chunk.length || seen.has(itemErr.index)) return false;
+            seen.add(itemErr.index);
+          }
+          return true;
+        })();
+      if (!valid) {
+        const malformed = new Error("Malformed batch enqueue response");
+        if (offset > 0) {
+          if (enqueued > 0) {
+            analytics.track("llm_discovery_items_queued", { count: enqueued });
+          }
+          throw new PartialBatchEnqueueError(
+            malformed,
+            { enqueued, skipped, errors },
+            offset,
+            items.length,
+          );
+        }
+        throw malformed;
+      }
+      enqueued += parsed.data.enqueued;
+      skipped += parsed.data.skipped;
+      for (const err of parsed.data.errors) {
+        errors.push({ ...err, index: err.index + offset });
+      }
+    }
+
+    if (enqueued > 0) {
+      analytics.track("llm_discovery_items_queued", { count: enqueued });
+    }
+    return { enqueued, skipped, errors };
   },
 };
 
