@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "沒有收到 Trap",
     "snmpTroubleTrapsA": "將裝置的 Trap 目標設為收集器在 UDP 162 上的 IP，並在防火牆放行該連接埠。在 Docker 或 Kubernetes 上，除非使用主機網路或 `externalTrafficPolicy: Local`，否則 NAT 可能改寫寄件者 IP。",
     "snmpUninstallLabel": "移除 SNMP 收集器",
-    "gnmiTagline": "從支援 gNMI 的路由器、交換器與防火牆串流取得介面流量、錯誤、捨棄與狀態，並由 Telegraf 擷取。",
+    "gnmiTagline": "透過 Telegraf 收集從支援 gNMI 的路由器、交換器與防火牆串流而來的介面流量、錯誤、捨棄封包與狀態，並加上裝置主機名稱與各連接埠的 LLDP 鄰居標籤。",
     "gnmiRuntime": "Linux、Docker 或 Kubernetes",
     "gnmiDashboardBadge": "gNMI 儀表板",
     "gnmiInstallTitle": "安裝 gNMI 收集器",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "重新執行命令即可變更裝置清單；它會在暫存目錄中建置設定，並在 Secret 保存該設定後將其刪除。",
     "gnmiManualHint": "想自行撰寫 Telegraf 設定嗎？請改用[手動](#manual)設定。",
     "gnmiConfigTitle": "撰寫 Telegraf 設定",
-    "gnmiConfigDesc": "將此內容儲存為 `gnmi-telegraf.conf`。在 `addresses` 中列出裝置，並設定 `username` 與 `password`。若使用私人 CA 或自簽憑證，請取消註解 `tls_ca` 或 `insecure_skip_verify`。",
-    "gnmiConfigNote": "同一個區塊中的每部裝置共用其認證資料，因此請為每一組認證資料新增一個區塊。請保留 status processor：它會將 OpenConfig 狀態名稱轉換為數字。",
+    "gnmiConfigDesc": "請將此儲存為 `gnmi-telegraf.conf`。在全部三個 `[[inputs.gnmi]]` 區塊中，於 `addresses` 列出您的裝置，並設定 `username` 與 `password`。若使用私有 CA 或自簽憑證，請在每個區塊中取消註解 `tls_ca` 或 `insecure_skip_verify`。",
+    "gnmiConfigNote": "區塊中的每部裝置會共用其認證資料，因此每組認證資料都請再次加入這三個區塊，並在當中放入對應的裝置。請保留這兩個處理器：Starlark 處理器會加入主機名稱與 LLDP 鄰居標籤，狀態處理器則會將 OpenConfig 狀態名稱轉為數字。",
     "gnmiRunTitle": "執行 Telegraf",
     "gnmiRunDesc": "使用上一步的設定啟動 Telegraf。",
     "gnmiRunLinuxNote": "這會取代整個 `telegraf.conf`，包括先前以此方式設定的來源；第一次執行時會將套件的原始檔保留為 `telegraf.conf.orig`。若要保留現有設定，或在同一部主機上執行多個來源，請使用指令碼；它會執行獨立的 `openobserve-gnmi` 服務。",
     "gnmiRunDockerNote": "若設定了 `tls_ca`，請在兩個 `docker run` 命令中都加上 `-v` 選項，將 CA 檔案掛載到設定中指定的路徑。",
     "gnmiRunK8sNote": "此 Manifest 會執行一個 Telegraf Pod。若設定了 `tls_ca`，請將 CA 儲存為 `ca.pem`，並放在 `gnmi-telegraf.conf` 旁；命令會將其加入 Secret，而 Manifest 會將該 Secret 掛載於 `/etc/openobserve-gnmi`。",
     "gnmiVerifyDesc": "取樣資料會在一兩分鐘內以 `gnmi_interface_*` 串流形式送達。資料送達後，我們會將 **gNMI 裝置**儀表板加入您的預設資料夾。",
-    "gnmiVerifyNote": "`source` 標籤就是您輸入的裝置位址（不含連接埠）。",
+    "gnmiVerifyNote": "`source` 標籤是您所填寫的裝置位址，不含連接埠。當裝置提供 OpenConfig system 與 LLDP 模型時，會出現 `hostname`、`chassis_id` 和 `neighbor_*` 標籤。",
     "pillGnmiTraffic": "介面流量",
     "pillGnmiErrors": "錯誤與捨棄",
     "pillGnmiStatus": "介面狀態",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "使用者名稱或密碼錯誤，或該使用者無權使用 gNMI。請在裝置上確認。",
     "gnmiTroubleTlsQ": "日誌顯示「certificate signed by unknown authority」",
     "gnmiTroubleTlsA": "裝置使用自簽憑證，或來自私人 CA 的憑證。請使用「自簽憑證」選項，或使用「裝置檔案」選項並將 `tls_ca` 設為 CA 檔案。",
+    "gnmiTroubleLabelsQ": "指標沒有主機名稱或 LLDP 鄰居標籤",
+    "gnmiTroubleLabelsA": "裝置未提供 OpenConfig system 或 LLDP 模型，日誌中會顯示為 `[inputs.gnmi::system]` 或 `[inputs.gnmi::lldp]` 錯誤；或者該連接埠沒有 LLDP 鄰居。無論哪種情況，介面指標仍會持續流入，而收集器會每 5 分鐘重試遭拒絕的訂閱。",
     "gnmiUninstallLabel": "移除 gNMI 收集器",
     "redfishTagline": "透過 Telegraf 收集支援 Redfish 的伺服器管理控制器（BMC）所回報的溫度、風扇轉速、耗電量與元件健康狀態。",
     "redfishRuntime": "Linux、Docker 或 Kubernetes",
@@ -14854,8 +14856,29 @@
         "reason": {
           "noService": "無服務",
           "notInGraph": "服務不在服務圖表中",
+          "notDrawn": "為保持地圖易讀而未顯示",
           "tabNoService": "此事件沒有服務，因此無法放置在服務圖表上。",
-          "tabNotInGraph": "其服務 {service} 不在此時間範圍的服務圖表中。"
+          "tabNotInGraph": "其服務 {service} 不在此時間範圍的服務圖表中。",
+          "tabNotDrawn": "為維持地圖易讀，已省略此事件所依附的基礎設施。"
+        },
+        "infra": {
+          "kind": {
+            "host": "主機",
+            "managed_db": "受管資料庫"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "執行個體",
+            "cluster": "叢集"
+          },
+          "state": {
+            "failing": "故障中",
+            "warning": "警告",
+            "ok": "健康",
+            "unknown": "狀態未知"
+          },
+          "suspect": "可疑：不健康，且本身沒有警示",
+          "namedBy": "命名來源"
         },
         "nodeIncidents": "事件",
         "nodeIncidentsEmpty": "此時間範圍內此服務沒有事件。",
@@ -14864,6 +14887,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "未命名事件",
         "more": "尚有 {count} 個事件未顯示。 | 尚有 {count} 個事件未顯示。",
+        "degraded": "此地圖可能不完整：部分資料無法讀取或已被省略。",
         "neighbourhoodMissing": "此時間範圍內沒有流量的相依關係無法載入，因此不會顯示。",
         "relation": {
           "causedBy": "可能由下列項目造成",
@@ -20203,7 +20227,9 @@
         "rpc": "RPC",
         "agent": "代理",
         "tool": "工具",
-        "model": "模型"
+        "model": "模型",
+        "host": "主機",
+        "managed_db": "受管資料庫"
       },
       "loading": "正在載入服務圖表...",
       "retry": "重試",

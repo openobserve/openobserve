@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "트랩이 수신되지 않음",
     "snmpTroubleTrapsA": "장치의 트랩 대상을 수집기의 IP(UDP 162)로 설정하고, 방화벽에서 해당 포트를 허용하세요. Docker 또는 쿠버네티스에서는 호스트 네트워킹이나 `externalTrafficPolicy: Local`을 사용하지 않으면 NAT가 발신자 IP를 다시 쓸 수 있습니다.",
     "snmpUninstallLabel": "SNMP 수집기 제거",
-    "gnmiTagline": "gNMI를 지원하는 라우터, 스위치, 방화벽에서 스트리밍되는 인터페이스 트래픽, 오류, 폐기, 상태를 Telegraf로 수집합니다.",
+    "gnmiTagline": "gNMI를 지원하는 라우터, 스위치 및 방화벽에서 스트리밍되는 인터페이스 트래픽, 오류, 폐기 및 상태로, 디바이스의 호스트 이름과 각 포트의 LLDP 이웃으로 레이블이 지정되며 Telegraf로 수집됩니다.",
     "gnmiRuntime": "Linux, Docker 또는 Kubernetes",
     "gnmiDashboardBadge": "gNMI 대시보드",
     "gnmiInstallTitle": "gNMI 수집기 설치",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "기기 목록을 변경하려면 명령을 다시 실행하세요. 임시 디렉터리에서 구성을 빌드하고 시크릿에 저장되면 이를 삭제합니다.",
     "gnmiManualHint": "Telegraf 구성을 직접 작성하시겠습니까? 대신 [Manual](#manual) 설정을 사용하세요.",
     "gnmiConfigTitle": "Telegraf 구성 작성",
-    "gnmiConfigDesc": "이 파일을 `gnmi-telegraf.conf`로 저장하세요. `addresses`에 기기를 나열하고 `username`과 `password`를 설정하세요. 사설 CA 또는 자체 서명 인증서를 사용하는 경우 `tls_ca` 또는 `insecure_skip_verify`의 주석을 해제하세요.",
-    "gnmiConfigNote": "블록 내 모든 기기는 자격 증명을 공유하므로 자격 증명 세트마다 블록을 하나씩 추가하세요. status 프로세서는 유지하세요. 이 프로세서가 OpenConfig 상태 이름을 숫자로 변환합니다.",
+    "gnmiConfigDesc": "이 파일을 `gnmi-telegraf.conf`로 저장하세요. 세 개의 `[[inputs.gnmi]]` 블록 모두에서 `addresses`에 디바이스를 나열하고 `username`과 `password`를 설정하세요. 프라이빗 CA 또는 자체 서명 인증서의 경우 각 블록에서 `tls_ca` 또는 `insecure_skip_verify`의 주석을 해제하세요.",
+    "gnmiConfigNote": "블록에 있는 모든 디바이스는 자격 증명을 공유하므로, 자격 증명 세트마다 해당 디바이스를 사용해 세 개의 블록을 다시 추가하세요. 두 프로세서를 모두 유지하세요. Starlark 프로세서는 호스트 이름과 LLDP 이웃 레이블을 추가하고, 상태 프로세서는 OpenConfig 상태 이름을 숫자로 변환합니다.",
     "gnmiRunTitle": "Telegraf 실행",
     "gnmiRunDesc": "이전 단계의 구성으로 Telegraf를 시작하세요.",
     "gnmiRunLinuxNote": "이 명령은 이전에 이 방식으로 설정된 소스를 포함한 `telegraf.conf` 전체를 교체합니다. 첫 실행 시 패키지의 원본은 `telegraf.conf.orig`로 유지됩니다. 기존 구성을 유지하거나 한 호스트에서 여러 소스를 실행하려면 별도의 `openobserve-gnmi` 서비스를 실행하는 스크립트를 사용하세요.",
     "gnmiRunDockerNote": "`tls_ca`를 설정한 경우 두 `docker run` 명령에 `-v` 옵션을 추가하여 구성에 지정된 경로에 CA 파일을 마운트하세요.",
     "gnmiRunK8sNote": "매니페스트는 Telegraf 파드 하나를 실행합니다. `tls_ca`를 설정한 경우 CA를 `gnmi-telegraf.conf` 옆에 `ca.pem`으로 저장하세요. 명령이 이를 시크릿에 추가하고, 매니페스트가 이를 `/etc/openobserve-gnmi`에 마운트합니다.",
     "gnmiVerifyDesc": "샘플은 1~2분 이내에 `gnmi_interface_*` 스트림으로 도착합니다. 도착하면 **gNMI devices** 대시보드가 Default 폴더에 추가됩니다.",
-    "gnmiVerifyNote": "`source` 레이블은 포트를 제외한, 입력한 그대로의 기기 주소입니다.",
+    "gnmiVerifyNote": "`source` 레이블은 작성한 그대로의 디바이스 주소이며 포트는 제외됩니다. `hostname`, `chassis_id` 및 `neighbor_*` 레이블은 디바이스가 OpenConfig 시스템 및 LLDP 모델을 제공할 때 나타납니다.",
     "pillGnmiTraffic": "인터페이스 트래픽",
     "pillGnmiErrors": "오류 및 폐기",
     "pillGnmiStatus": "인터페이스 상태",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "사용자 이름 또는 비밀번호가 잘못되었거나 해당 사용자가 gNMI를 사용할 수 없습니다. 기기에서 확인하세요.",
     "gnmiTroubleTlsQ": "로그에 \"certificate signed by unknown authority\"가 표시됨",
     "gnmiTroubleTlsA": "기기가 자체 서명 인증서 또는 사설 CA의 인증서를 사용합니다. 자체 서명 인증서 옵션을 사용하거나, `tls_ca`를 CA 파일로 설정한 기기 파일 옵션을 사용하세요.",
+    "gnmiTroubleLabelsQ": "메트릭에 호스트 이름 또는 LLDP 이웃 레이블이 없음",
+    "gnmiTroubleLabelsA": "디바이스가 OpenConfig 시스템 또는 LLDP 모델을 제공하지 않는 경우(로그에 `[inputs.gnmi::system]` 또는 `[inputs.gnmi::lldp]` 오류로 표시됨)이거나 포트에 LLDP 이웃이 없는 경우입니다. 어느 경우든 인터페이스 메트릭은 계속 수집되며, 수집기는 거부된 구독을 5분마다 재시도합니다.",
     "gnmiUninstallLabel": "gNMI 수집기 제거",
     "redfishTagline": "Redfish를 지원하는 서버 관리 컨트롤러(BMC)의 온도, 팬 속도, 전력 소비 및 구성 요소 상태를 Telegraf로 수집합니다.",
     "redfishRuntime": "Linux, Docker 또는 Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "서비스 없음",
           "notInGraph": "서비스가 서비스 그래프에 없음",
+          "notDrawn": "맵을 읽기 쉽도록 맵에서 제외됨",
           "tabNoService": "이 인시던트에는 서비스가 없어 서비스 그래프에 배치할 수 없습니다.",
-          "tabNotInGraph": "해당 서비스 {service}이(가) 이 기간의 서비스 그래프에 없습니다."
+          "tabNotInGraph": "해당 서비스 {service}이(가) 이 기간의 서비스 그래프에 없습니다.",
+          "tabNotDrawn": "이 인시던트가 올라가 있는 대상은 맵을 읽기 쉽도록 맵에서 제외했습니다."
+        },
+        "infra": {
+          "kind": {
+            "host": "호스트",
+            "managed_db": "관리형 데이터베이스"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "인스턴스",
+            "cluster": "클러스터"
+          },
+          "state": {
+            "failing": "실패 중",
+            "warning": "경고",
+            "ok": "정상",
+            "unknown": "상태 알 수 없음"
+          },
+          "suspect": "의심: 비정상이지만 자체 알림이 없음",
+          "namedBy": "명명 출처"
         },
         "nodeIncidents": "인시던트",
         "nodeIncidentsEmpty": "이 기간에 이 서비스에 인시던트가 없습니다.",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "제목 없는 인시던트",
         "more": "{count}개의 인시던트가 더 표시되지 않았습니다. | {count}개의 인시던트가 더 표시되지 않았습니다.",
+        "degraded": "이 맵의 일부가 누락되었을 수 있습니다: 일부 데이터를 읽을 수 없거나 제외되었습니다.",
         "neighbourhoodMissing": "이 기간에 트래픽이 없는 종속 항목은 로드할 수 없어 표시되지 않습니다.",
         "relation": {
           "causedBy": "원인일 가능성",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "에이전트",
         "tool": "도구",
-        "model": "모델"
+        "model": "모델",
+        "host": "호스트",
+        "managed_db": "관리형 데이터베이스"
       },
       "loading": "서비스 그래프 로딩 중...",
       "retry": "재시도",

@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "收不到 Trap",
     "snmpTroubleTrapsA": "将设备的 Trap 目标设置为采集器 IP 的 UDP 162，并在任何防火墙中放行该端口。在 Docker 或 Kubernetes 上，除非使用主机网络或 `externalTrafficPolicy: Local`，否则 NAT 可能会改写发送方 IP。",
     "snmpUninstallLabel": "移除 SNMP 采集器",
-    "gnmiTagline": "通过 Telegraf 采集支持 gNMI 的路由器、交换机和防火墙流式传输的接口流量、错误、丢弃和状态。",
+    "gnmiTagline": "从支持 gNMI 的路由器、交换机和防火墙流式传输的接口流量、错误、丢弃和状态，使用设备主机名和每个端口的 LLDP 邻居进行标记，通过 Telegraf 收集。",
     "gnmiRuntime": "Linux、Docker 或 Kubernetes",
     "gnmiDashboardBadge": "gNMI 仪表盘",
     "gnmiInstallTitle": "安装 gNMI 采集器",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "重新运行该命令可更改设备列表；它会在临时目录中构建配置，并在 Secret 保存该配置后删除临时目录。",
     "gnmiManualHint": "更喜欢自己编写 Telegraf 配置？请改用[手动](#manual)设置。",
     "gnmiConfigTitle": "编写 Telegraf 配置",
-    "gnmiConfigDesc": "将此内容保存为 `gnmi-telegraf.conf`。在 `addresses` 中列出设备，并设置 `username` 和 `password`。对于私有 CA 或自签名证书，请取消注释 `tls_ca` 或 `insecure_skip_verify`。",
-    "gnmiConfigNote": "一个块中的每台设备共用其凭据，因此每组凭据应添加一个块。请保留 status 处理器：它会将 OpenConfig 状态名称转换为数字。",
+    "gnmiConfigDesc": "将此保存为 `gnmi-telegraf.conf`。在全部三个 `[[inputs.gnmi]]` 块中，在 `addresses` 中列出您的设备，并设置 `username` 和 `password`。对于私有 CA 或自签名证书，在每个块中取消注释 `tls_ca` 或 `insecure_skip_verify`。",
+    "gnmiConfigNote": "块中的每台设备共享其凭据，因此对于每组凭据，请使用这些设备再次添加这三个块。保留两个处理器：Starlark 处理器添加主机名和 LLDP 邻居标签，状态处理器将 OpenConfig 状态名称转换为数字。",
     "gnmiRunTitle": "运行 Telegraf",
     "gnmiRunDesc": "使用上一步中的配置启动 Telegraf。",
     "gnmiRunLinuxNote": "这会替换整个 `telegraf.conf`，包括之前按此方式设置的数据源；首次运行会将软件包原始文件保留为 `telegraf.conf.orig`。若要保留现有配置，或在同一主机上运行多个数据源，请使用脚本，它会运行单独的 `openobserve-gnmi` 服务。",
     "gnmiRunDockerNote": "如果设置了 `tls_ca`，请为两个 `docker run` 命令都添加一个 `-v` 选项，将 CA 文件挂载到配置中指定的路径。",
     "gnmiRunK8sNote": "该清单会运行一个 Telegraf Pod。如果设置了 `tls_ca`，请将 CA 保存为 `ca.pem`，放在 `gnmi-telegraf.conf` 旁边；命令会将其添加到 Secret 中，清单会将该 Secret 挂载到 `/etc/openobserve-gnmi`。",
     "gnmiVerifyDesc": "样本会在一两分钟内以 `gnmi_interface_*` 数据流的形式到达。到达后，我们会将 **gNMI 设备**仪表盘添加到您的默认文件夹。",
-    "gnmiVerifyNote": "`source` 标签是您写入的设备地址，不含端口。",
+    "gnmiVerifyNote": "`source` 标签是您填写设备地址时使用的地址，不含端口。当设备提供 OpenConfig system 和 LLDP 模型时，会出现 `hostname`、`chassis_id` 和 `neighbor_*` 标签。",
     "pillGnmiTraffic": "接口流量",
     "pillGnmiErrors": "错误和丢弃",
     "pillGnmiStatus": "接口状态",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "用户名或密码错误，或者该用户无权使用 gNMI。请在设备上检查。",
     "gnmiTroubleTlsQ": "日志显示 \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "设备使用的是自签名证书或来自私有 CA 的证书。请使用“自签名证书”选项，或使用“设备文件”选项并将 `tls_ca` 设置为该 CA 文件。",
+    "gnmiTroubleLabelsQ": "指标没有主机名或 LLDP 邻居标签",
+    "gnmiTroubleLabelsA": "设备未提供 OpenConfig system 或 LLDP 模型（日志中会显示为 `[inputs.gnmi::system]` 或 `[inputs.gnmi::lldp]` 错误），或者该端口没有 LLDP 邻居。无论哪种情况，接口指标都会继续传输，采集器每 5 分钟重试一次被拒绝的订阅。",
     "gnmiUninstallLabel": "移除 gNMI 采集器",
     "redfishTagline": "通过 Telegraf 采集支持 Redfish 的服务器管理控制器（BMC）提供的温度、风扇转速、功耗和组件健康状况。",
     "redfishRuntime": "Linux、Docker 或 Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "无服务",
           "notInGraph": "服务不在服务图中",
+          "notDrawn": "为保持地图可读性而未显示",
           "tabNoService": "此事件没有关联服务，因此无法放置在服务图上。",
-          "tabNotInGraph": "其服务 {service} 不在此窗口的服务图上。"
+          "tabNotInGraph": "其服务 {service} 不在此窗口的服务图上。",
+          "tabNotDrawn": "为保持地图可读性，地图省略了此事件所依托的对象。"
+        },
+        "infra": {
+          "kind": {
+            "host": "主机",
+            "managed_db": "托管数据库"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "实例",
+            "cluster": "集群"
+          },
+          "state": {
+            "failing": "故障中",
+            "warning": "警告",
+            "ok": "健康",
+            "unknown": "状态未知"
+          },
+          "suspect": "疑似：不健康，且无自身告警",
+          "namedBy": "命名依据"
         },
         "nodeIncidents": "事件",
         "nodeIncidentsEmpty": "此窗口内该服务上没有事件。",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "未命名事件",
         "more": "{count} 个事件未显示。 | {count} 个事件未显示。",
+        "degraded": "此地图可能不完整：部分数据无法读取或已被省略。",
         "neighbourhoodMissing": "此时间窗口内没有流量的依赖项无法加载，因此未显示。",
         "relation": {
           "causedBy": "可能由以下导致",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "智能体",
         "tool": "工具",
-        "model": "模型"
+        "model": "模型",
+        "host": "主机",
+        "managed_db": "托管数据库"
       },
       "loading": "正在加载服务图...",
       "retry": "重试",

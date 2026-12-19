@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Tuzak gelmiyor",
     "snmpTroubleTrapsA": "Cihazın tuzak hedefini toplayıcının IP'si olarak UDP 162'de ayarlayın ve herhangi bir güvenlik duvarında bu bağlantı noktasına izin verin. Docker veya Kubernetes'te, ana bilgisayar ağı ya da `externalTrafficPolicy: Local` kullanmıyorsanız NAT gönderen IP'sini değiştirebilir.",
     "snmpUninstallLabel": "SNMP toplayıcısını kaldır",
-    "gnmiTagline": "gNMI destekleyen yönlendiriciler, ağ anahtarları ve güvenlik duvarlarından akan arayüz trafiği, hatalar, atılanlar ve durum; Telegraf ile toplanır.",
+    "gnmiTagline": "gNMI destekleyen yönlendiriciler, anahtarlar ve güvenlik duvarlarından arayüz trafiği, hatalar, atılanlar ve durum; cihazın ana bilgisayar adı ve her bağlantı noktasının LLDP komşusuyla etiketlenerek Telegraf ile toplanır.",
     "gnmiRuntime": "Linux, Docker veya Kubernetes",
     "gnmiDashboardBadge": "gNMI gösterge panosu",
     "gnmiInstallTitle": "gNMI toplayıcısını yükleyin",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "Cihaz listesini değiştirmek için komutu yeniden çalıştırın; yapılandırmayı geçici bir dizinde oluşturur ve Secret onu içerdiğinde bu dizini siler.",
     "gnmiManualHint": "Telegraf yapılandırmasını kendiniz yazmayı mı tercih edersiniz? Bunun yerine [Manuel](#manual) kurulumunu kullanın.",
     "gnmiConfigTitle": "Telegraf yapılandırmasını yazın",
-    "gnmiConfigDesc": "Bunu `gnmi-telegraf.conf` olarak kaydedin. Cihazlarınızı `addresses` içinde listeleyin ve `username` ile `password` değerlerini ayarlayın. Özel bir CA veya kendinden imzalı sertifika için `tls_ca` veya `insecure_skip_verify` satırlarının yorumunu kaldırın.",
-    "gnmiConfigNote": "Bir bloktaki her cihaz aynı kimlik bilgilerini paylaşır, bu nedenle her kimlik bilgisi kümesi için bir blok ekleyin. Durum işleyiciyi koruyun: OpenConfig durum adlarını sayılara dönüştürür.",
+    "gnmiConfigDesc": "Bunu `gnmi-telegraf.conf` olarak kaydedin. Üç `[[inputs.gnmi]]` bloğunun tamamında cihazlarınızı `addresses` içinde listeleyin ve `username` ile `password` değerlerini ayarlayın. Özel bir CA veya kendinden imzalı sertifika için her birinde `tls_ca` veya `insecure_skip_verify` satırının yorumunu kaldırın.",
+    "gnmiConfigNote": "Bir bloktaki her cihaz aynı kimlik bilgilerini paylaşır; bu nedenle her kimlik bilgisi kümesi için bu üç bloğu o cihazlarla yeniden ekleyin. Her iki işleyiciyi de koruyun: Starlark işleyicisi ana bilgisayar adı ve LLDP komşu etiketlerini ekler, durum işleyicisi ise OpenConfig durum adlarını sayılara dönüştürür.",
     "gnmiRunTitle": "Telegraf'ı çalıştırın",
     "gnmiRunDesc": "Telegraf'ı önceki adımdaki yapılandırmayla başlatın.",
     "gnmiRunLinuxNote": "Bu, daha önce bu şekilde kurulmuş bir kaynak da dahil olmak üzere tüm `telegraf.conf` dosyasının yerini alır; ilk çalıştırma paketin orijinalini `telegraf.conf.orig` olarak saklar. Mevcut bir yapılandırmayı korumak veya tek bir ana bilgisayarda birkaç kaynak çalıştırmak için ayrı bir `openobserve-gnmi` hizmeti çalıştıran betiği kullanın.",
     "gnmiRunDockerNote": "`tls_ca` ayarlarsanız, CA dosyasını yapılandırmanın belirttiği yola bağlayan `-v` seçeneğini her iki `docker run` komutuna da ekleyin.",
     "gnmiRunK8sNote": "Manifest bir Telegraf pod'u çalıştırır. `tls_ca` ayarlarsanız, CA'yı `gnmi-telegraf.conf` dosyasının yanına `ca.pem` olarak kaydedin; komut onu Secret'a ekler ve manifest bunu `/etc/openobserve-gnmi` yoluna bağlar.",
     "gnmiVerifyDesc": "Örnekler bir iki dakika içinde `gnmi_interface_*` akışları olarak gelir. Ulaştıklarında **gNMI cihazları** gösterge panosunu Varsayılan klasörünüze ekleriz.",
-    "gnmiVerifyNote": "`source` etiketi, bağlantı noktası olmadan yazdığınız şekliyle cihaz adresidir.",
+    "gnmiVerifyNote": "`source` etiketi, cihaz adresini yazdığınız şekliyle, bağlantı noktası olmadan gösterir. `hostname`, `chassis_id` ve `neighbor_*` etiketleri, cihaz OpenConfig system ve LLDP modellerini sunduğunda görünür.",
     "pillGnmiTraffic": "Arayüz trafiği",
     "pillGnmiErrors": "Hatalar ve atılanlar",
     "pillGnmiStatus": "Arayüz durumu",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "Kullanıcı adı veya parola yanlış ya da o kullanıcı gNMI kullanamıyor olabilir. Bunları cihazda denetleyin.",
     "gnmiTroubleTlsQ": "Günlükte \"certificate signed by unknown authority\" yazıyor",
     "gnmiTroubleTlsA": "Cihaz kendinden imzalı bir sertifika veya özel bir CA'dan alınmış bir sertifika kullanıyor. Kendinden imzalı sertifika seçeneğini ya da `tls_ca` değeri CA dosyasına ayarlanmış Cihazlar dosyası seçeneğini kullanın.",
+    "gnmiTroubleLabelsQ": "Metriklerde ana bilgisayar adı veya LLDP komşu etiketi yok",
+    "gnmiTroubleLabelsA": "Cihaz, OpenConfig system veya LLDP modelini sunmuyor olabilir; bu, günlükte `[inputs.gnmi::system]` veya `[inputs.gnmi::lldp]` hatası olarak görünür ya da bağlantı noktasının LLDP komşusu yoktur. Arayüz metrikleri her iki durumda da akmaya devam eder ve toplayıcı reddedilen bir aboneliği her 5 dakikada bir yeniden dener.",
     "gnmiUninstallLabel": "gNMI toplayıcısını kaldır",
     "redfishTagline": "Redfish protokolünü destekleyen sunucu yönetim denetleyicilerinden (BMC'ler) sıcaklıklar, fan hızları, güç tüketimi ve bileşen sağlığı, Telegraf ile toplanır.",
     "redfishRuntime": "Linux, Docker veya Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "Hizmet yok",
           "notInGraph": "Hizmet, hizmet grafiğinde yok",
+          "notDrawn": "Haritayı okunabilir tutmak için haritaya dahil edilmedi",
           "tabNoService": "Bu vakanın bir hizmeti yok, bu nedenle hizmet grafiğine yerleştirilemez.",
-          "tabNotInGraph": "{service} hizmeti bu zaman aralığında hizmet grafiğinde yer almıyor."
+          "tabNotInGraph": "{service} hizmeti bu zaman aralığında hizmet grafiğinde yer almıyor.",
+          "tabNotDrawn": "Haritayı okunabilir tutmak için bu vakanın üzerinde yer aldığı altyapı haritada gösterilmedi."
+        },
+        "infra": {
+          "kind": {
+            "host": "Ana bilgisayar",
+            "managed_db": "Yönetilen veritabanı"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Örnek",
+            "cluster": "Küme"
+          },
+          "state": {
+            "failing": "Başarısız",
+            "warning": "Uyarı",
+            "ok": "Sağlıklı",
+            "unknown": "Durum bilinmiyor"
+          },
+          "suspect": "Şüpheli: sağlıksız, kendisine ait uyarı yok",
+          "namedBy": "Adlandıran"
         },
         "nodeIncidents": "Vakalar",
         "nodeIncidentsEmpty": "Bu hizmette bu zaman aralığında vaka yok.",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Başlıksız vaka",
         "more": "{count} vaka daha gösterilmiyor. | {count} vaka daha gösterilmiyor.",
+        "degraded": "Bu haritanın bir kısmı eksik olabilir: verilerinin bir kısmı okunamadı veya dışarıda bırakıldı.",
         "neighbourhoodMissing": "Bu pencerede trafiği olmayan bağımlılıklar yüklenemedi, bu yüzden gösterilmiyor.",
         "relation": {
           "causedBy": "Muhtemelen nedeni",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "Ajanlar",
         "tool": "Araçlar",
-        "model": "Modeller"
+        "model": "Modeller",
+        "host": "Ana bilgisayarlar",
+        "managed_db": "Yönetilen veritabanları"
       },
       "loading": "Hizmet grafiği yükleniyor...",
       "retry": "Tekrar dene",

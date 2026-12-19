@@ -6574,6 +6574,7 @@
       "manage": "5a23444828db654a",
       "map": {
         "badgeTooltip": "c69f0c8b7b74eccb",
+        "degraded": "3081e4da53b5de64",
         "emptyDescription": "7142204f3b14944e",
         "emptyNoneOnGraphDescription": "e4f437a4c7118faa",
         "emptyNoneOnGraphTitle": "a57385de237cb3ad",
@@ -6605,6 +6606,25 @@
           }
         },
         "forbidden": "788da6cc822f672d",
+        "infra": {
+          "kind": {
+            "host": "4a823118b9ba8baa",
+            "managed_db": "4953b99dbb04c612"
+          },
+          "managedDb": "f440a4bc1e74b438",
+          "namedBy": "5278da3ae6c513ea",
+          "role": {
+            "cluster": "c137a7f43e23f7ff",
+            "instance": "425f233626b3cd02"
+          },
+          "state": {
+            "failing": "3903780c0e106f35",
+            "ok": "7f1e323b6272c620",
+            "unknown": "5fcbf73a6f9bc2d4",
+            "warning": "e981ddae45d8f4ca"
+          },
+          "suspect": "96add891c7f6194d"
+        },
         "linkItem": "e4ea226a6cc2bb40",
         "linkedIncidents": "1ec4aa587a5e214f",
         "more": "94e783a8edfa3489",
@@ -6616,8 +6636,10 @@
         "notOnGraphEmpty": "a04acbd0a0a7d3c9",
         "reason": {
           "noService": "609842dad82efc93",
+          "notDrawn": "c39f4ce16b290a77",
           "notInGraph": "9a89c0a358752e0f",
           "tabNoService": "fbb53a6532ef4eec",
+          "tabNotDrawn": "daa65f0816d5dfbd",
           "tabNotInGraph": "f0f3dc9b1a997de3"
         },
         "relation": {
@@ -19557,8 +19579,8 @@
     }
   },
   "deviceSources": {
-    "gnmiConfigDesc": "82f44b2f7a8bbdd2",
-    "gnmiConfigNote": "ac21e80cb3d01b4b",
+    "gnmiConfigDesc": "1f33dc465b63f467",
+    "gnmiConfigNote": "87d5ce56e1fbdee6",
     "gnmiConfigTitle": "1e2260346bbb085a",
     "gnmiCredentialsHelp": "50acee2b730882f6",
     "gnmiDashboardBadge": "0d4fce97b6532e3f",
@@ -19588,11 +19610,13 @@
     "gnmiRuntime": "b26aa3c0869dd18b",
     "gnmiSelfSignedNote": "518e6d8b0a527ee7",
     "gnmiSelfSignedVariant": "b2e7544234a685a4",
-    "gnmiTagline": "bba9b31812bc648a",
+    "gnmiTagline": "42082873fa9d93f9",
     "gnmiTlsNote": "4778c4b5ca428b54",
     "gnmiTlsVariant": "d1c18ec0b1092683",
     "gnmiTroubleAuthA": "167c1d4b647f14a1",
     "gnmiTroubleAuthQ": "f26121ccd517cfbf",
+    "gnmiTroubleLabelsA": "1c0503a46904f61e",
+    "gnmiTroubleLabelsQ": "b32ab6232ed9c9c4",
     "gnmiTroubleMissingA": "dc407be4442c8757",
     "gnmiTroubleMissingQ": "5d03249043a5595a",
     "gnmiTroubleTlsA": "5dcee04a56288b7f",
@@ -19600,7 +19624,7 @@
     "gnmiUninstallLabel": "dce0d9874668b1e3",
     "gnmiUsernameLabel": "e3b89e9d33f88e52",
     "gnmiVerifyDesc": "68a022c05339f16e",
-    "gnmiVerifyNote": "4e291eaf787132e9",
+    "gnmiVerifyNote": "e1e8508175cd1d6b",
     "pillGnmiErrors": "c00368a630504549",
     "pillGnmiStatus": "951aa957d803ab40",
     "pillGnmiTraffic": "8dc6240ec4657a7c",
@@ -43520,6 +43544,8 @@
         "agent": "279b44d2ab4b40c0",
         "database": "7b180047ed9121ac",
         "external": "68c114ea9c8c6604",
+        "host": "bba9af131107680a",
+        "managed_db": "efd4193e1cb53225",
         "model": "d17d2d78d76e6a6c",
         "queue": "be77db1156d1f1b5",
         "rpc": "8f7520013b0ae42e",
