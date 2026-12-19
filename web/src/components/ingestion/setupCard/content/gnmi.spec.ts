@@ -222,9 +222,9 @@ describe("gnmiCard", () => {
       expect(MANUAL_CONFIG.indexOf("[[processors.starlark]]")).toBeLessThan(
         MANUAL_CONFIG.indexOf("[[processors.enum]]"),
       );
-      // Starlark needs a backslash-n here; a real newline would break its string literal.
-      expect(MANUAL_CONFIG).toContain('src + "\\n" + metric.tags.get("name", "")');
-      expect(MANUAL_CONFIG).not.toContain('src + "\n"');
+      // Starlark needs a backslash-n in its keys; a real newline would break its string literals.
+      expect(MANUAL_CONFIG.match(/\+ "\\n/g)).toHaveLength(4);
+      expect(MANUAL_CONFIG).not.toMatch(/\+ "\n/);
     });
 
     it("verifies certificates by default and maps status names to the numbers the dashboard reads", () => {

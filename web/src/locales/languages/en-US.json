@@ -8193,7 +8193,7 @@
     "gnmiRunDockerNote": "If you set `tls_ca`, add a `-v` option to both `docker run` commands that mounts the CA file at the path the config names.",
     "gnmiRunK8sNote": "The manifest runs one Telegraf pod. If you set `tls_ca`, save the CA as `ca.pem` next to `gnmi-telegraf.conf`; the command adds it to the secret, which the manifest mounts at `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Samples land as `gnmi_interface_*` streams within a minute or two. When they arrive we add the **gNMI devices** dashboard to your Default folder.",
-    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port. The `hostname` and `neighbor_*` labels appear when the device serves the OpenConfig system and LLDP models.",
+    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port. The `hostname`, `chassis_id` and `neighbor_*` labels appear when the device serves the OpenConfig system and LLDP models.",
     "pillGnmiTraffic": "Interface traffic",
     "pillGnmiErrors": "Errors and discards",
     "pillGnmiStatus": "Interface status",
