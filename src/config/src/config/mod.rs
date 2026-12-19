@@ -220,7 +220,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 204: add oncall_response_events.devices, each device's answer to a push delivery.
 // 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
 // 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
-pub const DB_SCHEMA_VERSION: u64 = 206;
+// 207: index autoresolve_runs by incident, for the runs an incident lists.
+pub const DB_SCHEMA_VERSION: u64 = 207;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

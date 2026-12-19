@@ -327,7 +327,10 @@ const nothingChanged = computed(() => failed.value && !changeStarted(run.value?.
 // Start again takes the case's usual new-run paths: the same saved AutoResolve, else the same goal.
 const startRun = useMutation(() => startAutoResolveRunMutation(orgId.value));
 const runSaved = useMutation(() =>
-  runAutoResolveSavedMutation(orgId.value, run.value?.incident_id ?? undefined),
+  runAutoResolveSavedMutation(
+    orgId.value,
+    run.value?.incident_id ? { incident_id: run.value.incident_id } : undefined,
+  ),
 );
 const startingAgain = computed(() => startRun.isPending.value || runSaved.isPending.value);
 const startAgainError = ref<I18nText | null>(null);

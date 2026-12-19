@@ -18,6 +18,7 @@
 
 pub(crate) mod alert_edit;
 pub mod alert_reader;
+pub(crate) mod analysis;
 pub(crate) mod analysis_wait;
 pub mod approve;
 pub mod consume;
@@ -41,6 +42,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use config::{
     meta::{
+        alerts::alert::Alert,
         autoresolve::{
             ApprovalChannel, RunState, StepState, TriggerKind, capitalized, mcp_count, named_mcp,
             named_mcps,
@@ -289,6 +291,45 @@ pub(crate) enum Gate {
     NotReady,
 }
 
+/// What a run that a person starts works on. The run is still that person's run; the subject
+/// is what its planning turn is told about and what the run is listed under.
+pub enum RunSubject {
+    Nothing,
+    /// The incident takes one live run; the run starts from its newest completed analysis.
+    Incident(String),
+    /// The caller has checked that the person may read this alert.
+    Alert(Box<Alert>),
+}
+
+impl RunSubject {
+    /// The subject a run is filed on: an incident a case's escalation opened is filed on that
+    /// case, so it takes that case's one live run and its analysis.
+    pub(crate) async fn at_home(self, org: &str) -> Result<Self, AutoResolveError> {
+        match self {
+            Self::Incident(id) => Ok(Self::Incident(incident::home_of(org, &id).await?)),
+            other => Ok(other),
+        }
+    }
+
+    /// What the planning turn is told about the subject; the incident must be the org's.
+    pub(crate) async fn context(&self, org: &str) -> Result<Option<Value>, AutoResolveError> {
+        match self {
+            Self::Nothing => Ok(None),
+            Self::Incident(id) => triggers::incident_context(org, id).await.map(Some),
+            Self::Alert(alert) => Ok(Some(triggers::alert_context(alert, None))),
+        }
+    }
+
+    /// The run's `(incident_id, alert_id)`.
+    pub(crate) fn into_ids(self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::Nothing => (None, None),
+            Self::Incident(id) => (Some(id), None),
+            Self::Alert(alert) => (None, alert.id.map(|id| id.to_string())),
+        }
+    }
+}
+
 /// The one definition of the gate: `/config`, the router and every handler call this.
 pub fn autoresolve_on() -> bool {
     autoresolve_gate() == Gate::Open
@@ -315,13 +356,10 @@ pub async fn start_person_run(
     user_email: &str,
     goal: &str,
     connection_ids: &[String],
-    incident_id: Option<String>,
+    subject: RunSubject,
 ) -> Result<String, AutoResolveError> {
-    let home = match incident_id {
-        Some(id) => Some(incident::home_of(org, &id).await?),
-        None => None,
-    };
-    start_person_run_with(org, user_email, goal, connection_ids, home, None).await
+    let subject = subject.at_home(org).await?;
+    start_person_run_with(org, user_email, goal, connection_ids, subject, None).await
 }
 
 /// Unblock: a person's run on the block run's case that asks the AI to remove `value` from the
@@ -353,7 +391,7 @@ pub async fn start_unblock_run(
     });
     let goal = format!("Remove {value} from the block list: {}", reason.trim());
     let ids = run_connection_ids(&block)?;
-    let case = block.incident_id.clone();
+    let case = (block.incident_id.clone()).map_or(RunSubject::Nothing, RunSubject::Incident);
     start_person_run_with(org, user_email, &goal, &ids, case, Some(unblock)).await
 }
 
@@ -524,8 +562,8 @@ pub(crate) async fn transition(
 }
 
 /// Moves the run while in one of `from`; on `true` the caller runs [after_transition] post-commit.
-/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve for
-/// the same alert, or a second one no alert started.
+/// [AutoResolveError::RunInProgress] when it would make a second live run of its AutoResolve on
+/// the same alert, or a second one on no alert.
 pub(crate) async fn transition_with<C: ConnectionTrait>(
     conn: &C,
     org: &str,
@@ -564,8 +602,8 @@ pub(crate) async fn notify_run_changed(org: &str, run_id: &str, to: RunState) {
     slack::run_changed(org, run_id, to).await;
 }
 
-/// Inserts the run; `None` when its idempotency key started one, a run the same alert started
-/// for its AutoResolve has not ended, on any node, or a system run's security case is closed.
+/// Inserts the run; `None` when its idempotency key started one, a run of its AutoResolve on the
+/// same alert has not ended, on any node, or a system run's security case is closed.
 pub(crate) async fn record_run_with<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     new: NewRun,
@@ -847,7 +885,7 @@ async fn start_person_run_with(
     user_email: &str,
     goal: &str,
     connection_ids: &[String],
-    incident_id: Option<String>,
+    subject: RunSubject,
     unblock: Option<Value>,
 ) -> Result<String, AutoResolveError> {
     let source = Listable {
@@ -855,13 +893,11 @@ async fn start_person_run_with(
         permitted: crate::ai_chat::grants::permitted_toolsets(org, user_email, "LIST").await?,
     };
     let connections = validate_connections(&source, org, connection_ids, &HashMap::new()).await?;
-    let mut context = match &incident_id {
-        Some(id) => Some(triggers::incident_context(org, id).await?),
-        None => None,
-    };
+    let mut context = subject.context(org).await?;
     if let (Some(context), Some(unblock)) = (context.as_mut(), unblock) {
         context["unblock"] = unblock;
     }
+    let (incident_id, alert_id) = subject.into_ids();
     let started = start_run_for(
         org,
         goal,
@@ -874,7 +910,7 @@ async fn start_person_run_with(
         autoresolve_runs::new_run_id(),
         None,
         incident_id,
-        None,
+        alert_id,
     )
     .await?;
     started.ok_or_else(|| AutoResolveError::Db(anyhow::anyhow!("a new run id was already taken")))

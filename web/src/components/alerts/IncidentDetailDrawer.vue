@@ -201,6 +201,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <template v-if="incidentDetails">
           <OButton
+            v-if="autoResolveShown"
+            variant="outline"
+            size="sm"
+            icon-left="build"
+            data-test="incident-autoresolve-triage"
+            @click="triageWithAutoResolve"
+          >
+            {{
+              autoResolveLiveRunId
+                ? t("autoresolve.incident.viewRun")
+                : t("autoresolve.incident.triage")
+            }}
+          </OButton>
+          <OButton
             v-if="incidentDetails.status === 'open'"
             variant="primary"
             size="sm"
@@ -338,6 +352,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :incident-events="analysisCaseId ? null : rcaIncidentEvents"
               :from-case="rcaFromCase"
               :linked-cases="rcaLinkedCases"
+              :autoresolve-compose="autoResolveCompose"
               @trigger-rca="triggerRca"
               @cancel-rca="cancelRca"
               @view-run="viewRcaRun"
@@ -1294,6 +1309,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
   defineComponent,
+  nextTick,
   ref,
   watch,
   computed,
@@ -2096,6 +2112,38 @@ export default defineComponent({
     // J5: this routed page hands Ask to MainLayout; a new chat with the analysis attached.
     const askAboutRca = (payload: RcaAskPayload) => emit("sendToAiChat", payload);
 
+    // No answer means AutoResolve is off or refused the person, and then nothing of it is drawn.
+    const autoResolveShown = computed(() => !!autoresolveResponse.data.value);
+    const autoResolveLiveRunId = computed(() => {
+      const run = autoresolveResponse.data.value?.run;
+      return run?.live ? run.run_id : null;
+    });
+    const autoResolveCompose = ref(0);
+    const autoResolveComposeAsked = ref(false);
+    // The section mounts with the loaded incident's Analysis tab, so a request waits for both.
+    watch(
+      () => autoResolveComposeAsked.value && !loading.value && !!incidentDetails.value,
+      async (ready) => {
+        if (!ready) return;
+        autoResolveComposeAsked.value = false;
+        activeTab.value = "incidentAnalysis";
+        await nextTick();
+        autoResolveCompose.value++;
+      },
+    );
+    const triageWithAutoResolve = () => {
+      const runId = autoResolveLiveRunId.value;
+      if (!runId) {
+        autoResolveComposeAsked.value = true;
+        return;
+      }
+      void router.push({
+        name: "autoresolveRun",
+        params: { id: runId },
+        query: { org_identifier: incidentOrgId.value },
+      });
+    };
+
     // A run that starts or ends adds an AI event to the Activity timeline.
     watch([() => rcaSummary.value?.run_id, () => rcaSummary.value?.state], () => {
       timelineRefreshTrigger.value++;
@@ -2490,13 +2538,13 @@ export default defineComponent({
           if (incidentIdFromUrl.trim().length > 0) {
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
-            const { tab, ...restQuery } = router.currentRoute.value.query;
+            const { tab, autoresolve, ...restQuery } = router.currentRoute.value.query;
             // The page is reused across incidents, so another incident opens on the first tab.
             if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
-            if (tab !== undefined) {
-              if (isIncidentTab(tab)) {
-                activeTab.value = tab;
-              }
+            if (isIncidentTab(tab)) activeTab.value = tab;
+            // `?autoresolve=new` asks for the AutoResolve new-run box; it is consumed once, like `tab`.
+            if (autoresolve === "new") autoResolveComposeAsked.value = true;
+            if (tab !== undefined || autoresolve !== undefined) {
               void router.replace({ query: restQuery });
             }
             loadDetails(incidentIdFromUrl);
@@ -3079,6 +3127,10 @@ export default defineComponent({
       cancelRca,
       resumeRca,
       askAboutRca,
+      autoResolveShown,
+      autoResolveLiveRunId,
+      autoResolveCompose,
+      triageWithAutoResolve,
       isDarkMode,
       activeTab,
       tabOrder,

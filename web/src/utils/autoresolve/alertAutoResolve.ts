@@ -86,6 +86,16 @@ export const mayChangeThroughAll = (
   return saved.connections.every((c) => !c.removed && allowed.has(c.id));
 };
 
+/** The MCPs it still has that the person may not make changes through; a delete needs them all. */
+export const mcpsNotApprovable = (
+  saved: Pick<AutoResolveSaved, "connections">,
+  summary: Approvable,
+): string[] => {
+  if (!summary) return [];
+  const allowed = new Set(summary.connections.filter((c) => c.can_approve).map((c) => c.id));
+  return saved.connections.filter((c) => !c.removed && !allowed.has(c.id)).map((c) => c.name);
+};
+
 /** The saved AutoResolves the person may attach to this alert, which does not start them yet. */
 export const attachableSaved = (
   list: readonly AutoResolveSaved[],

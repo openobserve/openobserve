@@ -809,6 +809,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       v-bind="alertDoor(row, 'troubleshoot')"
                       appearance="menu-item"
                     />
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      triage
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row, 'triage')"
+                    />
                     <ODropdownItem
                       class="md:hidden"
                       :disabled="rowAnomalyLocked(row)"
