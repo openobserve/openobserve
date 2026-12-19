@@ -152,6 +152,7 @@ describe("routes and links", () => {
     expect(subTabFor("query_use_match_all", "logs")).toBe("index");
     expect(subTabFor("sensitive_field", "logs")).toBe("sensitive");
     expect(subTabFor("unused_stream", "metrics")).toBe("usage");
+    expect(subTabFor("mixed_signals", "traces")).toBe("usage");
   });
 
   it("quotes fields and values in the Logs filters", () => {

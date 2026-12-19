@@ -69,9 +69,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="`telemetry-advisor-banner-${banner.finding.kind}`"
       >
         <span class="font-medium">{{ banner.title }}</span>
-        {{ raw(banner.finding.evidence) }}
+        {{ banner.evidence }}
         <span v-if="banner.ignored" class="block">{{ banner.ignoredLine }}</span>
         <template #actions>
+          <OButton
+            v-if="banner.finding.kind === 'mixed_signals' && !banner.ignored"
+            variant="outline"
+            size="sm"
+            icon-left="alt-route"
+            data-test="telemetry-advisor-banner-split"
+            @click="openSplit(banner.finding)"
+          >
+            {{ t("telemetryAdvisor.actions.splitStream") }}
+          </OButton>
           <OButton
             v-if="dropTargetOf(banner.finding)"
             variant="outline"
@@ -156,6 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </div>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
+    <SplitMixedStreamDialog v-if="splitting" v-model:open="splitOpen" :finding="splitting" />
   </div>
 </template>
 
@@ -186,7 +197,9 @@ import {
 } from "@/services/telemetry_advisor.queries";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import SplitMixedStreamDialog from "./SplitMixedStreamDialog.vue";
 import { dropTargetOf, openDrop } from "./advisorRule";
+import { formatMixedSignalsEvidence } from "./advisorSplitPipeline";
 import AdvisorUsageTab from "./AdvisorUsageTab.vue";
 import AdvisorFieldsTab from "./AdvisorFieldsTab.vue";
 import AdvisorValuesTab from "./AdvisorValuesTab.vue";
@@ -222,7 +235,7 @@ const findingsQuery = useQuery(() =>
       stream_type: props.streamType,
       stream_name: props.stream,
       state: "all",
-      page_size: 2,
+      page_size: 3,
     }),
     { enabled: !!orgId.value },
   ),
@@ -261,11 +274,14 @@ const sub = computed<StreamSubTab>(() => {
 
 const banners = computed(() =>
   findings.value
-    .filter((f) => f.kind === "unused_stream" || f.kind === "field_count")
+    .filter(
+      (f) => f.kind === "unused_stream" || f.kind === "field_count" || f.kind === "mixed_signals",
+    )
     .map((finding) => ({
       finding,
       ignored: !!finding.ignore,
       title: t(`telemetryAdvisor.kind.${finding.kind}`),
+      evidence: formatMixedSignalsEvidence(finding, t),
       ignoredLine: finding.ignore
         ? t("telemetryAdvisor.detail.ignoredLine", {
             by: raw(finding.ignore.created_by),
@@ -281,6 +297,13 @@ const ignoreOpen = ref(false);
 const openIgnore = (finding: FindingView) => {
   ignoring.value = finding;
   ignoreOpen.value = true;
+};
+
+const splitting = ref<FindingView | null>(null);
+const splitOpen = ref(false);
+const openSplit = (finding: FindingView) => {
+  splitting.value = finding;
+  splitOpen.value = true;
 };
 
 async function restoreFinding(finding: FindingView) {

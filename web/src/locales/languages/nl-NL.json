@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "AI-observability",
+    "cutover": {
+      "banner": "Gegevens vóór {date} staan in {stream}",
+      "switchStream": "Overschakelen naar {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Traces per uur",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Substringzoekopdracht beoordelen",
       "query_use_match_all": "match_all beoordelen",
       "field_count": "Te veel velden",
-      "sensitive_field": "Gevoelig veld"
+      "sensitive_field": "Gevoelig veld",
+      "mixed_signals": "Gemengde signalen"
     },
     "rules": {
       "unused_stream": "Heeft gegevens ontvangen, en geen enkele query en geen enkel gecontroleerd opgeslagen object hebben de stream in het analysevenster gelezen",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Logs. Herhaalde LIKE- of ILIKE-substringfilters op een secundaire index wanneer de LIKE-optimizer uit staat",
       "query_use_match_all": "Logs. Herhaalde ILIKE-substringfilters op het enige full-textveld wanneer de LIKE-optimizer uit staat",
       "field_count": "Logs. Meer dan 500 velden",
-      "sensitive_field": "Ten minste 2% en ten minste 10 van de bemonsterde waarden van een veld komen overeen met één patroon"
+      "sensitive_field": "Ten minste 2% en ten minste 10 van de bemonsterde waarden van een veld komen overeen met één patroon",
+      "mixed_signals": "Traces. Gemarkeerd als AI-stream, minstens 1M spans in 24 u en minstens 75% van de spans zonder gen_ai_operation_name"
     },
     "actions": {
       "open": "Openen",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Bewaartermijn verkorten",
       "streamSettings": "Streaminstellingen",
       "openLogs": "Openen in Logs",
-      "drop": "Verwijderen…"
+      "drop": "Verwijderen…",
+      "splitStream": "Stream splitsen"
+    },
+    "split": {
+      "title": "GenAI-spans splitsen uit {stream}",
+      "step1": "Voorbeeld en doelstream",
+      "step2": "Routeringspipeline controleren",
+      "mixHeading": "Gedetecteerde 24-uurs spanverdeling in {stream}",
+      "totalSpans": "{spans} spans totaal · {volume}/dag",
+      "totalSpansCountOnly": "{spans} spans totaal",
+      "genAiShare": "{pct}% GenAI-spans ({spans} spans)",
+      "nonGenAiShare": "{pct}% niet-GenAI-spans ({spans} spans)",
+      "scanOverhead": "~{multiplier}× AI-query-scanoverhead",
+      "findingEvidence": "{nonGenaiPct}% van {total} spans in 24 u heeft geen gen_ai_operation_name ({genai} GenAI-spans)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% van {total} spans in 24 u heeft geen gen_ai_operation_name ({genai} GenAI-spans · ~{multiplier}× AI-query-scanoverhead)",
+      "targetStreamLabel": "Doel-tracestream",
+      "targetStreamHint": "Spans met gen_ai_operation_name worden naar {target} geleid; alle andere spans blijven in {source}.",
+      "targetInvalidError": "Voer een geldige streamnaam in (letters, cijfers, underscores, koppeltekens)",
+      "targetSameError": "Kies een doelstream die verschilt van de bronstream",
+      "targetReservedError": "Streamnamen die beginnen met _o2_ zijn gereserveerd",
+      "targetNonTracesError": "{target} bestaat al als {type}-stream. Kies een naam voor een tracestream.",
+      "existingTracesWarning": "Tracestream {target} bestaat al. Nieuwe GenAI-spans worden eraan toegevoegd.",
+      "existingPipelineWarning": "{stream} heeft al een realtime pipeline ({pipeline}). Bewerk deze in de Pipeline-editor om de splitsingstakken toe te voegen.",
+      "reviewPipeline": "Pipeline controleren",
+      "pipelineLabel": "Pipeline",
+      "sourceStreamLabel": "Bronstream",
+      "targetLabel": "Doelstream",
+      "routingBranches": "Automatisch gegenereerde routeringstakken",
+      "preservedSuffix": "behouden",
+      "preservedShare": "~{pct}% behouden",
+      "cutoverNotice": "Historische spans vóór de overgang blijven in {source}. Sessies en AI Insights tonen een link met één klik terug naar {source} voor eerdere perioden.",
+      "openPipelineEditor": "Openen in Pipeline-editor",
+      "confirmCreate": "Pipeline aanmaken",
+      "createdToast": "GenAI-spans worden gerouteerd van {source} naar {target}",
+      "failedBanner": "Kan splitsingspipeline niet aanmaken: {message}",
+      "lookupsFailed": "Kan bestaande streams en pipelines niet controleren. Probeer opnieuw voordat je een splitsingspipeline aanmaakt.",
+      "unknownError": "Onbekende fout"
     },
     "off": {
       "title": "Bekijk waar je telemetrievolume naartoe gaat",

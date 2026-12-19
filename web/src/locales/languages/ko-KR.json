@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "AI 옵저버빌리티",
+    "cutover": {
+      "banner": "{date} 이전 데이터는 {stream}에 있습니다",
+      "switchStream": "{stream}(으)로 전환"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "시간당 트레이스",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "부분 문자열 검색 검토",
       "query_use_match_all": "match_all 검토",
       "field_count": "필드가 너무 많음",
-      "sensitive_field": "민감 필드"
+      "sensitive_field": "민감 필드",
+      "mixed_signals": "혼합 신호"
     },
     "rules": {
       "unused_stream": "데이터를 수신했지만 분석 기간 동안 어떤 쿼리도, 확인된 저장 객체도 이를 읽지 않았습니다",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "로그. LIKE 최적화가 꺼져 있을 때 보조 인덱스에서 반복되는 LIKE 또는 ILIKE 부분 문자열 필터",
       "query_use_match_all": "로그. LIKE 최적화가 꺼져 있을 때 유일한 전체 텍스트 필드에서 반복되는 ILIKE 부분 문자열 필터",
       "field_count": "로그. 필드가 500개를 초과합니다",
-      "sensitive_field": "필드의 샘플링된 값 중 최소 2%이면서 최소 10개가 하나의 패턴과 일치합니다"
+      "sensitive_field": "필드의 샘플링된 값 중 최소 2%이면서 최소 10개가 하나의 패턴과 일치합니다",
+      "mixed_signals": "트레이스. AI 스트림으로 표시됨, 24시간 동안 스팬 100만 개 이상, 스팬의 75% 이상에 gen_ai_operation_name이 없음"
     },
     "actions": {
       "open": "열기",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "보존 기간 단축",
       "streamSettings": "스트림 설정",
       "openLogs": "로그에서 열기",
-      "drop": "삭제…"
+      "drop": "삭제…",
+      "splitStream": "스트림 분할"
+    },
+    "split": {
+      "title": "{stream}에서 GenAI 스팬 분할",
+      "step1": "미리보기 및 대상 스트림",
+      "step2": "라우팅 파이프라인 검토",
+      "mixHeading": "{stream}에서 감지된 24시간 스팬 비율",
+      "totalSpans": "총 {spans} 스팬 · {volume}/일",
+      "totalSpansCountOnly": "총 {spans} 스팬",
+      "genAiShare": "GenAI 스팬 {pct}% ({spans} 스팬)",
+      "nonGenAiShare": "비 GenAI 스팬 {pct}% ({spans} 스팬)",
+      "scanOverhead": "AI 쿼리 스캔 오버헤드 약 {multiplier}×",
+      "findingEvidence": "24시간 {total} 스팬 중 {nonGenaiPct}%에 gen_ai_operation_name이 없습니다 ({genai} GenAI 스팬)",
+      "findingEvidenceWithOverhead": "24시간 {total} 스팬 중 {nonGenaiPct}%에 gen_ai_operation_name이 없습니다 ({genai} GenAI 스팬 · AI 쿼리 스캔 오버헤드 약 {multiplier}×)",
+      "targetStreamLabel": "대상 트레이스 스트림",
+      "targetStreamHint": "gen_ai_operation_name이 있는 스팬은 {target}(으)로 라우팅되고 나머지는 {source}에 유지됩니다.",
+      "targetInvalidError": "유효한 스트림 이름을 입력하세요 (영문자, 숫자, 밑줄, 하이픈)",
+      "targetSameError": "원본 스트림과 다른 대상 스트림을 선택하세요",
+      "targetReservedError": "_o2_(으)로 시작하는 스트림 이름은 예약되어 있습니다",
+      "targetNonTracesError": "{target}은(는) 이미 {type} 스트림으로 존재합니다. 트레이스 스트림 이름을 선택하세요.",
+      "existingTracesWarning": "트레이스 스트림 {target}이(가) 이미 존재합니다. 새 GenAI 스팬이 여기에 추가됩니다.",
+      "existingPipelineWarning": "{stream}에 이미 실시간 파이프라인({pipeline})이 있습니다. 분할 분기를 추가하려면 파이프라인 편집기에서 편집하세요.",
+      "reviewPipeline": "파이프라인 검토",
+      "pipelineLabel": "파이프라인",
+      "sourceStreamLabel": "원본 스트림",
+      "targetLabel": "대상 스트림",
+      "routingBranches": "자동 생성된 라우팅 분기",
+      "preservedSuffix": "유지됨",
+      "preservedShare": "약 {pct}% 유지됨",
+      "cutoverNotice": "전환 이전의 과거 스팬은 {source}에 유지됩니다. 세션과 AI Insights에서 이전 기간에 대해 {source}(으)로 바로 전환할 수 있는 링크가 표시됩니다.",
+      "openPipelineEditor": "파이프라인 편집기에서 열기",
+      "confirmCreate": "파이프라인 생성",
+      "createdToast": "{source}에서 {target}(으)로 GenAI 스팬 라우팅 중",
+      "failedBanner": "분할 파이프라인을 생성할 수 없습니다: {message}",
+      "lookupsFailed": "기존 스트림과 파이프라인을 확인할 수 없습니다. 분할 파이프라인을 생성하기 전에 다시 시도하세요.",
+      "unknownError": "알 수 없는 오류"
     },
     "off": {
       "title": "텔레메트리 볼륨이 어디로 가는지 확인하세요",

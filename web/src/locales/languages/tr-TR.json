@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "LLM Gözlemlenebilirlik",
+    "cutover": {
+      "banner": "{date} tarihinden önceki veriler {stream} akışında",
+      "switchStream": "{stream} akışına geç"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "İz / saat",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Alt dize aramasını inceleyin",
       "query_use_match_all": "match_all'ı inceleyin",
       "field_count": "Çok fazla alan",
-      "sensitive_field": "Hassas alan"
+      "sensitive_field": "Hassas alan",
+      "mixed_signals": "Karışık sinyaller"
     },
     "rules": {
       "unused_stream": "Veri aldı; analiz penceresinde ne bir sorgu ne de denetlenen bir kayıtlı nesne tarafından okundu",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Günlükler. LIKE iyileştiricisi kapalıyken ikincil bir dizinde tekrarlanan LIKE veya ILIKE alt dize filtreleri",
       "query_use_match_all": "Günlükler. LIKE iyileştiricisi kapalıyken tek tam metin alanında tekrarlanan ILIKE alt dize filtreleri",
       "field_count": "Günlükler. 500'den fazla alan",
-      "sensitive_field": "Bir alanın örneklenen değerlerinin en az %2'si ve en az 10'u bir desenle eşleşiyor"
+      "sensitive_field": "Bir alanın örneklenen değerlerinin en az %2'si ve en az 10'u bir desenle eşleşiyor",
+      "mixed_signals": "İzler. AI akışı olarak işaretli, 24 saatte en az 1M span ve spanların en az %75'inde gen_ai_operation_name yok"
     },
     "actions": {
       "open": "Aç",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Saklama süresini kısalt",
       "streamSettings": "Akış ayarları",
       "openLogs": "Günlüklerde aç",
-      "drop": "Bırak…"
+      "drop": "Bırak…",
+      "splitStream": "Akışı böl"
+    },
+    "split": {
+      "title": "{stream} akışından GenAI spanlarını ayır",
+      "step1": "Önizleme ve hedef akış",
+      "step2": "Yönlendirme hattını incele",
+      "mixHeading": "{stream} içinde algılanan 24 saatlik span dağılımı",
+      "totalSpans": "Toplam {spans} span · {volume}/gün",
+      "totalSpansCountOnly": "Toplam {spans} span",
+      "genAiShare": "%{pct} GenAI span ({spans} span)",
+      "nonGenAiShare": "%{pct} GenAI dışı span ({spans} span)",
+      "scanOverhead": "~{multiplier}× AI sorgu tarama yükü",
+      "findingEvidence": "24 saatteki {total} spanın %{nonGenaiPct} kadarı gen_ai_operation_name taşımıyor ({genai} GenAI span)",
+      "findingEvidenceWithOverhead": "24 saatteki {total} spanın %{nonGenaiPct} kadarı gen_ai_operation_name taşımıyor ({genai} GenAI span · ~{multiplier}× AI sorgu tarama yükü)",
+      "targetStreamLabel": "Hedef iz akışı",
+      "targetStreamHint": "gen_ai_operation_name içeren spanlar {target} akışına yönlendirilir; diğer tüm spanlar {source} akışında kalır.",
+      "targetInvalidError": "Geçerli bir akış adı girin (harfler, rakamlar, alt çizgiler, tireler)",
+      "targetSameError": "Kaynak akıştan farklı bir hedef akış seçin",
+      "targetReservedError": "_o2_ ile başlayan akış adları ayrılmıştır",
+      "targetNonTracesError": "{target} zaten bir {type} akışı olarak mevcut. Bir iz akışı adı seçin.",
+      "existingTracesWarning": "{target} iz akışı zaten mevcut. Yeni GenAI spanları buna eklenecek.",
+      "existingPipelineWarning": "{stream} akışında zaten gerçek zamanlı bir hat var ({pipeline}). Bölme dallarını eklemek için Hat Düzenleyicisinde düzenleyin.",
+      "reviewPipeline": "Hattı incele",
+      "pipelineLabel": "Hat",
+      "sourceStreamLabel": "Kaynak akış",
+      "targetLabel": "Hedef akış",
+      "routingBranches": "Otomatik oluşturulan yönlendirme dalları",
+      "preservedSuffix": "korundu",
+      "preservedShare": "~%{pct} korundu",
+      "cutoverNotice": "Geçişten önceki geçmiş spanlar {source} akışında kalır. Oturumlar ve AI Insights, önceki aralıklar için {source} akışına tek tıkla bağlantı gösterir.",
+      "openPipelineEditor": "Hat Düzenleyicisinde aç",
+      "confirmCreate": "Hat oluştur",
+      "createdToast": "GenAI spanları {source} akışından {target} akışına yönlendiriliyor",
+      "failedBanner": "Bölme hattı oluşturulamadı: {message}",
+      "lookupsFailed": "Mevcut akışlar ve hatlar doğrulanamadı. Bölme hattı oluşturmadan önce tekrar deneyin.",
+      "unknownError": "Bilinmeyen hata"
     },
     "off": {
       "title": "Telemetri hacminizin nereye gittiğini görün",

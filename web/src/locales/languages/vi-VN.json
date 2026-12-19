@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "Khả năng quan sát AI",
+    "cutover": {
+      "banner": "Dữ liệu trước {date} nằm trong {stream}",
+      "switchStream": "Chuyển sang {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Trace / giờ",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Xem xét tìm kiếm chuỗi con",
       "query_use_match_all": "Xem xét match_all",
       "field_count": "Quá nhiều trường",
-      "sensitive_field": "Trường nhạy cảm"
+      "sensitive_field": "Trường nhạy cảm",
+      "mixed_signals": "Tín hiệu hỗn hợp"
     },
     "rules": {
       "unused_stream": "Có nhận dữ liệu, nhưng không truy vấn nào và không đối tượng đã lưu nào được kiểm tra đọc đến nó trong khoảng thời gian phân tích",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Nhật ký. Bộ lọc chuỗi con LIKE hoặc ILIKE lặp lại trên chỉ mục thứ cấp khi trình tối ưu LIKE tắt",
       "query_use_match_all": "Nhật ký. Bộ lọc chuỗi con ILIKE lặp lại trên trường toàn văn duy nhất khi trình tối ưu LIKE tắt",
       "field_count": "Nhật ký. Hơn 500 trường",
-      "sensitive_field": "Ít nhất 2% và ít nhất 10 giá trị lấy mẫu của một trường khớp với cùng một mẫu"
+      "sensitive_field": "Ít nhất 2% và ít nhất 10 giá trị lấy mẫu của một trường khớp với cùng một mẫu",
+      "mixed_signals": "Traces. Được đánh dấu là stream AI, ít nhất 1M span trong 24 giờ và ít nhất 75% span không có gen_ai_operation_name"
     },
     "actions": {
       "open": "Mở",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Rút ngắn thời gian lưu trữ",
       "streamSettings": "Cài đặt stream",
       "openLogs": "Mở trong Nhật ký",
-      "drop": "Loại bỏ…"
+      "drop": "Loại bỏ…",
+      "splitStream": "Tách stream"
+    },
+    "split": {
+      "title": "Tách span GenAI khỏi {stream}",
+      "step1": "Xem trước và stream đích",
+      "step2": "Xem lại pipeline định tuyến",
+      "mixHeading": "Tỷ lệ span trong 24 giờ được phát hiện ở {stream}",
+      "totalSpans": "Tổng {spans} span · {volume}/ngày",
+      "totalSpansCountOnly": "Tổng {spans} span",
+      "genAiShare": "{pct}% span GenAI ({spans} span)",
+      "nonGenAiShare": "{pct}% span không phải GenAI ({spans} span)",
+      "scanOverhead": "~{multiplier}× chi phí quét truy vấn AI",
+      "findingEvidence": "{nonGenaiPct}% trong {total} span trong 24 giờ không có gen_ai_operation_name ({genai} span GenAI)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% trong {total} span trong 24 giờ không có gen_ai_operation_name ({genai} span GenAI · ~{multiplier}× chi phí quét truy vấn AI)",
+      "targetStreamLabel": "Stream traces đích",
+      "targetStreamHint": "Span có gen_ai_operation_name được định tuyến sang {target}; tất cả span khác giữ nguyên trong {source}.",
+      "targetInvalidError": "Nhập tên stream hợp lệ (chữ cái, chữ số, dấu gạch dưới, dấu gạch ngang)",
+      "targetSameError": "Chọn stream đích khác với stream nguồn",
+      "targetReservedError": "Tên stream bắt đầu bằng _o2_ là tên dành riêng",
+      "targetNonTracesError": "{target} đã tồn tại dưới dạng stream {type}. Hãy chọn tên stream traces.",
+      "existingTracesWarning": "Stream traces {target} đã tồn tại. Span GenAI mới sẽ được ghi thêm vào đó.",
+      "existingPipelineWarning": "{stream} đã có pipeline thời gian thực ({pipeline}). Chỉnh sửa trong Trình chỉnh sửa Pipeline để thêm nhánh tách.",
+      "reviewPipeline": "Xem lại pipeline",
+      "pipelineLabel": "Pipeline",
+      "sourceStreamLabel": "Stream nguồn",
+      "targetLabel": "Stream đích",
+      "routingBranches": "Nhánh định tuyến được tạo tự động",
+      "preservedSuffix": "được giữ lại",
+      "preservedShare": "~{pct}% được giữ lại",
+      "cutoverNotice": "Các span lịch sử trước thời điểm chuyển đổi vẫn ở trong {source}. Phiên và AI Insights hiển thị liên kết một lần nhấp quay lại {source} cho khoảng thời gian trước đó.",
+      "openPipelineEditor": "Mở trong Trình chỉnh sửa Pipeline",
+      "confirmCreate": "Tạo pipeline",
+      "createdToast": "Đang định tuyến span GenAI từ {source} sang {target}",
+      "failedBanner": "Không thể tạo pipeline tách: {message}",
+      "lookupsFailed": "Không thể kiểm tra các stream và pipeline hiện có. Hãy thử lại trước khi tạo pipeline tách.",
+      "unknownError": "Lỗi không xác định"
     },
     "off": {
       "title": "Xem khối lượng telemetry của bạn phân bổ ở đâu",

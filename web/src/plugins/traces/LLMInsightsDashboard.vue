@@ -139,6 +139,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </AiScopeBar>
 
+    <AiStreamCutoverBanner
+      v-if="availableStreams.length > 0 && scopeReady && !compareMode && effectiveStream"
+      :stream="effectiveStream"
+      :start-time="startTime"
+      data-test="llm-insights"
+      @switch-stream="onSwitchToCutoverStream"
+    />
+
     <div v-if="largeStreamBytes !== null && scopeReady && !compareMode" class="px-page-edge pt-2">
       <OBanner
         variant="warning"
@@ -628,6 +636,7 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
 import type { EmptyStateAction } from "@/lib/core/EmptyState/presets";
 import AiNoAgentIdentityBanner from "@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue";
+import AiStreamCutoverBanner from "@/enterprise/components/AIObservability/AiStreamCutoverBanner.vue";
 import AiAgentsLoadError from "@/enterprise/components/AIObservability/AiAgentsLoadError.vue";
 import { readPrefill } from "@/components/login/firstSourceOptions";
 import {
@@ -1938,6 +1947,13 @@ function onFilterModeChange(mode: boolean | AcceptableValue | AcceptableValue[])
 
 function onStreamChange() {
   loadInsights();
+}
+
+function onSwitchToCutoverStream(sourceStream: string) {
+  filterMode.value = "stream";
+  modeExplicit.value = true;
+  activeStream.value = sourceStream;
+  onStreamChange();
 }
 
 // Agent selection now flows through the Env→Agent→Version cascade: changing any

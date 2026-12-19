@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "Наблюдаемость ИИ",
+    "cutover": {
+      "banner": "Данные до {date} находятся в потоке {stream}",
+      "switchStream": "Переключиться на {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Трейсов / час",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Проверить поиск по подстроке",
       "query_use_match_all": "Проверить match_all",
       "field_count": "Слишком много полей",
-      "sensitive_field": "Чувствительное поле"
+      "sensitive_field": "Чувствительное поле",
+      "mixed_signals": "Смешанные сигналы"
     },
     "rules": {
       "unused_stream": "Получал данные, но ни один запрос и ни один проверенный сохранённый объект не читали его в окне анализа",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Логи. Повторяющиеся фильтры по подстроке LIKE или ILIKE по вторичному индексу при отключённом оптимизаторе LIKE",
       "query_use_match_all": "Логи. Повторяющиеся фильтры по подстроке ILIKE по единственному полнотекстовому полю при отключённом оптимизаторе LIKE",
       "field_count": "Логи. Более 500 полей",
-      "sensitive_field": "Не менее 2% и не менее 10 выборочных значений поля соответствуют одному шаблону"
+      "sensitive_field": "Не менее 2% и не менее 10 выборочных значений поля соответствуют одному шаблону",
+      "mixed_signals": "Трейсы. Помечен как поток AI, не менее 1M спанов за 24 ч и не менее 75% спанов без gen_ai_operation_name"
     },
     "actions": {
       "open": "Открыть",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Сократить срок хранения",
       "streamSettings": "Настройки потока",
       "openLogs": "Открыть в логах",
-      "drop": "Отбросить…"
+      "drop": "Отбросить…",
+      "splitStream": "Разделить поток"
+    },
+    "split": {
+      "title": "Выделить GenAI-спаны из {stream}",
+      "step1": "Предпросмотр и целевой поток",
+      "step2": "Проверка пайплайна маршрутизации",
+      "mixHeading": "Обнаруженный состав спанов за 24 ч в {stream}",
+      "totalSpans": "Всего спанов: {spans} · {volume}/день",
+      "totalSpansCountOnly": "Всего спанов: {spans}",
+      "genAiShare": "{pct}% GenAI-спанов ({spans} спанов)",
+      "nonGenAiShare": "{pct}% обычных спанов ({spans} спанов)",
+      "scanOverhead": "~{multiplier}× избыточное сканирование для AI-запросов",
+      "findingEvidence": "{nonGenaiPct}% из {total} спанов за 24 ч не содержат gen_ai_operation_name ({genai} GenAI-спанов)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% из {total} спанов за 24 ч не содержат gen_ai_operation_name ({genai} GenAI-спанов · ~{multiplier}× избыточное сканирование для AI-запросов)",
+      "targetStreamLabel": "Целевой поток трейсов",
+      "targetStreamHint": "Спаны с gen_ai_operation_name направляются в {target}; остальные остаются в {source}.",
+      "targetInvalidError": "Введите корректное имя потока (буквы, цифры, подчёркивания, дефисы)",
+      "targetSameError": "Выберите целевой поток, отличный от исходного",
+      "targetReservedError": "Имена потоков с префиксом _o2_ зарезервированы",
+      "targetNonTracesError": "{target} уже существует как поток {type}. Выберите имя потока трейсов.",
+      "existingTracesWarning": "Поток трейсов {target} уже существует. Новые GenAI-спаны будут добавляться в него.",
+      "existingPipelineWarning": "Для {stream} уже настроен пайплайн реального времени ({pipeline}). Отредактируйте его в редакторе пайплайнов, чтобы добавить ветки разделения.",
+      "reviewPipeline": "Проверить пайплайн",
+      "pipelineLabel": "Пайплайн",
+      "sourceStreamLabel": "Исходный поток",
+      "targetLabel": "Целевой поток",
+      "routingBranches": "Автоматически созданные ветки маршрутизации",
+      "preservedSuffix": "сохраняется",
+      "preservedShare": "~{pct}% сохраняется",
+      "cutoverNotice": "Исторические спаны до переключения остаются в {source}. В Сессиях и AI Insights отображается ссылка в один клик на {source} для более ранних периодов.",
+      "openPipelineEditor": "Открыть в редакторе пайплайнов",
+      "confirmCreate": "Создать пайплайн",
+      "createdToast": "GenAI-спаны маршрутизируются из {source} в {target}",
+      "failedBanner": "Не удалось создать пайплайн разделения: {message}",
+      "lookupsFailed": "Не удалось проверить существующие потоки и пайплайны. Повторите попытку перед созданием пайплайна разделения.",
+      "unknownError": "Неизвестная ошибка"
     },
     "off": {
       "title": "Узнайте, куда уходит объём вашей телеметрии",

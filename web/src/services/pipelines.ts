@@ -1,10 +1,11 @@
+import type { AxiosRequestConfig } from "axios";
 import http from "./http";
 import analytics from "./product_analytics";
 
 const pipelines = {
-  getPipelines: (org_identifier: string) => {
+  getPipelines: (org_identifier: string, requestConfig?: AxiosRequestConfig) => {
     const url = `/api/${org_identifier}/pipelines`;
-    return http().get(url);
+    return requestConfig ? http().get(url, requestConfig) : http().get(url);
   },
 
   getPipelineHistory: (org_identifier: string, params: Record<string, string>) => {

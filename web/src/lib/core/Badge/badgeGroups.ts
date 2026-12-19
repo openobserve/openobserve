@@ -201,6 +201,7 @@ export const BADGE_GROUPS = {
       },
       fieldcount: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.field_count" },
       sensitivefield: { variant: "error-soft", labelKey: "telemetryAdvisor.kind.sensitive_field" },
+      mixedsignals: { variant: "purple-soft", labelKey: "telemetryAdvisor.kind.mixed_signals" },
     },
     fallback: { variant: "default-soft" },
   },

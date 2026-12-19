@@ -21879,6 +21879,10 @@
   },
   "aiObservability": {
     "title": "AI 可觀測性",
+    "cutover": {
+      "banner": "{date} 之前的資料位於 {stream}",
+      "switchStream": "切換至 {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "追蹤 / 小時",
@@ -42211,7 +42215,8 @@
       "query_use_str_match": "檢視子字串搜尋",
       "query_use_match_all": "檢視 match_all",
       "field_count": "欄位過多",
-      "sensitive_field": "敏感欄位"
+      "sensitive_field": "敏感欄位",
+      "mixed_signals": "混合訊號"
     },
     "rules": {
       "unused_stream": "在分析期間內收到資料，但沒有任何查詢或已檢查的已儲存物件讀取它",
@@ -42222,7 +42227,8 @@
       "query_use_str_match": "日誌。當 LIKE 最佳化工具關閉時，在次要索引上重複使用 LIKE 或 ILIKE 子字串篩選條件",
       "query_use_match_all": "日誌。當 LIKE 最佳化工具關閉時，在唯一的全文欄位上重複使用 ILIKE 子字串篩選條件",
       "field_count": "日誌。欄位超過 500 個",
-      "sensitive_field": "欄位的取樣值中至少有 2% 且不少於 10 個符合同一模式"
+      "sensitive_field": "欄位的取樣值中至少有 2% 且不少於 10 個符合同一模式",
+      "mixed_signals": "追蹤。已標記為 AI 串流，24 小時內至少 100 萬筆 span，且至少 75% 的 span 不含 gen_ai_operation_name"
     },
     "actions": {
       "open": "開啟",
@@ -42231,7 +42237,43 @@
       "shortenRetention": "縮短保留期",
       "streamSettings": "串流設定",
       "openLogs": "在日誌中開啟",
-      "drop": "捨棄…"
+      "drop": "捨棄…",
+      "splitStream": "拆分串流"
+    },
+    "split": {
+      "title": "從 {stream} 拆分 GenAI span",
+      "step1": "預覽與目標串流",
+      "step2": "檢視路由管線",
+      "mixHeading": "{stream} 中偵測到的 24 小時 span 占比",
+      "totalSpans": "共 {spans} 筆 span · {volume}/天",
+      "totalSpansCountOnly": "共 {spans} 筆 span",
+      "genAiShare": "{pct}% GenAI span（{spans} 筆）",
+      "nonGenAiShare": "{pct}% 非 GenAI span（{spans} 筆）",
+      "scanOverhead": "約 {multiplier}× AI 查詢掃描負擔",
+      "findingEvidence": "24 小時內 {total} 筆 span 中有 {nonGenaiPct}% 不含 gen_ai_operation_name（{genai} 筆 GenAI span）",
+      "findingEvidenceWithOverhead": "24 小時內 {total} 筆 span 中有 {nonGenaiPct}% 不含 gen_ai_operation_name（{genai} 筆 GenAI span · 約 {multiplier}× AI 查詢掃描負擔）",
+      "targetStreamLabel": "目標追蹤串流",
+      "targetStreamHint": "包含 gen_ai_operation_name 的 span 會路由至 {target}；其餘 span 保留在 {source}。",
+      "targetInvalidError": "請輸入有效的串流名稱（字母、數字、底線、連字號）",
+      "targetSameError": "請選擇與來源串流不同的目標串流",
+      "targetReservedError": "以 _o2_ 開頭的串流名稱為系統保留名稱",
+      "targetNonTracesError": "{target} 已作為 {type} 串流存在。請選擇追蹤串流名稱。",
+      "existingTracesWarning": "追蹤串流 {target} 已存在。新的 GenAI span 將附加至其中。",
+      "existingPipelineWarning": "{stream} 已有即時管線（{pipeline}）。請在管線編輯器中編輯以加入拆分分支。",
+      "reviewPipeline": "檢視管線",
+      "pipelineLabel": "管線",
+      "sourceStreamLabel": "來源串流",
+      "targetLabel": "目標串流",
+      "routingBranches": "自動產生的路由分支",
+      "preservedSuffix": "保留",
+      "preservedShare": "約 {pct}% 保留",
+      "cutoverNotice": "切換前的歷史 span 仍保留在 {source}。工作階段與 AI Insights 會為較早的時間範圍顯示一鍵切回 {source} 的連結。",
+      "openPipelineEditor": "在管線編輯器中開啟",
+      "confirmCreate": "建立管線",
+      "createdToast": "正在將 GenAI span 從 {source} 路由至 {target}",
+      "failedBanner": "無法建立拆分管線：{message}",
+      "lookupsFailed": "無法驗證現有的串流與管線。請在建立拆分管線前重試。",
+      "unknownError": "未知錯誤"
     },
     "off": {
       "title": "查看您的遙測資料量流向",

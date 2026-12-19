@@ -19,10 +19,15 @@ import pipelines from "./pipelines";
 import { pipelineKeys } from "./pipelines.querykeys";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 
-export const pipelinesQuery = (org: string) =>
+export const pipelinesQuery = (org: string, opts?: { silentForbidden?: boolean }) =>
   queryOptions({
     queryKey: pipelineKeys.list(org),
-    queryFn: async (): Promise<any[]> => (await pipelines.getPipelines(org)).data?.list ?? [],
+    queryFn: async (): Promise<any[]> =>
+      (
+        await (opts?.silentForbidden
+          ? pipelines.getPipelines(org, { silentForbidden: true })
+          : pipelines.getPipelines(org))
+      ).data?.list ?? [],
     staleTime: NORMAL_STALE_TIME,
   });
 

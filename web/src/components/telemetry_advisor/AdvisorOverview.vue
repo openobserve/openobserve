@@ -79,7 +79,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorTarget :finding="row" />
       </template>
       <template #cell-evidence="{ row }">
-        {{ raw(row.evidence) }}
+        {{ formatMixedSignalsEvidence(row, t) }}
       </template>
       <template #cell-volume="{ row }">
         <span :class="row.est_bytes_per_day > 0 ? '' : 'text-text-muted'">
@@ -102,6 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </OTable>
     <AdvisorIgnoreDialog v-if="ignoring" v-model:open="ignoreOpen" :finding="ignoring" />
+    <SplitMixedStreamDialog v-if="splitting" v-model:open="splitOpen" :finding="splitting" />
   </div>
 </template>
 
@@ -130,9 +131,11 @@ import {
 } from "@/services/telemetry_advisor";
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
+import SplitMixedStreamDialog from "./SplitMixedStreamDialog.vue";
 import AdvisorTarget from "./AdvisorTarget.vue";
 import { streamLocation, streamSettingsLocation, subTabFor } from "./advisorRoute";
 import { dropTargetOf, openDrop } from "./advisorRule";
+import { formatMixedSignalsEvidence } from "./advisorSplitPipeline";
 import { useAdvisorSort } from "./useAdvisorSort";
 
 const PAGE_SIZES = [20, 50, 100];
@@ -197,7 +200,20 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
 
 const ignoring = ref<FindingView | null>(null);
 const ignoreOpen = ref(false);
+const splitting = ref<FindingView | null>(null);
+const splitOpen = ref(false);
 const rowActions = computed(() => [
+  {
+    id: "split",
+    label: t("telemetryAdvisor.actions.splitStream"),
+    icon: "alt-route" as const,
+    inline: true,
+    visible: (row: FindingView) => row.kind === "mixed_signals",
+    onSelect: (row: FindingView) => {
+      splitting.value = row;
+      splitOpen.value = true;
+    },
+  },
   {
     id: "open",
     label: t("telemetryAdvisor.actions.open"),

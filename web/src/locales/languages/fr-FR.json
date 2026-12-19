@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "Observabilité de l'IA",
+    "cutover": {
+      "banner": "Les données antérieures au {date} se trouvent dans {stream}",
+      "switchStream": "Basculer vers {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Traces / heure",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Examiner la recherche de sous-chaîne",
       "query_use_match_all": "Examiner match_all",
       "field_count": "Trop de champs",
-      "sensitive_field": "Champ sensible"
+      "sensitive_field": "Champ sensible",
+      "mixed_signals": "Signaux mixtes"
     },
     "rules": {
       "unused_stream": "A reçu des données, et aucune requête ni aucun objet enregistré vérifié ne l'a lu dans la fenêtre d'analyse.",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Logs. Filtres de sous-chaîne LIKE ou ILIKE répétés sur un index secondaire lorsque l’optimiseur LIKE est désactivé",
       "query_use_match_all": "Logs. Filtres de sous-chaîne ILIKE répétés sur le seul champ plein texte lorsque l’optimiseur LIKE est désactivé",
       "field_count": "Logs. Plus de 500 champs",
-      "sensitive_field": "Au moins 2 % et au moins 10 des valeurs échantillonnées d'un champ correspondent à un même motif."
+      "sensitive_field": "Au moins 2 % et au moins 10 des valeurs échantillonnées d'un champ correspondent à un même motif.",
+      "mixed_signals": "Traces. Marqué comme flux AI, au moins 1 M de spans en 24 h et au moins 75 % des spans sans gen_ai_operation_name"
     },
     "actions": {
       "open": "Ouvrir",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Réduire la rétention",
       "streamSettings": "Paramètres du flux",
       "openLogs": "Ouvrir dans Logs",
-      "drop": "Écarter…"
+      "drop": "Écarter…",
+      "splitStream": "Séparer le flux"
+    },
+    "split": {
+      "title": "Séparer les spans GenAI de {stream}",
+      "step1": "Aperçu et flux cible",
+      "step2": "Vérifier le pipeline de routage",
+      "mixHeading": "Répartition des spans sur 24 h détectée dans {stream}",
+      "totalSpans": "{spans} spans au total · {volume}/jour",
+      "totalSpansCountOnly": "{spans} spans au total",
+      "genAiShare": "{pct} % spans GenAI ({spans} spans)",
+      "nonGenAiShare": "{pct} % spans non-GenAI ({spans} spans)",
+      "scanOverhead": "~{multiplier}× surcoût de balayage des requêtes AI",
+      "findingEvidence": "{nonGenaiPct} % des {total} spans sur 24 h ne portent pas gen_ai_operation_name ({genai} spans GenAI)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct} % des {total} spans sur 24 h ne portent pas gen_ai_operation_name ({genai} spans GenAI · ~{multiplier}× surcoût de balayage des requêtes AI)",
+      "targetStreamLabel": "Flux de traces cible",
+      "targetStreamHint": "Les spans avec gen_ai_operation_name sont routés vers {target} ; tous les autres restent dans {source}.",
+      "targetInvalidError": "Saisissez un nom de flux valide (lettres, chiffres, tirets bas, tirets)",
+      "targetSameError": "Choisissez un flux cible différent du flux source",
+      "targetReservedError": "Les noms de flux commençant par _o2_ sont réservés",
+      "targetNonTracesError": "{target} existe déjà en tant que flux {type}. Choisissez un nom de flux de traces.",
+      "existingTracesWarning": "Le flux de traces {target} existe déjà. Les nouveaux spans GenAI y seront ajoutés.",
+      "existingPipelineWarning": "{stream} dispose déjà d'un pipeline temps réel ({pipeline}). Modifiez-le dans l'éditeur de pipelines pour ajouter les branches de séparation.",
+      "reviewPipeline": "Vérifier le pipeline",
+      "pipelineLabel": "Pipeline",
+      "sourceStreamLabel": "Flux source",
+      "targetLabel": "Flux cible",
+      "routingBranches": "Branches de routage générées automatiquement",
+      "preservedSuffix": "conservé",
+      "preservedShare": "~{pct} % conservé",
+      "cutoverNotice": "Les spans historiques antérieurs à la bascule restent dans {source}. Sessions et AI Insights affichent un lien direct vers {source} pour les périodes antérieures.",
+      "openPipelineEditor": "Ouvrir dans l'éditeur de pipelines",
+      "confirmCreate": "Créer le pipeline",
+      "createdToast": "Routage des spans GenAI de {source} vers {target}",
+      "failedBanner": "Impossible de créer le pipeline de séparation : {message}",
+      "lookupsFailed": "Impossible de vérifier les flux et pipelines existants. Réessayez avant de créer un pipeline de séparation.",
+      "unknownError": "Erreur inconnue"
     },
     "off": {
       "title": "Voyez où va le volume de votre télémétrie",

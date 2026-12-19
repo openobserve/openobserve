@@ -21884,6 +21884,10 @@
   },
   "aiObservability": {
     "title": "LLM Beobachtbarkeit",
+    "cutover": {
+      "banner": "Daten vor {date} befinden sich in {stream}",
+      "switchStream": "Zu {stream} wechseln"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Traces / Stunde",
@@ -42216,7 +42220,8 @@
       "query_use_str_match": "Teilstringsuche prüfen",
       "query_use_match_all": "match_all prüfen",
       "field_count": "Zu viele Felder",
-      "sensitive_field": "Sensibles Feld"
+      "sensitive_field": "Sensibles Feld",
+      "mixed_signals": "Gemischte Signale"
     },
     "rules": {
       "unused_stream": "Empfängt Daten, und keine Abfrage und kein geprüftes gespeichertes Objekt hat ihn im Analysefenster gelesen",
@@ -42227,7 +42232,8 @@
       "query_use_str_match": "Logs. Wiederholte LIKE- oder ILIKE-Teilstringfilter auf einem Sekundärindex, wenn der LIKE-Optimierer deaktiviert ist",
       "query_use_match_all": "Logs. Wiederholte ILIKE-Teilstringfilter auf dem einzigen Volltextfeld, wenn der LIKE-Optimierer deaktiviert ist",
       "field_count": "Logs. Mehr als 500 Felder",
-      "sensitive_field": "Mindestens 2 % und mindestens 10 der gesampelten Werte eines Feldes passen auf ein Muster"
+      "sensitive_field": "Mindestens 2 % und mindestens 10 der gesampelten Werte eines Feldes passen auf ein Muster",
+      "mixed_signals": "Traces. Als AI-Stream markiert, mindestens 1 Mio. Spans in 24 h und mindestens 75 % der Spans ohne gen_ai_operation_name"
     },
     "actions": {
       "open": "Öffnen",
@@ -42236,7 +42242,43 @@
       "shortenRetention": "Aufbewahrung verkürzen",
       "streamSettings": "Stream-Einstellungen",
       "openLogs": "In Logs öffnen",
-      "drop": "Verwerfen…"
+      "drop": "Verwerfen…",
+      "splitStream": "Stream aufteilen"
+    },
+    "split": {
+      "title": "GenAI-Spans aus {stream} aufteilen",
+      "step1": "Vorschau & Zielstream",
+      "step2": "Routing-Pipeline prüfen",
+      "mixHeading": "Erkannte 24-h-Span-Verteilung in {stream}",
+      "totalSpans": "{spans} Spans gesamt · {volume}/Tag",
+      "totalSpansCountOnly": "{spans} Spans gesamt",
+      "genAiShare": "{pct} % GenAI-Spans ({spans} Spans)",
+      "nonGenAiShare": "{pct} % Nicht-GenAI-Spans ({spans} Spans)",
+      "scanOverhead": "~{multiplier}× AI-Abfrage-Scan-Overhead",
+      "findingEvidence": "{nonGenaiPct} % von {total} Spans in 24 h enthalten kein gen_ai_operation_name ({genai} GenAI-Spans)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct} % von {total} Spans in 24 h enthalten kein gen_ai_operation_name ({genai} GenAI-Spans · ~{multiplier}× AI-Abfrage-Scan-Overhead)",
+      "targetStreamLabel": "Ziel-Trace-Stream",
+      "targetStreamHint": "Spans mit gen_ai_operation_name werden nach {target} geleitet; alle anderen Spans bleiben in {source}.",
+      "targetInvalidError": "Geben Sie einen gültigen Stream-Namen ein (Buchstaben, Ziffern, Unterstriche, Bindestriche)",
+      "targetSameError": "Wählen Sie einen Zielstream, der sich vom Quellstream unterscheidet",
+      "targetReservedError": "Stream-Namen, die mit _o2_ beginnen, sind reserviert",
+      "targetNonTracesError": "{target} existiert bereits als {type}-Stream. Wählen Sie einen Trace-Stream-Namen.",
+      "existingTracesWarning": "Der Trace-Stream {target} existiert bereits. Neue GenAI-Spans werden angehängt.",
+      "existingPipelineWarning": "{stream} hat bereits eine Echtzeit-Pipeline ({pipeline}). Bearbeiten Sie sie im Pipeline-Editor, um die Verzweigungen hinzuzufügen.",
+      "reviewPipeline": "Pipeline prüfen",
+      "pipelineLabel": "Pipeline",
+      "sourceStreamLabel": "Quellstream",
+      "targetLabel": "Zielstream",
+      "routingBranches": "Automatisch erzeugte Routing-Zweige",
+      "preservedSuffix": "erhalten",
+      "preservedShare": "~{pct} % erhalten",
+      "cutoverNotice": "Historische Spans vor der Umstellung bleiben in {source}. Sitzungen und AI Insights zeigen für frühere Zeiträume einen Ein-Klick-Link zurück zu {source}.",
+      "openPipelineEditor": "Im Pipeline-Editor öffnen",
+      "confirmCreate": "Pipeline erstellen",
+      "createdToast": "GenAI-Spans werden von {source} nach {target} geleitet",
+      "failedBanner": "Split-Pipeline konnte nicht erstellt werden: {message}",
+      "lookupsFailed": "Vorhandene Streams und Pipelines konnten nicht geprüft werden. Versuchen Sie es erneut, bevor Sie eine Split-Pipeline erstellen.",
+      "unknownError": "Unbekannter Fehler"
     },
     "off": {
       "title": "Sehen Sie, wohin Ihr Telemetrievolumen fließt",

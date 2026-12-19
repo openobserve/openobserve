@@ -64,6 +64,8 @@ export function subTabFor(kind: FindingKind, type: AdvisorStreamType): StreamSub
       return "index";
     case "sensitive_field":
       return "sensitive";
+    case "mixed_signals":
+      return "usage";
     default:
       return "usage";
   }

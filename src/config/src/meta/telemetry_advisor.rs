@@ -343,6 +343,7 @@ pub enum FindingKind {
     IndexAddFullText,
     QueryUseStrMatch,
     QueryUseMatchAll,
+    MixedSignals,
 }
 
 impl FindingKind {
@@ -357,12 +358,16 @@ impl FindingKind {
             Self::IndexAddFullText => "index_add_full_text",
             Self::QueryUseStrMatch => "query_use_str_match",
             Self::QueryUseMatchAll => "query_use_match_all",
+            Self::MixedSignals => "mixed_signals",
         }
     }
 
     /// Whether the judgment is about one field rather than the whole stream.
     pub fn names_field(self) -> bool {
-        !matches!(self, Self::UnusedStream | Self::FieldCount)
+        !matches!(
+            self,
+            Self::UnusedStream | Self::FieldCount | Self::MixedSignals
+        )
     }
 }
 
@@ -380,6 +385,7 @@ impl std::str::FromStr for FindingKind {
             "index_add_full_text" => Ok(Self::IndexAddFullText),
             "query_use_str_match" => Ok(Self::QueryUseStrMatch),
             "query_use_match_all" => Ok(Self::QueryUseMatchAll),
+            "mixed_signals" => Ok(Self::MixedSignals),
             other => Err(format!("unknown finding kind {other}")),
         }
     }
@@ -411,6 +417,12 @@ pub struct Finding {
     pub pattern_id: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pattern_regex: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_spans: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub genai_spans: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub non_genai_ratio: Option<f64>,
 }
 
 pub fn finding_key(
@@ -679,11 +691,14 @@ mod tests {
             FindingKind::UnusedField,
             FindingKind::IndexAdd,
             FindingKind::SensitiveField,
+            FindingKind::MixedSignals,
         ] {
             assert_eq!(kind.as_str().parse::<FindingKind>(), Ok(kind));
             assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
         }
         assert!(!FindingKind::UnusedStream.names_field());
+        assert!(!FindingKind::FieldCount.names_field());
+        assert!(!FindingKind::MixedSignals.names_field());
         assert!(FindingKind::SensitiveField.names_field());
     }
 
