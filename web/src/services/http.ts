@@ -31,6 +31,9 @@ import {
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
+import { isAuthzOutageError } from "@/utils/authzOutage";
+import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
+import { gt } from "@/types/i18n";
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -44,6 +47,8 @@ declare module "axios" {
     anonymous?: boolean;
     /** Set on the one retry of an assistant request after an SSO refresh. */
     assistantRetried?: boolean;
+    /** The caller renders a permission-service outage (503) itself, so no global toast is shown. */
+    silentAuthzUnavailable?: boolean;
     /** Route the request started on, so a late 403 is not pinned on the page the user moved to. */
     accessRouteKey?: string;
     startedAt?: number;
@@ -190,6 +195,17 @@ export const sessionStillAlive = (org: string): Promise<boolean> => {
   return probe;
 };
 
+let authzOutageToastId: string | null = null;
+
+// A page fires many requests at once during an outage; they share one toast while it is open.
+export const notifyAuthzUnavailable = () => {
+  if (toastRecords.some((r) => r.open && r.id === authzOutageToastId)) return;
+  authzOutageToastId = toast({
+    variant: "warning",
+    message: gt("toastMessages.common.authzUnavailable"),
+  }).id;
+};
+
 const recordRefusal = (error: any) =>
   recordForbidden({
     url: error.request?.responseURL || error.config?.url || "",
@@ -312,6 +328,10 @@ const http = ({ headers } = {} as any) => {
           case 404:
             break;
           case 500:
+            break;
+          case 503:
+            if (!error.config?.silentAuthzUnavailable && isAuthzOutageError(error))
+              notifyAuthzUnavailable();
             break;
           default:
           // noop

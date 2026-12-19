@@ -117,6 +117,7 @@ describe("autoobserveIncidentsPageQuery (D9-web)", () => {
     await real.default.incidents("demo-org", { limit: 3, offset: 0 });
     expect(get).toHaveBeenCalledWith("/api/v2/demo-org/autoobserve/incidents", {
       params: { limit: 3, offset: 0 },
+      silentAuthzUnavailable: true,
     });
 
     const options = autoobserveIncidentsPageQuery("demo-org", 3, 0);
