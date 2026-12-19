@@ -833,18 +833,6 @@ export default defineComponent({
       ...(props.incidents
         ? [
             {
-              key: "host",
-              label: t("traces.serviceGraph.kind.host"),
-              count: kindCounts.value.host,
-              toggleable: true,
-            },
-            {
-              key: "managed_db",
-              label: t("traces.serviceGraph.kind.managed_db"),
-              count: kindCounts.value.managed_db,
-              toggleable: true,
-            },
-            {
               key: "workload",
               label: t("traces.serviceGraph.kind.workload"),
               count: kindCounts.value.workload,
@@ -860,6 +848,18 @@ export default defineComponent({
               key: "k8s_node",
               label: t("traces.serviceGraph.kind.k8s_node"),
               count: kindCounts.value.k8s_node,
+              toggleable: true,
+            },
+            {
+              key: "host",
+              label: t("traces.serviceGraph.kind.host"),
+              count: kindCounts.value.host,
+              toggleable: true,
+            },
+            {
+              key: "managed_db",
+              label: t("traces.serviceGraph.kind.managed_db"),
+              count: kindCounts.value.managed_db,
               toggleable: true,
             },
           ]
