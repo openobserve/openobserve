@@ -3499,7 +3499,7 @@ export class LogsPage {
         if (isSQL) {
             // Toggle OFF: clear editor so auto-detection sets sqlMode = false
             await this.setQueryEditorContent('');
-            await this.page.waitForTimeout(300);
+            await this.waitForSearchQueryCommitted('');
             testLogger.info('clickSQLModeToggle: toggled OFF (editor cleared)');
             return;
         }
@@ -3522,7 +3522,9 @@ export class LogsPage {
             : `SELECT * FROM "${stream}"`;
 
         await this.setQueryEditorContent(sql);
-        await this.page.waitForTimeout(300);
+        // The app flips sqlMode only when the debounced edit commits; a run before that parses the SELECT as a filter.
+        await this.waitForSearchQueryCommitted(sql);
+        await this.expectSqlModeActive();
         testLogger.info(`clickSQLModeToggle: toggled ON — set SQL="${sql.substring(0, 80)}"`);
     }
 
