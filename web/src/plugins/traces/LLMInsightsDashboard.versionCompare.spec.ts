@@ -68,6 +68,7 @@ vi.mock("./composables/useLLMInsights", () => ({
     loading: mockLoading,
     p95Loading: mockP95Loading,
     p95Unavailable: ref(false),
+    hasAgentOnlyUsage: ref(false),
     error: mockError,
     hasLoadedOnce: mockHasLoadedOnce,
     availableStreams: mockAvailableStreams,

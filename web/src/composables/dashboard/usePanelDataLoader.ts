@@ -156,12 +156,43 @@ export const usePanelDataLoader = (
     folderId: toRaw(folderId?.value),
   });
 
-  const { getPanelCache, savePanelCache } = usePanelCache(
+  const buildPanelCacheScopeKey = () =>
+    [
+      folderId?.value ?? "",
+      dashboardId?.value ?? "",
+      panelSchema.value.id ?? "",
+      store.state.selectedOrganization?.identifier ?? "",
+    ].join("::");
+  let panelCacheScopeKey = buildPanelCacheScopeKey();
+  let panelCacheHandle = usePanelCache(
     folderId?.value,
     dashboardId?.value,
     panelSchema.value.id,
     store.state.selectedOrganization?.identifier ?? "",
   );
+  // Re-bind when dashboardId changes in place so panels reuse ECharts without remounting.
+  const getCurrentPanelCache = () => {
+    const nextKey = buildPanelCacheScopeKey();
+    if (nextKey !== panelCacheScopeKey) {
+      panelCacheScopeKey = nextKey;
+      panelCacheHandle = usePanelCache(
+        folderId?.value,
+        dashboardId?.value,
+        panelSchema.value.id,
+        store.state.selectedOrganization?.identifier ?? "",
+      );
+    }
+    return panelCacheHandle;
+  };
+  let lastLoadedDashboardId = dashboardId?.value ?? "";
+  let lastSelectedRefreshKey = selectedTimeObj?.value?.refreshKey;
+  // Snapshot cache target at query start so a closing stream never poisons a newer dashboardId.
+  let activeRunCache: {
+    loadCall: number;
+    handle: ReturnType<typeof usePanelCache>;
+    key: ReturnType<typeof getCacheKey>;
+    timeRange: { start_time: number; end_time: number };
+  } | null = null;
 
   const state = reactive({
     data: [] as any,
@@ -240,18 +271,24 @@ export const usePanelDataLoader = (
     { flush: "sync" },
   );
 
-  const writeStateToCache = async (cacheTimeRange: { start_time: number; end_time: number }) => {
+  const writeStateToCache = async (
+    cacheTimeRange: { start_time: number; end_time: number },
+    snapshot: typeof activeRunCache = activeRunCache,
+  ) => {
     // Restore rejects an incomplete state, so writing one would only delete the last complete entry.
     if (state.loading || state.isPartialData) return;
-    await savePanelCache(getCacheKey(), { ...toRaw(state) }, cacheTimeRange);
+    if (snapshot) {
+      if (snapshot.loadCall !== latestLoadCall) return;
+      await snapshot.handle.savePanelCache(snapshot.key, { ...toRaw(state) }, cacheTimeRange);
+      return;
+    }
+    await getCurrentPanelCache().savePanelCache(getCacheKey(), { ...toRaw(state) }, cacheTimeRange);
   };
 
   const saveCurrentStateToCache = async () => {
     refreshAfterRestore.markIfComplete();
-    await writeStateToCache({
-      start_time: selectedTimeObj?.value?.start_time?.getTime(),
-      end_time: selectedTimeObj?.value?.end_time?.getTime(),
-    });
+    if (!activeRunCache) return;
+    await writeStateToCache(activeRunCache.timeRange, activeRunCache);
   };
 
   // The window the displayed data was produced with — the executed range on a
@@ -269,7 +306,7 @@ export const usePanelDataLoader = (
       // Write through, or the cached panel entry restores the stale list. Keep
       // the entry's cacheTimeRange as the data's window — the picker may have
       // moved since the displayed result was produced.
-      await writeStateToCache({ start_time: window.start, end_time: window.end });
+      await writeStateToCache({ start_time: window.start, end_time: window.end }, null);
     } catch (error) {
       console.error("Failed to refresh annotations:", error);
     }
@@ -457,6 +494,7 @@ export const usePanelDataLoader = (
       }
 
       invalidateRun();
+      activeRunCache = null;
 
       // Create a new AbortController for the new operation
       const runController = new AbortController();
@@ -515,14 +553,19 @@ export const usePanelDataLoader = (
       // rendered every cached panel on mount, visible or not.
       await waitForThePanelToBecomeVisible(runController.signal);
 
-      // if force load is true, skip restoring from cache
-      if (runCount == 0 && forceLoad?.value != true) {
-        log("loadData: panelcache: run count is 0");
-        // restore from the cache and return
-        const isRestoredFromCache = await restoreFromCache();
+      const currentDashboardId = dashboardId?.value ?? "";
+      const currentRefreshKey = selectedTimeObj?.value?.refreshKey;
+      const dashboardIdChanged = currentDashboardId !== lastLoadedDashboardId;
+      const isForcedRefresh = currentRefreshKey !== lastSelectedRefreshKey;
+
+      if ((runCount === 0 || dashboardIdChanged) && !isForcedRefresh && forceLoad?.value != true) {
+        log("loadData: panelcache: attempting cache restore");
+        const isRestoredFromCache = await restoreFromCache(runController.signal);
         if (runController.signal.aborted) return;
         log("loadData: panelcache: isRestoredFromCache", isRestoredFromCache);
         if (isRestoredFromCache) {
+          lastLoadedDashboardId = currentDashboardId;
+          lastSelectedRefreshKey = currentRefreshKey;
           state.loading = false;
           state.isOperationCancelled = false;
           log("loadData: panelcache: restored from cache");
@@ -571,6 +614,15 @@ export const usePanelDataLoader = (
       renderedTimeRange = { start: startISOTimestamp, end: endISOTimestamp };
 
       log("loadData: panelcache: no cache restored, continue firing, runCount ", runCount);
+
+      lastLoadedDashboardId = currentDashboardId;
+      lastSelectedRefreshKey = currentRefreshKey;
+      activeRunCache = {
+        loadCall,
+        handle: getCurrentPanelCache(),
+        key: getCacheKey(),
+        timeRange: { start_time: startISOTimestamp, end_time: endISOTimestamp },
+      };
 
       runCount++;
 
@@ -624,6 +676,15 @@ export const usePanelDataLoader = (
       loadData(); // Loading the data
     },
   );
+
+  if (dashboardId) {
+    watch(
+      () => dashboardId.value,
+      (next, prev) => {
+        if (next !== prev) loadData();
+      },
+    );
+  }
 
   // Re-render when the caller hands us a fresh set of injected results (the
   // metrics explorer replaces the whole object on every refresh). No-op for
@@ -889,8 +950,9 @@ export const usePanelDataLoader = (
     loadData(); // Loading the data
   });
 
-  const restoreFromCache: () => Promise<boolean> = async () => {
-    const cache = await getPanelCache(getCacheKey());
+  const restoreFromCache = async (signal?: AbortSignal): Promise<boolean> => {
+    const cache = await getCurrentPanelCache().getPanelCache(getCacheKey());
+    if (signal?.aborted) return false;
 
     if (!cache) {
       log("usePanelDataLoader: panelcache: cache is not there");
@@ -950,7 +1012,7 @@ export const usePanelDataLoader = (
       !rangeBoundToQueryVariable &&
       refreshAfterRestore.acceptsCachedWindow(cache.cacheTimeRange, selectedTimeObj?.value)
     ) {
-      // const cache = getPanelCache();
+      if (signal?.aborted) return false;
       state.data = markRaw(tempPanelCacheValue.data ?? []);
       state.loading = tempPanelCacheValue.loading;
       state.errorDetail = tempPanelCacheValue.errorDetail;

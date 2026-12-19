@@ -87,9 +87,17 @@ function respond(rows: ReturnType<typeof hit>[], totals?: Totals) {
 const segment = (w: any, key: string) => w.find(`[data-test="o-segmented-bar-segment-${key}"]`);
 const dot = (w: any, key: string) => w.find(`[data-test="row-${key}"] [aria-hidden="true"]`);
 
-async function mountPanel() {
+async function mountPanel(
+  overrides: Partial<{
+    stream: string;
+    scope: string;
+    startTime: number;
+    endTime: number;
+    exactWindow: boolean;
+  }> = {},
+) {
   const wrapper = mount(LLMCostAttribution, {
-    props: { stream: "llm", scope: "", startTime: 1, endTime: 2 },
+    props: { stream: "llm", scope: "", startTime: 1, endTime: 2, ...overrides },
     global: {
       stubs: {
         OButton: { template: `<button v-bind="$attrs"><slot /></button>`, inheritAttrs: false },
@@ -188,6 +196,8 @@ describe("LLMCostAttribution dimensions", () => {
       "llm-cost-attribution-tab-feature",
     ]);
     expect(executeQuery.mock.calls[0][0]).toContain("gen_ai_response_model AS v");
+    expect(executeQuery.mock.calls[0][0]).not.toContain("UNION ALL");
+    expect(executeQuery.mock.calls[0][0].match(/FROM "llm"/g)).toHaveLength(1);
   });
 
   it("queries the user dimension per trace once its tab is picked", async () => {
@@ -236,5 +246,21 @@ describe("LLMCostAttribution dimensions", () => {
     const wrapper = await mountPanel();
     expect(wrapper.find('[data-test="llm-cost-attribution-unset"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="row-v:u_1"]').exists()).toBe(true);
+  });
+
+  it("uses exact window bounds in the cache key when scope carries a search filter", async () => {
+    respond([hit("gpt-4o", 6)]);
+    const wrapper = await mountPanel({
+      scope: "trace_id IN ('t1')",
+      startTime: 60_000_000,
+      endTime: 120_000_000,
+    });
+    expect(executeQuery).toHaveBeenCalledTimes(1);
+
+    // Shifting by 1 second inside the same 1-minute bucket must not hit the old filtered cache entry.
+    respond([hit("gpt-4o", 9)]);
+    await wrapper.setProps({ startTime: 61_000_000, endTime: 121_000_000 });
+    await flushPromises();
+    expect(executeQuery).toHaveBeenCalledTimes(2);
   });
 });

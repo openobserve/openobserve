@@ -27,10 +27,21 @@ export function clearInsightsCaches(): void {
   for (const clear of cacheClearers) clear();
 }
 
+export function onInsightsCacheClear(fn: () => void): void {
+  cacheClearers.add(fn);
+  onQueryPurge(fn);
+}
+
+/** Matching trace IDs for a search filter, or null when truncated to use subquery fallback. */
+export interface ResolvedSearchTraceIds {
+  traceIds: string[] | null;
+}
+
 /** One KPI-strip result, snapshotted for a single selection+window. */
 export interface KpiSnapshot {
   kpi: LLMKPI;
   sparklines: LLMSparklineSeries;
+  hasAgentOnlyUsage?: boolean;
   lastRunAt: number | null;
 }
 
@@ -44,14 +55,20 @@ export function bucketRange(start: number, end: number): { start: number; end: n
   return span > 0 && span < bucket ? { start, end } : quantizeRange(start, end);
 }
 
+/** True when a scope clause carries an active search-filter predicate needing exact window caching. */
+export function hasSearchFilterScope(scope: string): boolean {
+  return /\btrace_id\s+IN\b|\b1=0\b/.test(scope);
+}
+
 export function selectionKey(
   org: string,
   stream: string,
   agent: string,
   start: number,
   end: number,
+  exactWindow = false,
 ): string {
-  const { start: s, end: e } = bucketRange(start, end);
+  const { start: s, end: e } = exactWindow ? { start, end } : bucketRange(start, end);
   return `${org}::${stream}::${agent}::${s}-${e}`;
 }
 
@@ -109,3 +126,4 @@ export const kpiCache = createSelectionCache<KpiSnapshot>();
 export const panelTableCache = createSelectionCache<unknown[]>();
 export const costAttributionCache = createSelectionCache<AttributionHit[]>();
 export const releaseVersionsCache = createSelectionCache<GenAiAgentListItem[]>();
+export const searchTraceIdsCache = createSelectionCache<ResolvedSearchTraceIds>();

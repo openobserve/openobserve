@@ -86,7 +86,7 @@ import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import LLMPanelCard from "./LLMPanelCard.vue";
 import { renderPanelSql, type LLMPanelDef } from "./config/llmInsightsPanels";
 import { useLLMStreamQuery } from "./composables/useLLMStreamQuery";
-import { panelTableCache, selectionKey } from "./llmInsightsCache";
+import { hasSearchFilterScope, panelTableCache, selectionKey } from "./llmInsightsCache";
 import { useAiOnCancel } from "@/enterprise/composables/useAiCancelView";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
@@ -99,6 +99,7 @@ const props = defineProps<{
   endTime: number;
   /** Bare scope predicate (agent + search); "" for all. */
   agentFilter?: string;
+  exactWindow?: boolean;
   refreshKey?: number;
 }>();
 const emit = defineEmits<{
@@ -187,7 +188,10 @@ async function load() {
   lastRefreshKey = props.refreshKey;
   if (!props.streamName || !props.startTime || !props.endTime) return;
   const orgId = store.state.selectedOrganization?.identifier ?? "";
-  const ck = `${props.panel.id}::${selectionKey(orgId, props.streamName, props.agentFilter ?? "", props.startTime, props.endTime)}`;
+  const scope = props.agentFilter ?? "";
+  const exact = !!props.exactWindow || hasSearchFilterScope(scope);
+  const key = selectionKey(orgId, props.streamName, scope, props.startTime, props.endTime, exact);
+  const ck = `${props.panel.id}::${key}`;
   const cached = !forced ? panelTableCache.get(ck) : undefined;
   if (cached !== undefined) {
     rows.value = cached;

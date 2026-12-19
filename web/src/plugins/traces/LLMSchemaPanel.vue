@@ -90,6 +90,8 @@ interface Props {
   folderId?: string;
   /** The agent in scope, for "Create alert" (none = every agent on the stream). */
   alertAgent?: string | null;
+  /** True only when the window contains agent-span-only usage needing the UNION ALL branch. */
+  includeAgentOnly?: boolean;
   refreshKey?: number;
 }
 
@@ -130,7 +132,11 @@ const displayTitle = computed(() => t(props.panel.titleKey));
 // (for its client-side zero-fill grid) is redundant and over-constraining here
 // (Decision D8). No `pickInterval` needed.
 const sql = computed(() => {
-  const autoBucketSql = props.panel.query.sql.replace(
+  const template =
+    props.includeAgentOnly && props.panel.query.agentOnlySql
+      ? props.panel.query.agentOnlySql
+      : props.panel.query.sql;
+  const autoBucketSql = template.replace(
     /histogram\((_timestamp|first_ts),\s*'\{\{interval\}\}'\)/g,
     "histogram($1)",
   );
