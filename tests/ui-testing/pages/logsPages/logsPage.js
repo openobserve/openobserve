@@ -1770,10 +1770,9 @@ export class LogsPage {
 
     async executeHistogramQuery(query) {
         await this.clearAndFillQueryEditor(query);
-        // Wait for the 500ms debounce in CodeQueryEditor so the Vue watcher in
-        // SearchBar.vue can auto-detect SQL mode from the SELECT … FROM content
-        // before the query button is clicked.
-        await this.page.waitForTimeout(600);
+        // Run copies the editor text without SQL auto-detect, so a dropped editor emission would send the SELECT as a free-text filter.
+        await this.waitForSearchQueryCommitted(query);
+        await expect.poll(() => this._isSqlModeEnabledViaVue(), { timeout: 10000 }).toBe(true);
         await this.page.locator(this.queryButton).click();
         
         // Wait for query execution and results to load
