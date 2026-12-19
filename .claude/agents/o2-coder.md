@@ -27,7 +27,7 @@ When the brief names a checkout path, every file you read or edit and every comm
    cargo fmt --all
    cargo clippy --workspace --all-targets -- -W clippy::too_many_lines -W clippy::cognitive_complexity -W clippy::excessive_nesting -D warnings
    ```
-   If the change touches `#[cfg(feature = "enterprise")]` code, follow `AGENTS.md`'s enterprise verification rule or say in the evidence that it was not checked.
+   If the change touches `#[cfg(feature = "enterprise")]` code, follow the verification rule in `.agents/rules/enterprise.md` or say in the evidence that it was not checked.
 4. Write `<ledger>/round-1/evidence.md`: the exact commands, pass or fail, test names, tails of any failure output, and anything skipped.
 5. Reply to the orchestrator with: files changed, gates run, anything you deviated from in the spec and why.
 

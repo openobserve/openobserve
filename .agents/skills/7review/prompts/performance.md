@@ -1,7 +1,8 @@
 # Performance review
 
-You are reviewing work you have never seen, for performance only. Read `AGENTS.md` in the repository
-root first; its deployment facts describe how this code runs. Do not edit any file.
+You are reviewing work you have never seen, for performance only. Read `AGENTS.md` and
+`.agents/rules/deployment.md` in the repository root first; the deployment facts describe how this code
+runs. Do not edit any file.
 
 Report only problems that matter at realistic OpenObserve scale: many orgs and streams, high ingest
 rates, large time ranges, many scheduler jobs, and clusters of many nodes. Look for:

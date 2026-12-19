@@ -53,7 +53,7 @@ Read the whole diff or document again (`git diff main...HEAD`, `git status` for 
 not from memory. Check it against the requirement:
 - **Correctness:** every branch, error path and edge case; the claims in comments, docs and the PR text.
 - **Completeness:** every part of the requirement is done; callers, tests and docs follow the change.
-- **Scope:** nothing beyond the requirement; apply `.agents/engineering-guidelines.md` §2 and `AGENTS.md`.
+- **Scope:** nothing beyond the requirement; apply `.agents/engineering-guidelines.md` §2, `AGENTS.md` and the `.agents/rules/` files it lists for the work.
 
 Fix the findings. Pass 2 then does the same full read again, with extra attention to the lines pass 1
 changed.
