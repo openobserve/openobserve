@@ -45,6 +45,7 @@ use {
         billings::{MeteringProvider, SubscriptionType},
         list_customer_billings,
     },
+    o2_enterprise::enterprise::support_session::staff_identity,
     svix_ksuid::KsuidLike,
 };
 
@@ -653,6 +654,7 @@ pub async fn create_user_rumtoken(
 )]
 pub async fn create_org(
     Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "cloud")] headers: axum::http::HeaderMap,
     Json(req): Json<OrgCreateRequest>,
 ) -> Response {
     // Anyone can create an org on cloud, so the field must not place an account in a new org.
@@ -688,8 +690,17 @@ pub async fn create_org(
         return res;
     };
 
-    let result =
-        organization::create_org(&mut org, &user_email.user_id, req.make_billed_member_of).await;
+    #[cfg(feature = "cloud")]
+    let free_limit_exempt = staff_identity(&headers).await.is_some();
+    #[cfg(not(feature = "cloud"))]
+    let free_limit_exempt = false;
+    let result = organization::create_org(
+        &mut org,
+        &user_email.user_id,
+        req.make_billed_member_of,
+        free_limit_exempt,
+    )
+    .await;
     match result {
         Ok((created_org, service_account_info)) => {
             use common::meta::organization::OrganizationCreationResponse;
@@ -1410,7 +1421,8 @@ pub async fn accept_org_invite(
     let email = &user_email.user_id;
     let proof = accept_proof(&body);
     let now = config::utils::time::now_micros();
-    let with_proof = organization::accept_invitation(email, &invite_token);
+    let exempt = staff_identity(&headers).await.is_some();
+    let with_proof = organization::accept_invitation(email, &invite_token, exempt);
     let proven =
         db::sso_invite_proof::accept_with(proof.as_deref(), email, &invite_token, now, with_proof);
     let result = match proven.await {
@@ -1427,7 +1439,7 @@ pub async fn accept_org_invite(
                 )
                 .await;
             }
-            organization::accept_invitation(email, &invite_token).await
+            organization::accept_invitation(email, &invite_token, exempt).await
         }
     };
     match result {
@@ -2156,7 +2168,7 @@ mod tests {
         let caller = Headers(UserEmail {
             user_id: "eve@company.com".to_string(),
         });
-        let resp = create_org(caller, Json(req)).await;
+        let resp = create_org(caller, axum::http::HeaderMap::new(), Json(req)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
