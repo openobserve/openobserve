@@ -562,20 +562,13 @@ async fn rum_rows(
     .map_err(source_read)?;
     out.signals.extend(mappers::map_r1(ctx, &hits, identity));
     let observations = bounded_observations(org, mappers::r1_observations(ctx, &hits, identity));
+    let handed_off = !observations.is_empty();
     ownership.check().await?;
-    let outcome = db::service_versions::queue_observations(org, observations);
-    if outcome.should_flush {
+    if db::service_versions::queue_observations(org, observations).should_flush {
         ownership.check().await?;
         db::service_versions::flush_org(org).await?;
     }
-    // After the flush wrote the registry and summary rows, a failed read is not a source read.
-    let read_error = |error| {
-        if outcome.should_flush {
-            error
-        } else {
-            source_read(error)
-        }
-    };
+    let read_error = |error| later_read_error(handed_off, error);
     let hits = query(
         org,
         kind,
@@ -1294,6 +1287,16 @@ where
 
 fn source_read(error: anyhow::Error) -> anyhow::Error {
     anyhow::Error::new(SourceReadError(error))
+}
+
+// Queued observations can be written by the periodic flush job while R2 or R3 runs,
+// so once any are handed off, a failed read is not a clean source read.
+fn later_read_error(handed_off: bool, error: anyhow::Error) -> anyhow::Error {
+    if handed_off {
+        error
+    } else {
+        source_read(error)
+    }
 }
 
 fn failure_reason(error: &anyhow::Error) -> &'static str {
@@ -2639,6 +2642,19 @@ mod tests {
         assert_eq!(failure_reason(&read), "source_read");
         assert_eq!(read.to_string(), "partial service signals search");
         assert_eq!(failure_reason(&anyhow::anyhow!("pool timed out")), "other");
+    }
+
+    #[test]
+    fn a_read_after_r1_handed_off_observations_is_not_a_source_read() {
+        let timeout = || anyhow::anyhow!("R2 search timed out");
+        assert_eq!(
+            failure_reason(&later_read_error(false, timeout())),
+            "source_read"
+        );
+        // Below the flush threshold, the periodic flush job can still write R1 during R2.
+        let after_hand_off = later_read_error(true, timeout());
+        assert_eq!(failure_reason(&after_hand_off), "other");
+        assert_eq!(after_hand_off.to_string(), "R2 search timed out");
     }
 
     #[test]
