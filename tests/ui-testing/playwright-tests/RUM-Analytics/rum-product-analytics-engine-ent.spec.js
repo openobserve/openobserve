@@ -79,7 +79,8 @@ test.describe('RUM Product Analytics on the real engine', () => {
         }
         await iam.getRoleStartFromOptionLocator(preset).click();
         await iam.submitRoleForm();
-        await expect(page).toHaveURL(new RegExp(`preset=${preset}`), { timeout: 30000 });
+        // EditRole drops ?preset= once it has saved the preset grants, so wait for that settled URL, not the brief one.
+        await expect(page).toHaveURL(new RegExp(`/iam/roles/edit/${role}\\?(?!.*\\bpreset=)`), { timeout: 30000 });
         // Creating from a preset saves its grants in the same action; a role that lands empty grants nothing.
         await expect
           .poll(async () => {
