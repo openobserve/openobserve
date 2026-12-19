@@ -645,6 +645,7 @@ import {
 } from "@/utils/slackAppDestination";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useOForm, type FormFieldPath } from "@/lib/forms/Form/useOForm";
 import {
   makeAddDestinationSchema,
@@ -1663,71 +1664,42 @@ function saveCustomDestination(value: AddDestinationForm) {
     payload.metadata = withPayloadFormat(savedCopy()?.metadata, value.payload_format);
   }
 
-  if (isUpdatingDestination.value) {
-    track("Button Click", {
-      button: "Update Destination",
-      page: "Add Destination",
-    });
-    return saveDestinationWrite
-      .mutateAsync({ destination_name: value.name, data: payload, revision: revisionToSend() })
-      .then(() => {
-        dismiss();
-        finishSave();
-        toast({
-          variant: "success",
-          message: t("alert_destinations.saved"),
-        });
-      })
-      .catch((err: any) => {
-        dismiss();
-        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
-        if (refRefusal) {
-          toast({ variant: "error", message: refRefusal });
-          return;
-        }
-        if (err.response?.status == 403) {
-          return;
-        }
-        if (err.response?.status === 412) {
-          onStaleSave();
-          return;
-        }
-        toast({
-          variant: "error",
-          message: err.response?.data?.error || err.response?.data?.message,
-        });
+  const updating = isUpdatingDestination.value;
+  track("Button Click", {
+    button: updating ? "Update Destination" : "Create Destination",
+    page: "Add Destination",
+  });
+  return saveDestinationWrite
+    .mutateAsync({
+      destination_name: value.name,
+      data: payload,
+      revision: updating ? revisionToSend() : undefined,
+    })
+    .then(() => {
+      dismiss();
+      finishSave();
+      toast({
+        variant: "success",
+        message: t("alert_destinations.saved"),
       });
-  } else {
-    track("Button Click", {
-      button: "Create Destination",
-      page: "Add Destination",
-    });
-    return saveDestinationWrite
-      .mutateAsync({ destination_name: value.name, data: payload })
-      .then(() => {
-        dismiss();
-        finishSave();
-        toast({
-          variant: "success",
-          message: t("alert_destinations.saved"),
-        });
-      })
-      .catch((err: any) => {
-        dismiss();
-        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
-        if (refRefusal) {
-          toast({ variant: "error", message: refRefusal });
-          return;
-        }
-        if (err.response?.status == 403) {
-          return;
-        }
-        toast({
-          variant: "error",
-          message: err.response?.data?.error || err.response?.data?.message,
-        });
+    })
+    .catch((err: any) => {
+      dismiss();
+      const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+      if (refRefusal) {
+        toast({ variant: "error", message: refRefusal });
+        return;
+      }
+      if (err.response?.status === 403 || isAuthzOutageError(err)) return;
+      if (updating && err.response?.status === 412) {
+        onStaleSave();
+        return;
+      }
+      toast({
+        variant: "error",
+        message: err.response?.data?.error || err.response?.data?.message,
       });
-  }
+    });
 }
 
 // Add/remove operate on the apiHeaders array via push/removeFieldValue; the
