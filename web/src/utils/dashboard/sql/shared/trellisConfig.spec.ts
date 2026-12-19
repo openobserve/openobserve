@@ -24,7 +24,8 @@ vi.mock("@/utils/dashboard/chartDimensionUtils", async () => ({
   calculateDynamicNameGap: vi.fn(() => 25),
 }));
 
-vi.mock("@/utils/dashboard/convertDataIntoUnitValue", () => ({
+vi.mock("@/utils/dashboard/convertDataIntoUnitValue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/dashboard/convertDataIntoUnitValue")>()),
   formatUnitValue: vi.fn((v) => String(v ?? "")),
   getUnitValue: vi.fn((v) => ({ value: String(v ?? ""), unit: "" })),
 }));

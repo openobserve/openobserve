@@ -11340,6 +11340,7 @@
       "configValueOutOfRange": "{setting} ต้องอยู่ระหว่าง {min} และ {max}",
       "configValueAbove": "{setting} ต้องมากกว่า {min}",
       "configValueNotNumeric": "{setting} ต้องเป็นตัวเลข",
+      "seriesOverrideDecimalsOutOfRange": "การแทนที่ซีรีส์ \"{series}\": ทศนิยมต้องอยู่ระหว่าง 0 และ {max}",
       "yAxisHardRangeInverted": "ค่าต่ำสุดแบบตายตัวของแกน Y ต้องน้อยกว่าค่าสูงสุดแบบตายตัว",
       "yAxisLogMinInvalid": "แกน Y แบบลอการิทึมต้องมีค่าต่ำสุดแบบไม่ตายตัวของแกน Y ที่มากกว่า 0",
       "markAreaIncomplete": "พื้นที่ทำเครื่องหมาย {index} ต้องมีแกน ค่าเริ่ม และค่าสิ้นสุด",

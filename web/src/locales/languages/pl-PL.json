@@ -11342,6 +11342,7 @@
       "configValueOutOfRange": "{setting} musi mieścić się w zakresie od {min} do {max}",
       "configValueAbove": "{setting} musi być większe niż {min}",
       "configValueNotNumeric": "{setting} musi być liczbą",
+      "seriesOverrideDecimalsOutOfRange": "Nadpisanie serii \"{series}\": miejsca dziesiętne muszą mieścić się w zakresie od 0 do {max}",
       "yAxisHardRangeInverted": "Sztywne min. osi Y musi być mniejsze niż sztywne maks.",
       "yAxisLogMinInvalid": "Logarytmiczna oś Y wymaga miękkiego min. osi Y większego od 0",
       "markAreaIncomplete": "Obszar oznaczenia {index} wymaga osi, wartości od i wartości do",

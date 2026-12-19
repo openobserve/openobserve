@@ -11342,6 +11342,7 @@
       "configValueOutOfRange": "{setting}은(는) {min}에서 {max} 사이여야 합니다",
       "configValueAbove": "{setting}은(는) {min}보다 커야 합니다",
       "configValueNotNumeric": "{setting}은(는) 숫자여야 합니다",
+      "seriesOverrideDecimalsOutOfRange": "시리즈 오버라이드 \"{series}\": 소수는 0에서 {max} 사이여야 합니다",
       "yAxisHardRangeInverted": "Y축 하드 최소값은 하드 최대값보다 작아야 합니다",
       "yAxisLogMinInvalid": "로그 Y축에는 0보다 큰 Y축 소프트 최소값이 필요합니다",
       "markAreaIncomplete": "표시 영역 {index}에는 축, 시작 값, 끝 값이 필요합니다",

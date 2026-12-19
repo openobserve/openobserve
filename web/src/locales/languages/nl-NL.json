@@ -11342,6 +11342,7 @@
       "configValueOutOfRange": "{setting} moet tussen {min} en {max} liggen",
       "configValueAbove": "{setting} moet groter zijn dan {min}",
       "configValueNotNumeric": "{setting} moet een getal zijn",
+      "seriesOverrideDecimalsOutOfRange": "Serie-overschrijving \"{series}\": decimalen moeten tussen 0 en {max} liggen",
       "yAxisHardRangeInverted": "Het vaste minimum van de Y-as moet kleiner zijn dan het vaste maximum",
       "yAxisLogMinInvalid": "Een logaritmische Y-as heeft een zacht Y-as minimum boven 0 nodig",
       "markAreaIncomplete": "Markeringsgebied {index} heeft een as, een van- en een tot-waarde nodig",

@@ -11340,6 +11340,7 @@
       "configValueOutOfRange": "{setting} must be between {min} and {max}",
       "configValueAbove": "{setting} must be greater than {min}",
       "configValueNotNumeric": "{setting} must be a number",
+      "seriesOverrideDecimalsOutOfRange": "Series override \"{series}\": Decimals must be between 0 and {max}",
       "yAxisHardRangeInverted": "Y-axis hard min must be less than hard max",
       "yAxisLogMinInvalid": "A log Y-axis needs a Y-axis soft min above 0",
       "markAreaIncomplete": "Mark area {index} needs an axis, a from value and a to value",

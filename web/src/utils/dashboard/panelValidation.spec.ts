@@ -813,6 +813,74 @@ describe("validatePanel on metric, gauge, pie, table, heatmap, state timeline an
     ]);
   });
 
+  it("blocks Save for panel Decimals outside 0–100 on every chart type", () => {
+    const decimalsError = gt("dashboard.utils.configValueOutOfRange", {
+      setting: gt("dashboard.decimals"),
+      min: "0",
+      max: "100",
+    });
+    for (const type of ["line", "metric", "table", "pie", "area-stacked"]) {
+      expect(run(type, { decimals: 101 })).toContainEqual(decimalsError);
+      expect(run(type, { decimals: -1 })).toContainEqual(decimalsError);
+    }
+    expect(run("metric", { decimals: "abc" })).toEqual([decimalsError]);
+    for (const decimals of [0, 2, 100, "", null, undefined]) {
+      expect(run("metric", { decimals })).toEqual([]);
+    }
+  });
+
+  it("blocks Save for a series override's Decimals outside 0–100", () => {
+    const override = (matchBy: string, value: string, decimals: unknown) => ({
+      field: { matchBy, value },
+      config: [{ type: "decimals", value: decimals }],
+    });
+    expect(
+      run("metric", {
+        override_config: [
+          override("series", "cpu", 500),
+          override("series_regex", "^mem", -1),
+          override("series", "ok", 4),
+        ],
+      }),
+    ).toEqual([
+      gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "cpu", max: "100" }),
+      gt("dashboard.utils.seriesOverrideDecimalsOutOfRange", { series: "^mem", max: "100" }),
+    ]);
+    // Table column overrides have no Decimals setting, so their config is left alone.
+    expect(run("table", { override_config: [override("name", "col", 500)] })).toEqual([]);
+  });
+
+  it.each(["state-timeline", "logs", "alert-list", "html", "markdown"])(
+    "does not block Save on %s, which shows no Decimals field",
+    (type) => {
+      const errors = run(type, {
+        decimals: 101,
+        override_config: [
+          {
+            field: { matchBy: "series", value: "cpu" },
+            config: [{ type: "decimals", value: 500 }],
+          },
+        ],
+      });
+      expect(errors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+    },
+  );
+
+  it.each(["table", "heatmap", "sankey"])(
+    "does not block Save on %s for a series override left from another chart type",
+    (type) => {
+      const errors = run(type, {
+        override_config: [
+          {
+            field: { matchBy: "series", value: "cpu" },
+            config: [{ type: "decimals", value: 500 }],
+          },
+        ],
+      });
+      expect(errors.filter((e) => String(e).includes("Decimals"))).toEqual([]);
+    },
+  );
+
   it("ignores settings of another chart type", () => {
     expect(
       run("line", { stat_text_mode: "ratio", gauge_segments: 1, table_density: "huge" }),

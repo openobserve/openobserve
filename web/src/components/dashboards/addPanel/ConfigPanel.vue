@@ -624,38 +624,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
 
         <OInput
+          ref="decimalsInputRef"
           v-show="isConfigOptionVisible('data', 'decimals')"
           type="number"
           v-model.number="dashboardPanelDataModel.data.config.decimals"
           min="0"
           max="100"
-          @update:model-value="
-            (val: string | number) => {
-              // The backend reads decimals as a number, so an empty field must not be saved as an empty string.
-              if (val === '' || val == null) {
-                delete dashboardPanelDataModel.data.config.decimals;
-              } else if (typeof val === 'number' && (val < 0 || val > 100)) {
-                decimalsTouched = true;
-              }
-            }
-          "
+          @update:model-value="onDecimalsInput"
           @blur="
             () => {
-              decimalsTouched = true;
               const val = dashboardPanelData.data.config.decimals;
-              // Empty field → silently reset to default 2
+              // An emptied field falls back to 2; an out-of-range value stays so Save can refuse it.
               if (val == null || val === '') {
                 dashboardPanelDataModel.data.config.decimals = 2;
               }
-              // Invalid value (out of range) → keep it and show error
             }
           "
-          :error="
-            decimalsTouched &&
-            typeof dashboardPanelData.data.config.decimals === 'number' &&
-            (dashboardPanelData.data.config.decimals < 0 ||
-              dashboardPanelData.data.config.decimals > 100)
-          "
+          :error="isDecimalsOutOfRange(dashboardPanelData.data.config.decimals)"
           :error-message="t('dashboard.decimalsMustBeBetween')"
           :label="t('dashboard.decimals')"
           data-test="dashboard-config-decimals"
@@ -3697,7 +3682,12 @@ import ColorPaletteDropDown from "./ColorPaletteDropDown.vue";
 import BackGroundColorConfig from "./BackGroundColorConfig.vue";
 import SparklineConfig from "./SparklineConfig.vue";
 import ConfigPanelSearch from "./ConfigPanelSearch.vue";
-import { getSeriesOverrideEntries } from "@/composables/dashboard/useSeriesFormatting";
+import {
+  getSeriesOverrideEntries,
+  isDecimalsOutOfRange,
+  showClampedInputText,
+} from "@/composables/dashboard/useSeriesFormatting";
+import { MAX_DECIMALS } from "@/utils/dashboard/convertDataIntoUnitValue";
 import {
   isShown,
   revealAndFocus,
@@ -5023,7 +5013,20 @@ export default defineComponent({
     // Shared with AddPanel's unsaved-changes check, so the comparison clears the same sizes.
     watchEffect(() => clearUnusableLegendSizes(dashboardPanelData.data.config));
 
-    const decimalsTouched = ref(false);
+    const decimalsInputRef = ref<any>(null);
+    // Typing past 100 (or below 0) snaps to the limit; an emptied field is dropped, as the backend wants a number.
+    const onDecimalsInput = (val: string | number) => {
+      const config = dashboardPanelData.data.config;
+      if (val === "" || val == null) {
+        delete config.decimals;
+        return;
+      }
+      if (typeof val !== "number" || Number.isNaN(val)) return;
+      const clamped = Math.min(Math.max(val, 0), MAX_DECIMALS);
+      if (clamped === val) return;
+      config.decimals = clamped;
+      showClampedInputText(decimalsInputRef, String(clamped));
+    };
 
     const distributionBucketSizeSet = computed(() =>
       ["", null, undefined].every(
@@ -5309,7 +5312,9 @@ export default defineComponent({
       allSectionsExpanded,
       toggleAllSections,
       isPivotMode,
-      decimalsTouched,
+      isDecimalsOutOfRange,
+      decimalsInputRef,
+      onDecimalsInput,
       SECTION_ICONS,
       shouldShowHeatmapYBucket,
       shouldShowHeatmapYSort,

@@ -1033,49 +1033,50 @@ test.describe("Dashboard ConfigPanel form validation", () => {
         await cleanupOwnedDashboard(page, pm, dashName);
     });
 
-    test("should show error when decimals value exceeds 100", {
+    // Typing outside 0–100 snaps to the nearest limit, so the field never holds an invalid value.
+    test("should snap a decimals value above 100 to 100", {
         tag: ['@domainFormValidation', '@P1', '@smoke']
     }, async ({ page }) => {
-        testLogger.info('TC-CP-001: Decimals value > 100 shows error');
+        testLogger.info('TC-CP-001: Decimals value > 100 snaps to 100');
 
         await pm.dashboardsFormValidation.getConfigPanelDecimalsLocator().waitFor({ state: 'visible', timeout: 10000 });
         const field = pm.dashboardsFormValidation.getConfigPanelDecimalsFieldLocator();
         await field.fill('101');
         await field.blur();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toBeVisible();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toContainText('Decimals must be between 0 and 100');
-        testLogger.info('Decimals > 100 error shown correctly');
+        await expect(field).toHaveValue('100');
+        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).not.toBeVisible();
+        testLogger.info('Decimals > 100 snapped to 100');
     });
 
-    test("should show error when decimals value is negative", {
+    test("should snap a negative decimals value to 0", {
         tag: ['@domainFormValidation', '@P1', '@smoke']
     }, async ({ page }) => {
-        testLogger.info('TC-CP-002: Negative decimals value shows error');
+        testLogger.info('TC-CP-002: Negative decimals value snaps to 0');
 
         await pm.dashboardsFormValidation.getConfigPanelDecimalsLocator().waitFor({ state: 'visible', timeout: 10000 });
         const field = pm.dashboardsFormValidation.getConfigPanelDecimalsFieldLocator();
         await field.fill('-1');
         await field.blur();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toBeVisible();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toContainText('Decimals must be between 0 and 100');
-        testLogger.info('Negative decimals error shown correctly');
+        await expect(field).toHaveValue('0');
+        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).not.toBeVisible();
+        testLogger.info('Negative decimals snapped to 0');
     });
 
-    test("should clear decimals error when corrected to valid value", {
+    test("should keep a valid decimals value typed after a snapped one", {
         tag: ['@domainFormValidation', '@P1', '@smoke']
     }, async ({ page }) => {
-        testLogger.info('TC-CP-003: Decimals error clears on valid value');
+        testLogger.info('TC-CP-003: Valid decimals value kept after a snap');
 
         await pm.dashboardsFormValidation.getConfigPanelDecimalsLocator().waitFor({ state: 'visible', timeout: 10000 });
         const field = pm.dashboardsFormValidation.getConfigPanelDecimalsFieldLocator();
         await field.fill('200');
         await field.blur();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toBeVisible();
-        await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).toContainText('Decimals must be between 0 and 100');
+        await expect(field).toHaveValue('100');
         await field.fill('2');
         await field.blur();
+        await expect(field).toHaveValue('2');
         await expect(pm.dashboardsFormValidation.getConfigPanelDecimalsErrorLocator()).not.toBeVisible();
-        testLogger.info('Decimals error clears on valid value');
+        testLogger.info('Valid decimals value kept');
     });
 });
 
