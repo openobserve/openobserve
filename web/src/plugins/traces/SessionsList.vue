@@ -79,6 +79,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
     </AiScopeBar>
 
+    <AiStreamCutoverBanner
+      v-if="!(streamsLoaded && availableStreams.length === 0) && effectiveStream"
+      :stream="effectiveStream"
+      :start-time="startTime"
+      data-test="sessions-list"
+      class="pb-2"
+      @switch-stream="onSwitchToCutoverStream"
+    />
+
     <!-- Stream mode because these LLM spans carry no agent identity. -->
     <AiNoAgentIdentityBanner v-if="noAgentIdentity" data-test="sessions-list" class="pb-2" />
 
@@ -357,6 +366,7 @@ import {
 } from "@/enterprise/composables/useAgentScope";
 import { replaceRouteQuery } from "@/utils/url/replaceRouteQuery";
 import AiNoAgentIdentityBanner from "@/enterprise/components/AIObservability/AiNoAgentIdentityBanner.vue";
+import AiStreamCutoverBanner from "@/enterprise/components/AIObservability/AiStreamCutoverBanner.vue";
 import AiAgentsLoadError from "@/enterprise/components/AIObservability/AiAgentsLoadError.vue";
 import { useSessions, type SessionRow } from "./composables/useSessions";
 import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
@@ -1085,6 +1095,13 @@ function clearSearch() {
 function onStreamChange() {
   currentPage.value = 1;
   loadSessions(undefined, undefined, true);
+}
+
+function onSwitchToCutoverStream(sourceStream: string) {
+  filterMode.value = "stream";
+  modeExplicit.value = true;
+  activeStream.value = sourceStream;
+  onStreamChange();
 }
 
 // A mode change is an explicit choice, kept in the URL.

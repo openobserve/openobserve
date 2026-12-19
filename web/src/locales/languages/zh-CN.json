@@ -21910,6 +21910,10 @@
   },
   "aiObservability": {
     "title": "LLM 可观测性",
+    "cutover": {
+      "banner": "{date} 之前的数据位于 {stream}",
+      "switchStream": "切换到 {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "追踪数 / 小时",
@@ -42242,7 +42246,8 @@
       "query_use_str_match": "检查子字符串搜索",
       "query_use_match_all": "检查 match_all",
       "field_count": "字段过多",
-      "sensitive_field": "敏感字段"
+      "sensitive_field": "敏感字段",
+      "mixed_signals": "混合信号"
     },
     "rules": {
       "unused_stream": "在分析窗口内接收了数据，但没有任何查询或已勾选的已保存对象读取过它",
@@ -42253,7 +42258,8 @@
       "query_use_str_match": "日志。当 LIKE 优化器关闭时，在二级索引上重复使用 LIKE 或 ILIKE 子字符串过滤器",
       "query_use_match_all": "日志。当 LIKE 优化器关闭时，对唯一的全文字段重复使用 ILIKE 子字符串过滤器",
       "field_count": "日志。字段超过 500 个",
-      "sensitive_field": "某个字段的采样值中至少有 2% 且至少有 10 个匹配同一模式"
+      "sensitive_field": "某个字段的采样值中至少有 2% 且至少有 10 个匹配同一模式",
+      "mixed_signals": "链路追踪。已标记为 AI 数据流，24 小时内至少 100 万条 span，且至少 75% 的 span 不含 gen_ai_operation_name"
     },
     "actions": {
       "open": "打开",
@@ -42262,7 +42268,43 @@
       "shortenRetention": "缩短保留期",
       "streamSettings": "数据流设置",
       "openLogs": "在日志中打开",
-      "drop": "丢弃…"
+      "drop": "丢弃…",
+      "splitStream": "拆分数据流"
+    },
+    "split": {
+      "title": "从 {stream} 拆分 GenAI span",
+      "step1": "预览与目标数据流",
+      "step2": "确认路由管道",
+      "mixHeading": "{stream} 中检测到的 24 小时 span 占比",
+      "totalSpans": "共 {spans} 条 span · {volume}/天",
+      "totalSpansCountOnly": "共 {spans} 条 span",
+      "genAiShare": "{pct}% GenAI span（{spans} 条）",
+      "nonGenAiShare": "{pct}% 非 GenAI span（{spans} 条）",
+      "scanOverhead": "约 {multiplier}× AI 查询扫描开销",
+      "findingEvidence": "24 小时内 {total} 条 span 中有 {nonGenaiPct}% 不含 gen_ai_operation_name（{genai} 条 GenAI span）",
+      "findingEvidenceWithOverhead": "24 小时内 {total} 条 span 中有 {nonGenaiPct}% 不含 gen_ai_operation_name（{genai} 条 GenAI span · 约 {multiplier}× AI 查询扫描开销）",
+      "targetStreamLabel": "目标链路追踪数据流",
+      "targetStreamHint": "包含 gen_ai_operation_name 的 span 将路由到 {target}；其余 span 保留在 {source}。",
+      "targetInvalidError": "请输入有效的数据流名称（字母、数字、下划线、连字符）",
+      "targetSameError": "请选择与源数据流不同的目标数据流",
+      "targetReservedError": "以 _o2_ 开头的数据流名称为系统保留名称",
+      "targetNonTracesError": "{target} 已作为 {type} 数据流存在。请选择链路追踪数据流名称。",
+      "existingTracesWarning": "链路追踪数据流 {target} 已存在。新的 GenAI span 将追加到该数据流中。",
+      "existingPipelineWarning": "{stream} 已有实时管道（{pipeline}）。请在管道编辑器中编辑并添加拆分分支。",
+      "reviewPipeline": "检查管道",
+      "pipelineLabel": "管道",
+      "sourceStreamLabel": "源数据流",
+      "targetLabel": "目标数据流",
+      "routingBranches": "自动生成的路由分支",
+      "preservedSuffix": "保留",
+      "preservedShare": "约 {pct}% 保留",
+      "cutoverNotice": "切换前的历史 span 仍保留在 {source}。会话和 AI Insights 会为更早的时间范围显示一键切回 {source} 的链接。",
+      "openPipelineEditor": "在管道编辑器中打开",
+      "confirmCreate": "创建管道",
+      "createdToast": "正在将 GenAI span 从 {source} 路由到 {target}",
+      "failedBanner": "无法创建拆分管道：{message}",
+      "lookupsFailed": "无法验证现有数据流和管道。请在创建拆分管道前重试。",
+      "unknownError": "未知错误"
     },
     "off": {
       "title": "了解遥测数据量的去向",

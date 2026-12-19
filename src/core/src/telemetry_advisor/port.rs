@@ -33,7 +33,7 @@ use config::{
 use datafusion::parquet::file::metadata::ParquetMetaData;
 use o2_enterprise::enterprise::telemetry_advisor::{
     AdvisorPort, BoundField, BuiltinScanner, HistoryChunk, HistoryRow, Inventory, PatternSpec,
-    RowWindow, SampledRows, SavedObject, SavedQuery, StoredFile, StreamEntry,
+    RowWindow, SampledRows, SavedObject, SavedQuery, SpanMix, StoredFile, StreamEntry,
 };
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -47,6 +47,8 @@ use crate::{
 
 /// A chunk keeps this many distinct texts; the searches past it are counted, not parsed.
 const HISTORY_TEXTS_PER_CHUNK: usize = 10_000;
+/// Bounds one span-mix aggregation so a single huge trace stream cannot stall a run.
+const SPAN_MIX_QUERY_TIMEOUT_SECS: i64 = 60;
 
 /// Sampled rows held on this node, in bytes, bounded by the consumer's quota.
 static SAMPLE_MEMORY: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
@@ -180,6 +182,29 @@ impl AdvisorPort for CoreAdvisorPort {
         end: i64,
     ) -> Result<Vec<Value>, anyhow::Error> {
         super::read_rows(org, stream, sql, columns, start, end).await
+    }
+
+    async fn trace_span_mix(
+        &self,
+        org: &str,
+        stream: &str,
+        start: i64,
+        end: i64,
+    ) -> Result<Option<SpanMix>, anyhow::Error> {
+        let quoted = config::utils::sql::quote_identifier(stream);
+        let sql = format!(
+            "SELECT COUNT(*) AS total_spans, COUNT(\"gen_ai_operation_name\") AS genai_spans FROM {quoted}"
+        );
+        let rows = super::read_stream_rows(
+            org,
+            (StreamType::Traces, stream),
+            sql,
+            &["gen_ai_operation_name"],
+            (start, end),
+            Some(SPAN_MIX_QUERY_TIMEOUT_SECS),
+        )
+        .await?;
+        rows.first().map(span_mix_row).transpose()
     }
 
     async fn write(
@@ -378,6 +403,21 @@ async fn inventory(
     })
 }
 
+fn span_mix_row(row: &Value) -> Result<SpanMix, anyhow::Error> {
+    let total_spans = row
+        .get("total_spans")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("missing or invalid total_spans in span mix row"))?;
+    let genai_spans = row
+        .get("genai_spans")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| anyhow::anyhow!("missing or invalid genai_spans in span mix row"))?;
+    Ok(SpanMix {
+        total_spans,
+        genai_spans,
+    })
+}
+
 fn history_row(row: &Value) -> Option<HistoryRow> {
     Some(HistoryRow {
         text: row["text"].as_str()?.to_string(),
@@ -416,5 +456,26 @@ mod tests {
         assert_eq!(sample_permits(50, 100).unwrap(), 50);
         assert!(sample_permits(51, 100).is_err());
         assert!(sample_permits(1, 0).is_err());
+    }
+
+    #[test]
+    fn malformed_span_mix_rows_return_error() {
+        let valid = serde_json::json!({ "total_spans": 2_000_000, "genai_spans": 200_000 });
+        assert_eq!(
+            span_mix_row(&valid).unwrap(),
+            SpanMix {
+                total_spans: 2_000_000,
+                genai_spans: 200_000,
+            }
+        );
+        for bad in [
+            serde_json::json!({ "total_spans": 2_000_000 }),
+            serde_json::json!({ "genai_spans": 200_000 }),
+            serde_json::json!({ "total_spans": "2000000", "genai_spans": 200_000 }),
+            serde_json::json!({ "total_spans": 2_000_000, "genai_spans": null }),
+            serde_json::json!({ "total_spans": -1, "genai_spans": 0 }),
+        ] {
+            assert!(span_mix_row(&bad).is_err(), "{bad}");
+        }
     }
 }

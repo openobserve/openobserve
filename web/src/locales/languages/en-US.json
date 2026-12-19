@@ -21908,6 +21908,10 @@
   },
   "aiObservability": {
     "title": "AI Observability",
+    "cutover": {
+      "banner": "Data before {date} is in {stream}",
+      "switchStream": "Switch to {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Traces / hour",
@@ -42246,7 +42250,8 @@
       "query_use_str_match": "Review substring search",
       "query_use_match_all": "Review match_all",
       "field_count": "Too many fields",
-      "sensitive_field": "Sensitive field"
+      "sensitive_field": "Sensitive field",
+      "mixed_signals": "Mixed signals"
     },
     "rules": {
       "unused_stream": "Received data, and no query and no checked saved object read it in the analysis window",
@@ -42257,7 +42262,8 @@
       "query_use_str_match": "Logs. Repeated LIKE or ILIKE substring filters on a secondary index when the LIKE optimizer is off",
       "query_use_match_all": "Logs. Repeated ILIKE substring filters on the only full-text field when the LIKE optimizer is off",
       "field_count": "Logs. More than 500 fields",
-      "sensitive_field": "At least 2% and at least 10 of the sampled values of a field match one pattern"
+      "sensitive_field": "At least 2% and at least 10 of the sampled values of a field match one pattern",
+      "mixed_signals": "Traces. Marked as an AI stream, at least 1M spans in 24 h, and at least 75% of spans carry no gen_ai_operation_name"
     },
     "actions": {
       "open": "Open",
@@ -42266,7 +42272,43 @@
       "shortenRetention": "Shorten retention",
       "streamSettings": "Stream settings",
       "openLogs": "Open in Logs",
-      "drop": "Drop…"
+      "drop": "Drop…",
+      "splitStream": "Split stream"
+    },
+    "split": {
+      "title": "Split GenAI spans from {stream}",
+      "step1": "Preview & target stream",
+      "step2": "Review routing pipeline",
+      "mixHeading": "Detected 24 h span mix in {stream}",
+      "totalSpans": "{spans} total spans · {volume}/day",
+      "totalSpansCountOnly": "{spans} total spans",
+      "genAiShare": "{pct}% GenAI spans ({spans} spans)",
+      "nonGenAiShare": "{pct}% non-GenAI spans ({spans} spans)",
+      "scanOverhead": "~{multiplier}× AI query scan overhead",
+      "findingEvidence": "{nonGenaiPct}% of {total} spans in 24 h carry no gen_ai_operation_name ({genai} GenAI spans)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% of {total} spans in 24 h carry no gen_ai_operation_name ({genai} GenAI spans · ~{multiplier}× AI query scan overhead)",
+      "targetStreamLabel": "Target trace stream",
+      "targetStreamHint": "Spans with gen_ai_operation_name route to {target}; all other spans stay in {source}.",
+      "targetInvalidError": "Enter a valid stream name (letters, numbers, underscores, hyphens)",
+      "targetSameError": "Choose a target stream different from the source stream",
+      "targetReservedError": "Stream names starting with _o2_ are reserved",
+      "targetNonTracesError": "{target} already exists as a {type} stream. Choose a trace stream name.",
+      "existingTracesWarning": "Traces stream {target} already exists. New GenAI spans will append to it.",
+      "existingPipelineWarning": "{stream} already has a real-time pipeline ({pipeline}). Edit it in Pipeline Editor to add the split branches.",
+      "reviewPipeline": "Review pipeline",
+      "pipelineLabel": "Pipeline",
+      "sourceStreamLabel": "Source stream",
+      "targetLabel": "Target stream",
+      "routingBranches": "Auto-generated routing branches",
+      "preservedSuffix": "preserved",
+      "preservedShare": "~{pct}% preserved",
+      "cutoverNotice": "Historical spans before cutover stay in {source}. Sessions and AI Insights show a one-click link back to {source} for earlier windows.",
+      "openPipelineEditor": "Open in Pipeline Editor",
+      "confirmCreate": "Create pipeline",
+      "createdToast": "Routing GenAI spans from {source} to {target}",
+      "failedBanner": "Could not create split pipeline: {message}",
+      "lookupsFailed": "Could not verify existing streams and pipelines. Retry before creating a split pipeline.",
+      "unknownError": "Unknown error"
     },
     "off": {
       "title": "See where your telemetry volume goes",

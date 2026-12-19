@@ -71,13 +71,34 @@ pub async fn read_rows(
     start_time: i64,
     end_time: i64,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    let schema = infra::schema::get_cache(org_id, stream, StreamType::Logs).await?;
+    read_stream_rows(
+        org_id,
+        (StreamType::Logs, stream),
+        sql,
+        columns,
+        (start_time, end_time),
+        None,
+    )
+    .await
+}
+
+/// Searches one stream as the Advisor; empty while it lacks any of `columns`.
+pub async fn read_stream_rows(
+    org_id: &str,
+    stream: (StreamType, &str),
+    sql: String,
+    columns: &[&str],
+    range: (i64, i64),
+    timeout_secs: Option<i64>,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let (stream_type, stream_name) = stream;
+    let schema = infra::schema::get_cache(org_id, stream_name, stream_type).await?;
     if schema.schema().fields().is_empty() || columns.iter().any(|c| !schema.contains_field(c)) {
         return Ok(Vec::new());
     }
-    let request = read_request(sql, start_time, end_time);
+    let request = read_request(sql, range.0, range.1, timeout_secs);
     let trace_id = ider::generate_trace_id();
-    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
+    let input = SearchInput::internal(&trace_id, org_id, stream_type, request);
     let response = if LOCAL_NODE.is_querier() {
         search_service::search(input).await?
     } else {
@@ -120,11 +141,15 @@ async fn seed_stream_retention(org_id: &str, stream: &str) -> Result<(), anyhow:
 
 /// Tagged `telemetry_advisor`, so the history read's `SELF_SEARCH_FILTER` skips the Advisor's
 /// reads.
-fn read_request(sql: String, start_time: i64, end_time: i64) -> Request {
-    Request::new(sql, start_time, end_time)
+fn read_request(sql: String, start_time: i64, end_time: i64, timeout_secs: Option<i64>) -> Request {
+    let request = Request::new(sql, start_time, end_time)
         // Every read is bounded by its SQL; the default cap would cut a large org's read-back.
         .with_size(QUERY_WITH_NO_LIMIT)
-        .with_search_type(SearchEventType::TelemetryAdvisor)
+        .with_search_type(SearchEventType::TelemetryAdvisor);
+    match timeout_secs {
+        Some(secs) => request.with_timeout(secs),
+        None => request,
+    }
 }
 
 #[cfg(test)]
@@ -178,9 +203,13 @@ mod tests {
 
     #[test]
     fn the_advisor_reads_are_tagged_so_its_history_read_skips_them() {
-        let request = read_request("SELECT 1".to_string(), 1, 2);
+        let request = read_request("SELECT 1".to_string(), 1, 2, None);
         assert_eq!(request.search_type, Some(SearchEventType::TelemetryAdvisor));
         assert_eq!(request.query.size, QUERY_WITH_NO_LIMIT);
+        assert_eq!(request.timeout, 0);
+
+        let bounded = read_request("SELECT 1".to_string(), 1, 2, Some(60));
+        assert_eq!(bounded.timeout, 60);
     }
 
     #[tokio::test]

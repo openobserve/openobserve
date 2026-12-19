@@ -141,7 +141,11 @@ impl FindingGroup {
                 FindingKind::QueryUseMatchAll,
                 FindingKind::QueryUseStrMatch,
             ],
-            Self::StreamSummary => &[FindingKind::UnusedStream, FindingKind::FieldCount],
+            Self::StreamSummary => &[
+                FindingKind::UnusedStream,
+                FindingKind::FieldCount,
+                FindingKind::MixedSignals,
+            ],
         }
     }
 }
@@ -498,7 +502,7 @@ pub fn validate_ignore(org: &str, request: &IgnoreRequest) -> Result<(), ReadErr
     }
     if request.kind.names_field() == request.field.is_empty() {
         return invalid(
-            "unused_stream and field_count name no field; the other judgments name one",
+            "unused_stream, field_count and mixed_signals name no field; the other judgments name one",
         );
     }
     if request
@@ -917,6 +921,9 @@ mod tests {
             pattern_name: String::new(),
             pattern_id: String::new(),
             pattern_regex: String::new(),
+            total_spans: None,
+            genai_spans: None,
+            non_genai_ratio: None,
         };
         stored_row(&head(stream), None, &body)
     }
@@ -1012,6 +1019,7 @@ mod tests {
             .chain([
                 finding(FindingKind::QueryUseMatchAll, "app", "message", 0.0),
                 finding(FindingKind::FieldCount, "app", "", 1.0),
+                finding(FindingKind::MixedSignals, "app", "", 0.5),
                 finding(FindingKind::SensitiveField, "app", "password", 2.0),
                 finding(FindingKind::IndexRemove, "app", "old_field", 3.0),
                 finding(FindingKind::IndexAdd, "other", "unrelated", 4.0),
@@ -1041,13 +1049,15 @@ mod tests {
             "stream_type": "logs",
             "stream_name": "app",
             "state": "all",
-            "page_size": 2,
+            "page_size": 3,
         }))
         .unwrap();
         let page = paged(select_findings(views, &summary), &summary.paging());
-        assert_eq!(page.total, 1);
+        assert_eq!(page.total, 2);
         assert_eq!(page.items[0].finding.kind, FindingKind::FieldCount);
         assert!(page.items[0].ignore.is_some());
+        assert_eq!(page.items[1].finding.kind, FindingKind::MixedSignals);
+        assert!(page.items[1].ignore.is_none());
     }
 
     #[test]
@@ -1143,6 +1153,7 @@ mod tests {
         };
         assert!(validate_ignore("acme", &request(FindingKind::IndexRemove, "app", "host")).is_ok());
         assert!(validate_ignore("acme", &request(FindingKind::UnusedStream, "app", "")).is_ok());
+        assert!(validate_ignore("acme", &request(FindingKind::MixedSignals, "app", "")).is_ok());
         assert!(
             validate_ignore("acme", &request(FindingKind::SensitiveField, "app", "msg")).is_ok()
         );
@@ -1150,6 +1161,7 @@ mod tests {
             request(FindingKind::IndexRemove, "app", ""),
             request(FindingKind::UnusedField, "app", ""),
             request(FindingKind::FieldCount, "app", "host"),
+            request(FindingKind::MixedSignals, "app", "gen_ai_operation_name"),
             request(FindingKind::UnusedStream, "_o2_advisor_facts", ""),
             request(FindingKind::UnusedStream, "", ""),
             IgnoreRequest {

@@ -21910,6 +21910,10 @@
   },
   "aiObservability": {
     "title": "قابلية الرصد بالذكاء الاصطناعي",
+    "cutover": {
+      "banner": "البيانات قبل {date} موجودة في {stream}",
+      "switchStream": "التبديل إلى {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "التتبعات / ساعة",
@@ -42242,7 +42246,8 @@
       "query_use_str_match": "مراجعة البحث بالسلاسل الفرعية",
       "query_use_match_all": "مراجعة match_all",
       "field_count": "حقول كثيرة جدًا",
-      "sensitive_field": "حقل حساس"
+      "sensitive_field": "حقل حساس",
+      "mixed_signals": "إشارات مختلطة"
     },
     "rules": {
       "unused_stream": "استلم بيانات، ولم يقرأه أي استعلام أو كائن محفوظ تم فحصه في نافذة التحليل",
@@ -42253,7 +42258,8 @@
       "query_use_str_match": "السجلات. فلاتر LIKE أو ILIKE المتكررة للسلاسل الفرعية على فهرس ثانوي عندما يكون محسّن LIKE متوقفًا",
       "query_use_match_all": "السجلات. فلاتر ILIKE المتكررة للسلاسل الفرعية على الحقل النصي الكامل الوحيد عندما يكون محسّن LIKE متوقفًا",
       "field_count": "السجلات. أكثر من 500 حقل",
-      "sensitive_field": "تتطابق 2% على الأقل و10 على الأقل من القيم المأخوذة كعينات لحقل مع نمط واحد"
+      "sensitive_field": "تتطابق 2% على الأقل و10 على الأقل من القيم المأخوذة كعينات لحقل مع نمط واحد",
+      "mixed_signals": "التتبعات. مُعلّم كتدفق AI، على الأقل 1M span في 24 ساعة، و75% على الأقل من الـ spans بدون gen_ai_operation_name"
     },
     "actions": {
       "open": "فتح",
@@ -42262,7 +42268,43 @@
       "shortenRetention": "تقصير مدة الاحتفاظ",
       "streamSettings": "إعدادات التدفق",
       "openLogs": "فتح في السجلات",
-      "drop": "إسقاط…"
+      "drop": "إسقاط…",
+      "splitStream": "تقسيم التدفق"
+    },
+    "split": {
+      "title": "فصل GenAI spans من {stream}",
+      "step1": "المعاينة والتدفق الهدف",
+      "step2": "مراجعة خط التوجيه",
+      "mixHeading": "توزيع الـ spans المكتشف خلال 24 ساعة في {stream}",
+      "totalSpans": "{spans} إجمالي spans · {volume}/يوم",
+      "totalSpansCountOnly": "{spans} إجمالي spans",
+      "genAiShare": "{pct}% GenAI spans ({spans} spans)",
+      "nonGenAiShare": "{pct}% غير GenAI spans ({spans} spans)",
+      "scanOverhead": "~{multiplier}× عبء فحص استعلامات AI",
+      "findingEvidence": "{nonGenaiPct}% من {total} spans في 24 ساعة لا تحمل gen_ai_operation_name ({genai} GenAI spans)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% من {total} spans في 24 ساعة لا تحمل gen_ai_operation_name ({genai} GenAI spans · ~{multiplier}× عبء فحص استعلامات AI)",
+      "targetStreamLabel": "تدفق التتبعات الهدف",
+      "targetStreamHint": "تُوجَّه الـ spans التي تحتوي على gen_ai_operation_name إلى {target}؛ وتبقى بقية الـ spans في {source}.",
+      "targetInvalidError": "أدخل اسم تدفق صالحًا (أحرف وأرقام وشرطات سفلية وشرطات)",
+      "targetSameError": "اختر تدفقًا هدفًا مختلفًا عن التدفق المصدر",
+      "targetReservedError": "أسماء التدفقات التي تبدأ بـ _o2_ محجوزة",
+      "targetNonTracesError": "{target} موجود بالفعل كتدفق {type}. اختر اسم تدفق تتبعات.",
+      "existingTracesWarning": "تدفق التتبعات {target} موجود بالفعل. ستُضاف GenAI spans الجديدة إليه.",
+      "existingPipelineWarning": "يمتلك {stream} بالفعل خطًا بالوقت الفعلي ({pipeline}). عدّله في محرر الخطوط لإضافة فروع التقسيم.",
+      "reviewPipeline": "مراجعة الخط",
+      "pipelineLabel": "الخط",
+      "sourceStreamLabel": "التدفق المصدر",
+      "targetLabel": "التدفق الهدف",
+      "routingBranches": "فروع التوجيه المولدة تلقائيًا",
+      "preservedSuffix": "محفوظ",
+      "preservedShare": "~{pct}% محفوظ",
+      "cutoverNotice": "تبقى الـ spans التاريخية قبل التحويل في {source}. تعرض الجلسات وAI Insights رابطًا بنقرة واحدة للعودة إلى {source} للفترات السابقة.",
+      "openPipelineEditor": "فتح في محرر الخطوط",
+      "confirmCreate": "إنشاء الخط",
+      "createdToast": "جارٍ توجيه GenAI spans من {source} إلى {target}",
+      "failedBanner": "تعذر إنشاء خط التقسيم: {message}",
+      "lookupsFailed": "تعذر التحقق من التدفقات وخطوط المعالجة الحالية. أعد المحاولة قبل إنشاء خط التقسيم.",
+      "unknownError": "خطأ غير معروف"
     },
     "off": {
       "title": "اعرف إلى أين يذهب حجم بياناتك التتبعية.",

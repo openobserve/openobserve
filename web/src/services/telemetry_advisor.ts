@@ -26,7 +26,8 @@ export type FindingKind =
   | "index_add_full_text"
   | "query_use_str_match"
   | "query_use_match_all"
-  | "sensitive_field";
+  | "sensitive_field"
+  | "mixed_signals";
 
 export const FINDING_KINDS: FindingKind[] = [
   "unused_stream",
@@ -38,6 +39,7 @@ export const FINDING_KINDS: FindingKind[] = [
   "query_use_match_all",
   "field_count",
   "sensitive_field",
+  "mixed_signals",
 ];
 
 /** `GET /advisor/config`; `can_edit` and `can_run` come from the same checks as the write routes. */
@@ -115,6 +117,9 @@ export interface FindingView {
   pattern_name?: string;
   pattern_id?: string;
   pattern_regex?: string;
+  total_spans?: number;
+  genai_spans?: number;
+  non_genai_ratio?: number;
   ignore: IgnoreView | null;
 }
 

@@ -21910,6 +21910,10 @@
   },
   "aiObservability": {
     "title": "Obserwowalność AI",
+    "cutover": {
+      "banner": "Dane sprzed {date} znajdują się w strumieniu {stream}",
+      "switchStream": "Przełącz na {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "Trace / godz.",
@@ -42242,7 +42246,8 @@
       "query_use_str_match": "Sprawdź wyszukiwanie podciągu",
       "query_use_match_all": "Sprawdź match_all",
       "field_count": "Zbyt wiele pól",
-      "sensitive_field": "Pole wrażliwe"
+      "sensitive_field": "Pole wrażliwe",
+      "mixed_signals": "Mieszane sygnały"
     },
     "rules": {
       "unused_stream": "Odebrano dane, ale w oknie analizy nie odczytało ich żadne zapytanie ani żaden sprawdzony zapisany obiekt",
@@ -42253,7 +42258,8 @@
       "query_use_str_match": "Logi. Powtarzające się filtry podciągu LIKE lub ILIKE na indeksie pomocniczym, gdy optymalizator LIKE jest wyłączony",
       "query_use_match_all": "Logi. Powtarzające się filtry podciągu ILIKE w jedynym polu pełnotekstowym, gdy optymalizator LIKE jest wyłączony",
       "field_count": "Logi. Więcej niż 500 pól",
-      "sensitive_field": "Co najmniej 2% i co najmniej 10 próbkowanych wartości pola pasuje do jednego wzorca"
+      "sensitive_field": "Co najmniej 2% i co najmniej 10 próbkowanych wartości pola pasuje do jednego wzorca",
+      "mixed_signals": "Ślady. Oznaczony jako strumień AI, co najmniej 1M spanów w 24 h i co najmniej 75% spanów bez gen_ai_operation_name"
     },
     "actions": {
       "open": "Otwórz",
@@ -42262,7 +42268,43 @@
       "shortenRetention": "Skróć retencję",
       "streamSettings": "Ustawienia strumienia",
       "openLogs": "Otwórz w Logach",
-      "drop": "Odrzuć…"
+      "drop": "Odrzuć…",
+      "splitStream": "Podziel strumień"
+    },
+    "split": {
+      "title": "Oddziel spany GenAI ze strumienia {stream}",
+      "step1": "Podgląd i strumień docelowy",
+      "step2": "Sprawdź potok routingu",
+      "mixHeading": "Wykryty 24-godzinny podział spanów w {stream}",
+      "totalSpans": "{spans} spanów łącznie · {volume}/dzień",
+      "totalSpansCountOnly": "{spans} spanów łącznie",
+      "genAiShare": "{pct}% spanów GenAI ({spans} spanów)",
+      "nonGenAiShare": "{pct}% spanów spoza GenAI ({spans} spanów)",
+      "scanOverhead": "~{multiplier}× narzut skanowania zapytań AI",
+      "findingEvidence": "{nonGenaiPct}% z {total} spanów w 24 h nie ma gen_ai_operation_name ({genai} spanów GenAI)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% z {total} spanów w 24 h nie ma gen_ai_operation_name ({genai} spanów GenAI · ~{multiplier}× narzut skanowania zapytań AI)",
+      "targetStreamLabel": "Docelowy strumień śladów",
+      "targetStreamHint": "Spany z gen_ai_operation_name trafiają do {target}; wszystkie pozostałe pozostają w {source}.",
+      "targetInvalidError": "Wprowadź prawidłową nazwę strumienia (litery, cyfry, podkreślenia, myślniki)",
+      "targetSameError": "Wybierz strumień docelowy inny niż źródłowy",
+      "targetReservedError": "Nazwy strumieni zaczynające się od _o2_ są zastrzeżone",
+      "targetNonTracesError": "{target} istnieje już jako strumień typu {type}. Wybierz nazwę strumienia śladów.",
+      "existingTracesWarning": "Strumień śladów {target} już istnieje. Nowe spany GenAI będą do niego dopisywane.",
+      "existingPipelineWarning": "{stream} ma już potok czasu rzeczywistego ({pipeline}). Edytuj go w edytorze potoków, aby dodać gałęzie podziału.",
+      "reviewPipeline": "Sprawdź potok",
+      "pipelineLabel": "Potok",
+      "sourceStreamLabel": "Strumień źródłowy",
+      "targetLabel": "Strumień docelowy",
+      "routingBranches": "Automatycznie wygenerowane gałęzie routingu",
+      "preservedSuffix": "zachowane",
+      "preservedShare": "~{pct}% zachowane",
+      "cutoverNotice": "Historyczne spany sprzed przełączenia pozostają w {source}. Sesje i AI Insights pokazują link jednym kliknięciem do {source} dla wcześniejszych zakresów.",
+      "openPipelineEditor": "Otwórz w edytorze potoków",
+      "confirmCreate": "Utwórz potok",
+      "createdToast": "Kierowanie spanów GenAI z {source} do {target}",
+      "failedBanner": "Nie udało się utworzyć potoku podziału: {message}",
+      "lookupsFailed": "Nie udało się zweryfikować istniejących strumieni i potoków. Spróbuj ponownie przed utworzeniem potoku podziału.",
+      "unknownError": "Nieznany błąd"
     },
     "off": {
       "title": "Zobacz, gdzie trafia objętość Twojej telemetrii",

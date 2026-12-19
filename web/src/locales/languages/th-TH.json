@@ -21908,6 +21908,10 @@
   },
   "aiObservability": {
     "title": "AI Observability",
+    "cutover": {
+      "banner": "ข้อมูลก่อน {date} อยู่ใน {stream}",
+      "switchStream": "สลับไปยัง {stream}"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "เทรซ / ชั่วโมง",
@@ -42240,7 +42244,8 @@
       "query_use_str_match": "ตรวจสอบการค้นหาสตริงย่อย",
       "query_use_match_all": "ตรวจสอบ match_all",
       "field_count": "ฟิลด์มากเกินไป",
-      "sensitive_field": "ฟิลด์ที่มีข้อมูลอ่อนไหว"
+      "sensitive_field": "ฟิลด์ที่มีข้อมูลอ่อนไหว",
+      "mixed_signals": "สัญญาณปะปน"
     },
     "rules": {
       "unused_stream": "มีข้อมูลเข้ามา แต่ไม่มีคิวรีและไม่มีออบเจกต์ที่บันทึกไว้ซึ่งถูกตรวจสอบอ่านข้อมูลนี้ในช่วงเวลาวิเคราะห์",
@@ -42251,7 +42256,8 @@
       "query_use_str_match": "ล็อก. ตัวกรองสตริงย่อย LIKE หรือ ILIKE ที่เกิดซ้ำบนดัชนีรองเมื่อตัวเพิ่มประสิทธิภาพ LIKE ปิดอยู่",
       "query_use_match_all": "ล็อก. ตัวกรองสตริงย่อย ILIKE ที่เกิดซ้ำบนฟิลด์ข้อความเต็มเพียงฟิลด์เดียวเมื่อตัวเพิ่มประสิทธิภาพ LIKE ปิดอยู่",
       "field_count": "ล็อก มีฟิลด์มากกว่า 500 ฟิลด์",
-      "sensitive_field": "อย่างน้อย 2% และอย่างน้อย 10 ของค่าที่สุ่มได้ของฟิลด์หนึ่งตรงกับรูปแบบใดรูปแบบหนึ่ง"
+      "sensitive_field": "อย่างน้อย 2% และอย่างน้อย 10 ของค่าที่สุ่มได้ของฟิลด์หนึ่งตรงกับรูปแบบใดรูปแบบหนึ่ง",
+      "mixed_signals": "เทรซ. ถูกทำเครื่องหมายเป็นสตรีม AI มีอย่างน้อย 1M สแปนใน 24 ชม. และอย่างน้อย 75% ของสแปนไม่มี gen_ai_operation_name"
     },
     "actions": {
       "open": "เปิด",
@@ -42260,7 +42266,43 @@
       "shortenRetention": "ลดระยะเวลาการเก็บรักษา",
       "streamSettings": "การตั้งค่าสตรีม",
       "openLogs": "เปิดในล็อก",
-      "drop": "ทิ้ง…"
+      "drop": "ทิ้ง…",
+      "splitStream": "แยกสตรีม"
+    },
+    "split": {
+      "title": "แยก GenAI สแปนออกจาก {stream}",
+      "step1": "ตัวอย่างและสตรีมปลายทาง",
+      "step2": "ตรวจสอบไปป์ไลน์การกำหนดเส้นทาง",
+      "mixHeading": "สัดส่วนสแปนใน 24 ชม. ที่ตรวจพบใน {stream}",
+      "totalSpans": "ทั้งหมด {spans} สแปน · {volume}/วัน",
+      "totalSpansCountOnly": "ทั้งหมด {spans} สแปน",
+      "genAiShare": "GenAI สแปน {pct}% ({spans} สแปน)",
+      "nonGenAiShare": "สแปนที่ไม่ใช่ GenAI {pct}% ({spans} สแปน)",
+      "scanOverhead": "ภาระการสแกนคิวรี AI ประมาณ {multiplier}×",
+      "findingEvidence": "{nonGenaiPct}% ของ {total} สแปนใน 24 ชม. ไม่มี gen_ai_operation_name ({genai} GenAI สแปน)",
+      "findingEvidenceWithOverhead": "{nonGenaiPct}% ของ {total} สแปนใน 24 ชม. ไม่มี gen_ai_operation_name ({genai} GenAI สแปน · ภาระการสแกนคิวรี AI ประมาณ {multiplier}×)",
+      "targetStreamLabel": "สตรีมเทรซปลายทาง",
+      "targetStreamHint": "สแปนที่มี gen_ai_operation_name จะถูกส่งไปยัง {target} ส่วนสแปนอื่นทั้งหมดจะอยู่ใน {source}",
+      "targetInvalidError": "ป้อนชื่อสตรีมที่ถูกต้อง (ตัวอักษร ตัวเลข ขีดล่าง ขีดกลาง)",
+      "targetSameError": "เลือกสตรีมปลายทางที่แตกต่างจากสตรีมต้นทาง",
+      "targetReservedError": "ชื่อสตรีมที่ขึ้นต้นด้วย _o2_ ถูกสงวนไว้",
+      "targetNonTracesError": "{target} มีอยู่แล้วในฐานะสตรีม {type} โปรดเลือกชื่อสตรีมเทรซ",
+      "existingTracesWarning": "สตรีมเทรซ {target} มีอยู่แล้ว GenAI สแปนใหม่จะถูกเพิ่มเข้าไป",
+      "existingPipelineWarning": "{stream} มีไปป์ไลน์แบบเรียลไทม์อยู่แล้ว ({pipeline}) แก้ไขในตัวแก้ไขไปป์ไลน์เพื่อเพิ่มสาขาการแยก",
+      "reviewPipeline": "ตรวจสอบไปป์ไลน์",
+      "pipelineLabel": "ไปป์ไลน์",
+      "sourceStreamLabel": "สตรีมต้นทาง",
+      "targetLabel": "สตรีมปลายทาง",
+      "routingBranches": "สาขาการกำหนดเส้นทางที่สร้างอัตโนมัติ",
+      "preservedSuffix": "คงไว้",
+      "preservedShare": "คงไว้ประมาณ {pct}%",
+      "cutoverNotice": "สแปนย้อนหลังก่อนการเปลี่ยนผ่านจะยังคงอยู่ใน {source} หน้า Sessions และ AI Insights จะแสดงลิงก์คลิกเดียวกลับไปยัง {source} สำหรับช่วงเวลาก่อนหน้า",
+      "openPipelineEditor": "เปิดในตัวแก้ไขไปป์ไลน์",
+      "confirmCreate": "สร้างไปป์ไลน์",
+      "createdToast": "กำลังส่งต่อ GenAI สแปนจาก {source} ไปยัง {target}",
+      "failedBanner": "ไม่สามารถสร้างไปป์ไลน์แยกสตรีมได้: {message}",
+      "lookupsFailed": "ไม่สามารถตรวจสอบสตรีมและไปป์ไลน์ที่มีอยู่ได้ โปรดลองอีกครั้งก่อนสร้างไปป์ไลน์แยกสตรีม",
+      "unknownError": "ข้อผิดพลาดที่ไม่รู้จัก"
     },
     "off": {
       "title": "ดูว่าปริมาณเทเลเมทรีของคุณไปที่ใด",

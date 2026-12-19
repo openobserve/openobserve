@@ -21910,6 +21910,10 @@
   },
   "aiObservability": {
     "title": "LLM オブザーバビリティ",
+    "cutover": {
+      "banner": "{date} より前のデータは {stream} にあります",
+      "switchStream": "{stream} に切り替え"
+    },
     "deltaStrip": {
       "metricLabel": {
         "volume": "トレース/時間",
@@ -42242,7 +42246,8 @@
       "query_use_str_match": "部分文字列検索を確認",
       "query_use_match_all": "match_all を確認",
       "field_count": "フィールドが多すぎます",
-      "sensitive_field": "機密フィールド"
+      "sensitive_field": "機密フィールド",
+      "mixed_signals": "混在シグナル"
     },
     "rules": {
       "unused_stream": "データを受信していますが、分析期間中にクエリもチェックされた保存オブジェクトもこのストリームを読み取っていません",
@@ -42253,7 +42258,8 @@
       "query_use_str_match": "ログ。LIKE オプティマイザーがオフの場合に、セカンダリインデックスで LIKE または ILIKE の部分文字列フィルターが繰り返し使用されている",
       "query_use_match_all": "ログ。LIKE オプティマイザーがオフの場合に、唯一の全文フィールドで ILIKE の部分文字列フィルターが繰り返し使用されている",
       "field_count": "ログ。フィールド数が500を超えています",
-      "sensitive_field": "フィールドのサンプリングされた値のうち、少なくとも2%かつ少なくとも10個が1つのパターンに一致します"
+      "sensitive_field": "フィールドのサンプリングされた値のうち、少なくとも2%かつ少なくとも10個が1つのパターンに一致します",
+      "mixed_signals": "トレース。AI ストリームとしてマークされ、24時間で 100 万スパン以上、かつ 75% 以上のスパンに gen_ai_operation_name がありません"
     },
     "actions": {
       "open": "開く",
@@ -42262,7 +42268,43 @@
       "shortenRetention": "保持期間を短縮",
       "streamSettings": "ストリーム設定",
       "openLogs": "ログで開く",
-      "drop": "破棄…"
+      "drop": "破棄…",
+      "splitStream": "ストリームを分割"
+    },
+    "split": {
+      "title": "{stream} から GenAI スパンを分割",
+      "step1": "プレビューとターゲットストリーム",
+      "step2": "ルーティングパイプラインを確認",
+      "mixHeading": "{stream} で検出された 24 時間のスパン構成",
+      "totalSpans": "合計 {spans} スパン · {volume}/日",
+      "totalSpansCountOnly": "合計 {spans} スパン",
+      "genAiShare": "{pct}% GenAI スパン ({spans} スパン)",
+      "nonGenAiShare": "{pct}% 非 GenAI スパン ({spans} スパン)",
+      "scanOverhead": "AI クエリのスキャン負荷 約 {multiplier}×",
+      "findingEvidence": "24 時間の {total} スパンのうち {nonGenaiPct}% に gen_ai_operation_name がありません ({genai} GenAI スパン)",
+      "findingEvidenceWithOverhead": "24 時間の {total} スパンのうち {nonGenaiPct}% に gen_ai_operation_name がありません ({genai} GenAI スパン · AI クエリのスキャン負荷 約 {multiplier}×)",
+      "targetStreamLabel": "ターゲットトレースストリーム",
+      "targetStreamHint": "gen_ai_operation_name を持つスパンは {target} へルーティングされ、それ以外は {source} に残ります。",
+      "targetInvalidError": "有効なストリーム名を入力してください（英数字、アンダースコア、ハイフン）",
+      "targetSameError": "ソースストリームとは異なるターゲットストリームを選択してください",
+      "targetReservedError": "_o2_ で始まるストリーム名は予約されています",
+      "targetNonTracesError": "{target} は {type} ストリームとしてすでに存在します。トレースストリーム名を選択してください。",
+      "existingTracesWarning": "トレースストリーム {target} はすでに存在します。新しい GenAI スパンはそこに追加されます。",
+      "existingPipelineWarning": "{stream} にはすでにリアルタイムパイプライン ({pipeline}) があります。分割ブランチを追加するにはパイプラインエディターで編集してください。",
+      "reviewPipeline": "パイプラインを確認",
+      "pipelineLabel": "パイプライン",
+      "sourceStreamLabel": "ソースストリーム",
+      "targetLabel": "ターゲットストリーム",
+      "routingBranches": "自動生成されたルーティングブランチ",
+      "preservedSuffix": "保持",
+      "preservedShare": "約 {pct}% 保持",
+      "cutoverNotice": "切り替え前の履歴スパンは {source} に残ります。セッションと AI Insights では、以前の期間に対して {source} へのワンクリックリンクが表示されます。",
+      "openPipelineEditor": "パイプラインエディターで開く",
+      "confirmCreate": "パイプラインを作成",
+      "createdToast": "{source} から {target} へ GenAI スパンをルーティングしています",
+      "failedBanner": "分割パイプラインを作成できませんでした: {message}",
+      "lookupsFailed": "既存のストリームとパイプラインを確認できませんでした。分割パイプラインを作成する前に再試行してください。",
+      "unknownError": "不明なエラー"
     },
     "off": {
       "title": "テレメトリのボリュームがどこに使われているかを確認",
