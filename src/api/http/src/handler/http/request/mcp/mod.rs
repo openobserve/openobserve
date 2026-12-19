@@ -1208,6 +1208,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn create_alert_tool_accepts_numeric_and_string_thresholds() {
+        init_tools();
+
+        let create = openobserve_mcp::tools::get_tool_metadata("CreateAlert").unwrap();
+        let validator = jsonschema::validator_for(&create.parameters).unwrap();
+        for value in [json!(0), json!(2.5), json!("x")] {
+            let threshold = json!({"column": "value", "operator": ">=", "value": value});
+            let body = json!({
+                "name": "a",
+                "stream_type": "metrics",
+                "stream_name": "m",
+                "query_condition": {
+                    "type": "promql",
+                    "promql": "up",
+                    "promql_condition": threshold,
+                    "aggregation": {"function": "avg", "having": threshold},
+                },
+                "trigger_condition": {"period": 1, "threshold": 1, "frequency": 1, "silence": 1},
+                "destinations": ["d"],
+            });
+            let arguments = json!({"org_id": "default", "request_body": body});
+            let errors: Vec<_> = validator
+                .iter_errors(&arguments)
+                .map(|error| error.to_string())
+                .collect();
+            assert!(errors.is_empty(), "CreateAlert refused {value}: {errors:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_run_token_cannot_call_a_change_tool() {
         use openobserve_mcp::tools::{get_tool_metadata, is_read_only};

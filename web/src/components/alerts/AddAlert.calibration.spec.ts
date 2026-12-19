@@ -342,15 +342,16 @@ describe("AddAlert calibration handoff", () => {
     expect((input.element as HTMLInputElement).value).toBe("2");
   });
 
-  it("a stored draft is never overwritten", async () => {
-    const seedDraft = async () => {
-      await mountEditor(savedAlert, "");
-      await editSilence(99);
-      window.dispatchEvent(new Event("pagehide"));
-      wrapper!.unmount();
-      writeAlertEditHandoff(handoff());
-    };
+  // One stored draft per test: three editor mounts each, so no test nears the time limit.
+  const seedDraft = async () => {
+    await mountEditor(savedAlert, "");
+    await editSilence(99);
+    window.dispatchEvent(new Event("pagehide"));
+    wrapper!.unmount();
+    writeAlertEditHandoff(handoff());
+  };
 
+  it("a stored draft is never overwritten: Continue keeps the draft", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("editor-draft-continue");
@@ -359,9 +360,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(banner()?.getAttribute("data-severity")).toBe("warning");
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: Escape keeps the saved alert", async () => {
     await seedDraft();
     await mountEditor();
     pressEscape();
@@ -369,9 +370,9 @@ describe("AddAlert calibration handoff", () => {
     expect(vm().formData.trigger_condition.silence).toBe(10);
     expect(vm().formData.pending_period_sec).toBe(1);
     expect(bannerText()).toContain("this alert has unsaved changes");
-    wrapper!.unmount();
-    localStorage.clear();
+  });
 
+  it("a stored draft is never overwritten: discarding it applies the handoff", async () => {
     await seedDraft();
     await mountEditor();
     clickRestore("o-dialog-secondary-btn");

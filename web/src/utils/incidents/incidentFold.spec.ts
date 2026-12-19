@@ -84,11 +84,89 @@ const options = (over: Partial<FoldOptions> = {}): FoldOptions => ({
 const SHARED = `${GROUP_PREFIX}fold__shared__["mon","sess"]`;
 const CALLERS = `${GROUP_PREFIX}fold__callers__["mon"]`;
 const CALLEES = `${GROUP_PREFIX}fold__callees__["sess"]`;
+const CALLEES_MON = `${GROUP_PREFIX}fold__callees__["mon"]`;
 
 const ids = (g: { nodes: GNode[] }) => g.nodes.map((n) => n.id);
 const edgeOf = (g: { edges: GEdge[] }, from: string | null, to: string) =>
   g.edges.find((e) => e.from === from && e.to === to);
 const pairs = (g: { edges: GEdge[] }) => g.edges.map((e) => `${e.from}>${e.to}`).sort();
+
+describe("infrastructure and the impact walk", () => {
+  const withHost = () => {
+    const g = graph();
+    g.nodes.push(node("host:db-1", { service_type: "host", entity: { kind: "host" } }));
+    g.nodes.push(node("host:db-2", { service_type: "host", entity: { kind: "host" } }));
+    g.edges.push(edge("c1", "host:db-1"), edge("c2", "host:db-1"));
+    g.edges.push(edge("mon", "host:db-2"), edge("sess", "host:db-2"));
+    return g;
+  };
+
+  it("never folds an entity into a neighbour group", () => {
+    const out = foldIncidentNeighbours(withHost(), options());
+
+    expect(ids(out)).toContain("host:db-1");
+    expect(ids(out)).toContain("host:db-2");
+    expect(out.nodes.find((n) => n.id === SHARED)).toMatchObject({
+      member_ids: ["s1", "s2", "s3"],
+    });
+  });
+
+  it("keeps the nodes the impact walk added as themselves", () => {
+    const o: Pick<IncidentOverlay, "incidents" | "links" | "walk"> = {
+      incidents: [],
+      links: [],
+      walk: ["c1", "c2"],
+    };
+    const { pathNodes } = foldAnchors(o, graph());
+    const out = foldIncidentNeighbours(graph(), options({ pathNodes }));
+
+    expect(ids(out)).toEqual(expect.arrayContaining(["c1", "c2"]));
+    expect(out.nodes.some((n) => n.id === CALLERS)).toBe(false);
+  });
+
+  it("anchors on the entity an incident names, not on a service", () => {
+    const g = withHost();
+    const o: Pick<IncidentOverlay, "incidents" | "links"> = {
+      incidents: [
+        {
+          id: "disk",
+          status: "open",
+          severity: "P1",
+          anchors: ["host:db-1"],
+          first_alert_at: 1,
+          last_alert_at: 2,
+        },
+      ],
+      links: [],
+    };
+
+    expect([...foldAnchors(o, g).anchors]).toEqual(["host:db-1"]);
+  });
+
+  it("keeps the dependency an entity hangs off drawn, with its entity edge, and folds its siblings", () => {
+    const g = {
+      nodes: [
+        node("mon"),
+        node("pg", { service_type: "database" }),
+        node("redis", { service_type: "database" }),
+        node("kafka", { service_type: "queue" }),
+        node("host:db-vm-1", { service_type: "host", entity: { kind: "host" } }),
+      ],
+      edges: [
+        edge("mon", "pg"),
+        edge("mon", "redis"),
+        edge("mon", "kafka"),
+        edge("pg", "host:db-vm-1", { edge_kind: "served_by", total_requests: 0 }),
+      ],
+    };
+
+    const out = foldIncidentNeighbours(g, options({ anchors: new Set(["mon"]) }));
+
+    expect(ids(out)).toEqual(["mon", "pg", CALLEES_MON, "host:db-vm-1"]);
+    expect(edgeOf(out, "pg", "host:db-vm-1")).toMatchObject({ edge_kind: "served_by" });
+    expect(edgeOf(out, "mon", "pg")).toBeTruthy();
+  });
+});
 
 describe("foldIncidentNeighbours", () => {
   it("folds shared neighbours, callers and callees, each beside its anchors", () => {

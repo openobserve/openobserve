@@ -41,13 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="text-text-secondary px-page-edge text-sm"
           :data-test="`incident-map-unplaced-${unplaced.reason}`"
         >
-          {{
-            unplaced.reason === "no_service"
-              ? t("alerts.incidents.map.reason.tabNoService")
-              : t("alerts.incidents.map.reason.tabNotInGraph", {
-                  service: raw(unplaced.incident.service),
-                })
-          }}
+          {{ unplacedText }}
         </p>
       </div>
       <!-- Kept mounted behind a reason, so a new window or a refresh still reads the graph. -->
@@ -62,6 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           incidents
           :around-incidents="!subject"
           :around="subject?.around ?? NO_SERVICES"
+          :subject="subject?.incident.id ?? null"
           :time-range="timeRange"
           :focus-node="focusNode"
           @incidents-loaded="onLoaded"
@@ -97,7 +92,12 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import IncidentMapNotOnGraph from "./IncidentMapNotOnGraph.vue";
 import { useMapIncidentNav } from "./useMapIncidentNav";
-import type { IncidentOverlay, MapIncident } from "@/utils/incidents/incidentMap";
+import {
+  focusTarget,
+  placedFocus,
+  type IncidentOverlay,
+  type MapIncident,
+} from "@/utils/incidents/incidentMap";
 import type { NeighbourhoodStatus, TopologyMeta } from "@/utils/traces/serviceGraphTopology";
 
 const props = withDefaults(
@@ -127,10 +127,12 @@ const emit = defineEmits<{ (e: "loaded"): void }>();
 
 const forbidden = ref(false);
 const neighbourhood = ref<NeighbourhoodStatus>();
+const degraded = ref(false);
 
 const onLoaded = (value: IncidentOverlay | null, meta?: TopologyMeta) => {
   overlay.value = value;
   neighbourhood.value = meta?.neighbourhood;
+  degraded.value = !!meta?.degraded?.length;
   forbidden.value = false;
   emit("loaded");
 };
@@ -139,13 +141,14 @@ const onLoaded = (value: IncidentOverlay | null, meta?: TopologyMeta) => {
 const onLoadFailed = (status?: number) => {
   overlay.value = null;
   neighbourhood.value = undefined;
+  degraded.value = false;
   forbidden.value = status === 403;
 };
 
 const focusNode = computed(() => {
-  if (props.subject) return props.subject.incident.service ?? null;
+  if (props.subject) return focusTarget(overlay.value, props.subject.incident);
   const placed = overlay.value?.incidents.find((i) => i.id === props.focusIncidentId);
-  return placed?.service ?? null;
+  return placed ? placedFocus(placed) : null;
 });
 
 // The Service map tab shows the reason an incident is not drawn instead of a graph.
@@ -154,6 +157,14 @@ const unplaced = computed(() => {
   return subject
     ? overlay.value?.not_on_graph.find((n) => n.incident.id === subject.id)
     : undefined;
+});
+
+const unplacedText = computed(() => {
+  const item = unplaced.value;
+  if (!item) return null;
+  if (item.reason === "no_service") return t("alerts.incidents.map.reason.tabNoService");
+  if (item.reason === "not_drawn") return t("alerts.incidents.map.reason.tabNotDrawn");
+  return t("alerts.incidents.map.reason.tabNotInGraph", { service: raw(item.incident.service) });
 });
 
 // A window whose incidents are all listed beside the map, with none drawn, is not an empty window.
@@ -185,6 +196,7 @@ const notices = computed<{ key: string; text: I18nText }[]>(() => {
   if (neighbourhood.value && neighbourhood.value !== "ok") {
     list.push({ key: "neighbourhood", text: t("alerts.incidents.map.neighbourhoodMissing") });
   }
+  if (degraded.value) list.push({ key: "degraded", text: t("alerts.incidents.map.degraded") });
   return list;
 });
 
