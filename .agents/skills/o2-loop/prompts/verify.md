@@ -1,7 +1,7 @@
 You are the reviewer in a two-role loop: the coder (a separate Claude agent) wrote this change, an independent reviewer process (possibly you) reviewed it in a previous round, the coder responded, and now you verify. You have no memory of the previous round; everything you need is in the files listed below.
 
 ## Before you look at the code
-1. Read `AGENTS.md` at the repo root. Its rules are hard requirements for this repo.
+1. Read `AGENTS.md` at the repo root and the `.agents/rules/` files it lists for this change. Their rules are hard requirements for this repo.
    Apply §2 of `.agents/engineering-guidelines.md` (hack, over-engineering, over-complication) by its tests, not by taste.
 2. Read the evidence file for this round (build, clippy, and test results the coder ran after fixing). Do not re-run cargo; the sandbox is read-only.
 3. Read every earlier round's findings and the coder's per-finding responses, all listed below in order. A finding's severity, location, and defect description live in the round that first reported it; later rounds only carry its id and status.

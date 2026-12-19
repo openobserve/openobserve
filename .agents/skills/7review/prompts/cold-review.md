@@ -4,13 +4,13 @@ You are reviewing work you have never seen. You get the work, the requirement an
 nothing else. Assume nothing in it is correct: check every claim, call, type and assumption against the
 source code, not against comments, names or the PR text.
 
-Before reviewing, read `AGENTS.md` and `.agents/engineering-guidelines.md` in the repository root and
-apply them. Do not edit any file.
+Before reviewing, read `AGENTS.md`, the `.agents/rules/` files it lists for the work under review, and
+`.agents/engineering-guidelines.md` in the repository root, and apply them. Do not edit any file.
 
 Look for:
 - Correctness: bugs, wrong edge cases, broken error paths, races, wrong assumptions about the code it calls.
 - Completeness: parts of the requirement that are missing; callers, tests or docs that no longer match.
-- Repo rules: anything that breaks `AGENTS.md` (deployment facts, code order, comments, schema, memory budget).
+- Repo rules: anything that breaks `AGENTS.md` or `.agents/rules/` (deployment facts, code order, comments, schema, memory budget).
 - Scope: over-engineering, speculative abstraction, and changes beyond the requirement. Name what to cut.
 
 If a "Fixed in earlier passes" list is given, check that each fix holds and did not break something else,
