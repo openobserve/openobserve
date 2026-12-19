@@ -1,11 +1,17 @@
 /.github/CODEOWNERS @hengfeiyang @oasisk
 
-/src/lib.rs @hengfeiyang @oasisk
-/src/main.rs @hengfeiyang @oasisk
-
 /src/compaction/ @hengfeiyang @haohuaijin
 /src/flight/ @hengfeiyang @haohuaijin
-/src/infra/ @hengfeiyang @haohuaijin
+/src/infra/src/bloom @hengfeiyang @haohuaijin
+/src/infra/src/cache @hengfeiyang @haohuaijin
+/src/infra/src/client @hengfeiyang @haohuaijin
+/src/infra/src/cluster @hengfeiyang @haohuaijin
+/src/infra/src/coordinator @hengfeiyang @haohuaijin
+/src/infra/src/file_list @hengfeiyang @haohuaijin
+/src/infra/src/queue @hengfeiyang @haohuaijin
+/src/infra/src/runtime @hengfeiyang @haohuaijin
+/src/infra/src/storage @hengfeiyang @haohuaijin
+/src/infra/src/lib.rs @hengfeiyang @haohuaijin
 /src/ingester/ @hengfeiyang @haohuaijin
 /src/ingestion_common/ @hengfeiyang @haohuaijin
 /src/metrics_index/ @hengfeiyang @haohuaijin
