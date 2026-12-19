@@ -172,8 +172,8 @@ struct StreamScope {
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
-        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days) or a stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them", content_type = "application/json", body = String),
+        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), a stream name the metrics query cannot quote, a subject sent without incidents=true, or a subject that is not an incident of the organization", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),

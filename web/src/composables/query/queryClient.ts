@@ -16,6 +16,7 @@
 import { MutationCache, QueryClient } from "@tanstack/vue-query";
 import { purgeAllPersisted, purgePersistedExceptOrg, purgePersistedOrg } from "./persisters";
 import { GC_TIME, LIVE_STALE_TIME } from "./cachePolicy";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 // Static on purpose: the bump must be synchronous, and the module imports only vue, so the eager test load stays harmless.
 import { clearHeldTokenSecrets } from "@/components/fleet/fleetTokenSecrets";
 // Type-only: erased at build time. This module must not pull UI or i18n into its
@@ -78,6 +79,16 @@ const serverMessage = (err: any): I18nText =>
     err?.response?.data?.message ?? err?.response?.data?.error ?? err?.message ?? "Request failed",
   );
 
+export const shouldRetryQuery = (failureCount: number, err: any): boolean => {
+  const status = err?.response?.status;
+  // 4xx are the caller's fault; 501 is a disabled feature — both permanent.
+  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 501)
+    return false;
+  // The server already retried the permission check; more tries only hold a list on its skeleton.
+  if (isAuthzOutageError(err)) return false;
+  return failureCount < 2;
+};
+
 export const queryClient = new QueryClient({
   /**
    * Declarative invalidation, applied to every mutation that opts in by
@@ -116,13 +127,7 @@ export const queryClient = new QueryClient({
       // Every declaration names its tier; this is the safety net for one that forgets — see cachePolicy.ts.
       staleTime: LIVE_STALE_TIME,
       gcTime: GC_TIME,
-      retry: (failureCount: number, err: any) => {
-        const status = err?.response?.status;
-        // 4xx are the caller's fault; 501 is a disabled feature — both permanent.
-        if (status === 400 || status === 401 || status === 403 || status === 404 || status === 501)
-          return false;
-        return failureCount < 2;
-      },
+      retry: shouldRetryQuery,
       // Off everywhere: this console is often left open on a wall display and several endpoints are expensive.
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,

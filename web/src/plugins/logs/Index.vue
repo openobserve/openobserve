@@ -31,7 +31,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="mx-2.5 mt-2.5 shrink-0"
       @dismiss="firstDataArrival = null"
     />
-    <AnomalyOriginBanner class="mx-2.5 mt-2.5 shrink-0" data-test="logs-anomaly-origin-banner" />
+    <OEmptyState
+      v-if="openedFromAnomaly && anomalyBannerFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-anomaly-origin-load-error"
+      @action="retryPart('anomalyBanner')"
+    />
+    <AnomalyOriginBanner
+      v-else-if="openedFromAnomaly"
+      class="mx-2.5 mt-2.5 shrink-0"
+      data-test="logs-anomaly-origin-banner"
+    />
     <div id="secondLevel" class="h-full max-h-full min-h-0 flex-1 overflow-hidden">
       <OSplitter
         class="h-full max-h-full overflow-hidden"
@@ -166,7 +178,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @show-in-context="onPermalinkShowInContext"
                         @go-to-page="onSharedPageGo"
                       />
+                      <OEmptyState
+                        v-if="firstDataPanelFailed"
+                        size="block"
+                        preset="load-error"
+                        data-test="logs-first-data-load-error"
+                        @action="retryPart('firstData')"
+                      />
                       <FirstDataPanel
+                        v-else
                         v-slot="{ layout, statusLine }"
                         signal="logs"
                         variant="full"
@@ -517,7 +537,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @field-search="onNoFtsFieldSearch"
               @configure="onConfigureFreeTextStream"
             />
+            <OEmptyState
+              v-if="visualizeFailed"
+              v-show="!searchObj.data.freeTextBlocked"
+              class="min-h-0 flex-1"
+              size="block"
+              preset="load-error"
+              data-test="logs-visualize-load-error"
+              @action="retryPart('visualize')"
+            />
             <VisualizeLogsQuery
+              v-else-if="visualizeMounted"
               v-show="!searchObj.data.freeTextBlocked"
               class="min-h-0 flex-1"
               :visualizeChartData="visualizeChartData"
@@ -842,6 +872,7 @@ import {
   onMounted,
   onBeforeUnmount,
   onUnmounted,
+  onErrorCaptured,
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -860,7 +891,7 @@ import { featureState, streamTypeFeature } from "@/utils/featureGate";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
 import { isUserDataStream } from "@/utils/internalStreams";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
-import { verifyOrganizationStatus, deepCopy } from "@/utils/zincutils";
+import { verifyOrganizationStatus, deepCopy, b64EncodeUnicode } from "@/utils/zincutils";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 import useLogs from "@/composables/useLogs";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
@@ -930,8 +961,9 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
-import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
-import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
+import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
 import { buildConditionsFilter, type FieldFirstSearch } from "@/utils/logs/fieldFirstSearch";
@@ -1041,6 +1073,26 @@ import {
   type DrillDownValueSelection,
 } from "@/plugins/logs/drilldown/drilldownValueSelection";
 
+// Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
+const FirstDataPanel = defineAsyncComponent(
+  () => import("@/components/ingestion/FirstDataPanel.vue"),
+);
+// The chart editor loads when Visualize is first opened; the blank chart box holds its place meanwhile.
+let visualizeLoaded = false;
+const VisualizeLogsQuery = defineAsyncComponent({
+  loader: () =>
+    import("@/plugins/logs/VisualizeLogsQuery.vue").then((module) => {
+      visualizeLoaded = true;
+      return module;
+    }),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
+// Shows only on a page opened from an anomaly link.
+const AnomalyOriginBanner = defineAsyncComponent(
+  () => import("@/components/alerts/AnomalyOriginBanner.vue"),
+);
+
 export default defineComponent({
   name: "PageSearch",
   components: {
@@ -1057,7 +1109,7 @@ export default defineComponent({
       loadingComponent: SearchResultSkeleton,
       delay: 0,
     }),
-    VisualizeLogsQuery: defineAsyncComponent(() => import("@/plugins/logs/VisualizeLogsQuery.vue")),
+    VisualizeLogsQuery,
     BuildQueryPage: defineAsyncComponent(() => import("@/plugins/logs/BuildQueryPage.vue")),
     LogsNoFtsPanel,
     LogsMissingStreamBanner,
@@ -1421,7 +1473,47 @@ export default defineComponent({
       useNotifications();
 
     provide("dashboardPanelDataPageKey", "logs");
+    // A part chunk that failed to load (offline, or removed by a deploy) shows the load error with Retry, not a blank gap.
+    const firstDataPanelFailed = ref(false);
+    const anomalyBannerFailed = ref(false);
+    const visualizeFailed = ref(false);
+    const partRetry = lazyPartRetry();
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === FirstDataPanel) firstDataPanelFailed.value = true;
+      if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
+      if (type === VisualizeLogsQuery) {
+        visualizeFailed.value = true;
+        // No chart will start a query, so the toolbar must go back from Cancel to Run.
+        cancelFieldExtraction();
+      }
+      partRetry.failed(type);
+    });
+    const retryPart = (part: "firstData" | "anomalyBanner" | "visualize") => {
+      if (part === "firstData") {
+        partRetry.retry(FirstDataPanel);
+        firstDataPanelFailed.value = false;
+      } else if (part === "anomalyBanner") {
+        partRetry.retry(AnomalyOriginBanner);
+        anomalyBannerFailed.value = false;
+      } else {
+        partRetry.retry(VisualizeLogsQuery);
+        visualizeFailed.value = false;
+        // The failure stopped the field extraction, so the view has no query until a new run.
+        void handleRunQueryFn();
+      }
+    };
+    const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
+    // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
+    const visualizeMounted = ref(false);
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "visualize") visualizeMounted.value = true;
+      },
+      { immediate: true },
+    );
     const {
       dashboardPanelData,
       validatePanel,
@@ -1531,6 +1623,11 @@ export default defineComponent({
         query.type === "rca_evidence_query"
       ) {
         delete query.type;
+      }
+      // The URL describes the last run; text typed since then would be lost with the page.
+      if (searchObj.data.query?.trim()) {
+        query.sql_mode = searchObj.meta.sqlMode;
+        query.query = b64EncodeUnicode(searchObj.data.query);
       }
       await router.replace({ query });
     };
@@ -4657,6 +4754,7 @@ export default defineComponent({
 
         await copyDashboardDataToVisualize();
 
+        if (visualizeFailed.value) cancelFieldExtraction();
         // Don't clear fieldsExtractionLoading here - let the watcher handle it.
         // The watcher will clear it when:
         // 1. Trace IDs appear (API call started) - existing watcher at line ~2630
@@ -4680,7 +4778,11 @@ export default defineComponent({
     };
 
     // Listen to global cancelQuery event (fired by useCancelQuery composable)
-    const cancelPanelLoad = () => autoRun.cancelPanelLoad();
+    const cancelPanelLoad = () => {
+      autoRun.cancelPanelLoad();
+      // No chart listens for Cancel while its code downloads, so take its query away or it runs on arrival.
+      if (!visualizeLoaded) visualizeChartData.value = {};
+    };
     onMounted(() => {
       window.addEventListener("cancelQuery", cancelFieldExtraction);
       window.addEventListener("cancelQuery", cancelPanelLoad);
@@ -5208,6 +5310,10 @@ export default defineComponent({
       handleActivation,
       runQueryFn,
       firstDataArrival,
+      firstDataPanelFailed,
+      anomalyBannerFailed,
+      visualizeFailed,
+      retryPart,
       onFirstDataDetected,
       refreshData,
       setQuery,
@@ -5273,6 +5379,8 @@ export default defineComponent({
       handleQuickModeChange,
       handleRunQueryFn,
       visualizeChartData,
+      visualizeMounted,
+      openedFromAnomaly,
       handleChartApiError,
       onVisualizeLoadEndedWithoutFetch,
       visualizeErrorData,
@@ -5495,10 +5603,7 @@ export default defineComponent({
           // Mode turned off because user edited away the SELECT prefix — keep
           // whatever they typed so it becomes a filter expression in non-SQL mode.
           this.searchObj.meta.sqlModeEditTransition = false;
-        } else if (!this.searchObj.meta.nlpMode) {
-          // IMPORTANT: Don't clear query when switching from SQL mode to NLP mode
-          // User may want to refine/fix their existing SQL query using AI
-          // Only clear when not in NLP mode (i.e., switching to Quick mode or other modes)
+        } else {
           this.searchObj.data.query = "";
           this.searchObj.data.editorValue = "";
           this.clearDrillDownForClearedQuery();

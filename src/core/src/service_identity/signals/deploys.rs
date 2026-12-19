@@ -45,7 +45,7 @@ use serde_json::json;
 use super::{
     aggregator,
     metrics::{self, ArmGrid},
-    processor::{self, Ownership},
+    processor::{self, Ownership, SignalStep, measured},
 };
 
 // Detection reads this many closed windows, so a new transition never starts earlier.
@@ -491,29 +491,47 @@ pub(super) async fn detect(
     current_pods: &[PodRow],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<Ring> {
-    let conn = infra::db::get_orm_client_rw().await;
-    ownership.check().await?;
-    let epoch = if current_rows.is_empty() {
-        infra::db::get_db()
-            .await
-            .get_with_revision(&format!("/service_signals/epoch/{org}"))
-            .await?
-            .map(|(value, _)| Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?))
-            .transpose()?
-            .unwrap_or(end - interval)
-    } else {
-        epoch(org, end - interval).await?
-    };
+    let (conn, epoch) = measured(SignalStep::DetectMeta, async {
+        let conn = infra::db::get_orm_client_rw().await;
+        ownership.check().await?;
+        let epoch = if current_rows.is_empty() {
+            infra::db::get_db()
+                .await
+                .get_with_revision(&format!("/service_signals/epoch/{org}"))
+                .await?
+                .map(|(value, _)| {
+                    Ok::<_, anyhow::Error>(std::str::from_utf8(&value)?.parse::<i64>()?)
+                })
+                .transpose()?
+                .unwrap_or(end - interval)
+        } else {
+            epoch(org, end - interval).await?
+        };
+        Ok::<_, anyhow::Error>((conn, epoch))
+    })
+    .await?;
     let live = Live::of(current_rows, current_pods);
-    let rows = ring_rows(org, end, interval, &live.rows).await?;
-    let day = day_history(org, end, interval, &live.pods, ownership).await?;
+    let rows = measured(
+        SignalStep::DetectRead,
+        ring_rows(org, end, interval, &live.rows),
+    )
+    .await?;
+    let day = measured(
+        SignalStep::DetectRead,
+        day_history(org, end, interval, &live.pods, ownership),
+    )
+    .await?;
     let ring = Ring::new(rows, epoch, end, interval, day);
     for (key, place) in &ring.scopes() {
         let scope = key.scope_key(org, place);
-        let stored =
-            table::history(conn, org, &scope, Some(&config::get_cluster_name()), 1000).await?;
+        let (stored, current) = measured(SignalStep::DetectRead, async {
+            let cluster = config::get_cluster_name();
+            let stored = table::history(conn, org, &scope, Some(&cluster), 1000).await?;
+            let current = table::current(conn, org, &scope, &cluster).await?;
+            Ok::<_, anyhow::Error>((stored, current))
+        })
+        .await?;
         let history: Vec<Transition> = stored.iter().map(transition).collect::<Result<_, _>>()?;
-        let current = table::current(conn, org, &scope, &config::get_cluster_name()).await?;
         let serving: Vec<ServingVersion> = current
             .as_ref()
             .map(|r| serde_json::from_str(&r.full_serving))
@@ -540,7 +558,7 @@ pub(super) async fn detect(
             serving: serving.clone(),
             current: current.as_ref().map(transition).transpose()?,
             history,
-            first_seen: first_seen(org, &display, place).await?,
+            first_seen: measured(SignalStep::DetectMeta, first_seen(org, &display, place)).await?,
             pod_entries: pod_entries(&ring, key, place, &anchors),
         };
         let result = deploys::detect(&input);
@@ -566,30 +584,33 @@ pub(super) async fn detect(
                 .collect();
             updates.push(model(&entry, &full)?);
         }
-        put_scope_updates(updates, |updates| async move {
-            ownership.check().await?;
-            let updates = table::put_fenced_batch(
-                conn,
-                org,
-                &config::get_cluster_name(),
-                ownership.generation,
-                updates,
-            )
-            .await?;
-            db::service_identity_sync::publish_chunked(
-                updates
-                    .iter()
-                    .map(serde_json::to_value)
-                    .collect::<Result<Vec<_>, _>>()?,
-                524_288,
-                |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
-                    org_id: org.into(),
-                    rows,
-                },
-            )
-            .await;
-            Ok(())
-        })
+        measured(
+            SignalStep::DetectMeta,
+            put_scope_updates(updates, |updates| async move {
+                ownership.check().await?;
+                let updates = table::put_fenced_batch(
+                    conn,
+                    org,
+                    &config::get_cluster_name(),
+                    ownership.generation,
+                    updates,
+                )
+                .await?;
+                db::service_identity_sync::publish_chunked(
+                    updates
+                        .iter()
+                        .map(serde_json::to_value)
+                        .collect::<Result<Vec<_>, _>>()?,
+                    524_288,
+                    |rows| config::meta::service_identity::ServiceIdentityMessage::DeployPut {
+                        org_id: org.into(),
+                        rows,
+                    },
+                )
+                .await;
+                Ok(())
+            }),
+        )
         .await?;
     }
     Ok(ring)

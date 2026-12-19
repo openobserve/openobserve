@@ -72,8 +72,13 @@ export default class LogsVisualise {
     });
   }
 
-  // Visualize tab's root element. Rendered under v-show (Index.vue), so it is
-  // always attached but only *visible* when the Visualize tab is actually active.
+  // Clicks Visualize for a query the page refuses: the tab stays on Logs, so there is no panel editor to wait for.
+  async clickVisualiseTab() {
+    await selectLogsViewMode(this.page, "visualize");
+  }
+
+  // Visualize tab's root element. It mounts when Visualize first opens and stays mounted under v-show,
+  // so it is only *visible* while the Visualize tab is active.
   getPanelEditorContainer() {
     return this.page.locator('[data-test="panel-editor-container"]');
   }

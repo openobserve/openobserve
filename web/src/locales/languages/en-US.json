@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "Part of this page did not download. Reload the page to try again.",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Showing records around a line: run the query to return to results",
     "autoRunStaleTooltip": "Run the query to update results",
     "searchCancelledNotice": "Search cancelled.",
+    "invalidQueryInLink": "This link's query could not be read and was left out. Ask the sender for a new link.",
     "linePermalink": {
       "disabledFunction": "Turn off the function to link a single line",
       "disabledTimestampRewrite": "This query rewrites the timestamp",
@@ -4459,7 +4461,8 @@
     "memberAllChanged": "{count} are already members of {org}. All {count} are {role} now.",
     "memberShowList": "Show list",
     "notInvitedHeader": "{count} user was not invited | {count} users were not invited",
-    "notInvitedFreeOrgLimit": "Already in {limit} free organization: {emails} | Already in {limit} free organizations: {emails}",
+    "notInvitedFreeOrgLimit": "Can't be invited to another free organization: {emails}",
+    "notInvitedFreeOrgLimitWhy": "One person can be in up to {limit} free organization, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization. | One person can be in up to {limit} free organizations, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization.",
     "notInvitedDomain": "Email domain not allowed: {emails} | Email domains not allowed: {emails}",
     "notInvitedInvalid": "Not a valid email address: {emails} | Not valid email addresses: {emails}",
     "notInvitedOther": "Not invited: {emails}",
@@ -27974,7 +27977,8 @@
       "invalidJsonFormat": "Invalid JSON format",
       "invalidJsonFormatInTheUrl": "Invalid JSON format in the URL",
       "errorParsingJsonFromFile": "Error parsing JSON from file {fileName}",
-      "noUrlToShare": "No URL to share"
+      "noUrlToShare": "No URL to share",
+      "authzUnavailable": "Permission service is temporarily unavailable. Please retry in a few seconds."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Folder added successfully",
@@ -28702,6 +28706,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Support sessions",
+    "navDesc": "Time-limited root access for troubleshooting, set by an approver.",
+    "subtitle": "Time-limited root access for troubleshooting. An approver sets the hours; everything is recorded under your email.",
+    "actionFailed": "The request could not be completed. Try again.",
+    "request": {
+      "title": "Request a support session",
+      "description": "Root access in every organization, for the hours an approver sets (1 to 8).",
+      "org": "Organization",
+      "orgPlaceholder": "Select an organization",
+      "orgHelp": "Recorded with the request. The session opens here.",
+      "orgsFailed": "Couldn't load organizations.",
+      "orgsRetry": "Retry",
+      "orgRequired": "Choose an organization.",
+      "reason": "Reason",
+      "reasonPlaceholder": "What you need to do and why, for example a ticket number and how long you need",
+      "reasonHelp": "The approver reads this. It also shows in your session strip.",
+      "reasonShort": "Enter at least 10 characters.",
+      "reasonLong": "Use 500 characters or fewer.",
+      "footnote": "Nobody is notified. After you send it, tell an approver.",
+      "send": "Send request",
+      "sent": "Request sent. Nobody is notified, so tell an approver."
+    },
+    "open": {
+      "title": "Open requests",
+      "descEveryone": "Waiting, approved and running requests from everyone.",
+      "descOwn": "Your waiting, approved and running requests.",
+      "emptyEveryone": "Nothing is waiting or running.",
+      "emptyOwn": "No open requests. Send one above."
+    },
+    "closed": {
+      "title": "Closed in the last 24 hours",
+      "descEveryone": "Ended and expired requests, from the audit log.",
+      "descOwn": "Your ended and expired requests, from the audit log.",
+      "empty": "Nothing closed in the last 24 hours.",
+      "loadFailed": "Couldn't load closed requests.",
+      "openAuditLog": "Open audit log",
+      "ended": "Ended",
+      "expired": "Expired",
+      "endedBy": "by {who}, {time}",
+      "endedByYou": "by you, {time}",
+      "notApproved": "not approved in time, {time}",
+      "neverStarted": "approved, never started, {time}",
+      "lastActive": "last active {time}",
+      "requestAgain": "Request again"
+    },
+    "column": {
+      "requestedBy": "Requested by",
+      "organization": "Organization",
+      "reason": "Reason",
+      "state": "State",
+      "time": "Time",
+      "outcome": "Outcome"
+    },
+    "you": "You",
+    "state": {
+      "pending": "Waiting for approval",
+      "approved": "Approved · {hours} h",
+      "active": "Active"
+    },
+    "time": {
+      "pending": "Expires {time}",
+      "pendingNote": "if not approved",
+      "ends": "Ends {time}",
+      "notStarted": "· not started",
+      "left": "· {left} left"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approve",
+    "end": "End",
+    "start": "Start session",
+    "startDialog": {
+      "title": "Start support session",
+      "body": "This browser switches from your own sign-in to a root session until {time}. You land in {org}. When the session ends, you sign in again.",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} from now"
+    },
+    "approveDialog": {
+      "title": "Approve support session",
+      "sent": "Sent",
+      "sentValue": "{sent} · expires {time} if not approved",
+      "hours": "Hours",
+      "hoursOption": "{hours} h",
+      "custom": "Custom",
+      "customHours": "Hours",
+      "hoursUnit": "hours",
+      "help": "Time counts from approval, even if the session starts later.",
+      "helpEnds": "Ends at {time}. Time counts from approval, even if the session starts later.",
+      "hoursInvalid": "Enter a whole number of hours from 1 to 8.",
+      "note": "The session is root in every organization. It can be ended early only after it starts.",
+      "approved": "Approved for {hours} hour. Ends at {time}. | Approved for {hours} hours. Ends at {time}."
+    },
+    "endDialog": {
+      "title": "End support session",
+      "body": "{email} loses root access at their next action. A response that is already streaming finishes. This can't be undone.",
+      "confirm": "End session",
+      "ended": "Ended the session of {email}."
+    },
+    "notice": {
+      "unavailable": "Support sessions aren't available",
+      "loadFailed": "Couldn't load support sessions",
+      "loadFailedText": "Running sessions are not affected.",
+      "signOut": "Sign out",
+      "endSession": "End session",
+      "retry": "Retry"
+    },
+    "strip": {
+      "rootAs": "Root as {email}",
+      "timeLeft": "{left} left",
+      "underFive": "5 minutes left",
+      "endSession": "End session",
+      "details": "Support session",
+      "actingAs": "Acting as",
+      "actingAsValue": "root, recorded as {email}",
+      "organization": "Organization",
+      "reason": "Reason",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} left",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Support session ended",
+      "endedShort": "Ended",
+      "endedSub": "Sign in to keep working",
+      "endTitle": "End support session",
+      "endBody": "You stop acting as root and are signed out. To come back, sign in and send a new request."
+    },
+    "ended": {
+      "title": "Support session ended",
+      "body": "Your support session has ended. Sign in and send a new request.",
+      "signIn": "Sign in"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexity",
     "complexityDesc": "What every new password must contain.",
@@ -28817,6 +28956,7 @@
     "reportDetail": "Report",
     "sharedChat": "Shared chat",
     "passwordPolicy": "Password Policy",
+    "supportSessions": "Support sessions",
     "dashboardTvPlaylist": "TV playlist",
     "loginCallback": "Login Callback",
     "slackOAuthCallback": "Connecting Slack",
