@@ -2245,4 +2245,92 @@ describe("MetricBreakdown", () => {
       expect(focusedTile.findComponent({ name: "LoadingProgress" }).exists()).toBe(true);
     });
   });
+
+  describe("the add-to-dashboard dialog, which loads on its own", () => {
+    const load = { fail: true, loads: 0 };
+    const toastSpy = vi.fn();
+    const errorHandler = vi.fn();
+    const mountFresh = async () => {
+      vi.resetModules();
+      vi.doMock("@/lib/feedback/Toast/useToast", () => ({
+        toast: toastSpy,
+        useToast: () => ({ toast: toastSpy }),
+      }));
+      vi.doMock("../AddToDashboard.vue", async () => {
+        load.loads += 1;
+        if (load.fail) throw new Error("chunk gone");
+        return {
+          __esModule: true,
+          default: {
+            name: "AddToDashboard",
+            props: ["open"],
+            template: '<div data-test="dlg" :data-open="String(open)" />',
+          },
+        };
+      });
+      const { default: C } = await import("./MetricBreakdown.vue");
+      const w = mount(C as any, {
+        props: {
+          card: CARD,
+          labelsByStream: {},
+          filters: [],
+          timeRange: { start_time: 1000, end_time: 2000 },
+          selectedLabel: "method",
+          rateWindow: "4m",
+          panelRateWindow: "$__rate_interval",
+          nanGuard: false,
+          color: "#000",
+          runQuery,
+        } as any,
+        global: {
+          plugins: [i18n, store],
+          config: { errorHandler },
+          stubs: { MetricCardChart: MetricCardChartStub },
+        },
+      });
+      await vi.waitFor(() => expect(load.loads).toBe(1));
+      if (load.fail) await vi.waitFor(() => expect(errorHandler).toHaveBeenCalled());
+      await flushPromises();
+      return w;
+    };
+    const click = async (w: any) => {
+      await w.find('[data-test="metrics-breakdown-add-to-dashboard"]').trigger("click");
+      await flushPromises();
+    };
+    beforeEach(() => {
+      errorHandler.mockClear();
+      toastSpy.mockClear();
+      load.loads = 0;
+    });
+    it("loads and opens", async () => {
+      load.fail = false;
+      const w = await mountFresh();
+      await click(w);
+      await vi.waitFor(() =>
+        expect(w.find('[data-test="dlg"]').attributes("data-open")).toBe("true"),
+      );
+      w.unmount();
+    });
+    it("failure is told on the click, not before", async () => {
+      load.fail = true;
+      const w = await mountFresh();
+      expect(toastSpy).not.toHaveBeenCalled();
+      await click(w);
+      await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1));
+      w.unmount();
+    });
+    it("a click after the network is back opens the dialog", async () => {
+      load.fail = true;
+      const w = await mountFresh();
+      await click(w);
+      await vi.waitFor(() => expect(toastSpy).toHaveBeenCalledTimes(1));
+      load.fail = false;
+      await click(w);
+      await vi.waitFor(() =>
+        expect(w.find('[data-test="dlg"]').attributes("data-open")).toBe("true"),
+      );
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      w.unmount();
+    });
+  });
 });
