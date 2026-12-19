@@ -40,6 +40,8 @@ export interface CollapseState {
   hiddenKinds: Set<string>;
   /** Total-node count above which `auto` mode collapses dependency kinds. */
   threshold: number;
+  /** Nodes that stay drawn as themselves, such as what an incident sits on. */
+  protectedIds?: ReadonlySet<string>;
 }
 
 export interface GNode {
@@ -131,9 +133,15 @@ export function applyGraphCollapse(
     expandedGroups.has(gid) || state.expandedKinds.has(kind);
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  // A dependency with an entity edge is no leaf: folding it would drop that edge and orphan the entity.
+  const hasEntityEdge = new Set(
+    edges.flatMap((e) => (e.edge_kind && e.from != null ? [e.from] : [])),
+  );
   const isDep = (id: string) => {
     const n = nodeById.get(id);
-    return n ? DEP_KINDS.includes(kindOf(n)) : false;
+    return n
+      ? DEP_KINDS.includes(kindOf(n)) && !hasEntityEdge.has(id) && !state.protectedIds?.has(id)
+      : false;
   };
 
   // 3. Walk edges CALLER→dep. Each such edge assigns the dep to the caller's
