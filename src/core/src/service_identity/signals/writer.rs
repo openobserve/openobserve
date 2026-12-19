@@ -28,7 +28,7 @@ use o2_enterprise::enterprise::service_identity::signals::{
 };
 use tokio::sync::Mutex;
 
-use super::processor::Ownership;
+use super::processor::{Ownership, SignalStep, measured};
 use crate::{
     ingestion::feature_writer::{self, FeatureWriter, GrpcTransport, WriteError, WriterTransport},
     traces::service_graph::v4::writer::{chunk, max_request_bytes},
@@ -113,17 +113,20 @@ pub(super) async fn write_window(
     pods: &[PodRow],
     ownership: &Ownership<'_>,
 ) -> anyhow::Result<()> {
-    let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
-        let state = state(org);
-        let mut series = state.lock().await;
-        let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
-        ownership.check().await?;
-        let written = deliver(&GrpcTransport, org, &records).await?;
-        series.mark_written();
-        Ok(written)
+    measured(SignalStep::Write, async {
+        let written = before_backlog_edge(end, config::utils::time::now_micros(), async {
+            let state = state(org);
+            let mut series = state.lock().await;
+            let (_, records) = apply_window(org, &mut series, start, end, rows, pods);
+            ownership.check().await?;
+            let written = deliver(&GrpcTransport, org, &records).await?;
+            series.mark_written();
+            Ok(written)
+        })
+        .await?;
+        seed_retention(org, &written, ownership).await
     })
-    .await?;
-    seed_retention(org, &written, ownership).await
+    .await
 }
 
 /// Sends `records` with the org's own writer token, one request per metric stream it names.
@@ -133,11 +136,7 @@ async fn deliver(
     records: &[serde_json::Value],
 ) -> anyhow::Result<BTreeSet<String>> {
     let token = feature_writer::token(FeatureWriter::ServiceSignals, org).await?;
-    let mut by_stream: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
-    for record in records {
-        let stream = record["__name__"].as_str().unwrap_or_default().to_string();
-        by_stream.entry(stream).or_default().push(record.clone());
-    }
+    let by_stream = by_stream(records);
     for (stream, records) in &by_stream {
         for data in chunk(records, max_request_bytes()) {
             match feature_writer::write_metrics(transport, &token, stream, data.clone()).await {
@@ -151,6 +150,15 @@ async fn deliver(
         }
     }
     Ok(by_stream.into_keys().collect())
+}
+
+fn by_stream(records: &[serde_json::Value]) -> BTreeMap<String, Vec<serde_json::Value>> {
+    let mut by_stream: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+    for record in records {
+        let stream = record["__name__"].as_str().unwrap_or_default().to_string();
+        by_stream.entry(stream).or_default().push(record.clone());
+    }
+    by_stream
 }
 
 /// D239: a new stream gets its retention while the operator has not set one.
@@ -457,5 +465,50 @@ mod tests {
             2,
             "a failed chunk is retried once"
         );
+    }
+
+    /// Spec 6.4 `bench_writer`: peak heap of one window's render and split, for P2-1.
+    #[test]
+    #[ignore = "benchmark; run alone with --ignored --test-threads=1"]
+    fn bench_writer() {
+        let org = "bench_writer_org";
+        // 5,000 services lift the derived bounds to 20,000 request and 40,000 endpoint groups.
+        let requests: Vec<SignalRow> = (0..20_000)
+            .map(|i| SignalRow {
+                service: format!("svc{}", i % 5_000),
+                version: format!("v{}", i / 5_000),
+                ..t1("", 10)
+            })
+            .collect();
+        let endpoints: Vec<SignalRow> = (0..40_000)
+            .map(|i| SignalRow {
+                signal: o2_enterprise::enterprise::service_identity::signals::mappers::SIGNAL_TRACES_ENDPOINT
+                    .into(),
+                service: format!("svc{}", i % 5_000),
+                version: "v0".into(),
+                operation: Some(format!("op{}", i / 5_000)),
+                ..t1("", 10)
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let ((report, records, requests_sent), peak) =
+            super::super::bench_alloc::peak_bytes(|| {
+                let mut series = OrgSeries::default();
+                let (report, records) =
+                    apply_window(org, &mut series, T0 - W, T0, &[&requests, &endpoints], &[]);
+                let sent: usize = by_stream(&records)
+                    .values()
+                    .map(|records| chunk(records, max_request_bytes()).len())
+                    .sum();
+                (report, records, sent)
+            });
+        println!(
+            "bench_writer: records={} requests={requests_sent} dropped={:?} peak_heap_bytes={peak} elapsed_ms={}",
+            records.len(),
+            report.dropped,
+            started.elapsed().as_millis()
+        );
+        assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+        assert!(!records.is_empty());
     }
 }

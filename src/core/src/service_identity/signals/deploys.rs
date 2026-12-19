@@ -45,7 +45,7 @@ use serde_json::json;
 use super::{
     aggregator,
     metrics::{self, ArmGrid},
-    processor::{self, Ownership},
+    processor::{self, Ownership, SignalStep, measured},
 };
 
 // Detection reads this many closed windows, so a new transition never starts earlier.
@@ -505,15 +505,27 @@ pub(super) async fn detect(
         epoch(org, end - interval).await?
     };
     let live = Live::of(current_rows, current_pods);
-    let rows = ring_rows(org, end, interval, &live.rows).await?;
-    let day = day_history(org, end, interval, &live.pods, ownership).await?;
+    let rows = measured(
+        SignalStep::DetectRead,
+        ring_rows(org, end, interval, &live.rows),
+    )
+    .await?;
+    let day = measured(
+        SignalStep::DetectRead,
+        day_history(org, end, interval, &live.pods, ownership),
+    )
+    .await?;
     let ring = Ring::new(rows, epoch, end, interval, day);
     for (key, place) in &ring.scopes() {
         let scope = key.scope_key(org, place);
-        let stored =
-            table::history(conn, org, &scope, Some(&config::get_cluster_name()), 1000).await?;
+        let (stored, current) = measured(SignalStep::DetectRead, async {
+            let cluster = config::get_cluster_name();
+            let stored = table::history(conn, org, &scope, Some(&cluster), 1000).await?;
+            let current = table::current(conn, org, &scope, &cluster).await?;
+            Ok::<_, anyhow::Error>((stored, current))
+        })
+        .await?;
         let history: Vec<Transition> = stored.iter().map(transition).collect::<Result<_, _>>()?;
-        let current = table::current(conn, org, &scope, &config::get_cluster_name()).await?;
         let serving: Vec<ServingVersion> = current
             .as_ref()
             .map(|r| serde_json::from_str(&r.full_serving))
@@ -2863,5 +2875,62 @@ mod tests {
                 )));
             }
         }
+    }
+
+    /// Spec 6.4 `bench_presence_history`: 1,000 identities over 288 buckets, 100 pods a window.
+    /// `BENCH_BUCKETS` lowers the bucket count for a debug build.
+    #[test]
+    #[ignore = "benchmark; run alone with --ignored --test-threads=1"]
+    fn bench_presence_history() {
+        let interval = 300_000_000;
+        let now = 1_800_000_000_000_000;
+        let buckets: i64 = std::env::var("BENCH_BUCKETS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(288);
+        let identity = |i: i64, window_start| K1Observation {
+            source_stream: "metrics/kube_pod_container_info".into(),
+            window_start,
+            namespace: format!("ns{}", i % 10),
+            pod: format!("pod{i}"),
+            container: format!("c{}", i % 50),
+            k8s_cluster: "k".into(),
+            version: format!("v{}", i % 7),
+            image: None,
+            image_ref: None,
+        };
+        let images: Vec<K1Observation> = (0..buckets)
+            .flat_map(|b| (0..1_000).map(move |i| identity(i, now - (b + 1) * interval)))
+            .collect();
+        let pods: Vec<PodRow> = (0..buckets)
+            .flat_map(|b| {
+                (0..100).map(move |j| {
+                    let i = (b * 100 + j) % 1_000;
+                    PodRow {
+                        timestamp: now - (b + 1) * interval,
+                        k8s_cluster: "k".into(),
+                        k8s_namespace: format!("ns{}", i % 10),
+                        k8s_pod: format!("pod{i}"),
+                        k8s_container: format!("c{}", i % 50),
+                        service: format!("svc{}", i % 50),
+                        where_key: "env:prod".into(),
+                        version: format!("v{}", i % 7),
+                        spans: 5,
+                        ..Default::default()
+                    }
+                })
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let (history, peak) =
+            super::super::bench_alloc::peak_bytes(|| presence_history(&images, &pods, now));
+        println!(
+            "bench_presence_history: buckets={buckets} observations={} pods={} keys={} elapsed_ms={} peak_heap_bytes={peak}",
+            images.len(),
+            pods.len(),
+            history.len(),
+            started.elapsed().as_millis()
+        );
+        assert!(!history.is_empty());
     }
 }
