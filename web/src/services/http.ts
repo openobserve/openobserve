@@ -34,6 +34,7 @@ import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
+import { endedByUnauthorized, sessionBanner } from "@/utils/supportSession";
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -274,7 +275,22 @@ const http = ({ headers } = {} as any) => {
           case 401: {
             if (error.config?.anonymous) return Promise.reject(error);
             if (error.config?.assistantManaged) return retryAssistantAfterRefresh(instance, error);
+            const zoConfig = (store.state as any).zoConfig;
             const responseUrl: string = error.request?.responseURL || error.config?.url || "";
+            // A Security 401 in a live root session refuses the operation; only a dead probe ends it.
+            const supportOrg = sessionBanner(zoConfig) ? securityRequestOrg(responseUrl) : null;
+            if (supportOrg) {
+              return sessionStillAlive(supportOrg).then((alive) => {
+                if (!alive) {
+                  endedByUnauthorized(zoConfig);
+                  return new Promise(() => {});
+                }
+                recordRefusal(error);
+                return Promise.reject(error);
+              });
+            }
+            // A root session that ended answers 401; its dialog signs in again, so nothing reloads.
+            if (endedByUnauthorized(zoConfig)) return new Promise(() => {});
             // The token was minted moments ago, so a 401 here refuses the sign-in itself.
             if (onSignInCallback()) {
               return endSession().then(() => Promise.reject(error));

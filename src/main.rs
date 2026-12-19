@@ -276,6 +276,7 @@ async fn run() -> Result<(), anyhow::Error> {
                     log::warn!("[AI] {warning}");
                 }
                 openobserve_api_management::request::ai::grants::register_grant_check();
+                openobserve_api_common::auth::support_session::register();
             }
 
             // init enterprise
@@ -347,6 +348,8 @@ async fn run() -> Result<(), anyhow::Error> {
     let (grpc_init_tx, grpc_init_rx) = oneshot::channel();
     let (grpc_shutudown_tx, grpc_shutdown_rx) = oneshot::channel();
     let (grpc_stopped_tx, grpc_stopped_rx) = oneshot::channel();
+    let (grpc_force_tx, grpc_force_rx) = oneshot::channel::<()>();
+    let grpc_drain = Duration::from_secs(cfg.limit.http_shutdown_timeout.max(1));
     let grpc_rt_handle = std::thread::spawn(move || {
         let Ok(rt) = create_grpc_runtime() else {
             panic!("grpc runtime init failed");
@@ -358,18 +361,25 @@ async fn run() -> Result<(), anyhow::Error> {
             rt.handle().clone(),
         );
 
-        let _guard = rt.enter();
+        let guard = rt.enter();
         rt.block_on(async move {
-            let ret =
-                openobserve_api_grpc::server::run(grpc_init_tx, grpc_shutdown_rx, grpc_stopped_tx)
-                    .await;
-            if let Err(e) = ret {
-                log::error!("gRPC server init failed: {e}");
-                std::process::exit(1);
+            let server =
+                openobserve_api_grpc::server::run(grpc_init_tx, grpc_shutdown_rx, grpc_stopped_tx);
+            tokio::select! {
+                ret = server => {
+                    if let Err(e) = ret {
+                        log::error!("gRPC server init failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                Ok(()) = grpc_force_rx => {}
             }
             #[cfg(feature = "enterprise")]
             db::service_versions::wait_for_active_flushes().await;
         });
+        // Dropping the runtime waits without limit for blocking work a cut-off call left running.
+        drop(guard);
+        rt.shutdown_timeout(grpc_drain);
     });
 
     // wait for gRPC init
@@ -432,7 +442,17 @@ async fn run() -> Result<(), anyhow::Error> {
 
     // stop gRPC server
     grpc_shutudown_tx.send(()).ok();
-    grpc_stopped_rx.await.ok();
+    // tonic waits for every open call; one that never ends would hold back the WAL flush below.
+    if tokio::time::timeout(grpc_drain, grpc_stopped_rx)
+        .await
+        .is_err()
+    {
+        log::warn!(
+            "gRPC server did not stop within ZO_HTTP_SHUTDOWN_TIMEOUT ({}s), forcing it down",
+            grpc_drain.as_secs()
+        );
+        grpc_force_tx.send(()).ok();
+    }
     #[cfg(feature = "enterprise")]
     db::service_versions::wait_for_active_flushes().await;
     grpc_rt_handle.join().ok();

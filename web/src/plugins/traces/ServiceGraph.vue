@@ -239,7 +239,7 @@
               <ServiceGraphSidePanel
                 v-if="selectedNode"
                 :selected-node="selectedNode"
-                :graph-data="graphData"
+                :graph-data="callGraphData"
                 :time-range="sidePanelTimeRange"
                 :visible="showSidePanel"
                 :stream-filter="selectedStreamFilter"
@@ -348,7 +348,12 @@ import {
   searchMatches,
 } from "@/utils/traces/serviceGraphHealthFilter";
 import { mapTopologyResponse, type TopologyResponse } from "@/utils/traces/serviceGraphTopology";
-import { overlayView, type IncidentOverlay } from "@/utils/incidents/incidentMap";
+import {
+  findFocusNode,
+  incidentProtectedIds,
+  overlayView,
+  type IncidentOverlay,
+} from "@/utils/incidents/incidentMap";
 import { foldAnchors, foldIncidentNeighbours, isFoldId } from "@/utils/incidents/incidentFold";
 import IncidentMapNodeIncidents from "@/components/alerts/incidentMap/IncidentMapNodeIncidents.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
@@ -484,12 +489,17 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    // With `incidents`: the incident whose Service map tab this is.
+    subject: {
+      type: String as PropType<string | null>,
+      default: null,
+    },
     // Reads only edges that touch these services (an incident's Service map tab).
     around: {
       type: Array as PropType<string[]>,
       default: () => [],
     },
-    // A service to centre on with its side panel open, e.g. a deep-linked incident's node.
+    // A node to centre on; a service opens its side panel, an entity opens none.
     focusNode: {
       type: String as PropType<string | null>,
       default: null,
@@ -610,6 +620,16 @@ export default defineComponent({
       edges: [],
     });
 
+    // The panel lists callers and callees, so entity edges stay out of it.
+    const callGraphData = computed(() =>
+      props.incidents
+        ? {
+            nodes: graphData.value.nodes,
+            edges: graphData.value.edges.filter((e: any) => !e.edge_kind),
+          }
+        : graphData.value,
+    );
+
     const filteredGraphData = shallowRef<any>({
       nodes: [],
       edges: [],
@@ -628,8 +648,9 @@ export default defineComponent({
           showSidePanel.value = false;
           return;
         }
-        const node = panelRoute.find(nodes);
-        if (node && (!showSidePanel.value || selectedNode.value?.id !== node.id)) {
+        const node = panelRoute.find<any>(nodes);
+        // An entity has no panel, whatever the link names.
+        if (node && !node.entity && (!showSidePanel.value || selectedNode.value?.id !== node.id)) {
           selectedNode.value = node;
           showSidePanel.value = true;
         }
@@ -644,10 +665,15 @@ export default defineComponent({
       [() => props.focusNode, () => graphData.value.nodes],
       ([focus, nodes]) => {
         if (!focus || focus === focusedFor) return;
-        const node = nodes.find((n: any) => n.id === focus || n.label === focus);
+        const node = findFocusNode(nodes, focus);
         if (!node) return;
         const refocused = focusedFor !== null;
         focusedFor = focus;
+        if (node.entity) {
+          // The panel an earlier focus opened would show a node the map no longer centres on.
+          if (refocused && showSidePanel.value) handleCloseSidePanel();
+          return;
+        }
         // A panel already in the URL at load is the user's own; the sync watcher above opens it.
         if (panelRoute.state.value.open && !refocused) return;
         selectedNode.value = node;
@@ -803,6 +829,23 @@ export default defineComponent({
         count: kindCounts.value.model,
         toggleable: true,
       },
+      // Entities exist only where the incident overlay reads them.
+      ...(props.incidents
+        ? [
+            {
+              key: "host",
+              label: t("traces.serviceGraph.kind.host"),
+              count: kindCounts.value.host,
+              toggleable: true,
+            },
+            {
+              key: "managed_db",
+              label: t("traces.serviceGraph.kind.managed_db"),
+              count: kindCounts.value.managed_db,
+              toggleable: true,
+            },
+          ]
+        : []),
     ]);
 
     // How many entity types the user has hidden. Non-zero means the graph is
@@ -867,10 +910,16 @@ export default defineComponent({
 
     // A focus view opens its side panel, so the graph is laid out in the width beside it and drawn
     // there at full size; a redraw keeps it there with no pan or zoom.
+    const focusOpensPanel = () => {
+      const focus = props.focusNode;
+      if (!focus) return false;
+      const node = findFocusNode(graphData.value.nodes, focus);
+      return !node?.entity;
+    };
     const networkCanvas = () => {
       const chartWidth = containerWidth.value || 1200;
       return {
-        width: props.focusNode ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
+        width: focusOpensPanel() ? chartWidth * (1 - sidePanelWidth.value / 100) : chartWidth,
         height: graphContainerRef.value?.clientHeight || 700,
         chartWidth,
       };
@@ -1377,7 +1426,8 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
-        if (!edge) {
+        // An entity edge carries no calls, so it has no numbers to show.
+        if (!edge || edge.edge_kind) {
           tooltipEl.style.display = "none";
           return;
         }
@@ -1753,6 +1803,7 @@ export default defineComponent({
         props.around.join(","),
         props.incidents,
         props.aroundIncidents,
+        props.subject,
       ]);
     };
     // Inputs of the last load that returned a graph, so a picker re-stamping the same window does not fetch twice.
@@ -1796,6 +1847,7 @@ export default defineComponent({
           around: props.around,
           incidents: props.incidents,
           aroundIncidents: props.incidents && props.aroundIncidents,
+          subject: props.incidents ? (props.subject ?? undefined) : undefined,
           signal: controller.signal,
         });
         const raw: TopologyResponse = response?.data ?? {};
@@ -1894,18 +1946,30 @@ export default defineComponent({
           expandedGroups: expandedGroups.value,
           hiddenKinds: hiddenKinds.value,
           threshold: collapseThreshold.value,
+          protectedIds: protectedForCollapse(),
         },
       );
       filteredGraphData.value = foldAroundIncidents(collapsed);
+    };
+
+    // What an incident sits on or walks through must stay a node of its own, not a collapsed dependency.
+    const protectedForCollapse = () => {
+      const overlay = incidentOverlay.value;
+      if (!props.incidents || !overlay) return undefined;
+      const focus = props.focusNode
+        ? findFocusNode(graphData.value.nodes, props.focusNode)
+        : undefined;
+      const protectedIds = incidentProtectedIds(overlay, graphData.value);
+      if (focus) protectedIds.add(focus.id);
+      return protectedIds;
     };
 
     // The nodes a fold must leave in place: the focus, the open panel's node and search matches.
     const foldKeep = () => {
       const keep = searchMatches(graphData.value.nodes, searchFilter.value ?? "");
       const focus = props.focusNode;
-      for (const n of focus ? graphData.value.nodes : []) {
-        if (n.id === focus || n.label === focus) keep.add(n.id);
-      }
+      const node = focus ? findFocusNode(graphData.value.nodes, focus) : undefined;
+      if (node) keep.add(node.id);
       if (selectedNode.value?.id) keep.add(selectedNode.value.id);
       return keep;
     };
@@ -1984,7 +2048,12 @@ export default defineComponent({
 
     // Primitive sources: an array getter would fire on every new `around` identity.
     watch(
-      [() => props.around.join(","), () => props.incidents, () => props.aroundIncidents],
+      [
+        () => props.around.join(","),
+        () => props.incidents,
+        () => props.aroundIncidents,
+        () => props.subject,
+      ],
       () => {
         loadServiceGraph();
       },
@@ -2035,6 +2104,7 @@ export default defineComponent({
       // A collapsed boundary node: clicking it expands/collapses that kind
       // instead of opening the side panel.
       const d = params?.data;
+      if (d?.is_entity) return;
       const clickedId: string | undefined = d?.id ?? d?.name;
       if (d?.is_group || clickedId?.startsWith?.(GROUP_PREFIX)) {
         // Boundary id is `__group_<kind>__<caller>`. Toggle THIS specific group
@@ -2131,6 +2201,7 @@ export default defineComponent({
       lastRunAt,
       error,
       graphData,
+      callGraphData,
       filteredGraphData,
       kindCounts,
       entityCountLabel,

@@ -44,6 +44,7 @@ pub mod model_pricing;
 pub mod oncall;
 pub mod organization;
 pub mod otlp;
+pub mod peer_address;
 pub mod pipeline;
 pub mod plan;
 pub mod promql;
