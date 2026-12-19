@@ -2220,12 +2220,13 @@ const roleLabel = (role: string): I18nText =>
     ? gt(`alerts.incidents.map.infra.role.${role}`)
     : raw(role);
 
-const controllerLabel = (controller: string): I18nText =>
-  ["deployment", "statefulset", "daemonset", "job"].includes(controller)
-    ? gt(`alerts.incidents.map.infra.controllerKind.${controller as "job"}`)
-    : raw(controller);
+const CONTROLLER_KINDS = ["deployment", "statefulset", "daemonset", "job"] as const;
 
-// The tooltip lines for where a Kubernetes entity lives and the pods its workload left out.
+const controllerLabel = (controller: string): I18nText => {
+  const kind = CONTROLLER_KINDS.find((k) => k === controller);
+  return kind ? gt(`alerts.incidents.map.infra.controllerKind.${kind}`) : raw(controller);
+};
+
 const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
   [
     entity.cluster
