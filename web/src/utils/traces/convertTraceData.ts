@@ -1057,6 +1057,16 @@ const KIND_ICON_SVG: Record<string, string> = {
   database: DATABASE_ICON_SVG,
   managed_db: DATABASE_ICON_SVG,
   host: SERVER_ICON_SVG,
+  pod:
+    `<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>` +
+    `<path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>`,
+  workload:
+    `<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>` +
+    `<path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/>` +
+    `<path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>`,
+  k8s_node:
+    `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/>` +
+    `<path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>`,
   queue:
     `<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>` +
     `<line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/>` +
@@ -1648,6 +1658,23 @@ const MIN_NETWORK_LABEL_FONT_SIZE = 7;
 /** A highlighted agent's disc against its neighbours'. */
 const AGENT_DISC_SCALE = 1.3;
 
+// Entity columns after the graph's, left to right; an unlisted kind joins the last.
+const ENTITY_COLUMNS: readonly (readonly string[])[] = [
+  ["workload"],
+  ["pod"],
+  ["k8s_node", "host", "managed_db"],
+];
+
+// Columns past the last graph column, 1-based, counting only the ones that hold an entity.
+function entityColumnRanks(entities: { id: string; service_type?: string }[]): Map<string, number> {
+  const column = (kind?: string) => {
+    const at = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes(kind ?? ""));
+    return at < 0 ? ENTITY_COLUMNS.length - 1 : at;
+  };
+  const used = [...new Set(entities.map((e) => column(e.service_type)))].sort((a, b) => a - b);
+  return new Map(entities.map((e) => [e.id, used.indexOf(column(e.service_type)) + 1]));
+}
+
 /**
  * Convert service graph data to ECharts Graph format (force-directed network)
  */
@@ -1758,9 +1785,10 @@ export const convertServiceGraphToNetwork = (
         rank.set(n.id, maxRank); // terminal (leaf) inferred dependency
       }
     });
-    if (entityIds.size) {
-      entityIds.forEach((id) => rank.set(id, maxRank + 1));
-      layeredMaxRank = Math.max(1, maxRank + 1);
+    const entityRanks = entityColumnRanks(validNodes.filter((n: any) => n.entity));
+    if (entityRanks.size) {
+      entityRanks.forEach((offset, id) => rank.set(id, maxRank + offset));
+      layeredMaxRank = Math.max(1, maxRank + Math.max(...entityRanks.values()));
     }
   }
 
@@ -2003,19 +2031,20 @@ export const convertServiceGraphToNetwork = (
 
     const edgeColor = isDarkMode ? "#4a5568" : "#b0b7c3";
 
+    const lineType = edge.edge_kind === "flow" ? "dashed" : "solid";
     return {
       source: edge.from,
       target: edge.to,
       value: edge.total_requests || 0,
       // Edge tooltips are handled by the mini chart overlay — disable ECharts native tooltip
       tooltip: { show: false },
-      symbol: ["none", "arrow"],
+      symbol: edge.edge_kind === "flow" ? ["none", "none"] : ["none", "arrow"],
       symbolSize: [0, edge.edge_kind ? INFRA_ARROW_SIZE : 10],
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
         color: edgeColor,
         curveness: curveness,
-        type: "solid", // solid by default — no animation at rest
+        type: lineType, // solid by default — no animation at rest
         opacity: restingEdgeOpacity(overlay.badges, edge.from, edge.to),
       },
       label: {
@@ -2023,7 +2052,7 @@ export const convertServiceGraphToNetwork = (
       },
       emphasis: {
         lineStyle: {
-          type: "solid",
+          type: lineType,
           width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
           opacity: 1,
           color: edgeColor,
@@ -2191,6 +2220,26 @@ const roleLabel = (role: string): I18nText =>
     ? gt(`alerts.incidents.map.infra.role.${role}`)
     : raw(role);
 
+const controllerLabel = (controller: string): I18nText =>
+  ["deployment", "statefulset", "daemonset", "job"].includes(controller)
+    ? gt(`alerts.incidents.map.infra.controllerKind.${controller as "job"}`)
+    : raw(controller);
+
+// The tooltip lines for where a Kubernetes entity lives and the pods its workload left out.
+const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
+  [
+    entity.cluster
+      ? gt("alerts.incidents.map.infra.cluster", { value: raw(entity.cluster) })
+      : null,
+    entity.namespace
+      ? gt("alerts.incidents.map.infra.namespace", { value: raw(entity.namespace) })
+      : null,
+    entity.controller
+      ? gt("alerts.incidents.map.infra.controller", { kind: controllerLabel(entity.controller) })
+      : null,
+    entity.more ? gt("alerts.incidents.map.infra.more", { count: entity.more }, entity.more) : null,
+  ].flatMap((line) => (line ? [escapeHtml(line)] : []));
+
 const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
   const lines = [`<strong>${escapeHtml(entity.label)}</strong>`];
   lines.push(escapeHtml(gt(`alerts.incidents.map.infra.kind.${entity.kind}`)));
@@ -2205,6 +2254,7 @@ const entityTooltipHtml = (entity: DrawnEntity, badgeNote: string): string => {
       ),
     );
   }
+  lines.push(...kubernetesPlaceLines(entity));
   if (entity.state) {
     lines.push(escapeHtml(gt(`alerts.incidents.map.infra.state.${entity.state}`)));
   }

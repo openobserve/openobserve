@@ -93,6 +93,9 @@ describe("countNodesByKind", () => {
       { id: "m", label: "m", service_type: "model" },
       { id: "h", label: "h", service_type: "host", entity: {} },
       { id: "z", label: "z", service_type: "managed_db", entity: {} },
+      { id: "p", label: "p", service_type: "pod", entity: {} },
+      { id: "w", label: "w", service_type: "workload", entity: {} },
+      { id: "k", label: "k", service_type: "k8s_node", entity: {} },
       { id: "u", label: "u", service_type: "something-new" },
       { id: "g", label: "g", service_type: "external", is_group: true },
     ]);
@@ -108,8 +111,11 @@ describe("countNodesByKind", () => {
       model: 1,
       host: 1,
       managed_db: 1,
+      pod: 1,
+      workload: 1,
+      k8s_node: 1,
     });
-    expect(total).toBe(11);
+    expect(total).toBe(14);
     expect(total).toBe(Object.values(kinds).reduce((a, b) => a + b, 0));
   });
 });

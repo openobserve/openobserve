@@ -266,3 +266,179 @@ describe("entity edges", () => {
     expect(to("host:db-1").symbolSize[1]).toBeLessThan(to("pg").symbolSize[1]);
   });
 });
+
+describe("Kubernetes entities", () => {
+  const POD = "k8s:pod:c1/shop/orders-abc";
+  const WORKLOAD = "k8s:workload:c1/shop/deployment/orders";
+  const PEER = "k8s:workload:c1/shop/deployment/payments";
+  const NODE = "k8s:node:c1/node-1";
+  const podNode = infra({
+    id: POD,
+    kind: "pod",
+    label: "orders-abc",
+    cluster: "c1",
+    namespace: "shop",
+    state: "failing",
+    reasons: ["waiting:CrashLoopBackOff"],
+  });
+  const workloadNode = infra({
+    id: WORKLOAD,
+    kind: "workload",
+    label: "orders",
+    cluster: "c1",
+    namespace: "shop",
+    controller: "statefulset",
+    more: 4,
+  });
+  const peerNode = infra({ id: PEER, kind: "workload", label: "payments" });
+  const k8sNode = infra({ id: NODE, kind: "k8s_node", label: "node-1", cluster: "c1" });
+  const k8s = [podNode, workloadNode, peerNode, k8sNode];
+  type Edges = NonNullable<IncidentOverlay["infra"]>["edges"];
+  const EDGES: Edges = [
+    { from: "orders", to: WORKLOAD, kind: "runs_on" },
+    { from: WORKLOAD, to: POD, kind: "member" },
+    { from: POD, to: NODE, kind: "runs_on" },
+    { from: WORKLOAD, to: PEER, kind: "flow" },
+  ];
+
+  const drawK8s = (nodes: InfraNode[], edges: Edges = []) => {
+    const overlay: IncidentOverlay = {
+      incidents: [],
+      more: 0,
+      links: [],
+      not_on_graph: [],
+      infra: { nodes, edges, named: {} },
+    };
+    const graph = mapTopologyResponse({
+      nodes: [
+        { id: "web", requests: 10 },
+        { id: "orders", requests: 10 },
+        { id: "pg", requests: 10, service_type: "database" },
+      ],
+      edges: [
+        { from: "web", to: "orders", total_requests: 10 },
+        { from: "orders", to: "pg", total_requests: 10 },
+      ],
+      incidents: overlay,
+    });
+    return convertServiceGraphToNetwork(graph, "layered", undefined, false, undefined, 1200, 700)
+      .options;
+  };
+
+  it("draws each kind as a rounded square with a glyph of its own", () => {
+    const series = drawK8s([...k8s, HOST]).series[0];
+    const glyph = (id: string) =>
+      svgOf(dataOf(series, id).symbol).match(/<g transform[^>]*>(.*)<\/g>/)![1];
+
+    const glyphs = [POD, WORKLOAD, NODE, "host:db-1"].map(glyph);
+
+    expect(new Set(glyphs).size).toBe(4);
+    for (const id of [POD, WORKLOAD, NODE]) {
+      expect(svgOf(dataOf(series, id).symbol)).toContain('<rect x="6" y="6" width="44"');
+    }
+  });
+
+  it("takes the ring from the state and the dashed amber ring from a suspect", () => {
+    const series = drawK8s([podNode, { ...workloadNode, suspect: true }, k8sNode]).series[0];
+    const symbol = (id: string) => svgOf(dataOf(series, id).symbol);
+
+    expect(symbol(POD)).toContain('stroke="#f5222d" stroke-width="4"');
+    expect(symbol(POD)).not.toContain("stroke-dasharray");
+    expect(symbol(WORKLOAD)).toContain('stroke-dasharray="5 3"');
+    expect(symbol(NODE)).not.toContain('stroke="#f5222d"');
+  });
+
+  it("lists a pod's kind, cluster, namespace and reasons in its tooltip", () => {
+    const tooltip = dataOf(drawK8s([podNode]).series[0], POD).tooltip.formatter;
+
+    expect(tooltip).toContain("<strong>orders-abc</strong>");
+    expect(tooltip).toContain("Pod");
+    expect(tooltip).toContain("Cluster: c1");
+    expect(tooltip).toContain("Namespace: shop");
+    expect(tooltip).toContain("Failing");
+    expect(tooltip).toContain("waiting:CrashLoopBackOff");
+  });
+
+  it("gives a workload its controller and the pods the cap left out", () => {
+    const tooltip = dataOf(drawK8s([workloadNode]).series[0], WORKLOAD).tooltip.formatter;
+
+    expect(tooltip).toContain("Workload");
+    expect(tooltip).toContain("Controller: StatefulSet");
+    expect(tooltip).toContain("4 more unhealthy or anchored pods not shown");
+  });
+
+  it("says nothing of namespace, controller or a left-out count it does not have", () => {
+    const series = drawK8s([k8sNode, peerNode]).series[0];
+    const node = dataOf(series, NODE).tooltip.formatter;
+    const bare = dataOf(series, PEER).tooltip.formatter;
+
+    expect(node).toContain("Kubernetes node");
+    expect(node).toContain("Cluster: c1");
+    for (const text of [node, bare]) {
+      expect(text).not.toContain("Namespace");
+      expect(text).not.toContain("Controller");
+      expect(text).not.toContain("more unhealthy");
+    }
+  });
+
+  it("escapes HTML in the cluster, namespace and an unknown controller", () => {
+    const tooltip = dataOf(
+      drawK8s([
+        infra({
+          id: WORKLOAD,
+          kind: "workload",
+          label: "w",
+          cluster: "<b>c</b>",
+          namespace: "<i>n</i>",
+          controller: "<u>x</u>",
+        }),
+      ]).series[0],
+      WORKLOAD,
+    ).tooltip.formatter;
+
+    for (const tag of ["<b>", "<i>", "<u>"]) expect(tooltip).not.toContain(tag);
+    expect(tooltip).toContain("&lt;b&gt;c&lt;/b&gt;");
+    expect(tooltip).toContain("&lt;u&gt;x&lt;/u&gt;");
+  });
+
+  it("orders the columns: graph nodes, workloads, pods, then Kubernetes nodes, hosts and managed databases", () => {
+    const series = drawK8s([...k8s, HOST, RDS]).series[0];
+    const x = (id: string) => dataOf(series, id).x;
+
+    expect(x("pg")).toBeLessThan(x(WORKLOAD));
+    expect(x(WORKLOAD)).toBe(x(PEER));
+    expect(x(WORKLOAD)).toBeLessThan(x(POD));
+    expect(x(POD)).toBeLessThan(x(NODE));
+    expect(x(NODE)).toBe(x("host:db-1"));
+    expect(x(NODE)).toBe(x("aws-rds:us-east-1/orders"));
+  });
+
+  it("leaves no empty column for a kind the response does not draw", () => {
+    const series = drawK8s([podNode, HOST]).series[0];
+    const x = (id: string) => dataOf(series, id).x;
+
+    expect(x("host:db-1") - x(POD)).toBeCloseTo(x(POD) - x("pg"));
+  });
+
+  it("draws member and runs_on as thin solid lines with an arrow", () => {
+    const { links } = drawK8s(k8s, EDGES).series[0];
+    const to = (source: string, target: string) =>
+      links.find((l: any) => l.source === source && l.target === target);
+
+    for (const link of [to("orders", WORKLOAD), to(WORKLOAD, POD), to(POD, NODE)]) {
+      expect(link.lineStyle).toMatchObject({ width: INFRA_EDGE_WIDTH, type: "solid" });
+      expect(link.symbol).toEqual(["none", "arrow"]);
+      expect(link.symbolSize[1]).toBeGreaterThan(0);
+    }
+  });
+
+  it("draws flow as the one dashed edge, with no arrow, dashed on hover too", () => {
+    const { links } = drawK8s(k8s, EDGES).series[0];
+    const flow = links.find((l: any) => l.source === WORKLOAD && l.target === PEER);
+
+    expect(flow.lineStyle).toMatchObject({ width: INFRA_EDGE_WIDTH, type: "dashed" });
+    expect(flow.symbol).toEqual(["none", "none"]);
+    expect(flow.emphasis.lineStyle.type).toBe("dashed");
+    expect(links.filter((l: any) => l.lineStyle?.type === "dashed")).toHaveLength(1);
+  });
+});

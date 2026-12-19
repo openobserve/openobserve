@@ -844,6 +844,24 @@ export default defineComponent({
               count: kindCounts.value.managed_db,
               toggleable: true,
             },
+            {
+              key: "workload",
+              label: t("traces.serviceGraph.kind.workload"),
+              count: kindCounts.value.workload,
+              toggleable: true,
+            },
+            {
+              key: "pod",
+              label: t("traces.serviceGraph.kind.pod"),
+              count: kindCounts.value.pod,
+              toggleable: true,
+            },
+            {
+              key: "k8s_node",
+              label: t("traces.serviceGraph.kind.k8s_node"),
+              count: kindCounts.value.k8s_node,
+              toggleable: true,
+            },
           ]
         : []),
     ]);

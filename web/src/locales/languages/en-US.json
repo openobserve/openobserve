@@ -14862,8 +14862,21 @@
         "infra": {
           "kind": {
             "host": "Host",
-            "managed_db": "Managed database"
+            "managed_db": "Managed database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes node"
           },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} more unhealthy or anchored pod not shown | {count} more unhealthy or anchored pods not shown",
           "managedDb": "{provider} · {role} · {region}",
           "role": {
             "instance": "Instance",
@@ -20227,7 +20240,10 @@
         "tool": "Tools",
         "model": "Models",
         "host": "Hosts",
-        "managed_db": "Managed databases"
+        "managed_db": "Managed databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes nodes"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",

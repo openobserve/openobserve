@@ -56,9 +56,10 @@ export function hoverLinks(
       // Keeps the native edge tooltip off after the merge.
       tooltip: { show: false },
       ...(edge.edge_kind ? { symbolSize: [0, INFRA_ARROW_SIZE] } : {}),
+      ...(edge.edge_kind === "flow" ? { symbol: ["none", "none"] } : {}),
       lineStyle: {
         width: edge.edge_kind ? INFRA_EDGE_WIDTH : NETWORK_EDGE_WIDTH,
-        type: isAdj && !edge.edge_kind ? "dashed" : "solid",
+        type: edge.edge_kind === "flow" || (isAdj && !edge.edge_kind) ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
       },
     };

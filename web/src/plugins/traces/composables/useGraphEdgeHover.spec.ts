@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
-import { INFRA_ARROW_SIZE } from "@/utils/traces/convertTraceData";
+import { INFRA_ARROW_SIZE, INFRA_EDGE_WIDTH } from "@/utils/traces/convertTraceData";
 import { createHoverScheduler, dedupeHoverEdges, hoverLinks } from "./useGraphEdgeHover";
 
 const edges = [
@@ -101,6 +101,23 @@ describe("hoverLinks", () => {
       const [call, entity] = hoverLinks(mixed, hovered) as Array<Record<string, unknown>>;
       expect(entity.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);
       expect(call).not.toHaveProperty("symbolSize");
+    }
+  });
+
+  it("keeps a flow edge dashed and arrowless before, during and after a hover", () => {
+    const mixed = [
+      { from: "a", to: "b", total_requests: 5 },
+      { from: "w1", to: "w2", total_requests: 0, edge_kind: "flow" },
+      { from: "w1", to: "p", total_requests: 0, edge_kind: "member" },
+    ];
+
+    for (const hovered of [null, "w1", "w2", "a"]) {
+      const [, flow, member] = hoverLinks(mixed, hovered) as Array<Record<string, any>>;
+      expect(flow.lineStyle).toMatchObject({ width: INFRA_EDGE_WIDTH, type: "dashed" });
+      expect(flow.symbol).toEqual(["none", "none"]);
+      expect(member.lineStyle.type).toBe("solid");
+      expect(member.symbolSize).toEqual([0, INFRA_ARROW_SIZE]);
+      expect(member).not.toHaveProperty("symbol");
     }
   });
 

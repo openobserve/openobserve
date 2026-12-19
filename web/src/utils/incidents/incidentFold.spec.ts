@@ -111,6 +111,42 @@ describe("infrastructure and the impact walk", () => {
     });
   });
 
+  it("never folds a pod, a workload or a Kubernetes node into a neighbour group", () => {
+    const g = graph();
+    const kinds = ["pod", "workload", "k8s_node"];
+    for (const kind of kinds) {
+      g.nodes.push(node(`k8s:${kind}:a`, { service_type: kind, entity: { kind } }));
+      g.edges.push(edge("c1", `k8s:${kind}:a`, { edge_kind: "runs_on", total_requests: 0 }));
+      g.edges.push(edge("c2", `k8s:${kind}:a`, { edge_kind: "runs_on", total_requests: 0 }));
+    }
+
+    const out = foldIncidentNeighbours(g, options());
+
+    for (const kind of kinds) expect(ids(out)).toContain(`k8s:${kind}:a`);
+    expect(out.nodes.find((n) => n.id === SHARED)).toMatchObject({
+      member_ids: ["s1", "s2", "s3"],
+    });
+  });
+
+  it("places an incident anchored on a pod, a workload or a node on that entity", () => {
+    const g = graph();
+    const ids3 = ["k8s:pod:a", "k8s:workload:a", "k8s:node:a"];
+    for (const id of ids3) g.nodes.push(node(id, { entity: { kind: id.split(":")[1] } }));
+    const o: Pick<IncidentOverlay, "incidents" | "links"> = {
+      incidents: ids3.map((id) => ({
+        id: `i-${id}`,
+        status: "open",
+        severity: "P1",
+        anchors: [id],
+        first_alert_at: 1,
+        last_alert_at: 2,
+      })),
+      links: [],
+    };
+
+    expect([...foldAnchors(o, g).anchors].sort()).toEqual([...ids3].sort());
+  });
+
   it("keeps the nodes the impact walk added as themselves", () => {
     const o: Pick<IncidentOverlay, "incidents" | "links" | "walk"> = {
       incidents: [],

@@ -37,6 +37,9 @@ export const ENTITY_KINDS = [
   "model",
   "host",
   "managed_db",
+  "pod",
+  "workload",
+  "k8s_node",
 ] as const;
 
 export type EntityKind = (typeof ENTITY_KINDS)[number];
@@ -100,6 +103,9 @@ export function countNodesByKind(
     model: 0,
     host: 0,
     managed_db: 0,
+    pod: 0,
+    workload: 0,
+    k8s_node: 0,
     total: 0,
   };
   for (const node of nodes) {

@@ -2397,6 +2397,9 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         model: 0,
         host: 0,
         managed_db: 0,
+        pod: 0,
+        workload: 0,
+        k8s_node: 0,
         total: 3,
       });
     });
@@ -3476,13 +3479,41 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       it("lists the entity kinds in the Show types control only where incidents are read", async () => {
         await mountMap();
         expect(wrapper.vm.kindRows.map((r: any) => r.key)).toEqual(
-          expect.arrayContaining(["host", "managed_db"]),
+          expect.arrayContaining(["host", "managed_db", "pod", "workload", "k8s_node"]),
         );
         wrapper.unmount();
 
         wrapper = createWrapper();
         await flushPromises();
-        expect(wrapper.vm.kindRows.map((r: any) => r.key)).not.toContain("host");
+        const keys = wrapper.vm.kindRows.map((r: any) => r.key);
+        for (const kind of ["host", "managed_db", "pod", "workload", "k8s_node"]) {
+          expect(keys).not.toContain(kind);
+        }
+      });
+
+      it("labels and counts the Kubernetes kinds, each one a toggle", async () => {
+        await mountMap();
+        wrapper.vm.graphData = {
+          nodes: [
+            { id: "a", label: "a", requests: 1, errors: 0 },
+            { id: "p1", label: "p1", service_type: "pod", entity: {} },
+            { id: "p2", label: "p2", service_type: "pod", entity: {} },
+            { id: "w", label: "w", service_type: "workload", entity: {} },
+            { id: "n", label: "n", service_type: "k8s_node", entity: {} },
+          ],
+          edges: [],
+        };
+        await flushPromises();
+
+        const row = (key: string) => wrapper.vm.kindRows.find((r: any) => r.key === key);
+
+        expect(row("pod")).toMatchObject({ label: "Pods", count: 2, toggleable: true });
+        expect(row("workload")).toMatchObject({ label: "Workloads", count: 1, toggleable: true });
+        expect(row("k8s_node")).toMatchObject({
+          label: "Kubernetes nodes",
+          count: 1,
+          toggleable: true,
+        });
       });
 
       it("opens nothing when an entity is clicked, and a service still opens its panel", async () => {
