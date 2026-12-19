@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Không có trap đến",
     "snmpTroubleTrapsA": "Đặt đích trap của thiết bị thành IP của bộ thu thập trên UDP 162 và mở cổng đó qua mọi tường lửa. Trên Docker hoặc Kubernetes, NAT có thể viết lại IP người gửi trừ khi bạn dùng mạng host hoặc `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Gỡ bỏ bộ thu thập SNMP",
-    "gnmiTagline": "Lưu lượng giao diện, lỗi, gói bị loại bỏ và trạng thái được truyền từ router, switch và tường lửa hỗ trợ gNMI, được thu thập bằng Telegraf.",
+    "gnmiTagline": "Lưu lượng giao diện, lỗi, gói bị loại bỏ và trạng thái được truyền từ bộ định tuyến, switch và tường lửa hỗ trợ gNMI, được gắn nhãn bằng tên máy chủ của thiết bị và láng giềng LLDP của từng cổng, được thu thập bằng Telegraf.",
     "gnmiRuntime": "Linux, Docker hoặc Kubernetes",
     "gnmiDashboardBadge": "Bảng điều khiển gNMI",
     "gnmiInstallTitle": "Cài đặt bộ thu thập gNMI",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "Chạy lại lệnh để thay đổi danh sách thiết bị; lệnh tạo cấu hình trong thư mục tạm và xóa thư mục đó sau khi secret đã chứa cấu hình.",
     "gnmiManualHint": "Muốn tự viết cấu hình Telegraf? Hãy dùng thiết lập [Thủ công](#manual) thay thế.",
     "gnmiConfigTitle": "Viết cấu hình Telegraf",
-    "gnmiConfigDesc": "Lưu tệp này thành `gnmi-telegraf.conf`. Liệt kê các thiết bị của bạn trong `addresses` và đặt `username` và `password`. Với CA riêng hoặc chứng chỉ tự ký, hãy bỏ chú thích `tls_ca` hoặc `insecure_skip_verify`.",
-    "gnmiConfigNote": "Mọi thiết bị trong một khối dùng chung thông tin đăng nhập, nên hãy thêm một khối cho mỗi bộ thông tin đăng nhập. Giữ lại bộ xử lý trạng thái: nó chuyển tên trạng thái OpenConfig thành số.",
+    "gnmiConfigDesc": "Lưu tệp này dưới dạng `gnmi-telegraf.conf`. Trong cả ba khối `[[inputs.gnmi]]`, liệt kê thiết bị của bạn trong `addresses` và đặt `username` và `password`. Đối với CA riêng hoặc chứng chỉ tự ký, hãy bỏ chú thích `tls_ca` hoặc `insecure_skip_verify` trong mỗi khối.",
+    "gnmiConfigNote": "Mọi thiết bị trong một khối đều dùng chung thông tin xác thực của khối đó, vì vậy với mỗi bộ thông tin xác thực, hãy thêm lại ba khối với các thiết bị đó. Giữ cả hai bộ xử lý: bộ xử lý Starlark thêm nhãn tên máy chủ và láng giềng LLDP, còn bộ xử lý trạng thái chuyển tên trạng thái OpenConfig thành số.",
     "gnmiRunTitle": "Chạy Telegraf",
     "gnmiRunDesc": "Khởi động Telegraf với cấu hình từ bước trước.",
     "gnmiRunLinuxNote": "Thao tác này thay thế toàn bộ `telegraf.conf`, kể cả nguồn đã được thiết lập theo cách này trước đó; lần chạy đầu tiên giữ bản gốc của gói dưới tên `telegraf.conf.orig`. Để giữ cấu hình hiện có hoặc chạy nhiều nguồn trên cùng một máy chủ, hãy dùng script, script này chạy một dịch vụ `openobserve-gnmi` riêng.",
     "gnmiRunDockerNote": "Nếu bạn đặt `tls_ca`, hãy thêm tùy chọn `-v` vào cả hai lệnh `docker run` để gắn tệp CA tại đường dẫn mà cấu hình chỉ định.",
     "gnmiRunK8sNote": "Manifest chạy một pod Telegraf. Nếu bạn đặt `tls_ca`, hãy lưu CA thành `ca.pem` cạnh `gnmi-telegraf.conf`; lệnh sẽ thêm tệp này vào secret, và manifest gắn secret đó tại `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Các mẫu dữ liệu xuất hiện dưới dạng stream `gnmi_interface_*` trong vòng một đến hai phút. Khi chúng đến, chúng tôi thêm bảng điều khiển **Thiết bị gNMI** vào thư mục Mặc định của bạn.",
-    "gnmiVerifyNote": "Nhãn `source` là địa chỉ thiết bị đúng như bạn đã nhập, không kèm cổng.",
+    "gnmiVerifyNote": "Nhãn `source` là địa chỉ thiết bị như bạn đã nhập, không kèm cổng. Các nhãn `hostname`, `chassis_id` và `neighbor_*` xuất hiện khi thiết bị cung cấp các model hệ thống OpenConfig và LLDP.",
     "pillGnmiTraffic": "Lưu lượng giao diện",
     "pillGnmiErrors": "Lỗi và gói bị loại bỏ",
     "pillGnmiStatus": "Trạng thái giao diện",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "Tên người dùng hoặc mật khẩu không đúng, hoặc người dùng đó không được phép dùng gNMI. Hãy kiểm tra trên thiết bị.",
     "gnmiTroubleTlsQ": "Nhật ký báo \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "Thiết bị dùng chứng chỉ tự ký hoặc chứng chỉ từ CA riêng. Hãy dùng tùy chọn Chứng chỉ tự ký, hoặc tùy chọn Tệp thiết bị với `tls_ca` được đặt thành tệp CA.",
+    "gnmiTroubleLabelsQ": "Các chỉ số không có nhãn tên máy chủ hoặc nhãn láng giềng LLDP",
+    "gnmiTroubleLabelsA": "Thiết bị không cung cấp model hệ thống OpenConfig hoặc model LLDP, điều mà nhật ký hiển thị dưới dạng lỗi `[inputs.gnmi::system]` hoặc `[inputs.gnmi::lldp]`, hoặc cổng không có láng giềng LLDP. Các chỉ số giao diện vẫn tiếp tục được truyền trong cả hai trường hợp, và bộ thu thập sẽ thử lại đăng ký bị từ chối mỗi 5 phút.",
     "gnmiUninstallLabel": "Gỡ bộ thu thập gNMI",
     "redfishTagline": "Nhiệt độ, tốc độ quạt, mức tiêu thụ điện năng và tình trạng linh kiện từ các bộ điều khiển quản lý máy chủ (BMC) hỗ trợ Redfish, được thu thập bằng Telegraf.",
     "redfishRuntime": "Linux, Docker hoặc Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "Không có dịch vụ",
           "notInGraph": "Dịch vụ không nằm trong biểu đồ dịch vụ",
+          "notDrawn": "Đã lược bỏ khỏi bản đồ để giữ cho bản đồ dễ đọc",
           "tabNoService": "Sự cố này không có dịch vụ nên không thể đặt trên biểu đồ dịch vụ.",
-          "tabNotInGraph": "Dịch vụ của nó, {service}, không nằm trên biểu đồ dịch vụ trong khung thời gian này."
+          "tabNotInGraph": "Dịch vụ của nó, {service}, không nằm trên biểu đồ dịch vụ trong khung thời gian này.",
+          "tabNotDrawn": "Bản đồ đã lược bỏ phần hạ tầng bên dưới sự cố này để giữ cho bản đồ dễ đọc."
+        },
+        "infra": {
+          "kind": {
+            "host": "Máy chủ",
+            "managed_db": "Cơ sở dữ liệu được quản lý"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Phiên bản",
+            "cluster": "Cụm"
+          },
+          "state": {
+            "failing": "Đang lỗi",
+            "warning": "Cảnh báo",
+            "ok": "Bình thường",
+            "unknown": "Không rõ trạng thái"
+          },
+          "suspect": "Đáng ngờ: không khỏe mạnh và không có cảnh báo riêng",
+          "namedBy": "Được đặt tên bởi"
         },
         "nodeIncidents": "Sự cố",
         "nodeIncidentsEmpty": "Không có sự cố trên dịch vụ này trong khung thời gian này.",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Sự cố chưa có tiêu đề",
         "more": "{count} sự cố khác không được hiển thị. | {count} sự cố khác không được hiển thị.",
+        "degraded": "Một phần của bản đồ này có thể bị thiếu: một số dữ liệu của nó không thể đọc được hoặc đã bị lược bỏ.",
         "neighbourhoodMissing": "Không thể tải các phụ thuộc không có lưu lượng trong cửa sổ này, vì vậy chúng không được hiển thị.",
         "relation": {
           "causedBy": "Có khả năng do",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "Tác nhân",
         "tool": "Công cụ",
-        "model": "Mô hình"
+        "model": "Mô hình",
+        "host": "Máy chủ",
+        "managed_db": "Cơ sở dữ liệu được quản lý"
       },
       "loading": "Đang tải biểu đồ dịch vụ...",
       "retry": "Thử lại",

@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "トラップが届かない",
     "snmpTroubleTrapsA": "デバイスのトラップ送信先を UDP 162 のコレクターの IP に設定し、ファイアウォールでそのポートを許可してください。Docker や Kubernetes では、ホストネットワークまたは `externalTrafficPolicy: Local` を使用しない限り、NAT が送信元 IP を書き換えることがあります。",
     "snmpUninstallLabel": "SNMP コレクターを削除",
-    "gnmiTagline": "gNMI をサポートするルーター、スイッチ、ファイアウォールからインターフェースのトラフィック、エラー、破棄数、ステータスをストリーミングで取得し、Telegraf で収集します。",
+    "gnmiTagline": "gNMI をサポートするルーター、スイッチ、ファイアウォールからストリーミングされるインターフェースのトラフィック、エラー、破棄、ステータス。デバイスのホスト名と各ポートの LLDP ネイバーでラベル付けされ、Telegraf で収集されます。",
     "gnmiRuntime": "Linux、Docker、Kubernetes",
     "gnmiDashboardBadge": "gNMI ダッシュボード",
     "gnmiInstallTitle": "gNMI コレクターをインストール",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "デバイス一覧を変更するには、コマンドを再実行してください。設定は一時ディレクトリで構築され、Secret に格納されると削除されます。",
     "gnmiManualHint": "Telegraf の設定を自分で書きたい場合は、代わりに[手動](#manual)セットアップを使用してください。",
     "gnmiConfigTitle": "Telegraf の設定を記述する",
-    "gnmiConfigDesc": "これを `gnmi-telegraf.conf` として保存します。`addresses` にデバイスを列挙し、`username` と `password` を設定します。プライベート CA または自己署名証明書の場合は、`tls_ca` または `insecure_skip_verify` のコメントを解除してください。",
-    "gnmiConfigNote": "ブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとにブロックを追加してください。status プロセッサは残してください。OpenConfig のステータス名を数値に変換します。",
+    "gnmiConfigDesc": "これを `gnmi-telegraf.conf` として保存します。3 つの `[[inputs.gnmi]]` ブロックすべてで、デバイスを `addresses` に列挙し、`username` と `password` を設定します。プライベート CA または自己署名証明書の場合は、各ブロックで `tls_ca` または `insecure_skip_verify` のコメントを解除してください。",
+    "gnmiConfigNote": "1 つのブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとに、それらのデバイスを含む 3 つのブロックを追加してください。両方のプロセッサを保持してください。Starlark のプロセッサはホスト名と LLDP ネイバーのラベルを追加し、ステータスのプロセッサは OpenConfig のステータス名を数値に変換します。",
     "gnmiRunTitle": "Telegraf を実行する",
     "gnmiRunDesc": "前の手順の設定で Telegraf を起動します。",
     "gnmiRunLinuxNote": "これは、以前にこの方法で設定したソースを含め、`telegraf.conf` 全体を置き換えます。初回実行時にはパッケージの元のファイルが `telegraf.conf.orig` として保持されます。既存の設定を保持する場合や、1 台のホストで複数のソースを実行する場合は、別個の `openobserve-gnmi` サービスを実行するスクリプトを使用してください。",
     "gnmiRunDockerNote": "`tls_ca` を設定した場合は、両方の `docker run` コマンドに `-v` オプションを追加し、設定に記述したパスに CA ファイルをマウントしてください。",
     "gnmiRunK8sNote": "マニフェストは 1 つの Telegraf Pod を実行します。`tls_ca` を設定した場合は、CA を `gnmi-telegraf.conf` と同じ場所に `ca.pem` として保存してください。コマンドがそれを Secret に追加し、マニフェストが `/etc/openobserve-gnmi` にマウントします。",
     "gnmiVerifyDesc": "サンプルは 1〜2 分以内に `gnmi_interface_*` ストリームとして届きます。到着すると、**gNMI デバイス**ダッシュボードがデフォルトフォルダに追加されます。",
-    "gnmiVerifyNote": "`source` ラベルは、入力したデバイスアドレスからポートを除いたものです。",
+    "gnmiVerifyNote": "`source` ラベルは、入力したデバイスアドレスからポートを除いたものです。`hostname`、`chassis_id`、`neighbor_*` ラベルは、デバイスが OpenConfig の system モデルと LLDP モデルを提供している場合に表示されます。",
     "pillGnmiTraffic": "インターフェイストラフィック",
     "pillGnmiErrors": "エラーと破棄",
     "pillGnmiStatus": "インターフェイスステータス",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "ユーザー名またはパスワードが間違っているか、そのユーザーが gNMI を使用できない可能性があります。デバイス上で確認してください。",
     "gnmiTroubleTlsQ": "ログに「certificate signed by unknown authority」と表示される",
     "gnmiTroubleTlsA": "デバイスが自己署名証明書、またはプライベート CA の証明書を使用しています。自己署名証明書オプションを使用するか、デバイスファイルオプションで `tls_ca` に CA ファイルを設定してください。",
+    "gnmiTroubleLabelsQ": "メトリクスにホスト名や LLDP ネイバーのラベルがない",
+    "gnmiTroubleLabelsA": "デバイスが OpenConfig の system モデルまたは LLDP モデルを提供していない場合、ログには `[inputs.gnmi::system]` または `[inputs.gnmi::lldp]` エラーとして表示されます。あるいはポートに LLDP ネイバーがない場合です。いずれの場合もインターフェースのメトリクスは流れ続け、拒否されたサブスクリプションはコレクターが 5 分ごとに再試行します。",
     "gnmiUninstallLabel": "gNMI コレクターを削除",
     "redfishTagline": "Redfish に対応したサーバー管理コントローラー（BMC）から、温度、ファン回転数、消費電力、コンポーネントの健全性を Telegraf で収集します。",
     "redfishRuntime": "Linux、Docker、Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "サービスなし",
           "notInGraph": "サービスがサービスグラフに含まれていません",
+          "notDrawn": "読みやすさを保つためマップから除外",
           "tabNoService": "このインシデントにはサービスがないため、サービスグラフ上に配置できません。",
-          "tabNotInGraph": "このインシデントのサービス {service} は、このウィンドウのサービスグラフに含まれていません。"
+          "tabNotInGraph": "このインシデントのサービス {service} は、このウィンドウのサービスグラフに含まれていません。",
+          "tabNotDrawn": "読みやすさを保つため、マップはこのインシデントの対象を省略しました。"
+        },
+        "infra": {
+          "kind": {
+            "host": "ホスト",
+            "managed_db": "マネージドデータベース"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "インスタンス",
+            "cluster": "クラスター"
+          },
+          "state": {
+            "failing": "障害",
+            "warning": "警告",
+            "ok": "正常",
+            "unknown": "状態不明"
+          },
+          "suspect": "疑わしい: 異常だが自身のアラートなし",
+          "namedBy": "名前の取得元"
         },
         "nodeIncidents": "インシデント",
         "nodeIncidentsEmpty": "このウィンドウでこのサービスにインシデントはありません。",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "無題のインシデント",
         "more": "さらに {count} 件のインシデントが表示されていません。 | さらに {count} 件のインシデントが表示されていません。",
+        "degraded": "このマップの一部が欠けている可能性があります。データの一部を読み取れなかったか、省略されました。",
         "neighbourhoodMissing": "このウィンドウにトラフィックがない依存関係は読み込めなかったため、表示されていません。",
         "relation": {
           "causedBy": "原因の可能性が高い",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "エージェント",
         "tool": "ツール",
-        "model": "モデル"
+        "model": "モデル",
+        "host": "ホスト",
+        "managed_db": "マネージドデータベース"
       },
       "loading": "サービスグラフを読み込んでいます...",
       "retry": "再試行",

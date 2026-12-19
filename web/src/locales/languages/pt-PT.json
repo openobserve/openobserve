@@ -8161,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Não chegam traps",
     "snmpTroubleTrapsA": "Defina o destino das traps do dispositivo como o IP do coletor na porta UDP 162 e permita essa porta em qualquer firewall. No Docker ou Kubernetes, o NAT pode reescrever o IP do emissor, a menos que utilize host networking ou `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Remover o coletor SNMP",
-    "gnmiTagline": "Tráfego de interfaces, erros, descartes e estado transmitidos em fluxo contínuo a partir de routers, switches e firewalls que suportam gNMI, recolhidos com o Telegraf.",
+    "gnmiTagline": "Tráfego, erros, descartes e estado das interfaces transmitidos em fluxo a partir de routers, switches e firewalls que suportam gNMI, etiquetados com o nome do host do dispositivo e com o vizinho LLDP de cada porta, recolhidos com o Telegraf.",
     "gnmiRuntime": "Linux, Docker ou Kubernetes",
     "gnmiDashboardBadge": "Dashboard gNMI",
     "gnmiInstallTitle": "Instalar o coletor gNMI",
@@ -8186,15 +8186,15 @@
     "gnmiK8sInstallNote": "Volte a executar o comando para alterar a lista de dispositivos; cria a configuração num diretório temporário e elimina-o assim que o segredo a contiver.",
     "gnmiManualHint": "Prefere escrever a configuração do Telegraf por si? Utilize antes a configuração [Manual](#manual).",
     "gnmiConfigTitle": "Escrever a configuração do Telegraf",
-    "gnmiConfigDesc": "Guarde isto como `gnmi-telegraf.conf`. Liste os seus dispositivos em `addresses` e defina `username` e `password`. Para uma CA privada ou um certificado autoassinado, descomente `tls_ca` ou `insecure_skip_verify`.",
-    "gnmiConfigNote": "Todos os dispositivos de um bloco partilham as respetivas credenciais, pelo que deve adicionar um bloco por conjunto de credenciais. Mantenha o processador de estado: converte os nomes de estado do OpenConfig em números.",
+    "gnmiConfigDesc": "Guarde isto como `gnmi-telegraf.conf`. Nos três blocos `[[inputs.gnmi]]`, liste os seus dispositivos em `addresses` e defina `username` e `password`. Para uma AC privada ou um certificado autoassinado, descomente `tls_ca` ou `insecure_skip_verify` em cada um.",
+    "gnmiConfigNote": "Todos os dispositivos num bloco partilham as suas credenciais, por isso, para cada conjunto de credenciais, adicione novamente os três blocos com esses dispositivos. Mantenha ambos os processadores: o do Starlark adiciona as etiquetas do nome do host e do vizinho LLDP, e o de estado converte os nomes de estado do OpenConfig em números.",
     "gnmiRunTitle": "Executar o Telegraf",
     "gnmiRunDesc": "Inicie o Telegraf com a configuração do passo anterior.",
     "gnmiRunLinuxNote": "Isto substitui todo o ficheiro `telegraf.conf`, incluindo uma fonte já configurada desta forma; a primeira execução mantém o original do pacote como `telegraf.conf.orig`. Para manter uma configuração existente ou executar várias fontes num único host, utilize o script, que executa um serviço `openobserve-gnmi` separado.",
     "gnmiRunDockerNote": "Se definir `tls_ca`, adicione uma opção `-v` a ambos os comandos `docker run` que monta o ficheiro da CA no caminho indicado na configuração.",
     "gnmiRunK8sNote": "O manifesto executa um pod do Telegraf. Se definir `tls_ca`, guarde a CA como `ca.pem` junto de `gnmi-telegraf.conf`; o comando adiciona-a ao segredo, que o manifesto monta em `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "As amostras chegam como streams `gnmi_interface_*` no prazo de um ou dois minutos. Quando chegarem, adicionamos o dashboard **gNMI devices** à sua pasta predefinida.",
-    "gnmiVerifyNote": "A etiqueta `source` é o endereço do dispositivo tal como o escreveu, sem a porta.",
+    "gnmiVerifyNote": "A etiqueta `source` é o endereço do dispositivo tal como o escreveu, sem a porta. As etiquetas `hostname`, `chassis_id` e `neighbor_*` aparecem quando o dispositivo serve os modelos OpenConfig system e LLDP.",
     "pillGnmiTraffic": "Tráfego de interface",
     "pillGnmiErrors": "Erros e descartes",
     "pillGnmiStatus": "Estado da interface",
@@ -8207,6 +8207,8 @@
     "gnmiTroubleAuthA": "O nome de utilizador ou a palavra-passe está errado, ou esse utilizador pode não ter permissão para usar gNMI. Verifique essas credenciais no dispositivo.",
     "gnmiTroubleTlsQ": "O log indica \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "O dispositivo utiliza um certificado autoassinado ou um certificado de uma CA privada. Utilize a opção Certificado autoassinado ou a opção de ficheiro de dispositivos com `tls_ca` definido para o ficheiro da CA.",
+    "gnmiTroubleLabelsQ": "As métricas não têm etiquetas de nome do host nem de vizinho LLDP",
+    "gnmiTroubleLabelsA": "O dispositivo não serve o modelo OpenConfig system ou LLDP, o que o registo mostra como um erro `[inputs.gnmi::system]` ou `[inputs.gnmi::lldp]`, ou a porta não tem vizinho LLDP. As métricas de interface continuam a fluir de qualquer forma, e o coletor repete uma subscrição recusada a cada 5 minutos.",
     "gnmiUninstallLabel": "Remover o coletor gNMI",
     "redfishTagline": "Temperaturas, velocidades das ventoinhas, consumo de energia e estado dos componentes a partir de controladores de gestão de servidores (BMCs) que comunicam através de Redfish, recolhidos com o Telegraf.",
     "redfishRuntime": "Linux, Docker ou Kubernetes",
@@ -14859,8 +14861,29 @@
         "reason": {
           "noService": "Sem serviço",
           "notInGraph": "Serviço não incluído no grafo de serviços",
+          "notDrawn": "Omitido do mapa para o manter legível",
           "tabNoService": "Este incidente não tem serviço, pelo que não pode ser colocado no grafo de serviços.",
-          "tabNotInGraph": "O seu serviço, {service}, não está no grafo de serviços nesta janela."
+          "tabNotInGraph": "O seu serviço, {service}, não está no grafo de serviços nesta janela.",
+          "tabNotDrawn": "O mapa omitiu aquilo em que este incidente assenta, para o manter legível."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Base de dados gerida"
+          },
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instância",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "A falhar",
+            "warning": "Aviso",
+            "ok": "Saudável",
+            "unknown": "Estado desconhecido"
+          },
+          "suspect": "Suspeito: não saudável, sem alerta próprio",
+          "namedBy": "Identificado por"
         },
         "nodeIncidents": "Incidentes",
         "nodeIncidentsEmpty": "Não há incidentes neste serviço na janela.",
@@ -14869,6 +14892,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Incidente sem título",
         "more": "{count} incidente adicional não é apresentado. | {count} incidentes adicionais não são apresentados.",
+        "degraded": "Parte deste mapa pode estar em falta: alguns dos seus dados não puderam ser lidos ou foram omitidos.",
         "neighbourhoodMissing": "Não foi possível carregar as dependências sem tráfego nesta janela, pelo que não são apresentadas.",
         "relation": {
           "causedBy": "Provavelmente causado por",
@@ -20208,7 +20232,9 @@
         "rpc": "RPC",
         "agent": "Agentes",
         "tool": "Ferramentas",
-        "model": "Modelos"
+        "model": "Modelos",
+        "host": "Hosts",
+        "managed_db": "Bases de dados geridas"
       },
       "loading": "A carregar gráfico de serviço...",
       "retry": "Tentar novamente",
