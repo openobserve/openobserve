@@ -31,6 +31,7 @@ use infra::table::alert_incidents::FiringEvidence;
 use o2_enterprise::enterprise::alerts::{
     incident_map::{
         addresses::CallRow,
+        flows::{FlowFacts, flow_lookup},
         kube::{UnhealthyNodes, UnhealthyPods},
         kube_facts::{KubeFacts, KubeReads, unread_pods},
         layer::{AroundFacts, Facts, Liveness},
@@ -42,7 +43,7 @@ use o2_enterprise::enterprise::alerts::{
             AddressLists, Anchored, AroundReads, Columns, IncidentLabels, LIVE_SECS, Lookups,
             Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts, around_hosts,
             calls_of, charge, host_names_bytes, liveness_of, read_named, rows_room, run_stage,
-            stage_within_caps, within,
+            settle_flows, stage_within_caps, within,
         },
         stages::Drawn,
     },
@@ -51,11 +52,12 @@ use o2_enterprise::enterprise::alerts::{
 use search_service::input::SearchInput;
 use serde_json::Value;
 
-use super::kube_reads::{read_found, read_fresh, read_unhealthy};
+use super::kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy};
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
-/// Stage 5, read together: where the drawn services run, their hosts' liveness and the pods the
-/// placement rows named; the linker reads nothing here, and `before` is what stages 1 to 3 read.
+/// Stages 5 to 7, read together: where the drawn services run, their hosts' liveness, the pods the
+/// placement rows named and their workloads' flows; the linker reads nothing here, and `before` is
+/// what stages 1 to 3 read.
 pub async fn read_around(scope: &ReadScope<'_>, drawn: &Drawn, before: &Facts) -> AroundFacts {
     let present = infra::schema::exists(scope.org, StreamType::Metrics, M_HOST_LOAD);
     read_around_when(scope, drawn, before, present).await
@@ -107,7 +109,10 @@ async fn read_around_when(
         liveness,
         pods,
     };
-    around_facts(&before.kube, reads)
+    let mut facts = around_facts(&before.kube, reads);
+    let kube = (&before.kube, &facts.kube);
+    facts.flows = read_flows(scope, drawn, kube, &mut facts.notes).await;
+    facts
 }
 
 /// Reads firing labels, then I4 and I6, then I3 with liveness, then addresses with placement;
@@ -192,6 +197,25 @@ async fn read_fresh_pods(
     let mut pods = read_fresh(scope, &fresh).await?;
     pods.complete &= !cut;
     Ok(pods)
+}
+
+/// Stage 7: I5 for the flows of the drawn services' workloads and the anchored ones.
+async fn read_flows(
+    scope: &ReadScope<'_>,
+    drawn: &Drawn,
+    (before, around): (&KubeFacts, &KubeFacts),
+    notes: &mut Vec<String>,
+) -> FlowFacts {
+    let gated = scope.allowed.flows && scope.allowed.kubernetes;
+    if scope.reader == Reader::Linker || !gated {
+        return FlowFacts::default();
+    }
+    let lookup = flow_lookup((before, around), &drawn.names, &drawn.anchored);
+    if lookup.workloads.is_empty() {
+        return FlowFacts::default();
+    }
+    let read = read_flow_pairs(scope, &lookup.workloads).await;
+    settle_flows(Some(read), lookup.cut, notes)
 }
 
 async fn read_liveness(
@@ -400,6 +424,7 @@ mod tests {
                 traces: false,
                 host_metrics: false,
                 kubernetes: false,
+                flows: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -443,6 +468,7 @@ mod tests {
                 traces: false,
                 host_metrics: false,
                 kubernetes: false,
+                flows: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -520,6 +546,7 @@ mod tests {
                     traces: false,
                     host_metrics: false,
                     kubernetes: false,
+                    flows: false,
                 },
                 budget: &budget,
                 limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -565,6 +592,7 @@ mod tests {
                 traces,
                 host_metrics,
                 kubernetes: false,
+                flows: false,
             },
             budget: &shared.budget,
             limiter: &shared.limiter,
@@ -585,6 +613,7 @@ mod tests {
         Drawn {
             names: names.iter().map(|n| n.to_string()).collect(),
             cut,
+            ..Default::default()
         }
     }
 
@@ -769,6 +798,7 @@ mod tests {
                 traces: false,
                 host_metrics: false,
                 kubernetes: false,
+                flows: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -794,6 +824,7 @@ mod tests {
                 traces: true,
                 host_metrics: false,
                 kubernetes: false,
+                flows: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -813,5 +844,124 @@ mod tests {
         assert!(!found.facts.calls_complete);
         assert!(found.notes.iter().any(|n| n == "infra:addresses_partial"));
         assert!(resolve_nodes(&found.facts, &Kinds::default()).is_empty());
+    }
+
+    fn orders_on_a_workload() -> Facts {
+        use o2_enterprise::enterprise::alerts::incident_map::{
+            kube::{PodKey, WorkloadKey, WorkloadKind},
+            placement::PodPlacement,
+        };
+        let mut facts = Facts::default();
+        facts.kube.placements.push(PodPlacement {
+            service: "orders".to_string(),
+            pod: PodKey {
+                cluster: "c1".to_string(),
+                namespace: "shop".to_string(),
+                name: "orders-1".to_string(),
+            },
+            uid: None,
+            workload: Some(WorkloadKey {
+                cluster: "c1".to_string(),
+                namespace: "shop".to_string(),
+                kind: WorkloadKind::Deployment,
+                name: "orders".to_string(),
+            }),
+        });
+        facts
+    }
+
+    #[tokio::test]
+    async fn stage_7_reads_no_flows_without_the_flow_gate_or_for_the_linker() {
+        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
+        scope.allowed.kubernetes = true;
+        let before = orders_on_a_workload();
+        let drawn = drawn(&["orders"], false);
+        let off = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
+        assert_eq!(off.flows.state, FlowState::Unread);
+        assert!(!off.notes.iter().any(|n| n.starts_with("infra:flows")));
+        scope.allowed.flows = true;
+        scope.reader = Reader::Linker;
+        let linker = read_around_when(&scope, &drawn, &before, std::future::ready(true)).await;
+        assert_eq!(linker.flows.state, FlowState::Unread);
+        assert!(linker.notes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn stage_7_without_kubernetes_reads_no_flows_even_with_the_flow_gate() {
+        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, true));
+        scope.allowed.flows = true;
+        let before = orders_on_a_workload();
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &before,
+            std::future::ready(true),
+        )
+        .await;
+        assert_eq!(facts.flows.state, FlowState::Unread);
+        assert!(!facts.notes.iter().any(|n| n.starts_with("infra:flows")));
+    }
+
+    #[tokio::test]
+    async fn stage_7_with_no_workload_to_ask_about_reads_nothing_and_says_nothing() {
+        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
+        scope.allowed.kubernetes = true;
+        scope.allowed.flows = true;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &Facts::default(),
+            std::future::ready(true),
+        )
+        .await;
+        assert_eq!(facts.flows.state, FlowState::Unread);
+        assert!(!facts.notes.iter().any(|n| n.starts_with("infra:flows")));
+    }
+
+    #[tokio::test]
+    async fn a_flow_read_the_spent_budget_stops_leaves_r4_out_with_a_note() {
+        use o2_enterprise::enterprise::alerts::incident_map::flows::FlowState;
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        assert!(!shared.budget.take(usize::MAX));
+        let mut scope = around_scope_with(&shared, &streams, (Reader::Request, true, false));
+        scope.allowed.kubernetes = true;
+        scope.allowed.flows = true;
+        let facts = read_around_when(
+            &scope,
+            &drawn(&["orders"], false),
+            &orders_on_a_workload(),
+            std::future::ready(true),
+        )
+        .await;
+        assert_eq!(facts.flows.state, FlowState::Incomplete);
+        assert!(facts.flows.pairs.is_empty());
+        assert!(facts.notes.iter().any(|n| n == "infra:flows_unreadable"));
+    }
+
+    #[tokio::test]
+    async fn the_flow_read_without_its_gate_fails_before_it_queries() {
+        let shared = Shared::default();
+        let streams = vec!["default".to_string()];
+        let scope = around_scope_with(&shared, &streams, (Reader::Request, true, true));
+        let workload = o2_enterprise::enterprise::alerts::incident_map::kube::WorkloadKey {
+            cluster: "c1".to_string(),
+            namespace: "shop".to_string(),
+            kind: o2_enterprise::enterprise::alerts::incident_map::kube::WorkloadKind::Deployment,
+            name: "orders".to_string(),
+        };
+        assert!(read_flow_pairs(&scope, &[workload]).await.is_err());
     }
 }
