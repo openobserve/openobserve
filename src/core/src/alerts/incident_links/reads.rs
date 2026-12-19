@@ -1,0 +1,341 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The reads behind an incident's anchors: firing labels, host liveness, addresses and host
+//! services. A read that fails leaves its entities unknown.
+
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    sync::{Arc, atomic::AtomicUsize},
+    time::Duration,
+};
+
+use config::meta::{
+    search::{Request, SearchEventType},
+    stream::StreamType,
+};
+use infra::table::alert_incidents::FiringEvidence;
+use o2_enterprise::enterprise::alerts::{
+    incident_map::{
+        addresses::CallRow,
+        layer::{HostService, Liveness},
+        reads::{
+            AddressLists, Anchored, Columns, IncidentLabels, LIVE_SECS, Lookups, Query,
+            READ_TIMEOUT_SECS, ReadScope, answers_of, calls_of, charge, host_names_bytes,
+            host_services_of, liveness_of, read_named, rows_room, run_stage, stage_within_caps,
+            within,
+        },
+    },
+    incident_membership::evidence::GroupFields,
+};
+use search_service::input::SearchInput;
+use serde_json::Value;
+
+use crate::traces::service_graph::v4::read::{instant_fetched, q_host_reports};
+
+/// Reads firing labels, then liveness, host services and calls together, then which addresses a
+/// service answers on; `may_get` is whether the viewer may read firing labels.
+pub async fn read_anchors<R, Fut>(
+    scope: &ReadScope<'_>,
+    incidents: &[IncidentLabels<'_>],
+    (may_get, fields): (bool, &Arc<GroupFields>),
+    firing_reader: R,
+) -> Anchored
+where
+    R: FnOnce(Vec<String>) -> Fut,
+    Fut: Future<Output = Result<FiringEvidence, String>>,
+{
+    let mut found = Anchored::default();
+    read_named(
+        scope,
+        incidents,
+        (may_get, fields),
+        firing_reader,
+        &mut found,
+    )
+    .await;
+    let lookups = Lookups::of(&found, incidents, scope.subject);
+    let answering = async {
+        let calls = read_calls(scope, &lookups.lists).await;
+        let heard = lookups.heard(&calls);
+        let answers = read_answers(scope, &heard.asked).await;
+        (calls, answers, heard)
+    };
+    let (liveness, services, (calls, answers, heard)) = tokio::join!(
+        read_liveness(scope, &lookups.hosts),
+        read_host_services(scope, &lookups.hosts),
+        answering
+    );
+    lookups.record(&mut found, ((liveness, services, calls, answers), heard));
+    found
+}
+
+async fn read_liveness(
+    scope: &ReadScope<'_>,
+    hosts: &[String],
+) -> Result<HashMap<String, Liveness>, String> {
+    if hosts.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if !scope.allowed.host_metrics {
+        return Err("the viewer may not read host metrics, or hosts are not licensed".to_string());
+    }
+    let end = scope.windows.health.1;
+    let window_secs = (end - scope.windows.health.0) / 1_000_000;
+    let (all_time, live) = (
+        q_host_reports(hosts, window_secs)?,
+        q_host_reports(hosts, LIVE_SECS)?,
+    );
+    let (reported, active) = tokio::join!(
+        count_by_host(scope, &all_time, end),
+        count_by_host(scope, &live, end)
+    );
+    let (reported, active) = (reported?, active?);
+    Ok(liveness_of(reported, &active))
+}
+
+/// The hosts with at least one report for `query`; their names count against the budget.
+async fn count_by_host(
+    scope: &ReadScope<'_>,
+    query: &str,
+    at: i64,
+) -> Result<HashSet<String>, String> {
+    use config::meta::promql::value::LabelsExt;
+    let kind = promql_service::search::CallerKind::Interactive;
+    let read = instant_fetched(scope.org, query, (at, kind), READ_TIMEOUT_SECS);
+    let fetched = within(read)
+        .await
+        .map_err(|e| format!("liveness not read: {e}"))?;
+    if !fetched.warnings.is_empty() {
+        return Err("liveness read incomplete".to_string());
+    }
+    let hosts: HashSet<String> = fetched
+        .value
+        .iter()
+        .filter(|r| r.sample.value > 0.0)
+        .map(|r| r.labels.get_value("host_name"))
+        .collect();
+    if !scope.budget.take(host_names_bytes(&hosts)) {
+        return Err("liveness past the read budget".to_string());
+    }
+    Ok(hosts)
+}
+
+async fn read_calls(scope: &ReadScope<'_>, lists: &AddressLists) -> Result<Vec<CallRow>, String> {
+    if lists.is_empty() && !lists.rds {
+        return Ok(Vec::new());
+    }
+    Ok(calls_of(per_stream(scope, &Query::Calls(lists)).await?))
+}
+
+async fn read_answers(scope: &ReadScope<'_>, heard: &[String]) -> Result<HashSet<String>, String> {
+    if heard.is_empty() {
+        return Ok(HashSet::new());
+    }
+    Ok(answers_of(
+        &per_stream(scope, &Query::Answers(heard)).await?,
+    ))
+}
+
+async fn read_host_services(
+    scope: &ReadScope<'_>,
+    hosts: &[String],
+) -> Result<Vec<HostService>, String> {
+    if hosts.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(host_services_of(
+        &per_stream(scope, &Query::HostServices(hosts)).await?,
+    ))
+}
+
+/// One SQL per readable trace stream under one deadline; once the rows or the budget run out no
+/// further stream starts, and the stage is incomplete.
+async fn per_stream(
+    scope: &ReadScope<'_>,
+    query: &Query<'_>,
+) -> Result<Vec<(String, Value)>, String> {
+    if !scope.allowed.traces {
+        return Err("traces are not licensed".to_string());
+    }
+    let tally = scope.tally(query);
+    let reads = scope
+        .trace_streams
+        .iter()
+        .map(|stream| read_stream(scope, query, (stream, tally)))
+        .collect();
+    let deadline = Duration::from_secs(READ_TIMEOUT_SECS as u64);
+    let all = run_stage(reads, scope.limiter, deadline).await?;
+    stage_within_caps(scope, tally)?;
+    Ok(all)
+}
+
+async fn read_stream(
+    scope: &ReadScope<'_>,
+    query: &Query<'_>,
+    (stream, tally): (&str, &AtomicUsize),
+) -> Result<Vec<(String, Value)>, String> {
+    let left = rows_room(scope, tally)?;
+    let cols = columns_of(scope.org, stream).await?;
+    let Some(sql) = query.sql(stream, &cols, left + 1) else {
+        return Ok(Vec::new());
+    };
+    let hits = run_sql(scope.org, sql, (scope.windows.placement, left + 1)).await?;
+    charge(scope, (stream, tally), (&hits, left))?;
+    Ok(hits.into_iter().map(|h| (stream.to_string(), h)).collect())
+}
+
+async fn columns_of(org: &str, stream: &str) -> Result<Columns, String> {
+    let schema = infra::schema::get(org, stream, StreamType::Traces)
+        .await
+        .map_err(|e| format!("schema of {stream} not read: {e}"))?;
+    Ok(Columns::of(|name| schema.field_with_name(name).is_ok()))
+}
+
+/// Runs one SQL over a trace stream on this node's querier role; a partial answer is a failure.
+async fn run_sql(
+    org: &str,
+    sql: String,
+    ((start, end), size): ((i64, i64), usize),
+) -> Result<Vec<Value>, String> {
+    let req = Request::new(sql, start, end)
+        .with_size(size as i64)
+        .with_timeout(READ_TIMEOUT_SECS)
+        .with_search_type(SearchEventType::Other);
+    let input = SearchInput::internal(config::ider::generate(), org, StreamType::Traces, req);
+    let response = search_service::search(input)
+        .await
+        .map_err(|e| format!("read failed: {e}"))?;
+    if response.is_partial || !response.function_error.is_empty() {
+        return Err("read incomplete".to_string());
+    }
+    Ok(response.hits)
+}
+
+#[cfg(test)]
+mod tests {
+    use o2_enterprise::enterprise::alerts::incident_map::reads::{
+        Allowed, Budget, Rows, STREAMS_IN_FLIGHT, Windows,
+    };
+    use tokio::sync::Semaphore;
+
+    use super::*;
+
+    async fn never_called(_: Vec<String>) -> Result<FiringEvidence, String> {
+        panic!("the label reader must not be called")
+    }
+
+    #[tokio::test]
+    async fn an_unlicensed_or_unreadable_stream_skips_its_read_with_a_note() {
+        let budget = Budget::default();
+        let streams = vec!["default".to_string()];
+        let scope = ReadScope {
+            org: "acme",
+            trace_streams: &streams,
+            windows: Windows::of((0, 1_000_000_000)),
+            allowed: Allowed {
+                traces: false,
+                host_metrics: false,
+            },
+            budget: &budget,
+            limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
+            rows: &Rows::default(),
+            subject: None,
+        };
+        let values = serde_json::json!({"host": "vm1"});
+        let incidents = [IncidentLabels {
+            id: "i1",
+            group_values: &values,
+        }];
+        let fields = Arc::new(GroupFields::new(
+            &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
+        ));
+        let found = read_anchors(&scope, &incidents, (false, &fields), never_called).await;
+        assert_eq!(
+            found.notes,
+            [
+                "infra:hosts_unreadable",
+                "infra:host_services_partial",
+                "infra:addresses_partial"
+            ]
+        );
+        assert!(!found.facts.liveness_complete && !found.facts.calls_complete);
+    }
+
+    #[tokio::test]
+    async fn the_label_reader_is_called_only_with_incident_get_and_its_labels_win_over_group_values()
+     {
+        use std::sync::Mutex;
+
+        use infra::table::alert_incidents::{FiringLabels, IncidentFirings};
+        let budget = Budget::default();
+        let streams = vec!["default".to_string()];
+        let scope = ReadScope {
+            org: "acme",
+            trace_streams: &streams,
+            windows: Windows::of((0, 1_000_000_000)),
+            allowed: Allowed {
+                traces: false,
+                host_metrics: false,
+            },
+            budget: &budget,
+            limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
+            rows: &Rows::default(),
+            subject: Some("i1"),
+        };
+        let values = serde_json::json!({"host": "from-group-values"});
+        let incidents = [IncidentLabels {
+            id: "i1",
+            group_values: &values,
+        }];
+        let fields = Arc::new(GroupFields::new(
+            &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
+        ));
+        let hosts_of = |found: &Anchored| -> Vec<String> {
+            found.facts.named["i1"]
+                .iter()
+                .filter_map(|n| n.host.as_ref().map(|h| h.name.clone()))
+                .collect()
+        };
+        let without = read_anchors(&scope, &incidents, (false, &fields), never_called).await;
+        assert_eq!(hosts_of(&without), ["from-group-values"]);
+        assert!(without.services.is_empty());
+        assert!(!without.notes.iter().any(|n| n.contains("firing_labels")));
+        let asked: Mutex<Option<Vec<String>>> = Mutex::new(None);
+        let reader = |ids: Vec<String>| {
+            *asked.lock().unwrap() = Some(ids);
+            async {
+                Ok(FiringEvidence {
+                    read: HashMap::from([(
+                        "i1".to_string(),
+                        IncidentFirings {
+                            sets: vec![FiringLabels {
+                                incident_id: "i1".to_string(),
+                                fired_at: 5,
+                                labels: Some(r#"{"host_name":"from-labels"}"#.to_string()),
+                            }],
+                            total: 1,
+                        },
+                    )]),
+                    ..Default::default()
+                })
+            }
+        };
+        let with = read_anchors(&scope, &incidents, (true, &fields), reader).await;
+        assert_eq!(hosts_of(&with), ["from-labels"]);
+        assert_eq!(asked.lock().unwrap().clone(), Some(vec!["i1".to_string()]));
+    }
+}

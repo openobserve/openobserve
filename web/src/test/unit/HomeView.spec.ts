@@ -25,6 +25,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { settingKeys } from "@/services/settings.querykeys";
 import { readHome, resetPrefsForTests } from "@/composables/assistant/prefs";
 
+vi.mock("@/views/home/useWarmSharedPanelCode", () => ({ warmSharedPanelCode: () => {} }));
 vi.mock("../../aws-exports", () => ({
   default: {
     isCloud: "false",

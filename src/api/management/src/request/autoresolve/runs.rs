@@ -417,6 +417,7 @@ pub async fn get_run(
         (status = 200, description = "Event stream", content_type = "text/event-stream", body = String),
         (status = 404, description = "Run not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody)),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "get"})),
@@ -437,8 +438,21 @@ pub async fn get_run_live_stream(
         Err(e) => return failed("live stream", e),
     }
     let mut live = LiveRun::new(&org_id, &run_id, &user.user_id, now_micros());
+    let first = match live.open(now_micros()).await {
+        Ok(frames) => frames,
+        Err(outage) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            );
+        }
+    };
     let events = async_stream::stream! {
-        let mut probe = tokio::time::interval(LIVE_PROBE_INTERVAL);
+        for frame in first {
+            yield Ok::<Bytes, std::io::Error>(Bytes::from(frame.to_sse()));
+        }
+        let start = tokio::time::Instant::now() + LIVE_PROBE_INTERVAL;
+        let mut probe = tokio::time::interval_at(start, LIVE_PROBE_INTERVAL);
         probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         while !live.is_done() {
             probe.tick().await;
