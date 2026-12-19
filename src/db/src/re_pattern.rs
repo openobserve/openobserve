@@ -207,6 +207,16 @@ pub async fn process_association_changes(
             )));
         }
     }
+    // Another org edits its own patterns, so a stream may only use patterns of its own org.
+    if let Some(item) = update
+        .add
+        .iter()
+        .find(|item| mgr.get_pattern_org(&item.pattern_id).as_deref() != Some(org))
+    {
+        return Err(errors::Error::ErrorCode(errors::ErrorCodes::InvalidParams(
+            format!("pattern with id {} not found", item.pattern_id),
+        )));
+    }
 
     // update the node itself
     mgr.update_associations(

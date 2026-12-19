@@ -34,6 +34,7 @@ use config::{
     },
     utils::{time::now_micros, took_watcher::TookWatcher},
 };
+use datafusion::common::TableReference;
 use futures::future::try_join_all;
 use hashbrown::HashMap;
 use infra::{
@@ -51,6 +52,7 @@ use promql::{
 };
 use promql_parser::parser;
 use proto::cluster_rpc;
+use search::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use search_service::{LeaderInfo, SEARCH_SERVER};
 use tracing::{Instrument, info_span};
 #[cfg(feature = "enterprise")]
@@ -342,7 +344,8 @@ async fn search_in_cluster(
     // the cache key ignores the query type, so exemplar results never share it with samples
     let cacheable = kind.uses_result_cache(cfg.common.result_cache_enabled)
         && window.pinned.is_none()
-        && !query_exemplars;
+        && !query_exemplars
+        && !reads_redacted_stream(&req.org_id, &ast);
     let use_cache = cacheable && req.use_cache && start != end;
     // adjust start and end time
     let (start, end) = adjust_start_end(start, end, step);
@@ -682,6 +685,21 @@ fn usage_stream_name(ast: &parser::Expr) -> String {
     }
     let streams: BTreeSet<String> = visitor.into_names().into_iter().collect();
     streams.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// Results of a stream with search-time patterns never use the result cache, so a pattern
+/// change always shows; a query whose streams cannot be named counts as redacted.
+fn reads_redacted_stream(org_id: &str, ast: &parser::Expr) -> bool {
+    let mut visitor = MetricNameVisitor::new();
+    if walk_expr(&mut visitor, ast).is_err() {
+        return true;
+    }
+    let streams: Vec<TableReference> = visitor
+        .into_names()
+        .into_iter()
+        .map(TableReference::bare)
+        .collect();
+    redaction_digest(org_id, StreamType::Metrics, &streams, None).is_some()
 }
 
 /// The usage fields every PromQL search reports, before what it scanned.

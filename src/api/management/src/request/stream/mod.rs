@@ -273,6 +273,18 @@ pub async fn update_settings(
         Ok(touches) => touches,
         Err(resp) => return resp,
     };
+    #[cfg(feature = "enterprise")]
+    if let Err(resp) = guard_unredacting(
+        &org_id,
+        &user_email.user_id,
+        stream_type,
+        &stream_name,
+        &stream_settings,
+    )
+    .await
+    {
+        return resp;
+    }
     // Security is enterprise-only, so an OSS build never acts on the setting.
     #[cfg(not(feature = "enterprise"))]
     {
@@ -733,6 +745,39 @@ fn indexes_all_values(
     let admits = stream_type == StreamType::Logs
         && o2_enterprise::enterprise::security::streams::admits_security_read(security);
     requested.or(admits.then_some(true))
+}
+
+/// Refuses a save that removes or weakens a stored association unless the caller may read the
+/// stream unredacted; runs before any write.
+#[cfg(feature = "enterprise")]
+async fn guard_unredacting(
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    settings: &UpdateStreamSettings,
+) -> Result<(), Response> {
+    use openobserve_core::authz::unredact::{
+        UnredactChecker, refuse_unredacting, weakened_by_settings,
+    };
+
+    let changes = &settings.pattern_associations;
+    if changes.add.is_empty() && changes.remove.is_empty() {
+        return Ok(());
+    }
+    let stored: Vec<_> = infra::table::re_pattern_stream_map::list_by_org(org_id)
+        .await
+        .map_err(MetaHttpResponse::internal_error)?
+        .into_iter()
+        .filter(|row| row.stream_type == stream_type && row.stream == stream_name)
+        .collect();
+    if !weakened_by_settings(&stored, changes) {
+        return Ok(());
+    }
+    let stream = [(stream_type, stream_name.to_string())];
+    refuse_unredacting(&UnredactChecker, org_id, user_id, &stream)
+        .await
+        .map_err(IntoResponse::into_response)
 }
 
 /// Gates a direct `security` write on Security POST, then plans it as [`plan_security_setting`].
