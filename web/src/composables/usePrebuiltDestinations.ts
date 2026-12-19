@@ -82,6 +82,17 @@ const persistedCredentialMetadata = (
   return metadata;
 };
 
+const persistedCredentialDefaults = (type: string): Record<string, string> => {
+  const fields = getPrebuiltConfig(type)?.credentialFields ?? [];
+  const defaults: Record<string, string> = {};
+  for (const field of fields) {
+    if (field.persistInMetadata === true && field.defaultValue !== undefined) {
+      defaults[`credential_${field.key}`] = field.defaultValue;
+    }
+  }
+  return defaults;
+};
+
 const slackSetupMetadata = (type: string, setup?: SlackSetupMetadata): Record<string, string> => {
   if (type !== "slack" || !setup) return {};
   if (
@@ -315,7 +326,7 @@ export function usePrebuiltDestinations() {
       }
     }
 
-    return fillSampleData(templateBody, credentials);
+    return fillSampleData(templateBody, credentials, type);
   }
 
   /**
@@ -326,7 +337,11 @@ export function usePrebuiltDestinations() {
    * so a JSON template stays valid JSON once filled; credential overrides are
    * user text and are inserted as given.
    */
-  function fillSampleData(templateBody: string, credentials?: Record<string, any>): string {
+  function fillSampleData(
+    templateBody: string,
+    credentials?: Record<string, unknown>,
+    type?: string,
+  ): string {
     // Generate realistic alert URL using current browser context
     const baseUrl = window.location.origin;
     const orgId = organizationIdentifier.value;
@@ -375,25 +390,34 @@ export function usePrebuiltDestinations() {
     if (credentials) {
       // Map credential keys to template placeholder names
       if (credentials.integrationKey) {
-        sampleData.integration_key = credentials.integrationKey;
-        sampleData.routing_key = credentials.integrationKey;
+        sampleData.integration_key = String(credentials.integrationKey);
+        sampleData.routing_key = String(credentials.integrationKey);
       }
       if (credentials.severity) {
-        sampleData.severity = credentials.severity;
+        sampleData.severity = String(credentials.severity);
       }
       if (credentials.apiKey) {
-        sampleData.api_key = credentials.apiKey;
+        sampleData.api_key = String(credentials.apiKey);
       }
       if (credentials.assignmentGroup) {
-        sampleData.assignment_group = credentials.assignmentGroup;
+        sampleData.assignment_group = String(credentials.assignmentGroup);
       }
+    }
+
+    // Config defaults fill first, then the value persisted for this destination overrides.
+    if (type) {
+      Object.assign(
+        sampleData,
+        persistedCredentialDefaults(type),
+        persistedCredentialMetadata(type, credentials ?? {}),
+      );
     }
 
     // Replace placeholders in the template with sample data
     let filled = templateBody;
     for (const [key, value] of Object.entries(sampleData)) {
       const regex = new RegExp(`{${key}}`, "g");
-      filled = filled.replace(regex, value);
+      filled = filled.replace(regex, () => value);
     }
 
     return filled;
@@ -549,7 +573,7 @@ export function usePrebuiltDestinations() {
       if (channel === "pagerduty") payload.routing_key = prebuilt?.credentials.integrationKey;
       return JSON.stringify(payload, null, 2);
     }
-    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials);
+    return fillSampleData(String(template.body ?? ""), prebuilt?.credentials, prebuilt?.type);
   }
 
   /**
