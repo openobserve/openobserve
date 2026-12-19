@@ -209,6 +209,15 @@ pub fn q_edge_pairs(range_secs: i64, v4_only: bool) -> String {
     )
 }
 
+/// [q_edge_pairs] with the client and connection types that tell dependencies from services.
+pub fn q_edge_kinds(range_secs: i64) -> String {
+    let series = selector(M_REQUEST_TOTAL, V4_ONLY);
+    format!(
+        "sum by ({LABEL_AGENT_ENV}, {LABEL_TRACE_STREAM}, {EDGE_BY}) \
+         (increase({series}[{range_secs}s])) > 0"
+    )
+}
+
 /// Failed requests on one `[env, stream, client, server]` edge; an empty value matches a
 /// series without the label.
 pub fn q_edge_failures(edge: [&str; 4], range_secs: i64) -> Result<String, String> {
@@ -234,6 +243,24 @@ pub fn edge_pairs_from(rows: &[InstantValue]) -> Vec<[String; 4]> {
             [LABEL_AGENT_ENV, LABEL_TRACE_STREAM, "client", "server"].map(|l| r.labels.get_value(l))
         })
         .filter(|[_, _, client, server]| !client.is_empty() && !server.is_empty())
+        .collect()
+}
+
+/// The `[env, stream, client, client_type, server, connection_type]` edges of a [q_edge_kinds]
+/// result that carried traffic.
+pub fn edge_kinds_from(rows: &[InstantValue]) -> Vec<[String; 6]> {
+    let labels = [
+        LABEL_AGENT_ENV,
+        LABEL_TRACE_STREAM,
+        "client",
+        "client_type",
+        "server",
+        "connection_type",
+    ];
+    rows.iter()
+        .filter(|r| count(r.sample.value) > 0.0)
+        .map(|r| labels.map(|l| r.labels.get_value(l)))
+        .filter(|[_, _, client, _, server, _]| !client.is_empty() && !server.is_empty())
         .collect()
 }
 
@@ -2994,6 +3021,28 @@ mod tests {
         assert_eq!(q_edge_pairs(86_400, false), every);
         let v4 = every.replace("total[", "total{trace_stream!=\"\"}[");
         assert_eq!(q_edge_pairs(86_400, true), v4);
+    }
+
+    #[test]
+    fn test_edge_kinds_read_the_v4_series_with_their_types_and_map_labels_to_fields() {
+        assert_eq!(
+            q_edge_kinds(86_400),
+            "sum by (agent_env, trace_stream, client, client_type, server, connection_type) \
+             (increase(traces_service_graph_request_total{trace_stream!=\"\"}[86400s])) > 0"
+        );
+        let labels = [
+            ("agent_env", "prod"),
+            ("trace_stream", "traces"),
+            ("client", "checkout"),
+            ("client_type", "queue"),
+            ("server", "orders"),
+            ("connection_type", "database"),
+        ];
+        let rows = [row(&labels, 3.0), row(&labels, 0.0)];
+        let want = ["prod", "traces", "checkout", "queue", "orders", "database"];
+        assert_eq!(edge_kinds_from(&rows), [want.map(str::to_string)]);
+        let four = ["prod", "traces", "checkout", "orders"];
+        assert_eq!(edge_pairs_from(&rows), [four.map(str::to_string)]);
     }
 
     #[tokio::test]

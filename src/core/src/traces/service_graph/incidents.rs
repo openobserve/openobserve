@@ -22,7 +22,7 @@ use config::meta::{feature::Feature, stream::StreamType};
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
     incident_map::reads::{
-        Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Rows,
+        Allowed, Anchored, Budget, FIRING_LABEL_SETS_MAX, IncidentLabels, ReadScope, Reader, Rows,
         STREAMS_IN_FLIGHT, Windows,
     },
     incident_membership::evidence::GroupFields,
@@ -56,6 +56,7 @@ pub(super) async fn read_live(
         limiter: &limiter,
         rows: &rows,
         subject,
+        reader: Reader::Request,
     };
     let labels: Vec<IncidentLabels> = listed
         .rows

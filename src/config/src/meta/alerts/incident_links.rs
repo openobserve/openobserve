@@ -94,6 +94,10 @@ pub struct LinkPathEdge {
     pub trace_stream: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_env: String,
+    /// An end at an incident came from its firing labels or addresses, so only a viewer with
+    /// incident GET sees the link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anchored: bool,
     pub evidence: Vec<LinkEvidence>,
 }
 
@@ -518,5 +522,18 @@ mod tests {
         );
         let reason = serde_json::to_value(NotOnGraphReason::NotDrawn).unwrap();
         assert_eq!(reason, "not_drawn");
+    }
+
+    #[test]
+    fn a_stored_edge_without_anchored_reads_false_and_an_unanchored_one_stores_without_it() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        assert!(!view.path[0].anchored);
+        let json = serde_json::to_value(&view.path[0]).unwrap();
+        assert!(json.get("anchored").is_none());
+        let anchored = LinkPathEdge {
+            anchored: true,
+            ..view.path[0].clone()
+        };
+        assert_eq!(serde_json::to_value(anchored).unwrap()["anchored"], true);
     }
 }

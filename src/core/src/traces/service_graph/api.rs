@@ -640,7 +640,11 @@ async fn incident_response(
         Ok(stored) => stored,
         Err(e) => return read_failed(org_id, e.into()),
     };
-    MetaHttpResponse::json(finish(&ctx, data, (placed, visible(&stored, readable))))
+    MetaHttpResponse::json(finish(
+        &ctx,
+        data,
+        (placed, visible(&stored, readable, may_get)),
+    ))
 }
 
 #[cfg(feature = "enterprise")]
