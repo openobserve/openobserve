@@ -253,7 +253,7 @@ const alerts = {
       url += `?folder=${folder_id}`;
     }
     return http()
-      .delete(url, { data })
+      .delete(url, { data, silentAuthzUnavailable: true })
       .then((res) => {
         const count = res.data?.successful?.length ?? 0;
         if (count > 0) analytics.track("alert_deleted", { count });

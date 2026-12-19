@@ -29,8 +29,10 @@ vi.mock("@/utils/zincutils", () => ({
   getUUID: vi.fn(() => "test-uuid-1234-5678-9012"),
 }));
 
+const { notifyAuthzUnavailable } = vi.hoisted(() => ({ notifyAuthzUnavailable: vi.fn() }));
 vi.mock("@/services/http", () => ({
   attemptTokenRefresh: vi.fn(),
+  notifyAuthzUnavailable,
 }));
 
 // Mock Web Worker
@@ -229,6 +231,59 @@ describe("useHttpStreaming", () => {
         mockData,
         expect.objectContaining({ content: expect.objectContaining({ status: 400 }) }),
       );
+    });
+
+    it.each([
+      ["the x-o2-authz header", { "x-o2-authz": "unavailable" }, "{}"],
+      ["the authz_unavailable error_code", {}, '{"error_code":"authz_unavailable"}'],
+      ["the header on a non-JSON body", { "x-o2-authz": "unavailable" }, "<html>down</html>"],
+    ])(
+      "raises the shared outage toast for a 503 named by %s and still reports the error",
+      async (_, headers, body) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        mockFetch.mockResolvedValueOnce(new Response(body, { status: 503, headers }));
+
+        await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+        await flushPromises();
+
+        expect(notifyAuthzUnavailable).toHaveBeenCalledTimes(1);
+        expect(mockHandlers.error).toHaveBeenCalledWith(
+          mockData,
+          expect.objectContaining({ content: expect.objectContaining({ status: 503 }) }),
+        );
+      },
+    );
+
+    it("shows no outage toast and reports nothing when the search is cancelled while the 503 body is read", async () => {
+      let rejectBody: (e: unknown) => void = () => {};
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers({ "x-o2-authz": "unavailable" }),
+        json: () => new Promise((_, reject) => (rejectBody = reject)),
+      });
+
+      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      await flushPromises();
+      httpStreaming.cancelStreamQueryBasedOnRequestId({
+        trace_id: mockData.traceId,
+        org_id: mockData.org_id,
+      });
+      rejectBody(new DOMException("aborted", "AbortError"));
+      await flushPromises();
+
+      expect(notifyAuthzUnavailable).not.toHaveBeenCalled();
+      expect(mockHandlers.error).not.toHaveBeenCalled();
+    });
+
+    it("shows no outage toast for a 503 that is not a permission-service outage", async () => {
+      mockFetch.mockResolvedValueOnce(new Response('{"error_code":"draining"}', { status: 503 }));
+
+      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      await flushPromises();
+
+      expect(notifyAuthzUnavailable).not.toHaveBeenCalled();
+      expect(mockHandlers.error).toHaveBeenCalledTimes(1);
     });
 
     it("lets a caller skip the result cache without the clear_cache flag", async () => {

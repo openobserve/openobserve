@@ -2695,6 +2695,30 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
     }
 
+    #[test]
+    fn alert_condition_value_accepts_numbers_and_strings() {
+        use utoipa::PartialSchema;
+
+        let components = serde_json::to_value(ApiDoc::openapi()).unwrap()["components"].clone();
+        for schema in [
+            config::meta::alerts::Condition::schema(),
+            openobserve_api_management::models::alerts::Condition::schema(),
+        ] {
+            let mut root = serde_json::to_value(schema).unwrap();
+            root["components"] = components.clone();
+            let validator = jsonschema::draft202012::new(&root).unwrap();
+            for value in [
+                serde_json::json!(0),
+                serde_json::json!(2.5),
+                serde_json::json!("x"),
+            ] {
+                let condition =
+                    serde_json::json!({"column": "value", "operator": ">=", "value": value});
+                assert!(validator.is_valid(&condition), "{condition}");
+            }
+        }
+    }
+
     #[cfg(not(feature = "enterprise"))]
     #[test]
     fn siem_filters_are_not_advertised_in_oss() {

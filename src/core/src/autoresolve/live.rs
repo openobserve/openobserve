@@ -65,6 +65,7 @@ use crate::{
         read_committed_prefix,
     },
     alerts::rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    authz::unavailable::{self, AuthzUnavailable, SITE_PERMISSION_CHECK},
 };
 
 pub(super) const MCP_KIND: &str = "mcp";
@@ -486,23 +487,44 @@ impl LiveRun {
         self.done
     }
 
+    /// The first probe, run before the response is committed so an OpenFGA outage is a 503.
+    pub async fn open(&mut self, now_us: i64) -> Result<Vec<LiveFrame>, AuthzUnavailable> {
+        match self.fetch().await {
+            Fetched::Unavailable(outage) => Err(outage),
+            fetched => Ok(self.frames(fetched, now_us)),
+        }
+    }
+
     pub async fn tick(&mut self, now_us: i64) -> Vec<LiveFrame> {
         if now_us >= self.closes_at_us {
             self.done = true;
             return Vec::new();
         }
-        let fetched = fetch(
+        let fetched = self.fetch().await;
+        self.frames(fetched, now_us)
+    }
+
+    async fn fetch(&mut self) -> Fetched {
+        fetch(
             &self.org,
             &self.run_id,
             &self.email,
             &mut self.rights,
             self.sent,
         )
-        .await;
+        .await
+    }
+
+    /// The stream has no error event, so a later outage is counted and the next probe retries.
+    fn frames(&mut self, fetched: Fetched, now_us: i64) -> Vec<LiveFrame> {
         let mut frames = Vec::new();
         let ended = match fetched {
             Fetched::Gone => Some(None),
             Fetched::Failed => None,
+            Fetched::Unavailable(outage) => {
+                unavailable::unavailable(SITE_PERMISSION_CHECK, outage);
+                None
+            }
             Fetched::Same { ended } => ended.map(Some),
             Fetched::Changed {
                 version,
@@ -535,6 +557,7 @@ impl LiveRun {
 enum Fetched {
     Gone,
     Failed,
+    Unavailable(AuthzUnavailable),
     Same {
         ended: Option<RunState>,
     },
@@ -596,9 +619,13 @@ impl Rights {
             .unwrap_or_default()
     }
 
-    async fn listable(&mut self, org: &str, email: &str) -> Option<Vec<String>> {
+    async fn listable(
+        &mut self,
+        org: &str,
+        email: &str,
+    ) -> Result<Option<Vec<String>>, AutoResolveError> {
         match &self.listable {
-            Some(listable) => listable.clone(),
+            Some(listable) => Ok(listable.clone()),
             None => {
                 let fetched = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST").await;
                 self.keep_listable(fetched)
@@ -606,19 +633,23 @@ impl Rights {
         }
     }
 
-    /// A failed lookup hides every MCP instead of failing the page, and is asked again next time.
+    /// An OpenFGA outage fails the snapshot (503) instead of showing no MCPs; a refused lookup
+    /// hides every MCP. Neither is kept, so the next snapshot asks again.
     fn keep_listable(
         &mut self,
         fetched: anyhow::Result<Option<Vec<String>>>,
-    ) -> Option<Vec<String>> {
+    ) -> Result<Option<Vec<String>>, AutoResolveError> {
         match fetched {
             Ok(listable) => {
                 self.listable = Some(listable.clone());
-                listable
+                Ok(listable)
+            }
+            Err(e) if crate::authz::unavailable::list_unavailable(&e).is_some() => {
+                Err(AutoResolveError::Db(e))
             }
             Err(e) => {
                 log::error!("[autoresolve] MCPs the viewer may list are unknown, none named: {e}");
-                Some(Vec::new())
+                Ok(Some(Vec::new()))
             }
         }
     }
@@ -694,7 +725,7 @@ impl Loaded {
             .map(json_or_text)
             .unwrap_or_default();
         let names = self.names().await?;
-        let listable = rights.listable(&run.org, email).await;
+        let listable = rights.listable(&run.org, email).await?;
         let (thread, tool_log) = self.thread(&names).await;
         let mut plan = self.plan(&names, &tool_log);
         let mut outcome = self.outcome();
@@ -1344,8 +1375,8 @@ async fn fetch(
         return Fetched::Same { ended };
     }
     let data = match loaded.detail(email, rights).await {
-        Ok(detail) => serde_json::to_string(&detail).map_err(anyhow::Error::from),
-        Err(e) => Err(anyhow::anyhow!(e)),
+        Ok(detail) => serde_json::to_string(&detail).map_err(|e| AutoResolveError::Db(e.into())),
+        Err(e) => Err(e),
     };
     match data {
         Ok(data) => Fetched::Changed {
@@ -1353,11 +1384,19 @@ async fn fetch(
             data,
             ended,
         },
-        Err(e) => {
-            log::warn!("[autoresolve] live snapshot of run {run_id}: {e}");
-            Fetched::Failed
-        }
+        Err(e) => failed_snapshot(run_id, e),
     }
+}
+
+/// An OpenFGA outage is kept apart so the stream's first probe can answer 503.
+fn failed_snapshot(run_id: &str, e: AutoResolveError) -> Fetched {
+    if let AutoResolveError::Db(err) = &e
+        && let Some(outage) = unavailable::list_unavailable(err)
+    {
+        return Fetched::Unavailable(outage);
+    }
+    log::warn!("[autoresolve] live snapshot of run {run_id}: {e}");
+    Fetched::Failed
 }
 
 /// Whether the caller may add the missing connection to a run that can take one, and why not.
@@ -1678,10 +1717,10 @@ mod tests {
             ("granted on the missing MCP", granted("ai_toolsets:c9"), vec!["Postgres"]),
             ("granted only on the run's MCP", granted("ai_toolsets:c1"), vec![]),
             ("granted on every toolset of the org", granted(&every), vec!["Postgres"]),
-            ("the list fails in OpenFGA", Err(anyhow::anyhow!("unavailable")), vec![]),
+            ("OpenFGA refuses the list", Err(anyhow::anyhow!("Unauthorized Access")), vec![]),
         ];
         for (case, fetched, want) in listable {
-            let permitted = Rights::default().keep_listable(fetched);
+            let permitted = Rights::default().keep_listable(fetched).unwrap();
             let names = names(&current, &[]);
             let off_run = loaded.not_connected(&names, permitted.as_deref());
             assert_eq!(off_run, want, "{case}");
@@ -1713,6 +1752,58 @@ mod tests {
             };
             assert_eq!(shown, want, "{case}: the missing MCP");
         }
+    }
+
+    #[test]
+    fn an_openfga_outage_fails_the_listable_mcps_instead_of_hiding_them() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let mut rights = Rights::default();
+        let outage = anyhow::Error::new(AuthzUnavailable::from(UnavailableReason::Timeout));
+        let failed = rights.keep_listable(Err(outage)).unwrap_err();
+        assert!(matches!(failed, AutoResolveError::Db(ref e)
+            if crate::authz::unavailable::list_unavailable(e).is_some()));
+        assert!(rights.listable.is_none(), "an outage is asked again");
+
+        let refused = rights.keep_listable(Err(anyhow::anyhow!("Unauthorized Access")));
+        assert_eq!(refused.unwrap(), Some(Vec::new()));
+        assert!(rights.listable.is_none(), "a refusal is asked again");
+
+        let granted = rights.keep_listable(Ok(Some(vec!["ai_toolsets:c9".to_string()])));
+        assert_eq!(granted.unwrap(), Some(vec!["ai_toolsets:c9".to_string()]));
+        assert_eq!(
+            rights.listable,
+            Some(Some(vec!["ai_toolsets:c9".to_string()]))
+        );
+    }
+
+    #[test]
+    fn a_snapshot_outage_is_kept_apart_from_other_failures() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let outage = anyhow::Error::new(AuthzUnavailable::from(UnavailableReason::Timeout));
+        let fetched = failed_snapshot("r1", AutoResolveError::Db(outage));
+        assert!(
+            matches!(fetched, Fetched::Unavailable(o) if o.reason == UnavailableReason::Timeout)
+        );
+        let db = failed_snapshot("r1", AutoResolveError::Db(anyhow::anyhow!("db down")));
+        assert!(matches!(db, Fetched::Failed));
+        assert!(matches!(
+            failed_snapshot("r1", AutoResolveError::RunNotFound),
+            Fetched::Failed
+        ));
+    }
+
+    #[test]
+    fn a_later_outage_keeps_the_stream_open_and_only_pings() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let outage = || Fetched::Unavailable(UnavailableReason::Timeout.into());
+        let mut live = LiveRun::new(ORG, "r1", "a@example.com", 0);
+        assert!(live.frames(outage(), 1_000_000).is_empty());
+        assert_eq!(live.frames(outage(), HEARTBEAT_AFTER_US), [LiveFrame::Ping]);
+        assert!(!live.is_done());
+        assert_eq!(live.sent, None, "the next probe builds the snapshot again");
     }
 
     #[tokio::test]
