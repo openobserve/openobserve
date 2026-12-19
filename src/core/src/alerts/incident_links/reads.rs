@@ -198,7 +198,7 @@ async fn read_fresh_pods(
     Ok(pods)
 }
 
-/// Stage 7: I5 for the flows of the drawn services' workloads and the anchored ones.
+/// Stage 7: I5 for the flows of the drawn services' workloads.
 async fn read_flows(
     scope: &ReadScope<'_>,
     drawn: &Drawn,
@@ -209,7 +209,7 @@ async fn read_flows(
     if scope.reader == Reader::Linker || !gated {
         return BTreeSet::new();
     }
-    let lookup = flow_lookup((before, around), &drawn.names, &drawn.anchored);
+    let lookup = flow_lookup((before, around), &drawn.names);
     if lookup.workloads.is_empty() {
         return BTreeSet::new();
     }
@@ -612,7 +612,6 @@ mod tests {
         Drawn {
             names: names.iter().map(|n| n.to_string()).collect(),
             cut,
-            ..Default::default()
         }
     }
 
