@@ -19,7 +19,9 @@ use config::{
     TIMESTAMP_COL_NAME,
     meta::{
         alerts::{alert, level::PAYLOAD_SAMPLE_ROWS},
-        promql::{METRICS_HASH_EXCLUDED_LABELS, Metadata, VALUE_LABEL, is_stale_marker},
+        promql::{
+            EXEMPLARS_LABEL, METRICS_HASH_EXCLUDED_LABELS, Metadata, VALUE_LABEL, is_stale_marker,
+        },
     },
     utils::{
         hash::{Sum64, gxhash},
@@ -177,13 +179,13 @@ pub fn signature_of_label_pairs<L: LabelPair>(labels: &[L], exclude_names: &[&st
     )
 }
 
-/// `signature_without_labels(record, &[VALUE_LABEL])` for a series, without the record map.
+/// `signature_without_labels(record, &[VALUE_LABEL, EXEMPLARS_LABEL])` for a series.
 pub fn signature_of_series_labels<L: LabelPair>(labels: &[L]) -> u64 {
     let mut pairs: Vec<(&str, &str)> = Vec::with_capacity(labels.len() + 1);
     pairs.push((TIMESTAMP_COL_NAME, ""));
     for label in labels {
         let (key, value) = (label.name(), label.value());
-        if key == VALUE_LABEL || key == TIMESTAMP_COL_NAME {
+        if key == VALUE_LABEL || key == TIMESTAMP_COL_NAME || key == EXEMPLARS_LABEL {
             continue;
         }
         pairs.push((key, value));
@@ -314,6 +316,26 @@ mod tests {
         assert_eq!(
             signature_of_series_labels(&labels),
             signature_without_labels(&record, &[VALUE_LABEL])
+        );
+    }
+
+    #[test]
+    fn test_signature_of_series_labels_excludes_exemplars_label() {
+        let labels = vec![
+            ("__name__".to_string(), "requests_total".to_string()),
+            (EXEMPLARS_LABEL.to_string(), "on".to_string()),
+        ];
+
+        let mut record = json::Map::new();
+        for (key, value) in &labels {
+            record.insert(key.clone(), json::Value::String(value.clone()));
+        }
+        record.insert(VALUE_LABEL.to_string(), json::json!(1.0));
+        record.insert(TIMESTAMP_COL_NAME.to_string(), json::json!(1_700_i64));
+
+        assert_eq!(
+            signature_of_series_labels(&labels),
+            signature_without_labels(&record, &[VALUE_LABEL, EXEMPLARS_LABEL])
         );
     }
 

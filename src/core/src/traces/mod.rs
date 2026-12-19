@@ -1189,22 +1189,33 @@ pub async fn handle_otlp_request(
 
     // batch process records through pipeline
     if !executable_pipelines.is_empty() {
-        let records = stream_pipeline_inputs.clone();
         let evaluation_tasks = crate::ingestion::spawn_llm_evaluations(
             org_id,
             &traces_stream_name,
             &executable_pipelines,
-            &records,
+            &stream_pipeline_inputs,
             in_stream_name,
         );
 
-        for exec_pl in executable_pipelines
+        let non_eval_count = executable_pipelines
             .iter()
             .filter(|p| !crate::ingestion::is_llm_evaluation(p))
+            .count();
+        let needs_source_after = !crate::ingestion::has_user_pipeline(&executable_pipelines);
+
+        for (pl_idx, exec_pl) in executable_pipelines
+            .iter()
+            .filter(|p| !crate::ingestion::is_llm_evaluation(p))
+            .enumerate()
         {
+            let records = if !needs_source_after && pl_idx + 1 == non_eval_count {
+                std::mem::take(&mut stream_pipeline_inputs)
+            } else {
+                stream_pipeline_inputs.clone()
+            };
             let records_count = records.len();
             match exec_pl
-                .process_batch(org_id, records.clone(), in_stream_name.map(String::from))
+                .process_batch(org_id, records, in_stream_name.map(String::from))
                 .await
             {
                 Err(e) => {
@@ -1300,9 +1311,9 @@ pub async fn handle_otlp_request(
             &executable_pipelines,
             json_data_by_stream.contains_key(&traces_stream_name),
         ) {
-            for value in &stream_pipeline_inputs {
+            for value in stream_pipeline_inputs {
                 let _ = finalize_and_buffer_trace_span(
-                    value.clone(),
+                    value,
                     org_id,
                     &user_defined_schema_map,
                     &traces_stream_name,

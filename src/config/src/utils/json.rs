@@ -347,16 +347,20 @@ fn normalize_otlp_any_value(any_value: &mut Value) -> bool {
 }
 
 fn json_string_bytes(s: &str) -> usize {
-    let (quote_count, slash_count) =
-        s.bytes()
-            .fold((0usize, 0usize), |(quote_count, slash_count), b| {
-                (
-                    quote_count + usize::from(b == b'"'),
-                    slash_count + usize::from(b == b'\\'),
-                )
-            });
+    let mut extra = 0usize;
+    let (chunks, remainder) = s.as_bytes().as_chunks::<64>();
+    for chunk in chunks {
+        let mut quotes_or_slashes = 0u8;
+        for &b in chunk {
+            quotes_or_slashes += u8::from(b == b'"' || b == b'\\');
+        }
+        extra += quotes_or_slashes as usize;
+    }
+    for &b in remainder {
+        extra += usize::from(b == b'"' || b == b'\\');
+    }
     // "?"=>2
-    s.len() + 2 + quote_count + slash_count
+    s.len() + 2 + extra
 }
 
 #[cfg(test)]
@@ -846,6 +850,51 @@ mod tests {
                 strict.map_err(|e| e.to_string()),
                 lenient.map_err(|e| e.to_string())
             );
+        }
+    }
+
+    #[test]
+    fn test_json_string_bytes_matches_reference_across_escapes_and_lengths() {
+        let reference = |s: &str| {
+            let (quotes, slashes) = s.bytes().fold((0usize, 0usize), |(q, sl), b| {
+                (q + usize::from(b == b'"'), sl + usize::from(b == b'\\'))
+            });
+            s.len() + 2 + quotes + slashes
+        };
+        let mut all_controls = String::new();
+        for b in 0u8..0x20 {
+            all_controls.push(b as char);
+        }
+        let samples = [
+            "".to_string(),
+            "plain ascii".to_string(),
+            "\"quotes\" and \\backslashes\\".to_string(),
+            "line1\nline2\tcol\r\n\x08\x0c".to_string(),
+            all_controls.clone(),
+            format!("{}{all_controls}{}", "a".repeat(64), "b".repeat(64)),
+            "\"\\".repeat(70),
+            "\u{007f}del-is-unescaped".to_string(),
+            "\u{4e2d}\u{6587}\u{1f600}🚀".repeat(20),
+            format!("{}é\"\\\x00\n{}", "x".repeat(63), "y".repeat(65)),
+        ];
+        for s in &samples {
+            assert_eq!(json_string_bytes(s), reference(s), "mismatch for {s:?}");
+        }
+        for len in 0..=200 {
+            let plain = "a".repeat(len);
+            assert_eq!(json_string_bytes(&plain), reference(&plain), "plain {len}");
+            let mut mixed = String::with_capacity(len);
+            for i in 0..len {
+                let ch = match i % 7 {
+                    0 => '"',
+                    1 => '\\',
+                    2 => '\n',
+                    3 => '\x00',
+                    _ => 'z',
+                };
+                mixed.push(ch);
+            }
+            assert_eq!(json_string_bytes(&mixed), reference(&mixed), "mixed {len}");
         }
     }
 }

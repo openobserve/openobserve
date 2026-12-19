@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{borrow::Cow, collections::HashMap, fmt, hash::BuildHasher};
+use std::{borrow::Cow, collections::HashMap, hash::BuildHasher};
 
 use arrow_schema::{DataType, FieldRef, Schema};
 use config::{
@@ -30,21 +30,18 @@ use config::{
             is_size_excluded_column,
         },
         time::{
-            parse_timestamp_micro_from_integer, parse_timestamp_micro_from_str,
-            parse_timestamp_micro_from_value,
+            parse_f64_to_timestamp_micros, parse_timestamp_micro_from_integer,
+            parse_timestamp_micro_from_str,
         },
     },
 };
 use infra::{errors::Result, schema::unwrap_stream_settings};
-use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
 
 use crate::{
     db_monitoring::server_vantage::may_canonicalize_key,
-    ingestion::{
-        column_accepts,
-        columnar::{ColumnBuilder, ColumnKind, ColumnarBuckets},
-    },
+    ingestion::columnar::{ColumnBuilder, ColumnKind, ColumnarBuckets},
 };
 
 /// The field `_bulk` sets from an action line's `_id`.
@@ -52,6 +49,11 @@ const BULK_ID_COL: &str = "_id";
 const TOKEN_RAW_VALUE: &str = "$serde_json::private::RawValue";
 // Keep the linear duplicate checks bounded on wide records.
 const MAX_TRACKED_KEYS: usize = 128;
+// Matches serde_json's default nesting limit (127 open containers max, 128th fails).
+const MAX_JSON_DEPTH: u32 = 128;
+// Cap top-level positional key cache slots and key byte length to bound per-request retention.
+const MAX_FIELD_CACHE: usize = 64;
+const MAX_CACHED_KEY_BYTES: usize = 128;
 
 /// A record as the JSON path flattens it.
 type Row = json::Map<String, json::Value>;
@@ -137,27 +139,27 @@ impl JsonColumnar {
 
     /// The records the columns could not take, as JSON; `None` means the body needs the JSON path.
     pub fn parse(&mut self, body: &[u8]) -> Option<Vec<json::Value>> {
-        let first = *body.iter().find(|b| !b.is_ascii_whitespace())?;
+        let Ok(src) = std::str::from_utf8(body) else {
+            return None;
+        };
+        let mut scanner = SliceScanner::new(src);
+        scanner.skip_ws();
+        let first = scanner.peek()?;
         let mut fallback = Vec::new();
-        let mut de = serde_json::Deserializer::from_slice(body);
         {
-            let mut state = RecordState::new(self);
-            let parsed = match first {
-                b'[' => de::Deserializer::deserialize_seq(
-                    &mut de,
-                    Records {
-                        state: &mut state,
-                        fallback: &mut fallback,
-                    },
-                ),
-                b'{' => Record(&mut state).deserialize(&mut de).map(|input_bytes| {
-                    if !state.finish(input_bytes) {
-                        fallback.push(0);
-                    }
-                }),
+            let mut state = RecordState::new(self, first == b'[');
+            let ok = match first {
+                b'[' => state.parse_array(&mut scanner, &mut fallback),
+                b'{' => state.parse_single_record(&mut scanner, &mut fallback),
                 _ => return None,
             };
-            parsed.and_then(|()| de.end()).ok()?;
+            if !ok {
+                return None;
+            }
+            scanner.skip_ws();
+            if !scanner.is_eof() {
+                return None;
+            }
         }
         if fallback.is_empty() {
             return Some(Vec::new());
@@ -177,13 +179,15 @@ impl JsonColumnar {
         let Ok(body) = std::str::from_utf8(body) else {
             return false;
         };
-        let mut state = RecordState::new(self);
+        let mut state = RecordState::new(self, true);
         for line in body.lines().filter(|line| !line.trim().is_empty()) {
-            let mut de = serde_json::Deserializer::from_str(line);
-            let Ok(input_bytes) = Record(&mut state).deserialize(&mut de) else {
+            let mut scanner = SliceScanner::new(line);
+            scanner.skip_ws();
+            let Some(input_bytes) = state.parse_record(&mut scanner) else {
                 return false;
             };
-            if de.end().is_err() || !state.finish(input_bytes) {
+            scanner.skip_ws();
+            if !scanner.is_eof() || !state.finish(input_bytes) {
                 return false;
             }
             tokio::task::coop::consume_budget().await;
@@ -196,11 +200,18 @@ impl JsonColumnar {
         if doc_id.is_some() && self.bulk_id_col.is_none() {
             return false;
         }
-        let mut de = serde_json::Deserializer::from_slice(line);
-        let mut state = RecordState::new(self);
-        let accepted = match Record(&mut state).deserialize(&mut de) {
-            Ok(input_bytes) => de.end().is_ok() && state.finish_bulk(input_bytes, doc_id),
-            Err(_) => false,
+        let Ok(src) = std::str::from_utf8(line) else {
+            return false;
+        };
+        let mut scanner = SliceScanner::new(src);
+        scanner.skip_ws();
+        let mut state = RecordState::new(self, false);
+        let accepted = match state.parse_record(&mut scanner) {
+            Some(input_bytes) => {
+                scanner.skip_ws();
+                scanner.is_eof() && state.finish_bulk(input_bytes, doc_id)
+            }
+            None => false,
         };
         if accepted {
             self.bulk_ids.push(doc_id.map(str::to_string));
@@ -312,9 +323,9 @@ impl ColumnarAlerts {
 
 struct ColumnMeta {
     kind: Option<ColumnKind>,
-    data_type: DataType,
     /// `"name":` plus separators, `None` for a column `estimate_json_bytes` leaves out.
     entry_bytes: Option<usize>,
+    is_hash: bool,
     dbm_key: bool,
 }
 
@@ -323,9 +334,9 @@ impl ColumnMeta {
         let name = field.name().as_str();
         Self {
             kind: ColumnKind::of(field.data_type()),
-            data_type: field.data_type().clone(),
             entry_bytes: (!is_size_excluded_column(name))
                 .then(|| estimate_json_entry_bytes(name, 0)),
+            is_hash: name == HASH_LABEL,
             dbm_key: may_canonicalize_key(name),
         }
     }
@@ -338,22 +349,30 @@ enum Leaf<'de> {
 }
 
 impl Leaf<'_> {
-    fn inferred_type(&self, key: &str) -> Option<DataType> {
+    #[inline]
+    fn inferred_kind(&self, is_hash: bool) -> Option<ColumnKind> {
         Some(match self {
-            Self::Str(_) => DataType::Utf8,
-            Self::Bool(_) => DataType::Boolean,
-            Self::Num(_) if key == HASH_LABEL => DataType::UInt64,
-            Self::Num(n) if n.as_i64().is_some() => DataType::Int64,
-            Self::Num(n) if n.as_u64().is_some() => DataType::UInt64,
-            Self::Num(n) if n.is_f64() => DataType::Float64,
+            Self::Str(_) => ColumnKind::Utf8,
+            Self::Bool(_) => ColumnKind::Boolean,
+            Self::Num(_) if is_hash => ColumnKind::UInt64,
+            Self::Num(Num::I64 { .. }) => ColumnKind::Int64,
+            Self::Num(Num::U64 { val, .. }) => {
+                if *val <= i64::MAX as u64 {
+                    ColumnKind::Int64
+                } else {
+                    ColumnKind::UInt64
+                }
+            }
+            Self::Num(Num::Float { .. }) => ColumnKind::Float64,
             // the JSON path writes such a number into a string column as ""
-            Self::Num(_) => return None,
+            Self::Num(Num::Other { .. }) => return None,
         })
     }
 
+    #[inline]
     fn json_bytes(&self) -> usize {
         match self {
-            // an unescaped input string holds no quote or backslash to escape again
+            // an unescaped input string holds no quote, backslash or control byte to escape
             Self::Str(Cow::Borrowed(s)) => s.len() + 2,
             Self::Str(Cow::Owned(s)) => s.json_bytes(),
             Self::Bool(b) => b.json_bytes(),
@@ -361,22 +380,16 @@ impl Leaf<'_> {
         }
     }
 
-    /// Converts as `convert_json_to_record_batch` does; `column_accepts` has vetted the pairing.
+    /// Converts as `convert_json_to_record_batch` does; `ColumnKind::accepts` has vetted the
+    /// pairing.
+    #[inline]
     fn append_to(&self, builder: &mut ColumnBuilder) {
         match self {
             Self::Str(s) => builder.append_str(s),
             Self::Bool(v) => builder.append_bool(*v),
             Self::Num(n) => match builder.kind() {
-                ColumnKind::Int64 => builder.append_i64(
-                    n.as_i64()
-                        .or_else(|| n.as_u64().map(|u| u as i64))
-                        .unwrap_or_else(|| n.as_f64().unwrap_or(0.0) as i64),
-                ),
-                ColumnKind::UInt64 => builder.append_u64(
-                    n.as_u64()
-                        .or_else(|| n.as_i64().map(|i| i as u64))
-                        .unwrap_or_else(|| n.as_f64().unwrap_or(0.0) as u64),
-                ),
+                ColumnKind::Int64 => builder.append_i64(n.to_i64_lossy()),
+                ColumnKind::UInt64 => builder.append_u64(n.to_u64_lossy()),
                 _ => builder.append_f64(n.as_f64().unwrap_or(0.0)),
             },
         }
@@ -387,74 +400,128 @@ impl Leaf<'_> {
         match self {
             Self::Str(s) => json::Value::String(s.to_string()),
             Self::Bool(b) => json::Value::Bool(*b),
-            Self::Num(Num::I64(i)) => json::Value::from(*i),
-            Self::Num(Num::U64(u)) => json::Value::from(*u),
-            // serde_json produced the text, or `is_json_number` vetted a literal number token
-            Self::Num(Num::Text(s)) => json::from_str(s).expect("a columnar number is JSON"),
+            Self::Num(n) => n.to_json(),
         }
     }
 
-    /// `parse_timestamp_micro_from_value` over the leaf, without building the value for numbers.
+    /// `parse_timestamp_micro_from_value` over the leaf, without building a `json::Value`.
     fn timestamp(&self) -> anyhow::Result<(i64, bool)> {
         match self {
             Self::Str(s) => parse_timestamp_micro_from_str(s),
-            Self::Num(Num::I64(i)) => Ok(parse_timestamp_micro_from_integer(*i)),
-            Self::Num(Num::U64(u)) => Ok(parse_timestamp_micro_from_integer(*u as i64)),
-            Self::Num(Num::Text(s)) => {
-                parse_timestamp_micro_from_value(&json::Value::Number(s.parse()?))
-            }
+            Self::Num(Num::I64 { val, .. }) => Ok(parse_timestamp_micro_from_integer(*val)),
+            Self::Num(Num::U64 { val, .. }) => Ok(parse_timestamp_micro_from_integer(*val as i64)),
+            Self::Num(Num::Float { val, .. }) => Ok((parse_f64_to_timestamp_micros(*val), false)),
+            Self::Num(Num::Other { .. }) => Err(anyhow::anyhow!("Invalid time format [timestamp]")),
             Self::Bool(_) => Err(anyhow::anyhow!("Invalid time format [type]")),
         }
     }
 }
 
-/// A JSON number as `arbitrary_precision` keeps it, answering as `serde_json::Number` would.
+/// A JSON number parsed once from the input slice without heap allocation.
 enum Num<'de> {
-    U64(u64),
-    I64(i64),
-    Text(Cow<'de, str>),
+    I64 {
+        val: i64,
+        raw: Option<&'de str>,
+    },
+    U64 {
+        val: u64,
+        raw: Option<&'de str>,
+    },
+    Float {
+        val: f64,
+        raw: &'de str,
+    },
+    /// Non-finite float or integer beyond `i64`/`u64`.
+    Other {
+        as_f64: Option<f64>,
+        raw: &'de str,
+    },
 }
 
 impl Num<'_> {
-    fn as_i64(&self) -> Option<i64> {
+    #[inline]
+    fn to_i64_lossy(&self) -> i64 {
         match self {
-            Self::U64(u) => i64::try_from(*u).ok(),
-            Self::I64(i) => Some(*i),
-            Self::Text(s) => s.parse().ok(),
+            Self::I64 { val, .. } => *val,
+            Self::U64 { val, .. } => *val as i64,
+            Self::Float { val, .. } => *val as i64,
+            Self::Other { as_f64, .. } => as_f64.unwrap_or(0.0) as i64,
         }
     }
 
-    fn as_u64(&self) -> Option<u64> {
+    #[inline]
+    fn to_u64_lossy(&self) -> u64 {
         match self {
-            Self::U64(u) => Some(*u),
-            Self::I64(i) => u64::try_from(*i).ok(),
-            Self::Text(s) => s.parse().ok(),
+            Self::U64 { val, .. } => *val,
+            Self::I64 { val, .. } => *val as u64,
+            Self::Float { val, .. } => *val as u64,
+            Self::Other { as_f64, .. } => as_f64.unwrap_or(0.0) as u64,
         }
     }
 
+    #[inline]
     fn as_f64(&self) -> Option<f64> {
         match self {
-            Self::U64(u) => Some(*u as f64),
-            Self::I64(i) => Some(*i as f64),
-            Self::Text(s) => s.parse::<f64>().ok().filter(|f| f.is_finite()),
+            Self::I64 { val, .. } => Some(*val as f64),
+            Self::U64 { val, .. } => Some(*val as f64),
+            Self::Float { val, .. } => Some(*val),
+            Self::Other { as_f64, .. } => *as_f64,
         }
     }
 
-    fn is_f64(&self) -> bool {
-        match self {
-            Self::U64(_) | Self::I64(_) => false,
-            Self::Text(s) => s.contains(['.', 'e', 'E']) && self.as_f64().is_some(),
-        }
-    }
-
+    #[inline]
     fn json_bytes(&self) -> usize {
-        if let Some(i) = self.as_i64() {
-            i.json_bytes()
-        } else if let Some(u) = self.as_u64() {
-            u.json_bytes()
-        } else {
-            self.as_f64().map_or(4, |f| f.json_bytes())
+        match self {
+            Self::I64 { val, raw: None } => val.json_bytes(),
+            Self::U64 { val, raw: None } => val.json_bytes(),
+            Self::I64 { val, raw: Some(s) } => {
+                if *val == 0 {
+                    1
+                } else {
+                    s.len()
+                }
+            }
+            Self::U64 { raw: Some(s), .. } => s.len(),
+            Self::Float { val, .. } => val.json_bytes(),
+            Self::Other { as_f64, .. } => as_f64.map_or(4, |f| f.json_bytes()),
         }
+    }
+
+    fn to_json(&self) -> json::Value {
+        match self {
+            Self::I64 { val, raw: None } => json::Value::from(*val),
+            Self::U64 { val, raw: None } => json::Value::from(*val),
+            Self::I64 { raw: Some(s), .. }
+            | Self::U64 { raw: Some(s), .. }
+            | Self::Float { raw: s, .. }
+            | Self::Other { raw: s, .. } => {
+                // `SliceScanner::scan_number` validated `s` as RFC 8259 JSON number grammar.
+                json::from_str(s).expect("a columnar number is JSON")
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::I64 { val, .. } => Some(*val),
+            Self::U64 { val, .. } => i64::try_from(*val).ok(),
+            Self::Float { .. } | Self::Other { .. } => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::U64 { val, .. } => Some(*val),
+            Self::I64 { val, .. } => u64::try_from(*val).ok(),
+            Self::Float { .. } | Self::Other { .. } => None,
+        }
+    }
+
+    #[cfg(test)]
+    fn is_f64(&self) -> bool {
+        matches!(self, Self::Float { .. })
     }
 }
 
@@ -462,6 +529,11 @@ impl Num<'_> {
 struct RecordState<'c, 'de> {
     columnar: &'c mut JsonColumnar,
     path: String,
+    /// Positional inline cache for top-level keys to skip `push_formatted_key` and hash lookup.
+    field_cache: Vec<CachedTopField>,
+    cache_fields: bool,
+    /// Open containers enclosing the current record (`1` inside a top-level array).
+    depth_offset: u32,
     /// Column, value, and the value's `estimate_json_bytes` size.
     leaves: Vec<(usize, Leaf<'de>, usize)>,
     timestamp: Option<Leaf<'de>>,
@@ -490,12 +562,15 @@ struct RecordState<'c, 'de> {
 }
 
 impl<'c, 'de> RecordState<'c, 'de> {
-    fn new(columnar: &'c mut JsonColumnar) -> Self {
+    fn new(columnar: &'c mut JsonColumnar, cache_fields: bool) -> Self {
         let columns = columnar.columns.len();
         let track = columnar.alerts.is_some();
         Self {
             columnar,
             path: String::new(),
+            field_cache: Vec::new(),
+            cache_fields,
+            depth_offset: 0,
             leaves: Vec::new(),
             timestamp: None,
             null_cols: Vec::new(),
@@ -545,11 +620,20 @@ impl<'c, 'de> RecordState<'c, 'de> {
         if self.fallback {
             return 0;
         }
-        let bytes = leaf.json_bytes();
         let Some(&col) = self.columnar.col_index.get(self.path.as_str()) else {
             self.fallback = true;
-            return bytes;
+            return 0;
         };
+        self.push_leaf_col(col, leaf)
+    }
+
+    /// Takes a flattened value for a resolved column index, returning its `estimate_json_bytes`.
+    #[inline]
+    fn push_leaf_col(&mut self, col: usize, leaf: Leaf<'de>) -> usize {
+        if self.fallback {
+            return 0;
+        }
+        let bytes = leaf.json_bytes();
         if self.marks[col] == self.serial {
             self.fallback = true;
             return bytes;
@@ -563,10 +647,10 @@ impl<'c, 'de> RecordState<'c, 'de> {
             return bytes;
         }
         let meta = &self.columnar.columns[col];
-        let accepted = meta.kind.is_some()
-            && leaf
-                .inferred_type(&self.path)
-                .is_some_and(|inferred| column_accepts(&meta.data_type, &inferred));
+        let accepted = meta.kind.is_some_and(|col_kind| {
+            leaf.inferred_kind(meta.is_hash)
+                .is_some_and(|inferred| col_kind.accepts(inferred))
+        });
         if accepted {
             if self.track {
                 self.slots.push(Slot::Leaf(self.leaves.len()));
@@ -579,6 +663,7 @@ impl<'c, 'de> RecordState<'c, 'de> {
     }
 
     /// Takes a non-empty array or a too-deep object as the string flattening turns it into.
+    #[cold]
     fn push_stringified(&mut self, value: json::Value) -> usize {
         let bytes = estimate_json_bytes(&value);
         self.push_leaf(Leaf::Str(Cow::Owned(value.to_string())));
@@ -591,30 +676,46 @@ impl<'c, 'de> RecordState<'c, 'de> {
             return;
         }
         match self.columnar.col_index.get(self.path.as_str()) {
-            Some(&col) => {
-                if self.null_marks[col] == self.serial {
-                    self.fallback = true;
-                    return;
-                }
-                self.null_marks[col] = self.serial;
-                self.null_cols.push(col);
-                if self.track {
-                    self.slots.push(Slot::NullCol(col));
-                }
-            }
-            None => {
-                let hash = self.hasher.hash_one(self.path.as_str());
-                if self.null_names.len() == MAX_TRACKED_KEYS || self.null_names.contains(&hash) {
-                    self.fallback = true;
-                    return;
-                }
-                self.null_names.push(hash);
-                self.null_names_dbm |= may_canonicalize_key(&self.path);
-                if self.track {
-                    self.slots.push(Slot::NullPath(self.null_paths.len()));
-                    self.null_paths.push(self.path.clone());
-                }
-            }
+            Some(&col) => self.push_null_col(col),
+            None => self.push_null_unknown_path(),
+        }
+    }
+
+    fn push_null_col(&mut self, col: usize) {
+        if self.fallback {
+            return;
+        }
+        if self.null_marks[col] == self.serial {
+            self.fallback = true;
+            return;
+        }
+        self.null_marks[col] = self.serial;
+        self.null_cols.push(col);
+        if self.track {
+            self.slots.push(Slot::NullCol(col));
+        }
+        if col != self.columnar.ts_col
+            && let Some(entry) = self.columnar.columns[col].entry_bytes
+        {
+            self.null_bytes += entry + 4;
+        }
+    }
+
+    #[cold]
+    fn push_null_unknown_path(&mut self) {
+        if self.fallback {
+            return;
+        }
+        let hash = self.hasher.hash_one(self.path.as_str());
+        if self.null_names.len() == MAX_TRACKED_KEYS || self.null_names.contains(&hash) {
+            self.fallback = true;
+            return;
+        }
+        self.null_names.push(hash);
+        self.null_names_dbm |= may_canonicalize_key(&self.path);
+        if self.track {
+            self.slots.push(Slot::NullPath(self.null_paths.len()));
+            self.null_paths.push(self.path.clone());
         }
         if self.path != TIMESTAMP_COL_NAME && !is_size_excluded_column(&self.path) {
             self.null_bytes += estimate_json_entry_bytes(&self.path, 4);
@@ -822,84 +923,354 @@ impl<'c, 'de> RecordState<'c, 'de> {
             Some(leaf) if self.raw_timestamp => input_bytes - leaf.json_bytes(),
             _ => input_bytes + estimate_json_entry_bytes(TIMESTAMP_COL_NAME, 0),
         } + timestamp.json_bytes();
-        self.timestamp = Some(Leaf::Num(Num::I64(timestamp)));
+        self.timestamp = Some(Leaf::Num(Num::I64 {
+            val: timestamp,
+            raw: None,
+        }));
         if let Some(id) = doc_id {
-            self.path.clear();
-            self.path.push_str(BULK_ID_COL);
-            let bytes = self.push_leaf(Leaf::Str(Cow::Owned(id.to_string())));
+            // `parse_bulk_line` rejects a `Some(doc_id)` unless `bulk_id_col` is `Some`.
+            let col = self
+                .columnar
+                .bulk_id_col
+                .expect("checked in parse_bulk_line");
+            let bytes = self.push_leaf_col(col, Leaf::Str(Cow::Owned(id.to_string())));
             input_bytes += estimate_json_entry_bytes(BULK_ID_COL, bytes);
         }
         self.finish(input_bytes)
     }
 
-    /// Flattens an object at `depth` into leaves, returning its `estimate_json_bytes` size.
-    fn read_object<A: MapAccess<'de>>(
-        &mut self,
-        mut map: A,
-        depth: u32,
-    ) -> std::result::Result<usize, A::Error> {
-        let first = map.next_key_seed(CowStr)?;
-        if first.as_deref() == Some(TOKEN_RAW_VALUE) {
-            self.fallback = true;
-            return skip_entries(map).map(|()| 0);
+    fn parse_array(&mut self, scanner: &mut SliceScanner<'de>, fallback: &mut Vec<usize>) -> bool {
+        // Caller verified `scanner.peek() == Some(b'[')`.
+        scanner.pos += 1;
+        scanner.skip_ws();
+        if scanner.peek() == Some(b']') {
+            scanner.pos += 1;
+            return true;
         }
-        if first.as_deref() == Some(TOKEN_NUMBER) {
-            let text = map.next_value_seed(CowStr)?;
-            if depth == 0 || !is_json_number(&text) {
-                self.fallback = true;
-                return Ok(0);
+        self.depth_offset = 1;
+        let mut idx = 0usize;
+        let ok = loop {
+            let Some(input_bytes) = self.parse_record(scanner) else {
+                break false;
+            };
+            if !self.finish(input_bytes) {
+                fallback.push(idx);
             }
-            return Ok(self.push_leaf(Leaf::Num(Num::Text(text))));
+            idx += 1;
+            scanner.skip_ws();
+            match scanner.peek() {
+                Some(b',') => {
+                    scanner.pos += 1;
+                    scanner.skip_ws();
+                }
+                Some(b']') => {
+                    scanner.pos += 1;
+                    break true;
+                }
+                _ => break false,
+            }
+        };
+        self.depth_offset = 0;
+        ok
+    }
+
+    fn parse_single_record(
+        &mut self,
+        scanner: &mut SliceScanner<'de>,
+        fallback: &mut Vec<usize>,
+    ) -> bool {
+        let Some(input_bytes) = self.parse_record(scanner) else {
+            return false;
+        };
+        if !self.finish(input_bytes) {
+            fallback.push(0);
         }
+        true
+    }
+
+    fn parse_record(&mut self, scanner: &mut SliceScanner<'de>) -> Option<usize> {
+        self.begin();
+        if scanner.peek() == Some(b'{') {
+            self.scan_object(scanner, 0)
+        } else {
+            self.fallback = true;
+            scanner.skip_value(self.depth_offset).then_some(0)
+        }
+    }
+
+    /// Flattens an object at `depth` from `scanner`, returning its `estimate_json_bytes` size.
+    fn scan_object(&mut self, scanner: &mut SliceScanner<'de>, depth: u32) -> Option<usize> {
+        let open_before = self.depth_offset + depth;
+        if open_before + 1 >= MAX_JSON_DEPTH {
+            return None;
+        }
+        let obj_start = scanner.pos;
+        scanner.pos += 1;
+        scanner.skip_ws();
         self.nested_top |= depth == 1;
-        let Some(first) = first else {
+        if scanner.peek() == Some(b'}') {
+            scanner.pos += 1;
             if depth > 0 {
                 self.push_container();
             }
-            return Ok(2);
-        };
+            return Some(2);
+        }
         if self.fallback {
-            return skip_entries(map).map(|()| 0);
+            scanner.pos = obj_start;
+            return scanner.skip_object(open_before).then_some(0);
         }
         if self.columnar.flatten_level > 0 && depth >= self.columnar.flatten_level {
-            let mut object = json::Map::new();
-            object.insert(first.into_owned(), map.next_value()?);
-            while let Some((key, value)) = map.next_entry::<String, json::Value>()? {
-                object.insert(key, value);
-            }
-            return Ok(self.push_stringified(json::Value::Object(object)));
+            scanner.pos = obj_start;
+            return self.scan_deep_object(scanner, open_before);
         }
         if depth > 0 {
             self.push_container();
         }
-        let mut bytes = 2;
-        let mut key = Some(first);
-        while let Some(name) = key {
-            if self.fallback || name == TOKEN_NUMBER {
+        let mut bytes = 2usize;
+        let mut field_pos = 0usize;
+        loop {
+            let name = scanner.scan_str()?;
+            scanner.skip_ws();
+            if scanner.peek() != Some(b':') {
+                return None;
+            }
+            scanner.pos += 1;
+            scanner.skip_ws();
+            if self.fallback || name == TOKEN_NUMBER || name == TOKEN_RAW_VALUE {
                 self.fallback = true;
-                return skip_entries(map).map(|()| 0);
+                return scanner.skip_object_tail(open_before).then_some(0);
             }
-            let parent = self.path.len();
-            if depth > 0 {
-                self.path.push('_');
+            let (value_bytes, entry_bytes) = if depth == 0 {
+                self.scan_top_field(scanner, &name, field_pos)?
+            } else {
+                let value_bytes = self.scan_nested_field(scanner, &name, depth)?;
+                let entry_bytes =
+                    (!is_size_excluded_column(&name)).then(|| estimate_json_entry_bytes(&name, 0));
+                (value_bytes, entry_bytes)
+            };
+            if let Some(entry_bytes) = entry_bytes {
+                bytes += entry_bytes + value_bytes;
             }
-            push_formatted_key(&mut self.path, &name);
-            if depth == 0 && self.path == TIMESTAMP_COL_NAME {
-                self.top_timestamp = true;
-                self.raw_timestamp |= name == TIMESTAMP_COL_NAME;
+            field_pos += 1;
+            scanner.skip_ws();
+            match scanner.peek()? {
+                b',' => {
+                    scanner.pos += 1;
+                    scanner.skip_ws();
+                }
+                b'}' => {
+                    scanner.pos += 1;
+                    return Some(bytes - 1);
+                }
+                _ => return None,
             }
-            let value_bytes = map.next_value_seed(FieldSeed {
-                state: self,
-                depth: depth + 1,
-            })?;
-            self.path.truncate(parent);
-            if !is_size_excluded_column(&name) {
-                bytes += estimate_json_entry_bytes(&name, value_bytes);
-            }
-            key = map.next_key_seed(CowStr)?;
         }
-        Ok(bytes - 1)
     }
+
+    fn scan_top_field(
+        &mut self,
+        scanner: &mut SliceScanner<'de>,
+        name: &str,
+        field_pos: usize,
+    ) -> Option<(usize, Option<usize>)> {
+        let next = scanner.peek()?;
+        if !matches!(next, b'{' | b'[')
+            && let Some(meta) = self
+                .field_cache
+                .get(field_pos)
+                .filter(|c| c.meta.col != usize::MAX && c.raw_key.as_bytes() == name.as_bytes())
+                .map(|c| c.meta)
+        {
+            self.record_top_timestamp(meta.timestamp);
+            let value_bytes = match scanner.scan_scalar(next)? {
+                ParsedScalar::Leaf(leaf) => self.push_leaf_col(meta.col, leaf),
+                ParsedScalar::Null => {
+                    self.push_null_col(meta.col);
+                    4
+                }
+            };
+            return Some((value_bytes, meta.input_entry_bytes));
+        }
+
+        self.path.clear();
+        push_formatted_key(&mut self.path, name);
+        let timestamp = if self.path == TIMESTAMP_COL_NAME {
+            if name == TIMESTAMP_COL_NAME {
+                TopTimestampKind::Raw
+            } else {
+                TopTimestampKind::Formatted
+            }
+        } else {
+            TopTimestampKind::None
+        };
+        self.record_top_timestamp(timestamp);
+        let entry_bytes =
+            (!is_size_excluded_column(name)).then(|| estimate_json_entry_bytes(name, 0));
+        let value_bytes = match next {
+            b'{' => self.scan_object(scanner, 1)?,
+            b'[' => self.scan_array_value(scanner, 1)?,
+            _ => {
+                if let Some(&col) = self.columnar.col_index.get(self.path.as_str()) {
+                    self.update_field_cache(
+                        field_pos,
+                        name,
+                        TopFieldMeta {
+                            col,
+                            timestamp,
+                            input_entry_bytes: entry_bytes,
+                        },
+                    );
+                    match scanner.scan_scalar(next)? {
+                        ParsedScalar::Leaf(leaf) => self.push_leaf_col(col, leaf),
+                        ParsedScalar::Null => {
+                            self.push_null_col(col);
+                            4
+                        }
+                    }
+                } else {
+                    match scanner.scan_scalar(next)? {
+                        ParsedScalar::Leaf(_) => {
+                            self.fallback = true;
+                            0
+                        }
+                        ParsedScalar::Null => {
+                            self.push_null_unknown_path();
+                            4
+                        }
+                    }
+                }
+            }
+        };
+        self.path.clear();
+        Some((value_bytes, entry_bytes))
+    }
+
+    fn record_top_timestamp(&mut self, kind: TopTimestampKind) {
+        match kind {
+            TopTimestampKind::None => {}
+            TopTimestampKind::Formatted => self.top_timestamp = true,
+            TopTimestampKind::Raw => {
+                self.top_timestamp = true;
+                self.raw_timestamp = true;
+            }
+        }
+    }
+
+    fn scan_nested_field(
+        &mut self,
+        scanner: &mut SliceScanner<'de>,
+        name: &str,
+        depth: u32,
+    ) -> Option<usize> {
+        let parent = self.path.len();
+        self.path.push('_');
+        push_formatted_key(&mut self.path, name);
+        let next = scanner.peek()?;
+        let value_bytes = match next {
+            b'{' => self.scan_object(scanner, depth + 1)?,
+            b'[' => self.scan_array_value(scanner, depth + 1)?,
+            _ => match scanner.scan_scalar(next)? {
+                ParsedScalar::Leaf(leaf) => self.push_leaf(leaf),
+                ParsedScalar::Null => {
+                    self.push_null();
+                    4
+                }
+            },
+        };
+        self.path.truncate(parent);
+        Some(value_bytes)
+    }
+
+    fn update_field_cache(&mut self, field_pos: usize, raw_key: &str, meta: TopFieldMeta) {
+        if !self.cache_fields
+            || field_pos >= MAX_FIELD_CACHE
+            || raw_key.len() > MAX_CACHED_KEY_BYTES
+        {
+            return;
+        }
+        if field_pos >= self.field_cache.len() {
+            self.field_cache
+                .resize_with(field_pos + 1, || CachedTopField {
+                    raw_key: String::new(),
+                    meta: TopFieldMeta {
+                        col: usize::MAX,
+                        timestamp: TopTimestampKind::None,
+                        input_entry_bytes: None,
+                    },
+                });
+        }
+        let slot = &mut self.field_cache[field_pos];
+        slot.raw_key.clear();
+        slot.raw_key.push_str(raw_key);
+        slot.meta = meta;
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn scan_deep_object(
+        &mut self,
+        scanner: &mut SliceScanner<'de>,
+        open_before: u32,
+    ) -> Option<usize> {
+        let obj_start = scanner.pos;
+        let value = scanner.parse_json_value(open_before)?;
+        let raw = &scanner.src[obj_start..scanner.pos];
+        if has_serde_private_token(raw, &value) {
+            self.fallback = true;
+            return Some(0);
+        }
+        Some(self.push_stringified(value))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn scan_array_value(&mut self, scanner: &mut SliceScanner<'de>, depth: u32) -> Option<usize> {
+        let open_before = self.depth_offset + depth;
+        if open_before + 1 >= MAX_JSON_DEPTH {
+            return None;
+        }
+        if self.fallback {
+            return scanner.skip_array(open_before).then_some(0);
+        }
+        let arr_start = scanner.pos;
+        scanner.pos += 1;
+        scanner.skip_ws();
+        if scanner.peek() == Some(b']') {
+            scanner.pos += 1;
+            self.nested_top |= depth == 1;
+            self.push_container();
+            return Some(2);
+        }
+        scanner.pos = arr_start;
+        let value = scanner.parse_json_value(open_before)?;
+        let raw = &scanner.src[arr_start..scanner.pos];
+        if has_serde_private_token(raw, &value) {
+            self.fallback = true;
+            return Some(0);
+        }
+        self.nested_top |= depth == 1;
+        Some(self.push_stringified(value))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TopTimestampKind {
+    None,
+    Formatted,
+    Raw,
+}
+
+#[derive(Clone, Copy)]
+struct TopFieldMeta {
+    col: usize,
+    timestamp: TopTimestampKind,
+    input_entry_bytes: Option<usize>,
+}
+
+/// Cached resolution for one top-level key slot across consecutive structured log records.
+struct CachedTopField {
+    raw_key: String,
+    meta: TopFieldMeta,
 }
 
 /// Where one flattened entry of a record sits among the parsed values.
@@ -910,236 +1281,423 @@ enum Slot {
     NullPath(usize),
 }
 
-struct Records<'s, 'c, 'de> {
-    state: &'s mut RecordState<'c, 'de>,
-    fallback: &'s mut Vec<usize>,
+/// A scalar JSON token decoded from the input slice without intermediate allocations.
+enum ParsedScalar<'de> {
+    Leaf(Leaf<'de>),
+    Null,
 }
 
-impl<'de> Visitor<'de> for Records<'_, '_, 'de> {
-    type Value = ();
+/// Zero-copy RFC 8259 scanner over a UTF-8 JSON buffer, delegating escapes/containers to serde.
+struct SliceScanner<'de> {
+    src: &'de str,
+    bytes: &'de [u8],
+    pos: usize,
+}
 
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("an array of log records")
+impl<'de> SliceScanner<'de> {
+    #[inline]
+    fn new(src: &'de str) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
-        let mut idx = 0;
-        while let Some(input_bytes) = seq.next_element_seed(Record(&mut *self.state))? {
-            if !self.state.finish(input_bytes) {
-                self.fallback.push(idx);
+    #[inline]
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    #[inline]
+    fn is_eof(&self) -> bool {
+        self.pos == self.bytes.len()
+    }
+
+    #[inline]
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\t' | b'\n' | b'\r') {
+                self.pos += 1;
+            } else {
+                break;
             }
-            idx += 1;
         }
-        Ok(())
-    }
-}
-
-struct Record<'s, 'c, 'de>(&'s mut RecordState<'c, 'de>);
-
-impl Record<'_, '_, '_> {
-    fn not_an_object<E>(self) -> std::result::Result<usize, E> {
-        self.0.fallback = true;
-        Ok(0)
-    }
-}
-
-impl<'de> DeserializeSeed<'de> for Record<'_, '_, 'de> {
-    type Value = usize;
-
-    fn deserialize<D: de::Deserializer<'de>>(self, de: D) -> std::result::Result<usize, D::Error> {
-        self.0.begin();
-        de.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for Record<'_, '_, 'de> {
-    type Value = usize;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a log record")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<usize, A::Error> {
-        self.0.read_object(map, 0)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<usize, A::Error> {
-        while seq.next_element::<IgnoredAny>()?.is_some() {}
-        self.not_an_object()
-    }
-
-    fn visit_bool<E>(self, _: bool) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-
-    fn visit_i64<E>(self, _: i64) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-
-    fn visit_u64<E>(self, _: u64) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-
-    fn visit_f64<E>(self, _: f64) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-
-    fn visit_str<E>(self, _: &str) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-
-    fn visit_unit<E>(self) -> std::result::Result<usize, E> {
-        self.not_an_object()
-    }
-}
-
-struct FieldSeed<'s, 'c, 'de> {
-    state: &'s mut RecordState<'c, 'de>,
-    depth: u32,
-}
-
-impl<'de> DeserializeSeed<'de> for FieldSeed<'_, '_, 'de> {
-    type Value = usize;
-
-    fn deserialize<D: de::Deserializer<'de>>(self, de: D) -> std::result::Result<usize, D::Error> {
-        de.deserialize_any(self)
-    }
-}
-
-impl<'de> Visitor<'de> for FieldSeed<'_, '_, 'de> {
-    type Value = usize;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a JSON value")
-    }
-
-    fn visit_bool<E>(self, v: bool) -> std::result::Result<usize, E> {
-        Ok(self.state.push_leaf(Leaf::Bool(v)))
-    }
-
-    fn visit_i64<E>(self, v: i64) -> std::result::Result<usize, E> {
-        Ok(self.state.push_leaf(Leaf::Num(Num::I64(v))))
-    }
-
-    fn visit_u64<E>(self, v: u64) -> std::result::Result<usize, E> {
-        Ok(self.state.push_leaf(Leaf::Num(Num::U64(v))))
-    }
-
-    fn visit_f64<E>(self, _: f64) -> std::result::Result<usize, E> {
-        // serde_json with arbitrary_precision hands floats over as text, never here
-        self.state.fallback = true;
-        Ok(0)
-    }
-
-    fn visit_borrowed_str<E>(self, v: &'de str) -> std::result::Result<usize, E> {
-        Ok(self.state.push_leaf(Leaf::Str(Cow::Borrowed(v))))
-    }
-
-    fn visit_str<E>(self, v: &str) -> std::result::Result<usize, E> {
-        Ok(self.state.push_leaf(Leaf::Str(Cow::Owned(v.to_string()))))
-    }
-
-    fn visit_unit<E>(self) -> std::result::Result<usize, E> {
-        self.state.push_null();
-        Ok(4)
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<usize, A::Error> {
-        if self.state.fallback {
-            while seq.next_element::<IgnoredAny>()?.is_some() {}
-            return Ok(0);
+    #[inline]
+    fn expect_bytes(&mut self, expected: &[u8]) -> Option<()> {
+        if self.bytes.get(self.pos..)?.starts_with(expected) {
+            self.pos += expected.len();
+            Some(())
+        } else {
+            None
         }
-        let mut items = Vec::new();
-        while let Some(item) = seq.next_element::<json::Value>()? {
-            items.push(item);
+    }
+
+    #[inline]
+    fn scan_scalar(&mut self, first: u8) -> Option<ParsedScalar<'de>> {
+        match first {
+            b'"' => self.scan_str().map(|s| ParsedScalar::Leaf(Leaf::Str(s))),
+            b'-' | b'0'..=b'9' => self.scan_number().map(|n| ParsedScalar::Leaf(Leaf::Num(n))),
+            b't' => self
+                .expect_bytes(b"true")
+                .map(|()| ParsedScalar::Leaf(Leaf::Bool(true))),
+            b'f' => self
+                .expect_bytes(b"false")
+                .map(|()| ParsedScalar::Leaf(Leaf::Bool(false))),
+            b'n' => self.expect_bytes(b"null").map(|()| ParsedScalar::Null),
+            _ => None,
         }
-        self.state.nested_top |= self.depth == 1;
-        if items.is_empty() {
-            self.state.push_container();
-            return Ok(2);
+    }
+
+    #[inline]
+    fn scan_str(&mut self) -> Option<Cow<'de, str>> {
+        if self.peek() != Some(b'"') {
+            return None;
         }
-        Ok(self.state.push_stringified(json::Value::Array(items)))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<usize, A::Error> {
-        self.state.read_object(map, self.depth)
-    }
-}
-
-struct CowStr;
-
-impl<'de> DeserializeSeed<'de> for CowStr {
-    type Value = Cow<'de, str>;
-
-    fn deserialize<D: de::Deserializer<'de>>(
-        self,
-        de: D,
-    ) -> std::result::Result<Cow<'de, str>, D::Error> {
-        de.deserialize_str(self)
-    }
-}
-
-impl<'de> Visitor<'de> for CowStr {
-    type Value = Cow<'de, str>;
-
-    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a string")
-    }
-
-    fn visit_borrowed_str<E>(self, v: &'de str) -> std::result::Result<Cow<'de, str>, E> {
-        Ok(Cow::Borrowed(v))
-    }
-
-    fn visit_str<E>(self, v: &str) -> std::result::Result<Cow<'de, str>, E> {
-        Ok(Cow::Owned(v.to_string()))
-    }
-
-    fn visit_string<E>(self, v: String) -> std::result::Result<Cow<'de, str>, E> {
-        Ok(Cow::Owned(v))
-    }
-}
-
-/// Consumes the value of the key just read and every entry after it.
-fn skip_entries<'de, A: MapAccess<'de>>(mut map: A) -> std::result::Result<(), A::Error> {
-    map.next_value::<IgnoredAny>()?;
-    while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-    Ok(())
-}
-
-/// JSON number grammar, so a literal `TOKEN_NUMBER` key cannot pass off text as a number.
-fn is_json_number(s: &str) -> bool {
-    let b = s.as_bytes();
-    let mut i = usize::from(b.first() == Some(&b'-'));
-    let digits = |i: &mut usize| {
-        let start = *i;
-        while b.get(*i).is_some_and(u8::is_ascii_digit) {
-            *i += 1;
+        let quote_pos = self.pos;
+        self.pos += 1;
+        let start = self.pos;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if b == b'"' {
+                let s = &self.src[start..self.pos];
+                self.pos += 1;
+                return Some(Cow::Borrowed(s));
+            }
+            if b == b'\\' {
+                return self.scan_escaped_str(quote_pos);
+            }
+            if b < 0x20 {
+                return None;
+            }
+            self.pos += 1;
         }
-        *i > start
-    };
-    match b.get(i) {
-        Some(b'0') => i += 1,
-        Some(b'1'..=b'9') => {
-            digits(&mut i);
-        }
-        _ => return false,
+        None
     }
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        if !digits(&mut i) {
+
+    /// Scans a JSON number, validating RFC 8259 grammar and parsing integers in one pass.
+    #[inline]
+    fn scan_number(&mut self) -> Option<Num<'de>> {
+        let start = self.pos;
+        let bytes = self.bytes;
+        let neg = bytes.get(self.pos) == Some(&b'-');
+        if neg {
+            self.pos += 1;
+        }
+        let mut acc: u64 = 0;
+        let mut overflow = false;
+        match bytes.get(self.pos).copied() {
+            Some(b'0') => {
+                self.pos += 1;
+                if bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                    return None;
+                }
+            }
+            Some(b @ b'1'..=b'9') => {
+                acc = (b - b'0') as u64;
+                self.pos += 1;
+                while let Some(&d) = bytes.get(self.pos) {
+                    if !d.is_ascii_digit() {
+                        break;
+                    }
+                    let digit = (d - b'0') as u64;
+                    match acc.checked_mul(10).and_then(|v| v.checked_add(digit)) {
+                        Some(v) => acc = v,
+                        None => overflow = true,
+                    }
+                    self.pos += 1;
+                }
+            }
+            _ => return None,
+        }
+        let mut is_float = false;
+        if bytes.get(self.pos) == Some(&b'.') {
+            is_float = true;
+            self.pos += 1;
+            let frac_start = self.pos;
+            while bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                self.pos += 1;
+            }
+            if self.pos == frac_start {
+                return None;
+            }
+        }
+        if matches!(bytes.get(self.pos), Some(b'e' | b'E')) {
+            is_float = true;
+            self.pos += 1;
+            if matches!(bytes.get(self.pos), Some(b'+' | b'-')) {
+                self.pos += 1;
+            }
+            let exp_start = self.pos;
+            while bytes.get(self.pos).is_some_and(u8::is_ascii_digit) {
+                self.pos += 1;
+            }
+            if self.pos == exp_start {
+                return None;
+            }
+        }
+        let raw = &self.src[start..self.pos];
+        if is_float {
+            return Some(match raw.parse::<f64>().ok().filter(|f| f.is_finite()) {
+                Some(val) => Num::Float { val, raw },
+                None => Num::Other { as_f64: None, raw },
+            });
+        }
+        if !overflow {
+            if neg {
+                if acc == (i64::MAX as u64) + 1 {
+                    return Some(Num::I64 {
+                        val: i64::MIN,
+                        raw: Some(raw),
+                    });
+                }
+                if acc <= i64::MAX as u64 {
+                    return Some(Num::I64 {
+                        val: -(acc as i64),
+                        raw: Some(raw),
+                    });
+                }
+            } else if acc <= i64::MAX as u64 {
+                return Some(Num::I64 {
+                    val: acc as i64,
+                    raw: Some(raw),
+                });
+            } else {
+                return Some(Num::U64 {
+                    val: acc,
+                    raw: Some(raw),
+                });
+            }
+        }
+        Some(Num::Other {
+            as_f64: raw.parse::<f64>().ok().filter(|f| f.is_finite()),
+            raw,
+        })
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn scan_escaped_str(&mut self, quote_pos: usize) -> Option<Cow<'de, str>> {
+        let mut stream =
+            serde_json::Deserializer::from_str(&self.src[quote_pos..]).into_iter::<String>();
+        let value = stream.next()?.ok()?;
+        self.pos = quote_pos + stream.byte_offset();
+        Some(Cow::Owned(value))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn parse_json_value(&mut self, open_before: u32) -> Option<json::Value> {
+        let max_containers = (MAX_JSON_DEPTH - 1).checked_sub(open_before)?;
+        if max_containers == 0 {
+            return None;
+        }
+        let mut stream =
+            serde_json::Deserializer::from_str(&self.src[self.pos..]).into_iter::<json::Value>();
+        let value = stream.next()?.ok()?;
+        if exceeds_container_depth(&value, max_containers) {
+            return None;
+        }
+        self.pos += stream.byte_offset();
+        Some(value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn skip_str(&mut self) -> bool {
+        if self.peek() != Some(b'"') {
             return false;
         }
-    }
-    if matches!(b.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        if matches!(b.get(i), Some(b'+' | b'-')) {
-            i += 1;
+        let quote_pos = self.pos;
+        self.pos += 1;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if b == b'"' {
+                self.pos += 1;
+                return true;
+            }
+            if b == b'\\' {
+                return self.skip_escaped_str(quote_pos);
+            }
+            if b < 0x20 {
+                return false;
+            }
+            self.pos += 1;
         }
-        if !digits(&mut i) {
+        false
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn skip_escaped_str(&mut self, quote_pos: usize) -> bool {
+        let mut stream =
+            serde_json::Deserializer::from_str(&self.src[quote_pos..]).into_iter::<IgnoredAny>();
+        let Some(Ok(_)) = stream.next() else {
+            return false;
+        };
+        self.pos = quote_pos + stream.byte_offset();
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn skip_value(&mut self, open_before: u32) -> bool {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'"') => self.skip_str(),
+            Some(b't') => self.expect_bytes(b"true").is_some(),
+            Some(b'f') => self.expect_bytes(b"false").is_some(),
+            Some(b'n') => self.expect_bytes(b"null").is_some(),
+            Some(b'-' | b'0'..=b'9') => self.scan_number().is_some(),
+            Some(b'{') => self.skip_object(open_before),
+            Some(b'[') => self.skip_array(open_before),
+            _ => false,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn skip_object(&mut self, open_before: u32) -> bool {
+        if open_before + 1 >= MAX_JSON_DEPTH || self.peek() != Some(b'{') {
             return false;
         }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return true;
+        }
+        loop {
+            if !self.skip_str() {
+                return false;
+            }
+            self.skip_ws();
+            if self.peek() != Some(b':') {
+                return false;
+            }
+            self.pos += 1;
+            if !self.skip_value(open_before + 1) {
+                return false;
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                }
+                Some(b'}') => {
+                    self.pos += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
     }
-    i == b.len()
+
+    /// Skips the current entry's value and all remaining entries through the closing `}`.
+    #[cold]
+    #[inline(never)]
+    fn skip_object_tail(&mut self, open_before: u32) -> bool {
+        if !self.skip_value(open_before + 1) {
+            return false;
+        }
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                    if !self.skip_str() {
+                        return false;
+                    }
+                    self.skip_ws();
+                    if self.peek() != Some(b':') {
+                        return false;
+                    }
+                    self.pos += 1;
+                    if !self.skip_value(open_before + 1) {
+                        return false;
+                    }
+                }
+                Some(b'}') => {
+                    self.pos += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn skip_array(&mut self, open_before: u32) -> bool {
+        if open_before + 1 >= MAX_JSON_DEPTH || self.peek() != Some(b'[') {
+            return false;
+        }
+        self.pos += 1;
+        self.skip_ws();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return true;
+        }
+        loop {
+            if !self.skip_value(open_before + 1) {
+                return false;
+            }
+            self.skip_ws();
+            match self.peek() {
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_ws();
+                }
+                Some(b']') => {
+                    self.pos += 1;
+                    return true;
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+fn has_serde_private_token(raw: &str, value: &json::Value) -> bool {
+    if raw.contains(TOKEN_NUMBER) || raw.contains(TOKEN_RAW_VALUE) {
+        return true;
+    }
+    if !raw.contains('\\') {
+        return false;
+    }
+    raw.contains("serde_json::private::RawValue")
+        || raw.contains("serde_json::private::Number")
+        || json_contains_key(value, TOKEN_RAW_VALUE)
+}
+
+fn json_contains_key(value: &json::Value, key: &str) -> bool {
+    match value {
+        json::Value::Object(map) => {
+            map.contains_key(key) || map.values().any(|v| json_contains_key(v, key))
+        }
+        json::Value::Array(arr) => arr.iter().any(|v| json_contains_key(v, key)),
+        _ => false,
+    }
+}
+
+fn exceeds_container_depth(value: &json::Value, remaining: u32) -> bool {
+    match value {
+        json::Value::Array(arr) => {
+            remaining == 0
+                || arr
+                    .iter()
+                    .any(|v| exceeds_container_depth(v, remaining - 1))
+        }
+        json::Value::Object(map) => {
+            remaining == 0
+                || map
+                    .values()
+                    .any(|v| exceeds_container_depth(v, remaining - 1))
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -1597,6 +2155,7 @@ mod tests {
             "-0",
             "7",
             "-7",
+            "-9223372036854775808",
             "9223372036854775807",
             "9223372036854775808",
             "18446744073709551615",
@@ -1608,30 +2167,166 @@ mod tests {
             "12e2",
         ] {
             let expected: json::Number = text.parse().unwrap();
-            let value: json::Value = json::from_str(text).unwrap();
-            let json::Value::Number(parsed) = value else {
-                panic!("{text}");
-            };
-            let num = match (parsed.as_u64(), parsed.as_i64()) {
-                _ if text.contains(['.', 'e', 'E']) => Num::Text(Cow::Borrowed(text)),
-                (Some(u), _) if !text.starts_with('-') => Num::U64(u),
-                (_, Some(i)) => Num::I64(i),
-                _ => Num::Text(Cow::Borrowed(text)),
-            };
+            let mut scanner = SliceScanner::new(text);
+            let num = scanner.scan_number().unwrap();
+            assert!(scanner.is_eof(), "{text}");
             assert_eq!(num.as_i64(), expected.as_i64(), "{text}");
             assert_eq!(num.as_u64(), expected.as_u64(), "{text}");
             assert_eq!(num.as_f64(), expected.as_f64(), "{text}");
             assert_eq!(num.is_f64(), expected.is_f64(), "{text}");
+            assert_eq!(
+                num.json_bytes(),
+                estimate_json_bytes(&json::Value::Number(expected)),
+                "{text}"
+            );
         }
     }
 
     #[test]
-    fn test_is_json_number() {
+    fn test_scan_number_grammar() {
         for ok in ["0", "-0", "12", "1.25", "-1e5", "3E+2", "0.0e-1"] {
-            assert!(is_json_number(ok), "{ok}");
+            let mut scanner = SliceScanner::new(ok);
+            assert!(scanner.scan_number().is_some() && scanner.is_eof(), "{ok}");
         }
-        for bad in ["", "-", "01", "1.", ".5", "1e", "1e+", "abc", "1 "] {
-            assert!(!is_json_number(bad), "{bad}");
+        for bad in ["", "-", "01", "-01", "1.", ".5", "1e", "1e+", "abc", "1 "] {
+            let mut scanner = SliceScanner::new(bad);
+            let whole = scanner.scan_number().is_some() && scanner.is_eof();
+            assert!(!whole, "{bad}");
         }
+    }
+
+    #[test]
+    fn test_columnar_scanner_edge_cases_match_json_path() {
+        let schema = logs_schema();
+        // Table-driven coverage: numbers, reordered keys, dotted keys, nested objects, arrays,
+        // nulls.
+        let cases = [
+            // Consistent key order exercises the positional field cache across rows.
+            format!(
+                r#"[{{"_timestamp":{TS},"level":"info","status":200,"bytes":1024,"ratio":0.5,"ok":true}},
+                   {{"_timestamp":{TS},"level":"warn","status":-9223372036854775808,"bytes":9223372036854775808,"ratio":-2.5e-3,"ok":false}},
+                   {{"_timestamp":{TS},"level":"error","status":9223372036854775807,"bytes":18446744073709551615,"ratio":12e2,"ok":true}}]"#
+            ),
+            // Reordered keys force positional cache misses and re-learning mid-batch.
+            format!(
+                r#"[{{"_timestamp":{TS},"level":"a","status":1,"ratio":1.25}},
+                   {{"ratio":2.5,"status":2,"level":"b","_timestamp":{TS}}},
+                   {{"ratio":3.75,"status":3,"level":"c","_timestamp":{TS}}},
+                   {{"level":"d","_timestamp":{TS},"status":0,"ratio":-0.0}}]"#
+            ),
+            // Dotted top-level keys cached by raw wire bytes, mixed with nested objects and
+            // arrays.
+            format!(
+                r#"[{{"_timestamp":{TS},"k8s.pod.name":"p-1","k8s.labels.app":"api","tags":["x",1]}},
+                   {{"_timestamp":{TS},"k8s.pod.name":"p-2","k8s.labels.app":"web","tags":[]}},
+                   {{"_timestamp":{TS},"k8s":{{"pod.name":"p-3","labels":{{"app":"worker"}}}},"message":"line\n\t\"esc\""}}]"#
+            ),
+            // Nulls on known columns, unknown columns, and type widening (int -> uint/float, utf8
+            // -> largeutf8).
+            format!(
+                r#"[{{"_timestamp":{TS},"bytes":7,"ratio":42,"big":"hello","message":null,"unknown_null":null}},
+                   {{"_timestamp":{TS},"bytes":18446744073709551615,"ratio":18446744073709551615,"big":"world","status":null}}]"#
+            ),
+            // Scientific / float timestamps and negative zero.
+            format!(
+                r#"[{{"_timestamp":{}.5,"status":-0,"ratio":1.50}}]"#,
+                TS / 1_000_000
+            ),
+        ];
+        for body in &cases {
+            assert_same_as_json_path(&schema, body, 3);
+        }
+
+        // Overflow numbers (`i64`/`u64` out of range, `1E400`) and mixed incompatible types fall
+        // back cleanly.
+        for fallback_body in [
+            format!(r#"[{{"_timestamp":{TS},"bytes":18446744073709551616}}]"#),
+            format!(r#"[{{"_timestamp":{TS},"status":-9223372036854775809}}]"#),
+            format!(r#"[{{"_timestamp":{TS},"ratio":1E400}}]"#),
+            format!(r#"[{{"_timestamp":{TS},"status":9223372036854775808}}]"#),
+            format!(r#"[{{"_timestamp":{TS},"ok":"true"}}]"#),
+            format!(
+                r#"[{{"_timestamp":{TS},"tags":[{{"\u0024serde_json::private::RawValue":"1"}}]}}]"#
+            ),
+            format!(
+                r#"[{{"_timestamp":{TS},"k8s":{{"a":{{"b":{{"\u0024serde_json::private::RawValue":"1"}}}}}}}}]"#
+            ),
+        ] {
+            let (unaccepted, columnar) = columnar_path(&schema, &fallback_body, 3);
+            assert_eq!(columnar.rows(), 0, "{fallback_body}");
+            let expected: Vec<json::Value> = json::from_str(&fallback_body).unwrap();
+            assert_eq!(unaccepted, expected, "{fallback_body}");
+        }
+    }
+
+    #[test]
+    fn test_columnar_scanner_enforces_total_container_depth_limit() {
+        let schema = logs_schema();
+        // Outer `[` + record `{` + 125 nested `[` = 127 containers (exact serde_json max).
+        let ok_body = format!(
+            r#"[{{"_timestamp":{TS},"tags":{}1{}}}]"#,
+            "[".repeat(125),
+            "]".repeat(125)
+        );
+        assert!(json::from_str::<json::Value>(&ok_body).is_ok());
+        assert_same_as_json_path(&schema, &ok_body, 3);
+
+        // Outer `[` + record `{` + 126 nested `[` = 128 containers (serde_json limit exceeded).
+        let over_body = format!(
+            r#"[{{"_timestamp":{TS},"tags":{}1{}}}]"#,
+            "[".repeat(126),
+            "]".repeat(126)
+        );
+        assert!(json::from_str::<json::Value>(&over_body).is_err());
+        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, true).unwrap();
+        assert!(columnar.parse(over_body.as_bytes()).is_none());
+
+        // Single object without outer `[`: `{` + 126 nested `[` = 127 ok, 127 nested `[` = 128 err.
+        let single_ok = format!(
+            r#"{{"_timestamp":{TS},"tags":{}1{}}}"#,
+            "[".repeat(126),
+            "]".repeat(126)
+        );
+        assert!(json::from_str::<json::Value>(&single_ok).is_ok());
+        assert_same_as_json_path(&schema, &single_ok, 3);
+        let single_over = format!(
+            r#"{{"_timestamp":{TS},"tags":{}1{}}}"#,
+            "[".repeat(127),
+            "]".repeat(127)
+        );
+        assert!(json::from_str::<json::Value>(&single_over).is_err());
+        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, true).unwrap();
+        assert!(columnar.parse(single_over.as_bytes()).is_none());
+
+        // Deep object fallback at flatten_level=2 honors the exact same 128 limit.
+        let deep_obj = format!("[{}{}1{}]", r#"{"a":"#.repeat(127), "", "}".repeat(127));
+        assert!(json::from_str::<json::Value>(&deep_obj).is_err());
+        let mut columnar_obj = JsonColumnar::for_schema("logs", &schema, 2, RANGE, true).unwrap();
+        assert!(columnar_obj.parse(deep_obj.as_bytes()).is_none());
+    }
+
+    #[test]
+    fn test_field_cache_skips_oversized_keys() {
+        let long_key = "k".repeat(MAX_CACHED_KEY_BYTES + 1);
+        let schema = schema(&[
+            (long_key.as_str(), DataType::Utf8),
+            ("level", DataType::Utf8),
+        ]);
+        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, false).unwrap();
+        let body = format!(
+            r#"[{{"_timestamp":{TS},"{long_key}":"v1","level":"info"}},{{"_timestamp":{TS},"{long_key}":"v2","level":"warn"}}]"#
+        );
+        let mut scanner = SliceScanner::new(&body);
+        let mut state = RecordState::new(&mut columnar, true);
+        let mut fallback = Vec::new();
+        assert!(state.parse_array(&mut scanner, &mut fallback));
+        assert!(fallback.is_empty());
+        assert!(
+            state
+                .field_cache
+                .iter()
+                .all(|c| c.raw_key.len() <= MAX_CACHED_KEY_BYTES)
+        );
+        assert_eq!(columnar.rows(), 2);
     }
 }

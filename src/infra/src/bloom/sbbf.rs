@@ -50,110 +50,7 @@ pub const SALT: [u32; 8] = [
     0x47b6137b, 0x44974d91, 0x8824ad5b, 0xa2b7289d, 0x705495c7, 0x2df1424b, 0x9efc4947, 0x5c6bfb31,
 ];
 
-/// 64-bit hash used by both writer and reader. Reuses the project-wide
-/// gxhash util — on platforms without the `gxhash` cargo feature (e.g.
-/// Raspberry Pi without AES), this transparently degrades to
-/// `DefaultHasher`. The writer and reader always run in the same
-/// binary, so the two sides agree.
-#[inline]
-pub fn hash_value(value: &[u8]) -> u64 {
-    config::utils::hash::sum64_bytes(value)
-}
-
-/// Map a hash to a block index using the "fastmap" trick from the spec:
-/// `((hash >> 32) * num_blocks) >> 32`. Works for any `num_blocks`, not
-/// just powers of two, and is far cheaper than a modulo.
-#[inline]
-pub fn block_index(hash: u64, num_blocks: u32) -> u32 {
-    let high = hash >> 32;
-    ((high * num_blocks as u64) >> 32) as u32
-}
-
-/// 8 single-bit masks computed from the lower 32 bits of `hash`. These are
-/// the bits to set/check inside the chosen block — one per word.
-///
-/// The mask depends only on the hash, so in the transposed layout — where a
-/// value maps to the same block index across every file in a group — it can
-/// be computed **once per row** and reused for all files' blocks via
-/// [`check_block_with_mask`], instead of recomputing it per file.
-#[inline]
-pub fn mask_from_hash(hash: u64) -> [u32; 8] {
-    let key = hash as u32;
-    let mut out = [0u32; 8];
-    for i in 0..8 {
-        let y = key.wrapping_mul(SALT[i]);
-        out[i] = 1u32 << (y >> 27);
-    }
-    out
-}
-
-/// Decode a 32-byte SBBF block from raw little-endian bytes.
-#[cfg(test)]
-#[inline]
-fn block_from_bytes(bytes: &[u8; BLOCK_BYTES]) -> [u32; 8] {
-    let mut out = [0u32; 8];
-    for (i, word) in out.iter_mut().enumerate() {
-        let off = i * 4;
-        *word = u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-    }
-    out
-}
-
-/// Single-block point check against a **precomputed mask**.
-///
-/// Reads each 32-bit word straight out of the 32-byte block and tests it
-/// against the corresponding mask word — no intermediate `[u32; 8]` array.
-/// Use this when checking many files' blocks for the same value: compute the
-/// mask once with [`mask_from_hash`] and pass it here per block.
-#[inline]
-pub fn check_block_with_mask(block_bytes: &[u8; BLOCK_BYTES], mask: &[u32; 8]) -> bool {
-    for (i, m) in mask.iter().enumerate() {
-        let off = i * 4;
-        let word = u32::from_le_bytes(block_bytes[off..off + 4].try_into().unwrap());
-        if word & m != *m {
-            return false;
-        }
-    }
-    true
-}
-
-/// Single-block point check used by the search side.
-///
-/// Given just the **32 bytes of the chosen block** plus the original hash,
-/// returns true iff the block has every required bit set. The caller is
-/// responsible for fetching the block (e.g. via a range read on the `.bf`
-/// body) and supplying the same `hash` that was used to pick the block.
-/// For checking many files against one value, prefer computing the mask once
-/// via [`mask_from_hash`] + [`check_block_with_mask`].
-#[inline]
-pub fn check_block(block_bytes: &[u8; BLOCK_BYTES], hash: u64) -> bool {
-    check_block_with_mask(block_bytes, &mask_from_hash(hash))
-}
-
-/// Sizing helper. Returns the number of 32-byte SBBF blocks required to
-/// hold `ndv` distinct items at the requested false-positive probability.
-///
-/// We round up to the next power of two so block-index math has the same
-/// distribution as Parquet's own sizing (and so the on-disk size is
-/// predictable across builds).
-pub fn num_blocks_for(ndv: u64, fpp: f64) -> u32 {
-    // Bits-per-element from the standard Bloom-filter formula. SBBF is
-    // ~1.4x worse than a plain Bloom at the same FPR, but we follow the
-    // Parquet sizing convention here so the on-disk layout matches what
-    // the previous parquet-based writer produced.
-    let ndv = ndv.max(1) as f64;
-    let fpp = fpp.clamp(1e-12, 0.5);
-    let bits = (-ndv * fpp.ln() / (std::f64::consts::LN_2 * std::f64::consts::LN_2)).ceil();
-    let blocks_f = (bits / 256.0).ceil().max(1.0);
-    // Round up to the next power of two.
-    let mut blocks = blocks_f as u64;
-    blocks = blocks.next_power_of_two();
-    blocks.min(u32::MAX as u64) as u32
-}
-
-/// Builder-side SBBF: owns the bitset, supports `insert` + full `check`.
-/// The reader side never instantiates this — it goes through
-/// [`check_block`] on a single fetched block instead.
+/// Builder-side SBBF owning the bitset (`insert` + `check`); readers use [`check_block`].
 #[derive(Debug, Clone)]
 pub struct Sbbf {
     blocks: Vec<[u32; 8]>,
@@ -165,10 +62,7 @@ impl Sbbf {
         Self::new_with_num_blocks(num_blocks_for(ndv, fpp))
     }
 
-    /// Allocate an empty SBBF with an explicit block count. Used by the
-    /// transposed `.bf` layout where every file in a group must share the
-    /// same `num_blocks` so a single value maps to the same block index
-    /// across all files (enabling one contiguous read per group).
+    /// Allocate an empty SBBF with an explicit block count so a value maps to the same block index.
     pub fn new_with_num_blocks(num_blocks: u32) -> Self {
         Self {
             blocks: vec![[0u32; 8]; num_blocks.max(1) as usize],
@@ -184,10 +78,8 @@ impl Sbbf {
     pub fn insert(&mut self, value: &[u8]) {
         let h = hash_value(value);
         let idx = block_index(h, self.num_blocks()) as usize;
-        let mask = mask_from_hash(h);
-        let block = &mut self.blocks[idx];
-        for i in 0..8 {
-            block[i] |= mask[i];
+        if let Some(block) = self.blocks.get_mut(idx) {
+            insert_block(block, h);
         }
     }
 
@@ -195,44 +87,146 @@ impl Sbbf {
     pub fn check(&self, value: &[u8]) -> bool {
         let h = hash_value(value);
         let idx = block_index(h, self.num_blocks()) as usize;
+        let Some(block) = self.blocks.get(idx) else {
+            return false;
+        };
         let mask = mask_from_hash(h);
-        let block = &self.blocks[idx];
-        for i in 0..8 {
-            if block[i] & mask[i] != mask[i] {
-                return false;
-            }
-        }
-        true
+        block_matches_mask(block, &mask)
     }
 
-    /// Serialize the bitset to little-endian bytes — no header, no
-    /// framing. Length is exactly `num_blocks × 32`.
+    /// Serialize the bitset to little-endian bytes (`num_blocks * 32`, no header or framing).
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.blocks.len() * BLOCK_BYTES);
-        for block in &self.blocks {
-            for word in block {
-                out.extend_from_slice(&word.to_le_bytes());
+        #[cfg(target_endian = "little")]
+        {
+            // Fixed-size chunk copy collapses to a single memcpy on little-endian targets.
+            let mut out = vec![0u8; self.blocks.len() * BLOCK_BYTES];
+            let (out_blocks, _) = out.as_chunks_mut::<BLOCK_BYTES>();
+            for (dst, block) in out_blocks.iter_mut().zip(&self.blocks) {
+                let (dst_words, _) = dst.as_chunks_mut::<4>();
+                for (dst_word, &word) in dst_words.iter_mut().zip(block) {
+                    *dst_word = word.to_le_bytes();
+                }
             }
+            out
         }
-        out
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut out = Vec::with_capacity(self.blocks.len() * BLOCK_BYTES);
+            for block in &self.blocks {
+                for word in block {
+                    out.extend_from_slice(&word.to_le_bytes());
+                }
+            }
+            out
+        }
     }
 
-    /// Parse from bytes produced by `to_bytes`. Used by tests; production
-    /// readers go through [`check_block`] without materializing this struct.
+    /// Parse from bytes produced by `to_bytes` (tests only; readers use [`check_block`]).
     #[cfg(test)]
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.is_empty() || !bytes.len().is_multiple_of(BLOCK_BYTES) {
             return Err("SBBF bytes must be a non-zero multiple of 32");
         }
-        let n = bytes.len() / BLOCK_BYTES;
-        let mut blocks = Vec::with_capacity(n);
-        for i in 0..n {
-            let start = i * BLOCK_BYTES;
-            let chunk: &[u8; BLOCK_BYTES] = bytes[start..start + BLOCK_BYTES].try_into().unwrap();
-            blocks.push(block_from_bytes(chunk));
-        }
+        let (chunks, _) = bytes.as_chunks::<BLOCK_BYTES>();
+        let blocks = chunks.iter().map(block_from_bytes).collect();
         Ok(Self { blocks })
     }
+}
+
+/// 64-bit hash used by both writer and reader via `config::utils::hash`.
+#[inline]
+pub fn hash_value(value: &[u8]) -> u64 {
+    config::utils::hash::sum64_bytes(value)
+}
+
+/// Map a hash to a block index via fastmap: `((hash >> 32) * num_blocks) >> 32`.
+#[inline]
+pub fn block_index(hash: u64, num_blocks: u32) -> u32 {
+    let high = hash >> 32;
+    ((high * num_blocks as u64) >> 32) as u32
+}
+
+/// 8 single-bit masks computed from the lower 32 bits of `hash`, one per word.
+#[inline]
+pub fn mask_from_hash(hash: u64) -> [u32; 8] {
+    let key = hash as u32;
+    [
+        1u32 << (key.wrapping_mul(SALT[0]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[1]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[2]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[3]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[4]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[5]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[6]) >> 27),
+        1u32 << (key.wrapping_mul(SALT[7]) >> 27),
+    ]
+}
+
+/// Single-block point check against a precomputed mask from [`mask_from_hash`].
+#[inline]
+pub fn check_block_with_mask(block_bytes: &[u8; BLOCK_BYTES], mask: &[u32; 8]) -> bool {
+    let block = block_from_bytes(block_bytes);
+    block_matches_mask(&block, mask)
+}
+
+/// Single-block point check against one 32-byte block and its hash.
+#[inline]
+pub fn check_block(block_bytes: &[u8; BLOCK_BYTES], hash: u64) -> bool {
+    check_block_with_mask(block_bytes, &mask_from_hash(hash))
+}
+
+/// Returns the power-of-two number of 32-byte SBBF blocks for `ndv` items at `fpp`.
+pub fn num_blocks_for(ndv: u64, fpp: f64) -> u32 {
+    // Follows Parquet's sizing convention so on-disk layout matches legacy writers.
+    let ndv = ndv.max(1) as f64;
+    let fpp = fpp.clamp(1e-12, 0.5);
+    let bits = (-ndv * fpp.ln() / (std::f64::consts::LN_2 * std::f64::consts::LN_2)).ceil();
+    let blocks_f = (bits / 256.0).ceil().max(1.0);
+    let mut blocks = blocks_f as u64;
+    blocks = blocks.next_power_of_two();
+    blocks.min(u32::MAX as u64) as u32
+}
+
+#[inline]
+fn block_from_bytes(bytes: &[u8; BLOCK_BYTES]) -> [u32; 8] {
+    [
+        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+        u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+        u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
+        u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
+        u32::from_le_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]),
+        u32::from_le_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]),
+        u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]),
+        u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]),
+    ]
+}
+
+#[inline]
+fn block_matches_mask(block: &[u32; 8], mask: &[u32; 8]) -> bool {
+    let missing = (mask[0] & !block[0])
+        | (mask[1] & !block[1])
+        | (mask[2] & !block[2])
+        | (mask[3] & !block[3])
+        | (mask[4] & !block[4])
+        | (mask[5] & !block[5])
+        | (mask[6] & !block[6])
+        | (mask[7] & !block[7]);
+    missing == 0
+}
+
+#[inline]
+fn insert_block(block: &mut [u32; 8], hash: u64) {
+    let mask = mask_from_hash(hash);
+    *block = [
+        block[0] | mask[0],
+        block[1] | mask[1],
+        block[2] | mask[2],
+        block[3] | mask[3],
+        block[4] | mask[4],
+        block[5] | mask[5],
+        block[6] | mask[6],
+        block[7] | mask[7],
+    ];
 }
 
 #[cfg(test)]
@@ -330,5 +324,56 @@ mod tests {
     fn from_bytes_rejects_bad_length() {
         assert!(Sbbf::from_bytes(&[0u8; 31]).is_err());
         assert!(Sbbf::from_bytes(&[]).is_err());
+    }
+
+    #[test]
+    fn to_bytes_and_insert_match_reference_sbbf_layout() {
+        let num_blocks = 13u32;
+        let mut sbbf = Sbbf::new_with_num_blocks(num_blocks);
+        let mut ref_blocks = vec![[0u32; 8]; num_blocks as usize];
+
+        let samples: Vec<Vec<u8>> = (0..256u32)
+            .map(|i| format!("key-{i:04x}-payload").into_bytes())
+            .chain(std::iter::once(Vec::new()))
+            .collect();
+
+        for val in &samples {
+            sbbf.insert(val);
+            let h = hash_value(val);
+            let idx = (((h >> 32) * num_blocks as u64) >> 32) as usize;
+            let key = h as u32;
+            for (lane, &salt) in SALT.iter().enumerate() {
+                ref_blocks[idx][lane] |= 1u32 << (key.wrapping_mul(salt) >> 27);
+            }
+        }
+
+        let mut expected_bytes = Vec::with_capacity(num_blocks as usize * BLOCK_BYTES);
+        for block in &ref_blocks {
+            for word in block {
+                expected_bytes.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+
+        let got_bytes = sbbf.to_bytes();
+        assert_eq!(got_bytes, expected_bytes);
+
+        for val in &samples {
+            assert!(sbbf.check(val));
+            let h = hash_value(val);
+            let off = block_index(h, num_blocks) as usize * BLOCK_BYTES;
+            let block: &[u8; BLOCK_BYTES] = got_bytes[off..off + BLOCK_BYTES].try_into().unwrap();
+            assert!(check_block(block, h));
+        }
+
+        // Flip one required bit in block 0 of an inserted key and confirm check_block rejects it.
+        let probe = b"key-0000-payload";
+        let h = hash_value(probe);
+        let off = block_index(h, num_blocks) as usize * BLOCK_BYTES;
+        let mut corrupted: [u8; BLOCK_BYTES] =
+            got_bytes[off..off + BLOCK_BYTES].try_into().unwrap();
+        let mask = mask_from_hash(h);
+        let w7 = u32::from_le_bytes(corrupted[28..32].try_into().unwrap()) & !mask[7];
+        corrupted[28..32].copy_from_slice(&w7.to_le_bytes());
+        assert!(!check_block(&corrupted, h));
     }
 }

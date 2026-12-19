@@ -285,7 +285,9 @@ pub async fn get_executable_pipelines(stream_params: &StreamParams) -> Vec<Execu
         .get(stream_params)
         .cloned()
         .unwrap_or_default();
-    pipelines.sort_by_key(|p| p.kind != PipelineKind::User);
+    if pipelines.len() > 1 {
+        pipelines.sort_by_key(|p| p.kind != PipelineKind::User);
+    }
     pipelines
 }
 
@@ -1993,5 +1995,21 @@ mod tests {
         assert!(cached_ids(&stream).await.is_empty());
 
         forget_function_pipelines(org, &stream, &["et_gone"], &["plain"]).await;
+    }
+
+    #[tokio::test]
+    async fn get_executable_pipelines_shares_compiled_state_without_deep_cloning() {
+        let org = "shared_arc_org";
+        let stream = StreamParams::new(org, "shared_arc_stream", StreamType::Logs);
+        put_vrl_function(org, "tag_fn", ".tagged = true\n.");
+        cache_function_pipelines(org, &stream, &[("shared_arc_pl", "tag_fn")]).await;
+
+        let first = get_executable_pipelines(&stream).await;
+        let second = get_executable_pipelines(&stream).await;
+        assert_eq!(first.len(), 1);
+        assert_eq!(second.len(), 1);
+        assert!(first[0].shares_compiled_state_with(&second[0]));
+
+        forget_function_pipelines(org, &stream, &["shared_arc_pl"], &["tag_fn"]).await;
     }
 }
