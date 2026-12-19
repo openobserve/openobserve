@@ -56,7 +56,7 @@ test.describe(
       ).toEqual([{ offSet: "45m" }]);
 
       await pm.alertFormRegressionPage.openEditor(id);
-      await pm.alertFormRegressionPage.expectCompareWindow("Past 45 Minutes");
+      await pm.alertFormRegressionPage.expectCompareWindowMinutes(45);
     });
 
     test("importing a name the folder already holds asks for a new name and creates nothing", async ({

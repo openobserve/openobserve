@@ -38,6 +38,13 @@ vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
   return { ...actual, toast: vi.fn((...args: unknown[]) => actual.toast(...args)) };
 });
 
+// Passthrough that records whether the list loaded the assistant follow module.
+const rcaFollowLoads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/components/ai-assistant/shell/rcaFollow", async (importOriginal) => {
+  rcaFollowLoads.count += 1;
+  return await importOriginal();
+});
+
 // Passthrough spy: the real live region still speaks, and specs can count what was said.
 vi.mock("@/lib/feedback/RegionStatus/announcer", async (importOriginal) => {
   const actual: any = await importOriginal();
@@ -551,6 +558,13 @@ describe("AlertList - basic rendering", () => {
     const wrapper = await mountAlertList();
     await waitData(wrapper);
     expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
+  });
+
+  it("renders the list without loading the assistant follow module", async () => {
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
+    expect(rcaFollowLoads.count).toBe(0);
   });
 });
 
@@ -2703,6 +2717,47 @@ describe("AlertList - filters from the Overview links", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
     expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-2"]);
+  });
+
+  it.each([
+    ["a permission-service outage", { status: 503, data: { error_code: "authz_unavailable" } }],
+    ["a server error", { status: 500, data: {} }],
+  ])(
+    "leaves the skeleton for the status error when the first load fails with %s, with one toast, and a retry loads",
+    async (_, response) => {
+      alertsDB = [{ ...makeAlert(1), last_outcome: "firing" } as any];
+      alertsSvc.listByFolderId.mockImplementation(async () => ({ data: { list: alertsDB } }));
+      alertsSvc.listByFolderId.mockRejectedValueOnce({ response });
+      vi.mocked(toast).mockClear();
+      const wrapper = await withQuery({});
+
+      expect(wrapper.vm.loading).toBe(false);
+      expect(wrapper.vm.fetching).toBe(false);
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(true);
+      const errorToasts = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+      expect(errorToasts).toHaveLength(response.status === 503 ? 0 : 1);
+
+      await wrapper.get('[data-test="alert-list-empty-status-retry"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
+      expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-1"]);
+    },
+  );
+
+  it("adds no template or destination toast to the outage toast when those reads fail in an outage", async () => {
+    const outage = {
+      response: { status: 503, headers: {}, data: { error_code: "authz_unavailable" } },
+    };
+    queryClient.clear();
+    templatesSvc.list.mockRejectedValue(outage);
+    destinationsSvc.list.mockRejectedValue(outage);
+    vi.mocked(toast).mockClear();
+    const wrapper = await withQuery({});
+
+    expect(wrapper.exists()).toBe(true);
+    expect(templatesSvc.list).toHaveBeenCalled();
+    expect(destinationsSvc.list).toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error")).toEqual([]);
   });
 
   it.each([

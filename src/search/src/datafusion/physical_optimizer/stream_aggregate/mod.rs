@@ -111,6 +111,7 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
             cached_files.len()
         );
 
+        let eq_properties = node.properties().eq_properties.clone();
         // A complete hit reads only window files, so nothing is planned below it. A window is
         // cached as one row per group, so the merge must not stop at memory limits.
         let input = if slice.is_complete_hit() {
@@ -123,14 +124,23 @@ impl TreeNodeRewriter for StreamingAggsRewriter<'_> {
                 self.target_partitions,
             )?
         };
-        let plan = Arc::new(StreamingAggsExec::new(slice.clone(), cached_files, input)) as _;
+        let plan = Arc::new(StreamingAggsExec::new(
+            slice.clone(),
+            cached_files,
+            input,
+            eq_properties,
+        )) as _;
         Ok(Transformed::new(plan, true, TreeNodeRecursion::Stop))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use datafusion::physical_plan::{collect, displayable};
+    use datafusion::{
+        physical_expr::ConstExpr,
+        physical_optimizer::sanity_checker::check_plan_tree_sanity,
+        physical_plan::{ExecutionPlanProperties, collect, displayable},
+    };
 
     use super::{
         cache_point::tests::{admission_ctx, physical_plan},
@@ -264,5 +274,38 @@ mod tests {
 
         let batches = collect(plan, ctx.task_ctx()).await.unwrap();
         assert_eq!(batches.iter().map(|b| b.num_rows()).sum::<usize>(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_complete_hit_keeps_the_cache_point_constants() {
+        let ctx = admission_ctx().await;
+        let sql = "SELECT region, sum(amount) AS total FROM sales WHERE region = 'eu' \
+            GROUP BY region ORDER BY total DESC, region";
+        let plan = physical_plan(&ctx, sql).await;
+        let session = ctx.state();
+        let config = session.config_options();
+        check_plan_tree_sanity(&plan, &config.optimizer).unwrap();
+
+        let constants = |source: SliceSource| -> Vec<ConstExpr> {
+            let plan = rule(&state("keeps_constants"), source.clone(), false)
+                .optimize(plan.clone(), config)
+                .unwrap();
+            if let Err(e) = check_plan_tree_sanity(&plan, &config.optimizer) {
+                panic!("{source:?}: {e}");
+            }
+            let mut constants = None;
+            plan.apply(|node| {
+                if node.downcast_ref::<StreamingAggsExec>().is_some() {
+                    constants = Some(node.equivalence_properties().constants());
+                }
+                Ok(TreeNodeRecursion::Continue)
+            })
+            .unwrap();
+            constants.unwrap()
+        };
+        let miss = constants(SliceSource::Run(WindowFile::Skip));
+        let complete_hit = constants(SliceSource::Cached(vec![]));
+        assert!(!miss.is_empty());
+        assert_eq!(complete_hit, miss);
     }
 }

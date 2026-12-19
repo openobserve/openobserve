@@ -1823,11 +1823,14 @@ describe("MainLayout — focus-mode route", () => {
 
   beforeEach(() => {
     global.window = realWindow;
+    // The assistant hosts mount when the browser is idle.
+    window.requestIdleCallback = (run) => (run({} as IdleDeadline), 0);
   });
 
   afterEach(() => {
     queryClient.clear();
     localStorage.clear();
+    delete (window as Partial<Window>).requestIdleCallback;
   });
 
   it("keeps the header but hides the side menu, the AI panel and the banners on a focus-mode route", async () => {
@@ -2429,12 +2432,15 @@ describe("MainLayout — assistant kiosk and consent", () => {
 
     beforeEach(() => {
       global.window = realWindow;
+      // The assistant hosts mount when the browser is idle.
+      window.requestIdleCallback = (run) => (run({} as IdleDeadline), 0);
     });
 
     afterEach(() => {
       wrapper?.unmount();
       wrapper = undefined;
       store.state.kioskMode = false;
+      delete (window as Partial<Window>).requestIdleCallback;
     });
 
     const mountLayout = async (kioskMode: boolean, meta: Record<string, unknown> = {}) => {
