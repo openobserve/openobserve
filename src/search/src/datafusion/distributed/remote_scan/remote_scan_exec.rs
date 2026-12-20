@@ -59,7 +59,7 @@ use crate::datafusion::{
 #[derive(Debug, Clone)]
 pub struct RemoteScanExec {
     input: Arc<dyn ExecutionPlan>,
-    remote_scan_node: RemoteScanNode,
+    remote_scan_node: Arc<RemoteScanNode>,
     partitions: usize,
     cache: Arc<PlanProperties>,
     pub state: RemoteScanState,
@@ -97,7 +97,7 @@ impl RemoteScanExec {
 
         Ok(RemoteScanExec {
             input,
-            remote_scan_node,
+            remote_scan_node: Arc::new(remote_scan_node),
             partitions: output_partitions,
             cache,
             state: RemoteScanState::default(),
@@ -168,12 +168,16 @@ impl RemoteScanExec {
     }
 
     pub fn set_analyze(mut self) -> Self {
-        self.remote_scan_node.search_infos.is_analyze = true;
+        Arc::make_mut(&mut self.remote_scan_node)
+            .search_infos
+            .is_analyze = true;
         self
     }
 
     pub fn set_index_optimize_mode(mut self, index_optimize_mode: IndexOptimizeMode) -> Self {
-        self.remote_scan_node.index_info.index_optimize_mode = Some(index_optimize_mode.into());
+        Arc::make_mut(&mut self.remote_scan_node)
+            .index_info
+            .index_optimize_mode = Some(index_optimize_mode.into());
         self
     }
 
@@ -233,7 +237,7 @@ impl ExecutionPlan for RemoteScanExec {
         if children.is_empty() {
             return Ok(self);
         }
-        let remote_scan = Self::new(children[0].clone(), self.remote_scan_node.clone())?
+        let remote_scan = Self::new(children[0].clone(), (*self.remote_scan_node).clone())?
             .with_state(self.state.clone())
             .with_metrics(self.metrics.clone());
         Ok(Arc::new(remote_scan))
@@ -267,7 +271,7 @@ impl ExecutionPlan for RemoteScanExec {
 
 #[allow(clippy::too_many_arguments)]
 async fn get_remote_batch(
-    remote_scan_node: RemoteScanNode,
+    remote_scan_node: Arc<RemoteScanNode>,
     partition: usize,
     enrich_mode: bool,
     schema: SchemaRef,
@@ -492,6 +496,29 @@ mod tests {
             raw_streams: Default::default(),
         };
         RemoteScanExec::new(input, node).unwrap()
+    }
+
+    #[test]
+    fn partition_streams_release_their_shared_plan_on_drop() {
+        let exec = make_remote_exec();
+        let context = Arc::new(TaskContext::default());
+        let streams: Vec<_> = (0..8)
+            .map(|_| exec.execute(0, context.clone()).unwrap())
+            .collect();
+        assert_eq!(Arc::strong_count(&exec.remote_scan_node), 9);
+        drop(streams);
+        assert_eq!(Arc::strong_count(&exec.remote_scan_node), 1);
+    }
+
+    #[test]
+    fn cloned_scan_settings_are_isolated() {
+        let exec = make_remote_exec();
+        let other = exec.clone();
+        assert!(Arc::ptr_eq(&exec.remote_scan_node, &other.remote_scan_node));
+        let analyzed = other.set_analyze();
+        assert!(analyzed.analyze());
+        assert!(!exec.analyze());
+        assert_eq!(analyzed.encoded_plan(), exec.encoded_plan());
     }
 
     #[test]
