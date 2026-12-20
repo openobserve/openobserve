@@ -1398,7 +1398,7 @@ export default defineComponent({
         store.state.zoConfig.restricted_routes_on_empty_data == true &&
         store.state.organizationData.isDataIngested == false
       ) {
-        await verifyStreamExist(targetOrg);
+        await verifyStreamExist();
       }
     };
 
@@ -1423,14 +1423,11 @@ export default defineComponent({
       }
     };
 
-    const verifyStreamExist = async (selectedOrgData: any) => {
+    const verifyStreamExist = async () => {
       // getStreams reads the store's org when it starts, so the list belongs to that org even if the selection moves on
       const listOrg: string = store.state.selectedOrganization?.identifier ?? "";
       await getStreams("", false).then((response: any) => {
         const listIsCurrent = listOrg === (store.state.selectedOrganization?.identifier ?? "");
-        store.dispatch("setSelectedOrganization", {
-          ...selectedOrgData,
-        });
         layoutStreams.value = { org: listOrg, list: response.list ?? [] };
         if (userDataStreams(response.list).length === 0) {
           store.dispatch("setIsDataIngested", false);
@@ -1789,7 +1786,7 @@ export default defineComponent({
             res.data.restricted_routes_on_empty_data === true &&
             store.state.organizationData.isDataIngested === false
           ) {
-            await verifyStreamExist(store.state.selectedOrganization);
+            await verifyStreamExist();
           }
         })
         .catch((error) => {
