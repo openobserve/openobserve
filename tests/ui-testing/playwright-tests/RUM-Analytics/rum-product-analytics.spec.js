@@ -4,6 +4,7 @@ const { test, expect } = require('../utils/enhanced-baseFixtures.js');
 const { rumTestContext } = require('../utils/rum-env.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const { encodeDef, funnelParam, sqlOf } = require('../../pages/rumPages/rumProductAnalyticsPage.js');
 const {
   apiContext,
@@ -1382,6 +1383,7 @@ test.describe('RUM Product Analytics', () => {
     test('o2-enterprise#2809 (M4): View in Sessions without a _sessionreplay stream opens the Sessions list', {
       tag: PA_TAGS('@P2'),
     }, async ({ page }) => {
+      test.skip(isCloudEnvironment(), 'Creates its own org, which strands orgs on the shared cloud tenant');
       const pa = new PageManager(page).rumProductAnalyticsPage;
       const { identifier: org } = await ensureRumStateOrg(page, 'pa_noreplay');
       const now = Date.now();

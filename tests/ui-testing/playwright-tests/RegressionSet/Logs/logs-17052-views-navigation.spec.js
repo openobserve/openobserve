@@ -297,6 +297,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
       // The Timechart tab holding this button needs ZO_TIMECHART_ENABLED, which both regression workflows set.
+      const config = await (await page.request.get("/config")).json();
+      test.skip(!config.timechart_enabled, "timechart_enabled is false on this server");
       await pinAutoQuery(page, false);
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "6h",

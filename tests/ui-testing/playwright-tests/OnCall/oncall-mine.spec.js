@@ -35,6 +35,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const {
   MICROS,
   isOnCallAvailable,
@@ -299,6 +300,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   test('TS-19.03b one responder\'s read markers are invisible to another', {
     tag: ['@P1'],
   }, async ({ page, browser }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_iso`);
     const [mine, theirs] = await createOrgUsers(page, prefix, 2);
@@ -403,6 +405,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   test('TS-20.01 a prior cause surfaces on the next firing of the same rule, and only that rule', {
     tag: ['@P1', '@slow'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     // Three real firings on two rules, plus a mandatory five-minute wait for
     // the flap-dampening window between the two firings of the first rule.
     // Measured, not padded.

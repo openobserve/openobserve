@@ -621,6 +621,7 @@ export class NavRailPage {
     const org = process.env.ORGNAME || 'default';
     const res = await this.page.request.get(`${(process.env.ZO_BASE_URL || '').replace(/\/+$/, '')}/api/${org}/config`);
     if (!res.ok()) throw new Error(`config request failed with ${res.status()}`);
-    return (await res.json()).build_type === 'enterprise';
+    // A cloud build is an enterprise build with the cloud features on top, and reports build_type "cloud".
+    return ['enterprise', 'cloud'].includes((await res.json()).build_type);
   }
 }

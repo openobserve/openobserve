@@ -1,6 +1,6 @@
 // REST seeding for the chart-point explorer spec (PR #16428): one logs, one traces and one metrics
 // stream of its own, and one dashboard whose four panels each open a different explorer.
-const { getAuthHeaders, getOrgIdentifier } = require('../../utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('../../utils/cloud-auth.js');
 const testLogger = require('../../utils/test-logger.js');
 const { ingestLogRowsAndWaitForCount, deleteDashboardQuietly, deleteStreamQuietly } = require('../../utils/regression-seed-api.js');
 const { ingestOtlpTraces, waitForSearch, stringAttr } = require('../../utils/traces-api.js');
@@ -178,7 +178,7 @@ function dashboardPayload(run) {
 }
 
 async function createDashboard(payload) {
-  const res = await fetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
+  const res = await sessionFetch(`${BASE()}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

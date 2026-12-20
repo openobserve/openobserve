@@ -9,6 +9,7 @@ const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, listItem, acks, history,
   pollUntil, createUser, deleteUser, ackAs, endMutes, downtime, incidentsEnabled, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 const ROOT = process.env.ZO_ROOT_USER_EMAIL;
 
@@ -37,6 +38,7 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
   });
 
   test('detail: acknowledge, take over and unacknowledge a firing alert, and the history shows each step', async ({ page }) => {
+    test.skip(isCloudEnvironment(), 'Take over needs a second admin, and cloud refuses POST /users (members join by invite)');
     const alert = await createFiringSingle(page, 'ack_detail', created);
     names.push(alert.name);
     const other = await createUser(page, 'admin');

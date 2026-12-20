@@ -2,7 +2,7 @@
 /** REST seeding and cleanup for RegressionSet specs: metrics, PromQL dashboards, orgs, logs streams and saved views. */
 const { expect } = require('@playwright/test');
 const testLogger = require('./test-logger.js');
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 const { getHeaders, getIngestionUrl } = require('./data-ingestion.js');
 const { ingestBase } = require('./ingest-url.js');
 
@@ -12,7 +12,7 @@ const orgId = () => getOrgIdentifier() || 'default';
 
 /** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). */
 async function apiFetch(method, path, body) {
-  const res = await fetch(`${ingestionBase()}/api${path}`, {
+  const res = await sessionFetch(`${ingestionBase()}/api${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),

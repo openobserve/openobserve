@@ -467,7 +467,8 @@ test.describe('Functions Import & Export testcases', { tag: ['@functions-import-
     const pipelineName = `fn_e2e_pl_${Date.now()}`;
 
     await pm.apiCleanup.createFunction(name, '.original = true', org);
-    createdPipelineIds.push(await pm.apiCleanup.createPipelineUsingFunction(pipelineName, name, 'e2e_automate', org));
+    // A realtime pipeline reroutes its source stream's ingest, so it must not sit on the shared e2e_automate.
+    createdPipelineIds.push(await pm.apiCleanup.createPipelineUsingFunction(pipelineName, name, `${pipelineName}_src`, org));
 
     await pm.functionsImportExport.navigateToImport(org);
     await pm.functionsImportExport.setImportJsonViaMonaco(

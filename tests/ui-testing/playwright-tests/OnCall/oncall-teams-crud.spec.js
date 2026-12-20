@@ -25,6 +25,7 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const {
   isOnCallAvailable,
   createTeam,
@@ -400,6 +401,7 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
   test('TS-03.04b changing a team\'s timezone re-evaluates its restriction windows in the new zone', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     const name = uniqueName(`${workerPrefix(testInfo)}_tz`);
     const [member] = await createOrgUsers(page, name, 1);
     const team = await createTeam(page, { name, timezone: 'UTC', members: [member] });
@@ -440,6 +442,7 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
   test('TS-03.05 deleting a team with a live page is refused until the page is closed', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
+    test.skip(isCloudEnvironment(), 'Needs extra org members, and cloud refuses POST /users (members join by invite)');
     test.setTimeout(300_000);
     const name = uniqueName(`${workerPrefix(testInfo)}_live`);
     const users = await createOrgUsers(page, name, 2);

@@ -10,6 +10,7 @@ const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtu
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 const { ingestTestData } = require('../../utils/data-ingestion.js');
+const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 test.describe("Traces Regression Bugs — Batch 1", () => {
   test.describe.configure({ mode: 'parallel' });
@@ -225,7 +226,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Trace API not called multiple times with auto search (Bug #11816)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
 
     // Attach listener BEFORE navigation to capture all API calls including page load
@@ -274,7 +275,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Traces sorted correctly by duration (Bug #11815)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -315,7 +316,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Spans tab Method column validation (Bug #11531)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -380,7 +381,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Duration values correct in logs detail traces tab (Bug #11446)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     await page.goto(`/web/logs?org_identifier=${orgName}&stream=e2e_automate&stream_type=logs`);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await pm.logsPage.selectRunQuery();
@@ -422,7 +423,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Org switch clears trace explorer results (Bug #11384)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -493,7 +494,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Timestamp consistency between traces and logs (Bug #11244)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     await page.goto(`/web/logs?org_identifier=${orgName}&stream=e2e_automate&stream_type=logs`);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await pm.logsPage.selectRunQuery();
@@ -526,7 +527,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Cancel option available during trace query (Bug #8978)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -553,7 +554,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Trace hover text visible in dark mode (Bug #4151)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
 
     await pm.homePage.switchToDarkMode();
     await page.waitForTimeout(1000);
@@ -607,7 +608,7 @@ test.describe("Traces Regression Bugs — Batch 1", () => {
   }, async ({ page }) => {
     testLogger.info('Test: Traces ordered by duration (Bug #2887)');
 
-    const orgName = 'default';
+    const orgName = getOrgIdentifier() || 'default';
     const tracesUrl = `/web/traces?org_identifier=${orgName}`;
     await page.goto(tracesUrl);
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});

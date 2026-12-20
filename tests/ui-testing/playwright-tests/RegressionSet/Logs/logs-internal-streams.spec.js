@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../../pages/cloudPages/cloud-env.js');
 
 const USER_STREAM = 'e2e_internal_user';
 // The server flags these names as internal; it refuses user writes to the `_o2_` ones, so a fixed name is used.
@@ -49,7 +50,9 @@ test.describe("Logs stream picker internal streams", () => {
     const context = await browser.newContext();
     const page = await context.newPage();
     const cleanupPm = new PageManager(page);
-    for (const name of createdStreams) {
+    // A cloud org is shared, so by now another shard may be writing to an internal stream this spec created.
+    const toDelete = isCloudEnvironment() ? createdStreams.filter((name) => !INTERNAL_STREAMS.includes(name)) : createdStreams;
+    for (const name of toDelete) {
       await cleanupPm.logsPage.deleteStream(name).catch((e) =>
         testLogger.warn(`Failed to delete stream ${name}: ${e.message}`)
       );

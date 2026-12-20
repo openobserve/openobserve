@@ -1,10 +1,13 @@
 // A self-hosted enterprise server with O2_SLACK_ENABLED off shows no Slack anywhere (AC-1.4, AC-1.5, decision 2026-10-19).
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const { SlackPages, api } = require('../../pages/slackPages/index.js');
+const { getOrgIdentifier, isCloudEnvironment } = require('../utils/cloud-auth.js');
 
 const { BASE } = api;
 
-const ORG = process.env.ORGNAME || 'default';
+const ORG = getOrgIdentifier() || 'default';
+// Cloud test users are not members of _meta.
+const ORGS = isCloudEnvironment() ? [ORG] : [ORG, '_meta'];
 
 test.describe.configure({ mode: 'serial' });
 
@@ -24,7 +27,7 @@ test.describe('Slack turned off on the server', { tag: ['@slack', '@enterprise']
     test.skip(reason !== 'flag', `needs a server with O2_SLACK_ENABLED off; this one reports slack_disabled_reason=${reason}`);
   });
 
-  for (const org of [ORG, '_meta']) {
+  for (const org of ORGS) {
     test(`Settings in ${org} has no Slack entry and a Slack link lands on General`, async ({ page }) => {
       const slack = new SlackPages(page);
       await page.goto(`${BASE()}/web/settings/general?org_identifier=${org}`, { waitUntil: 'domcontentloaded' });
