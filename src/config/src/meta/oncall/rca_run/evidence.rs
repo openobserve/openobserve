@@ -103,18 +103,6 @@ pub struct EvidenceEntry {
     pub citations: Vec<Citation>,
 }
 
-/// A result's rows; `lossy` when a text table dropped whether a number cell was text.
-struct Rows {
-    rows: Vec<Map<String, Value>>,
-    lossy: bool,
-}
-
-impl Rows {
-    fn typed(rows: Vec<Map<String, Value>>) -> Self {
-        Self { rows, lossy: false }
-    }
-}
-
 /// The data timestamps found so far inside the queried range `start..=end`.
 struct ObservedTimes {
     start: i64,
@@ -249,7 +237,7 @@ pub fn change_rows(tool: &str, output: &Value) -> Option<String> {
 
 /// A SQL result's rows from its `hits` or its CSV, markdown or ndjson `data`; `None` if unreadable.
 pub(super) fn sql_rows(output: &Value) -> Option<Vec<Map<String, Value>>> {
-    result_rows(&decode_output(output)).map(|rows| rows.rows)
+    result_rows(&decode_output(output))
 }
 
 /// Span (µs) of the in-range data timestamps a successful result shows; `None` without a range or
@@ -273,11 +261,7 @@ pub fn observed_window(tool: &str, output: &Value, target: &EvidenceTarget) -> O
             seen.walk(patterns);
         }
         match result_rows(&body) {
-            Some(rows) => rows
-                .rows
-                .iter()
-                .flat_map(Map::values)
-                .for_each(|v| seen.walk(v)),
+            Some(rows) => rows.iter().flat_map(Map::values).for_each(|v| seen.walk(v)),
             None => {
                 if let Some(data) = body.get("data").and_then(Value::as_str) {
                     seen.cells(data);
@@ -483,18 +467,16 @@ fn text_format<'a>(body: &'a Value, data: &str) -> Option<&'a str> {
 }
 
 /// A SQL result's rows: its `hits`, else its text `data` decoded; `None` for an unreadable format.
-fn result_rows(body: &Value) -> Option<Rows> {
+fn result_rows(body: &Value) -> Option<Vec<Map<String, Value>>> {
     let hits = body.get("hits").and_then(Value::as_array);
     if let Some(hits) = hits.filter(|h| !h.is_empty()) {
-        return Some(Rows::typed(
-            hits.iter().filter_map(|h| h.as_object().cloned()).collect(),
-        ));
+        return Some(hits.iter().filter_map(|h| h.as_object().cloned()).collect());
     }
     let Some(data) = body.get("data").and_then(Value::as_str) else {
-        return hits.map(|_| Rows::typed(Vec::new()));
+        return hits.map(|_| Vec::new());
     };
     if data.is_empty() {
-        return Some(Rows::typed(Vec::new()));
+        return Some(Vec::new());
     }
     let columns: Vec<String> = body
         .get("columns")
@@ -508,16 +490,12 @@ fn result_rows(body: &Value) -> Option<Rows> {
         .unwrap_or_default();
     // The renderer escapes newlines inside cells, so a literal LF always ends a record.
     let rows = match text_format(body, data)? {
-        "md_table" => Rows {
-            rows: md_table_rows(data, &columns),
-            lossy: true,
-        },
-        "ndjson" => Rows::typed(
-            data.split('\n')
-                .filter_map(|line| serde_json::from_str::<Map<String, Value>>(line).ok())
-                .collect(),
-        ),
-        _ => Rows::typed(csv_table_rows(data, &columns)),
+        "md_table" => md_table_rows(data, &columns),
+        "ndjson" => data
+            .split('\n')
+            .filter_map(|line| serde_json::from_str::<Map<String, Value>>(line).ok())
+            .collect(),
+        _ => csv_table_rows(data, &columns),
     };
     Some(rows)
 }
@@ -643,7 +621,7 @@ fn typed_cell(cell: String, typed: bool) -> Value {
 fn sql_summary(body: &Value) -> Option<(String, Option<u64>)> {
     let rows = match body.get("hits").and_then(Value::as_array) {
         Some(h) if !h.is_empty() => h.len() as u64,
-        _ => result_rows(body)?.rows.len() as u64,
+        _ => result_rows(body)?.len() as u64,
     };
     let mut summary = plural(rows, "row", "rows");
     if let Some(total) = body.get("total").and_then(Value::as_u64)
@@ -758,27 +736,23 @@ fn text_micros(cell: &str) -> Option<i64> {
         .map(|t| t.timestamp_micros())
 }
 
-/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change.
-/// A `lossy` row lost its types in rendering, so a number there may have been text.
-fn change_text<'a>(row: &'a Map<String, Value>, field: &str, lossy: bool) -> Option<Cow<'a, str>> {
-    let text = match row.get(field)? {
-        Value::String(s) => Cow::Borrowed(s.trim()),
-        v @ (Value::Number(_) | Value::Bool(_)) if lossy => Cow::Owned(v.to_string()),
-        _ => return None,
-    };
+/// Text only, so a computed numeric delta such as `LAG(count) AS previous_count` is no change;
+/// a markdown table drops cell types, so its number-looking text is no change either.
+fn change_text<'a>(row: &'a Map<String, Value>, field: &str) -> Option<&'a str> {
+    let text = row.get(field)?.as_str()?.trim();
     (!text.is_empty()).then_some(text)
 }
 
 /// A row with a diff, or a field's old value next to a different new value.
-fn is_change_record(row: &Map<String, Value>, lossy: bool) -> bool {
+fn is_change_record(row: &Map<String, Value>) -> bool {
     if CHANGE_DIFF_FIELDS
         .iter()
-        .any(|f| change_text(row, f, lossy).is_some())
+        .any(|f| change_text(row, f).is_some())
     {
         return true;
     }
     row.keys().any(|key| {
-        let Some(old) = change_text(row, key, lossy) else {
+        let Some(old) = change_text(row, key) else {
             return false;
         };
         OLD_VALUE_PREFIXES
@@ -788,7 +762,7 @@ fn is_change_record(row: &Map<String, Value>, lossy: bool) -> bool {
             .any(|field| {
                 std::iter::once(field.to_string())
                     .chain(NEW_VALUE_PREFIXES.iter().map(|p| format!("{p}{field}")))
-                    .any(|new| change_text(row, &new, lossy).is_some_and(|new| new != old))
+                    .any(|new| change_text(row, &new).is_some_and(|new| new != old))
             })
     })
 }
@@ -797,9 +771,8 @@ fn is_change_record(row: &Map<String, Value>, lossy: bool) -> bool {
 fn change_lines(body: &Value) -> Option<String> {
     let rows = result_rows(body)?;
     let lines: Vec<String> = rows
-        .rows
         .into_iter()
-        .filter(|row| is_change_record(row, rows.lossy))
+        .filter(is_change_record)
         .map(|row| Value::Object(row).to_string())
         .collect();
     (!lines.is_empty()).then(|| cut_bytes(&lines.join("\n"), KEY_ARG_MAX_BYTES).to_string())
@@ -1766,21 +1739,22 @@ mod tests {
         assert_eq!(change_rows(SQL, &empty), None);
     }
 
-    /// JSON text "10" -> "20" is a config change; CSV keeps it text by quoting, markdown by doubt.
+    /// JSON text "10" -> "20" is a config change and CSV keeps it text by quoting; markdown drops
+    /// the type, so its number-looking cells fail closed.
     #[test]
-    fn numeric_looking_text_stays_a_change_in_every_format() {
+    fn numeric_looking_text_stays_a_change_where_the_format_keeps_its_type() {
         use crate::meta::search::OutputFormat;
 
         let limit = json!({"service": "api", "old_limit": "10", "new_limit": "20"});
         let delta = json!({"count": 463, "previous_count": 12});
-        for format in [OutputFormat::Json, OutputFormat::Csv, OutputFormat::MdTable] {
+        for format in [OutputFormat::Json, OutputFormat::Csv] {
             let out = rendered(std::slice::from_ref(&limit), format);
             let rows = change_rows(SQL, &out).unwrap_or_else(|| panic!("{format:?}: {out}"));
             assert!(rows.contains("api"), "{format:?}: {rows}");
         }
         let csv = rendered(std::slice::from_ref(&limit), OutputFormat::Csv);
         assert!(csv.as_str().unwrap().contains(r#"\"10\""#), "{csv}");
-        for format in [OutputFormat::Json, OutputFormat::Csv] {
+        for format in [OutputFormat::Json, OutputFormat::Csv, OutputFormat::MdTable] {
             let out = rendered(std::slice::from_ref(&delta), format);
             assert_eq!(change_rows(SQL, &out), None, "{format:?}: a numeric delta");
         }

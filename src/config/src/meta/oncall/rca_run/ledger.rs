@@ -839,7 +839,6 @@ fn lenient_checks<'de, D: serde::Deserializer<'de>>(
         items
             .into_iter()
             .filter_map(|v| DisproofCheck::deserialize(v).ok())
-            .take(MAX_DISPROOF_CHECKS)
             .collect(),
     ))
 }
@@ -874,6 +873,8 @@ fn fold_checks(
         };
         *slot = check;
     }
+    // Capped after the fold, so a repeated kind cannot push a later fail out.
+    folded.truncate(MAX_DISPROOF_CHECKS);
     Some(folded)
 }
 
@@ -1521,5 +1522,26 @@ mod tests {
             json!({"id":"h1", "statement":"s", "status":"testing", "reason":"r", "checks":[value]}),
         );
         assert_eq!(ledger(&[call]).hypotheses[0].checks, Some(vec![]));
+    }
+
+    #[test]
+    fn a_repeated_check_kind_cannot_push_a_later_fail_out_of_one_call() {
+        let call = hyp_input(
+            1,
+            json!({"id":"h1", "statement":"s", "status":"testing", "reason":"r", "checks":[
+                {"check":"temporal_precedence", "result":"pass", "evidence_ids":["e1"]},
+                {"check":"path", "result":"pass", "evidence_ids":["e1"]},
+                {"check":"amplifier", "result":"pass", "evidence_ids":["e1"]},
+                {"check":"silence", "result":"pass", "evidence_ids":["e1"]},
+                {"check":"path", "result":"fail"}
+            ]}),
+        );
+        let checks = ledger(&[call]).hypotheses[0].checks.clone().unwrap();
+        assert_eq!(checks.len(), MAX_DISPROOF_CHECKS);
+        let path = checks
+            .iter()
+            .find(|c| c.check == DisproofCheckKind::Path)
+            .unwrap();
+        assert_eq!(path.result, DisproofCheckResult::Fail);
     }
 }
