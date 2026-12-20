@@ -2265,7 +2265,7 @@ const kubernetesPlaceLines = (entity: DrawnEntity): string[] =>
       : null,
     entity.more
       ? gt(
-          `alerts.incidents.map.infra.${entity.kind === "net_device" ? "moreNetwork" : "more"}`,
+          `alerts.incidents.map.infra.${entity.kind === "host" || entity.kind === "net_device" ? "moreNetwork" : "more"}`,
           { count: entity.more },
           entity.more,
         )

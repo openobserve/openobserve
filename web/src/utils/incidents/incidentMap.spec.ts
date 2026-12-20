@@ -278,7 +278,8 @@ describe("incidentLabel", () => {
 });
 
 describe("linkEvidenceText", () => {
-  it("says when the calls started failing", () => {
+  it("says when the calls started failing, for a hop with no kind", () => {
+    expect(link("a", "b").path[0].kind).toBeUndefined();
     expect(linkEvidenceText(gt, link("a", "b"), "UTC")).toBe(
       "Calls from checkout to payments failing since 08:02.",
     );
@@ -330,15 +331,6 @@ describe("linkEvidenceText for cables", () => {
     const view = cableLink([{ type: "cut_off", failed: 4, total: 4, since }]);
 
     expect(linkEvidenceText(gt, view, "UTC")).toBe("spine-1 cut off from the network since 08:02.");
-  });
-
-  it("reads a hop with no kind as a call, and keeps the errors sentence", () => {
-    const [hop] = link("a", "b").path;
-
-    expect(hop.kind).toBeUndefined();
-    expect(linkEvidenceText(gt, link("a", "b"), "UTC")).toBe(
-      "Calls from checkout to payments failing since 08:02.",
-    );
   });
 
   it("takes the first hop with evidence whichever its type", () => {

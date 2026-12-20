@@ -131,6 +131,15 @@ describe("a network device", () => {
   });
 });
 
+describe("a host's left-out count", () => {
+  it("counts unhealthy neighbors and attached hosts, not pods", () => {
+    const tooltip = dataOf(draw([{ ...SERVER, more: 1 }]), "host:srv-1").tooltip.formatter;
+
+    expect(tooltip).toContain("1 more unhealthy neighbor or attached host not shown");
+    expect(tooltip).not.toContain("pod");
+  });
+});
+
 describe("the layered layout with network devices", () => {
   it("puts hosts, then edge devices, then the other devices, in columns after the graph", () => {
     const series = draw([SPINE, LEAF, SERVER]);
