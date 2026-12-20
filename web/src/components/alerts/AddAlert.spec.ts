@@ -5313,6 +5313,83 @@ describe("AddAlert (OForm owner)", () => {
         );
       });
 
+      describe("on a saved alert holding two", () => {
+        const link = (id: string) =>
+          autoresolveSavedTrigger({ id, alert_id: "a1", alert_name: "saved_alert" });
+        const both = [
+          autoresolveSaved({ triggers: [link("t-restart")] }),
+          { ...scale, triggers: [link("t-scale")] },
+        ];
+        const mountSaved = async () => {
+          vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
+            axiosReply({ autoresolve: both }),
+          );
+          vi.spyOn(autoresolveService, "removeSavedTrigger").mockResolvedValue(axiosReply(both[1]));
+          wrapper = mountAlert({
+            isUpdated: true,
+            modelValue: {
+              id: "a1",
+              name: "saved_alert",
+              stream_type: "logs",
+              stream_name: "_rundata",
+              is_real_time: false,
+              query_condition: { type: "custom", conditions: [], sql: "", promql: "" },
+              trigger_condition: {
+                period: 10,
+                operator: ">=",
+                frequency: 10,
+                threshold: 3,
+                silence: 10,
+                frequency_type: "minutes",
+                timezone: "UTC",
+              },
+              destinations: ["dest1"],
+              description: "",
+            },
+          });
+          await flushPromises();
+          seedValidScheduled(wrapper.vm.form);
+          wrapper.vm.form.setFieldValue("creates_incident", true);
+          await flushPromises();
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+          picks().pick(["s1"]);
+          await flushPromises();
+        };
+
+        it("unlinks the dropped one before the update, so turning on incidents can save", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockResolvedValueOnce({
+            data: { code: 200, message: "Alert updated" },
+          } as any);
+          await mountSaved();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(vi.mocked(autoresolveService.removeSavedTrigger).mock.calls).toEqual([
+            ["default", "s-scale", "t-scale"],
+          ]);
+          expect(
+            vi.mocked(autoresolveService.removeSavedTrigger).mock.invocationCallOrder[0],
+          ).toBeLessThan(vi.mocked(alertsService.update_by_alert_id).mock.invocationCallOrder[0]);
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeTruthy();
+        });
+
+        it("leaves the dropped one unlinked and links nothing when the update is refused", async () => {
+          vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
+            response: { status: 400, data: { message: "Refused." } },
+          });
+          await mountSaved();
+
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
+
+          expect(autoresolveService.removeSavedTrigger).toHaveBeenCalledTimes(1);
+          expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
+          expect(wrapper.emitted("update:list")).toBeFalsy();
+        });
+      });
+
       it("keeps a refused link from passing silently: the alert saves and the toast names it", async () => {
         vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
           data: { code: 200, message: "Alert saved", id: "a-new" },

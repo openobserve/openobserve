@@ -270,12 +270,15 @@ const submit = async () => {
   const saveOrg = org.value;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
+    const unlinked = props.alertId
+      ? await autoResolvePicks.unlinkDropped(props.alertId, saveOrg)
+      : [];
     const res = await saveAlert.mutateAsync({
       payload: body,
       version: editVersionOf(existing.value),
     });
     const savedId = props.alertId || res?.data?.id;
-    if (savedId) await autoResolvePicks.apply(String(savedId), saveOrg);
+    if (savedId) await autoResolvePicks.apply(String(savedId), saveOrg, unlinked);
     emit("saved");
   } catch (e: any) {
     if (isEditConflict(e)) {

@@ -197,7 +197,11 @@ describe("useAlertAutoResolvePicks options and selection", () => {
   });
 });
 
-describe("useAlertAutoResolvePicks apply", () => {
+// What a save does: unlinks, then the alert save request, then links.
+const save = async (alertId: string, org: string) =>
+  picks.apply(alertId, org, await picks.unlinkDropped(alertId, org));
+
+describe("useAlertAutoResolvePicks writes", () => {
   beforeEach(() => {
     service.addSavedTrigger.mockImplementation(async (_org, id) =>
       axiosReply(saved.find((s) => s.id === id)!),
@@ -210,7 +214,7 @@ describe("useAlertAutoResolvePicks apply", () => {
   it("writes the links and unlinks to the org the alert was saved in", async () => {
     await mountPicks();
     picks.pick(["s-scale"]);
-    await picks.apply(ALERT, "org-b");
+    await save(ALERT, "org-b");
 
     expect(service.removeSavedTrigger.mock.calls).toEqual([["org-b", "s1", "t-here"]]);
     expect(service.addSavedTrigger.mock.calls).toEqual([
@@ -231,20 +235,70 @@ describe("useAlertAutoResolvePicks apply", () => {
     expect(toast).toHaveBeenCalledTimes(2);
   });
 
-  it("links each new pick and unlinks each dropped one, removals first", async () => {
+  it("never rejects an unlink when something outside the unlink calls throws", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await mountPicks();
+    picks.pick([]);
+    service.removeSavedTrigger.mockRejectedValue(new Error("refused"));
+    toast.mockImplementationOnce(() => {
+      throw new Error("toast failed");
+    });
+    await expect(picks.unlinkDropped(ALERT, "default")).resolves.toEqual([]);
+    expect(error).toHaveBeenCalled();
+    expect(toast.mock.calls[1][0]).toMatchObject({
+      title: "Restart payments pods was not removed from this alert",
+    });
+  });
+
+  it("unlinks the dropped ones before the alert save and links the new ones only after it", async () => {
     await mountPicks();
     picks.pick(["s-scale", "s-drain"]);
-    await picks.apply(ALERT, "default");
-
+    expect(await picks.unlinkDropped(ALERT, "default")).toEqual(["s1"]);
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+
+    await picks.apply(ALERT, "default", ["s1"]);
     expect(service.addSavedTrigger.mock.calls).toEqual([
       ["default", "s-scale", { alert_id: ALERT, kind: "alert" }],
       ["default", "s-drain", { alert_id: ALERT, kind: "alert" }],
     ]);
-    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
-      service.addSavedTrigger.mock.invocationCallOrder[0],
-    );
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(1);
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("frees an alert turned to open incidents from its second AutoResolve before it saves", async () => {
+    saved = [RESTART, { ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-scale" })] }];
+    await mountPicks();
+    target.createsIncident = true;
+    picks.pick(["s1"]);
+    expect(picks.selected).toEqual(["s1"]);
+
+    expect(await picks.unlinkDropped(ALERT, "default")).toEqual(["s-scale"]);
+    expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s-scale", "t-scale"]]);
+  });
+
+  it("leaves the unlinked ones unlinked when the alert save then fails", async () => {
+    await mountPicks();
+    picks.pick(["s-scale"]);
+    await picks.unlinkDropped(ALERT, "default");
+    saved = [autoresolveSaved(), SCALE, DRAIN];
+    await queryClient.invalidateQueries();
+    await flushPromises();
+
+    expect(picks.selected).toEqual(["s-scale"]);
+    await picks.unlinkDropped(ALERT, "default");
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(1);
+    expect(service.addSavedTrigger).not.toHaveBeenCalled();
+  });
+
+  it("keeps a refused unlink picked for removal, so the next save tries it again", async () => {
+    service.removeSavedTrigger.mockRejectedValueOnce(autoresolveRefusal(409, "It changed."));
+    await mountPicks();
+    picks.pick([]);
+    expect(await picks.unlinkDropped(ALERT, "default")).toEqual([]);
+    expect(picks.selected).toEqual([]);
+    expect(await picks.unlinkDropped(ALERT, "default")).toEqual(["s1"]);
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(2);
   });
 
   it("links the picks of a new alert under the id its save returned", async () => {
@@ -259,7 +313,7 @@ describe("useAlertAutoResolvePicks apply", () => {
 
   it("writes nothing when nothing changed", async () => {
     await mountPicks();
-    await picks.apply(ALERT, "default");
+    await save(ALERT, "default");
     expect(service.addSavedTrigger).not.toHaveBeenCalled();
     expect(service.removeSavedTrigger).not.toHaveBeenCalled();
   });
@@ -270,7 +324,7 @@ describe("useAlertAutoResolvePicks apply", () => {
     );
     await mountPicks();
     picks.pick(["s1", "s-scale", "s-drain"]);
-    await picks.apply(ALERT, "default");
+    await save(ALERT, "default");
 
     expect(service.addSavedTrigger).toHaveBeenCalledTimes(2);
     expect(toast).toHaveBeenCalledTimes(1);
@@ -286,7 +340,7 @@ describe("useAlertAutoResolvePicks apply", () => {
     service.removeSavedTrigger.mockRejectedValueOnce(autoresolveRefusal(409, "It changed."));
     await mountPicks();
     picks.pick([]);
-    await picks.apply(ALERT, "default");
+    await save(ALERT, "default");
     expect(toast.mock.calls[0][0]).toMatchObject({
       title: "Restart payments pods was not removed from this alert",
       message: "It changed.",
@@ -299,7 +353,7 @@ describe("useAlertAutoResolvePicks apply", () => {
     );
     await mountPicks({ createsIncident: true });
     picks.pick(["s1", "s-scale"]);
-    await picks.apply(ALERT, "default");
+    await save(ALERT, "default");
 
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
     expect(service.addSavedTrigger.mock.calls).toEqual([

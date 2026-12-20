@@ -125,7 +125,7 @@ describe("SloAlertForm AutoResolve group", () => {
     expect(wrapper!.emitted("saved")).toBeTruthy();
   });
 
-  it("unlinks one dropped from an existing alert after the update", async () => {
+  it("unlinks one dropped from an existing alert before the update", async () => {
     const linked = {
       ...SCALE,
       triggers: [autoresolveSavedTrigger({ id: "t-slo", alert_id: "a-slo" })],
@@ -143,6 +143,9 @@ describe("SloAlertForm AutoResolve group", () => {
 
     expect(alerts.update_by_alert_id).toHaveBeenCalled();
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s-scale", "t-slo"]]);
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+      alerts.update_by_alert_id.mock.invocationCallOrder[0],
+    );
   });
 
   it("keeps the alert saved and names a refused link", async () => {

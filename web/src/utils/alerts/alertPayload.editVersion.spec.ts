@@ -166,11 +166,15 @@ it("sends the variables of the JSON editor as the server's map", async () => {
 describe("the JSON editor save writes the AutoResolves picked in Destinations", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  const picks = (selected: string[]) => ({ selected, apply: vi.fn(async () => {}) });
+  const picks = (selected: string[]) => ({
+    selected,
+    unlinkDropped: vi.fn(async () => ["ar-old"]),
+    apply: vi.fn(async () => {}),
+  });
   const noDestination = () => ({ ...editedJson(), destinations: [] });
   const lastToast = () => (toast as any).mock.calls.at(-1)[0].message;
 
-  it("applies them to an edited alert by its id", async () => {
+  it("unlinks before the edited alert saves and links after, by its id", async () => {
     (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
     const autoResolvePicks = picks(["ar-1"]);
 
@@ -179,7 +183,12 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
       autoResolvePicks,
     });
 
-    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org");
+    const order = (fn: any) => fn.mock.invocationCallOrder[0];
+    expect(autoResolvePicks.unlinkDropped).toHaveBeenCalledWith("alert-1", "org");
+    expect(order(autoResolvePicks.unlinkDropped)).toBeLessThan(
+      order(alertsService.update_by_alert_id),
+    );
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org", ["ar-old"]);
     expect(lastToast()).toBe("toastMessages.alerts.alertUpdatedSuccessfully");
   });
 
@@ -190,16 +199,18 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
 
     await prepareAndSaveAlert(noDestination(), { ...context, autoResolvePicks });
 
+    expect(autoResolvePicks.unlinkDropped).not.toHaveBeenCalled();
     expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1", "org");
     expect(lastToast()).toBe("toastMessages.alerts.alertSavedSuccessfully");
   });
 
-  it("writes none when the server refuses the alert", async () => {
+  it("links none when the server refuses the alert, though the unlinks were written", async () => {
     (alertsService.update_by_alert_id as any).mockRejectedValue(new Error("refused"));
     const autoResolvePicks = picks(["ar-1"]);
 
     await prepareAndSaveAlert(editedJson(), { ...contextWith({ value: null }), autoResolvePicks });
 
+    expect(autoResolvePicks.unlinkDropped).toHaveBeenCalled();
     expect(autoResolvePicks.apply).not.toHaveBeenCalled();
   });
 

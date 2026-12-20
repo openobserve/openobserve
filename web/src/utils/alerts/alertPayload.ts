@@ -105,10 +105,11 @@ export interface SaveAlertContext {
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
-  /** The AutoResolves picked in Destinations: a target of their own, written once the alert saves. */
+  /** The AutoResolves picked in Destinations: unlinks written before the alert saves, links after. */
   autoResolvePicks?: {
     selected: readonly string[];
-    apply: (alertId: string, org: string) => Promise<void>;
+    unlinkDropped: (alertId: string, org: string) => Promise<string[]>;
+    apply: (alertId: string, org: string, unlinked?: readonly string[]) => Promise<void>;
   };
 }
 
@@ -537,6 +538,7 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
+      const unlinked = (await autoResolvePicks?.unlinkDropped(String(payload.id), saveOrg)) ?? [];
       const res = await alertsService.update_by_alert_id(
         saveOrg,
         payload,
@@ -544,7 +546,7 @@ export const prepareAndSaveAlert = async (
         context.editVersion?.value,
       );
       if (context.editVersion) context.editVersion.value = versionAfterSave(res);
-      await autoResolvePicks?.apply(String(payload.id), saveOrg);
+      await autoResolvePicks?.apply(String(payload.id), saveOrg, unlinked);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",

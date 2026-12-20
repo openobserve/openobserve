@@ -2890,6 +2890,7 @@ export function useAlertForm(
 
     if (beingUpdated.value) {
       const saveOrg = store.state.selectedOrganization.identifier;
+      const unlinked = await autoResolvePicks.unlinkDropped(String(payload.id), saveOrg);
       callAlert = alertsService.update_by_alert_id(
         saveOrg,
         payload,
@@ -2903,7 +2904,7 @@ export function useAlertForm(
         .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
-          await autoResolvePicks.apply(String(payload.id), saveOrg);
+          await autoResolvePicks.apply(String(payload.id), saveOrg, unlinked);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
