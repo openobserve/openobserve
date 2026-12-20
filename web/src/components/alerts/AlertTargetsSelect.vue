@@ -14,8 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- With `autoResolveOptions`, values are tagged `dest:<name>` / `ar:<id>` and split back on change.
-  The field label and required-error live in the parent, not here. -->
 <template>
   <div class="flex flex-wrap items-center gap-y-2">
     <OSelect
@@ -27,16 +25,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :error="error"
       :collapsible-groups="grouped"
       pin-selected-in-groups
-      :dropdown-style="describe ? DESCRIBED_MENU : undefined"
-      :option-size="describe ? streamRowSize : undefined"
-      :group-header-class="describe ? GROUP_HEADER_CLASS : undefined"
+      :dropdown-style="twoLine ? DESCRIBED_MENU : undefined"
+      :option-size="twoLine ? streamRowSize : undefined"
+      :group-header-class="twoLine ? GROUP_HEADER_CLASS : undefined"
       class="max-w-[18.75rem] min-w-[11.25rem] max-md:max-w-none max-md:min-w-0 max-md:flex-1 max-md:basis-[calc(100%-2rem)]"
       :class="wrap && 'flex-1'"
       :data-test="`${testPrefix}alert-destinations-select`"
       @update:model-value="onUpdate"
     >
       <template #empty>{{ t("alerts.alertSettings.noDestinationsAvailable") }}</template>
-      <template v-if="describe" #option="{ option }">
+      <template v-if="twoLine" #option="{ option }">
         <span class="flex min-w-0 flex-col gap-0.5">
           <OTruncatedText class="text-compact leading-5 font-medium">{{
             option.label
@@ -108,7 +106,6 @@ const props = defineProps<{
   dataTestPrefix?: string;
   /** The AutoResolves the alert may start; absent leaves a plain destinations select. */
   autoResolveOptions?: AlertAutoResolveOption[];
-  /** Ids of the picked AutoResolves. */
   autoResolves?: string[];
 }>();
 
@@ -136,6 +133,10 @@ const isFilled = <T,>(v: T | null | undefined): v is T => v !== null && v !== un
 const DEST = "dest:";
 const AR = "ar:";
 const grouped = computed(() => (props.autoResolveOptions?.length ?? 0) > 0);
+// An AutoResolve row carries its goal, so the picker draws two-line rows without `describe` too.
+const twoLine = computed(
+  () => !!props.describe || !!props.autoResolveOptions?.some((option) => option.detail),
+);
 
 const selected = computed(() => (props.destinations || []).filter(isFilled));
 const fromProps = computed(() =>

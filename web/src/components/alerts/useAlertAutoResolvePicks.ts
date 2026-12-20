@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { MutationObserver, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useAlertListAutoResolve } from "@/components/alerts/useAlertListAutoResolve";
@@ -21,9 +21,11 @@ import { useOrgId } from "@/composables/query/useOrgId";
 import type { AutoResolveSaved } from "@/services/autoresolve";
 import {
   addAutoResolveSavedTriggerMutation,
+  autoresolveSavedQuietListQuery,
   autoresolveSummaryQuery,
   removeAutoResolveSavedTriggerMutation,
 } from "@/services/autoresolve.queries";
+import { autoresolveKeys } from "@/services/autoresolve.querykeys";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { attachableSaved, firingLink } from "@/utils/autoresolve/alertAutoResolve";
 import { savedRefusal } from "@/utils/autoresolve/autoresolveText";
@@ -38,13 +40,13 @@ export interface AlertAutoResolvePickTarget {
   isRealTime: string | boolean;
 }
 
-/** The picks not written yet, by AutoResolve id. */
 export interface AlertAutoResolvePending {
   added: string[];
   removed: string[];
+  /** The removed ones a one-per-incident replacement took out, not the person. */
+  displaced?: string[];
 }
 
-/** One AutoResolve the Destinations field offers. */
 export interface AlertAutoResolveOption {
   label: I18nText;
   value: string;
@@ -52,17 +54,34 @@ export interface AlertAutoResolveOption {
   detail?: I18nText;
 }
 
-/**
- * The AutoResolves picked in an alert's Destinations field: a pending diff over the links the
- * saved list holds; `unlinkDropped` writes removals before the alert save, `apply` links after.
- */
+/** What one save writes, fixed before the alert save so a pick changed meanwhile stays pending. */
+export interface AlertAutoResolvePlan {
+  readonly unlinks: readonly { readonly id: string; readonly triggerId: string }[];
+  readonly links: readonly string[];
+  readonly displaced: readonly string[];
+  readonly createsIncident: boolean;
+  /** The unlinks already written before the alert save. */
+  readonly unlinked: readonly string[];
+}
+
+const EMPTY_PLAN: AlertAutoResolvePlan = Object.freeze({
+  unlinks: [],
+  links: [],
+  displaced: [],
+  createsIncident: false,
+  unlinked: [],
+});
+
+/** The AutoResolves picked in an alert's Destinations field, as a pending diff over its links. */
 export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget) {
   const { t } = useI18nTyped();
   const orgId = useOrgId();
 
   // The same gate as the form's AutoResolve section: AutoResolve on, and a scheduled alert.
   const autoResolve = useAlertListAutoResolve(() => false, { value: raw("") });
-  const shown = computed(() => autoResolve.shown && String(alert().isRealTime) === "false");
+  const scheduled = (target: Pick<AlertAutoResolvePickTarget, "isRealTime">) =>
+    String(target.isRealTime) === "false";
+  const shown = computed(() => autoResolve.shown && scheduled(alert()));
 
   const summary = useQuery(() =>
     Object.assign(autoresolveSummaryQuery(orgId.value), {
@@ -80,6 +99,11 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
         .map((saved) => [saved.id, saved]),
     );
   });
+  // The server lets an incident alert run one AutoResolve; a paused link does not count.
+  const runners = () =>
+    [...linked.value.values()]
+      .filter((saved) => firingLink(saved, alert().id)?.enabled)
+      .map((saved) => saved.id);
 
   // Linked ones stay listed so they can be removed; the rest follow the picker's attach rule.
   const offered = computed<AutoResolveSaved[]>(() => {
@@ -96,34 +120,63 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     })),
   );
 
-  // An alert that opens incidents runs one AutoResolve per incident, so a new pick replaces the rest.
-  const onePerIncident = (ids: string[], latest: string | undefined) =>
-    alert().createsIncident && latest ? [latest] : ids;
-
   const added = ref<string[]>([]);
   const removed = ref<string[]>([]);
+  const displaced = ref<string[]>([]);
   const selected = computed<string[]>(() => {
     if (!shown.value) return [];
     const kept = [...linked.value.keys()].filter((id) => !removed.value.includes(id));
-    const pending = added.value.filter((id) => !linked.value.has(id));
-    return onePerIncident([...kept, ...pending], pending[pending.length - 1]);
+    return [...kept, ...added.value.filter((id) => !linked.value.has(id))];
   });
+
+  const replaceRunners = (latest: string, keep: (id: string) => boolean) => {
+    const out = runners().filter((id) => id !== latest && keep(id));
+    added.value = linked.value.has(latest) ? [] : [latest];
+    removed.value = [...removed.value, ...out];
+    displaced.value = [...displaced.value, ...out];
+  };
 
   const pick = (ids: readonly string[]) => {
     const fresh = ids.filter((id) => !selected.value.includes(id));
-    const next = onePerIncident([...ids], fresh[fresh.length - 1]);
-    added.value = next.filter((id) => !linked.value.has(id));
-    removed.value = [...linked.value.keys()].filter((id) => !next.includes(id));
+    const dropped = [...linked.value.keys()].filter((id) => !ids.includes(id));
+    added.value = ids.filter((id) => !linked.value.has(id));
+    removed.value = [
+      ...removed.value.filter((id) => !ids.includes(id) && !dropped.includes(id)),
+      ...dropped,
+    ];
+    displaced.value = displaced.value.filter((id) => removed.value.includes(id));
+    const latest = fresh[fresh.length - 1];
+    if (alert().createsIncident && latest) replaceRunners(latest, (id) => ids.includes(id));
   };
 
+  watch(
+    () => alert().createsIncident,
+    (on) => {
+      const latest = added.value.filter((id) => !linked.value.has(id)).at(-1);
+      if (on && latest) replaceRunners(latest, (id) => !removed.value.includes(id));
+    },
+    // Before a draft restore that sets the type and its picks together, so the restore wins.
+    { flush: "sync" },
+  );
+
   const pending = computed<AlertAutoResolvePending>(() => ({
-    added: selected.value.filter((id) => !linked.value.has(id)),
-    removed: [...linked.value.keys()].filter((id) => !selected.value.includes(id)),
+    added: [...added.value],
+    removed: [...removed.value],
+    displaced: [...displaced.value],
   }));
-  const changed = computed(() => pending.value.added.length + pending.value.removed.length > 0);
+  // Until the list loads, a restored pick cannot be checked against the links, so it counts.
+  const changed = computed(() => {
+    if (!autoResolve.enabled || autoResolve.refused || !scheduled(alert())) return false;
+    if (!autoResolve.loaded) return added.value.length + removed.value.length > 0;
+    return (
+      added.value.some((id) => !linked.value.has(id)) ||
+      removed.value.some((id) => linked.value.has(id))
+    );
+  });
   const restore = (next: AlertAutoResolvePending) => {
     added.value = [...next.added];
     removed.value = [...next.removed];
+    displaced.value = (next.displaced ?? []).filter((id) => next.removed.includes(id));
   };
   const discard = () => restore({ added: [], removed: [] });
 
@@ -131,7 +184,6 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
 
   const nameOf = (id: string) =>
     raw(offered.value.find((saved) => saved.id === id)?.name ?? linked.value.get(id)?.name ?? id);
-  /** The picks as one line of the form's unsaved changes, or null while nothing is pending. */
   const change = computed<AlertFieldChange | null>(() =>
     changed.value
       ? {
@@ -143,19 +195,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
   );
   const refused = (title: I18nText, err: unknown) =>
     toast({ variant: "error", title, message: savedRefusal(err, t), timeout: 0 });
-
-  // Never rejects: a refusal is toasted, and the alert save around it carries on.
-  const guarded = async <T>(write: () => Promise<T>, fallback: T, title: () => I18nText) => {
-    try {
-      return await write();
-    } catch (err) {
-      console.error("AutoResolve picks were not applied", err);
-      refused(title(), err);
-      return fallback;
-    }
-  };
-  const namesOf = (ids: readonly string[], alertId: string) =>
-    raw(ids.map((id) => String(nameOf(id))).join(", ") || alertId);
+  const namesOf = (ids: readonly string[]) => raw(ids.map((id) => String(nameOf(id))).join(", "));
 
   const observers = (org: string) => ({
     // Observers, not useMutation: the org is the save's, which can differ from the live one.
@@ -163,69 +203,112 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     remove: new MutationObserver(queryClient, removeAutoResolveSavedTriggerMutation(org)),
   });
 
-  /**
-   * Unlinks the dropped picks; runs before the alert save, since the server refuses an incident
-   * alert that still holds two. Resolves to the ids it unlinked.
-   */
-  const unlinkDropped = (alertId: string, org: string) => {
-    const dropped = [...linked.value.keys()].filter((id) => !selected.value.includes(id));
-    return guarded(
-      () => writeUnlinks(alertId, org),
-      [] as string[],
-      () => t("alerts.autoresolve.destinations.notRemoved", { name: namesOf(dropped, alertId) }),
-    );
-  };
-
-  /** Links the new picks once the alert is saved; `unlinked` is what `unlinkDropped` returned. */
-  const apply = (alertId: string, org: string, unlinked: readonly string[] = []) => {
-    const names = namesOf(selected.value, alertId);
-    return guarded(
-      () => writeLinks(alertId, org, unlinked),
-      undefined,
-      () => t("alerts.autoresolve.destinations.notAttached", { name: names }),
-    );
-  };
-
-  const writeUnlinks = async (alertId: string, org: string) => {
+  const writeUnlinks = async (unlinks: AlertAutoResolvePlan["unlinks"], org: string) => {
     const { remove } = observers(org);
-    const chosen = selected.value;
-    const unlinks = [...linked.value.values()].flatMap((saved) => {
-      const link = chosen.includes(saved.id) ? null : firingLink(saved, alertId);
-      return link ? [{ id: saved.id, triggerId: link.id }] : [];
-    });
-    const unlinked: string[] = [];
+    const done: string[] = [];
     for (const unlink of unlinks) {
       try {
         await remove.mutate(unlink);
-        unlinked.push(unlink.id);
+        done.push(unlink.id);
       } catch (err) {
         refused(t("alerts.autoresolve.destinations.notRemoved", { name: nameOf(unlink.id) }), err);
       }
     }
-    // A refused unlink stays picked for removal, so the next save tries it again.
-    removed.value = removed.value.filter((id) => !unlinked.includes(id));
-    return unlinked;
+    return done;
   };
 
-  const writeLinks = async (alertId: string, org: string, unlinked: readonly string[]) => {
+  const writeLinks = async (ids: readonly string[], alertId: string, org: string) => {
     const { attach } = observers(org);
-    const links = selected.value.filter((id) => !linked.value.has(id));
-    added.value = [];
-    const link = async (id: string) => {
+    const done: string[] = [];
+    for (const id of ids) {
       try {
         await attach.mutate({ id, alertId, kind: "alert" });
-        return true;
+        done.push(id);
       } catch (err) {
         refused(t("alerts.autoresolve.destinations.notAttached", { name: nameOf(id) }), err);
-        return false;
       }
-    };
-    let allLinked = true;
-    for (const id of links) allLinked = (await link(id)) && allLinked;
-    // As the section's swap does: a refused replacement puts back the one it replaced.
-    if (!allLinked && alert().createsIncident) {
-      for (const id of unlinked) await link(id);
     }
+    return done;
+  };
+
+  // The list is read again before the written ids leave the diff, so the two never disagree.
+  const settle = async (org: string, written: { added: string[]; removed: string[] }) => {
+    await queryClient.invalidateQueries({ queryKey: autoresolveKeys.all(org) });
+    added.value = added.value.filter((id) => !written.added.includes(id));
+    removed.value = removed.value.filter((id) => !written.removed.includes(id));
+    displaced.value = displaced.value.filter((id) => removed.value.includes(id));
+  };
+
+  /** Fixes what the save writes; unlinks first only when the server would refuse the alert save. */
+  const prepare = async (
+    alertId: string,
+    org: string,
+    saving: Pick<AlertAutoResolvePickTarget, "createsIncident" | "isRealTime"> = alert(),
+  ): Promise<AlertAutoResolvePlan> => {
+    const asked = pending.value;
+    if (!asked.added.length && !asked.removed.length) return EMPTY_PLAN;
+    if (!autoResolve.enabled || !scheduled(saving)) return EMPTY_PLAN;
+    // Named now: a refused read empties the list the names come from.
+    const notAttached = t("alerts.autoresolve.destinations.notAttached", {
+      name: namesOf(asked.added),
+    });
+    const notRemoved = t("alerts.autoresolve.destinations.notRemoved", {
+      name: namesOf(asked.removed),
+    });
+    let list: AutoResolveSaved[];
+    try {
+      list = await queryClient.fetchQuery({ ...autoresolveSavedQuietListQuery(org), staleTime: 0 });
+    } catch (err) {
+      if (asked.added.length) refused(notAttached, err);
+      if (asked.removed.length) refused(notRemoved, err);
+      return EMPTY_PLAN;
+    }
+    const links = new Map(
+      alertId
+        ? list.flatMap((saved) => {
+            const link = firingLink(saved, alertId);
+            return link ? [[saved.id, link] as const] : [];
+          })
+        : [],
+    );
+    const unlinks = asked.removed.flatMap((id) => {
+      const link = links.get(id);
+      return link ? [{ id, triggerId: link.id }] : [];
+    });
+    const plan = {
+      unlinks,
+      links: asked.added.filter((id) => !links.has(id)),
+      displaced: (asked.displaced ?? []).filter((id) => unlinks.some((unlink) => unlink.id === id)),
+      createsIncident: saving.createsIncident,
+      unlinked: [] as string[],
+    };
+    const running = [...links.values()].filter((link) => link.enabled).length;
+    if (saving.createsIncident && running > 1 && unlinks.length) {
+      plan.unlinked = await writeUnlinks(unlinks, org);
+      await queryClient.invalidateQueries({ queryKey: autoresolveKeys.all(org) });
+    }
+    return Object.freeze(plan);
+  };
+
+  /** Writes the plan's remaining unlinks, then its links, once the alert is saved. */
+  const apply = async (alertId: string, org: string, plan: AlertAutoResolvePlan) => {
+    if (!plan.unlinks.length && !plan.links.length) return;
+    const later = plan.unlinks.filter((unlink) => !plan.unlinked.includes(unlink.id));
+    const unlinked = [...plan.unlinked, ...(await writeUnlinks(later, org))];
+    const linkedNow = await writeLinks(plan.links, alertId, org);
+    // A refused replacement puts back the runners it displaced, which stay picked for removal.
+    const putBack =
+      plan.createsIncident && linkedNow.length < plan.links.length
+        ? await writeLinks(
+            plan.displaced.filter((id) => unlinked.includes(id)),
+            alertId,
+            org,
+          )
+        : [];
+    await settle(org, {
+      added: linkedNow,
+      removed: unlinked.filter((id) => !putBack.includes(id)),
+    });
   };
 
   return reactive({
@@ -238,7 +321,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     pick,
     restore,
     discard,
-    unlinkDropped,
+    prepare,
     apply,
   });
 }

@@ -125,7 +125,7 @@ describe("SloAlertForm AutoResolve group", () => {
     expect(wrapper!.emitted("saved")).toBeTruthy();
   });
 
-  it("unlinks one dropped from an existing alert before the update", async () => {
+  it("unlinks one dropped from an existing alert once the update is saved", async () => {
     const linked = {
       ...SCALE,
       triggers: [autoresolveSavedTrigger({ id: "t-slo", alert_id: "a-slo" })],
@@ -143,9 +143,34 @@ describe("SloAlertForm AutoResolve group", () => {
 
     expect(alerts.update_by_alert_id).toHaveBeenCalled();
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s-scale", "t-slo"]]);
-    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(service.removeSavedTrigger.mock.invocationCallOrder[0]).toBeGreaterThan(
       alerts.update_by_alert_id.mock.invocationCallOrder[0],
     );
+  });
+
+  it("drops the picks when the server copy is reloaded after an edit conflict", async () => {
+    const linked = {
+      ...SCALE,
+      triggers: [autoresolveSavedTrigger({ id: "t-slo", alert_id: "a-slo" })],
+    };
+    service.listSaved.mockResolvedValue(axiosReply({ autoresolve: [linked] }));
+    alerts.get_by_alert_id.mockResolvedValue({
+      data: { id: "a-slo", name: "slo-alert", destinations: ["dest1"], query_condition: {} },
+    });
+    alerts.update_by_alert_id.mockRejectedValueOnce({
+      response: { status: 409, data: { error_detail: "alert_edit_conflict" } },
+    });
+    await mountForm({ alertId: "a-slo" });
+    field().vm.$emit("update:autoResolves", []);
+    await submit();
+    expect(field().props("autoResolves")).toEqual([]);
+
+    const conflict = toast.mock.calls.find(([arg]: any[]) => arg?.action)![0] as any;
+    conflict.action.handler();
+    await flushPromises();
+
+    expect(field().props("autoResolves")).toEqual(["s-scale"]);
+    expect(service.removeSavedTrigger).not.toHaveBeenCalled();
   });
 
   it("keeps the alert saved and names a refused link", async () => {

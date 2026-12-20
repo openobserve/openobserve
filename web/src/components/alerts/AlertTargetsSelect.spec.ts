@@ -313,6 +313,32 @@ describe("AlertTargetsSelect", () => {
       });
     });
 
+    it("draws the goal line under an AutoResolve row without a described destination", () => {
+      const wrapper = mount(AlertTargetsSelect, {
+        global: {
+          plugins: [i18n, store],
+          stubs: {
+            OSelect: {
+              name: "OSelect",
+              props: ["options", "dropdownStyle"],
+              template: `<div><div v-for="o in options" :key="o.value ?? o.label" class="row">
+                <slot name="option" :option="o">{{ o.label }}</slot></div></div>`,
+            },
+            OIcon: true,
+          },
+        },
+        props: {
+          ...baseProps,
+          destinationOptions: ["slack"],
+          autoResolveOptions: [
+            { label: "Scale checkout workers", value: "s-scale", detail: "Add workers on lag" },
+          ],
+        },
+      });
+      expect(select(wrapper).props("dropdownStyle")).toBeTruthy();
+      expect(wrapper.text()).toContain("Add workers on lag");
+    });
+
     it("keeps the Suggested and All headers of the destinations", () => {
       const options = select(grouped({ suggested: [{ name: "email", alertCount: 2 }] })).props(
         "options",

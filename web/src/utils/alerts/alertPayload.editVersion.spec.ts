@@ -166,15 +166,23 @@ it("sends the variables of the JSON editor as the server's map", async () => {
 describe("the JSON editor save writes the AutoResolves picked in Destinations", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  const PLAN = {
+    unlinks: [],
+    links: ["ar-1"],
+    displaced: [],
+    createsIncident: false,
+    unlinked: [],
+  };
   const picks = (selected: string[]) => ({
     selected,
-    unlinkDropped: vi.fn(async () => ["ar-old"]),
+    prepare: vi.fn(async () => PLAN),
     apply: vi.fn(async () => {}),
   });
   const noDestination = () => ({ ...editedJson(), destinations: [] });
   const lastToast = () => (toast as any).mock.calls.at(-1)[0].message;
+  const saving = { createsIncident: false, isRealTime: false };
 
-  it("unlinks before the edited alert saves and links after, by its id", async () => {
+  it("fixes the plan before the edited alert saves and writes it after, by its id", async () => {
     (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
     const autoResolvePicks = picks(["ar-1"]);
 
@@ -184,11 +192,9 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     });
 
     const order = (fn: any) => fn.mock.invocationCallOrder[0];
-    expect(autoResolvePicks.unlinkDropped).toHaveBeenCalledWith("alert-1", "org");
-    expect(order(autoResolvePicks.unlinkDropped)).toBeLessThan(
-      order(alertsService.update_by_alert_id),
-    );
-    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org", ["ar-old"]);
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("alert-1", "org", saving);
+    expect(order(autoResolvePicks.prepare)).toBeLessThan(order(alertsService.update_by_alert_id));
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org", PLAN);
     expect(lastToast()).toBe("toastMessages.alerts.alertUpdatedSuccessfully");
   });
 
@@ -199,19 +205,33 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
 
     await prepareAndSaveAlert(noDestination(), { ...context, autoResolvePicks });
 
-    expect(autoResolvePicks.unlinkDropped).not.toHaveBeenCalled();
-    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1", "org");
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("", "org", saving);
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1", "org", PLAN);
     expect(lastToast()).toBe("toastMessages.alerts.alertSavedSuccessfully");
   });
 
-  it("links none when the server refuses the alert, though the unlinks were written", async () => {
+  it("writes no plan when the server refuses the alert", async () => {
     (alertsService.update_by_alert_id as any).mockRejectedValue(new Error("refused"));
     const autoResolvePicks = picks(["ar-1"]);
 
     await prepareAndSaveAlert(editedJson(), { ...contextWith({ value: null }), autoResolvePicks });
 
-    expect(autoResolvePicks.unlinkDropped).toHaveBeenCalled();
     expect(autoResolvePicks.apply).not.toHaveBeenCalled();
+  });
+
+  it("plans for the alert the JSON holds: an incident alert, or a real-time one", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(
+      { ...editedJson(), creates_incident: true, is_real_time: "true" },
+      { ...contextWith({ value: null }), autoResolvePicks },
+    );
+
+    expect(autoResolvePicks.prepare).toHaveBeenCalledWith("alert-1", "org", {
+      createsIncident: true,
+      isRealTime: true,
+    });
   });
 
   it("still says an alert with no destination and no pick notifies nobody", async () => {
@@ -223,6 +243,43 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     });
 
     expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
+
+  it("does not count the picks of an alert the JSON makes real-time as a target", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+
+    await prepareAndSaveAlert(
+      { ...noDestination(), is_real_time: "true" },
+      { ...contextWith({ value: null }), autoResolvePicks: picks(["ar-1"]) },
+    );
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
+});
+
+describe("the JSON editor save asks for recovery only with someone to tell", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  it.each([
+    ["no destination", [], false],
+    ["a destination", ["email"], true],
+  ])("with %s", async (_what, destinations, sent) => {
+    await prepareAndSaveAlert(
+      {
+        ...editedJson(),
+        destinations,
+        notify_on_recovery: true,
+        recovery_destinations: ["email"],
+      },
+      contextWith({ value: null }),
+    );
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.notify_on_recovery).toBe(sent);
+    expect(payload.recovery_destinations).toEqual(sent ? ["email"] : []);
   });
 });
 

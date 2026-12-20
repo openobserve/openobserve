@@ -79,7 +79,12 @@ export function useAlertListAutoResolve(
     (alertId ? (byAlert.value.get(alertId) ?? NONE) : NONE).map((saved) => saved.name);
 
   return reactive({
+    /** AutoResolve is on for this build and org, whatever the list answered. */
+    enabled,
+    refused,
     shown,
+    /** The list was read, so a saved AutoResolve absent from it is not linked. */
+    loaded: computed(() => shown.value && list.data.value !== undefined),
     drawer,
     /** Every saved AutoResolve of the org; none while the list draws nothing of them. */
     listed: computed(() => (shown.value ? (list.data.value ?? NONE) : NONE)),

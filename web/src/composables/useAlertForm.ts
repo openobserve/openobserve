@@ -2166,7 +2166,9 @@ export function useAlertForm(
     })();
     const target = saveTargetNow();
     const savedDraft = autoObserveDraft.value ? prefillMeta.value : null;
-    if (parsed && blockSilentDraft(withAutoResolves(parsed))) return;
+    // A real-time alert starts no AutoResolve, so its picks are never written.
+    const realTime = parsed?.is_real_time === true || parsed?.is_real_time === "true";
+    if (parsed && blockSilentDraft(realTime ? parsed : withAutoResolves(parsed))) return;
     if (parsed && (await blockAddedDraft(parsed, target))) return;
     if (!props.isUpdated && blockMovedSave(target)) return;
     const saveContext: SaveAlertContext = {
@@ -2890,7 +2892,7 @@ export function useAlertForm(
 
     if (beingUpdated.value) {
       const saveOrg = store.state.selectedOrganization.identifier;
-      const unlinked = await autoResolvePicks.unlinkDropped(String(payload.id), saveOrg);
+      const plan = await autoResolvePicks.prepare(String(payload.id), saveOrg);
       callAlert = alertsService.update_by_alert_id(
         saveOrg,
         payload,
@@ -2904,7 +2906,7 @@ export function useAlertForm(
         .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
-          await autoResolvePicks.apply(String(payload.id), saveOrg, unlinked);
+          await autoResolvePicks.apply(String(payload.id), saveOrg, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2939,13 +2941,14 @@ export function useAlertForm(
         return false;
       }
       payload.folder_id = target.folder;
+      const plan = await autoResolvePicks.prepare("", target.org);
       callAlert = alertsService.create_by_alert_id(target.org, payload, target.folder);
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
         .then(async (res: { data: any }) => {
           invalidateSiemDetections();
-          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id), target.org);
+          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id), target.org, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();

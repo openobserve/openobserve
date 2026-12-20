@@ -5433,18 +5433,22 @@ describe("AddAlert (OForm owner)", () => {
           expect(wrapper.emitted("update:list")).toBeTruthy();
         });
 
-        it("leaves the dropped one unlinked and links nothing when the update is refused", async () => {
+        it("changes no link when the update of an alert opening no incidents is refused", async () => {
           vi.mocked(alertsService.update_by_alert_id).mockRejectedValueOnce({
             response: { status: 400, data: { message: "Refused." } },
           });
-          await mountSaved();
+          await loadSaved();
+          seedValidScheduled(wrapper.vm.form);
+          picks().pick(["s1"]);
+          await flushPromises();
 
           await wrapper.vm.form.handleSubmit();
           await flushPromises();
 
-          expect(autoresolveService.removeSavedTrigger).toHaveBeenCalledTimes(1);
+          expect(autoresolveService.removeSavedTrigger).not.toHaveBeenCalled();
           expect(autoresolveService.addSavedTrigger).not.toHaveBeenCalled();
           expect(wrapper.emitted("update:list")).toBeFalsy();
+          expect(picks().changed).toBe(true);
         });
       });
 

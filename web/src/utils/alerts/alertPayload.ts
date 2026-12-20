@@ -11,11 +11,15 @@ import {
   transformFEToBE,
 } from "./alertDataTransforms";
 import { isServerCron } from "./scheduleOverlap";
-import { hasDeliveryTarget } from "./deliveryTarget";
+import { hasDeliveryTarget, hasNotificationTarget } from "./deliveryTarget";
 import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
+import type {
+  AlertAutoResolvePickTarget,
+  AlertAutoResolvePlan,
+} from "@/components/alerts/useAlertAutoResolvePicks";
 
 export interface PayloadFormData {
   name: string;
@@ -105,11 +109,15 @@ export interface SaveAlertContext {
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
-  /** The AutoResolves picked in Destinations: unlinks written before the alert saves, links after. */
+  /** The AutoResolves picked in Destinations: a plan fixed before the alert save, written after it. */
   autoResolvePicks?: {
     selected: readonly string[];
-    unlinkDropped: (alertId: string, org: string) => Promise<string[]>;
-    apply: (alertId: string, org: string, unlinked?: readonly string[]) => Promise<void>;
+    prepare: (
+      alertId: string,
+      org: string,
+      saving: Pick<AlertAutoResolvePickTarget, "createsIncident" | "isRealTime">,
+    ) => Promise<AlertAutoResolvePlan>;
+    apply: (alertId: string, org: string, plan: AlertAutoResolvePlan) => Promise<void>;
   };
 }
 
@@ -235,7 +243,9 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   payload.keep_firing_for = payload.is_real_time
     ? 0
     : parseInt(formData.keep_firing_for as any, 10) || 0;
-  payload.notify_on_recovery = payload.is_real_time ? false : !!formData.notify_on_recovery;
+  // An AutoResolve receives no recovery message, so recovery needs a destination or on-call team.
+  payload.notify_on_recovery =
+    !payload.is_real_time && hasNotificationTarget(payload) && !!formData.notify_on_recovery;
   // The API refuses the switch on a realtime alert, which keeps no state to compare against.
   payload.suppress_repeats = payload.is_real_time ? false : !!formData.suppress_repeats;
   // Dropped with the switch off, or the API refuses a list nothing would use.
@@ -504,6 +514,10 @@ export const prepareAndSaveAlert = async (
 
   // Convert string boolean to actual boolean
   payload.is_real_time = payload.is_real_time === "true" || payload.is_real_time === true;
+  if (!hasNotificationTarget(payload)) {
+    payload.notify_on_recovery = false;
+    payload.recovery_destinations = [];
+  }
 
   // Handle VRL function encoding if present
   if (payload.query_condition.vrl_function) {
@@ -528,7 +542,14 @@ export const prepareAndSaveAlert = async (
 
   const { autoResolvePicks } = context;
   const saveOrg = store.state.selectedOrganization.identifier;
-  const reachesTarget = hasDeliveryTarget({ ...payload, autoresolves: autoResolvePicks?.selected });
+  const saving = {
+    createsIncident: payload.creates_incident === true,
+    isRealTime: payload.is_real_time,
+  };
+  const reachesTarget = hasDeliveryTarget({
+    ...payload,
+    autoresolves: payload.is_real_time ? [] : autoResolvePicks?.selected,
+  });
 
   try {
     const dismiss = toast({
@@ -538,7 +559,7 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
-      const unlinked = (await autoResolvePicks?.unlinkDropped(String(payload.id), saveOrg)) ?? [];
+      const plan = await autoResolvePicks?.prepare(String(payload.id), saveOrg, saving);
       const res = await alertsService.update_by_alert_id(
         saveOrg,
         payload,
@@ -546,7 +567,7 @@ export const prepareAndSaveAlert = async (
         context.editVersion?.value,
       );
       if (context.editVersion) context.editVersion.value = versionAfterSave(res);
-      await autoResolvePicks?.apply(String(payload.id), saveOrg, unlinked);
+      if (plan) await autoResolvePicks?.apply(String(payload.id), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
@@ -555,8 +576,9 @@ export const prepareAndSaveAlert = async (
           : t("alerts.messages.alertUpdatedNoDestination"),
       });
     } else {
+      const plan = await autoResolvePicks?.prepare("", saveOrg, saving);
       const res = await alertsService.create_by_alert_id(saveOrg, payload, activeFolderId.value);
-      if (res?.data?.id) await autoResolvePicks?.apply(String(res.data.id), saveOrg);
+      if (plan && res?.data?.id) await autoResolvePicks?.apply(String(res.data.id), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",

@@ -270,15 +270,13 @@ const submit = async () => {
   const saveOrg = org.value;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
-    const unlinked = props.alertId
-      ? await autoResolvePicks.unlinkDropped(props.alertId, saveOrg)
-      : [];
+    const plan = await autoResolvePicks.prepare(props.alertId ?? "", saveOrg);
     const res = await saveAlert.mutateAsync({
       payload: body,
       version: editVersionOf(existing.value),
     });
     const savedId = props.alertId || res?.data?.id;
-    if (savedId) await autoResolvePicks.apply(String(savedId), saveOrg, unlinked);
+    if (savedId) await autoResolvePicks.apply(String(savedId), saveOrg, plan);
     emit("saved");
   } catch (e: any) {
     if (isEditConflict(e)) {
@@ -288,7 +286,7 @@ const submit = async () => {
         timeout: 0,
         action: {
           label: t("alerts.messages.reloadAlert"),
-          handler: () => void loadAlert(),
+          handler: () => void reloadAlert(),
           dataTest: "slo-alert-edit-conflict-reload-btn",
         },
       });
@@ -325,8 +323,8 @@ function snapWindow(secs: number): number {
 
 // A failed load must NOT leave an empty create form behind: saving from one
 // would make a second alert rather than editing the first.
-const loadAlert = async () => {
-  if (!props.alertId) return;
+const loadAlert = async (): Promise<boolean> => {
+  if (!props.alertId) return false;
   try {
     const res = await alertsService.get_by_alert_id(org.value, props.alertId);
     const alert = res.data;
@@ -341,11 +339,18 @@ const loadAlert = async () => {
     for (const key of Object.keys(form.condition)) delete form.condition[key];
     Object.assign(form.condition, freshCondition(), alert.query_condition?.slo_condition ?? {});
     nameIsUserEdited.value = true;
+    return true;
   } catch (e: any) {
     emit("load-error", e?.response?.data?.message || t("alerts.loadFailed"));
+    return false;
   } finally {
     nameFieldReady.value = true;
   }
+};
+
+// The picks were made against the copy the server refused, so they go with it.
+const reloadAlert = async () => {
+  if (await loadAlert()) autoResolvePicks.discard();
 };
 
 onMounted(async () => {
