@@ -9,7 +9,10 @@ const str = (key, v) => ({ key, value: { stringValue: v } });
 const int = (key, v) => ({ key, value: { intValue: String(v) } });
 
 async function isEnterpriseBuild() {
-  const cfg = await (await sessionFetch(`${BASE}/api/${orgIdentifier()}/config`, { headers: getAuthHeaders() })).json().catch(() => ({}));
+  const res = await sessionFetch(`${BASE}/api/${orgIdentifier()}/config`, { headers: getAuthHeaders() });
+  // A failed probe must fail the test, not read as "not enterprise" and skip it.
+  if (res.status !== 200) throw new Error(`GET /api/${orgIdentifier()}/config -> ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const cfg = await res.json();
   // Cloud builds carry the enterprise features but report their own build type.
   return cfg.build_type === 'enterprise' || cfg.build_type === 'cloud';
 }
@@ -159,8 +162,10 @@ async function findPromptByName(name) {
   return (body.list || body.prompts || body || []).find?.((p) => p.name === name) || null;
 }
 
+// Prompts have no DELETE route; archive is the only way to remove one.
 async function archivePrompt(entityId) {
-  await sessionFetch(`${BASE}/api/${orgIdentifier()}/prompts/${entityId}/archive`, { method: 'POST', headers: getAuthHeaders() }).catch(() => {});
+  const res = await sessionFetch(`${BASE}/api/${orgIdentifier()}/prompts/${entityId}/archive`, { method: 'POST', headers: getAuthHeaders() });
+  if (!res.ok) throw new Error(`archive prompt ${entityId} -> ${res.status}: ${(await res.text()).slice(0, 200)}`);
 }
 
 module.exports = {

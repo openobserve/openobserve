@@ -28,6 +28,8 @@ test.describe("Logs schema prefetch keeps a URL stream name inside the streams A
       page.on("request", (request) =>
         paths.push(new URL(request.url()).pathname),
       );
+      // A regression must fail this test without logging out the session other workers share; an aborted request is still recorded.
+      await page.route("**/config/logout", (route) => route.abort());
 
       // Pre-fix the browser resolved the dot segments, so the prefetch landed on /config/logout instead.
       const prefetch = page.waitForRequest((request) => {

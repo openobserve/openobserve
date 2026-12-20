@@ -462,8 +462,11 @@ const sweepDashboardFolders = async (page, prefix) => {
  * stable, so a tab that then fails to render is a genuine failure.
  */
 const rbacEnabled = async (page) => {
-    const { status } = await req(page, 'GET', '/roles');
-    return status < 400;
+    const { status, body } = await req(page, 'GET', '/roles');
+    // The community build answers 403 "Not Supported"; any other error, including a permission 403, is a real failure.
+    if (status === 403 && body?.message === 'Not Supported') return false;
+    if (status >= 400) throw new Error(`GET /roles failed with HTTP ${status}: ${JSON.stringify(body)}`);
+    return true;
 };
 
 const grantsFor = (types) => types.flatMap((type) => ['AllowList', 'AllowGet'].map((permission) => ({ object: `${type}:_all_${org()}`, permission })));

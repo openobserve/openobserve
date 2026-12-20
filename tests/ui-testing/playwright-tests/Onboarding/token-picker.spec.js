@@ -7,18 +7,32 @@ const baseUrl = () => process.env.ZO_BASE_URL.replace(/\/$/, '');
 
 test.describe('Code block token link opens the header token picker', () => {
     test.describe.configure({ mode: 'serial' });
-    const tokenName = `e2e_tp_${Date.now()}`;
+    // Tokens have no DELETE route, so one fixed name is reused and re-enabled rather than one left per run.
+    const tokenName = 'e2e_tp_picker';
     let tokenValue = '';
 
     test.beforeAll(async ({ request }) => {
         const orgId = getOrgIdentifier();
-        const res = await request.post(`${baseUrl()}/api/${orgId}/ingestion-tokens`, {
+        const tokensUrl = `${baseUrl()}/api/${orgId}/ingestion-tokens`;
+        const res = await request.post(tokensUrl, {
             headers: getAuthHeaders(),
             data: { name: tokenName, description: 'token picker e2e' },
         });
-        expect(res.ok()).toBeTruthy();
-        const body = await res.json();
-        tokenValue = body?.data?.token ?? '';
+        if (res.ok()) {
+            tokenValue = (await res.json())?.data?.token ?? '';
+        } else {
+            const createBody = await res.text();
+            expect(createBody, `create ${tokenName} answered HTTP ${res.status()}`).toMatch(/already exists/);
+            const enable = await request.patch(`${tokensUrl}/${encodeURIComponent(tokenName)}`, {
+                headers: getAuthHeaders(),
+                data: { enabled: true },
+            });
+            expect(enable.ok(), `re-enable ${tokenName} answered HTTP ${enable.status()}`).toBeTruthy();
+            const list = await request.get(tokensUrl, { headers: getAuthHeaders() });
+            expect(list.ok(), `list ingestion tokens answered HTTP ${list.status()}`).toBeTruthy();
+            const tokens = (await list.json())?.data ?? [];
+            tokenValue = tokens.find((t) => t?.name === tokenName)?.token ?? '';
+        }
         expect(tokenValue).not.toBe('');
     });
 

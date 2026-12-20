@@ -14,7 +14,8 @@ const { getUserEmail } = require('../utils/cloud-auth.js');
 
 const ROOT = getUserEmail();
 
-test.describe.configure({ mode: 'serial' });
+// Each test seeds its own alert and stream, so the scheduler waits overlap across workers.
+test.describe.configure({ mode: 'parallel' });
 
 test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts', '@alerts-ack', '@P1'] }, () => {
   let pm;

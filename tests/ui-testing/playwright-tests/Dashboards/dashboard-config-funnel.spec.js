@@ -13,6 +13,7 @@ import {
   setupFunnelPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // The e2e_automate namespaces have clearly different log counts, so stage order is observable on the chart.
 const STAGE_FIELD = "kubernetes_namespace_name";
@@ -37,6 +38,14 @@ const DRILLDOWN_NAME = "Stage Drilldown";
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Funnel Settings", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
@@ -50,7 +59,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });
       await actions.waitForChartToRender();
@@ -95,7 +104,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });
       await actions.waitForFunnel();
@@ -150,7 +159,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });
       await actions.waitForFunnel();
@@ -196,7 +205,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
 
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });
@@ -238,7 +247,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       // No stage field: the empty well asks for one label field and the panel will not save.
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: null });
@@ -284,7 +293,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
       const pm = new PageManager(page);
       const configs = pm.dashboardPanelConfigs;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });
       await actions.waitForFunnel();
@@ -321,7 +330,7 @@ test.describe("ConfigPanel — Funnel Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardDrilldown.stubDrilldownHost(DRILLDOWN_HOST);
       await setupFunnelPanelWithConfig(page, pm, dashboardName, { stageField: STAGE_FIELD });

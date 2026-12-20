@@ -24,6 +24,7 @@
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 const PageManager = require('../../pages/page-manager.js');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const {
@@ -54,7 +55,6 @@ const {
 } = require('../utils/oncall-seed-ext.js');
 
 const PREFIX = 'e2e_oncall_teams';
-const ROOT_EMAIL = process.env.ZO_ROOT_USER_EMAIL;
 
 /** Names are scoped to the WORKER, not just the spec — see the docblock. */
 const workerPrefix = (testInfo) => `${PREFIX}_w${testInfo.workerIndex}`;
@@ -319,7 +319,7 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
     await pm.oncallTeamsPage.fillTeamName(name);
     await expect(pm.oncallTeamsPage.getDrawerSave(), 'a team with nobody on it cannot be created').toBeDisabled();
     await expect(pm.oncallTeamsPage.getFormMembers()).toContainText('Add at least one person');
-    await pm.oncallTeamsPage.pickFormMembers([ROOT_EMAIL]);
+    await pm.oncallTeamsPage.pickFormMembers([getUserEmail()]);
     await pm.oncallTeamsPage.saveDrawer();
     await expect(pm.oncallTeamsPage.getFormDrawer()).toBeHidden({ timeout: 30000 });
     await expect(page, 'create must open the new team')
@@ -342,12 +342,12 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
     expect(Array.isArray(members), 'the members endpoint must have answered with a list')
       .toBe(true);
     expect(members.map((m) => m.user_email), 'declining the offer must add nobody but the person picked')
-      .toEqual([ROOT_EMAIL]);
+      .toEqual([getUserEmail()]);
 
     const slots = await whoIsOnCall(page, teamId);
     expect(Array.isArray(slots), 'the on-call endpoint must have answered with a list').toBe(true);
     expect(slots.map((s) => s.user_email), 'and only the person picked is put on call')
-      .toEqual([ROOT_EMAIL]);
+      .toEqual([getUserEmail()]);
   });
 
   /**

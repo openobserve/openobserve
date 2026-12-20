@@ -13,7 +13,8 @@ const {
 const SYSTEM = 'system@openobserve.ai';
 const HOUR_US = 3600 * 1e6;
 
-test.describe.configure({ mode: 'serial' });
+// Each test seeds its own alert and stream, so the scheduler waits overlap across workers.
+test.describe.configure({ mode: 'parallel' });
 
 test.describe('Quick Mute from an alert', { tag: ['@alerts', '@alerts-mute', '@P1'] }, () => {
   let pm;
@@ -122,7 +123,10 @@ test.describe('Quick Mute from an alert', { tag: ['@alerts', '@alerts-mute', '@P
     const chip = (await listItem(page, multi.name)).active_downtime;
     expect(chip.end_on_clear).toEqual({ alert_id: multi.id, group_key: key });
 
+    const active = await downtime(page, chip.id);
     await ack.openDowntimes();
+    // Other workers' live downtimes can push this row off the first page.
+    await pm.downtimesPage.search(active.name);
     await expect(ack.downtimeCell(chip.id, 'schedule')).toContainText('Until it clears');
     await expect(ack.downtimeCell(chip.id, 'schedule')).toContainText('24 h at most');
     await expect(ack.downtimeCell(chip.id, 'when')).toContainText('ends when it clears');

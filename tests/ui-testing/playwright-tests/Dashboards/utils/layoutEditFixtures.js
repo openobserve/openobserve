@@ -95,6 +95,14 @@ async function getSavedLayouts(dashboardId) {
   return layouts;
 }
 
+async function deleteLayoutDashboard(dashboardId) {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards/${dashboardId}?folder=default`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok && res.status !== 404) throw new Error(`delete dashboard ${dashboardId} -> ${res.status}: ${await res.text()}`);
+}
+
 function trackDashboardPuts(page) {
   const state = { count: 0 };
   page.on("request", (req) => {
@@ -108,6 +116,7 @@ module.exports = {
   PANEL_B,
   SECOND_TAB_ID,
   createLayoutDashboard,
+  deleteLayoutDashboard,
   getSavedLayouts,
   trackDashboardPuts,
 };

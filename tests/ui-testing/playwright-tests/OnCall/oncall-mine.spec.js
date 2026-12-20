@@ -34,6 +34,7 @@
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 const PageManager = require('../../pages/page-manager.js');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const {
@@ -135,7 +136,7 @@ test.describe('On-call — my duty, my inbox, my history', {
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_duty`);
     const STAFFED_ROTATION = 'Primary';
-    const me = process.env.ZO_ROOT_USER_EMAIL;
+    const me = getUserEmail();
     expect(me, 'the suite runs as a real identity and the duty list is keyed on it').toBeTruthy();
 
     // One team that resolves and puts the caller on call.
@@ -233,7 +234,7 @@ test.describe('On-call — my duty, my inbox, my history', {
     // One real firing plus ingestion; the 180s default is not enough.
     test.setTimeout(420_000);
     const prefix = uniqueName(`${workerPrefix(testInfo)}_inbox`);
-    const me = process.env.ZO_ROOT_USER_EMAIL;
+    const me = getUserEmail();
     const team = await createTeam(page, { name: `${prefix}_team`, timezone: 'UTC', members: [me] });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',

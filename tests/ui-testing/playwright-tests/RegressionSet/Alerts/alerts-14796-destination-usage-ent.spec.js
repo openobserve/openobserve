@@ -38,7 +38,7 @@ test.describe('Enterprise consumers of the destination delete guard testcases', 
   let createdDestinations = [];
   // Each entry is a { url } the afterEach DELETEs before the destinations it holds.
   let createdConsumers = [];
-  // Streams ingested as anomaly-detection fixtures; deleted in afterEach.
+  // Streams ingested as anomaly-detection or pipeline-source fixtures; deleted in afterEach.
   let createdStreams = [];
 
   test.beforeEach(async ({ page }, testInfo) => {
@@ -78,8 +78,9 @@ test.describe('Enterprise consumers of the destination delete guard testcases', 
   async function seedDestination(page, prefix, module = 'alert') {
     const { v1 } = urls();
     const destinationName = uniq(`${prefix}_dest`);
+    // The save-time SSRF guard refuses loopback, so this is a public reserved host nothing here ever delivers to.
     const body = {
-      name: destinationName, url: 'http://127.0.0.1:1/never-called',
+      name: destinationName, url: 'https://example.com/e2e_14796_never_called',
       method: 'post', type: 'http',
     };
     if (module === 'alert') {
@@ -114,7 +115,11 @@ test.describe('Enterprise consumers of the destination delete guard testcases', 
     const destinationName = await seedDestination(page, prefix, 'pipeline');
 
     const pipelineName = uniq(`${prefix}_pipeline`);
-    const stream = 'alerts_p0_stream';
+    // Its own source stream: a realtime pipeline on the shared fixture stream would forward every other spec's writes.
+    const stream = uniq(`${prefix}_src`);
+    createdStreams.push(stream);
+    const ingestRes = await api(page, 'post', `${urls().ingest}/${stream}/_json`, [{ level: 'info', latency: 10 }]);
+    expect(ingestRes.status(), await ingestRes.text()).toBe(200);
     const pipeRes = await api(page, 'post', `${v1}/pipelines`, {
       name: pipelineName, description: '', org, enabled: true,
       source: { source_type: 'realtime', org_id: org, stream_name: stream, stream_type: 'logs' },

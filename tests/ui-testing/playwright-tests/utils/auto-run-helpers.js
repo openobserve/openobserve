@@ -201,6 +201,13 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
   }
 }
 
+/** Like deleteStreamOrFail, but a 404 (the test never got as far as creating the stream) counts as already clean. */
+async function deleteStreamIfPresent(request, org, stream, type = "logs") {
+  const response = await request.delete(`${apiBase()}/api/${org}/streams/${stream}?type=${type}`, { headers: getAuthHeaders() });
+  if (response.status() === 200 || response.status() === 404) return;
+  throw new Error(`deleting ${type} stream ${stream} failed: ${response.status()} ${await response.text()}`);
+}
+
 async function deleteSavedViewOrFail(request, org, viewId) {
   const response = await request.delete(`${apiBase()}/api/${org}/savedviews/${viewId}`, {
     headers: getAuthHeaders(),
@@ -306,6 +313,7 @@ function chartTotal(hits) {
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  deleteStreamIfPresent,
   deleteSavedViewOrFail,
   createShortUrl,
   yesterdayAtUs,

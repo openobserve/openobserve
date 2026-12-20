@@ -17,11 +17,13 @@ const LISTS = {
     table: '[data-test="pipeline-list-table"]',
     card: (key) => `[data-test="pipeline-summary-${key}"]`,
     rowName: (name) => `[data-test="pipeline-list-name-cell-${name}"]`,
+    refresh: '[data-test="pipeline-list-refresh-btn"]',
   },
   publicLinks: {
     table: '[data-test="dashboards-public-links-table"]',
     card: (key) => `[data-test="dashboards-public-links-summary-${key}"]`,
     rowName: (id) => `[data-test="dashboards-public-links-${id}-name"]`,
+    refresh: '[data-test="dashboards-public-links-refresh-btn"]',
   },
 };
 
@@ -58,6 +60,11 @@ export class QuickFilterCardsPage {
     await this.page.locator('[data-test="alert-list-search-input-field"]').fill(text);
   }
 
+  /** Narrow the public links table to links whose name, slug or dashboard contains `text`; the cards keep counting the org. */
+  async searchPublicLinks(text) {
+    await this.page.locator('[data-test="dashboards-public-links-search-field"]').fill(text);
+  }
+
   async expectAlertsNoFiringEmptyState() {
     await expect(this.page.locator('[data-test="alert-list-empty-no-firing"]')).toBeVisible({ timeout: 30000 });
   }
@@ -77,6 +84,28 @@ export class QuickFilterCardsPage {
       new RegExp(`^\\s*${count}\\s*$`),
       { timeout: 30000 },
     );
+  }
+
+  /** Every card in `keys` read from the same render, as numbers; an empty list's dash reads as NaN. */
+  async readCardCounts(list, keys) {
+    await expect(this.card(list, keys[0]).locator('[data-test="o-stat-card-value"]')).toBeVisible({ timeout: 30000 });
+    const counts = {};
+    for (const key of keys) {
+      const text = await this.card(list, key).locator('[data-test="o-stat-card-value"]').innerText();
+      counts[key] = Number(text.replace(/[^\d]/g, '') || NaN);
+    }
+    return counts;
+  }
+
+  /** Each card in `keys` equals `readExpected()`'s count; a mismatch refetches the list and retries, since other shards write to the same org. */
+  async expectCardsMatch(list, keys, readExpected, timeout = 60000) {
+    await expect.poll(async () => {
+      const expected = await readExpected();
+      const shown = await this.readCardCounts(list, keys);
+      const mismatches = keys.filter((key) => shown[key] !== expected[key]).map((key) => `${key}: card ${shown[key]}, API ${expected[key]}`);
+      if (mismatches.length) await this.page.locator(LISTS[list].refresh).click();
+      return mismatches;
+    }, { message: `${list} cards match the API counts`, timeout, intervals: [2000, 3000, 5000] }).toEqual([]);
   }
 
   async clickCard(list, key) {

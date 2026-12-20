@@ -55,6 +55,7 @@ test.describe('PromQL editor opened from a dashboard panel alert (ENT#834, ENT#8
     await dialog.openFromDashboardPanel(process.env.ZO_BASE_URL, orgId(), dashboardId);
     await dialog.expectEditorText(PROMQL);
     const before = await dialog.measureEditor();
+    testLogger.info('PromQL editor before the wheel', before);
 
     await dialog.wheelOverEditor(10, 2000);
     // Pre-fix the editor kept growing after the wheel stopped, so it must hold its size over consecutive reads.

@@ -3226,6 +3226,23 @@ export class TracesPage {
     return await this.page.locator(`${this.searchResultList} [data-test="trace-row-operation-name"]`).allInnerTexts();
   }
 
+  /** Resolves once the traces page has fetched `orgId`'s stream list, i.e. the app has entered that org. */
+  waitForOrgStreamList(orgId, timeout = 30000) {
+    return this.page.waitForResponse((res) => new URL(res.url()).pathname.startsWith(`/api/${orgId}/streams`), { timeout });
+  }
+
+  /** Wait until the result area stops loading and shows the no-stream card, the not-found text or rows. */
+  async expectResultAreaSettled(timeout = 30000) {
+    const state = async () => {
+      if (await this.page.locator('[data-test="traces-search-loading"]').count()) return 'loading';
+      if (await this.page.locator(this.tracesNoStreamCard).isVisible()) return 'no-stream';
+      if (await this.page.locator(this.resultNotFoundText).isVisible()) return 'not-found';
+      if (await this.page.locator(this.searchResultItem).count()) return 'rows';
+      return 'blank';
+    };
+    await expect.poll(state, { timeout, message: 'the trace result area must settle after loading' }).toMatch(/^(no-stream|not-found|rows)$/);
+  }
+
   async getResultSpanStatuses() {
     return await this.page.locator(`${this.searchResultList} [data-test="span-row-status-pill"]`).allInnerTexts();
   }

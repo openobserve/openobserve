@@ -3,18 +3,69 @@
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
+const { generateHexId } = require('../utils/trace-ingestion.js');
+const { stringAttr, ingestOtlpTraces, waitForSearch, deleteStream } = require('../utils/traces-api.js');
+
+// Each service gets distinct operations so the panel's Operations table has rows to show.
+function catalogPayload(services) {
+  const nowNs = BigInt(Date.now()) * 1000000n;
+  return {
+    resourceSpans: services.map((service) => ({
+      resource: { attributes: [stringAttr('service.name', service)] },
+      scopeSpans: [{
+        scope: { name: 'e2e-sg-side-panel' },
+        spans: ['GET /orders', 'POST /orders', 'GET /health'].map((name, j) => {
+          const start = nowNs - BigInt(j + 1) * 1000000000n;
+          return {
+            traceId: generateHexId(16),
+            spanId: generateHexId(8),
+            name,
+            kind: 2,
+            startTimeUnixNano: String(start),
+            endTimeUnixNano: String(start + 20000000n),
+            attributes: [],
+            status: { code: 1 },
+          };
+        }),
+      }],
+    })),
+  };
+}
 
 test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  const runId = generateHexId(4);
+  const stream = `e2e_sg_side_panel_${runId}`;
+  const services = [`e2esgpanel${runId}-a`, `e2esgpanel${runId}-b`];
+
+  // The spec seeds its own two-service stream so it never depends on shared traces or skips on an empty org.
+  test.beforeAll(async ({ request }) => {
+    await ingestOtlpTraces(request, stream, catalogPayload(services), { message: 'Precondition: side-panel services must ingest' });
+    await waitForSearch(request, `SELECT COUNT(DISTINCT service_name) AS services FROM "${stream}"`, {
+      size: 1,
+      pick: (search) => (search.hits[0] || {}).services,
+      expected: services.length,
+      message: 'both seeded services must be searchable',
+    });
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStream(request, stream);
+  });
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
 
-    await pm.servicesCatalogPage.navigate('7d');
+    await pm.tracesPage.navigateToTracesUrlWithStream(stream);
+    await pm.tracesPage.navigateToServicesViaTab();
     await pm.servicesCatalogPage.waitForLoad();
+    await expect.poll(() => pm.servicesCatalogPage.getVisibleServiceNames(), {
+      timeout: 30000,
+      message: 'the catalog must list both seeded services',
+    }).toEqual(expect.arrayContaining(services));
     testLogger.info('Navigated to services catalog tab');
   });
 
@@ -27,8 +78,6 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying side panel opens non-modally ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — row click requires data');
 
     const firstService = await pm.servicesCatalogPage.getFirstServiceName();
     testLogger.info(`Clicking service: ${firstService}`);
@@ -46,11 +95,8 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying outside click keeps panel open + behind page interactive ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — outside click requires data');
 
     const names = await pm.servicesCatalogPage.getVisibleServiceNames();
-    test.skip(names.length < 2, `need ≥2 services to test behind-page interactivity, got ${names.length}`);
     const firstService = names[0];
     const secondService = names[1];
 
@@ -73,11 +119,8 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying close/reopen lifecycle ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — close/reopen requires data');
 
     const names = await pm.servicesCatalogPage.getVisibleServiceNames();
-    test.skip(names.length < 2, `need ≥2 services to reopen on a different service, got ${names.length}`);
     const firstService = names[0];
     const secondService = names[1];
 
@@ -99,8 +142,6 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying Escape closes the panel ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — Escape requires data');
 
     const firstService = await pm.servicesCatalogPage.getFirstServiceName();
     await pm.servicesCatalogPage.clickServiceRow(firstService);
@@ -117,8 +158,6 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying RED charts + operations table ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — panel content requires data');
 
     const firstService = await pm.servicesCatalogPage.getFirstServiceName();
     await pm.servicesCatalogPage.clickServiceRow(firstService);
@@ -146,8 +185,6 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying Metrics tab resolves ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — metrics tab requires data');
 
     const firstService = await pm.servicesCatalogPage.getFirstServiceName();
     await pm.servicesCatalogPage.clickServiceRow(firstService);
@@ -171,8 +208,6 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying View Related → Traces ===');
 
-    const hasEmpty = await pm.servicesCatalogPage.isEmptyStateVisible();
-    test.skip(hasEmpty, 'no services in this environment — View Related requires data');
 
     const firstService = await pm.servicesCatalogPage.getFirstServiceName();
     await pm.servicesCatalogPage.clickServiceRow(firstService);

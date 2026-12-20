@@ -3,14 +3,16 @@ const testLogger = require('./test-logger.js');
 // Short enough that a few calls inside one hook stay well under the 300 s CI timeout, long enough to ride out a brief breaker trip.
 const BACKOFF_MS = [5000, 10000, 15000, 20000];
 const INGEST_RETRY_BUDGET_MS = BACKOFF_MS.reduce((total, ms) => total + ms, 0);
+// Alpha's ingest proxy has answered 503 "upstream connect error" for several minutes at a time.
+const INGEST_OUTAGE_BUDGET_MS = 3 * 60 * 1000;
 // Only answers that prove nothing was stored: a 502/504 or a dropped connection may follow a write, and a resend would double the rows.
 const RETRY_STATUSES = new Set([429, 503]);
 const NOT_SENT_ERROR = /ECONNREFUSED|EAI_AGAIN/;
 
-/** Re-sends an ingest request on 429/503 or a refused connection and returns the last response unread; `deadline` (epoch ms) shares one budget across calls. */
+/** Re-sends an ingest request on 429/503 or a refused connection and returns the last response unread; a finite `deadline` (epoch ms) shares one budget across calls and keeps retrying at the last backoff until it passes. */
 async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity } = {}) {
   for (let attempt = 1; ; attempt++) {
-    const waitMs = BACKOFF_MS[attempt - 1];
+    const waitMs = BACKOFF_MS[attempt - 1] ?? (Number.isFinite(deadline) ? BACKOFF_MS.at(-1) : undefined);
     const canRetry = () => waitMs !== undefined && Date.now() + waitMs <= deadline;
     let response;
     try {
@@ -33,4 +35,4 @@ async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity } =
   }
 }
 
-module.exports = { ingestWithRetry, INGEST_RETRY_BUDGET_MS };
+module.exports = { ingestWithRetry, INGEST_RETRY_BUDGET_MS, INGEST_OUTAGE_BUDGET_MS };

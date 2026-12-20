@@ -26,7 +26,9 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const PageManager = require('../../pages/page-manager.js');
 const { openNavFlyoutChild } = require('../../pages/commonActions.js');
 const testLogger = require('../utils/test-logger.js');
-const { isCloudEnvironment } = require('../utils/cloud-auth.js');
+const { isCloudEnvironment, getAuthHeaders, getUserEmail } = require('../utils/cloud-auth.js');
+const { ingestBase } = require('../utils/ingest-url.js');
+const { ingestWithRetry, INGEST_OUTAGE_BUDGET_MS } = require('../utils/ingest-retry.js');
 const {
     ns, req, listRoles, createRole, setRolePerms, getPerms, makeTracker, uniq, org, rbacEnabled,
     createDashboardFolder, createDashboardIn,
@@ -90,9 +92,11 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
             fid = made.folder(await createDashboardFolder(page, F_OBJ));
             await createDashboardIn(page, fid, `${NS}_o_dash`);
 
-            await req(page, 'POST', `/${S_LOG}/_json`, [
-                { _timestamp: Date.now() * 1000, level: 'info', msg: 'object format seed' },
-            ]);
+            const ingest = await ingestWithRetry(() => page.request.post(
+                `${ingestBase(process.env.ZO_BASE_URL)}/api/${org()}/${S_LOG}/_json`,
+                { headers: getAuthHeaders(), data: [{ _timestamp: Date.now() * 1000, level: 'info', msg: 'object format seed' }] },
+            ), { label: `ingest ${S_LOG}`, deadline: Date.now() + INGEST_OUTAGE_BUDGET_MS });
+            expect(ingest.status(), `seed ingest into ${S_LOG}: ${await ingest.text()}`).toBe(200);
             await expect
                 .poll(async () => (await req(page, 'GET', `/streams/${S_LOG}/schema?type=logs`)).status,
                     { timeout: isCloudEnvironment() ? 60000 : 30000, intervals: [500, 1000, 2000] })

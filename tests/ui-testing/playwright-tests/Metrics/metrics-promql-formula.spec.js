@@ -33,6 +33,12 @@ async function typeIntoCurrentTab(page, text) {
   await editorText(page, text);
 }
 
+async function savedPanelTitles(dashboardId) {
+  const saved = await getDashboardJson(dashboardId);
+  const dash = saved[`v${saved.version}`] || saved;
+  return (dash.tabs || []).flatMap((tab) => tab.panels || []).map((p) => p.title);
+}
+
 function sentQueries(page) {
   const sent = [];
   page.on('request', (req) => {
@@ -126,6 +132,8 @@ test.describe('Metrics PromQL formulas', () => {
     await expect.poll(() => new URL(page.url()).searchParams.get('dashboard'), { timeout: 15000 }).toBeTruthy();
     dashboardId = new URL(page.url()).searchParams.get('dashboard');
 
+    // Alpha can answer "Dashboard not found" to a read right after the save, so the reload waits until the API returns the panel.
+    await expect.poll(() => savedPanelTitles(dashboardId), { timeout: 60000, message: 'saved dashboard must list the new panel before the reload' }).toContain(panelTitle);
     // A reload may draw the panel from the browser's result cache, so it is checked by what it draws.
     await page.reload();
     const savedChart = builder.getPanelContainerByTitle(panelTitle);

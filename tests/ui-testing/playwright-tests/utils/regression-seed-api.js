@@ -12,7 +12,7 @@ const orgId = () => getOrgIdentifier() || 'default';
 
 /** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). `ingest` keeps a write on the passcode header. */
 async function apiFetch(method, path, body, { ingest = false } = {}) {
-  const res = await (ingest ? fetch : sessionFetch)(`${ingestionBase()}/api${path}`, {
+  const res = await (ingest ? fetch : sessionFetch)(`${ingest ? ingestBase(ingestionBase()) : ingestionBase()}/api${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -160,6 +160,14 @@ async function ensureOrg(name) {
   return created.identifier;
 }
 
+/** Identifier of an org the signed-in user already belongs to, other than the test org; throws when there is none. */
+async function otherMemberOrg() {
+  const list = await apiFetch('GET', '/organizations');
+  const other = (list.data || []).find((o) => o.identifier && o.identifier !== orgId());
+  if (!other) throw new Error(`The signed-in user belongs to no org other than ${orgId()}; add it to a second org to run the org-switch test`);
+  return other.identifier;
+}
+
 async function ingestLogRowsFetch(stream, rows) {
   await apiFetch('POST', `/${orgId()}/${stream}/_json`, rows, { ingest: true });
 }
@@ -203,6 +211,7 @@ module.exports = {
   deleteDashboardQuietly,
   deleteStreamQuietly,
   ensureOrg,
+  otherMemberOrg,
   ingestLogRowsFetch,
   ingestLogRowsAndWaitForCount,
   treemapPanelQuery,

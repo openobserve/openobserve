@@ -14,6 +14,7 @@ import {
   setupBoxplotPanelWithConfig,
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
+const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 
 // Feature: box plot panel type (PR #15925) — one box per category with min/quartiles/median/max,
 // and a Whiskers option (min to max, or 1.5 × IQR).
@@ -58,6 +59,14 @@ const relativeGap = (actual, expected) => Math.abs(actual - expected) / Math.max
 
 test.describe.configure({ mode: "parallel" });
 
+// Inline cleanup runs only when the test body passes, so a failed test would leak its dashboard.
+let dashboardName;
+
+test.afterEach(async ({ page }) => {
+  if (dashboardName) await deleteDashboardsTitled(page, "default", dashboardName);
+  dashboardName = undefined;
+});
+
 test.describe("ConfigPanel — Box Plot Settings", () => {
   test.beforeEach(async ({ page }) => {
     await navigateToBase(page);
@@ -72,7 +81,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       await actions.waitForChartToRender();
@@ -121,7 +130,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, { categoryField: CATEGORY_FIELD });
       await actions.waitForChartToRender();
@@ -159,7 +168,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       const minMax = (await actions.waitForBoxplot()).boxes[0];
@@ -215,7 +224,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName);
       await selector.setCustomSQL(RAW_VALUES_SQL);
@@ -266,7 +275,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const pm = new PageManager(page);
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, { valueField: null });
       await expect(selector.xAxisLayout).toContainText(CATEGORY_HINT);
@@ -301,7 +310,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
       const selector = pm.chartTypeSelector;
       const actions = pm.dashboardPanelActions;
       const configs = pm.dashboardPanelConfigs;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await setupBarPanelWithConfig(page, pm, dashboardName);
       await expect(configs.boxplotWhisker).toHaveCount(0);
@@ -341,7 +350,7 @@ test.describe("ConfigPanel — Box Plot Settings", () => {
     async ({ page }) => {
       const pm = new PageManager(page);
       const actions = pm.dashboardPanelActions;
-      const dashboardName = generateDashboardName();
+      dashboardName = generateDashboardName();
 
       await pm.dashboardDrilldown.stubDrilldownHost(DRILLDOWN_HOST);
       await setupBoxplotPanelWithConfig(page, pm, dashboardName, {

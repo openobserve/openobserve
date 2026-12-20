@@ -33,7 +33,7 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomBytes } = require('node:crypto');
 const testLogger = require('./test-logger.js');
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, getUserEmail } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
 
 const orgScope = new AsyncLocalStorage();
@@ -232,7 +232,7 @@ async function isOnCallAvailable(page) {
 // -------------------------------------------------------------------- teams
 
 /**
- * Create a team; it needs a member, so `members` defaults to the signed-in root user.
+ * Create a team; it needs a member, so `members` defaults to the signed-in user.
  *
  * A new team is auto-staffed with a `source: "default"` rotation covering the
  * whole roster weekly, so `GET /schedule` does NOT return null afterwards.
@@ -241,7 +241,7 @@ async function isOnCallAvailable(page) {
  * @returns {Promise<{id: string, name: string}>}
  */
 async function createTeam(page, {
-  name, timezone = 'UTC', description = null, members = [process.env.ZO_ROOT_USER_EMAIL],
+  name, timezone = 'UTC', description = null, members = [getUserEmail()],
 } = {}) {
   const payload = { name, timezone, description, members };
   const res = await api(page, 'post', `${baseUrl()}/api/${orgId()}/oncall/teams`, payload);
@@ -995,18 +995,26 @@ async function deleteOnCallFixturesByPrefix(page, prefix) {
   };
 
   try {
-    const res = await page.request.get(
-      `${base}/api/v2/${org}/alerts?folder=default&page_size=200`, { headers },
-    );
-    if (res.ok()) {
-      const body = await res.json().catch(() => ({}));
-      for (const a of body?.list ?? []) {
-        if (typeof a?.name === 'string' && a.name.startsWith(prefix)) {
-          const id = a.alert_id ?? a.id;
-          if (id) await tryDelete(`${base}/api/v2/${org}/alerts/${id}`);
-        }
+    const pageSize = 200;
+    const doomedAlertIds = [];
+    // Ids are collected before any delete so removals cannot shift later pages.
+    for (let pageIdx = 0; pageIdx < 50; pageIdx++) {
+      const res = await page.request.get(
+        `${base}/api/v2/${org}/alerts?folder=default&alert_name_substring=${encodeURIComponent(prefix)}` +
+        `&page_size=${pageSize}&page_idx=${pageIdx}`, { headers },
+      );
+      if (!res.ok()) {
+        testLogger.warn('on-call alert sweep: list failed (non-fatal)', { prefix, pageIdx, status: res.status() });
+        break;
       }
+      const list = (await res.json().catch(() => ({})))?.list ?? [];
+      for (const a of list) {
+        const id = a?.alert_id ?? a?.id;
+        if (typeof a?.name === 'string' && a.name.startsWith(prefix) && id) doomedAlertIds.push(id);
+      }
+      if (list.length < pageSize) break;
     }
+    for (const id of doomedAlertIds) await tryDelete(`${base}/api/v2/${org}/alerts/${id}`);
   } catch { /* best effort */ }
 
   // Rules are keyed by id and carry no name, so they are swept by the team they

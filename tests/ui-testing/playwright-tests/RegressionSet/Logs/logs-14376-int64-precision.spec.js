@@ -24,13 +24,14 @@ const rounded = (id) => String(Number(id));
 test.describe("Logs int64 precision (#14376)", () => {
   test.describe.configure({ mode: 'parallel' });
   let pm;
+  let stream;
 
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
 
-    const stream = 'e2e_14376_' + Math.random().toString(36).slice(2, 7);
+    stream = 'e2e_14376_' + Math.random().toString(36).slice(2, 7);
     const ingest = await page.request.post(getIngestionUrl(getOrgIdentifier() || 'default', stream), {
       headers: getHeaders(),
       data: PAYLOAD,
@@ -41,6 +42,10 @@ test.describe("Logs int64 precision (#14376)", () => {
     await pm.logsPage.openLogsWithSqlQuery(stream, `SELECT label, userid FROM "${stream}"`);
     await pm.logsPage.clickRefreshButton();
     await expect.poll(async () => (await pm.logsPage.getResultRowTexts()).length, { timeout: 30000 }).toBe(5);
+  });
+
+  test.afterEach(async () => {
+    await pm.apiCleanup.deleteStream(stream);
   });
 
   test("results table shows every digit of integers beyond 2^53", {

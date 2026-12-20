@@ -28,7 +28,8 @@ test.describe('nav rail on short screens', () => {
         expect(s.contentScrollTop).toBe(0);
         expect(s.maxScrollTop).toBeGreaterThan(0);
         expect(s.scrollTop).toBeGreaterThan(0);
-        expect(await rail.isClearOfFade(rail.tile(link))).toBe(true);
+        // Cloud adds config-driven tiles after first paint, so the rail can still be scrolling the active tile into view.
+        await expect.poll(() => rail.isClearOfFade(rail.tile(link)), { message: `${link} tile must sit clear of the fade` }).toBe(true);
       });
     }
   }
