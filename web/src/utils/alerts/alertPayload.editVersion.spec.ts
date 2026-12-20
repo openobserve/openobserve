@@ -179,7 +179,7 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
       autoResolvePicks,
     });
 
-    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1");
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1", "org");
     expect(lastToast()).toBe("toastMessages.alerts.alertUpdatedSuccessfully");
   });
 
@@ -190,7 +190,7 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
 
     await prepareAndSaveAlert(noDestination(), { ...context, autoResolvePicks });
 
-    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1");
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1", "org");
     expect(lastToast()).toBe("toastMessages.alerts.alertSavedSuccessfully");
   });
 

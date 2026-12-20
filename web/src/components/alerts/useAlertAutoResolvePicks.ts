@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { computed, reactive, ref } from "vue";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { MutationObserver, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useAlertListAutoResolve } from "@/components/alerts/useAlertListAutoResolve";
 import { useOrgId } from "@/composables/query/useOrgId";
@@ -103,16 +103,31 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     removed.value = [...linked.value.keys()].filter((id) => !next.includes(id));
   };
 
-  const attach = useMutation(() => addAutoResolveSavedTriggerMutation(orgId.value));
-  const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
+  const queryClient = useQueryClient();
 
   const nameOf = (id: string) =>
     raw(offered.value.find((saved) => saved.id === id)?.name ?? linked.value.get(id)?.name ?? id);
   const refused = (title: I18nText, err: unknown) =>
     toast({ variant: "error", title, message: savedRefusal(err, t), timeout: 0 });
 
-  /** Writes the picks for the saved alert; each refusal is told in its own toast. */
-  const apply = async (alertId: string) => {
+  /** Writes the picks to the org the alert was saved in; never rejects, so a saved alert stays saved. */
+  const apply = async (alertId: string, org: string) => {
+    const names = selected.value.map((id) => String(nameOf(id))).join(", ");
+    try {
+      await write(alertId, org);
+    } catch (err) {
+      console.error("AutoResolve picks were not applied", err);
+      refused(
+        t("alerts.autoresolve.destinations.notAttached", { name: raw(names || alertId) }),
+        err,
+      );
+    }
+  };
+
+  const write = async (alertId: string, org: string) => {
+    // Observers, not useMutation: the org is the save's, which can differ from the live one.
+    const attach = new MutationObserver(queryClient, addAutoResolveSavedTriggerMutation(org));
+    const remove = new MutationObserver(queryClient, removeAutoResolveSavedTriggerMutation(org));
     const chosen = selected.value;
     const unlinks = [...linked.value.values()].flatMap((saved) => {
       const link = chosen.includes(saved.id) ? null : firingLink(saved, alertId);
@@ -123,7 +138,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     removed.value = [];
     const link = async (id: string) => {
       try {
-        await attach.mutateAsync({ id, alertId, kind: "alert" });
+        await attach.mutate({ id, alertId, kind: "alert" });
         return true;
       } catch (err) {
         refused(t("alerts.autoresolve.destinations.notAttached", { name: nameOf(id) }), err);
@@ -134,7 +149,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     const unlinked: string[] = [];
     for (const unlink of unlinks) {
       try {
-        await remove.mutateAsync(unlink);
+        await remove.mutate(unlink);
         unlinked.push(unlink.id);
       } catch (err) {
         refused(t("alerts.autoresolve.destinations.notRemoved", { name: nameOf(unlink.id) }), err);

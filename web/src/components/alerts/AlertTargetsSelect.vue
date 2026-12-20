@@ -14,13 +14,8 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!--
-  Alert "Destinations" multi-select: destination names in, destination names out.
-  Given `autoResolveOptions`, it is one grouped select of destinations and
-  AutoResolves, with values tagged `dest:<name>` / `ar:<id>` and split back on change.
-  Only the control row lives here; the field label + inline required-error stay
-  in the parent (AlertSettings) so the two alert-type layouts keep their chrome.
--->
+<!-- With `autoResolveOptions`, values are tagged `dest:<name>` / `ar:<id>` and split back on change.
+  The field label and required-error live in the parent, not here. -->
 <template>
   <div class="flex flex-wrap items-center gap-y-2">
     <OSelect

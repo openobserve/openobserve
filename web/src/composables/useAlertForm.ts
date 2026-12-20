@@ -2889,8 +2889,9 @@ export function useAlertForm(
     }
 
     if (beingUpdated.value) {
+      const saveOrg = store.state.selectedOrganization.identifier;
       callAlert = alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         editVersion.value,
@@ -2902,7 +2903,7 @@ export function useAlertForm(
         .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
-          await autoResolvePicks.apply(String(payload.id));
+          await autoResolvePicks.apply(String(payload.id), saveOrg);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2943,7 +2944,7 @@ export function useAlertForm(
       const request = callAlert
         .then(async (res: { data: any }) => {
           invalidateSiemDetections();
-          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id));
+          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id), target.org);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
