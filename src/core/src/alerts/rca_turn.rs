@@ -398,18 +398,21 @@ pub async fn start_rca_turn(
     start_turn(run, prompt, None).await
 }
 
-/// Start on the persisted fork, preserving lineage and copied progress.
+/// Start on the persisted fork, preserving lineage and copied progress; `fresh` is the initial
+/// prompt of a start that must drop the fork.
 pub async fn start_forked_rca_turn(
     run: RcaTurnRun,
     fork: ForkedSession,
+    fresh: RcaPrompt,
 ) -> Result<TurnStarted, RcaTurnError> {
-    start_turn(run, RcaPrompt::Continue, Some(fork)).await
+    start_turn(run, fresh, Some(fork)).await
 }
 
+/// `prompt` opens a fresh session; a kept fork continues with [RcaPrompt::Continue] instead.
 async fn start_turn(
     mut run: RcaTurnRun,
     prompt: RcaPrompt,
-    fork: Option<ForkedSession>,
+    mut fork: Option<ForkedSession>,
 ) -> Result<TurnStarted, RcaTurnError> {
     let mut capabilities = super::rca_capabilities::rca_capabilities(&run.org_id);
     capabilities.traces = Some(
@@ -418,27 +421,12 @@ async fn start_turn(
             .is_empty(),
     );
     super::rca_capabilities::enrich_context(&mut run.context, &capabilities);
-    // A cancel may have ended the run since the decision to continue it.
-    let mut recorded_context = None;
-    if run.session_id.is_some() {
-        let stored_session = match runs_table::get_rw(&run.org_id, &run.run_id).await {
-            Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => {
-                recorded_context = runs_table::decode(row.context_used.as_deref());
-                row.session_id
-            }
-            Ok(_) => {
-                return Err(RcaTurnError::Other(format!(
-                    "run {} is no longer running",
-                    run.run_id
-                )));
-            }
-            Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
-        };
-        guard_case_history(&mut run, recorded_context.as_ref(), stored_session).await?;
+    let recorded_context = guard_start_history(&mut run, &mut fork).await?;
+    let prompt = if fork.is_some() {
+        RcaPrompt::Continue.render()
     } else {
-        block_case_history(&mut run).await?;
-    }
-    let prompt = prompt.render();
+        prompt.render()
+    };
     // The turn acts as the org's SRE agent, so that account's grants bound what it loads.
     let sre_agent = crate::organization::sre_agent_email(&run.org_id);
     let grants = turn_grants(&run.org_id, &sre_agent).await;
@@ -624,6 +612,56 @@ async fn start_turn(
     Ok(started)
 }
 
+/// Applies the case's history block before the start and returns the run's recorded context; a
+/// fork copied from a run that read now-blocked history is dropped.
+async fn guard_start_history(
+    run: &mut RcaTurnRun,
+    fork: &mut Option<ForkedSession>,
+) -> Result<Option<Value>, RcaTurnError> {
+    if run.session_id.is_none() {
+        block_case_history(run).await?;
+        if let Some(copied) = fork.as_ref()
+            && fork_holds_blocked_history(run, copied).await
+        {
+            log::warn!(
+                "[RCA_TURN] run {} starts on a fresh session: its copied session may hold case \
+                 history",
+                run.run_id
+            );
+            *fork = None;
+        }
+        return Ok(None);
+    }
+    // A cancel may have ended the run since the decision to continue it.
+    let (recorded, stored_session) = match runs_table::get_rw(&run.org_id, &run.run_id).await {
+        Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => (
+            runs_table::decode::<Value>(row.context_used.as_deref()),
+            row.session_id,
+        ),
+        Ok(_) => {
+            return Err(RcaTurnError::Other(format!(
+                "run {} is no longer running",
+                run.run_id
+            )));
+        }
+        Err(e) => return Err(RcaTurnError::Other(format!("{e:#}"))),
+    };
+    guard_case_history(run, recorded.as_ref(), stored_session).await?;
+    Ok(recorded)
+}
+
+/// The fork's source run read history that the run's context now blocks; a fork without a
+/// source run id is held to the block alone.
+async fn fork_holds_blocked_history(run: &RcaTurnRun, fork: &ForkedSession) -> bool {
+    if !blocks_history(&run.context) {
+        return false;
+    }
+    match fork.resumed_from.get("run_id").and_then(Value::as_str) {
+        Some(source) => history_newly_blocked_since(&run.org_id, source, &run.context).await,
+        None => true,
+    }
+}
+
 /// A continuation on an incident that became a security case gets no history, and a fresh
 /// session when the old one may already hold it.
 async fn guard_case_history(
@@ -692,6 +730,16 @@ fn case_session(
 
 fn blocks_history(context: &Value) -> bool {
     context.get("history_reads_allowed") == Some(&Value::Bool(false))
+}
+
+/// The continuation count goes from the value this node read, since every scheduler node may
+/// sweep the same lost turn.
+fn continuation_claim(read: i16, counts: RunUpdate) -> RunUpdate {
+    RunUpdate {
+        continuations_inc: true,
+        expected_continuations: Some(read),
+        ..counts
+    }
 }
 
 /// Bound the agent health probe independently of the streaming timeout.
@@ -1622,12 +1670,16 @@ impl RunEnd {
         S: FnMut(RcaTurnRun) -> F,
         F: Future<Output = Result<TurnStarted, RcaTurnError>>,
     {
-        let patch = RunUpdate {
-            continuations_inc: true,
-            ..self.counts()
-        };
+        let patch = continuation_claim(self.run.continuations, self.counts());
         match rca_runs::update_run(&self.org_id, &self.run.run_id, patch).await {
             Ok(true) => {}
+            Ok(false) if self.claimed_elsewhere().await => {
+                log::info!(
+                    "[RCA_TURN] run {}: another node continues turn {turn_id}",
+                    self.run.run_id
+                );
+                return Some(false);
+            }
             Ok(false) => {
                 self.write_final_stats().await;
                 return Some(false);
@@ -1673,6 +1725,16 @@ impl RunEnd {
                 )
             }
         }
+    }
+
+    /// Another node's claim moved `continuations` past the value this ending read; that node's
+    /// turn owns the run's counts now.
+    async fn claimed_elsewhere(&self) -> bool {
+        runs_table::get_rw(&self.org_id, &self.run.run_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|row| row.continuations != self.run.continuations)
     }
 
     async fn start_continuation<S, F>(
@@ -5389,10 +5451,12 @@ mod tests {
             ..continuation(&org, &run_id, &inc)
         };
         // No agent here: the turn stops at its credentials, after its first write.
-        let started =
-            tokio::time::timeout(Duration::from_secs(60), start_forked_rca_turn(run, fork))
-                .await
-                .expect("the start ends");
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(run, fork, fresh_prompt(&inc)),
+        )
+        .await
+        .expect("the start ends");
         assert!(started.is_err());
 
         let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
@@ -5415,6 +5479,58 @@ mod tests {
             "live counts are the final ones"
         );
         assert_eq!(live.stage.as_deref(), Some("changes"));
+    }
+
+    fn fresh_prompt(incident_id: &str) -> RcaPrompt {
+        RcaPrompt::Initial {
+            trigger: RunTrigger::Resume,
+            subject: RcaPromptSubject::Incident {
+                id: incident_id.to_string(),
+                title: "checkout errors".to_string(),
+                alerts: 1,
+                severity: "P2".to_string(),
+            },
+            guidance: None,
+        }
+    }
+
+    /// The incident became a case after the session was copied: the copy may hold history.
+    #[tokio::test]
+    async fn a_resume_on_a_case_marked_after_the_copy_starts_a_fresh_session() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Resume).await;
+        let fork = ForkedSession {
+            session_id: "0195a1b2-c3d4-7e5f-8a9b-f0e4ed000003".to_string(),
+            resumed_from: json!({"run_id": "source", "steps": 2}),
+            reused: ThreadStats::default(),
+            stage: Some("changes".to_string()),
+        };
+        infra::table::alert_incidents::mark_security_case(&org, &inc)
+            .await
+            .unwrap();
+        let run = RcaTurnRun {
+            trigger: RunTrigger::Resume,
+            session_id: None,
+            ..continuation(&org, &run_id, &inc)
+        };
+
+        // No agent here: the turn stops at its credentials, after its first write.
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(run, fork, fresh_prompt(&inc)),
+        )
+        .await
+        .expect("the start ends");
+        assert!(started.is_err());
+
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let session = row.session_id.expect("the start saved its session");
+        assert_ne!(session, "0195a1b2-c3d4-7e5f-8a9b-f0e4ed000003");
+        let used: Value = runs_table::decode(row.context_used.as_deref()).unwrap();
+        assert_eq!(used["history_reads_allowed"], false);
+        assert!(used.get("resumed_from").is_none());
+        assert_eq!(row.stage, None, "nothing copied is carried over");
     }
 
     // ---- the health probe ----
@@ -5626,6 +5742,41 @@ mod tests {
         );
         assert!(failures(&timeline(&org, &inc).await).is_empty());
         clock.abort();
+    }
+
+    /// Every scheduler node may sweep the same lost turn; only the first claim continues it.
+    #[tokio::test]
+    async fn two_nodes_ending_one_lost_turn_start_one_continuation() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let events = without_report(rca_session());
+        let nodes = [
+            ending(&org, &run_id, &events).await,
+            ending(&org, &run_id, &events).await,
+        ];
+        let starts = Arc::new(Mutex::new(0));
+
+        for node in nodes {
+            let count = starts.clone();
+            let ended = node
+                .resume_with(
+                    continuation(&org, &run_id, &inc),
+                    "turn-1",
+                    move |_run| {
+                        *count.lock() += 1;
+                        std::future::ready(Ok(started()))
+                    },
+                    || true,
+                )
+                .await;
+            assert_eq!(ended, Some(false));
+        }
+
+        assert_eq!(*starts.lock(), 1, "the second claim starts nothing");
+        let run = stored(&org, &run_id).await;
+        assert_eq!(run.state, RunState::Running);
+        assert_eq!(run.continuations, 1);
     }
 
     // Real clock: even the 10x fast_clock turns a 500 ms CI stall into a false 5 s backoff.

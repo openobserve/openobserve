@@ -7994,7 +7994,10 @@ pub async fn trigger_rca_for_incident(
         trigger.as_str()
     );
 
-    let previous_analysis = if build_on_previous && resume.is_none() {
+    // The row was read on the primary, so a case marked before this start is honoured here.
+    let resume = resume_on_case(&org_id, &run_id, resume, incident.security_case).await;
+    let (read_previous, read_evidence) = fresh_reads(resume.as_ref(), build_on_previous);
+    let previous_analysis = if read_previous {
         newest_completed_report(&org_id, &incident_id)
             .await
             .unwrap_or_else(|e| {
@@ -8006,8 +8009,7 @@ pub async fn trigger_rca_for_incident(
     } else {
         None
     };
-    // A resume continues a session that already read the bundle.
-    let evidence = if resume.is_none() {
+    let evidence = if read_evidence {
         crate::autoobserve::next_step::evidence_for_incident(&org_id, &incident_id, &run_id).await
     } else {
         None
@@ -8016,28 +8018,9 @@ pub async fn trigger_rca_for_incident(
         rca_service::build_incident_context(&org_id, &incident_id, previous_analysis, evidence)
             .await;
     let mut context = rca_service::rca_context_json(&context);
-    // The row was read on the primary, so a case marked before this start is honoured here.
     if incident.security_case {
         super::rca_capabilities::block_history(&mut context);
     }
-    // A session copied from a run that read history would hand that history to this one.
-    let resume = match resume {
-        Some(seed)
-            if super::rca_turn::history_newly_blocked_since(
-                &org_id,
-                &seed.source_run_id,
-                &context,
-            )
-            .await =>
-        {
-            log::info!(
-                "[INCIDENTS::RCA] Run {run_id} starts fresh: run {} read history the case blocks",
-                seed.source_run_id
-            );
-            None
-        }
-        other => other,
-    };
 
     #[cfg(feature = "cloud")]
     {
@@ -8130,24 +8113,23 @@ pub async fn trigger_rca_for_incident(
         context,
         session_id: None,
     };
+    let prompt = RcaPrompt::Initial {
+        trigger,
+        subject: RcaPromptSubject::Incident {
+            id: incident_id.clone(),
+            title: incident
+                .title
+                .clone()
+                .unwrap_or_else(|| incident_id.clone()),
+            alerts: u32::try_from(incident.alert_count).unwrap_or(0),
+            severity: incident.severity.clone(),
+        },
+        guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
+    };
+    // A fork dropped at the start, when the case blocks its history, opens with `prompt`.
     let started = match fork {
-        Some(fork) => start_forked_rca_turn(run, fork).await,
-        None => {
-            let prompt = RcaPrompt::Initial {
-                trigger,
-                subject: RcaPromptSubject::Incident {
-                    id: incident_id.clone(),
-                    title: incident
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| incident_id.clone()),
-                    alerts: u32::try_from(incident.alert_count).unwrap_or(0),
-                    severity: incident.severity.clone(),
-                },
-                guidance: guidance_row.as_ref().map(super::rca_steering::render_row),
-            };
-            start_rca_turn(run, prompt).await
-        }
+        Some(fork) => start_forked_rca_turn(run, fork, prompt).await,
+        None => start_rca_turn(run, prompt).await,
     };
     match started {
         Ok(started) => {
@@ -8164,6 +8146,42 @@ pub async fn trigger_rca_for_incident(
         }
         Err(e) => end_turn_failed(e).await,
     }
+}
+
+/// A resume on a security case drops its seed when the source run read history the case
+/// blocks: the copied session would hand that history to this run.
+#[cfg(feature = "enterprise")]
+async fn resume_on_case(
+    org_id: &str,
+    run_id: &str,
+    resume: Option<super::rca_resume::ResumeSeed>,
+    security_case: bool,
+) -> Option<super::rca_resume::ResumeSeed> {
+    let seed = resume?;
+    if !security_case {
+        return Some(seed);
+    }
+    let mut blocked = serde_json::json!({});
+    super::rca_capabilities::block_history(&mut blocked);
+    if super::rca_turn::history_newly_blocked_since(org_id, &seed.source_run_id, &blocked).await {
+        log::info!(
+            "[INCIDENTS::RCA] Run {run_id} starts fresh: run {} read history the case blocks",
+            seed.source_run_id
+        );
+        return None;
+    }
+    Some(seed)
+}
+
+/// Whether a start reads the previous report and the evidence bundle; a resume continues a
+/// session that already read both.
+#[cfg(feature = "enterprise")]
+fn fresh_reads(
+    resume: Option<&super::rca_resume::ResumeSeed>,
+    build_on_previous: bool,
+) -> (bool, bool) {
+    let fresh = resume.is_none();
+    (build_on_previous && fresh, fresh)
 }
 
 #[cfg(feature = "enterprise")]
@@ -14879,6 +14897,33 @@ mod tests {
         }
     }
 
+    /// A resume dropped because the incident became a case starts fresh, so it reads the bundle.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_resume_dropped_for_a_case_reads_the_evidence_bundle() {
+        use config::meta::alerts::rca_runs::RunTrigger;
+
+        use crate::alerts::rca_runs::tests::{db, new_incident, start};
+
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let source_run = start(&org, &inc, RunTrigger::Manual).await;
+        let seed = resume_seed(&org, &source_run);
+
+        let kept = resume_on_case(&org, "run", Some(seed.clone()), false).await;
+        assert!(kept.is_some());
+        assert_eq!(fresh_reads(kept.as_ref(), true), (false, false));
+
+        let dropped = resume_on_case(&org, "run", Some(seed), true).await;
+        assert!(dropped.is_none(), "the source run's record allowed history");
+        assert_eq!(
+            fresh_reads(dropped.as_ref(), false),
+            (false, true),
+            "the fresh start reads the evidence bundle"
+        );
+        assert_eq!(fresh_reads(dropped.as_ref(), true), (true, true));
+    }
+
     /// A resumed run copies the source's session, and the run and its continuation stay on the
     /// fork.
     #[cfg(feature = "enterprise")]
@@ -14897,7 +14942,7 @@ mod tests {
                     RunSubject, StartOutcome, StartRun, start_run,
                     tests::{db, incident_start, new_incident, start, stored},
                 },
-                rca_turn::{RcaTurnRun, start_forked_rca_turn, turn_run_of},
+                rca_turn::{RcaPrompt, RcaTurnRun, start_forked_rca_turn, turn_run_of},
             },
         };
 
@@ -14981,10 +15026,12 @@ mod tests {
             context: json!({}),
             session_id: None,
         };
-        let started =
-            tokio::time::timeout(Duration::from_secs(60), start_forked_rca_turn(turn, fork))
-                .await
-                .expect("the start ends");
+        let started = tokio::time::timeout(
+            Duration::from_secs(60),
+            start_forked_rca_turn(turn, fork, RcaPrompt::Continue),
+        )
+        .await
+        .expect("the start ends");
         assert!(started.is_err());
 
         let run = stored(&org, &run_id).await;
@@ -15580,6 +15627,7 @@ mod tests {
             "api",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15595,6 +15643,7 @@ mod tests {
             "api",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
