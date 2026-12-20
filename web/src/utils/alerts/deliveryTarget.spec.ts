@@ -20,6 +20,7 @@ import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 import {
   hasDeliveryTarget,
+  hasNotificationTarget,
   incidentReachGap,
   reachesSomeone,
   unreachableLine,
@@ -60,6 +61,29 @@ describe("hasDeliveryTarget", () => {
     expect(hasDeliveryTarget(alert)).toBe(true);
     build("false", "true");
     expect(hasDeliveryTarget(alert)).toBe(true);
+  });
+
+  it("counts a picked AutoResolve as somewhere a firing goes", () => {
+    build("true", "false");
+    expect(hasDeliveryTarget({ destinations: [], autoresolves: ["s1"] })).toBe(true);
+    expect(hasDeliveryTarget({ autoresolves: [] })).toBe(false);
+  });
+});
+
+describe("hasNotificationTarget", () => {
+  // An AutoResolve gets no recovery message, so it is not a notification target.
+  it("ignores AutoResolves and keeps destinations and on-call teams", () => {
+    build("true", "false");
+    expect(hasNotificationTarget({ autoresolves: ["s1"] })).toBe(false);
+    expect(hasNotificationTarget({ destinations: ["slack"], autoresolves: ["s1"] })).toBe(true);
+    expect(hasNotificationTarget({ oncall_team: "sre" })).toBe(true);
+  });
+});
+
+describe("reachesSomeone with an AutoResolve", () => {
+  it("reaches through a picked AutoResolve without a destination or incident", () => {
+    build("true", "false");
+    expect(reachesSomeone({ autoresolves: ["s1"] }, {})).toBe(true);
   });
 });
 

@@ -685,6 +685,72 @@ describe("AlertSettings — Notify on recovery with nowhere to send", () => {
   });
 });
 
+// A picked AutoResolve is somewhere a firing goes, but it gets no recovery message.
+describe("AlertSettings — an AutoResolve as the only target", () => {
+  const SWITCH = '[data-test="alert-notify-on-recovery-toggle-btn"]';
+  const mountWithPick = (selected: string[]) => {
+    const picks = {
+      shown: true,
+      options: [{ label: "Restart payments pods", value: "s1" }],
+      selected,
+      pick: vi.fn(),
+    };
+    const host = mount(
+      defineComponent({
+        components: { OForm, AlertSettings },
+        setup: () => ({
+          schema: parentSchema,
+          defaultValues: {
+            trigger_condition: { silence: 10, period: 10 },
+            destinations: [] as string[],
+            creates_incident: false,
+            notify_on_recovery: false,
+          },
+          formData: makeFormData({ notify_on_recovery: false }),
+          picks,
+        }),
+        template: `
+          <OForm :schema="schema" :default-values="defaultValues" @submit="() => {}">
+            <AlertSettings
+              :form-data="formData"
+              is-real-time="false"
+              :destinations="[]"
+              :formatted-destinations="['dest-a']"
+              :auto-resolve-picks="picks"
+            />
+          </OForm>`,
+      }),
+      { global: { plugins: [makeStore(), i18n] } },
+    );
+    return { host, picks };
+  };
+  const field = (host: any) =>
+    host
+      .findAllComponents({ name: "AlertDestinationsField" })
+      .find((f: any) => f.props("label") === undefined);
+
+  it("does not say the alert notifies nobody", () => {
+    const { host } = mountWithPick(["s1"]);
+    expect(host.find('[data-test="alert-settings-destinations-note"]').exists()).toBe(false);
+    expect(host.find('[data-test="alert-settings-destinations-status"]').text()).toBe(
+      t("alerts.alertSettings.sendsToStatus", { targets: "Restart payments pods" }),
+    );
+  });
+
+  it("keeps recovery off, which needs a destination or an on-call team", () => {
+    const { host } = mountWithPick(["s1"]);
+    expect(host.find(SWITCH).attributes("disabled")).toBeDefined();
+    expect(host.find('[data-test="alert-notify-on-recovery-disabled-reason"]').exists()).toBe(true);
+  });
+
+  it("offers the AutoResolve group in Destinations and hands picks to the parent's picks", () => {
+    const { host, picks } = mountWithPick([]);
+    expect(field(host).props("autoResolveOptions")).toEqual(picks.options);
+    field(host).vm.$emit("update:autoResolves", ["s1"]);
+    expect(picks.pick).toHaveBeenCalledWith(["s1"]);
+  });
+});
+
 // Jira keeps one ticket per alert, so its recovery is a comment there, not a new message.
 describe("AlertSettings — Notify on recovery summary for Jira", () => {
   const destinationObjects = [

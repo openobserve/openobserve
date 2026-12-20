@@ -97,7 +97,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :placeholder="t('alerts.summary.noDestination')"
             :destination-details="destinationDetails"
             :suggested-destinations="destinationRanking"
+            :auto-resolve-options="autoResolvePicks?.shown ? autoResolvePicks.options : undefined"
+            :auto-resolves="autoResolvePicks?.selected"
             @update:destinations="$emit('update:destinations', $event)"
+            @update:auto-resolves="autoResolvePicks?.pick($event)"
             @refresh="refreshDestinations"
           />
         </Teleport>
@@ -223,7 +226,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-if="tierShows('recovery')"
               :label="t('alerts.plain.notifyOnRecovery')"
               :description="
-                notifiesNobody ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
+                noRecoveryTarget ? undefined : t('alerts.alertSettings.notifyOnRecoveryTooltip')
               "
               fill
             >
@@ -237,18 +240,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     off-tone="neutral"
                     state-text
                     :aria-label="t('alerts.alertSettings.notifyOnRecovery')"
-                    :disabled="notifiesNobody && !formData?.notify_on_recovery"
+                    :disabled="noRecoveryTarget && !formData?.notify_on_recovery"
                     data-test="alert-notify-on-recovery-toggle"
                   />
                 </div>
                 <span
-                  v-if="notifiesNobody && !formData?.notify_on_recovery"
+                  v-if="noRecoveryTarget && !formData?.notify_on_recovery"
                   class="text-text-secondary text-xs"
                   data-test="alert-notify-on-recovery-disabled-reason"
                 >
                   {{ t("alerts.alertSettings.notifyOnRecoveryNeedsDestination") }}
                 </span>
-                <template v-if="formData?.notify_on_recovery && !notifiesNobody">
+                <template v-if="formData?.notify_on_recovery && !noRecoveryTarget">
                   <div
                     v-for="row in recoveryPlan"
                     :key="row.name"
@@ -272,7 +275,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <AlertDestinationsField
               wrap
               setting-row
-              v-if="formData?.notify_on_recovery && !notifiesNobody && tierShows('recovery')"
+              v-if="formData?.notify_on_recovery && !noRecoveryTarget && tierShows('recovery')"
               data-test="alert-settings-recovery-destinations"
               :destinations="recoveryDestinations"
               :destination-options="formattedDestinations"
@@ -424,7 +427,8 @@ import {
   missedBreachMinutes,
 } from "@/utils/alerts/checkCadence";
 import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
-import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
+import { hasDeliveryTarget, hasNotificationTarget } from "@/utils/alerts/deliveryTarget";
+import type { AlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import { useTierVisibility } from "@/composables/alerts/useAlertSettingTiers";
 import { ALERT_SUGGESTIONS_KEY } from "@/composables/alerts/useAlertSuggestions";
 import { fromBase, pickUnit, toBase, type DurationUnit } from "@/utils/alerts/durationUnits";
@@ -481,6 +485,11 @@ export default defineComponent({
     destinationRequired: {
       type: Boolean,
       default: false,
+    },
+    // The AutoResolves picked in Destinations; the parent links them once the alert saves.
+    autoResolvePicks: {
+      type: Object as PropType<AlertAutoResolvePicks | null>,
+      default: null,
     },
     formattedDestinations: {
       type: Array as PropType<any[]>,
@@ -542,13 +551,19 @@ export default defineComponent({
     const silenceError = fieldError("trigger_condition.silence");
     // AlertDestinationsField is not an OForm* wrapper, so it cannot render its own schema error.
     const destinationsError = fieldError("destinations");
+    const notificationTargets = computed(() => ({
+      destinations: props.destinations,
+      oncall_team: props.formData?.oncall_team,
+    }));
     const notifiesNobody = computed(
       () =>
         !hasDeliveryTarget({
-          destinations: props.destinations,
-          oncall_team: props.formData?.oncall_team,
+          ...notificationTargets.value,
+          autoresolves: props.autoResolvePicks?.selected,
         }),
     );
+    // An AutoResolve receives no recovery message, so recovery needs a destination or on-call team.
+    const noRecoveryTarget = computed(() => !hasNotificationTarget(notificationTargets.value));
     const { ranked: destinationRanking } = useDestinationGuess(
       () => props.formData?.stream_type,
       () => props.formData?.stream_name,
@@ -1154,6 +1169,7 @@ export default defineComponent({
       destinationsError,
       destinationRanking,
       notifiesNobody,
+      noRecoveryTarget,
       pendingPeriodError,
       pendingPeriodWarning,
       pendingPeriodUnit,

@@ -81,6 +81,8 @@ export function useAlertListAutoResolve(
   return reactive({
     shown,
     drawer,
+    /** Every saved AutoResolve of the org; none while the list draws nothing of them. */
+    listed: computed(() => (shown.value ? (list.data.value ?? NONE) : NONE)),
     savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
     /** The props of `AlertListAutoResolveAction` for a row. */
     action: (row: AlertListAutoResolveRow) => ({

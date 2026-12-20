@@ -43,7 +43,7 @@ import { useIntentState } from "@/composables/alerts/useIntentState";
 import autoresolveService from "@/services/autoresolve";
 import { queryClient } from "@/composables/query/queryClient";
 import { axiosReply } from "@/test/unit/helpers/mockService";
-import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveRefusal, autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 
 // Shared so the SQL → stream-name sync tests can parse a FROM clause and fail a
@@ -5241,6 +5241,76 @@ describe("AddAlert (OForm owner)", () => {
       expect(row.find('[data-test="alert-autoresolve-row-starts"]').text()).toContain(
         "Starts after the incident analysis",
       );
+    });
+
+    describe("picked in Destinations", () => {
+      const scale = autoresolveSaved({ id: "s-scale", name: "Scale checkout workers" });
+      // AlertSettings is stubbed here; the picks it is handed are what its Destinations field drives.
+      const picks = () =>
+        wrapper.findComponent({ name: "AlertSettings" }).props("autoResolvePicks");
+
+      beforeEach(() => {
+        vi.spyOn(autoresolveService, "listSaved").mockImplementation(async (_org, filter) =>
+          axiosReply({ autoresolve: filter?.alertId ? [] : [scale] }),
+        );
+        vi.spyOn(autoresolveService, "addSavedTrigger").mockResolvedValue(axiosReply(scale));
+      });
+
+      it("saves a new alert whose only target is an AutoResolve, then links it before leaving", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        form.setFieldValue("destinations", []);
+        expect(picks().options).toEqual([{ label: "Scale checkout workers", value: "s-scale" }]);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("alerts.messages.alertSaved"),
+          }),
+        );
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+      });
+
+      it("keeps a refused link from passing silently: the alert saves and the toast names it", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        vi.mocked(autoresolveService.addSavedTrigger).mockRejectedValue(
+          autoresolveRefusal(403, "You cannot update this alert."),
+        );
+        wrapper = mountAlert();
+        await flushPromises();
+        const form = wrapper.vm.form;
+        seedValidScheduled(form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        await form.handleSubmit();
+        await flushPromises();
+
+        expect(wrapper.emitted("update:list")).toBeTruthy();
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "error",
+            title: "Scale checkout workers was not attached to this alert",
+            message: "You cannot update this alert.",
+          }),
+        );
+      });
     });
   });
 });

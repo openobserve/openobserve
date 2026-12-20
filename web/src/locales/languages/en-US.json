@@ -12511,6 +12511,11 @@
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
       "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolves",
+        "notAttached": "{name} was not attached to this alert",
+        "notRemoved": "{name} was not removed from this alert"
+      },
       "drawer": {
         "title": "AutoResolve for {alert}",
         "subtitle": "Changes here save at once",
@@ -14271,6 +14276,7 @@
       "helpLegendLiveExample": "High CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "No destinations available",
+      "targetsDestinationsGroup": "Destinations",
       "refreshDestinations": "Refresh destinations",
       "addNewDestination": "New destination",
       "timezoneWarning": "Warning: The displayed timezone is approximate. Verify and select the correct timezone manually.",

@@ -438,6 +438,8 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSparkline from "@/lib/data/Sparkline/OSparkline.vue";
 import { isElementTruncated } from "@/lib/overlay/Tooltip/useIsTruncated";
 import alertsService from "@/services/alerts";
+import { useAlertListAutoResolve } from "@/components/alerts/useAlertListAutoResolve";
+import { firingLink } from "@/utils/autoresolve/alertAutoResolve";
 import type { SparklineTone } from "@/lib/data/Sparkline/OSparkline.types";
 import type { UnfoldTone } from "@/components/autoobserve/unfold.types";
 import { LIVE_STALE_TIME, useOrgId } from "@/composables/query";
@@ -944,11 +946,16 @@ const weekError = computed(() => {
   return busy ? t("alerts.incidents.panel.weekBusy") : t("alerts.incidents.panel.weekError");
 });
 
-// An alert also delivers to its on-call team, with or without a destination.
+// The list's AutoResolve read, which draws nothing while AutoResolve is off.
+const alertAutoResolve = useAlertListAutoResolve(() => false, { value: raw("") });
+// An alert also delivers to its on-call team and starts its AutoResolves, with or without a destination.
 const notifyTargets = computed(() => {
   const def = definitionData.value;
   const targets: I18nText[] = (def?.destinations ?? []).map(raw);
   if (def?.oncall_team?.trim()) targets.push(t("alerts.alertSettings.oncallTeamTarget"));
+  for (const saved of alertAutoResolve.savedFor(alertId.value)) {
+    if (firingLink(saved, alertId.value)) targets.push(raw(saved.name));
+  }
   return targets;
 });
 const notifiesText = computed(() => {

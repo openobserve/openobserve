@@ -31,8 +31,8 @@ vi.mock("vue-router", () => ({
 
 const TargetsStub = defineComponent({
   name: "AlertTargetsSelect",
-  props: ["placeholder"],
-  emits: ["refresh"],
+  props: ["placeholder", "autoResolveOptions", "autoResolves"],
+  emits: ["refresh", "update:autoResolves"],
   template: "<div />",
 });
 
@@ -183,6 +183,53 @@ describe("AlertDestinationsField status line", () => {
       const status = mountField({ showStatus: true, oncallTeam: "tm" }, { oncall_enabled: false });
       expect(status.find(STATUS).text()).toBe(t("alerts.alertSettings.noDestinationNote"));
     });
+  });
+
+  describe("AutoResolves in the status line", () => {
+    const AUTORESOLVES = [
+      { label: "Restart payments pods", value: "s1" },
+      { label: "Scale checkout workers", value: "s-scale" },
+    ];
+
+    it("names a single picked AutoResolve beside a destination", () => {
+      const wrapper = mountField({
+        showStatus: true,
+        destinations: ["ops-slack"],
+        autoResolveOptions: AUTORESOLVES,
+        autoResolves: ["s-scale"],
+      });
+      expect(wrapper.find(STATUS).text()).toBe(
+        t("alerts.alertSettings.sendsToStatus", {
+          targets: "ops-slack and Scale checkout workers",
+        }),
+      );
+    });
+
+    it("counts several picked AutoResolves", () => {
+      const wrapper = mountField({
+        showStatus: true,
+        autoResolveOptions: AUTORESOLVES,
+        autoResolves: ["s1", "s-scale"],
+      });
+      expect(wrapper.find(STATUS).text()).toBe(
+        t("alerts.alertSettings.sendsToStatus", { targets: "2 AutoResolves" }),
+      );
+    });
+
+    it("leaves out picks while the group is not offered", () => {
+      const wrapper = mountField({ showStatus: true, autoResolves: ["s1"] });
+      expect(wrapper.find(STATUS).text()).toBe(t("alerts.alertSettings.noDestinationNote"));
+    });
+  });
+
+  it("hands the AutoResolve group to the picker and its changes to the parent", () => {
+    const options = [{ label: "Restart payments pods", value: "s1" }];
+    const wrapper = mountField({ autoResolveOptions: options, autoResolves: ["s1"] });
+    const picker = wrapper.findComponent(TargetsStub);
+    expect(picker.props("autoResolveOptions")).toEqual(options);
+    expect(picker.props("autoResolves")).toEqual(["s1"]);
+    picker.vm.$emit("update:autoResolves", []);
+    expect(wrapper.emitted("update:autoResolves")).toEqual([[[]]]);
   });
 
   it("stays quiet unless asked, as on the recovery field", () => {

@@ -78,10 +78,13 @@
       v-model:destinations="form.destinations"
       :destination-options="destinationOptions"
       :error="fieldError('destinations') || undefined"
-      :notifies-nobody="!hasDeliveryTarget(form)"
+      :notifies-nobody="!hasDeliveryTarget({ ...form, autoresolves: autoResolvePicks.selected })"
       show-status
       :placeholder="t('alerts.summary.noDestination')"
+      :auto-resolve-options="autoResolvePicks.shown ? autoResolvePicks.options : undefined"
+      :auto-resolves="autoResolvePicks.selected"
       data-test="slo-alert-form-targets"
+      @update:auto-resolves="autoResolvePicks.pick"
       @refresh="loadDestinations"
     />
 
@@ -113,6 +116,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import SloAlertCondition from "@/components/slos/SloAlertCondition.vue";
 import alertsService from "@/services/alerts";
@@ -244,6 +248,11 @@ const conditionFieldErrors = computed(() => ({
 }));
 // An SLO alert is an ordinary alert row; the mutation declares the scope it drops.
 const saveAlert = useMutation(() => saveAlertMutation(org.value, () => !!props.alertId));
+const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+  id: props.alertId ?? "",
+  createsIncident: existing.value?.creates_incident === true,
+  isRealTime: "false",
+}));
 
 const submit = async () => {
   attemptedSubmit.value = true;
@@ -260,7 +269,12 @@ const submit = async () => {
   saving.value = true;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
-    await saveAlert.mutateAsync({ payload: body, version: editVersionOf(existing.value) });
+    const res = await saveAlert.mutateAsync({
+      payload: body,
+      version: editVersionOf(existing.value),
+    });
+    const savedId = props.alertId || res?.data?.id;
+    if (savedId) await autoResolvePicks.apply(String(savedId));
     emit("saved");
   } catch (e: any) {
     if (isEditConflict(e)) {

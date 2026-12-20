@@ -140,6 +140,7 @@ import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
 import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
 import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
   anomalyBandWidthPrefill,
@@ -935,6 +936,16 @@ export function useAlertForm(
   const prefillSource = ref<string | null>(null);
   // The service and check an AutoObserve draft was built for, remembered once it is saved.
   const prefillMeta = ref<Record<string, unknown> | null>(null);
+  const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+    id: beingUpdated.value ? String(formData.value?.id ?? "") : "",
+    createsIncident: formData.value?.creates_incident === true,
+    isRealTime: formData.value?.is_real_time ?? "false",
+  }));
+  /** The alert's targets with the AutoResolves picked in Destinations, which count as one. */
+  const withAutoResolves = <T extends object>(alert: T) => ({
+    ...alert,
+    autoresolves: autoResolvePicks.selected,
+  });
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
   const autoObserveDraft = computed(
     () => prefillSource.value === AUTOOBSERVE_SOURCE && !beingUpdated.value,
@@ -944,14 +955,16 @@ export function useAlertForm(
     () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
   );
   const silentAutoObserveDraft = computed(
-    () => autoObserveDraft.value && !reachesSomeone(formData.value ?? {}, store.state.zoConfig),
+    () =>
+      autoObserveDraft.value &&
+      !reachesSomeone(withAutoResolves(formData.value ?? {}), store.state.zoConfig),
   );
   /** A draft with no target of its own that still reaches on-call through its incident. */
   const viaIncidentDraft = computed(
     () =>
       autoObserveDraft.value &&
       !silentAutoObserveDraft.value &&
-      !hasDeliveryTarget(formData.value ?? {}),
+      !hasDeliveryTarget(withAutoResolves(formData.value ?? {})),
   );
   const currentFolder = (): string =>
     String(
@@ -2858,7 +2871,7 @@ export function useAlertForm(
     if ((await validateSqlBeforeSave()) === "blocked") return false;
 
     const payload = getAlertPayload();
-    const sendsNowhere = !hasDeliveryTarget(payload);
+    const sendsNowhere = !hasDeliveryTarget(withAutoResolves(payload));
 
     const dismiss = toast({
       variant: "loading",
@@ -2885,9 +2898,10 @@ export function useAlertForm(
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
+          await autoResolvePicks.apply(String(payload.id));
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2926,8 +2940,9 @@ export function useAlertForm(
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           invalidateSiemDetections();
+          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id));
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2964,7 +2979,7 @@ export function useAlertForm(
   // saveAnomalyDetection). The anomaly schema branch is pass-through, so this is
   // still reached in anomaly mode and delegates correctly.
   const performSave = async () => {
-    if (blockSilentDraft(formData.value)) return;
+    if (blockSilentDraft(withAutoResolves(formData.value ?? {}))) return;
     const held = hooks.heldSaveSection?.();
     if (held) {
       hooks.showSection?.(held);
@@ -3681,6 +3696,7 @@ export function useAlertForm(
     applyFieldPatch,
     handleSave,
     destinationRequired,
+    autoResolvePicks,
     silentAutoObserveDraft,
     viaIncidentDraft,
     reachGap,

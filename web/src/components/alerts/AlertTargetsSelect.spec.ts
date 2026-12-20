@@ -271,4 +271,71 @@ describe("AlertTargetsSelect", () => {
       expect(wrapper.emitted("update:destinations")!.at(-1)).toEqual([["slack"]]);
     });
   });
+
+  describe("AutoResolve group", () => {
+    const AUTORESOLVES = [
+      { label: "Restart payments pods", value: "s1" },
+      { label: "Scale checkout workers", value: "s-scale" },
+    ];
+    const grouped = (props: Record<string, any> = {}) =>
+      createWrapper({
+        destinationOptions: ["slack", "email"],
+        autoResolveOptions: AUTORESOLVES,
+        ...props,
+      });
+
+    it("lists destinations, then the AutoResolves under their own header, values tagged by kind", () => {
+      expect(select(grouped()).props("options")).toEqual([
+        { header: true, label: "Destinations" },
+        { label: "slack", value: "dest:slack" },
+        { label: "email", value: "dest:email" },
+        { header: true, label: "AutoResolve" },
+        { label: "Restart payments pods", value: "ar:s1" },
+        { label: "Scale checkout workers", value: "ar:s-scale" },
+      ]);
+    });
+
+    it("keeps the Suggested and All headers of the destinations", () => {
+      const options = select(grouped({ suggested: [{ name: "email", alertCount: 2 }] })).props(
+        "options",
+      ) as any[];
+      expect(options.filter((o) => o.header).map((o) => o.label)).toEqual([
+        "Suggested",
+        "All Destinations",
+        "AutoResolve",
+      ]);
+      expect(options.find((o) => o.label === "email")?.value).toBe("dest:email");
+    });
+
+    it("selects both kinds through their tags", () => {
+      const wrapper = grouped({ destinations: ["slack"], autoResolves: ["s1"] });
+      expect(select(wrapper).props("modelValue")).toEqual(["dest:slack", "ar:s1"]);
+    });
+
+    it("splits a change back into destinations and AutoResolves", async () => {
+      const wrapper = grouped();
+      await select(wrapper).vm.$emit("update:modelValue", ["ar:s-scale", "dest:email"]);
+      expect(wrapper.emitted("update:destinations")!.at(-1)).toEqual([["email"]]);
+      expect(wrapper.emitted("update:autoResolves")!.at(-1)).toEqual([["s-scale"]]);
+    });
+
+    it("takes a selection the parent narrowed, such as one AutoResolve replacing another", async () => {
+      const wrapper = grouped({ autoResolves: ["s1"] });
+      await select(wrapper).vm.$emit("update:modelValue", ["ar:s1", "ar:s-scale"]);
+      await wrapper.setProps({ autoResolves: ["s-scale"] });
+      expect(select(wrapper).props("modelValue")).toEqual(["ar:s-scale"]);
+    });
+
+    it("stays a plain destinations select with no AutoResolve to offer", async () => {
+      const wrapper = grouped({ autoResolveOptions: [], destinations: ["slack"] });
+      expect(select(wrapper).props("options")).toEqual([
+        { label: "slack", value: "slack" },
+        { label: "email", value: "email" },
+      ]);
+      expect(select(wrapper).props("modelValue")).toEqual(["slack"]);
+      await select(wrapper).vm.$emit("update:modelValue", ["email"]);
+      expect(wrapper.emitted("update:destinations")!.at(-1)).toEqual([["email"]]);
+      expect(wrapper.emitted("update:autoResolves")).toBeUndefined();
+    });
+  });
 });

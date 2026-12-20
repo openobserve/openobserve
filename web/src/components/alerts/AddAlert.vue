@@ -836,6 +836,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :formattedDestinations="getFormattedDestinations"
                   :destinationObjects="destinations"
                   :destinationRequired="destinationRequired"
+                  :autoResolvePicks="autoResolvePicks"
                   @update:trigger="updateTriggerCondition"
                   @update:aggregation="updateAggregation"
                   @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
@@ -1827,6 +1828,7 @@ export default defineComponent({
     // Null means no report yet, so a saved expression is not called invalid while that check runs.
     const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
+    const { autoResolvePicks } = alertForm;
     // Save was pressed while the first check still ran, so it goes on when the check ends.
     const saveAwaitsCheck = ref(false);
     const onCompositeValidation = (value: { valid: boolean }) => {
@@ -2419,7 +2421,10 @@ export default defineComponent({
         const anomaly = alertForm.anomalyConfig.value ?? {};
         return !!anomaly.alert_enabled && !anomaly.alert_destination_ids?.length;
       }
-      return !reachesSomeone(alertForm.formData.value ?? {}, store.state.zoConfig);
+      return !reachesSomeone(
+        { ...alertForm.formData.value, autoresolves: autoResolvePicks.selected },
+        store.state.zoConfig,
+      );
     });
 
     const tierContext = computed(() =>
@@ -3358,6 +3363,7 @@ export default defineComponent({
       updateCompositeDraft,
       silentAutoObserveDraft,
       destinationRequired,
+      autoResolvePicks,
       viaIncidentDraft,
       reachGap,
       openOncallSetup,

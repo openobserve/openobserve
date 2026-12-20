@@ -45,7 +45,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :describe="destinationDetails"
         :suggested="suggestedDestinations"
         :data-test-prefix="dataTestPrefix"
+        :auto-resolve-options="autoResolveOptions"
+        :auto-resolves="autoResolves"
         @update:destinations="emit('update:destinations', $event)"
+        @update:auto-resolves="emit('update:autoResolves', $event)"
         @refresh="emit('refresh')"
         @create-destination="routeToCreateDestination"
       />
@@ -140,6 +143,10 @@ const props = withDefaults(
     suggestedDestinations?: { name: string; alertCount: number }[];
     /** Prepended to the picker's data-test ids, for a second picker on the same form. */
     dataTestPrefix?: string;
+    /** The AutoResolves the alert may start, as the picker's AutoResolve group; absent hides it. */
+    autoResolveOptions?: { label: I18nText; value: string }[];
+    /** Ids of the picked AutoResolves. */
+    autoResolves?: string[];
   }>(),
   {
     notifiesNobody: false,
@@ -152,6 +159,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   (e: "update:destinations", value: string[]): void;
+  (e: "update:autoResolves", value: string[]): void;
   /** The user asked for a fresh list; the parent reloads destinations. */
   (e: "refresh"): void;
 }>();
@@ -203,6 +211,21 @@ const statusText = computed<I18nText | null>(() => {
         "alert_dependencies.countDestinations",
         { count: destinations.length },
         destinations.length,
+      ),
+    );
+  }
+  const autoResolves = props.autoResolveOptions ? (props.autoResolves ?? []) : [];
+  const autoResolveName =
+    autoResolves.length === 1
+      ? props.autoResolveOptions?.find((option) => option.value === autoResolves[0])?.label
+      : undefined;
+  if (autoResolveName) parts.push(autoResolveName);
+  else if (autoResolves.length > 0) {
+    parts.push(
+      t(
+        "alerts.autoresolve.destinations.count",
+        { count: autoResolves.length },
+        autoResolves.length,
       ),
     );
   }

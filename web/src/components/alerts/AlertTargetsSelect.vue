@@ -16,18 +16,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!--
   Alert "Destinations" multi-select: destination names in, destination names out.
+  Given `autoResolveOptions`, it is one grouped select of destinations and
+  AutoResolves, with values tagged `dest:<name>` / `ar:<id>` and split back on change.
   Only the control row lives here; the field label + inline required-error stay
   in the parent (AlertSettings) so the two alert-type layouts keep their chrome.
 -->
 <template>
   <div class="flex flex-wrap items-center gap-y-2">
     <OSelect
-      :model-value="selected"
+      :model-value="model"
       :aria-label="t('alerts.destination')"
       :options="options"
       multiple
       :placeholder="placeholder"
       :error="error"
+      :collapsible-groups="grouped"
       pin-selected-in-groups
       :dropdown-style="describe ? DESCRIBED_MENU : undefined"
       :option-size="describe ? streamRowSize : undefined"
@@ -75,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import { GROUP_HEADER_CLASS, streamRowSize } from "@/composables/alerts/useStreamDiscovery";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -107,10 +110,15 @@ const props = defineProps<{
   suggested?: { name: string; alertCount: number }[];
   /** Prepended to every data-test, so two pickers on one form stay distinct. */
   dataTestPrefix?: string;
+  /** The AutoResolves the alert may start; absent leaves a plain destinations select. */
+  autoResolveOptions?: { label: I18nText; value: string }[];
+  /** Ids of the picked AutoResolves. */
+  autoResolves?: string[];
 }>();
 
 const emit = defineEmits<{
   (e: "update:destinations", value: string[]): void;
+  (e: "update:autoResolves", value: string[]): void;
   (e: "refresh"): void;
   (e: "create-destination"): void;
 }>();
@@ -129,7 +137,29 @@ const DESCRIBED_MENU = { width: "min(26rem, calc(100vw - 1.5rem))" };
 // missing option is a missing row, never a broken page.
 const isFilled = <T,>(v: T | null | undefined): v is T => v !== null && v !== undefined && v !== "";
 
+const DEST = "dest:";
+const AR = "ar:";
+const grouped = computed(() => (props.autoResolveOptions?.length ?? 0) > 0);
+
 const selected = computed(() => (props.destinations || []).filter(isFilled));
+const fromProps = computed(() =>
+  grouped.value
+    ? [
+        ...selected.value.map((name) => `${DEST}${name}`),
+        ...(props.autoResolves || []).filter(isFilled).map((id) => `${AR}${id}`),
+      ]
+    : selected.value,
+);
+// The control keeps its own click order: binding back the round trip's "destinations first"
+// order makes it re-reconcile on every change, so props sync in only when the set changes.
+const model = ref<string[]>(fromProps.value);
+const sameSet = (a: string[], b: string[]) => {
+  const set = new Set(a);
+  return a.length === b.length && b.every((v) => set.has(v));
+};
+watch(fromProps, (next) => {
+  if (!sameSet(next, model.value)) model.value = next;
+});
 
 // Normalize a raw option (string or {label,value}) to a { name, label } pair.
 // Returns null for anything unusable (see the isFilled note above) so the caller
@@ -164,7 +194,7 @@ const described = (name: string, label: I18nText): Partial<Option> => {
   };
 };
 
-const options = computed<SelectOption[]>(() => {
+const destinationList = computed<SelectOption[]>(() => {
   const dests: Option[] = (props.destinationOptions || [])
     .map(norm)
     .filter(isFilled)
@@ -207,11 +237,40 @@ const options = computed<SelectOption[]>(() => {
   ];
 });
 
+const options = computed<SelectOption[]>(() => {
+  if (!grouped.value) return destinationList.value;
+  const dests = destinationList.value.map((option) =>
+    option.header ? option : { ...option, value: `${DEST}${option.value}` },
+  );
+  const destinationsHeader = {
+    header: true,
+    label: t("alerts.alertSettings.targetsDestinationsGroup"),
+  };
+  return [
+    ...(dests.length && !dests[0].header ? [destinationsHeader] : []),
+    ...dests,
+    { header: true, label: t("alerts.autoresolve.label") },
+    ...(props.autoResolveOptions ?? []).map((option) => ({
+      label: option.label,
+      value: `${AR}${option.value}`,
+    })),
+  ];
+});
+
+const untagged = (values: string[], tag: string) =>
+  values.filter((v) => v.startsWith(tag)).map((v) => v.slice(tag.length));
+
 // Strings only: a null the control ever handed back must not reach the parent's payload.
 const onUpdate = (vals: unknown) => {
-  emit(
-    "update:destinations",
-    (Array.isArray(vals) ? vals : []).filter((v): v is string => typeof v === "string"),
+  const picked = (Array.isArray(vals) ? vals : []).filter(
+    (v): v is string => typeof v === "string",
   );
+  model.value = picked;
+  if (!grouped.value) {
+    emit("update:destinations", picked);
+    return;
+  }
+  emit("update:destinations", untagged(picked, DEST));
+  emit("update:autoResolves", untagged(picked, AR));
 };
 </script>
