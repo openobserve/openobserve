@@ -27,6 +27,7 @@ import {
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { attachableSaved, firingLink } from "@/utils/autoresolve/alertAutoResolve";
 import { savedRefusal } from "@/utils/autoresolve/autoresolveText";
+import { AUTORESOLVES_PATH, type AlertFieldChange } from "@/utils/alerts/alertFormDiff";
 
 /** The alert the Destinations field picks AutoResolves for, as the form holds it now. */
 export interface AlertAutoResolvePickTarget {
@@ -35,6 +36,12 @@ export interface AlertAutoResolvePickTarget {
   createsIncident: boolean;
   /** The form's alert type; only "false" is a scheduled alert. */
   isRealTime: string | boolean;
+}
+
+/** The picks not written yet, by AutoResolve id. */
+export interface AlertAutoResolvePending {
+  added: string[];
+  removed: string[];
 }
 
 /** One AutoResolve the Destinations field offers. */
@@ -103,10 +110,31 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     removed.value = [...linked.value.keys()].filter((id) => !next.includes(id));
   };
 
+  const pending = computed<AlertAutoResolvePending>(() => ({
+    added: selected.value.filter((id) => !linked.value.has(id)),
+    removed: [...linked.value.keys()].filter((id) => !selected.value.includes(id)),
+  }));
+  const changed = computed(() => pending.value.added.length + pending.value.removed.length > 0);
+  const restore = (next: AlertAutoResolvePending) => {
+    added.value = [...next.added];
+    removed.value = [...next.removed];
+  };
+  const discard = () => restore({ added: [], removed: [] });
+
   const queryClient = useQueryClient();
 
   const nameOf = (id: string) =>
     raw(offered.value.find((saved) => saved.id === id)?.name ?? linked.value.get(id)?.name ?? id);
+  /** The picks as one line of the form's unsaved changes, or null while nothing is pending. */
+  const change = computed<AlertFieldChange | null>(() =>
+    changed.value
+      ? {
+          path: AUTORESOLVES_PATH,
+          before: [...linked.value.keys()].map(nameOf),
+          after: selected.value.map(nameOf),
+        }
+      : null,
+  );
   const refused = (title: I18nText, err: unknown) =>
     toast({ variant: "error", title, message: savedRefusal(err, t), timeout: 0 });
 
@@ -194,7 +222,19 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     }
   };
 
-  return reactive({ shown, options, selected, pick, unlinkDropped, apply });
+  return reactive({
+    shown,
+    options,
+    selected,
+    pending,
+    changed,
+    change,
+    pick,
+    restore,
+    discard,
+    unlinkDropped,
+    apply,
+  });
 }
 
 export type AlertAutoResolvePicks = ReturnType<typeof useAlertAutoResolvePicks>;

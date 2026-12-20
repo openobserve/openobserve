@@ -197,6 +197,44 @@ describe("useAlertAutoResolvePicks options and selection", () => {
   });
 });
 
+describe("useAlertAutoResolvePicks pending picks", () => {
+  it("has nothing pending until the person picks", async () => {
+    await mountPicks();
+    expect(picks.pending).toEqual({ added: [], removed: [] });
+    expect(picks.changed).toBe(false);
+    expect(picks.change).toBeNull();
+  });
+
+  it("names the picks as one unsaved change, before and after", async () => {
+    await mountPicks();
+    picks.pick(["s-scale"]);
+    expect(picks.pending).toEqual({ added: ["s-scale"], removed: ["s1"] });
+    expect(picks.change).toEqual({
+      path: "autoresolves",
+      before: ["Restart payments pods"],
+      after: ["Scale checkout workers"],
+    });
+  });
+
+  it("is unchanged again when the picks come back to the links", async () => {
+    await mountPicks();
+    picks.pick([]);
+    picks.pick(["s1"]);
+    expect(picks.changed).toBe(false);
+  });
+
+  it("drops the pending picks on discard and puts them back on restore", async () => {
+    await mountPicks();
+    picks.pick(["s-scale"]);
+    const pending = { ...picks.pending };
+    picks.discard();
+    expect(picks.selected).toEqual(["s1"]);
+    expect(picks.changed).toBe(false);
+    picks.restore(pending);
+    expect(picks.selected).toEqual(["s-scale"]);
+  });
+});
+
 // What a save does: unlinks, then the alert save request, then links.
 const save = async (alertId: string, org: string) =>
   picks.apply(alertId, org, await picks.unlinkDropped(alertId, org));

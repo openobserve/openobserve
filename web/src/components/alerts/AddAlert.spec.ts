@@ -5320,7 +5320,7 @@ describe("AddAlert (OForm owner)", () => {
           autoresolveSaved({ triggers: [link("t-restart")] }),
           { ...scale, triggers: [link("t-scale")] },
         ];
-        const mountSaved = async () => {
+        const loadSaved = async () => {
           vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
             axiosReply({ autoresolve: both }),
           );
@@ -5348,13 +5348,57 @@ describe("AddAlert (OForm owner)", () => {
             },
           });
           await flushPromises();
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+        };
+        const mountSaved = async () => {
+          await loadSaved();
           seedValidScheduled(wrapper.vm.form);
           wrapper.vm.form.setFieldValue("creates_incident", true);
           await flushPromises();
-          expect(picks().selected).toEqual(["s1", "s-scale"]);
           picks().pick(["s1"]);
           await flushPromises();
         };
+
+        it("counts a dropped pick as one unsaved change that trips the leave guard", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          expect(wrapper.vm.unsavedChanges).toEqual([
+            {
+              path: "autoresolves",
+              before: ["Restart payments pods", "Scale checkout workers"],
+              after: ["Restart payments pods"],
+            },
+          ]);
+          expect(wrapper.find('[data-test="add-alert-unsaved-count"]').text()).toBe(
+            "1 unsaved change",
+          );
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(true);
+
+          await wrapper.find('[data-test="add-alert-cancel-btn"]').trigger("click");
+          await flushPromises();
+          expect(wrapper.vm.alertDraft.state.leaveOpen).toBe(true);
+          expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+        });
+
+        it("Discard puts the linked AutoResolves back", async () => {
+          await loadSaved();
+          document.dispatchEvent(new Event("pointerdown"));
+          picks().pick(["s1"]);
+          await flushPromises();
+
+          await wrapper.vm.discardChanges();
+          await flushPromises();
+
+          expect(picks().selected).toEqual(["s1", "s-scale"]);
+          expect(wrapper.vm.unsavedChanges).toEqual([]);
+          expect(wrapper.vm.alertDraft.hasUnsavedChanges()).toBe(false);
+        });
 
         it("unlinks the dropped one before the update, so turning on incidents can save", async () => {
           vi.mocked(alertsService.update_by_alert_id).mockResolvedValueOnce({

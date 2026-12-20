@@ -2192,6 +2192,11 @@ export default defineComponent({
       enabled: () => isEditingAlert.value,
       ready: alertForm.formReady,
     });
+    const unsavedChanges = computed(() =>
+      autoResolvePicks.change
+        ? [...unsaved.changes.value, autoResolvePicks.change]
+        : unsaved.changes.value,
+    );
     const readVersion = async () => {
       const res = await alertsService.get_by_alert_id(
         store.state.selectedOrganization.identifier,
@@ -2230,6 +2235,7 @@ export default defineComponent({
       onEnabledSaved,
     });
     const discardChanges = async () => {
+      autoResolvePicks.discard();
       const saved = unsaved.baseline.value;
       if (!saved) return;
       const { [AGGREGATION_ENABLED_FIELD]: aggregationEnabled, ...base } = saved;
@@ -3335,7 +3341,7 @@ export default defineComponent({
       editAlertId,
       editFolderId,
       editHeader,
-      unsavedChanges: unsaved.changes,
+      unsavedChanges,
       discardChanges,
       railVerdict,
       firesOnSave,
