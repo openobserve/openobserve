@@ -2544,6 +2544,7 @@ export default defineComponent({
       thresholdGuide: shallowRef(null),
       conditionWaits,
       previewStatus: activeEvaluationStatus,
+      autoResolves: computed(() => autoResolvePicks.selected),
     });
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.
