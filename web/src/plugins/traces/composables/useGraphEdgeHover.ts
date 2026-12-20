@@ -25,6 +25,7 @@ interface HoverEdge {
   to: string;
   total_requests?: number;
   edge_kind?: string;
+  down?: number;
 }
 
 const NONE_APPLIED = Symbol("none");
@@ -48,6 +49,8 @@ export function hoverLinks(
   hoveredNodeId: string | null,
   restOpacity: (edge: HoverEdge) => number = () => 0.6,
   bendOf: (edge: HoverEdge) => number = () => 0,
+  // A merge replaces the whole link, so a cable with a link down must be handed its colour again.
+  cableDownColor?: string,
 ) {
   return edges.map((edge) => {
     const isAdj =
@@ -66,6 +69,9 @@ export function hoverLinks(
         type: edge.edge_kind === "flow" || (isAdj && !edge.edge_kind) ? "dashed" : "solid",
         opacity: hoveredNodeId !== null ? (isAdj ? 1 : 0.15) : restOpacity(edge),
         ...(edge.edge_kind ? { curveness: bendOf(edge) } : {}),
+        ...(cableDownColor && edge.edge_kind === "cabled" && (edge.down ?? 0) > 0
+          ? { color: cableDownColor }
+          : {}),
         ...(edge.edge_kind === "flow" ? { cap: STILL_EDGE_CAP } : {}),
       },
     };

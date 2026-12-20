@@ -17,7 +17,12 @@ import { describe, expect, it } from "vitest";
 import "@/locales";
 import { gt } from "@/types/i18n";
 import { cssToken } from "@/utils/theme";
-import { convertServiceGraphToNetwork, INFRA_EDGE_WIDTH, cableLinksText } from "./convertTraceData";
+import {
+  cableDownColor,
+  cableLinksText,
+  convertServiceGraphToNetwork,
+  INFRA_EDGE_WIDTH,
+} from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
 import { hoverLinks } from "@/plugins/traces/composables/useGraphEdgeHover";
 import type { IncidentOverlay, InfraEdge, InfraNode } from "@/utils/incidents/incidentMap";
@@ -96,7 +101,7 @@ describe("a network device", () => {
 
     expect(tooltip).toContain("<strong>spine-1</strong>");
     expect(tooltip).toContain("Network device");
-    expect(tooltip).toContain("Seen down by 8 neighbours");
+    expect(tooltip).toContain("Seen down by 8 neighbors");
     expect(tooltip).toContain("Isolated");
     expect(tooltip).toContain("1 of 4 links down");
     expect(tooltip).toContain("aa:bb:cc");
@@ -106,13 +111,13 @@ describe("a network device", () => {
     expect(tooltip).not.toContain("cables_down");
   });
 
-  it("says 'neighbour' for one, and keeps an unknown reason as sent, escaped", () => {
+  it("says 'neighbor' for one, and keeps an unknown reason as sent, escaped", () => {
     const tooltip = dataOf(
       draw([{ ...SPINE, reasons: ["seen_down_by:1", "<b>odd</b>"] }]),
       "net:spine-1",
     ).tooltip.formatter;
 
-    expect(tooltip).toContain("Seen down by 1 neighbour<");
+    expect(tooltip).toContain("Seen down by 1 neighbor<");
     expect(tooltip).toContain("&lt;b&gt;odd&lt;/b&gt;");
   });
 
@@ -154,6 +159,14 @@ describe("the layered layout with network devices", () => {
   });
 });
 
+const CABLE_DOWN: InfraEdge = {
+  from: "net:leaf-3",
+  to: "net:spine-1",
+  kind: "cabled",
+  cables: 4,
+  down: 1,
+};
+
 describe("a cable", () => {
   const CABLE = (over: Partial<InfraEdge> = {}): InfraEdge => ({
     from: "net:leaf-3",
@@ -187,12 +200,35 @@ describe("a cable", () => {
     expect(down).toBe("#f5222d");
   });
 
-  it("stays solid, arrowless and red on hover", () => {
-    const edges = [{ from: "net:leaf-3", to: "net:spine-1", edge_kind: "cabled", down: 1 }];
-    const [link] = hoverLinks(edges, "net:leaf-3");
+  it("stays solid, arrowless and red on hover, and only while a cable is down", () => {
+    const edge = (down: number) => ({
+      from: "net:leaf-3",
+      to: "net:spine-1",
+      edge_kind: "cabled",
+      down,
+    });
+    const colorOf = (down: number, hovered: string | null) =>
+      hoverLinks([edge(down)], hovered, undefined, undefined, cableDownColor(false))[0];
 
-    expect(link.symbol).toEqual(["none", "none"]);
-    expect(link.lineStyle.type).toBe("solid");
+    for (const hovered of ["net:leaf-3", "net:host-9", null]) {
+      expect(colorOf(2, hovered).lineStyle.color).toBe("#f5222d");
+    }
+    expect(colorOf(2, "net:leaf-3").symbol).toEqual(["none", "none"]);
+    expect(colorOf(2, "net:leaf-3").lineStyle.type).toBe("solid");
+    expect(colorOf(0, "net:leaf-3").lineStyle).not.toHaveProperty("color");
+  });
+
+  it("uses the same failing colour in the chart data and on hover, dark mode included", () => {
+    for (const dark of [false, true]) {
+      const link = convertServiceGraphToNetwork(
+        response([SPINE, LEAF], [CABLE_DOWN]),
+        "layered",
+        undefined,
+        dark,
+      ).options.series[0].links.find((l: any) => l.source === "net:leaf-3");
+
+      expect(link.lineStyle.color).toBe(cableDownColor(dark));
+    }
   });
 
   it("says how many of its links are down", () => {

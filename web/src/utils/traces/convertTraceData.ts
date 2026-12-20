@@ -2049,7 +2049,7 @@ export const convertServiceGraphToNetwork = (
     const flow = edge.edge_kind === "flow";
     const cabled = edge.edge_kind === "cabled";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
-    const color = cabled && edge.down > 0 ? borderColorFor("critical") : edgeColor;
+    const color = cabled && edge.down > 0 ? cableDownColor(isDarkMode) : edgeColor;
     const skips =
       !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
     return {
@@ -2399,6 +2399,10 @@ const nodeBorderColor = (health: ServiceHealthStatus, isDarkMode: boolean): stri
 };
 
 // Resolves each health colour once per convert call; token reads force a style lookup.
+/** A cable with a link down: the failing ring colour, the same on the first draw and on hover. */
+export const cableDownColor = (isDarkMode: boolean): string =>
+  nodeBorderColor("critical", isDarkMode);
+
 const borderColorResolver = (isDarkMode: boolean) => {
   const memo = new Map<ServiceHealthStatus, string>();
   return (health: ServiceHealthStatus): string => {

@@ -307,6 +307,7 @@ import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
+  cableDownColor,
   cableLinksText,
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
@@ -1147,6 +1148,7 @@ export default defineComponent({
         hoveredNodeId,
         (edge) => restingEdgeOpacity(badges, edge.from, edge.to),
         (edge) => bends.get(`${edge.from}|||${edge.to}`) ?? 0,
+        cableDownColor(isDark.value),
       );
       // A merge replaces the whole links array, so the incident arrows must ride along.
       if (overlayDraw.value?.links.length) {

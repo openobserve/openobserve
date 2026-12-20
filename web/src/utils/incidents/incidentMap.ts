@@ -100,7 +100,7 @@ export interface InfraNode {
   address?: string;
   /** Network devices: whether a server hangs off it, which sets its column. */
   edge?: boolean;
-  /** Workloads: unhealthy or anchored pods the cap left out; devices: neighbours or hosts. */
+  /** Workloads: unhealthy or anchored pods the cap left out; devices: neighbors or hosts. */
   more?: number;
 }
 
