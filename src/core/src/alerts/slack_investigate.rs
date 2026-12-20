@@ -1256,6 +1256,7 @@ mod tests {
             let org = org();
             let incident = add_incident(&org, None).await;
             let link = alert_incident_alerts::ActiveModel {
+                row_labels: Set(None),
                 incident_id: Set(incident.clone()),
                 alert_id: Set("al_inc".to_string()),
                 alert_fired_at: Set(1),

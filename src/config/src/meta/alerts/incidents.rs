@@ -16,7 +16,7 @@
 // utoipa builds every IncidentEventType variant's schema in one generated function.
 #![allow(clippy::large_unopt_stack_frames)]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -40,6 +40,24 @@ const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
 pub const MAX_RELATED_CASES: usize = 10;
 /// Shared entities a related case names; `shared_count` counts them all.
 pub const MAX_SHARED_ENTITIES: usize = 3;
+pub const ROW_LABEL_SETS_MAX: usize = 200;
+pub const ROW_LABELS_MAX_BYTES: usize = 32 * 1024;
+
+/// The anchor keys of a firing's other rows, as `alert_incident_alerts.row_labels` stores them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowLabels {
+    pub sets: Vec<BTreeMap<String, String>>,
+    /// Sets were left out at a cap.
+    #[serde(default)]
+    pub cut: bool,
+}
+
+impl RowLabels {
+    /// `None` for a value that is not this shape, so one bad row never hides its incident.
+    pub fn parse(json: &str) -> Option<Self> {
+        serde_json::from_str(json).ok()
+    }
+}
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -1778,23 +1796,30 @@ pub fn push_alert_event(
 
 /// A firing's labels as stored on its membership row; `None` when it has none.
 pub fn firing_labels_json(labels: &HashMap<String, String>) -> Option<String> {
-    let mut kept: std::collections::BTreeMap<&str, &str> = labels
+    let kept = capped_labels(labels);
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string(&kept).ok()
+}
+
+/// `labels` cut to the stored firing's bounds: values, keys and total size.
+pub fn capped_labels(labels: &HashMap<String, String>) -> BTreeMap<String, String> {
+    let mut kept: BTreeMap<&str, &str> = labels
         .iter()
         .map(|(k, v)| (k.as_str(), truncate_utf8(v, FIRING_LABEL_VALUE_MAX_BYTES)))
         .collect();
     while kept.len() > FIRING_LABELS_MAX_KEYS {
         kept.pop_last();
     }
-    loop {
-        if kept.is_empty() {
-            return None;
-        }
-        let json = serde_json::to_string(&kept).ok()?;
-        if json.len() <= FIRING_LABELS_MAX_BYTES {
-            return Some(json);
-        }
+    while !kept.is_empty()
+        && serde_json::to_string(&kept).is_ok_and(|json| json.len() > FIRING_LABELS_MAX_BYTES)
+    {
         kept.pop_last();
     }
+    kept.into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// A firing's group-by dimensions, SQL GROUP BY columns included: never its measured values or the

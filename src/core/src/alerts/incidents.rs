@@ -189,6 +189,8 @@ pub struct CorrelationSubject<'a> {
     pub title_inputs: Option<super::incident_title::TitleInputs<'a>>,
     /// The firing's labels as stored on its membership row.
     pub labels: Option<String>,
+    /// The evaluation's other rows reduced to their anchor keys, as stored on the same row.
+    pub row_labels: Option<String>,
     /// Title for a new incident when no template renders one.
     pub case_title: Option<String>,
     /// Case window (µs): join a recent open case with exactly these values, never an ops incident.
@@ -268,6 +270,7 @@ impl CorrelationSubject<'_> {
             alert_kind: self.kind.as_str(),
             correlation_reason,
             labels: self.labels.as_deref(),
+            row_labels: self.row_labels.as_deref(),
             severity: self
                 .severity
                 .or(self.evaluated_severity)
@@ -2368,6 +2371,7 @@ async fn correlate_rows(
         labels: config::meta::alerts::incidents::firing_labels_json(
             &config::meta::alerts::incidents::firing_labels(&alert.query_condition, result_row),
         ),
+        row_labels: other_rows_labels(alert, notify_rows, &semantic_groups, siem),
         case_title,
         siem_case_window,
         case_options,
@@ -2623,6 +2627,7 @@ pub async fn open_manual_incident(
     groups.insert("service".into(), service.clone());
     groups.insert("where".into(), request.where_key.clone());
     let subject = CorrelationSubject {
+        row_labels: None,
         id: config::meta::service_identity::version_key(
             org,
             &service,
@@ -2809,6 +2814,7 @@ async fn correlate_external_event_with(
     let severity = external.severity.parse().unwrap_or(IncidentSeverity::P3);
     // Build the correlation subject for the external path.
     let subject = CorrelationSubject {
+        row_labels: None,
         id: external.id.clone(),
         name: external.title.clone(),
         org_id: org_id.to_string(),
@@ -3382,6 +3388,7 @@ async fn absorb_roll_up(
                 alert_kind: &link.alert_kind,
                 correlation_reason: cases::ENTITY_REASON,
                 labels: link.labels.as_deref(),
+                row_labels: None,
                 severity: link.severity.as_deref(),
             };
             infra::table::alert_incidents::add_labelled_alert_to_incident(
@@ -4127,6 +4134,27 @@ fn is_worked_case(incident: &infra::table::entity::alert_incidents::Model) -> bo
 }
 
 /// The scalar columns of a result row, as the labels correlation matches on.
+/// The anchor keys of the rows after the first, which correlation does not read; none for a
+/// security detection, whose rows already split into cases.
+fn other_rows_labels(
+    alert: &Alert,
+    notify_rows: &[Map<String, Value>],
+    semantic_groups: &[FieldAlias],
+    siem: bool,
+) -> Option<String> {
+    if siem {
+        return None;
+    }
+    let fields = o2_enterprise::enterprise::alerts::incident_membership::evidence::GroupFields::new(
+        semantic_groups,
+    );
+    let rows = notify_rows
+        .iter()
+        .skip(1)
+        .map(|row| config::meta::alerts::incidents::firing_labels(&alert.query_condition, row));
+    o2_enterprise::enterprise::alerts::incident_map::row_labels_json(rows, &fields)
+}
+
 fn labels_from_row(row: &Map<String, Value>) -> HashMap<String, String> {
     row.iter()
         .filter_map(|(k, v)| {
@@ -5463,6 +5491,7 @@ async fn correlate_finding(
 
     let reason = CorrelationReason::AlertId.to_string();
     let mut subject = CorrelationSubject {
+        row_labels: None,
         id: f.subject_id.clone(),
         name: f.title.clone(),
         org_id: f.org_id.clone(),
@@ -6504,6 +6533,7 @@ pub async fn after_member_removed(
         .map(|(key, value)| (key.clone(), Value::String(value.clone())))
         .collect();
     let subject = CorrelationSubject {
+        row_labels: None,
         id: firing.alert_id.clone(),
         name: firing.alert_name.clone(),
         org_id: org_id.to_string(),
@@ -9074,6 +9104,7 @@ async fn publish_case_add_alert(
         alert_kind: "internal",
         correlation_reason: "manual",
         labels: None,
+        row_labels: None,
         severity: None,
     };
     o2_enterprise::enterprise::super_cluster::queue::incidents_add_alert(
@@ -9254,6 +9285,7 @@ fn escalation_subject(
     opening: &EscalatedOpening,
 ) -> CorrelationSubject<'static> {
     CorrelationSubject {
+        row_labels: None,
         id: case_id.to_string(),
         name: opening.title.clone(),
         org_id: org_id.into(),
@@ -13001,6 +13033,7 @@ mod tests {
             }
             if member && dimensions.is_some() {
                 let link = alert_incident_alerts::Model {
+                    row_labels: None,
                     incident_id: "selected".to_string(),
                     alert_id: "a1".to_string(),
                     alert_fired_at: 1,
@@ -13151,6 +13184,7 @@ mod tests {
 
             let joined = if let Some(key_type) = key_type {
                 let subject = CorrelationSubject {
+                    row_labels: None,
                     id: id.clone(),
                     name: "a1".to_string(),
                     org_id: org.clone(),
@@ -13316,6 +13350,7 @@ mod tests {
                     .unwrap();
             }
             let subject = CorrelationSubject {
+                row_labels: None,
                 id: alert.to_string(),
                 name: alert.to_string(),
                 org_id: org.clone(),
@@ -13395,6 +13430,7 @@ mod tests {
                 .unwrap();
             for (minute, level) in (2..).zip(levels) {
                 let alert = FirstAlert {
+                    row_labels: None,
                     alert_id: "moved",
                     alert_name: "moved",
                     alert_kind: "internal",
@@ -13601,6 +13637,7 @@ mod tests {
             "every firing moved"
         );
         let subject = CorrelationSubject {
+            row_labels: None,
             id: "unrelated".to_string(),
             name: "unrelated".to_string(),
             org_id: org.clone(),
@@ -13892,6 +13929,7 @@ mod tests {
         let db = correlation_db().await;
         store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
         let link: alert_incident_alerts::ActiveModel = alert_incident_alerts::Model {
+            row_labels: None,
             incident_id: "cluster".to_string(),
             alert_id: "a1".to_string(),
             alert_fired_at: 1,
@@ -14701,6 +14739,7 @@ mod tests {
                 .await
                 .unwrap();
             let link = alert_incident_alerts::Model {
+                row_labels: None,
                 incident_id: id.to_string(),
                 alert_id: "a1".to_string(),
                 alert_fired_at: fired_at,
@@ -15246,6 +15285,7 @@ mod tests {
     ) -> CorrelationSubject<'static> {
         use o2_enterprise::enterprise::security::cases;
         CorrelationSubject {
+            row_labels: None,
             id: id.to_string(),
             name: format!("{id}_rule"),
             org_id: String::new(),
@@ -15563,6 +15603,7 @@ mod tests {
                 .await
                 .unwrap();
                 let firing = FirstAlert {
+                    row_labels: None,
                     alert_id: alert,
                     alert_name: alert,
                     alert_kind: "internal",
@@ -15642,6 +15683,7 @@ mod tests {
         .await
         .unwrap();
         let firing = |alert_id, alert_name| FirstAlert {
+            row_labels: None,
             alert_id,
             alert_name,
             alert_kind: "internal",
@@ -17559,5 +17601,59 @@ mod tests {
             let ids: Vec<&str> = got.cases.iter().map(|c| c.outcome.incident_id()).collect();
             assert_eq!((got.outcome.incident_id(), ids), (first, all));
         }
+    }
+    fn device_row(chassis: &str, port: &str) -> Map<String, Value> {
+        serde_json::json!({"chassis_id": chassis, "interface_name": port, "value": "2"})
+            .as_object()
+            .cloned()
+            .unwrap()
+    }
+
+    fn promql_alert() -> Alert {
+        let mut alert = Alert::default();
+        alert.query_condition.query_type = config::meta::alerts::QueryType::PromQL;
+        alert
+    }
+
+    fn stored_sets(json: Option<String>) -> Vec<std::collections::BTreeMap<String, String>> {
+        let stored = json.and_then(|json| config::meta::alerts::incidents::RowLabels::parse(&json));
+        stored.map(|stored| stored.sets).unwrap_or_default()
+    }
+
+    #[test]
+    fn the_rows_after_the_first_are_stored_reduced_and_one_row_stores_none() {
+        let groups = [FieldAlias::new("host", "Host", &["host_name"])];
+        let rows: Vec<_> = (1..=8)
+            .map(|n| device_row(&format!("c{n}"), "eth1"))
+            .collect();
+        let sets = stored_sets(other_rows_labels(&promql_alert(), &rows, &groups, false));
+        let chassis: Vec<&str> = sets.iter().map(|set| set["chassis_id"].as_str()).collect();
+        assert_eq!(chassis, ["c2", "c3", "c4", "c5", "c6", "c7", "c8"]);
+        assert!(sets.iter().all(|set| !set.contains_key("interface_name")));
+        let one = other_rows_labels(&promql_alert(), &rows[..1], &groups, false);
+        assert_eq!(one, None);
+        assert_eq!(
+            other_rows_labels(&promql_alert(), &[], &groups, false),
+            None
+        );
+    }
+
+    #[test]
+    fn a_later_evaluation_records_a_ninth_device_and_fifty_one_ports_are_one_set() {
+        let later = [device_row("c1", "eth1"), device_row("c9", "eth1")];
+        let sets = stored_sets(other_rows_labels(&promql_alert(), &later, &[], false));
+        assert_eq!(sets.len(), 1);
+        assert_eq!(sets[0]["chassis_id"], "c9");
+        let ports: Vec<_> = (0..52)
+            .map(|n| device_row("c1", &format!("eth{n}")))
+            .collect();
+        let sets = stored_sets(other_rows_labels(&promql_alert(), &ports, &[], false));
+        assert_eq!(sets.len(), 1);
+    }
+
+    #[test]
+    fn a_security_detection_stores_no_row_labels() {
+        let rows = [device_row("c1", "eth1"), device_row("c2", "eth1")];
+        assert_eq!(other_rows_labels(&promql_alert(), &rows, &[], true), None);
     }
 }

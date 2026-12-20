@@ -20,7 +20,7 @@
 use std::collections::{HashMap, HashSet};
 
 use config::meta::alerts::{
-    incidents::IncidentAlertGroup,
+    incidents::{IncidentAlertGroup, RowLabels},
     rca_runs::{V1_PREVIOUS_REPORTS_KEY, V1_REPORT_KEY},
 };
 use sea_orm::{
@@ -272,6 +272,8 @@ pub struct FirstAlert<'a> {
     pub correlation_reason: &'a str,
     /// The firing's labels, as `config::meta::alerts::incidents::firing_labels_json` makes them.
     pub labels: Option<&'a str>,
+    /// The anchor keys of the evaluation's other rows, as `RowLabels` JSON.
+    pub row_labels: Option<&'a str>,
     pub severity: Option<&'a str>,
 }
 
@@ -403,6 +405,8 @@ pub struct FiringLabels {
 pub struct IncidentFirings {
     pub sets: Vec<FiringLabels>,
     pub total: usize,
+    /// A firing read left sets of other devices out at its caps.
+    pub fabric_cut: bool,
 }
 
 /// What [firing_labels] knows of each incident asked for.
@@ -430,7 +434,8 @@ enum FiringQuery {
 #[derive(Clone, Copy)]
 enum Rank {
     First,
-    AfterFirst,
+    /// The rest, and the first group again when it holds other rows to expand.
+    Rest,
 }
 
 /// A statement under construction, with a placeholder per value in the backend's own form.
@@ -589,6 +594,7 @@ async fn link_firing<C: ConnectionTrait>(
             resolved_at: Set(None),
             labels: Set(alert.labels.map(str::to_string)),
             severity: Set(alert.severity.map(str::to_string)),
+            row_labels: Set(alert.row_labels.map(str::to_string)),
         }
         .insert(txn)
         .await
@@ -641,34 +647,116 @@ async fn link_firing<C: ConnectionTrait>(
     })
 }
 
-/// Distinct label sets, newest first per incident, with each incident's set count; one row past
-/// `room` shows a cut. A firing without labels is a set that names nothing.
-async fn grouped_sets<C: ConnectionTrait>(
+/// One distinct `(labels, row_labels)` pair of an incident's firings, at its newest firing.
+struct FiringGroup {
+    incident_id: String,
+    labels: Option<String>,
+    row_labels: Option<String>,
+    fired_at: i64,
+    rank: usize,
+    /// How many such pairs the incident has in all.
+    count: usize,
+}
+
+/// Reads the groups of `query` and adds their new distinct label sets to `found`, at most `room`
+/// of them in all, and whether the groups were cut at `room`. A firing without labels is a set
+/// that names nothing.
+async fn read_sets<C: ConnectionTrait>(
     conn: &C,
     (incident_ids, subject): (&[String], Option<&str>),
-    (query, rank): (FiringQuery, Rank),
-    room: usize,
-) -> Result<(Vec<(FiringLabels, usize)>, bool), errors::Error> {
+    (query, rank, room): (FiringQuery, Rank, usize),
+    found: &mut FiringEvidence,
+) -> Result<(usize, bool), errors::Error> {
     if incident_ids.is_empty() || room == 0 {
-        return Ok((Vec::new(), room == 0 && !incident_ids.is_empty()));
+        return Ok((0, room == 0 && !incident_ids.is_empty()));
     }
     let backend = conn.get_database_backend();
     let statement = firing_statement(backend, (incident_ids, subject), (query, rank, room));
-    let mut rows = Vec::new();
+    let mut groups = Vec::new();
     for row in conn.query_all(statement).await? {
-        let set = FiringLabels {
+        groups.push(FiringGroup {
             incident_id: row.try_get("", "incident_id")?,
             labels: row.try_get("", "labels")?,
+            row_labels: row.try_get("", "row_labels")?,
             fired_at: row.try_get("", "t")?,
-        };
-        rows.push((set, row.try_get::<i64>("", "total")? as usize));
+            rank: row.try_get::<i64>("", "rn")? as usize,
+            count: row.try_get::<i64>("", "total")? as usize,
+        });
     }
-    let cut = rows.len() > room;
-    rows.truncate(room);
-    Ok((rows, cut))
+    let cut = groups.len() > room;
+    groups.truncate(room);
+    Ok((expand_groups(found, groups, (rank, room)), cut))
 }
 
-/// The statement for [grouped_sets] in `backend`'s own placeholder form.
+/// Adds each group's first row's labels, then its other rows' sets, to its incident, newest group
+/// first and each set once; returns the sets kept, at most `room`. An incident's `total` counts
+/// every distinct set the groups read name, and one more for each group no read reached.
+fn expand_groups(
+    found: &mut FiringEvidence,
+    groups: Vec<FiringGroup>,
+    (rank, room): (Rank, usize),
+) -> usize {
+    let mut kept = 0;
+    let mut known: HashMap<String, HashSet<Option<String>>> = HashMap::new();
+    let mut reached: HashMap<String, (usize, usize)> = HashMap::new();
+    for group in groups {
+        let own = found.read.entry(group.incident_id.clone()).or_default();
+        let seen = known
+            .entry(group.incident_id.clone())
+            .or_insert_with(|| own.sets.iter().map(|set| set.labels.clone()).collect());
+        let stored = group.row_labels.as_deref().and_then(|json| {
+            let parsed = RowLabels::parse(json);
+            if parsed.is_none() {
+                log::warn!(
+                    "[INCIDENTS] unreadable row_labels on a firing of incident {}",
+                    group.incident_id
+                );
+            }
+            parsed
+        });
+        own.fabric_cut |= stored.as_ref().is_some_and(|rows| rows.cut);
+        let others = stored
+            .into_iter()
+            .flat_map(|rows| rows.sets)
+            .map(|set| Some(labels_json(set)));
+        let sets = std::iter::once(group.labels.clone()).chain(others);
+        for (n, labels) in sets.enumerate() {
+            if !seen.insert(labels.clone()) {
+                continue;
+            }
+            let wanted = match rank {
+                Rank::First => n == 0,
+                Rank::Rest => true,
+            };
+            if wanted && kept < room {
+                kept += 1;
+                own.sets.push(FiringLabels {
+                    incident_id: group.incident_id.clone(),
+                    fired_at: group.fired_at,
+                    labels,
+                });
+            }
+        }
+        let seen_rank = reached.entry(group.incident_id.clone()).or_default();
+        *seen_rank = (seen_rank.0.max(group.rank), group.count);
+    }
+    for (id, (rank_reached, count)) in reached {
+        if let Some(own) = found.read.get_mut(&id) {
+            own.total = known[&id].len() + count.saturating_sub(rank_reached);
+        }
+    }
+    kept
+}
+
+/// A set as the sorted JSON object string a firing's `labels` hold.
+fn labels_json(set: std::collections::BTreeMap<String, String>) -> String {
+    let fields = set
+        .into_iter()
+        .map(|(key, value)| (key, serde_json::Value::String(value)));
+    serde_json::Value::Object(fields.collect()).to_string()
+}
+
+/// The statement for [read_sets] in `backend`'s own placeholder form.
 fn firing_statement(
     backend: sea_orm::DbBackend,
     (incident_ids, subject): (&[String], Option<&str>),
@@ -684,13 +772,13 @@ fn firing_statement(
         FiringQuery::InWindow(start, end) => {
             let (from, to) = (sql.bind(start), sql.bind(end));
             format!(
-                "WITH g AS (SELECT incident_id, labels, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at >= {from} AND alert_fired_at <= {to} GROUP BY incident_id, labels)"
+                "WITH g AS (SELECT incident_id, labels, row_labels, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at >= {from} AND alert_fired_at <= {to} GROUP BY incident_id, labels, row_labels)"
             )
         }
         FiringQuery::Latest(end) => {
             let to = sql.bind(end);
             format!(
-                "WITH last AS (SELECT incident_id, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at <= {to} GROUP BY incident_id), g AS (SELECT a.incident_id AS incident_id, a.labels AS labels, MAX(a.alert_fired_at) AS t FROM alert_incident_alerts a JOIN last l ON a.incident_id = l.incident_id AND a.alert_fired_at = l.t GROUP BY a.incident_id, a.labels)"
+                "WITH last AS (SELECT incident_id, MAX(alert_fired_at) AS t FROM alert_incident_alerts WHERE incident_id IN ({ids}) AND alert_fired_at <= {to} GROUP BY incident_id), g AS (SELECT a.incident_id AS incident_id, a.labels AS labels, a.row_labels AS row_labels, MAX(a.alert_fired_at) AS t FROM alert_incident_alerts a JOIN last l ON a.incident_id = l.incident_id AND a.alert_fired_at = l.t GROUP BY a.incident_id, a.labels, a.row_labels)"
             )
         }
     };
@@ -700,10 +788,10 @@ fn firing_statement(
     );
     let wanted = match rank {
         Rank::First => "rn = 1",
-        Rank::AfterFirst => "rn > 1",
+        Rank::Rest => "(rn > 1 OR row_labels IS NOT NULL)",
     };
     sql.text = format!(
-        "{sets}, r AS (SELECT incident_id, labels, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, t, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id LIMIT {limit}"
+        "{sets}, r AS (SELECT incident_id, labels, row_labels, t, ROW_NUMBER() OVER (PARTITION BY incident_id ORDER BY t DESC, labels, row_labels) AS rn, COUNT(*) OVER (PARTITION BY incident_id) AS total FROM g) SELECT incident_id, labels, row_labels, t, rn, total FROM r WHERE {wanted} ORDER BY CASE WHEN incident_id = {subject} THEN 0 ELSE 1 END, rn, incident_id LIMIT {limit}"
     );
     sea_orm::Statement::from_sql_and_values(sql.backend, sql.text, sql.values)
 }
@@ -723,14 +811,6 @@ async fn with_any_firing<Conn: ConnectionTrait>(
         .all(conn)
         .await?;
     Ok(found.into_iter().collect())
-}
-
-fn add_rows(found: &mut FiringEvidence, rows: Vec<(FiringLabels, usize)>) {
-    for (set, total) in rows {
-        let entry = found.read.entry(set.incident_id.clone()).or_default();
-        entry.total = total;
-        entry.sets.push(set);
-    }
 }
 
 /// Get incident by ID
@@ -1379,6 +1459,7 @@ pub async fn create_with_first_alert_with(
         resolved_at: Set(None),
         labels: Set(alert.labels.map(str::to_string)),
         severity: Set(alert.severity.map(str::to_string)),
+        row_labels: Set(alert.row_labels.map(str::to_string)),
     }
     .insert(&txn)
     .await
@@ -1402,6 +1483,7 @@ pub async fn add_alert_to_incident(
     correlation_reason: &str,
 ) -> Result<bool, errors::Error> {
     let alert = FirstAlert {
+        row_labels: None,
         alert_id,
         alert_name,
         alert_kind,
@@ -2036,10 +2118,14 @@ pub async fn firing_labels_with<C: ConnectionTrait>(
     // First one set of every incident, so none is starved, the subject's first.
     for chunk in incident_ids.chunks(FIRING_LABELS_IDS_CHUNK) {
         let in_window = (FiringQuery::InWindow(start, end), Rank::First);
-        let (rows, cut) =
-            grouped_sets(conn, (chunk, subject), in_window, allowance - taken).await?;
-        taken += rows.len();
-        add_rows(&mut found, rows);
+        let (kept, cut) = read_sets(
+            conn,
+            (chunk, subject),
+            (in_window.0, in_window.1, allowance - taken),
+            &mut found,
+        )
+        .await?;
+        taken += kept;
         by_window.extend(
             chunk
                 .iter()
@@ -2056,10 +2142,14 @@ pub async fn firing_labels_with<C: ConnectionTrait>(
             continue;
         }
         let latest = (FiringQuery::Latest(end), Rank::First);
-        let (rows, cut) =
-            grouped_sets(conn, (&missing, subject), latest, allowance - taken).await?;
-        taken += rows.len();
-        add_rows(&mut found, rows);
+        let (kept, cut) = read_sets(
+            conn,
+            (&missing, subject),
+            (latest.0, latest.1, allowance - taken),
+            &mut found,
+        )
+        .await?;
+        taken += kept;
         let nothing: Vec<String> = missing
             .into_iter()
             .filter(|id| {
@@ -2092,15 +2182,14 @@ pub async fn firing_labels_with<C: ConnectionTrait>(
             .filter(|id| found.read[id].total > found.read[id].sets.len())
             .collect();
         for chunk in more.chunks(FIRING_LABELS_IDS_CHUNK) {
-            let (rows, _) = grouped_sets(
+            let (kept, _) = read_sets(
                 conn,
                 (chunk, subject),
-                (query, Rank::AfterFirst),
-                allowance - taken,
+                (query, Rank::Rest, allowance - taken),
+                &mut found,
             )
             .await?;
-            taken += rows.len();
-            add_rows(&mut found, rows);
+            taken += kept;
         }
     }
     Ok(found)
@@ -4513,7 +4602,7 @@ mod tests {
             "CREATE TABLE alert_incident_alerts (incident_id TEXT NOT NULL, alert_id TEXT NOT NULL, \
              alert_fired_at BIGINT NOT NULL, alert_name TEXT NOT NULL, alert_kind TEXT NOT NULL, \
              correlation_reason TEXT, created_at BIGINT NOT NULL, resolved_at BIGINT, labels TEXT, \
-             severity TEXT, PRIMARY KEY (incident_id, alert_id, alert_fired_at))",
+             severity TEXT, row_labels TEXT, PRIMARY KEY (incident_id, alert_id, alert_fired_at))",
         )
         .await
         .unwrap();
@@ -4524,6 +4613,15 @@ mod tests {
         incident: &str,
         at: i64,
         labels: Option<&str>,
+    ) {
+        firing_rows(db, incident, at, (labels, None)).await;
+    }
+
+    async fn firing_rows<C: ConnectionTrait>(
+        db: &C,
+        incident: &str,
+        at: i64,
+        (labels, row_labels): (Option<&str>, Option<&str>),
     ) {
         alert_incident_alerts::ActiveModel {
             incident_id: Set(incident.to_string()),
@@ -4536,6 +4634,7 @@ mod tests {
             resolved_at: Set(None),
             labels: Set(labels.map(str::to_string)),
             severity: Set(None),
+            row_labels: Set(row_labels.map(str::to_string)),
         }
         .insert(db)
         .await
@@ -4618,6 +4717,105 @@ mod tests {
         assert_eq!(read.read["filler0499"].sets.len(), 1);
         assert!(read.read.values().map(|f| f.sets.len()).sum::<usize>() <= 1_000);
         assert!(read.unread.is_empty());
+    }
+
+    fn host(v: &str) -> Option<String> {
+        Some(format!(r#"{{"host":"{v}"}}"#))
+    }
+
+    fn rows(hosts: &[&str], cut: bool) -> String {
+        let sets: Vec<String> = hosts
+            .iter()
+            .map(|h| format!(r#"{{"host":"{h}"}}"#))
+            .collect();
+        format!(r#"{{"sets":[{}],"cut":{cut}}}"#, sets.join(","))
+    }
+
+    /// The same checks run on SQLite here and on PostgreSQL when `ZO_TEST_PG_DSN` is set.
+    pub(super) async fn check_row_label_sets<C: ConnectionTrait>(db: &C) {
+        let (a, b) = (rows(&["a"], false), rows(&["b"], false));
+        firing_rows(db, "i", 100, (host("first").as_deref(), Some(&a))).await;
+        firing_rows(db, "i", 200, (host("first").as_deref(), Some(&b))).await;
+        let read = firing_labels_with(db, &ids(&["i"]), None, (0, 300), 100)
+            .await
+            .unwrap();
+        // two firings with one first row and other rows that differ both count
+        assert_eq!(
+            sets_of(&read, "i"),
+            [(200, host("first")), (200, host("b")), (100, host("a"))]
+        );
+        assert_eq!(read.read["i"].total, 3);
+        assert!(!read.read["i"].fabric_cut);
+        // the allowance counts expanded sets, and the total still counts what it left out
+        let short = firing_labels_with(db, &ids(&["i"]), None, (0, 300), 2)
+            .await
+            .unwrap();
+        assert_eq!(
+            sets_of(&short, "i"),
+            [(200, host("first")), (200, host("b"))]
+        );
+        assert_eq!(short.read["i"].total, 3);
+        // a set two firings share is one set, kept at its newest firing
+        firing_rows(
+            db,
+            "j",
+            100,
+            (host("x").as_deref(), Some(&rows(&["s", "t"], false))),
+        )
+        .await;
+        firing_rows(
+            db,
+            "j",
+            200,
+            (host("y").as_deref(), Some(&rows(&["t", "u"], false))),
+        )
+        .await;
+        let read = firing_labels_with(db, &ids(&["j"]), None, (0, 300), 100)
+            .await
+            .unwrap();
+        let hosts: Vec<_> = sets_of(&read, "j").into_iter().collect();
+        assert_eq!(
+            hosts,
+            [
+                (200, host("y")),
+                (200, host("t")),
+                (200, host("u")),
+                (100, host("x")),
+                (100, host("s"))
+            ]
+        );
+        assert_eq!(read.read["j"].total, 5);
+    }
+
+    pub(super) async fn check_fabric_cut<C: ConnectionTrait>(db: &C) {
+        firing_rows(
+            db,
+            "cut",
+            100,
+            (host("f").as_deref(), Some(&rows(&["a"], true))),
+        )
+        .await;
+        firing_rows(db, "bad", 100, (host("f").as_deref(), Some("not json"))).await;
+        firing_rows(db, "plain", 100, (host("f").as_deref(), None)).await;
+        let read = firing_labels_with(db, &ids(&["cut", "bad", "plain"]), None, (0, 300), 100)
+            .await
+            .unwrap();
+        assert!(read.read["cut"].fabric_cut);
+        assert_eq!(read.read["cut"].sets.len(), 2);
+        // other rows nobody can read leave the first row's set, as a firing without them
+        assert!(!read.read["bad"].fabric_cut);
+        assert_eq!(sets_of(&read, "bad"), [(100, host("f"))]);
+        assert!(!read.read["plain"].fabric_cut);
+    }
+
+    #[tokio::test]
+    async fn firings_sharing_a_first_row_with_other_rows_that_differ_both_count() {
+        check_row_label_sets(&firings_db().await).await;
+    }
+
+    #[tokio::test]
+    async fn a_cut_firing_marks_its_incident_and_unreadable_rows_are_left_out() {
+        check_fabric_cut(&firings_db().await).await;
     }
 
     #[tokio::test]
@@ -4712,7 +4910,7 @@ mod tests {
         let (ids, subject) = (ids(&["a", "b"]), Some("a"));
         for query in [
             (FiringQuery::InWindow(1, 2), Rank::First),
-            (FiringQuery::Latest(2), Rank::AfterFirst),
+            (FiringQuery::Latest(2), Rank::Rest),
         ] {
             let postgres = firing_statement(
                 sea_orm::DbBackend::Postgres,
@@ -4765,6 +4963,8 @@ mod tests {
         check_firing_evidence(&db).await;
         check_later_only(&db).await;
         check_every_incident_gets_a_set(&db).await;
+        check_row_label_sets(&db).await;
+        check_fabric_cut(&db).await;
         db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
             .await
             .unwrap();
@@ -4812,6 +5012,7 @@ mod tests {
         incident.status = Set(status.to_string());
         let incident = incident.insert(db).await.unwrap();
         alert_incident_alerts::ActiveModel {
+            row_labels: Set(None),
             incident_id: Set(incident.id.clone()),
             alert_id: Set(alert_id.to_string()),
             alert_fired_at: Set(fired_at),
@@ -5034,6 +5235,7 @@ mod tests {
         .unwrap();
         for &(name, fired_at) in firings {
             alert_incident_alerts::ActiveModel {
+                row_labels: Set(None),
                 incident_id: Set(incident.id.clone()),
                 alert_id: Set(format!("id-{name}")),
                 alert_fired_at: Set(fired_at),
@@ -5936,6 +6138,7 @@ mod tests {
             );
             let row = row.insert(&db).await.unwrap();
             alert_incident_alerts::ActiveModel {
+                row_labels: Set(None),
                 incident_id: Set(row.id.clone()),
                 alert_id: Set("a1".to_string()),
                 alert_fired_at: Set(1),
@@ -6775,6 +6978,7 @@ mod tests {
         at: i64,
     ) {
         alert_incident_alerts::ActiveModel {
+            row_labels: Set(None),
             incident_id: Set(incident_id.to_string()),
             alert_id: Set(alert_id.to_string()),
             alert_fired_at: Set(at),
@@ -6895,6 +7099,7 @@ mod tests {
     }
 
     const FIRST: FirstAlert<'static> = FirstAlert {
+        row_labels: None,
         alert_id: "autoobserve:a",
         alert_name: "checkout (logs) stopped sending data",
         alert_kind: "autoobserve",
@@ -6922,6 +7127,45 @@ mod tests {
             alert,
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn both_insert_paths_store_the_firings_row_labels() {
+        let first = r#"{"sets":[{"chassis_id":"c2"}],"cut":false}"#;
+        let later = r#"{"sets":[{"chassis_id":"c9"}],"cut":true}"#;
+        for (name, db, schema) in kind_backends().await {
+            let opened = FirstAlert {
+                row_labels: Some(first),
+                ..FIRST
+            };
+            open_fixed(&db, "inc-1", &opened, 100).await.unwrap();
+            let again = FirstAlert {
+                row_labels: Some(later),
+                ..FIRST
+            };
+            link_alert(&db, "inc-1", &again, 200, None, true, None)
+                .await
+                .unwrap();
+            link_alert(&db, "inc-1", &FIRST, 300, None, true, None)
+                .await
+                .unwrap();
+            let stored: Vec<(i64, Option<String>)> = alert_incident_alerts::Entity::find()
+                .filter(alert_incident_alerts::Column::IncidentId.eq("inc-1"))
+                .order_by_asc(alert_incident_alerts::Column::AlertFiredAt)
+                .all(&db)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.alert_fired_at, row.row_labels))
+                .collect();
+            let want = [
+                (100, Some(first.to_string())),
+                (200, Some(later.to_string())),
+                (300, None),
+            ];
+            assert_eq!(stored, want, "{name}");
+            drop_kind_schema(schema).await;
+        }
     }
 
     async fn org_counts(db: &DatabaseConnection, org: &str) -> (u64, u64) {
