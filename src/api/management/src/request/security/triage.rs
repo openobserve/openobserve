@@ -24,7 +24,10 @@ use config::meta::alerts::incidents::{CaseVerdict, Incident, IncidentEvent, Inci
 use infra::table::{alert_incidents::CaseSearch, entity::alert_incidents};
 use o2_enterprise::enterprise::security::{audit, cases, tuning::MAX_TRIAGE_SUPPRESSION_MINUTES};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    autoresolve::incident::{self, RESPONSE_FAILED, RESPONSE_NEEDS_APPROVAL},
+};
 use serde::{Deserialize, Serialize};
 
 use super::guard_siem_case;
@@ -59,6 +62,8 @@ pub struct CaseSearchQuery {
     pub offset: Option<usize>,
     /// Also return every matching id, up to the bulk cap.
     pub select_all: Option<bool>,
+    /// `needs_approval`: only cases whose AutoResolve run waits for a decision.
+    pub response: Option<String>,
 }
 
 /// One entity a case is about.
@@ -82,6 +87,9 @@ pub struct CaseSearchItem {
     pub entities: Vec<CaseEntity>,
     /// Distinct detections that fired into the case.
     pub detections: usize,
+    /// The case's AutoResolve response: `failed` when its newest run failed, else `needs_approval`
+    /// or `running` while a run is live, else null.
+    pub response: Option<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -244,6 +252,15 @@ pub async fn search_cases(
     if let Err(resp) = guard_siem_case(&org_id, &user_email.user_id, "GET", true).await {
         return resp;
     }
+    let wanted = match non_empty(query.response.as_deref()).as_deref() {
+        Some(RESPONSE_NEEDS_APPROVAL) => Some(RESPONSE_NEEDS_APPROVAL),
+        Some(_) => return MetaHttpResponse::bad_request("response can only be needs_approval"),
+        None => None,
+    };
+    let responses = match incident::case_responses(&org_id).await {
+        Ok(responses) => responses,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
     let search = CaseSearch {
         statuses: list_param(query.status.as_deref()),
         severities: list_param(query.priority.as_deref())
@@ -292,6 +309,7 @@ pub async fn search_cases(
                 .map(|c| c.groups.into_iter().map(|g| g.alert_name).collect())
                 .unwrap_or_default();
             case_matches(row, text.as_deref(), entity.as_deref(), &names)
+                && wanted.is_none_or(|w| responses.get(&row.id) == Some(&w))
         })
         .collect();
     let facet_rows = if search.alert_ids.is_empty() {
@@ -337,9 +355,23 @@ pub async fn search_cases(
         .skip(query.offset.unwrap_or_default())
         .take(limit)
         .collect();
+    let listed: Vec<(String, i64)> = page.iter().map(|c| (c.id.clone(), c.created_at)).collect();
+    let failed = match incident::failed_responses(&org_id, &listed).await {
+        Ok(failed) => failed,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
     match openobserve_core::alerts::incidents::incidents_with_counts(page).await {
         Ok(incidents) => MetaHttpResponse::json(CaseSearchResponse {
-            incidents: incidents.into_iter().map(search_item).collect(),
+            incidents: incidents
+                .into_iter()
+                .map(|i| {
+                    let response = match failed.contains(&i.id) {
+                        true => Some(RESPONSE_FAILED),
+                        false => responses.get(&i.id).copied(),
+                    };
+                    search_item(i, response)
+                })
+                .collect(),
             total,
             capped: scan_capped || (ids.is_some() && total > MAX_BULK_CASES),
             ids,
@@ -518,7 +550,13 @@ pub async fn merge_cases(
     {
         Ok(Some(case)) => MetaHttpResponse::json(case.incident),
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => match openobserve_core::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ),
+            None => MetaHttpResponse::internal_error(e),
+        },
     }
 }
 
@@ -727,7 +765,7 @@ fn count_facets(
 }
 
 /// A listed case with its entities and detection count.
-fn search_item(incident: Incident) -> CaseSearchItem {
+fn search_item(incident: Incident, response: Option<&'static str>) -> CaseSearchItem {
     let entities: Vec<CaseEntity> = cases::case_entities(&incident.group_values)
         .into_iter()
         .map(|(kind, value)| CaseEntity {
@@ -746,6 +784,7 @@ fn search_item(incident: Incident) -> CaseSearchItem {
         entities,
         detections,
         incident,
+        response,
     }
 }
 
@@ -1063,7 +1102,7 @@ mod tests {
             serde_json::json!({"security_ip": "10.20.13.155", "security_detection": "sigma:k"}),
             None,
         );
-        let item = search_item(listed(&model));
+        let item = search_item(listed(&model), None);
         assert_eq!(item.entity.as_deref(), Some("10.20.13.155"));
         assert_eq!(item.entity_kind.as_deref(), Some("ip"));
         assert_eq!(item.entities.len(), 1);
@@ -1081,7 +1120,7 @@ mod tests {
         );
         let model = case("Beaconing", rolled, None);
         assert!(case_matches(&model, None, Some("win-eng"), &[]));
-        let item = search_item(listed(&model));
+        let item = search_item(listed(&model), None);
         assert_eq!(item.entity, None);
         assert_eq!(
             item.entities,

@@ -31,7 +31,7 @@ use config::{
     RwHashMap, get_config, metrics, spawn_pausable_job,
     utils::{
         file::*,
-        hash::{Sum64, gxhash, key_sum64},
+        hash::key_sum64,
         time::{HourFormat, get_ymdh_from_micros, now_micros},
     },
 };
@@ -132,7 +132,6 @@ pub struct FileData {
     cur_size: usize,
     root_dir: String,
     canonical_root: OnceLock<PathBuf>,
-    multi_dir: Vec<String>,
     file_type: FileType,
     data: CacheStrategy,
 }
@@ -254,13 +253,6 @@ impl FileData {
                 storage::format_key("", true),
             ),
             canonical_root: OnceLock::new(),
-            multi_dir: cfg
-                .disk_cache
-                .multi_dir
-                .split(',')
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| s.trim().to_string())
-                .collect(),
             file_type,
             data: CacheStrategy::new(strategy),
         }
@@ -271,17 +263,7 @@ impl FileData {
     }
 
     fn get_file_path(&self, file: &str) -> String {
-        format!("{}{}{}", self.root_dir, self.choose_multi_dir(file), file)
-    }
-
-    fn dirs(&self) -> Vec<String> {
-        let mut dirs = vec![self.root_dir.clone()];
-        dirs.extend(
-            self.multi_dir
-                .iter()
-                .map(|dir| format!("{}{dir}/", self.root_dir)),
-        );
-        dirs
+        format!("{}{file}", self.root_dir)
     }
 
     fn canonical_root(&self) -> Option<&PathBuf> {
@@ -438,7 +420,7 @@ impl FileData {
                 "[CacheType:{}] File disk cache gc remove file: {key}",
                 self.file_type,
             );
-            match self.move_to_trash(&key, &file_path) {
+            match self.move_to_trash(&file_path) {
                 TrashOutcome::Moved(trash_path) => cleanup.trash_files.push(trash_path),
                 TrashOutcome::SourceMissing => {}
                 TrashOutcome::Failed => {
@@ -494,7 +476,7 @@ impl FileData {
             return RemoveOutcome::NotIndexed;
         };
         let file_path = self.get_file_path(key.as_str());
-        let trash_file = match self.move_to_trash(key.as_str(), &file_path) {
+        let trash_file = match self.move_to_trash(&file_path) {
             TrashOutcome::Moved(trash_path) => Some(trash_path),
             TrashOutcome::SourceMissing => None,
             TrashOutcome::Failed => {
@@ -510,22 +492,11 @@ impl FileData {
         RemoveOutcome::Removed(trash_file)
     }
 
-    fn choose_multi_dir(&self, file: &str) -> String {
-        if self.multi_dir.is_empty() {
-            return "".to_string();
-        }
-
-        let h = gxhash::new().sum64(file);
-        let index = h % (self.multi_dir.len() as u64);
-        format!("{}/", self.multi_dir.get(index as usize).unwrap())
-    }
-
     /// Vacates the deterministic path under the bucket lock, so same-key writers never collide.
-    fn move_to_trash(&self, key: &str, file_path: &str) -> TrashOutcome {
+    fn move_to_trash(&self, file_path: &str) -> TrashOutcome {
         let trash_path = format!(
-            "{}{}trash/{}",
+            "{}trash/{}",
             self.root_dir,
-            self.choose_multi_dir(key),
             TRASH_ID.fetch_add(1, Ordering::Relaxed)
         );
         match std::fs::rename(file_path, &trash_path) {
@@ -628,17 +599,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
         log::info!("Loading disk cache start");
         let root_dir = FILES[0].read().await.root_dir.clone();
         // clear the trash of a previous run so the scan cannot adopt half-deleted files
-        let cfg = get_config();
-        let mut trash_dirs = vec![format!("{root_dir}trash/")];
-        for dir in cfg.disk_cache.multi_dir.split(',') {
-            if !dir.trim().is_empty() {
-                trash_dirs.push(format!("{root_dir}{}/trash/", dir.trim()));
-            }
-        }
-        for dir in trash_dirs {
-            if let Err(e) = std::fs::remove_dir_all(&dir) {
-                log::debug!("clean trash dir {dir} error: {e}");
-            }
+        let trash_dir = format!("{root_dir}trash/");
+        if let Err(e) = std::fs::remove_dir_all(&trash_dir) {
+            log::debug!("clean trash dir {trash_dir} error: {e}");
         }
         let root_dir = tokio::fs::canonicalize(&root_dir).await.unwrap();
         let mut legacy_files = Vec::new();
@@ -1240,16 +1203,12 @@ async fn load(
                         }
                     };
                     let data_size = meta.len() as usize;
-                    let mut file_key = fp
+                    let file_key = fp
                         .strip_prefix(root_dir)
                         .unwrap()
                         .to_str()
                         .unwrap()
                         .replace('\\', "/");
-
-                    if !get_config().disk_cache.multi_dir.is_empty() {
-                        file_key = file_key.split('/').skip(1).collect::<Vec<_>>().join("/");
-                    }
                     // legacy metrics names may mix organizations' results; aggregate results
                     // are no longer read. Neither is ever indexed.
                     if is_legacy_metrics_result_file(&file_key)
@@ -1456,14 +1415,9 @@ pub async fn get_dir() -> String {
     FILES[0].read().await.root_dir.clone()
 }
 
-/// Every directory a cache key can live under: the root, then each `multi_dir` subdirectory.
-pub async fn get_dirs() -> Vec<String> {
-    FILES[0].read().await.dirs()
-}
-
-/// Keys of the cached files under the key prefix `prefix` with extension `ext`, in every cache dir.
+/// Keys of the cached files under the key prefix `prefix` with extension `ext`.
 pub async fn scan_keys(prefix: &str, ext: &str) -> Vec<String> {
-    scan_keys_in(&get_dirs().await, prefix, ext)
+    scan_keys_in(&get_dir().await, prefix, ext)
 }
 
 pub async fn download(
@@ -1567,14 +1521,11 @@ fn is_legacy_metrics_result_file(file_key: &str) -> bool {
             .starts_with(METRICS_RESULT_CACHE_FILE_PREFIX)
 }
 
-fn scan_keys_in(dirs: &[String], prefix: &str, ext: &str) -> Vec<String> {
-    dirs.iter()
-        .flat_map(|dir| {
-            scan_files(format!("{dir}{prefix}"), ext, None)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|file| file.strip_prefix(dir.as_str()).map(str::to_string))
-        })
+fn scan_keys_in(dir: &str, prefix: &str, ext: &str) -> Vec<String> {
+    scan_files(format!("{dir}{prefix}"), ext, None)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|file| file.strip_prefix(dir).map(str::to_string))
         .collect()
 }
 
@@ -1797,7 +1748,6 @@ mod tests {
         let root = tmp.path().join("cache");
         std::fs::create_dir_all(&root).unwrap();
         file_data.root_dir = format!("{}/", root.display());
-        file_data.multi_dir.clear();
         file_data
     }
 
@@ -2014,46 +1964,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_disk_multi_dir() {
-        let multi_dir: Vec<String> = "dir1 , dir2 , dir3"
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| s.trim().to_string())
-            .collect();
-
-        let mut file_data = FileData::with_capacity_and_cache_strategy(
-            FileType::Data,
-            get_config().disk_cache.max_size,
-            "lru",
-        );
-        file_data.multi_dir = multi_dir;
-        let file_key = "files/default/logs/disk/2022/10/03/10/6982652937134804993_7_1.parquet";
-        let content = Bytes::from("Some text");
-        let data_size = content.len();
-        let (file_key, tmp_file) = write_tmp_file(file_key, content.clone()).await.unwrap();
-
-        file_data
-            .set(&file_key, &tmp_file, data_size)
-            .await
-            .unwrap();
-        assert!(file_data.exist(&file_key).await);
-
-        let (file_key, tmp_file) = write_tmp_file(&file_key, content.clone()).await.unwrap();
-        file_data
-            .set(&file_key, &tmp_file, data_size)
-            .await
-            .unwrap();
-        assert!(file_data.exist(&file_key).await);
-        assert!(file_data.size().0 > 0);
-
-        assert_eq!(file_data.get(&file_key, None).await, Some(content))
-    }
-
-    #[tokio::test]
-    async fn test_scan_keys_finds_multi_dir_files() {
+    async fn test_scan_keys_finds_cached_files() {
         let mut file_data =
             FileData::with_capacity_and_cache_strategy(FileType::Result, 1024 * 1024, "lru");
-        file_data.multi_dir = vec!["scan1".to_string(), "scan2".to_string()];
         let prefix = format!("results/scan_org/logs/{}", config::ider::ksuid());
         let keys: Vec<String> = (0..4)
             .map(|i| format!("{prefix}/hash/{i}000_{i}999_0_0.json"))
@@ -2063,7 +1976,7 @@ mod tests {
             file_data.set(&key, &tmp_file, 1).await.unwrap();
         }
 
-        let mut found = scan_keys_in(&file_data.dirs(), &prefix, "json");
+        let mut found = scan_keys_in(&file_data.root_dir, &prefix, "json");
         found.sort();
         assert_eq!(found, keys);
         for key in &found {
@@ -2086,7 +1999,7 @@ mod tests {
             .unwrap();
         tokio::fs::write(&file_path, b"x").await.unwrap();
 
-        let TrashOutcome::Moved(trash_path) = file_data.move_to_trash(key, &file_path) else {
+        let TrashOutcome::Moved(trash_path) = file_data.move_to_trash(&file_path) else {
             panic!("expected the file to move to trash");
         };
         assert!(!std::path::Path::new(&file_path).exists());
@@ -2094,7 +2007,7 @@ mod tests {
 
         // a missing source is not an error, just nothing to move
         assert!(matches!(
-            file_data.move_to_trash(key, &file_path),
+            file_data.move_to_trash(&file_path),
             TrashOutcome::SourceMissing
         ));
         tokio::fs::remove_file(&trash_path).await.unwrap();
@@ -2513,10 +2426,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_load_drops_legacy_metrics_result_files() {
-        // multi_dir strips the first path segment from scanned keys
-        if !get_config().disk_cache.multi_dir.is_empty() {
-            return;
-        }
         // remove() is a no-op with the disk cache off, so the scanned key would stay indexed
         if !get_config().disk_cache.enabled {
             return;

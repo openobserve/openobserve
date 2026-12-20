@@ -297,7 +297,7 @@ describe("ExperimentForm drafts", () => {
     window.dispatchEvent(new Event("pagehide"));
 
     const draft = readEditorDraft<ExperimentFormValues>(cloneScope);
-    expect(draft?.data).toMatchObject({ name: "prompt v3 probe (Copy)", trialCount: 5 });
+    expect(draft?.data).toMatchObject({ name: "prompt v3 probe (copy)", trialCount: 5 });
     const { status: _status, ...definition } = source;
     expect(draft?.baseHash).toBe(hashDraftValue(definition));
     expect(readEditorDraft(newScope)).toBeNull();

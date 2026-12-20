@@ -362,6 +362,28 @@ export class IamFormValidationPage {
 
     getUrlWithUserActionPattern() { return /[?&]action=(update|add)\b|[?&]email=/; }
 
+    watchRequests(fragment) {
+        const seen = [];
+        this.page.on('request', (request) => {
+            if (request.url().includes(fragment)) seen.push(request.url());
+        });
+        return seen;
+    }
+
+    // An absence can only be shown over a bounded window, so this waits the full window for a matching request.
+    async waitForNoRequest(fragment, windowMs = 5000) {
+        return this.page
+            .waitForRequest((request) => request.url().includes(fragment), { timeout: windowMs })
+            .then((request) => request.url(), () => null);
+    }
+
+    async signInAs(email, password, loginPage) {
+        await loginPage.openInternalLoginForm();
+        await loginPage.fillLoginForm(email, password);
+        await loginPage.submitLoginForm();
+        await this.page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 30000 });
+    }
+
     async navigateToUsersTab() {
         await this.navigateToIam();
         const tab = this.page.locator(this.iamUsersTab);

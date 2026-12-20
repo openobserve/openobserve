@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: |
           curl -L -o protoc-21.12-win64.zip https://github.com/protocolbuffers/protobuf/releases/download/v21.12/protoc-21.12-win64.zip
-          unzip protoc-21.12-win64.zip -d protoc
+          7z x -y protoc-21.12-win64.zip -oprotoc
           cp protoc/bin/protoc.exe C:/windows/system32/protoc.exe
           cp -r protoc/include/google C:/windows/system32/
   
@@ -115,7 +115,7 @@ jobs:
           sudo apt-get -y install libssl-dev pkg-config gcc g++ g++-aarch64-linux-gnu gcc-aarch64-linux-gnu musl-dev musl-tools
 
       - name: Install rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: ${{ matrix.arch }}
@@ -278,7 +278,7 @@ jobs:
           echo "tag=${prev}" >> "$GITHUB_OUTPUT"
 
       - name: Publish release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           name: "Release ${{ github.ref_name }}"

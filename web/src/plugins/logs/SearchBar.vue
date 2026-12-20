@@ -995,7 +995,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :title="t('search.cancel')"
                   variant="ghost"
                   size="sm-toolbar"
-                  class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                  class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                   @click="cancelVisualizeQueries"
                   >{{ t("search.cancel") }}</OButton
                 >
@@ -1031,7 +1031,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                       :class="[
                         config.isEnterprise == 'true' && visualizeSearchRequestTraceIds.length
-                          ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                          ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                           : visualizeRunPending
                             ? 'border-s-0'
                             : [
@@ -1066,7 +1066,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   variant="ghost"
                   :title="t('search.cancel')"
                   size="sm-toolbar"
-                  class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                  class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                   @click="cancelVisualizeQueries"
                   >{{ t("search.cancel") }}</OButton
                 >
@@ -1103,7 +1103,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                       :class="[
                         config.isEnterprise == 'true' && visualizeSearchRequestTraceIds.length
-                          ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                          ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                           : visualizeRunPending
                             ? 'border-s-0'
                             : [
@@ -1140,7 +1140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="ghost"
                 :title="t('search.cancel')"
                 size="sm-toolbar"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-default min-w-[5.875rem] [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-default min-w-[5.875rem] [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 @click="autoRun.engine.cancelGeneration(null, { cause: 'user' })"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -1151,7 +1151,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 variant="primary"
                 :title="t('search.cancel')"
                 size="sm-toolbar"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-cancel-query-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 @click="cancelRun"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -1215,7 +1215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                     :class="[
                       isRunQueryCancelShown
-                        ? 'bg-cancel-query-bg! text-button-primary-foreground!'
+                        ? 'bg-cancel-query-bg! text-cancel-query-foreground!'
                         : !showRunQueryPending && !noStreamsInOrg
                           ? [
                               runButtonTone,
@@ -1805,7 +1805,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model="confirmOverwrite"
     />
     <!-- Query Plan Dialog -->
-    <QueryPlanDialog v-model="showExplainDialog" :searchObj="searchObj" />
+    <!-- Mounts closed on first Explain, then opens: its open watcher sends the plan request. -->
+    <QueryPlanDialog
+      v-if="queryPlanMounted"
+      ref="queryPlanDialogRef"
+      :model-value="showExplainDialog && !!queryPlanDialogRef"
+      :searchObj="searchObj"
+      @update:model-value="showExplainDialog = $event"
+    />
   </div>
 </template>
 
@@ -1897,8 +1904,6 @@ import { toFilterFields } from "@/utils/query/filterBar";
 import { getConsumableRelativeTime } from "@/utils/date";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
-import { json2csv } from "json-2-csv";
-import QueryPlanDialog from "@/components/QueryPlanDialog.vue";
 import {
   mergeDeep,
   b64DecodeUnicode,
@@ -2026,6 +2031,14 @@ const defaultValue: any = () => {
   };
 };
 
+// One request for the dialog chunk, shared by the async component and the Explain handler that watches it fail.
+let queryPlanChunk: Promise<typeof import("@/components/QueryPlanDialog.vue")> | null = null;
+const loadQueryPlanDialog = () =>
+  (queryPlanChunk ??= import("@/components/QueryPlanDialog.vue").catch((error) => {
+    queryPlanChunk = null;
+    throw error;
+  }));
+
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
@@ -2051,7 +2064,7 @@ export default defineComponent({
     ConfirmDialog,
     FunctionSelector,
     UnifiedQueryEditor,
-    QueryPlanDialog,
+    QueryPlanDialog: defineAsyncComponent(loadQueryPlanDialog),
     OIcon,
     OToggleGroup,
     OToggleGroupItem,
@@ -2681,6 +2694,9 @@ export default defineComponent({
       savedViewSelectedName: "",
     }));
     const showExplainDialog = ref(false);
+    const queryPlanMounted = ref(false);
+    const queryPlanDialogRef = ref(null);
+    onBeforeUnmount(() => (queryPlanMounted.value = false));
     const confirmDelete = ref(false);
     const confirmOverwrite = ref(false);
     const overwriteViewId = ref("");
@@ -3521,6 +3537,8 @@ export default defineComponent({
 
         if (format === "csv") {
           filename += ".csv";
+          // The CSV library loads on the first CSV download; a failed load lands in the catch below.
+          const { json2csv } = await import("json-2-csv");
           dataobj = "\uFEFF" + (await json2csv(data, options));
         } else {
           filename += ".json";
@@ -4766,6 +4784,8 @@ export default defineComponent({
     const handleQuickMode = () => {
       searchObj.meta.quickMode = !searchObj.meta.quickMode;
       emit("handleQuickModeChange");
+      // The shown rows were fetched with the other field list, so they stay stale until a run.
+      autoRun.request("filter");
     };
 
     const toggleLiveMode = () => {
@@ -5444,7 +5464,21 @@ export default defineComponent({
     // [START] explain query functionality
     const openExplainDialog = () => {
       if (searchObj.data.query && searchObj.data.query.trim() !== "") {
+        queryPlanMounted.value = true;
         showExplainDialog.value = true;
+        // A failed chunk closes the dialog state and refocuses the menu once Vue has reported it; the next Explain retries.
+        loadQueryPlanDialog().catch(() =>
+          setTimeout(() => {
+            // A second click, or leaving the page, already dealt with this failure.
+            if (!queryPlanMounted.value) return;
+            showExplainDialog.value = false;
+            queryPlanMounted.value = false;
+            showErrorNotification(t("emptyState.loadError.reloadPage"));
+            document
+              .querySelector<HTMLElement>('[data-test="logs-search-bar-more-options-btn"]')
+              ?.focus();
+          }),
+        );
       }
     };
     // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
@@ -5723,6 +5757,8 @@ export default defineComponent({
       buildStreamQuery,
       updateEditorWidth,
       showExplainDialog,
+      queryPlanMounted,
+      queryPlanDialogRef,
       isExplainQuery,
       openExplainDialog,
       keepFocusInExplainDialog,

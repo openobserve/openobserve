@@ -34,7 +34,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ t("traces.sessionDetail.ribbon.subtitle") }}
         </div>
       </div>
-      <OToggleGroup v-model="metric" class="flex-shrink-0">
+      <OToggleGroup
+        v-model="metric"
+        class="flex-shrink-0"
+        @update:model-value="metricPicked = true"
+      >
         <OToggleGroupItem value="cost" size="sm">
           {{ t("traces.sessionDetail.kpi.cost") }}
         </OToggleGroupItem>
@@ -193,6 +197,16 @@ const { t } = useI18nTyped();
 
 type Metric = "cost" | "latency" | "tokens";
 const metric = ref<Metric>("cost");
+const metricPicked = ref(false);
+
+// A session without cost opens on duration, so the first view ranks something real.
+watch(
+  () => props.traces.some((row) => row.cost > 0),
+  (hasCost) => {
+    if (!metricPicked.value) metric.value = hasCost ? "cost" : "latency";
+  },
+  { immediate: true },
+);
 
 // Bar colours match the LLM Insights dashboard chart palette (hex, as the panel
 // defs use). Error turns are always red regardless of the selected metric.
@@ -228,8 +242,9 @@ const maxValue = computed(() => {
   return vals.length ? Math.max(...vals) : 0;
 });
 
-const maxLabel = computed(() => formatMetric(maxValue.value));
-const midLabel = computed(() => formatMetric(maxValue.value / 2));
+// An all-zero metric has no scale, so the axis reads "—" instead of a $0.00 ladder.
+const maxLabel = computed(() => (maxValue.value > 0 ? formatMetric(maxValue.value) : "—"));
+const midLabel = computed(() => (maxValue.value > 0 ? formatMetric(maxValue.value / 2) : "—"));
 
 const bars = computed(() =>
   props.traces.map((turn, index) => {

@@ -1144,15 +1144,17 @@ mod tests {
             let mut off_versions = on_versions.clone();
             let before = checker.calls(&on_user);
             let result = enrich_versions(&on, &mut on_versions).await;
-            enrich_versions(&off, &mut off_versions).await.unwrap();
-            assert_eq!(off_versions[0]["restricted"], true);
-            assert_eq!(off_versions[0]["deploys"].as_array().unwrap().len(), 2);
+            let off_result = enrich_versions(&off, &mut off_versions).await;
             if newer_fails {
-                let response = result.unwrap_err();
-                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-                assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+                for response in [result.unwrap_err(), off_result.unwrap_err()] {
+                    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                    assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+                }
             } else {
                 result.unwrap();
+                off_result.unwrap();
+                assert_eq!(off_versions[0]["restricted"], true);
+                assert_eq!(off_versions[0]["deploys"].as_array().unwrap().len(), 2);
                 assert_eq!(on_versions, off_versions);
             }
             let after = checker.calls(&on_user);

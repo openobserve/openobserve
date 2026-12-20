@@ -41,69 +41,6 @@ use crate::{
     },
 };
 
-// Only documents async-stripe's CheckoutSession as it serializes; unmodelled fields stay open.
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
-struct StripeCheckoutSession {
-    id: String,
-    url: Option<String>,
-    mode: String,
-    status: Option<String>,
-    payment_status: String,
-    customer_email: Option<String>,
-    client_reference_id: Option<String>,
-    success_url: Option<String>,
-    cancel_url: Option<String>,
-    currency: Option<String>,
-    amount_subtotal: Option<i64>,
-    amount_total: Option<i64>,
-    metadata: Option<HashMap<String, String>>,
-    payment_method_types: Vec<String>,
-    created: i64,
-    expires_at: i64,
-    livemode: bool,
-}
-
-// Only documents async-stripe's BillingPortalSession as it serializes; unmodelled fields stay open.
-#[derive(utoipa::ToSchema)]
-#[allow(dead_code)]
-struct StripeBillingPortalSession {
-    id: String,
-    url: String,
-    customer: String,
-    return_url: Option<String>,
-    locale: Option<String>,
-    on_behalf_of: Option<String>,
-    created: i64,
-    livemode: bool,
-}
-
-/// GetSubscriptionUrl
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/hosted_subscription_url",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "GetSubscriptionUrl",
-    summary = "Get subscription URL for checkout session",
-    description = "Creates a checkout session URL for subscription upgrades and billing management",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("plan" = String, Query, description = "Subscription plan"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = StripeCheckoutSession),
-        (status = 302, description = "Redirects to the checkout URL: under 1024 bytes it is in Location and the body is empty; at 1024 bytes or more there is no Location and the body is a text/html refresh page to it", content_type = "text/html", body = String, headers(("Location" = String, description = "Checkout URL, absent on the HTML fallback"))),
-        (status = 404, description = "NotFound",  content_type = "application/json", body = ()),
-        (status = 500, description = "Failure",   content_type = "application/json", body = ()),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_checkout_session(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -178,34 +115,6 @@ pub async fn create_checkout_session(
     }
 }
 
-/// ProcessSessionDetail
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/checkout_session_detail",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "ProcessSessionDetail",
-    summary = "Process checkout session detail after payment",
-    description = "Processes successful checkout session details and updates subscription status",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("session_id" = String, Query, description = "Checkout session id"),
-        ("status" = String, Query, description = "Checkout status; anything but success is rejected"),
-        ("plan" = String, Query, description = "Subscribed plan"),
-    ),
-    responses(
-        (status = 302, description = "Redirects to the billing plans page: under 1024 bytes it is in Location and the body is empty; at 1024 bytes or more there is no Location and the body is a text/html refresh page to it", content_type = "text/html", body = String, headers(("Location" = String, description = "Billing plans page, absent on the HTML fallback"))),
-        (status = 404, description = "NotFound",  content_type = "application/json", body = ()),
-        (status = 500, description = "Failure",   content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn process_session_detail(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -280,30 +189,6 @@ pub async fn process_session_detail(
     }
 }
 
-/// Unsubscribe
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/unsubscribe",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "Unsubscribe",
-    summary = "Unsubscribe from current billing plan",
-    description = "Cancels the current subscription at the end of the billing cycle",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "text/plain", body = String),
-        (status = 404, description = "NotFound",  content_type = "application/json", body = ()),
-        (status = 500, description = "Failure",   content_type = "application/json", body = ()),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn unsubscribe(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -339,30 +224,6 @@ pub async fn unsubscribe(
     }
 }
 
-/// ListInvoices
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/invoices",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "ListInvoices",
-    summary = "List organization billing invoices",
-    description = "Retrieves all billing invoices for the specified organization",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ListInvoicesResponseBody),
-        (status = 404, description = "NotFound", content_type = "application/json", body = ()),
-        (status = 500, description = "Failure", content_type = "application/json", body = ()),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_invoices(Path(org_id): Path<String>) -> Response {
     if organization::get_org(&org_id).await.is_none() {
         return o2_cloud_billings::BillingError::OrgNotFound.into_http_response();
@@ -378,30 +239,6 @@ pub async fn list_invoices(Path(org_id): Path<String>) -> Response {
     }
 }
 
-/// ListSubscription
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/list_subscription",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "ListSubscription",
-    summary = "List organization subscription details",
-    description = "Gets current subscription information and billing details for the organization",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ListSubscriptionResponseBody),
-        (status = 404, description = "NotFound",  content_type = "application/json", body = ()),
-        (status = 500, description = "Failure",   content_type = "application/json", body = ()),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_subscription(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -416,30 +253,6 @@ pub async fn list_subscription(
     }
 }
 
-/// CreateBillingPortalSession
-#[utoipa::path(
-    get,
-    path = "/{org_id}/billings/billing_portal",
-    context_path = "/api",
-    tag = "Billings",
-    operation_id = "CreateBillingPortalSession",
-    summary = "Create customer billing portal session",
-    description = "Creates a Stripe customer portal session for managing subscription and billing",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = StripeBillingPortalSession),
-        (status = 404, description = "NotFound",  content_type = "application/json", body = ()),
-        (status = 500, description = "Failure",   content_type = "application/json", body = ()),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Billings", "operation": "list"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_billing_portal_session(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,

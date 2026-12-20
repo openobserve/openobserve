@@ -14,7 +14,7 @@
   >
     <div v-if="prompt" class="flex h-full min-h-0 flex-col">
       <header
-        class="border-b-dialog-header-border flex shrink-0 flex-wrap items-center gap-2 border-b px-5 py-3"
+        class="border-b-dialog-header-border px-page-edge flex shrink-0 flex-wrap items-center gap-2 border-b py-3"
       >
         <OSelect
           v-model="selectedVersion"
@@ -28,7 +28,8 @@
           size="sm"
           data-test="prompt-detail-version-select"
         />
-        <div class="flex min-w-0 flex-1 flex-wrap gap-1">
+        <!-- No min-w-0: the badges keep their width, so the header wraps the actions instead of overlapping them. -->
+        <div class="flex flex-1 flex-wrap gap-1">
           <OTag
             v-for="label in selectedLabels"
             :key="label.name"
@@ -43,13 +44,13 @@
             }}
           </OTag>
         </div>
-        <div class="flex items-center gap-2 max-lg:w-full">
+        <div class="ms-auto flex items-center gap-2 max-lg:w-full">
           <OButton
             v-if="showPlayground"
             variant="outline"
             size="sm"
             icon-left="play-arrow"
-            :title="t('aiObservability.promptManagement.openInPlayground')"
+            :aria-label="t('aiObservability.promptManagement.openInPlayground')"
             data-test="prompt-detail-playground"
             :disabled="loading || !activeVersion"
             @click="activeVersion && emit('open-playground', activeVersion)"
@@ -57,6 +58,22 @@
             <span class="max-md:hidden">{{
               t("aiObservability.promptManagement.openInPlayground")
             }}</span>
+            <OTooltip :content="t('aiObservability.promptManagement.openInPlayground')" />
+          </OButton>
+          <OButton
+            v-if="showPlayground"
+            variant="outline"
+            size="sm"
+            icon-left="science"
+            :aria-label="t('aiObservability.promptManagement.createExperiment')"
+            data-test="prompt-detail-create-experiment"
+            :disabled="loading || !activeVersion"
+            @click="activeVersion && emit('create-experiment', activeVersion)"
+          >
+            <span class="max-md:hidden">{{
+              t("aiObservability.promptManagement.createExperiment")
+            }}</span>
+            <OTooltip :content="t('aiObservability.promptManagement.createExperiment')" />
           </OButton>
           <OButton
             variant="primary"
@@ -70,7 +87,12 @@
         </div>
       </header>
 
-      <OTabs v-model="activeTab" bordered class="shrink-0" data-test="prompt-detail-tabs">
+      <OTabs
+        v-model="activeTab"
+        bordered
+        class="px-page-edge shrink-0"
+        data-test="prompt-detail-tabs"
+      >
         <OTab name="configuration" :label="t('aiObservability.promptManagement.configuration')" />
         <OTab name="labels" :label="t('aiObservability.promptManagement.labels')" />
         <OTab name="versions" :label="t('aiObservability.promptManagement.versions')" />
@@ -79,7 +101,7 @@
 
       <div
         class="min-h-0 flex-1 overflow-auto"
-        :class="activeTab === 'versions' || activeTab === 'labels' ? '' : 'px-5 py-3'"
+        :class="activeTab === 'versions' || activeTab === 'labels' ? '' : 'px-page-edge py-3'"
       >
         <div v-if="loading" class="text-text-secondary py-10 text-center">
           {{ t("aiObservability.promptManagement.loadingPrompt") }}
@@ -93,60 +115,72 @@
         />
         <template v-else-if="activeVersion && activeTab === 'configuration'">
           <!-- No "Configuration" heading: the tab label already names this block. -->
-          <div class="flex flex-col gap-4.5">
-            <dl
-              class="[&_dd]:text-text-heading [&_dt]:text-text-secondary [&_dd]:text-compact m-0 grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 [&_dd]:m-0 [&_dt]:text-xs [&_dt]:font-semibold"
-            >
-              <dt>{{ t("aiObservability.promptManagement.status") }}</dt>
-              <dd>
+          <div class="flex flex-col gap-4">
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('aiObservability.promptManagement.status')">
                 <OTag :variant="prompt.status === 'active' ? 'success-soft' : 'default-soft'">{{
                   prompt.status === "active"
                     ? t("aiObservability.promptManagement.active")
                     : t("aiObservability.promptManagement.archived")
                 }}</OTag>
-              </dd>
-              <dt>{{ t("aiObservability.promptManagement.model") }}</dt>
-              <dd>{{ activeVersion.config.model || raw("—") }}</dd>
-              <dt>{{ t("aiObservability.promptManagement.promptId") }}</dt>
-              <dd class="font-mono break-all">{{ prompt.entityId }}</dd>
-              <dt>{{ t("aiObservability.promptManagement.versionId") }}</dt>
-              <dd class="font-mono break-all">{{ activeVersion.id }}</dd>
-            </dl>
-            <section class="flex flex-col gap-2">
-              <h4
-                class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-              >
-                {{ t("aiObservability.promptManagement.form.promptText") }}
-              </h4>
-              <pre
-                class="rounded-default border-code-border bg-code-block-bg text-code-block-text m-0 max-h-96 overflow-auto border px-3 py-2 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
-                data-test="prompt-detail-payload"
-                >{{ payloadText(activeVersion.payload) }}</pre>
-            </section>
-            <section v-if="activeVersion.config.params != null" class="flex flex-col gap-2">
-              <h4
-                class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-              >
-                {{ t("aiObservability.promptManagement.parameters") }}
-              </h4>
-              <OCode block>{{ jsonText(activeVersion.config.params) }}</OCode>
-            </section>
-            <section v-if="activeVersion.config.tools != null" class="flex flex-col gap-2">
-              <h4
-                class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-              >
-                {{ t("aiObservability.promptManagement.tools") }}
-              </h4>
-              <OCode block>{{ jsonText(activeVersion.config.tools) }}</OCode>
-            </section>
-            <section v-if="activeVersion.config.responseFormat != null" class="flex flex-col gap-2">
-              <h4
-                class="text-compact text-text-heading border-b-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-              >
-                {{ t("aiObservability.promptManagement.responseFormat") }}
-              </h4>
-              <OCode block>{{ jsonText(activeVersion.config.responseFormat) }}</OCode>
-            </section>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.promptManagement.model')">
+                {{ activeVersion.config.model || raw("—") }}
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.promptManagement.promptId')">
+                <span class="font-mono break-all">{{ prompt.entityId }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('aiObservability.promptManagement.versionId')">
+                <span class="font-mono break-all">{{ activeVersion.id }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
+            <OCodeBlock
+              :code="payloadText(activeVersion.payload)"
+              lang="text"
+              chrome="editor"
+              :filename="t('aiObservability.promptManagement.form.promptText')"
+              :highlight="false"
+              wrap
+              padded
+              :max-lines="20"
+              class="my-0!"
+              data-test="prompt-detail-payload"
+            />
+            <OCodeBlock
+              v-if="
+                activeVersion.config.params !== null && activeVersion.config.params !== undefined
+              "
+              :code="jsonText(activeVersion.config.params)"
+              lang="json"
+              chrome="editor"
+              :filename="t('aiObservability.promptManagement.parameters')"
+              padded
+              class="my-0!"
+              data-test="prompt-detail-params"
+            />
+            <OCodeBlock
+              v-if="activeVersion.config.tools !== null && activeVersion.config.tools !== undefined"
+              :code="jsonText(activeVersion.config.tools)"
+              lang="json"
+              chrome="editor"
+              :filename="t('aiObservability.promptManagement.tools')"
+              padded
+              class="my-0!"
+              data-test="prompt-detail-tools"
+            />
+            <OCodeBlock
+              v-if="
+                activeVersion.config.responseFormat !== null &&
+                activeVersion.config.responseFormat !== undefined
+              "
+              :code="jsonText(activeVersion.config.responseFormat)"
+              lang="json"
+              chrome="editor"
+              :filename="t('aiObservability.promptManagement.responseFormat')"
+              padded
+              class="my-0!"
+              data-test="prompt-detail-response-format"
+            />
           </div>
         </template>
 
@@ -384,7 +418,7 @@ import analytics from "@/services/product_analytics";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
-import OCode from "@/lib/core/Code/OCode.vue";
+import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import PromptLabelsPanel from "./PromptLabelsPanel.vue";
@@ -393,6 +427,8 @@ import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
@@ -442,6 +478,7 @@ const emit = defineEmits<{
   updated: [prompt: Prompt];
   edit: [version: PromptVersion | null];
   "open-playground": [version: PromptVersion];
+  "create-experiment": [version: PromptVersion];
 }>();
 
 const versions = ref<PromptVersion[]>([]);

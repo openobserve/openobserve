@@ -33,6 +33,8 @@ export const telemetryAdvisorKeys = {
     orgKey(org, "telemetryAdvisor", "results", "stream", type, stream, "fields", params),
   valueFields: (org: string, type: string, stream: string) =>
     orgKey(org, "telemetryAdvisor", "results", "stream", type, stream, "valueFields"),
+  patterns: (org: string, stream: string) =>
+    orgKey(org, "telemetryAdvisor", "results", "stream", "logs", stream, "patterns"),
   ignores: (org: string) => orgKey(org, "telemetryAdvisor", "results", "ignores"),
   rules: (org: string) => orgKey(org, "telemetryAdvisor", "results", "rules"),
   rulePreview: (org: string, body: Record<string, unknown>) =>

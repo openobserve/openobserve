@@ -16,6 +16,7 @@
 import type { AgentSignalRecord } from "@/services/agent_signals";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { UNSET } from "@/enterprise/composables/useAgentScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 
 /** Does signal `s` match the agent scope? null = unconstrained, UNSET = must have no value. */
 export const matchesAgentScope = (
@@ -35,6 +36,7 @@ export const matchesAgentScope = (
 export const selectedAgentScope = (
   agent: GenAiAgentListItem | null | undefined,
   agents: ReadonlyArray<GenAiAgentListItem>,
+  allVersions = false,
 ): { name: string; env: string | null; version: string | null } | null => {
   if (!agent) return null;
   const siblings = agents.filter(
@@ -42,7 +44,11 @@ export const selectedAgentScope = (
   );
   const pin = (value: string | null | undefined, key: "env" | "version") =>
     value || (siblings.some((a) => !!a[key]) ? UNSET : null);
-  return { name: agent.name, env: pin(agent.env, "env"), version: pin(agent.version, "version") };
+  return {
+    name: agent.name,
+    env: agent.env === ALL_AGENTS_VALUE ? null : pin(agent.env, "env"),
+    version: allVersions ? null : pin(agent.version, "version"),
+  };
 };
 
 /** `null` leaves a dimension open; UNSET pins it to "not set". */
@@ -77,6 +83,9 @@ export interface LoopRow extends LoopTotals {
   /** Ranked by calls/trace; more than one makes the row expandable. */
   variants: LoopVariantRow[];
 }
+
+/** Calls per trace from which a tool counts as looping. */
+export const LOOP_MIN_CALLS_PER_TRACE = 2;
 
 const ratioOf = (calls: number, traces: number): number =>
   traces > 0 ? Math.round((calls / traces) * 100) / 100 : 0;
@@ -132,25 +141,29 @@ export const buildLoopRows = (signals: AgentSignalRecord[], unknownAgent: string
     v.calls += s.calls ?? 0;
     v.traces += s.distinct_traces ?? 0;
   }
-  return [...groups]
-    .map(([id, byVariant]) => {
-      const variants = pinVariantScopes([...byVariant.values()]);
-      for (const v of variants) v.ratio = ratioOf(v.calls, v.traces);
-      const calls = variants.reduce((sum, v) => sum + v.calls, 0);
-      const traces = variants.reduce((sum, v) => sum + v.traces, 0);
-      const { agent, agentRaw, tool } = variants[0];
-      return {
-        id,
-        agent,
-        agentRaw,
-        tool,
-        calls,
-        traces,
-        ratio: ratioOf(calls, traces),
-        variants: variants.sort(byRatio),
-      };
-    })
-    .sort(byRatio);
+  return (
+    [...groups]
+      .map(([id, byVariant]) => {
+        const variants = pinVariantScopes([...byVariant.values()]);
+        for (const v of variants) v.ratio = ratioOf(v.calls, v.traces);
+        const calls = variants.reduce((sum, v) => sum + v.calls, 0);
+        const traces = variants.reduce((sum, v) => sum + v.traces, 0);
+        const { agent, agentRaw, tool } = variants[0];
+        return {
+          id,
+          agent,
+          agentRaw,
+          tool,
+          calls,
+          traces,
+          ratio: ratioOf(calls, traces),
+          variants: variants.sort(byRatio),
+        };
+      })
+      // The rollup reports every tool; a loop re-runs it in the typical trace, so under two calls per trace is not one.
+      .filter((row) => row.ratio >= LOOP_MIN_CALLS_PER_TRACE)
+      .sort(byRatio)
+  );
 };
 
 interface FailureTotals {

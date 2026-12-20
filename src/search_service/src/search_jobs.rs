@@ -40,6 +40,7 @@ use crate::{
     grpc_search::{GrpcOutput, grpc_search},
     grpc_server::generate_result_path,
     input::{CacheMode, SearchInput},
+    sql::Sql,
 };
 
 /// Why a running job stopped before its search finished.
@@ -185,7 +186,7 @@ async fn job_raw_streams(job: &Job, req: &search::Request) -> search::RawStreams
 /// Parses the job request with named zones pinned at the job end, so partitions share one offset.
 fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     let mut req: search::Request = json::from_str(&job.payload)?;
-    crate::sql::Sql::normalize_query(&mut req.query)?;
+    Sql::prepare_query(&mut req.query)?;
     Ok(req)
 }
 

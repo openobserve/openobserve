@@ -113,8 +113,11 @@ export function usePromptAnalytics(
   window: Ref<PromptAnalyticsWindow>,
   isLlmStream: Ref<boolean>,
 ) {
-  const { executeQuery, executeQueryOnce, cancelAll } = useLLMStreamQuery();
+  const { executeQuery, executeQueryOnce, cancelAll } = useLLMStreamQuery({ cancelOnServer: true });
   const loading = ref(false);
+  const lastRunAt = ref<number | null>(null);
+  // Only the latest traffic read lands, so a slower earlier window never overwrites a newer one.
+  let trafficSeq = 0;
   const error = ref<string | null>(null);
   const kpis = ref<PromptTrafficKpis>({
     calls: 0,
@@ -134,10 +137,18 @@ export function usePromptAnalytics(
   });
 
   async function loadTraffic() {
-    if (!streamName.value || !prompt.value?.name || !version.value?.version) return;
+    // Bumped before the early returns too, so a read of the previous stream never lands after a switch.
+    const mine = ++trafficSeq;
+    if (!streamName.value || !prompt.value?.name || !version.value?.version) {
+      cancelAll();
+      loading.value = false;
+      return;
+    }
     // Only LLM streams are guaranteed to carry the gen_ai_* columns queried below;
     // any other stream would fail with "No field named gen_ai_...".
     if (!isLlmStream.value) {
+      cancelAll();
+      loading.value = false;
       error.value = null;
       resetTraffic();
       return;
@@ -158,10 +169,12 @@ export function usePromptAnalytics(
       `FROM "${stream}"`,
       `WHERE ${where}`,
     ].join("\n");
+    const labelExpr = "COALESCE(gen_ai_prompt_label, '')";
+    const modelExpr = "COALESCE(gen_ai_response_model, gen_ai_request_model, '')";
     const breakdownSql = [
       "SELECT",
-      "  COALESCE(gen_ai_prompt_label, '') AS label,",
-      "  COALESCE(gen_ai_response_model, gen_ai_request_model, '') AS model,",
+      `  ${labelExpr} AS label,`,
+      `  ${modelExpr} AS model,`,
       "  COUNT(*) AS calls,",
       "  COUNT(CASE WHEN span_status = 'ERROR' THEN 1 END) AS errors,",
       "  approx_percentile_cont(TRY_CAST(duration AS DOUBLE) / 1000.0, 0.5) AS p50_latency_ms,",
@@ -169,7 +182,8 @@ export function usePromptAnalytics(
       "  SUM(TRY_CAST(gen_ai_usage_cost AS DOUBLE)) AS cost",
       `FROM "${stream}"`,
       `WHERE ${where}`,
-      "GROUP BY label, model",
+      // By expression: a stream with its own `model` column would bind the alias to that column and fail planning.
+      `GROUP BY ${labelExpr}, ${modelExpr}`,
       "ORDER BY calls DESC",
     ].join("\n");
     const recentSql = [
@@ -188,17 +202,17 @@ export function usePromptAnalytics(
         executeQuery(breakdownSql, startUs, endUs),
         executeQuery(recentSql, startUs, endUs),
       ]);
+      if (mine !== trafficSeq) return;
       const kpi = kpiRows[0] ?? {};
       const calls = toNumber(kpi.calls) ?? 0;
       const errors = toNumber(kpi.errors) ?? 0;
-      kpis.value = {
+      const nextKpis = {
         calls,
         errorRate: calls ? (errors / calls) * 100 : null,
         p50LatencyMs: toNumber(kpi.p50_latency_ms),
         p95LatencyMs: toNumber(kpi.p95_latency_ms),
         cost: toNumber(kpi.cost),
       };
-      breakdown.value = breakdownRows;
       const rows = recentRows.map<PromptTrafficRow>((row: Record<string, unknown>) => ({
         id: String(row.span_id ?? row.trace_id ?? row._timestamp),
         traceId: String(row.trace_id ?? ""),
@@ -211,13 +225,26 @@ export function usePromptAnalytics(
         cost: toNumber(row.gen_ai_usage_cost),
         scores: [],
       }));
-      recent.value = await mergeLatestScores(rows, startUs, endUs);
+      const scored = await mergeLatestScores(rows, startUs, endUs);
+      if (mine !== trafficSeq) return;
+      kpis.value = nextKpis;
+      breakdown.value = breakdownRows;
+      recent.value = scored;
+      lastRunAt.value = Date.now();
     } catch (caught: unknown) {
+      if (mine !== trafficSeq) return;
       error.value = caught instanceof Error ? caught.message : "Prompt traffic query failed.";
       resetTraffic();
     } finally {
-      loading.value = false;
+      if (mine === trafficSeq) loading.value = false;
     }
+  }
+
+  // Cancelled streams never settle, so the read is dropped and the traffic on screen stays.
+  function cancel() {
+    trafficSeq++;
+    cancelAll();
+    loading.value = false;
   }
 
   function resetTraffic() {
@@ -283,7 +310,7 @@ export function usePromptAnalytics(
     loadTraffic,
     { immediate: true },
   );
-  onUnmounted(cancelAll);
+  onUnmounted(cancel);
 
   return {
     kpis,
@@ -291,8 +318,10 @@ export function usePromptAnalytics(
     recent,
     evidence,
     loading,
+    lastRunAt,
     error,
     loadTraffic,
     loadExperimentEvidence,
+    cancel,
   };
 }

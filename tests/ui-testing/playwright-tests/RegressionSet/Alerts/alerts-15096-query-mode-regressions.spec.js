@@ -109,13 +109,14 @@ test.describe('Alerts — query-mode regressions (#15096, #15097, #15098)', {
     await pm.alertSaveQueryModePage.expectDialogOpen();
 
     // The lead counts the aggregation as Builder content...
-    await pm.alertSaveQueryModePage.expectLead('Builder and SQL are both set up.');
+    // "Filters" is en-US alerts.queryBuilder since 48e220f385.
+    await pm.alertSaveQueryModePage.expectLead('Filters and SQL are both set up.');
     await pm.alertSaveQueryModePage.expectSaveModeSelected('custom');
     // ...so the warning must not then call the same mode empty. Before the fix it
     // read "No filters, so every row in <stream> counts", which is both a
     // contradiction and untrue: the alert fires on avg(latency) >= 1.
     await pm.alertSaveQueryModePage.expectNoWarning();
-    await pm.alertSaveQueryModePage.expectNote('Only Builder mode runs. SQL mode is not used.');
+    await pm.alertSaveQueryModePage.expectNote('Only Filters mode runs. SQL mode is not used.');
 
     await pm.alertSaveQueryModePage.confirmSaveMode();
     expect((await getAlert(page, id)).query_condition.type).toBe('custom');
@@ -133,14 +134,17 @@ test.describe('Alerts — query-mode regressions (#15096, #15097, #15098)', {
     // Realtime runs Builder only, so the section goes away while it is selected.
     await pm.alertSaveQueryModePage.selectRealtime();
     await pm.alertSaveQueryModePage.selectScheduled();
+    // The type still resets to Builder — that part was never the bug.
+    await pm.alertSaveQueryModePage.expectQueryModeSelected('custom');
+
+    // Compare-with-Past renders only for SQL, so the windows are read back once SQL is picked again.
+    await pm.alertSaveQueryModePage.selectQueryMode('sql');
     await pm.alertSaveQueryModePage.openAdvancedTab();
 
     // Before the fix the window was gone for good: cleared on the way to Realtime
     // and never restored. The payload guard already keeps windows off a realtime
     // alert, so clearing the form only ever cost the user their work.
     await pm.alertSaveQueryModePage.expectCompareWithPastWindowCount(1);
-    // The type still resets to Builder — that part was never the bug.
-    await pm.alertSaveQueryModePage.expectQueryModeSelected('custom');
   });
 
   test('#15098 a PromQL save keeps the stored SQL', async ({ page }) => {

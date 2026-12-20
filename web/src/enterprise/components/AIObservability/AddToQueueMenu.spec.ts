@@ -98,4 +98,49 @@ describe("AddToQueueMenu", () => {
     const empty = await mountOpen({ queues: [] });
     expect(empty.find('[data-test="add-to-queue-menu-empty"]').exists()).toBe(true);
   });
+
+  it("sizes both compact segments to the header's 34px buttons when asked", () => {
+    const segments = (compactSize?: "icon-xs" | "icon-toolbar") =>
+      mount(AddToQueueMenu, {
+        props: {
+          scope: "trace",
+          queues: QUEUES,
+          label: "Add To Queue",
+          compact: true,
+          compactSize,
+          splitAction: true,
+          actionLabel: "Annotate",
+        },
+      })
+        .findAll("button")
+        .map((b) => b.classes().includes("size-8.5"));
+
+    expect(segments("icon-toolbar")).toEqual([true, true]);
+    expect(segments()).toEqual([false, false]);
+  });
+
+  // A caret beside the icon read as "expand row", so the queue-only trigger is one labelled icon.
+  it("renders the queue-only compact trigger as one icon button named by its label", async () => {
+    const wrapper = mount(AddToQueueMenu, {
+      props: { scope: "trace", queues: QUEUES, label: "Add To Queue", compact: true },
+    });
+    const buttons = wrapper.findAll("button");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].attributes("aria-label")).toBe("Add To Queue");
+  });
+
+  it("keeps a click on the compact trigger from reaching the table row", async () => {
+    const onRowClick = vi.fn();
+    const host = mount(
+      {
+        components: { AddToQueueMenu },
+        template: `<div @click="onRowClick"><AddToQueueMenu scope="trace" :queues="queues" label="Add To Queue" compact /></div>`,
+        setup: () => ({ onRowClick, queues: QUEUES }),
+      },
+      { attachTo: document.body },
+    );
+    await host.get("button").trigger("click");
+    expect(onRowClick).not.toHaveBeenCalled();
+    host.unmount();
+  });
 });

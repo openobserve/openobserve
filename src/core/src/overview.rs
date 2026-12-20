@@ -35,6 +35,8 @@ use infra::{db::get_orm_client_ro, table::alerts::AlertSummaryRow};
 use serde::Serialize;
 use stream::try_get_streams;
 
+use crate::authz::unavailable::AuthzUnavailable;
+
 const DEFAULT_TOP_N: usize = 5;
 const MAX_TOP_N: usize = 20;
 /// User-facing stream types; derived and internal streams are left out.
@@ -307,16 +309,21 @@ pub async fn resolve_scope(org_id: &str, user_id: &str) -> Result<OverviewScope,
         pipeline_grants,
         alerts_forbidden: false,
     };
-    apply_module_access(&mut scope, &module_access(org_id, user_id).await);
+    apply_module_access(&mut scope, &module_access(org_id, user_id).await?);
     Ok(scope)
 }
 
 /// Overview when grants cannot be resolved; `None` when the module LIST check denies everything.
-pub async fn scope_unavailable(org_id: &str, user_id: &str, top_n: usize) -> Option<Overview> {
+/// An OpenFGA outage is `Err`: no section is shown as forbidden because of it.
+pub async fn scope_unavailable(
+    org_id: &str,
+    user_id: &str,
+    top_n: usize,
+) -> Result<Option<Overview>, AuthzUnavailable> {
     let mut scope = OverviewScope::default();
-    apply_module_access(&mut scope, &module_access(org_id, user_id).await);
+    apply_module_access(&mut scope, &module_access(org_id, user_id).await?);
     if scope.denies_everything() {
-        return None;
+        return Ok(None);
     }
     let (alerts, limits) = tokio::join!(
         async {
@@ -327,14 +334,14 @@ pub async fn scope_unavailable(org_id: &str, user_id: &str, top_n: usize) -> Opt
         },
         limits_section(),
     );
-    Some(Overview {
+    Ok(Some(Overview {
         streams: unresolved_section(streams_forbidden(&scope)),
         alerts,
         pipelines: unresolved_section(scope.pipeline_grants.as_ref().is_some_and(Vec::is_empty)),
         limits,
         generated_at: now_micros(),
         cached: false,
-    })
+    }))
 }
 
 /// Returns a fresh cached overview for the caller, so a hit can skip the permission lookups.
@@ -395,7 +402,7 @@ fn apply_module_access(scope: &mut OverviewScope, access: &ModuleAccess) {
 }
 
 #[cfg(feature = "enterprise")]
-async fn module_access(org_id: &str, user_id: &str) -> ModuleAccess {
+async fn module_access(org_id: &str, user_id: &str) -> Result<ModuleAccess, AuthzUnavailable> {
     let role = db::user::get(Some(org_id), user_id)
         .await
         .ok()
@@ -403,34 +410,32 @@ async fn module_access(org_id: &str, user_id: &str) -> ModuleAccess {
         .map_or_else(common::meta::user::get_default_user_role, |user| user.role);
     let role = &role;
     let stream_checks =
-        futures::future::join_all(OVERVIEW_STREAM_TYPES.map(|stream_type| async move {
+        futures::future::try_join_all(OVERVIEW_STREAM_TYPES.map(|stream_type| async move {
             let path = [org_id, "streams"];
-            (
-                stream_type,
-                can_list(org_id, user_id, role, &path, Some(stream_type)).await,
-            )
+            let allowed = can_list(org_id, user_id, role, &path, Some(stream_type)).await?;
+            Ok::<_, AuthzUnavailable>((stream_type, allowed))
         }));
     let alerts_path = ["v2", org_id, "alerts"];
     let pipelines_path = [org_id, "pipelines"];
-    let (stream_checks, alerts, pipelines) = tokio::join!(
+    let (stream_checks, alerts, pipelines) = tokio::try_join!(
         stream_checks,
         can_list(org_id, user_id, role, &alerts_path, None),
         can_list(org_id, user_id, role, &pipelines_path, None),
-    );
+    )?;
     let streams = stream_checks
         .into_iter()
         .filter_map(|(stream_type, allowed)| allowed.then_some(stream_type))
         .collect();
-    ModuleAccess {
+    Ok(ModuleAccess {
         streams,
         alerts,
         pipelines,
-    }
+    })
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn module_access(_org_id: &str, _user_id: &str) -> ModuleAccess {
-    ModuleAccess::all()
+async fn module_access(_org_id: &str, _user_id: &str) -> Result<ModuleAccess, AuthzUnavailable> {
+    Ok(ModuleAccess::all())
 }
 
 /// Mirrors the middleware list check; alerts need LIST on all folders, stricter than one folder.
@@ -441,7 +446,7 @@ async fn can_list(
     role: &config::meta::user::UserRole,
     path: &[&str],
     stream_type: Option<StreamType>,
-) -> bool {
+) -> Result<bool, AuthzUnavailable> {
     use o2_openfga::meta::route_permissions::{self as rp, StreamType as RpStreamType};
 
     let rp_type = stream_type.map(|st| match st {
@@ -452,10 +457,10 @@ async fn can_list(
         _ => RpStreamType::Logs,
     });
     let Some(route) = rp::resolve_permission(path, "GET", org_id, "", rp_type) else {
-        return false;
+        return Ok(false);
     };
     if route.bypass_check {
-        return true;
+        return Ok(true);
     }
     let auth_info = crate::auth::AuthExtractor {
         auth: String::new(),
@@ -469,7 +474,7 @@ async fn can_list(
         use_self_parent: route.use_self_parent,
         feature: route.feature,
     };
-    crate::authz::check_permissions(user_id, auth_info, role.clone(), true).await
+    crate::authz::try_check_permissions(user_id, auth_info, role.clone(), true).await
 }
 
 async fn list_grants(

@@ -20,9 +20,13 @@ import authService from "@/services/auth";
 import store from "@/stores";
 import { getUUID } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
-import { attemptTokenRefresh, endSession } from "@/services/http";
+import { attemptTokenRefresh, endSession, notifyAuthzUnavailable } from "@/services/http";
+import { isAuthzOutage } from "@/utils/authzOutage";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import { isNetworkFailure } from "@/utils/networkFailure";
+import { endedByUnauthorized } from "@/utils/supportSession";
+
+const NOT_JSON = Symbol("not-json");
 
 // Create and manage stream workers
 let streamWorker: Worker | null = null;
@@ -296,6 +300,7 @@ const useHttpStreaming = () => {
       // Handle 401: attempt SSO token refresh then retry the request once.
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
+        if (endedByUnauthorized(store.state.zoConfig)) return;
         try {
           const outcome = await attemptTokenRefresh(url);
           response = await fetch(url, fetchOptions);
@@ -307,15 +312,16 @@ const useHttpStreaming = () => {
       }
 
       if (!response.ok) {
-        try {
-          onError(traceId, {
-            status: response.status,
-            ...(await response.json()),
-          });
-          return;
-        } catch (e) {
-          throw response;
-        }
+        const body = await response.json().catch(() => NOT_JSON);
+        // A cancel aborts the body read; a dropped trace owes no toast and no error.
+        if (!traceMap.value[traceId]) return;
+        // Native fetch skips the axios interceptor, so the shared outage toast is raised here.
+        if (isAuthzOutage(response.status, response.headers?.get("x-o2-authz"), body))
+          notifyAuthzUnavailable();
+        if (body === NOT_JSON) throw response;
+        // A PromQL body carries its own `status: "error"`, which must not hide the HTTP status.
+        onError(traceId, { ...body, status: response.status });
+        return;
       }
 
       // Set up worker for stream processing

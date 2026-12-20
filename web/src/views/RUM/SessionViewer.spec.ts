@@ -1798,6 +1798,54 @@ describe("SessionViewer.vue — server-clock query windows (Risk 3)", () => {
       startTime: minTs - 60_000_000,
       endTime: maxTs + 60_000_000,
     });
+    expect((wrapper.vm as any).sessionLinkRange()).toEqual({
+      start: minTs - 60_000_000,
+      end: maxTs + 60_000_000,
+    });
+    wrapper.unmount();
+  });
+
+  it("searches events from the event time too when the replay arrived long after them", async () => {
+    const lateMin = minTs + 10 * 60 * 1_000_000;
+    const lateMax = maxTs + 10 * 60 * 1_000_000;
+    vi.mocked(searchService.search).mockResolvedValueOnce({
+      data: { hits: [{ ...sessionLookupRow, zo_sql_timestamp: lateMin, max_ts: lateMax }] },
+    } as any);
+    const wrapper = await mountLoaded();
+
+    expect(windowsBy(150)[0]).toEqual({
+      startTime: sessionLookupRow.start_time * 1000 - 60_000_000,
+      endTime: lateMax + 60_000_000,
+    });
+    for (const window of windowsBy(1000)) {
+      expect(window).toEqual({ startTime: lateMin - 1_000_000, endTime: lateMax + 1_000_000 });
+    }
+    const sidebar = wrapper.findComponent({ name: "PlayerEventsSidebar" });
+    expect(sidebar.props("rumWindowUs")).toEqual({
+      start: sessionLookupRow.start_time * 1000 - 60_000_000,
+      end: lateMax + 60_000_000,
+    });
+    // The cross-links cover the same events the player loaded.
+    expect((wrapper.vm as any).sessionLinkRange()).toEqual(sidebar.props("rumWindowUs"));
+    wrapper.unmount();
+  });
+
+  it("does not stretch the events window past 30 days when the device clock is far off", async () => {
+    const yearUs = 365 * 86_400_000_000;
+    vi.mocked(searchService.search).mockResolvedValueOnce({
+      data: {
+        hits: [
+          {
+            ...sessionLookupRow,
+            start_time: sessionLookupRow.start_time - yearUs / 1000,
+            max_ts: maxTs,
+          },
+        ],
+      },
+    } as any);
+    const wrapper = await mountLoaded();
+
+    expect(windowsBy(150)[0].startTime).toBe(minTs - 60_000_000 - 30 * 86_400_000_000);
     wrapper.unmount();
   });
 
@@ -2935,6 +2983,11 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
       .findAllComponents(OBadge)
       .find((badge) => badge.attributes("data-test") === "session-viewer-live-badge");
     expect(liveBadge?.props("variant")).toBe("success");
+    // A live link ends at the polling bound (now plus the overlap), not at the replay's last row.
+    expect(vm.sessionLinkRange()).toEqual({
+      start: L * 1000 - 60_000_000,
+      end: Date.now() * 1000 + 60_000_000,
+    });
     live.unmount();
 
     const ended = await mountLive(NOW - ACTIVE_WINDOW_MS - 1);
@@ -3189,6 +3242,19 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
     expect(views).toHaveLength(1);
     expect(views[0].name).toBe("initial_load : /b");
     expect(vm.segmentEvents.filter((event: any) => event.id === "a1")).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("ends a session link no earlier than the latest loaded event plus the tail", async () => {
+    const eventTs = maxTs + 55_000_000;
+    server.rum = [
+      { type: "action", action_id: "a1", action_type: "click", date: L + 20, _timestamp: eventTs },
+    ];
+    const wrapper = await mountLive(NOW - ACTIVE_WINDOW_MS - 1);
+    const vm = wrapper.vm as any;
+    expect(vm.segmentEvents).toHaveLength(1);
+    expect(vm.isLive).toBe(false);
+    expect(vm.sessionLinkRange().end).toBe(eventTs + 60_000_000);
     wrapper.unmount();
   });
 
@@ -4509,7 +4575,7 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
 
   const seen: string[] = [];
 
-  async function mountEventsOnly() {
+  async function mountEventsOnly(probeExtra: Record<string, unknown> = {}) {
     vi.clearAllMocks();
     seen.length = 0;
     vi.mocked(searchService.search).mockImplementation((async (params: any) => {
@@ -4525,6 +4591,7 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
                 end_time: 1692884769270,
                 user_email: null,
                 source: "browser",
+                ...probeExtra,
               },
             ],
           },
@@ -4558,6 +4625,23 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
     ).toBe(false);
     const events = seen.find((q) => q.includes('from "_rumdata"') && q.includes("type='view'"));
     expect(events).toContain("order by date asc");
+    wrapper.unmount();
+  });
+
+  it.each([
+    ["both are known", { browser: "Chrome", os: "Mac OS X" }, "Chrome, Mac OS X"],
+    ["only the browser is known", { browser: "Chrome", os: null }, "Chrome"],
+    ["only the OS is known", { browser: null, os: "Mac OS X" }, "Mac OS X"],
+    ["neither is known", { browser: null, os: null }, "Unknown"],
+  ])("shows the browser and OS without a stray comma when %s", async (_label, probe, text) => {
+    const wrapper = await mountEventsOnly(probe);
+    expect(wrapper.find('[data-test="session-viewer-browser-os"]').text()).toBe(text);
+    wrapper.unmount();
+  });
+
+  it("shows the location _rumdata recorded for a session without a replay", async () => {
+    const wrapper = await mountEventsOnly({ city: "Pune", country: "India" });
+    expect(wrapper.text()).toContain("Pune, India");
     wrapper.unmount();
   });
 
@@ -4674,7 +4758,7 @@ describe("SessionViewer.vue — events-only fallback never hides a failure (W23)
   it("reads the _rumdata columns before probing, so it never names one the stream lacks", async () => {
     const wrapper = await mountNoReplay();
     const sql = seen.find((q) => q.includes("MIN(date) AS start_time"))!;
-    expect(sql).toContain("MIN(source)");
+    expect(sql).toContain("MIN(NULLIF(source, ''))");
     expect(sql).not.toContain("usr_email");
     wrapper.unmount();
   });

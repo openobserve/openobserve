@@ -332,7 +332,15 @@ mod m20261231_000010_add_secret_backend_external_id;
 mod m20261231_000011_unique_realtime_pipeline_source;
 mod m20261231_000012_create_alert_incident_links;
 mod m20261231_000013_autoresolve_alert_links;
-mod m20261231_000014_add_deleted_at_to_org_ingestion_tokens;
+mod m20261231_000014_create_oncall_push_devices;
+mod m20261231_000015_create_mobile_pairing_codes;
+mod m20261231_000016_create_mobile_sessions;
+mod m20261231_000017_add_mobile_sessions_prev_refresh_index;
+mod m20261231_000018_create_push_relay_registration;
+mod m20261231_000019_add_devices_to_oncall_response_events;
+mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
+mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
+mod m20261231_000022_add_deleted_at_to_org_ingestion_tokens;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -1130,7 +1138,15 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000011_unique_realtime_pipeline_source::Migration),
             Box::new(m20261231_000012_create_alert_incident_links::Migration),
             Box::new(m20261231_000013_autoresolve_alert_links::Migration),
-            Box::new(m20261231_000014_add_deleted_at_to_org_ingestion_tokens::Migration),
+            Box::new(m20261231_000014_create_oncall_push_devices::Migration),
+            Box::new(m20261231_000015_create_mobile_pairing_codes::Migration),
+            Box::new(m20261231_000016_create_mobile_sessions::Migration),
+            Box::new(m20261231_000017_add_mobile_sessions_prev_refresh_index::Migration),
+            Box::new(m20261231_000018_create_push_relay_registration::Migration),
+            Box::new(m20261231_000019_add_devices_to_oncall_response_events::Migration),
+            Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
+            Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
+            Box::new(m20261231_000022_add_deleted_at_to_org_ingestion_tokens::Migration),
         ]
     }
 }
@@ -1315,9 +1331,29 @@ mod tests {
         (196, "m20261231_000011_unique_realtime_pipeline_source"),
         (197, "m20261231_000012_create_alert_incident_links"),
         (198, "m20261231_000013_autoresolve_alert_links"),
+        (199, "m20261231_000014_create_oncall_push_devices"),
+        (200, "m20261231_000015_create_mobile_pairing_codes"),
+        (201, "m20261231_000016_create_mobile_sessions"),
         (
-            199,
-            "m20261231_000014_add_deleted_at_to_org_ingestion_tokens",
+            202,
+            "m20261231_000017_add_mobile_sessions_prev_refresh_index",
+        ),
+        (203, "m20261231_000018_create_push_relay_registration"),
+        (
+            204,
+            "m20261231_000019_add_devices_to_oncall_response_events",
+        ),
+        (
+            205,
+            "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+        ),
+        (
+            206,
+            "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
+        ),
+        (
+            207,
+            "m20261231_000022_add_deleted_at_to_org_ingestion_tokens",
         ),
     ];
 
@@ -1744,6 +1780,18 @@ mod tests {
             (
                 "m20260730_000002_create_incident_integrations",
                 "m20261226_000001_add_oncall_team_to_incident_integrations",
+            ),
+            (
+                "m20261214_000001_templates_columns_to_text",
+                "m20261231_000019_add_devices_to_oncall_response_events",
+            ),
+            (
+                "m20261231_000016_create_mobile_sessions",
+                "m20261231_000020_add_expiry_reminded_for_to_mobile_sessions",
+            ),
+            (
+                "m20261231_000018_create_push_relay_registration",
+                "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
             ),
         ] {
             assert!(

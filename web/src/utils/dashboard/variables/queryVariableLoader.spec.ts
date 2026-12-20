@@ -490,6 +490,20 @@ describe("loadQueryVariableValues — SQL", () => {
     expect(result.options).toEqual([{ value: "h15", label: "host15" }]);
   });
 
+  it("keeps a quote after a backslash inside the search literal", async () => {
+    const runSql = vi.fn().mockResolvedValue([]);
+    await sqlLoad(runSql, {
+      query: "SELECT host, svc FROM t",
+      valueField: "host",
+      labelField: "svc",
+      search: "a\\'b",
+      searchColumn: "svc",
+    });
+    expect(runSql.mock.calls[0][0].sql).toBe(
+      `SELECT * FROM (SELECT host, svc FROM t) WHERE str_match("svc", 'a' || chr(92) || '''b')`,
+    );
+  });
+
   it("passes a cancel of the distinct query through", async () => {
     const runSql = vi
       .fn()

@@ -412,6 +412,19 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should keep a double quote inside a single-quoted literal when converting to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream1"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "message" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["message"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = `message LIKE '%"%'`;
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toContain(`WHERE message LIKE '%"%'`);
+  });
+
   it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
     wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
     wrapper.vm.searchObj.data.stream.selectedStreamFields = [
@@ -1183,6 +1196,29 @@ describe("Logs Index", async () => {
     expect(wrapper.vm.searchObj.data.editorValue).toBe("");
   });
 
+  it("fullSQLMode false clears an AI-written SELECT even while the AI bar (nlpMode) stays open", async () => {
+    try {
+      wrapper.vm.searchObj.shouldIgnoreWatcher = true;
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      const aiSql = "-- show error logs\nSELECT * FROM \"k8s_e2e_logs\" WHERE level = 'error'";
+      wrapper.vm.searchObj.meta.nlpMode = true;
+      wrapper.vm.searchObj.data.query = aiSql;
+      wrapper.vm.searchObj.data.editorValue = aiSql;
+      wrapper.vm.searchObj.meta.sqlModeEditTransition = false;
+
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+    } finally {
+      wrapper.vm.searchObj.meta.nlpMode = false;
+      wrapper.vm.searchObj.shouldIgnoreWatcher = false;
+    }
+  });
+
   it("fullSQLMode true -> must NOT overwrite the restored query while a URL/share-link restore is in progress (shouldIgnoreWatcher guard)", async () => {
     const setQuerySpy = vi.spyOn(wrapper.vm, "setQuery");
     const updateSpy = vi.spyOn(wrapper.vm, "updateUrlQueryParams");
@@ -1237,6 +1273,105 @@ describe("Logs Index", async () => {
     } finally {
       (config as any).isCloud = originalIsCloud;
     }
+  });
+
+  describe("search by field", () => {
+    const request = {
+      streams: ["app", "nginx"],
+      conditions: [{ field: "status", op: "eq" as const, value: "500", numeric: true }],
+    };
+
+    beforeEach(() => {
+      (analytics as any).track = vi.fn();
+      streamChangeCalls.length = 0;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+      wrapper.vm.searchObj.data.stream.addToFilter = "";
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    let querySelection: unknown;
+    beforeEach(() => {
+      querySelection = store.state.zoConfig.query_on_stream_selection;
+    });
+    afterEach(() => {
+      store.state.zoConfig.query_on_stream_selection = querySelection;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.sqlModeManualTrigger = false;
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = [];
+      wrapper.vm.searchObj.data.queryResults = { hits: [] };
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    it("selects the streams, adds the conditions as a filter and runs once", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField(request);
+
+      expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["app", "nginx"]);
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.setSqlMode).not.toHaveBeenCalled();
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs the SQL view's query verbatim in SQL mode", async () => {
+      store.state.zoConfig.query_on_stream_selection = true;
+      const searchBar = {
+        handleRunQueryFn: vi.fn(),
+        setSqlMode: vi.fn((on: boolean) => {
+          wrapper.vm.searchObj.meta.sqlMode = on;
+        }),
+      };
+      wrapper.vm.searchBarRef = searchBar as any;
+      const sql = `SELECT *\nFROM "app"\nWHERE status = 500`;
+
+      await wrapper.vm.onSearchField({ ...request, streams: ["app"], sql });
+
+      expect(searchBar.setSqlMode).toHaveBeenCalledWith(true);
+      expect(streamChangeCalls).toEqual([[sql, { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).not.toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("falls back to a filter when the page refuses SQL mode", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField({ ...request, sql: 'SELECT * FROM "app"' });
+
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("tracks the run only after it ends without an error", async () => {
+      wrapper.vm.searchBarRef = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() } as any;
+      wrapper.vm.searchObj.data.errorMsg = "";
+
+      await wrapper.vm.onSearchField(request);
+      expect((analytics as any).track).not.toHaveBeenCalledWith(
+        "logs_field_search_run",
+        expect.anything(),
+      );
+
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ status: 500 }] };
+      wrapper.vm.searchObj.loading = true;
+      await flushPromises();
+      wrapper.vm.searchObj.loading = false;
+      await flushPromises();
+
+      expect((analytics as any).track).toHaveBeenCalledWith("logs_field_search_run", {
+        mode: "builder",
+        has_results: true,
+        conditions: 1,
+        streams: 2,
+      });
+    });
   });
 
   describe("paging analytics", () => {

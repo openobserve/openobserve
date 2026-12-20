@@ -286,14 +286,18 @@ const sweepRoles = async (page, prefix) => {
  * OInput puts `data-test` on the wrapper and the real <input> is `<name>-field`.
  * Returns { context, page } — the caller closes the context.
  */
-const loginAs = async (browser, email, password) => {
+const loginAs = async (browser, email, password, { formTimeout = 20000, internalWait = 0 } = {}) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(`${process.env.ZO_BASE_URL}/web/?org_identifier=${org()}`);
     await page.waitForLoadState('domcontentloaded');
 
     const internal = page.locator('[data-test="login-as-internal-user"]');
-    if (await internal.first().isVisible({ timeout: 5000 }).catch(() => false)) {
+    // isVisible() never waits, so a slow shell needs an explicit wait for the chooser button.
+    const chooserShown = internalWait
+        ? await internal.first().waitFor({ state: 'visible', timeout: internalWait }).then(() => true, () => false)
+        : await internal.first().isVisible({ timeout: 5000 }).catch(() => false);
+    if (chooserShown) {
         await internal.first().click();
         await page.waitForLoadState('domcontentloaded');
     }
@@ -306,7 +310,7 @@ const loginAs = async (browser, email, password) => {
     // intermittent. If the already-signed-in case needs handling, it needs an explicit
     // check, not a race.
     const userField = page.locator('[data-test="login-user-id-field"]');
-    await userField.waitFor({ state: 'visible', timeout: 20000 });
+    await userField.waitFor({ state: 'visible', timeout: formTimeout });
     await userField.fill(email);
     await page.locator('[data-test="login-password-field"]').fill(password);
     // Wait for the button rather than clicking blind: on a shared env the submit button
@@ -315,6 +319,8 @@ const loginAs = async (browser, email, password) => {
     await submit.waitFor({ state: 'visible', timeout: 30000 });
     await submit.click();
     await page.waitForLoadState('domcontentloaded');
+    // A slow env finishes sign-in after the fixed pause, and a goto then cancels it.
+    if (internalWait) await page.waitForURL((u) => !u.pathname.includes('/login'), { timeout: internalWait });
     await page.waitForTimeout(2500);
     return { context, page };
 };
@@ -460,8 +466,10 @@ const rbacEnabled = async (page) => {
     return status < 400;
 };
 
+const grantsFor = (types) => types.flatMap((type) => ['AllowList', 'AllowGet'].map((permission) => ({ object: `${type}:_all_${org()}`, permission })));
+
 module.exports = {
-    loginAs, MEMBER_PASSWORD, createMember, sweepUsers, rbacEnabled,
+    grantsFor, loginAs, MEMBER_PASSWORD, createMember, sweepUsers, rbacEnabled,
     PREFIX, ns, uniq, uniqueEmail, org, api, req, reqAs, reqAsV2, allowed,
     listRoles, listGroups, getGroup, listUsers, getPerms, listServiceAccounts, listMemberRoles,
     createRole, setRolePerms, clearRolePerms, addRoleMembers, createServiceAccount,

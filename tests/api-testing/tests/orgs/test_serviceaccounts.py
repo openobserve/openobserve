@@ -18,8 +18,10 @@ Rewritten in Phase 4 of the api-tests revamp:
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Generator
 from http import HTTPStatus
+from urllib.parse import quote
 
 import pytest
 
@@ -156,3 +158,184 @@ def test_create_service_account_with_invalid_email_returns_400(
     resp = client.post("service_accounts", json=_sa_payload(invalid_email))
     assert resp.status_code == HTTPStatus.BAD_REQUEST, \
         f"invalid email {invalid_email!r} should yield 400, got {resp.status_code}: {resp.text}"
+
+
+# ----- create / remove access -----
+
+SA_LOCKOUT_POLL_TIMEOUT_S = 10
+
+
+def _enc(email: str) -> str:
+    return quote(email, safe="")
+
+
+@pytest.fixture
+def sa_factory(client: OpenObserveClient) -> Generator:
+    """Return a creator of service accounts; teardown deletes exactly the ones it made."""
+    created: list[str] = []
+
+    def _create(email: str | None = None, body: dict | None = None, **overrides) -> tuple[str, str]:
+        email = email or unique_email("sa")
+        resp = client.post("service_accounts", json=body or _sa_payload(email, **overrides))
+        assert resp.status_code == HTTPStatus.OK, f"create {email}: {resp.status_code} {resp.text}"
+        created.append(email)
+        return email, resp.json()["token"]
+
+    yield _create
+
+    for email in created:
+        try:
+            resp = client.delete(f"service_accounts/{_enc(email)}")
+        except Exception as exc:
+            logger.warning("sa_factory cleanup failed for %s: %s", email, exc)
+            continue
+        if resp.status_code not in (HTTPStatus.OK, HTTPStatus.NOT_FOUND):
+            logger.warning("sa_factory cleanup failed for %s: %s %s", email, resp.status_code, resp.text)
+
+
+def _listed(client: OpenObserveClient, email: str) -> dict | None:
+    resp = client.get("service_accounts")
+    assert resp.status_code == HTTPStatus.OK, f"list service_accounts: {resp.status_code} {resp.text}"
+    data = resp.json()["data"]
+    return next((a for a in data if a["email"] == email), None)
+
+
+def _wait_until_unauthorized(sa: OpenObserveClient, path: str) -> int:
+    deadline = time.monotonic() + SA_LOCKOUT_POLL_TIMEOUT_S
+    status = sa.get(path).status_code
+    while status != HTTPStatus.UNAUTHORIZED and time.monotonic() < deadline:
+        time.sleep(0.5)
+        status = sa.get(path).status_code
+    return status
+
+
+def _as(client: OpenObserveClient, email: str, token: str) -> OpenObserveClient:
+    return OpenObserveClient(base_url=client.base_url, email=email, password=token, org=client.org)
+
+
+def test_created_service_account_appears_in_list_with_service_account_role(
+    client: OpenObserveClient, sa_factory
+):
+    """A new account is listed and carries the service_account role."""
+    email, token = sa_factory()
+    assert _as(client, email, token).get("users").status_code == HTTPStatus.OK
+    listed = _listed(client, email)
+    assert listed is not None, f"{email} missing from list"
+    assert listed["role"] == "service_account", listed
+
+
+def test_create_ignores_role_in_body(client: OpenObserveClient, sa_factory):
+    """A role field in the create body cannot elevate the account."""
+    email, token = sa_factory(role="admin")
+    assert _listed(client, email)["role"] == "service_account"
+    resp = _as(client, email, token).post(
+        "service_accounts", json=_sa_payload(unique_email("sa"))
+    )
+    assert resp.status_code == HTTPStatus.FORBIDDEN, f"{resp.status_code} {resp.text}"
+
+
+def test_create_duplicate_email_returns_400(client: OpenObserveClient, sa_factory):
+    """Re-creating an existing email is a 400 "User already exists"."""
+    email, _ = sa_factory()
+    resp = client.post("service_accounts", json=_sa_payload(email))
+    assert resp.status_code == HTTPStatus.BAD_REQUEST, f"{resp.status_code} {resp.text}"
+    assert resp.json()["message"] == "User already exists", resp.text
+
+
+def test_delete_service_account_removes_it_from_list(client: OpenObserveClient, sa_factory):
+    """DELETE returns 200 and the account disappears from the list."""
+    email, _ = sa_factory()
+    resp = client.delete(f"service_accounts/{_enc(email)}")
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert resp.json()["message"] == "User removed from organization"
+    assert _listed(client, email) is None
+
+
+def test_deleted_service_account_credentials_are_rejected(client: OpenObserveClient, sa_factory):
+    """After delete the account's own credentials get 401 and cannot create accounts."""
+    email, token = sa_factory()
+    sa = _as(client, email, token)
+    assert sa.get("users").status_code == HTTPStatus.OK, "credentials should work before delete"
+    assert client.delete(f"service_accounts/{_enc(email)}").status_code == HTTPStatus.OK
+
+    for path in ("users", "streams"):
+        status = _wait_until_unauthorized(sa, path)
+        assert status == HTTPStatus.UNAUTHORIZED, f"GET {path}: {status}"
+    resp = sa.post("service_accounts", json=_sa_payload(unique_email("sa")))
+    assert resp.status_code == HTTPStatus.UNAUTHORIZED, f"POST: {resp.status_code} {resp.text}"
+
+
+def test_delete_already_removed_service_account_returns_404(client: OpenObserveClient, sa_factory):
+    """A second delete of the same account is a 404."""
+    email, _ = sa_factory()
+    assert client.delete(f"service_accounts/{_enc(email)}").status_code == HTTPStatus.OK
+    resp = client.delete(f"service_accounts/{_enc(email)}")
+    assert resp.status_code == HTTPStatus.NOT_FOUND, resp.text
+    assert resp.json()["message"] == "User for the organization not found"
+
+
+def test_service_account_email_with_plus_and_dot_roundtrips(client: OpenObserveClient, sa_factory):
+    """An email containing + and . can be created and deleted (+ is URL-encoded)."""
+    email, _ = sa_factory(f"a+b.{unique_email('x').split('@')[0]}@sa.internal")
+    assert _listed(client, email) is not None
+    resp = client.delete(f"service_accounts/{_enc(email)}")
+    assert resp.status_code == HTTPStatus.OK, resp.text
+    assert _listed(client, email) is None
+
+
+def test_service_account_cannot_create_or_delete_service_accounts(
+    client: OpenObserveClient, sa_factory, service_account_client: OpenObserveClient
+):
+    """A service account's own credentials get 403 on create and on deleting another account."""
+    victim, _ = sa_factory()
+    for _ in range(3):
+        resp = service_account_client.post("service_accounts", json=_sa_payload(unique_email("sa")))
+        assert resp.status_code == HTTPStatus.FORBIDDEN, f"create: {resp.status_code} {resp.text}"
+        resp = service_account_client.delete(f"service_accounts/{_enc(victim)}")
+        assert resp.status_code == HTTPStatus.FORBIDDEN, f"delete: {resp.status_code} {resp.text}"
+    assert _listed(client, victim) is not None
+
+
+def test_service_account_cannot_rotate_another_accounts_token(
+    client: OpenObserveClient, sa_factory, service_account_client: OpenObserveClient
+):
+    """Rotating a different account's token is refused and the old token keeps working."""
+    victim, token = sa_factory()
+    resp = service_account_client.put(
+        f"service_accounts/{_enc(victim)}?rotateToken=true", json=_sa_payload(victim)
+    )
+    assert resp.status_code == HTTPStatus.FORBIDDEN, f"{resp.status_code} {resp.text}"
+    assert _as(client, victim, token).get("users").status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param({"email": ""}, HTTPStatus.BAD_REQUEST, id="empty-email"),
+        pytest.param({"email": "not-an-email", "organization": ORG_ID}, HTTPStatus.BAD_REQUEST, id="bad-format"),
+        pytest.param({"organization": ORG_ID}, HTTPStatus.UNPROCESSABLE_ENTITY, id="missing-email"),
+        pytest.param({}, HTTPStatus.UNPROCESSABLE_ENTITY, id="empty-body"),
+    ],
+)
+def test_create_with_bad_input_returns_client_error(client: OpenObserveClient, body: dict, expected: int):
+    """Malformed bodies get the pinned 4xx and no account is created for a given email."""
+    resp = client.post("service_accounts", json=body)
+    assert resp.status_code == expected, f"{resp.status_code} {resp.text}"
+    if body.get("email"):
+        assert _listed(client, body["email"]) is None, f"{body['email']} was created"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda e: {"email": e}, id="names-omitted"),
+    ],
+)
+def test_create_with_names_omitted_is_accepted(client: OpenObserveClient, sa_factory, build):
+    """Omitted names are accepted (200) and stored as empty strings."""
+    body = build(unique_email("sa"))
+    email, _ = sa_factory(body["email"], body=body)
+    listed = _listed(client, email)
+    assert listed is not None, f"{email} missing from list"
+    assert listed["first_name"] == body.get("first_name", ""), listed["first_name"][:50]
+    assert listed["last_name"] == body.get("last_name", ""), listed["last_name"][:50]

@@ -17,11 +17,11 @@
       size="xs"
       variant="outline"
       :aria-label="t('onlineEvals.job.spanSelector.createForScorerTitle')"
-      :title="t('onlineEvals.job.spanSelector.createForScorerTitle')"
       :data-test="`span-selector-create-${scorerId}`"
       @click="createSelector"
     >
       {{ t("onlineEvals.job.spanSelector.createForScorer") }}
+      <OTooltip :content="t('onlineEvals.job.spanSelector.createForScorerTitle')" />
     </OButton>
     <OButton
       v-if="boundSelector"
@@ -114,13 +114,16 @@
           name="fields"
           :label="t('onlineEvals.job.spanSelector.fields')"
           :options="streamFields"
-          :help-text="t('onlineEvals.job.spanSelector.fieldsHelp')"
           multiple
           searchable
           required
           size="md"
           data-test="span-selector-fields"
-        />
+        >
+          <template #tooltip>
+            <OTooltip :content="t('onlineEvals.job.spanSelector.fieldsHelp')" max-width="20rem" />
+          </template>
+        </OFormSelect>
 
         <!-- Last: the cap is bounded by how many fields were chosen above, so
              it reads after that choice. The size rule itself lives in
@@ -131,11 +134,14 @@
           :label="t('onlineEvals.job.spanSelector.maximumSpans')"
           type="number"
           min="1"
-          :help-text="t('onlineEvals.job.spanSelector.budget')"
           required
           size="sm"
           data-test="span-selector-maximum-spans"
-        />
+        >
+          <template #tooltip>
+            <OTooltip :content="t('onlineEvals.job.spanSelector.budget')" max-width="20rem" />
+          </template>
+        </OFormInput>
       </OForm>
     </ODrawer>
   </div>
@@ -147,6 +153,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";

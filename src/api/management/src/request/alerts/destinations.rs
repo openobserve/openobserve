@@ -28,8 +28,6 @@ use config::meta::{
 };
 use db::alerts::destinations::DestinationError;
 use openobserve_api_common::{extractors::Headers, request::bulk_change};
-#[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
 use openobserve_core::{
     alerts::{
         destinations,
@@ -47,9 +45,6 @@ use crate::{
         BulkDeleteRequest, BulkDeleteResponse, OutboundOutcome, OutboundTarget, with_outbound_audit,
     },
 };
-
-/// Per-destination PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -347,7 +342,7 @@ pub async fn jira_setup(
 
     #[cfg(feature = "enterprise")]
     if let Some(refused) = saved_token_refusal(&req, async |name: &str| {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             name,
             &org_id,
             _user_id,
@@ -375,10 +370,17 @@ pub async fn jira_setup(
 #[cfg(any(feature = "enterprise", test))]
 async fn saved_token_refusal(
     req: &jira::SetupRequest,
-    may_edit: impl AsyncFnOnce(&str) -> bool,
+    may_edit: impl AsyncFnOnce(
+        &str,
+    )
+        -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable>,
 ) -> Option<Response> {
     let name = jira::saved_destination_name(req)?;
-    (!may_edit(name).await).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+    openobserve_core::authz::unavailable::require_permission(
+        may_edit(name).await,
+        "Unauthorized Access",
+    )
+    .err()
 }
 
 /// CreateDestination
@@ -538,8 +540,15 @@ pub async fn get_destination(
     match destinations::get(&org_id, &name).await {
         Ok(data) => {
             let mut dest = Destination::from(data);
-            if !can_write_destination(&org_id, &user_email.user_id, &name).await {
-                dest.redact_secrets();
+            match can_write_destination(&org_id, &user_email.user_id, &name).await {
+                Ok(true) => {}
+                Ok(false) => dest.redact_secrets(),
+                Err(err) => {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        err,
+                    );
+                }
             }
             MetaHttpResponse::json(dest)
         }
@@ -609,7 +618,7 @@ pub async fn list_destinations(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -618,7 +627,12 @@ pub async fn list_destinations(
     match destinations::list(&org_id, module, _permitted).await {
         Ok(data) => {
             let mut items: Vec<Destination> = data.into_iter().map(Destination::from).collect();
-            redact_unwritable(&org_id, &user_email.user_id, &mut items).await;
+            if let Err(err) = redact_unwritable(&org_id, &user_email.user_id, &mut items).await {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
             if include_usage {
                 // Same all_usage() the delete guard uses, attached only to this response's rows.
                 match destinations::all_usage(&org_id).await {
@@ -717,7 +731,7 @@ pub async fn delete_destination_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = openobserve_core::auth::try_check_permissions(
             name,
             &org_id,
             &_user_id,
@@ -728,9 +742,11 @@ pub async fn delete_destination_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -869,20 +885,24 @@ pub async fn test_send(
     // must never by itself grant the ability to post into a channel.
     // `use_self_parent` lets an org-wide `_all_` grant count, as in `can_write_destination`.
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &destination_name,
-        &org_id,
-        user_id,
-        "destinations",
-        "PUT",
-        None,
-        false,
-        false,
-        true,
-    )
-    .await
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        let answer = openobserve_core::auth::try_check_permissions(
+            &destination_name,
+            &org_id,
+            user_id,
+            "destinations",
+            "PUT",
+            None,
+            false,
+            false,
+            true,
+        )
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+        {
+            return res;
+        }
     }
 
     // Exactly one of definition / template_name.
@@ -957,10 +977,14 @@ fn test_send_error_response(e: TestSendError) -> Response {
 }
 
 /// The URL and headers can post as the org, so only a destination writer reads them whole.
-async fn can_write_destination(org_id: &str, user_id: &str, name: &str) -> bool {
+async fn can_write_destination(
+    org_id: &str,
+    user_id: &str,
+    name: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             name,
             org_id,
             user_id,
@@ -976,45 +1000,47 @@ async fn can_write_destination(org_id: &str, user_id: &str, name: &str) -> bool 
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id, name);
-        true
+        Ok(true)
     }
 }
 
 /// Blanks the secrets of each destination the caller may not PUT, with one org-wide check first.
-async fn redact_unwritable(org_id: &str, user_id: &str, items: &mut [Destination]) {
-    use futures::StreamExt;
-
+async fn redact_unwritable(
+    org_id: &str,
+    user_id: &str,
+    items: &mut [Destination],
+) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
     let names: Vec<String> = items
         .iter()
         .filter(|d| d.has_secrets())
         .map(|d| d.name.clone())
         .collect();
-    if names.is_empty() || can_write_every_destination(org_id, user_id).await {
-        return;
-    }
-    let writable: std::collections::HashSet<String> = futures::stream::iter(names)
-        .map(|name| async move {
-            can_write_destination(org_id, user_id, &name)
-                .await
-                .then_some(name)
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .filter_map(|name| async move { name })
-        .collect()
-        .await;
+    let writable = openobserve_core::authz::unavailable::writable_ids(
+        names,
+        can_write_every_destination(org_id, user_id),
+        |name| async move { can_write_destination(org_id, user_id, &name).await },
+    )
+    .await?;
+    let Some(writable) = writable else {
+        return Ok(());
+    };
     for item in items
         .iter_mut()
         .filter(|d| d.has_secrets() && !writable.contains(&d.name))
     {
         item.redact_secrets();
     }
+    Ok(())
 }
 
 /// One check for standard writers and `_all_` grants.
-async fn can_write_every_destination(org_id: &str, user_id: &str) -> bool {
+async fn can_write_every_destination(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             org_id,
             org_id,
             user_id,
@@ -1030,7 +1056,7 @@ async fn can_write_every_destination(org_id: &str, user_id: &str) -> bool {
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id);
-        true
+        Ok(true)
     }
 }
 
@@ -1382,18 +1408,26 @@ mod tests {
         };
         let denied = saved_token_refusal(&req(" "), async |name: &str| {
             assert_eq!(name, "Jira OPS");
-            false
+            Ok(false)
         })
         .await;
         assert_eq!(denied.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let down = saved_token_refusal(&req(" "), async |_: &str| Err(outage)).await;
+        assert_eq!(
+            down.map(|r| r.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
         assert!(
-            saved_token_refusal(&req(""), async |_: &str| true)
+            saved_token_refusal(&req(""), async |_: &str| Ok(true))
                 .await
                 .is_none()
         );
         // A typed token uses no saved one, so the org-level route check covers it.
         assert!(
-            saved_token_refusal(&req("typed"), async |_: &str| false)
+            saved_token_refusal(&req("typed"), async |_: &str| Ok(false))
                 .await
                 .is_none()
         );

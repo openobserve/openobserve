@@ -43,7 +43,6 @@ const contextWith = (editVersion: { value: string | null }) => ({
   props: { isUpdated: true },
   emit: vi.fn(),
   router: { currentRoute: { value: { query: { folder: "default" } } } },
-  isAggregationEnabled: { value: false },
   activeFolderId: { value: "default" },
   handleAlertError: vi.fn(),
   editVersion,
@@ -84,6 +83,83 @@ describe("the JSON editor save keeps the edit version", () => {
     expect(context.emit).not.toHaveBeenCalled();
     expect(editVersion.value).toBe('"6"');
   });
+});
+
+describe("the JSON editor save sends conditions the server accepts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  const emptyGroup = { filterType: "group", logicalOperator: "AND", conditions: [], groupId: "g1" };
+
+  it.each(["sql", "promql"])("sends an empty list for a %s alert, not {}", async (type) => {
+    const json = editedJson();
+    json.query_condition = { type, conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toEqual([]);
+  });
+
+  it("keeps a filter alert's conditions as a version 2 tree", async () => {
+    const json = editedJson();
+    json.query_condition = { type: "custom", conditions: emptyGroup as any, vrl_function: "" };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.conditions).toMatchObject({ version: 2 });
+  });
+});
+
+describe("the JSON editor save keeps the aggregation the JSON holds", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+  });
+
+  const count = {
+    function: "count",
+    group_by: [],
+    having: { column: "n", operator: ">", value: 5 },
+  };
+  const perRow = { ...count, multi_alert: true };
+
+  it.each([
+    ["a Builder alert's", "custom", count, count],
+    ["one alert per row in SQL", "sql", perRow, perRow],
+    ["none for a Builder alert without one", "custom", undefined, null],
+    ["none for SQL that counts rows", "sql", count, null],
+    ["none for PromQL", "promql", perRow, null],
+  ])("sends %s", async (_what, type, aggregation, sent) => {
+    const json: any = editedJson();
+    json.query_condition = { type, conditions: [], vrl_function: "", aggregation };
+
+    await prepareAndSaveAlert(json, contextWith({ value: null }));
+
+    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
+    expect(payload.query_condition.aggregation).toEqual(sent);
+  });
+});
+
+it("sends the variables of the JSON editor as the server's map", async () => {
+  vi.clearAllMocks();
+  const rows = [
+    { key: "team", value: "sre", id: "1" },
+    { key: " ", value: "x", id: "2" },
+  ];
+  for (const context_attributes of [rows, { team: "sre" }] as any[])
+    await prepareAndSaveAlert(
+      { ...editedJson(), context_attributes },
+      contextWith({ value: null }),
+    );
+  const sent = (alertsService.update_by_alert_id as any).mock.calls;
+  expect(sent.map(([, payload]: any) => payload.context_attributes)).toEqual([
+    { team: "sre" },
+    { team: "sre" },
+  ]);
 });
 
 describe("edit version helpers", () => {

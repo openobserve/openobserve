@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       role="group"
       :aria-label="title"
+      :aria-busy="countsPending ? 'true' : 'false'"
       class="min-h-0 flex-1 overflow-y-auto px-1 pb-2"
       :data-test="`metrics-explorer-${mode}-facets`"
     >
@@ -86,16 +87,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="xs"
           shape="rounded"
           :data-test="`metrics-explorer-${mode}-count-${facet.id}`"
-          >{{ chipText(facet) }}
-          <OTooltip
-            v-if="facet.unchecked"
-            :content="
-              t('metrics.explorer.facets.uncheckedTooltip', {
-                count: facet.count,
-                unchecked: facet.unchecked,
-              })
-            "
-        /></OTag>
+        >
+          <template v-if="facet.count !== null">{{ facet.count }}</template>
+          <template v-else-if="countsFailed">
+            &mdash;
+            <OTooltip :content="t('metrics.explorer.facets.countsFailedTooltip')" />
+          </template>
+          <OSkeleton v-else type="text" class="h-3 w-4" aria-hidden="true" />
+        </OTag>
       </div>
 
       <div
@@ -134,9 +133,10 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 export interface Facet {
   id: string;
   label: I18nText;
-  count: number;
-  /** Metrics in the facet not queried yet, so `count` is a floor ("With data" only). */
-  unchecked?: number;
+  /** Metrics with data; `null` while that is being looked up, or when it could not be. */
+  count: number | null;
+  /** Every metric in the facet, known from the stream list before any count is. */
+  total: number;
 }
 
 const props = defineProps<{
@@ -147,6 +147,10 @@ const props = defineProps<{
   hasSelection?: boolean;
   /** The metric list is still loading, so an empty facet list is not "no match" yet. */
   loading?: boolean;
+  /** The counts could not be loaded: a `null` count is then an em dash, not a skeleton. */
+  countsFailed?: boolean;
+  /** The counts are still being looked up. */
+  countsPending?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -204,23 +208,23 @@ const visibleFacets = computed(() => {
     //
     // A SELECTED facet stays visible even at count 0 — hiding it would strand
     // the selection with no way to switch it back off from the rail.
-    if (facet.count === 0 && !facet.unchecked && !props.selected.has(facet.id)) return false;
+    if ((facet.count ?? facet.total) === 0 && !props.selected.has(facet.id)) return false;
 
     return true;
   });
 });
 
-const facetAria = (facet: Facet): string =>
-  facet.unchecked
-    ? t("metrics.explorer.facets.facetAriaUnchecked", {
-        label: facet.label,
-        count: facet.count,
-        unchecked: facet.unchecked,
-      })
-    : t("metrics.explorer.facets.facetAria", { label: facet.label, count: facet.count });
-
-const chipText = (facet: Facet): string =>
-  facet.unchecked ? `${facet.count}+` : String(facet.count);
+const facetAria = (facet: Facet): string => {
+  const label = facet.label;
+  if (facet.count !== null)
+    return t("metrics.explorer.facets.facetAria", { label, count: facet.count });
+  return t(
+    props.countsFailed
+      ? "metrics.explorer.facets.facetAriaCountFailed"
+      : "metrics.explorer.facets.facetAriaCounting",
+    { label },
+  );
+};
 
 const toggle = (id: string) => {
   const next = new Set(props.selected);

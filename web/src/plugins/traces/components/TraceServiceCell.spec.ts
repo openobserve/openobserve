@@ -17,27 +17,8 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { mount, VueWrapper } from "@vue/test-utils";
 import { createStore } from "vuex";
 
-const mockServiceColors: Record<string, string> = {
-  frontend: "#4caf50",
-  backend: "#2196f3",
-  database: "#ff9800",
-};
-
-const mockSearchObj = {
-  meta: {
-    serviceColors: mockServiceColors,
-  },
-};
-
-const mockGetOrSetServiceColor = vi.fn(
-  (serviceName: string) => mockServiceColors[serviceName] ?? "#9e9e9e",
-);
-
-vi.mock("@/composables/useTraces", () => ({
-  default: () => ({
-    searchObj: mockSearchObj,
-    getOrSetServiceColor: mockGetOrSetServiceColor,
-  }),
+vi.mock("@/utils/traces/serviceColorRegistry", () => ({
+  getOrSetServiceColor: (name: string) => (name === "frontend" ? "#4caf50" : "#9e9e9e"),
 }));
 
 vi.mock("@/utils/traces/convertTraceData", () => ({
@@ -169,18 +150,6 @@ describe("TraceServiceCell", () => {
         expect.any(Boolean),
         "#9e9e9e",
         "database",
-      );
-    });
-
-    it("should use fallback color #9e9e9e for unknown service", () => {
-      wrapper = mount(TraceServiceCell, {
-        props: { item: makeItem({ service_name: "unknown-svc" }) },
-        global: { plugins: [store] },
-      });
-      expect(vi.mocked(getServiceIconDataUrl)).toHaveBeenCalledWith(
-        "unknown-svc",
-        expect.any(Boolean),
-        "#9e9e9e",
       );
     });
   });

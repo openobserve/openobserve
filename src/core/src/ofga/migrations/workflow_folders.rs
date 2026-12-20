@@ -102,6 +102,7 @@ pub async fn migrate_workflow_folders<C: ConnectionTrait>(db: &C) -> Result<(), 
             // exists is the default the schema migration just backfilled every
             // row into (it runs before ofga::init).
             authorizer::authz::get_parent_tuple(
+                &workflow.org_id,
                 DEFAULT_FOLDER,
                 workflow_folders_type,
                 &object,

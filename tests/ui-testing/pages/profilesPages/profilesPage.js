@@ -624,6 +624,8 @@ export class ProfilesPage {
   async rowMenuAction(kind, position, action) {
     const prefix = await this.openRowMenu(kind, position);
     await this.page.locator(`[data-test="${prefix}-${action}"]`).click();
+    // The closing menu's popper layer swallows the next click until the menu is gone.
+    await expect(this.page.locator(`[data-test="${prefix}-copy"]`)).toBeHidden();
   }
 
   treeRow(position) {
@@ -1076,6 +1078,13 @@ export class ProfilesPage {
       if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
       await expect(this.page.locator('[data-test="profiles-view-top-item"]')).toBeVisible({ timeout: 1500 });
     }).toPass({ timeout: 15000 });
+  }
+
+  // Reka keeps a closing menu's popper layer mounted, and it swallows the next click on the page.
+  async closeMobileViewMenu() {
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.locator('[data-test="profiles-view-top-item"]')).toBeHidden();
+    await expect(this.page.locator('[data-test="profiles-view-dropdown-btn"]')).not.toHaveAttribute('aria-expanded', 'true');
   }
 
   async mobileViewMenuItems() {

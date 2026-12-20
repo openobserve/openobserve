@@ -40,7 +40,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         class="charts-wrapper dashboard-strip relative flex h-auto min-h-[8.5rem] flex-col overflow-hidden py-0! md:h-40 md:flex-row"
       >
-        <div class="h-40 min-w-0 md:h-auto md:flex-2 dark:hover:shadow-sm">
+        <div
+          class="min-w-0 md:h-auto md:flex-2 dark:hover:shadow-sm"
+          :class="sqlSpanSet ? 'h-auto' : 'h-40'"
+        >
           <div
             v-if="sqlSpanSet"
             class="flex h-full min-w-0 flex-col gap-1 px-1 py-0.5 md:flex-row md:py-1"
@@ -49,7 +52,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <TracesRedSqlPanel
               v-for="panel in sqlPanels"
               :key="panel.name"
-              class="min-h-0 flex-1"
+              class="min-h-0 flex-[0_0_8.875rem] md:flex-1"
               :name="panel.name"
               :panel-schema="panel.schema"
               :status="redStatus"
@@ -82,8 +85,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </RenderDashboardCharts>
         </div>
-        <!-- Tied to the Rate/Errors panels: metrics.json h (9 rows after migration) × 17px cellHeight, 4px GridStack margin -->
-        <div class="h-40 min-w-0 px-1 py-0.5 md:h-[9.5625rem] md:flex-1 md:py-1">
+        <!-- Same box as Rate/Errors. In filter mode GridStack sets theirs: metrics.json h (9 rows after migration) × 17px cellHeight, inset by its margin and padding -->
+        <div
+          class="min-w-0 px-1 py-0.5 md:flex-1"
+          :class="
+            sqlSpanSet ? 'h-36.5 md:h-auto md:py-1' : 'h-37 md:h-[9.5625rem] md:pt-1.5 md:pb-0.5'
+          "
+        >
           <TracesLatencyHeatmap
             :request="heatmapRequest"
             :stream="streamName"
@@ -215,7 +223,13 @@ import TracesRedSqlPanel from "./TracesRedSqlPanel.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
-import { buildTracesRedPanel, tracesBucketNotice, type TracesRedChart } from "./tracesRedPanels";
+import {
+  buildTracesRedPanel,
+  RED_CHART_BY_TITLE,
+  RED_CHART_TITLE_KEYS,
+  tracesBucketNotice,
+  type TracesRedChart,
+} from "./tracesRedPanels";
 import type { I18nKey, I18nText } from "@/types/i18n";
 import { PANEL_FAILED_REFRESH_HOLD } from "@/composables/dashboard/panelFailedRefreshHold";
 import {
@@ -465,7 +479,12 @@ const loadDashboard = async () => {
             .replace(/approx_distinct\(trace_id\)/gi, "count(*)");
         }
 
+        // A bucket with no spans is a zero, as in SQL mode and Logs, not a line bridged over the gap.
+        panel.config.connect_nulls = false;
+        panel.config.no_value_replacement = 0;
         convertedDashboard.tabs[0].panels[index]["queries"][0].query = query;
+        const chart = RED_CHART_BY_TITLE[panel.title ?? ""];
+        if (chart) panel.title = t(RED_CHART_TITLE_KEYS[chart]);
       },
     );
 
@@ -589,6 +608,7 @@ const DROPPED_LABELS: Record<RedDroppedClause, I18nKey> = {
   qualify: "traces.redCaption.clause.qualify",
   outerWhere: "traces.redCaption.clause.outerWhere",
   bothSidesWhere: "traces.redCaption.clause.bothSidesWhere",
+  rightWhere: "traces.redCaption.clause.rightWhere",
   join: "traces.redCaption.clause.join",
 };
 
@@ -663,8 +683,7 @@ const onDataZoom = async ({
   data: any; // contains panel schema with data.id as panel id
 }) => {
   if (!start || !end) return;
-  const panelTitle = data?.title;
-  if (panelTitle !== "Rate" && panelTitle !== "Errors") return;
+  if (!CHART_BY_PANEL_ID[data?.id]) return;
   // Line charts plot zoned wall-clock times, so a brush value is already what the picker expects.
   if (searchObj.meta.sqlMode) {
     emit("time-range-selected", { start, end });
@@ -683,10 +702,13 @@ const onDataZoom = async ({
 
 const { createAlert } = useTracesAlertAction();
 
-const CHART_BY_PANEL_TITLE: Record<string, TracesRedChart> = { Rate: "rate", Errors: "errors" };
+// The shown title is translated, so a panel event is matched by its metrics.json id.
+const CHART_BY_PANEL_ID: Record<string, "rate" | "errors"> = Object.fromEntries(
+  sqlPanelSchemas.map((panel) => [panel.id, RED_CHART_BY_TITLE[panel.title]]),
+);
 
-const onExploreCreateAlert = (panel: { title?: string }) => {
-  const chart = CHART_BY_PANEL_TITLE[panel?.title ?? ""];
+const onExploreCreateAlert = (panel: { id?: string }) => {
+  const chart = CHART_BY_PANEL_ID[panel?.id ?? ""];
   if (chart === "rate" || chart === "errors") createAlert(chart);
 };
 
@@ -714,8 +736,8 @@ const openAddToDashboard = (chart: TracesRedChart) => {
   addToDashboardOpen.value = true;
 };
 
-const onExploreAddToDashboard = (panel: { title?: string }) => {
-  const chart = CHART_BY_PANEL_TITLE[panel?.title ?? ""];
+const onExploreAddToDashboard = (panel: { id?: string }) => {
+  const chart = CHART_BY_PANEL_ID[panel?.id ?? ""];
   if (chart) openAddToDashboard(chart);
 };
 
