@@ -196,23 +196,6 @@ describe("alertPayload", () => {
       expect(getAlertPayload(formData, createBaseContext()).keep_firing_for).toBe(0);
     });
 
-    it.each([
-      ["no destination, only an AutoResolve", {}, false],
-      ["a destination", { destinations: ["slack"] }, true],
-    ])("asks for recovery with %s only when someone is told", (_what, targets, sent) => {
-      const formData: any = {
-        ...createBaseFormData(),
-        ...targets,
-        notify_on_recovery: true,
-        recovery_destinations: ["slack"],
-      };
-
-      const payload = getAlertPayload(formData, createBaseContext());
-
-      expect(payload.notify_on_recovery).toBe(sent);
-      expect(payload.recovery_destinations).toEqual(sent ? ["slack"] : []);
-    });
-
     it("should trim the description", () => {
       const formData = createBaseFormData();
       const context = createBaseContext();

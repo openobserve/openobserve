@@ -257,32 +257,6 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
   });
 });
 
-describe("the JSON editor save asks for recovery only with someone to tell", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
-  });
-
-  it.each([
-    ["no destination", [], false],
-    ["a destination", ["email"], true],
-  ])("with %s", async (_what, destinations, sent) => {
-    await prepareAndSaveAlert(
-      {
-        ...editedJson(),
-        destinations,
-        notify_on_recovery: true,
-        recovery_destinations: ["email"],
-      },
-      contextWith({ value: null }),
-    );
-
-    const [, payload] = (alertsService.update_by_alert_id as any).mock.calls[0];
-    expect(payload.notify_on_recovery).toBe(sent);
-    expect(payload.recovery_destinations).toEqual(sent ? ["email"] : []);
-  });
-});
-
 describe("edit version helpers", () => {
   it("quote a GET body's version and read none from an alert without one", () => {
     expect(editVersionOf({ version: 1765000000000001 })).toBe('"1765000000000001"');

@@ -11,7 +11,7 @@ import {
   transformFEToBE,
 } from "./alertDataTransforms";
 import { isServerCron } from "./scheduleOverlap";
-import { hasDeliveryTarget, hasNotificationTarget } from "./deliveryTarget";
+import { hasDeliveryTarget } from "./deliveryTarget";
 import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -243,9 +243,7 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   payload.keep_firing_for = payload.is_real_time
     ? 0
     : parseInt(formData.keep_firing_for as any, 10) || 0;
-  // An AutoResolve receives no recovery message, so recovery needs a destination or on-call team.
-  payload.notify_on_recovery =
-    !payload.is_real_time && hasNotificationTarget(payload) && !!formData.notify_on_recovery;
+  payload.notify_on_recovery = payload.is_real_time ? false : !!formData.notify_on_recovery;
   // The API refuses the switch on a realtime alert, which keeps no state to compare against.
   payload.suppress_repeats = payload.is_real_time ? false : !!formData.suppress_repeats;
   // Dropped with the switch off, or the API refuses a list nothing would use.
@@ -514,10 +512,6 @@ export const prepareAndSaveAlert = async (
 
   // Convert string boolean to actual boolean
   payload.is_real_time = payload.is_real_time === "true" || payload.is_real_time === true;
-  if (!hasNotificationTarget(payload)) {
-    payload.notify_on_recovery = false;
-    payload.recovery_destinations = [];
-  }
 
   // Handle VRL function encoding if present
   if (payload.query_condition.vrl_function) {
