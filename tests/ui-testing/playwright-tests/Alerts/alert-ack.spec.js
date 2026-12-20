@@ -10,8 +10,9 @@ const {
   pollUntil, createUser, deleteUser, ackAs, endMutes, downtime, incidentsEnabled, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
+const { getUserEmail } = require('../utils/cloud-auth.js');
 
-const ROOT = require('../utils/cloud-auth.js').getUserEmail();
+const ROOT = getUserEmail();
 
 test.describe.configure({ mode: 'serial' });
 
