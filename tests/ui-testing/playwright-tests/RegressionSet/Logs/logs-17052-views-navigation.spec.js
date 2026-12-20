@@ -296,9 +296,10 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     "#17052 P3: Timechart Add To Dashboard is enabled once the chart loads, with no manual Run",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
-      // The Timechart tab holding this button needs ZO_TIMECHART_ENABLED, which both regression workflows set.
-      // The bootstrap /config omits timechart_enabled; only the org config carries it.
-      const config = await (await page.request.get(`/api/${ORG}/config`, { headers: getAuthHeaders() })).json();
+      // The Timechart tab needs ZO_TIMECHART_ENABLED, read from the org config because the bootstrap /config omits it.
+      const configRes = await page.request.get(`/api/${ORG}/config`, { headers: getAuthHeaders() });
+      expect(configRes.ok(), `GET /api/${ORG}/config returned ${configRes.status()}`).toBe(true);
+      const config = await configRes.json();
       test.skip(!config.timechart_enabled, "timechart_enabled is false on this server");
       await pinAutoQuery(page, false);
       await pm.logsPage.openLogsWithParams(STREAM, {
