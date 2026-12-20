@@ -37,6 +37,11 @@ use infra::{
     storage,
 };
 use metrics_index::MetricsFileLayout;
+use object_store::{GetOptions, GetRange};
+use parquet::{
+    arrow::arrow_reader::ArrowReaderMetadata, errors::ParquetError,
+    file::metadata::ParquetMetaDataReader,
+};
 use schema::generate_schema_for_defined_schema_fields;
 use search::{
     datafusion::exec::TableBuilder,
@@ -44,6 +49,45 @@ use search::{
 };
 use tantivy_utils::index_builder::{TantivyIndexOptions, create_tantivy_index};
 use tokio::sync::Semaphore;
+
+const PARQUET_SCHEMA_PROBE: u64 = 64 * 1024;
+
+async fn input_schema(file: &FileKey, format: FileFormat) -> anyhow::Result<Arc<Schema>> {
+    if format == FileFormat::Parquet {
+        let result = parquet_schema_from_suffix(async |size| {
+            let options = GetOptions {
+                range: Some(GetRange::Suffix(size)),
+                ..Default::default()
+            };
+            let response = file_data::get_opts(&file.account, &file.key, options, true).await?;
+            Ok((response.meta.size, response.bytes().await?))
+        })
+        .await;
+        match result {
+            Ok(schema) => return Ok(schema),
+            // Some stores cannot serve suffix ranges. Keep the full reader as a fallback.
+            Err(err) => log::debug!("Parquet schema probe failed for {}: {err}", file.key),
+        }
+    }
+    let data = file_data::get(&file.account, &file.key, None).await?;
+    read_schema_from_bytes(format, &data).await
+}
+
+async fn parquet_schema_from_suffix(
+    fetch: impl AsyncFn(u64) -> anyhow::Result<(u64, Bytes)>,
+) -> anyhow::Result<Arc<Schema>> {
+    let mut reader = ParquetMetaDataReader::new();
+    let (size, suffix) = fetch(PARQUET_SCHEMA_PROBE).await?;
+    match reader.try_parse_sized(&suffix, size) {
+        Err(ParquetError::NeedMoreData(needed)) => {
+            let (size, footer) = fetch(needed as u64).await?;
+            reader.try_parse_sized(&footer, size)?;
+        }
+        result => result?,
+    }
+    let metadata = ArrowReaderMetadata::try_new(Arc::new(reader.finish()?), Default::default())?;
+    Ok(metadata.schema().clone())
+}
 
 /// Returns the new files and the files to retire: the merged inputs plus those whose blob is gone.
 pub async fn merge_files(
@@ -155,10 +199,9 @@ pub async fn merge_files(
             "[COMPACTOR:WORKER:{thread_id}:{fi}] merge small file: {}",
             file.key
         );
-        let buf = file_data::get(&file.account, &file.key, None).await?;
         let file_format = FileFormat::from_extension(&file.key)
             .ok_or_else(|| anyhow::anyhow!("invalid file format: {}", file.key))?;
-        let schema = match read_schema_from_bytes(file_format, &buf).await {
+        let schema = match input_schema(file, file_format).await {
             Ok(schema) => schema,
             Err(e) => {
                 log::error!(
@@ -488,6 +531,51 @@ mod tests {
     use object_store::memory::InMemory;
 
     use super::*;
+
+    #[tokio::test]
+    async fn parquet_suffix_preserves_schema_and_fetches_only_the_footer() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use parquet::arrow::ArrowWriter;
+
+        for (width, rows, requests) in [(1, 1, 1), (1, 100_000, 1), (1024, 1, 2)] {
+            let fields: Vec<_> = (0..width)
+                .map(|i| Field::new(format!("column_{i}"), DataType::Int64, false))
+                .collect();
+            let schema = Arc::new(Schema::new(fields));
+            let column: arrow::array::ArrayRef = Arc::new(Int64Array::from_iter_values(0..rows));
+            let batch = RecordBatch::try_new(schema.clone(), vec![column; width]).unwrap();
+            let mut writer = ArrowWriter::try_new(Vec::new(), schema, None).unwrap();
+            writer.write(&batch).unwrap();
+            let bytes = Bytes::from(writer.into_inner().unwrap());
+            let expected = read_schema_from_bytes(FileFormat::Parquet, &bytes)
+                .await
+                .unwrap();
+            let calls = AtomicUsize::new(0);
+            let actual = parquet_schema_from_suffix(async |n| {
+                if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+                    assert_eq!(n, PARQUET_SCHEMA_PROBE);
+                } else {
+                    assert!(n > PARQUET_SCHEMA_PROBE && n <= bytes.len() as u64);
+                }
+                Ok((
+                    bytes.len() as u64,
+                    bytes.slice(bytes.len().saturating_sub(n as usize)..),
+                ))
+            })
+            .await
+            .unwrap();
+            assert_eq!(expected, actual);
+            assert_eq!(calls.load(Ordering::Relaxed), requests);
+        }
+    }
+
+    #[tokio::test]
+    async fn parquet_suffix_rejects_truncated_trailer() {
+        let result =
+            parquet_schema_from_suffix(async |_| Ok((4, Bytes::from_static(b"PAR1")))).await;
+        assert!(result.is_err());
+    }
 
     const PLANNED_SIZE: usize = 1024;
 
