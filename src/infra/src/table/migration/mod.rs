@@ -340,12 +340,14 @@ mod m20261231_000018_create_push_relay_registration;
 mod m20261231_000019_add_devices_to_oncall_response_events;
 mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
 mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
+mod m20261231_000022_add_deleted_at_to_org_ingestion_tokens;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
 pub(crate) use m20261021_000001_create_public_dashboards::forget_draft_migrations;
 pub(crate) use m20261218_000001_add_security_case_to_alert_incidents::forget_renamed_migrations;
 pub(crate) use m20261225_000001_add_agent_to_ai_chat_turns::forget_renamed_ai_migrations;
+pub(crate) use m20261231_000022_add_deleted_at_to_org_ingestion_tokens::forget_renamed_token_migrations;
 
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn create_public_dashboards_schema_for_test(
@@ -1145,6 +1147,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000019_add_devices_to_oncall_response_events::Migration),
             Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
             Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
+            Box::new(m20261231_000022_add_deleted_at_to_org_ingestion_tokens::Migration),
         ]
     }
 }
@@ -1348,6 +1351,10 @@ mod tests {
         (
             206,
             "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
+        ),
+        (
+            207,
+            "m20261231_000022_add_deleted_at_to_org_ingestion_tokens",
         ),
     ];
 
