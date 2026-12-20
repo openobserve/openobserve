@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import alertsService from "@/services/alerts";
 import {
   editVersionOf,
@@ -160,6 +161,58 @@ it("sends the variables of the JSON editor as the server's map", async () => {
     { team: "sre" },
     { team: "sre" },
   ]);
+});
+
+describe("the JSON editor save writes the AutoResolves picked in Destinations", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const picks = (selected: string[]) => ({ selected, apply: vi.fn(async () => {}) });
+  const noDestination = () => ({ ...editedJson(), destinations: [] });
+  const lastToast = () => (toast as any).mock.calls.at(-1)[0].message;
+
+  it("applies them to an edited alert by its id", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks,
+    });
+
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("alert-1");
+    expect(lastToast()).toBe("toastMessages.alerts.alertUpdatedSuccessfully");
+  });
+
+  it("applies them to a new alert by the id the server gave it", async () => {
+    (alertsService.create_by_alert_id as any).mockResolvedValue({ data: { id: "new-1" } });
+    const autoResolvePicks = picks(["ar-1"]);
+    const context = { ...contextWith({ value: null }), props: { isUpdated: false } };
+
+    await prepareAndSaveAlert(noDestination(), { ...context, autoResolvePicks });
+
+    expect(autoResolvePicks.apply).toHaveBeenCalledWith("new-1");
+    expect(lastToast()).toBe("toastMessages.alerts.alertSavedSuccessfully");
+  });
+
+  it("writes none when the server refuses the alert", async () => {
+    (alertsService.update_by_alert_id as any).mockRejectedValue(new Error("refused"));
+    const autoResolvePicks = picks(["ar-1"]);
+
+    await prepareAndSaveAlert(editedJson(), { ...contextWith({ value: null }), autoResolvePicks });
+
+    expect(autoResolvePicks.apply).not.toHaveBeenCalled();
+  });
+
+  it("still says an alert with no destination and no pick notifies nobody", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks: picks([]),
+    });
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
 });
 
 describe("edit version helpers", () => {

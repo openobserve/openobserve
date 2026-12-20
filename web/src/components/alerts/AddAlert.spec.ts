@@ -5285,6 +5285,34 @@ describe("AddAlert (OForm owner)", () => {
         expect(wrapper.emitted("update:list")).toBeTruthy();
       });
 
+      it("a JSON save links the picked AutoResolve and does not say the alert notifies nobody", async () => {
+        vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
+          data: { code: 200, message: "Alert saved", id: "a-new" },
+        } as any);
+        wrapper = mountAlert();
+        await flushPromises();
+        seedValidScheduled(wrapper.vm.form);
+        picks().pick(["s-scale"]);
+        await flushPromises();
+        wrapper.vm.streams.logs = [{ name: "_rundata" }];
+
+        await wrapper.vm.saveAlertJson(
+          JSON.stringify({ ...wrapper.vm.jsonEditorData, destinations: [] }),
+        );
+        await flushPromises();
+
+        expect(wrapper.vm.validationErrors).toEqual([]);
+        expect(vi.mocked(autoresolveService.addSavedTrigger).mock.calls).toEqual([
+          ["default", "s-scale", { alert_id: "a-new", kind: "alert" }],
+        ]);
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({
+            variant: "success",
+            message: i18n.global.t("toastMessages.alerts.alertSavedSuccessfully"),
+          }),
+        );
+      });
+
       it("keeps a refused link from passing silently: the alert saves and the toast names it", async () => {
         vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
           data: { code: 200, message: "Alert saved", id: "a-new" },

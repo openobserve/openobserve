@@ -105,6 +105,8 @@ export interface SaveAlertContext {
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
+  /** The AutoResolves picked in Destinations: a target of their own, written once the alert saves. */
+  autoResolvePicks?: { selected: readonly string[]; apply: (alertId: string) => Promise<void> };
 }
 
 /** The `error_detail` the server marks a save with when someone else saved first. */
@@ -520,6 +522,9 @@ export const prepareAndSaveAlert = async (
     payload.folder_id = activeFolderId.value;
   }
 
+  const { autoResolvePicks } = context;
+  const reachesTarget = hasDeliveryTarget({ ...payload, autoresolves: autoResolvePicks?.selected });
+
   try {
     const dismiss = toast({
       variant: "loading",
@@ -535,23 +540,25 @@ export const prepareAndSaveAlert = async (
         context.editVersion?.value,
       );
       if (context.editVersion) context.editVersion.value = versionAfterSave(res);
+      await autoResolvePicks?.apply(String(payload.id));
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertUpdatedSuccessfully")
           : t("alerts.messages.alertUpdatedNoDestination"),
       });
     } else {
-      await alertsService.create_by_alert_id(
+      const res = await alertsService.create_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
       );
+      if (res?.data?.id) await autoResolvePicks?.apply(String(res.data.id));
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertSavedSuccessfully")
           : t("alerts.messages.alertSavedNoDestination"),
       });

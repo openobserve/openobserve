@@ -2166,7 +2166,7 @@ export function useAlertForm(
     })();
     const target = saveTargetNow();
     const savedDraft = autoObserveDraft.value ? prefillMeta.value : null;
-    if (parsed && blockSilentDraft(parsed)) return;
+    if (parsed && blockSilentDraft(withAutoResolves(parsed))) return;
     if (parsed && (await blockAddedDraft(parsed, target))) return;
     if (!props.isUpdated && blockMovedSave(target)) return;
     const saveContext: SaveAlertContext = {
@@ -2180,6 +2180,7 @@ export function useAlertForm(
       },
       handleAlertError,
       editVersion,
+      autoResolvePicks,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
