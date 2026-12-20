@@ -30580,6 +30580,10 @@
         "description": "This chart reads samples from {stream}, which a database receiver creates. Traces alone cannot fill it.",
         "action": "Set up a database receiver"
       },
+      "serverFieldMissing": {
+        "title": "No samples for this chart yet",
+        "description": "No record in {stream} has carried {field} yet. The chart fills once a database receiver delivers it."
+      },
       "byDims": {
         "query": "by query",
         "database": "by database",
