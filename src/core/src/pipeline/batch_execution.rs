@@ -137,6 +137,8 @@ fn should_sample_eval_record(record: &json::Value, idx: usize, sampling_rate: f6
 
 #[cfg(feature = "enterprise")]
 impl BatchBuffer {
+    const MAX_BATCH_SIZE: usize = 50;
+
     fn new() -> Self {
         Self {
             records: Vec::new(),
@@ -146,18 +148,26 @@ impl BatchBuffer {
     }
 
     fn add_records(&mut self, new_records: Vec<json::Value>) {
-        for record in new_records {
-            self.total_bytes += record.to_string().len();
-            self.records.push(record);
+        // At the row limit the caller immediately takes the batch. Only debug logs need its size.
+        if self.records.len() + new_records.len() < Self::MAX_BATCH_SIZE
+            || log::log_enabled!(log::Level::Debug)
+        {
+            for record in &new_records {
+                self.total_bytes += record.to_string().len();
+            }
+        }
+        if self.records.is_empty() {
+            self.records = new_records;
+        } else {
+            self.records.extend(new_records);
         }
     }
 
     fn should_flush(&self) -> bool {
-        const MAX_BATCH_SIZE: usize = 50; // Flush after 50 records
         const MAX_BATCH_BYTES: usize = 32 * 1024; // Or 32KB
         const MAX_BATCH_TIME_MS: u64 = 5000; // Or 5 seconds
 
-        self.records.len() >= MAX_BATCH_SIZE
+        self.records.len() >= Self::MAX_BATCH_SIZE
             || self.total_bytes >= MAX_BATCH_BYTES
             || self.last_write.elapsed() >= Duration::from_millis(MAX_BATCH_TIME_MS)
     }
@@ -3829,6 +3839,37 @@ mod tests {
         assert!(buffer.total_bytes > 0);
         assert_eq!(buffer.records[0], records[0]);
         assert_eq!(buffer.records[1], records[1]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn remote_buffer_count_limit() {
+        let mut buffer = BatchBuffer::new();
+        let input = vec![json::json!({"k":"abc"}); 50];
+        let allocation = input.as_ptr();
+        buffer.add_records(input);
+        assert!(buffer.should_flush());
+        let taken = buffer.take_records();
+        assert_eq!(taken.as_ptr(), allocation);
+
+        for pending in 0..50 {
+            for total in [49, 50, 51, 120] {
+                let rows: Vec<_> = (0..total).map(|i| json::json!({"id":i})).collect();
+                buffer.add_records(rows[..pending].to_vec());
+                buffer.add_records(rows[pending..].to_vec());
+                assert_eq!(buffer.should_flush(), total >= 50);
+                assert_eq!(buffer.take_records(), rows);
+                assert_eq!(buffer.total_bytes, 0);
+            }
+        }
+
+        let row = json::json!({"escaped":"λ\n\""});
+        let remaining = 32 * 1024 - row.to_string().len();
+        buffer.add_records(vec![row, json::Value::String("a".repeat(remaining - 3))]);
+        assert_eq!(buffer.total_bytes, 32 * 1024 - 1);
+        assert!(!buffer.should_flush());
+        buffer.add_records(vec![json::json!(0)]);
+        assert!(buffer.should_flush());
     }
 
     #[cfg(feature = "enterprise")]

@@ -16,7 +16,7 @@
 use std::fmt;
 
 use hashbrown::HashMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 use serde_json::Value;
 use utoipa::ToSchema;
 
@@ -242,57 +242,81 @@ impl HTTPOutputFormat {
         }
     }
 
-    pub fn get_body_from_data<T: AsRef<Value> + Serialize>(
+    pub fn get_body_from_data<T: AsRef<Value>>(
         &self,
         data: &[T],
         metadata: &HashMap<String, String>,
     ) -> Vec<u8> {
-        let data = data
-            .iter()
-            .map(|val| {
-                let mut t = val.as_ref().clone();
-                if let Some(obj) = t.as_object_mut() {
-                    for (k, v) in metadata.iter() {
-                        obj.insert(k.clone(), Value::String(v.clone()));
-                    }
-                }
-                t
-            })
-            .collect::<Vec<_>>();
-
-        match self {
-            Self::JSON => serde_json::to_vec(&data).unwrap(),
-            Self::NDJSON => data
-                .iter()
-                .map(|x| x.to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into_bytes(),
-            Self::NestedEvent => data
-                .iter()
-                .map(|v| serde_json::json!({"event":v}).to_string())
-                .collect::<Vec<_>>()
-                .join("\n")
-                .into_bytes(),
-            Self::ESBulk { index } => {
-                let expected_count = data.len();
-                let mut ret = Vec::with_capacity(expected_count * 2);
-                data.iter().for_each(|v| {
-                    ret.push(serde_json::json!({ "index": { "_index": index } }).to_string());
-                    ret.push(v.to_string());
-                });
-                let mut temp = ret.join("\n").into_bytes();
-                // for ES Bulk format, the payload must end with a newline
-                temp.push(b'\n');
-                temp
+        let rows = data.iter().map(|row| DestinationRow {
+            value: row.as_ref(),
+            metadata,
+        });
+        let mut body = Vec::new();
+        let separator = match self {
+            Self::JSON => {
+                serde_json::Serializer::new(&mut body)
+                    .collect_seq(rows)
+                    .expect("JSON values serialize into a byte vector");
+                return body;
             }
-            Self::StringSeparated { separator } => data
-                .iter()
-                .map(|x| x.to_string())
-                .collect::<Vec<_>>()
-                .join(separator)
-                .into_bytes(),
+            Self::StringSeparated { separator } => separator.as_bytes(),
+            Self::NDJSON | Self::NestedEvent | Self::ESBulk { .. } => b"\n",
+        };
+        let action = match self {
+            Self::ESBulk { index } => {
+                Some(serde_json::json!({"index":{"_index":index}}).to_string())
+            }
+            _ => None,
+        };
+        for (i, row) in rows.enumerate() {
+            if i > 0 {
+                body.extend_from_slice(separator);
+            }
+            if let Some(action) = &action {
+                body.extend_from_slice(action.as_bytes());
+                body.push(b'\n');
+            }
+            if matches!(self, Self::NestedEvent) {
+                body.extend_from_slice(br#"{"event":"#);
+            }
+            serde_json::to_writer(&mut body, &row)
+                .expect("JSON values serialize into a byte vector");
+            if matches!(self, Self::NestedEvent) {
+                body.push(b'}');
+            }
         }
+        if action.is_some() {
+            body.push(b'\n');
+        }
+        body
+    }
+}
+
+struct DestinationRow<'a> {
+    value: &'a Value,
+    metadata: &'a HashMap<String, String>,
+}
+
+impl Serialize for DestinationRow<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(object) = self.value.as_object().filter(|_| !self.metadata.is_empty()) else {
+            return self.value.serialize(serializer);
+        };
+        let mut map = serializer.serialize_map(None)?;
+        // Inserting into an ordered JSON object replaces a value without moving its key.
+        for (key, value) in object {
+            if let Some(replacement) = self.metadata.get(key) {
+                map.serialize_entry(key, replacement)?;
+            } else {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        for (key, value) in self.metadata {
+            if !object.contains_key(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
     }
 }
 
@@ -781,6 +805,58 @@ mod tests {
         fn as_ref(&self) -> &serde_json::Value {
             &self.0
         }
+    }
+
+    #[test]
+    fn remote_body_wire_bytes() {
+        use std::sync::Arc;
+
+        use HTTPOutputFormat::*;
+        let data = [
+            Arc::new(serde_json::json!({"a":1,"tag":false,"nested":{"tag":2}})),
+            Arc::new(Value::Null),
+            Arc::new(serde_json::from_str("123456789012345678901234567890").unwrap()),
+        ];
+        let metadata = HashMap::from([
+            ("tag".to_string(), "λ\n".to_string()),
+            ("new".to_string(), "quoted\"".to_string()),
+        ]);
+        let first = r#"{"a":1,"tag":"λ\n","nested":{"tag":2},"new":"quoted\""}"#;
+        let last = "123456789012345678901234567890";
+        let action = r#"{"index":{"_index":"a\"b"}}"#;
+        for (format, expected, empty) in [
+            (JSON, format!("[{first},null,{last}]"), "[]"),
+            (NDJSON, format!("{first}\nnull\n{last}"), ""),
+            (
+                NestedEvent,
+                format!("{{\"event\":{first}}}\n{{\"event\":null}}\n{{\"event\":{last}}}"),
+                "",
+            ),
+            (
+                ESBulk {
+                    index: "a\"b".into(),
+                },
+                format!("{action}\n{first}\n{action}\nnull\n{action}\n{last}\n"),
+                "\n",
+            ),
+            (
+                StringSeparated {
+                    separator: "|\n".into(),
+                },
+                format!("{first}|\nnull|\n{last}"),
+                "",
+            ),
+        ] {
+            assert_eq!(
+                format.get_body_from_data(&data, &metadata),
+                expected.as_bytes()
+            );
+            assert_eq!(
+                format.get_body_from_data(&data[..0], &metadata),
+                empty.as_bytes()
+            );
+        }
+        assert_eq!(data[0]["tag"], false);
     }
 
     #[test]
