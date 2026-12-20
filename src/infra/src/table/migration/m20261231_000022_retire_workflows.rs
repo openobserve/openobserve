@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Removes Workflows: its tables, the alert `workflows` columns, its folders, HTTP trigger secrets
-//! and coordinator keys. Logs per org what it removes.
+//! `down` cannot bring the Workflows data back, so the per-org log lines are the only record of
+//! what was removed.
 
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -38,13 +38,16 @@ const ROWS: [(&str, &str, &str); 2] = [
 const META_MODULES: &str = "'workflows', 'workflow_trigger', 'workflow_http_trigger', \
      'workflow_hook_wake', 'workflow_hook_worker'";
 const ALERT_TABLES: [&str; 2] = ["alerts", "alert_composites"];
-/// Enabled alerts that reach nobody now that workflows no longer run.
+/// Enabled alerts that reach nobody now that workflows no longer run; an AutoResolve the alert
+/// starts is a target. `autoresolve_triggers` is made by an earlier migration.
 const WORKFLOW_ONLY_ALERTS: &str = "SELECT org, COUNT(*) AS n FROM alerts \
      WHERE enabled = TRUE AND creates_incident = FALSE \
      AND CAST(workflows AS TEXT) NOT IN ('[]', 'null') \
      AND CAST(destinations AS TEXT) IN ('[]', 'null') \
      AND (warning_destinations IS NULL OR warning_destinations IN ('', '[]', 'null')) \
      AND (oncall_team IS NULL OR TRIM(oncall_team) = '') \
+     AND NOT EXISTS (SELECT 1 FROM autoresolve_triggers t WHERE t.org = alerts.org \
+     AND t.alert_id = alerts.id AND t.kind = 'alert' AND t.enabled = TRUE) \
      GROUP BY org";
 const WORKFLOW_ONLY_COMPOSITES: &str = "SELECT org, COUNT(*) AS n FROM alert_composites \
      WHERE enabled = TRUE AND creates_incident = FALSE \
@@ -179,12 +182,12 @@ async fn exists(txn: &DatabaseTransaction, sql: &str, values: &[&str]) -> Result
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Schema};
+    use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Schema, TransactionTrait};
 
     use super::*;
     use crate::table::{
         alerts::tests::make_model,
-        entity::{alert_composites, alerts, folders},
+        entity::{alert_composites, alerts, autoresolve_triggers, folders},
         migration::{
             m20260720_000001_add_alert_workflows_col as alert_workflows,
             m20260720_000001_create_workflow_errors_table as errors,
@@ -201,8 +204,8 @@ mod tests {
         },
     };
 
-    /// The schema an upgrading node meets: every workflow table with a row, a workflow folder,
-    /// trigger secret and coordinator key, and alerts that still carry `workflows`.
+    /// The schema an upgrading node meets: every workflow table, a workflow in a workflow folder, a
+    /// trigger secret, coordinator keys, and alerts that still carry `workflows`.
     async fn seeded(db: &DatabaseConnection) {
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
@@ -210,6 +213,7 @@ mod tests {
             schema.create_table_from_entity(folders::Entity),
             schema.create_table_from_entity(alerts::Entity),
             schema.create_table_from_entity(alert_composites::Entity),
+            schema.create_table_from_entity(autoresolve_triggers::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
@@ -316,6 +320,41 @@ mod tests {
                 composite,
                 "{backend:?}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_no_target_warning_counts_no_alert_an_autoresolve_starts() {
+        for db in sqlite_and_postgres_for_test("retire_workflows_warning").await {
+            seeded(&db).await;
+            for id in ["a2", "a3", "a4"] {
+                let alert = alerts::Model {
+                    folder_id: "af".to_string(),
+                    destinations: serde_json::json!([]),
+                    ..make_model(id)
+                };
+                alerts::ActiveModel::from(alert).insert(&db).await.unwrap();
+            }
+            for sql in [
+                "UPDATE alerts SET workflows = '[\"w1\"]' WHERE id IN ('a2', 'a3', 'a4')",
+                // a3 starts one; a4's is paused and a2's only suggests, so neither is a target.
+                "INSERT INTO autoresolve_triggers (id, org, region, autoresolve_id, kind, alert_id, \
+                 enabled, created_by, created_at_us, updated_at_us) VALUES \
+                 ('t1', 'myorg', 'r', 's1', 'alert', 'a3', TRUE, 'a@x.io', 1, 1), \
+                 ('t2', 'myorg', 'r', 's2', 'alert', 'a4', FALSE, 'a@x.io', 1, 1), \
+                 ('t3', 'myorg', 'r', 's3', 'incident', 'a2', TRUE, 'a@x.io', 1, 1)",
+            ] {
+                db.execute_unprepared(sql).await.unwrap();
+            }
+            let txn = db.begin().await.unwrap();
+            let counts = org_counts(&txn, WORKFLOW_ONLY_ALERTS).await.unwrap();
+            assert_eq!(
+                counts,
+                vec![("myorg".to_string(), 2)],
+                "{:?}",
+                db.get_database_backend()
+            );
+            txn.rollback().await.unwrap();
         }
     }
 }
