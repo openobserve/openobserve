@@ -46,7 +46,7 @@ pub(super) struct FirstRead {
 pub(super) type FabricRead = (FabricFacts, Vec<&'static str>);
 
 /// Stage 2's F1: identity rows of the devices the seeds name, and the wiring rows around them.
-pub(super) async fn read_first<I, Fut>(instant: &I, lookup: &FabricLookup) -> FirstRead
+pub(super) async fn read_fabric_first<I, Fut>(instant: &I, lookup: &FabricLookup) -> FirstRead
 where
     I: Fn(String, i64) -> Fut,
     Fut: Future<Output = Result<Vec<InstantValue>, String>>,
@@ -79,7 +79,7 @@ where
 }
 
 /// Stage 3's F1 second part and F2, then the facts of everything read.
-pub(super) async fn read_rest<I, R, IFut, RFut>(
+pub(super) async fn read_fabric_rest<I, R, IFut, RFut>(
     (instant, range): (&I, &R),
     lookup: &FabricLookup,
     first: FirstRead,
@@ -341,8 +341,9 @@ mod tests {
         ]
     }
 
-    fn no_range()
-    -> impl Fn(String, (i64, i64, i64)) -> std::future::Ready<Result<Vec<RangeValue>, String>> {
+    type Ranged = std::future::Ready<Result<Vec<RangeValue>, String>>;
+
+    fn no_range() -> impl Fn(String, (i64, i64, i64)) -> Ranged {
         |_: String, _: (i64, i64, i64)| std::future::ready(Ok(Vec::new()))
     }
 
@@ -360,9 +361,9 @@ mod tests {
         let asked = Asked::default();
         let instant = instants(&asked, device_rows());
         let look = lookup(&["leaf-1"], (END - HOUR, END));
-        let first = read_first(&instant, &look).await;
+        let first = read_fabric_first(&instant, &look).await;
         assert!(first.part.complete);
-        let (facts, notes) = read_rest((&instant, &no_range()), &look, first).await;
+        let (facts, notes) = read_fabric_rest((&instant, &no_range()), &look, first).await;
         assert!(notes.is_empty(), "{notes:?}");
         assert!(facts.complete);
         assert_eq!(facts.wiring.devices().len(), 2);
@@ -447,8 +448,8 @@ mod tests {
         let asked = Asked::default();
         let instant = instants(&asked, device_rows());
         let look = lookup(&["leaf-1"], (END - 2 * HOUR, END));
-        let first = read_first(&instant, &look).await;
-        let (facts, notes) = read_rest((&instant, &range), &look, first).await;
+        let first = read_fabric_first(&instant, &look).await;
+        let (facts, notes) = read_fabric_rest((&instant, &range), &look, first).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         assert!(!facts.complete);
         assert!(
@@ -465,16 +466,16 @@ mod tests {
         let failing =
             |_: String, _: i64| std::future::ready(Err::<Vec<InstantValue>, _>("boom".to_string()));
         let look = lookup(&["leaf-1"], (END - HOUR, END));
-        let first = read_first(&failing, &look).await;
+        let first = read_fabric_first(&failing, &look).await;
         assert!(!first.part.complete);
-        let (_, notes) = read_rest((&failing, &no_range()), &look, first).await;
+        let (_, notes) = read_fabric_rest((&failing, &no_range()), &look, first).await;
         assert_eq!(notes, ["infra:fabric_partial"]);
         let many: Vec<InstantValue> = (0..=ROWS_MAX)
             .map(|n| instant(&[("hostname", &format!("sw-{n}"))], 1.0))
             .collect();
         let asked = Asked::default();
         let big = instants(&asked, vec![("identity", many)]);
-        assert!(!read_first(&big, &look).await.part.complete);
+        assert!(!read_fabric_first(&big, &look).await.part.complete);
     }
 
     #[tokio::test]
@@ -512,7 +513,10 @@ mod tests {
         use std::time::{Duration, UNIX_EPOCH};
 
         use config::meta::{
-            promql::{HASH_LABEL, NAME_LABEL, VALUE_LABEL, value::{LabelsExt, QueryContext, Value}},
+            promql::{
+                HASH_LABEL, NAME_LABEL, VALUE_LABEL,
+                value::{LabelsExt, QueryContext, Value},
+            },
             search::ScanStats,
         };
         use datafusion::{
@@ -548,7 +552,12 @@ mod tests {
             samples: Vec<Sampled>,
         }
 
-        fn series(metric: &'static str, port: &'static str, far: &'static str, samples: Vec<Sampled>) -> Series {
+        fn series(
+            metric: &'static str,
+            port: &'static str,
+            far: &'static str,
+            samples: Vec<Sampled>,
+        ) -> Series {
             Series {
                 metric,
                 labels: ["", "Leaf-1", "10.0.0.1", port, far, ""],
@@ -569,8 +578,9 @@ mod tests {
 
         struct Gnmi(SessionContext);
 
-        /// The engine caches labels by series hash, so no two series of one process share one.
-        static NEXT_HASH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        /// The engine caches labels by series hash, so these stay clear of other tests' hashes.
+        static NEXT_HASH: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0xFAB0_0000_0000_0000);
 
         impl Gnmi {
             fn of(all: &[Series]) -> Self {
@@ -612,8 +622,10 @@ mod tests {
             }
         }
 
-        const OPER: &str = o2_enterprise::enterprise::alerts::incident_map::fabric_reads::OPER_STREAM;
-        const ADMIN: &str = o2_enterprise::enterprise::alerts::incident_map::fabric_reads::ADMIN_STREAM;
+        const OPER: &str =
+            o2_enterprise::enterprise::alerts::incident_map::fabric_reads::OPER_STREAM;
+        const ADMIN: &str =
+            o2_enterprise::enterprise::alerts::incident_map::fabric_reads::ADMIN_STREAM;
 
         #[async_trait::async_trait]
         impl TableProvider for Gnmi {
@@ -655,14 +667,18 @@ mod tests {
         async fn run(data: &[Series], query: &str, (start, end, step): (i64, i64, i64)) -> Value {
             let at = |us: i64| UNIX_EPOCH + Duration::from_micros(us as u64);
             let stmt = EvalStmt {
-                expr: promql_parser::parser::parse(query).unwrap_or_else(|e| panic!("{e}: {query}")),
+                expr: promql_parser::parser::parse(query)
+                    .unwrap_or_else(|e| panic!("{e}: {query}")),
                 start: at(start),
                 end: at(end),
                 interval: Duration::from_micros(step as u64),
                 lookback_delta: Duration::from_secs(300),
             };
             let mut ctx = PromqlContext::new(query_ctx(), Gnmi::of(data), vec![]);
-            let (value, ..) = ctx.exec("fabric", stmt).await.unwrap_or_else(|e| panic!("{e}: {query}"));
+            let (value, ..) = ctx
+                .exec("fabric", stmt)
+                .await
+                .unwrap_or_else(|e| panic!("{e}: {query}"));
             value
         }
 
@@ -701,15 +717,30 @@ mod tests {
             data.extend(up_and_down("dormant", "spine-1", 5.0, 1.0));
             data.extend(up_and_down("up", "spine-1", 1.0, 1.0));
             // an older label set keeps its admin series; the newer oper series has none of its own
-            data.push(series(ADMIN, "recabled", "spine-1", every_minute(T0, 6, 1.0)));
-            data.push(series(OPER, "recabled", "spine-2", every_minute(T0, 6, 2.0)));
+            data.push(series(
+                ADMIN,
+                "recabled",
+                "spine-1",
+                every_minute(T0, 6, 1.0),
+            ));
+            data.push(series(
+                OPER,
+                "recabled",
+                "spine-2",
+                every_minute(T0, 6, 2.0),
+            ));
             let names = vec!["LEAF-1".to_string()];
             let query = q_down(&names, 5_000).unwrap();
             let rows = matrix(run(&data, &query, (T0, T0 + 5 * MINUTE, MINUTE)).await);
             assert_eq!(ports_of(&rows), ["down", "lower"]);
-            let down = rows.iter().find(|r| r.labels.get_value("name") == "down").unwrap();
+            let down = rows
+                .iter()
+                .find(|r| r.labels.get_value("name") == "down")
+                .unwrap();
             let times: Vec<f64> = down.samples.iter().map(|s| s.value).collect();
-            let expected: Vec<f64> = (0..6).map(|m| ((T0 + m * MINUTE) / 1_000_000) as f64).collect();
+            let expected: Vec<f64> = (0..6)
+                .map(|m| ((T0 + m * MINUTE) / 1_000_000) as f64)
+                .collect();
             assert_eq!(times, expected);
             assert_eq!(down.samples.len(), 6);
         }
@@ -718,15 +749,29 @@ mod tests {
         async fn a_step_reuses_the_last_sample_so_its_sample_time_repeats() {
             let both = |from_minutes: i64| {
                 vec![
-                    series(OPER, "e1", "spine-1", vec![(T0 + from_minutes * MINUTE, 2.0)]),
-                    series(ADMIN, "e1", "spine-1", every_minute(T0 - 2 * MINUTE, 9, 1.0)),
+                    series(
+                        OPER,
+                        "e1",
+                        "spine-1",
+                        vec![(T0 + from_minutes * MINUTE, 2.0)],
+                    ),
+                    series(
+                        ADMIN,
+                        "e1",
+                        "spine-1",
+                        every_minute(T0 - 2 * MINUTE, 9, 1.0),
+                    ),
                 ]
             };
             let names = vec!["leaf-1".to_string()];
             let query = q_down(&names, 5_000).unwrap();
             let rows = matrix(run(&both(-1), &query, (T0, T0 + 4 * MINUTE, MINUTE)).await);
             let times: Vec<f64> = rows[0].samples.iter().map(|s| s.value).collect();
-            assert_eq!(times.len(), 4, "the last sample is reused for under five minutes");
+            assert_eq!(
+                times.len(),
+                4,
+                "the last sample is reused for under five minutes"
+            );
             let seen = ((T0 - MINUTE) / 1_000_000) as f64;
             assert!(times.iter().all(|t| *t == seen), "{times:?}");
         }
@@ -734,7 +779,12 @@ mod tests {
         #[tokio::test]
         async fn dark_series_have_samples_in_the_hour_before_and_none_up() {
             let hour_before = T0 - 60 * MINUTE;
-            let dark = series(OPER, "dark", "spine-1", every_minute(hour_before + MINUTE, 55, 2.0));
+            let dark = series(
+                OPER,
+                "dark",
+                "spine-1",
+                every_minute(hour_before + MINUTE, 55, 2.0),
+            );
             let mut flapped = every_minute(hour_before + MINUTE, 55, 2.0);
             flapped.push((hour_before + 20 * MINUTE + 30_000_000, 1.0));
             flapped.sort_by_key(|s| s.0);

@@ -53,7 +53,7 @@ use search_service::input::SearchInput;
 use serde_json::Value;
 
 use super::{
-    fabric_reads::{read_first, read_rest, run_instant, run_range},
+    fabric_reads::{read_fabric_first, read_fabric_rest, run_instant, run_range},
     kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy},
 };
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
@@ -150,7 +150,7 @@ where
     let range = |query: String, window: (i64, i64, i64)| run_range(scope, query, window);
     let fabric_first = async {
         match &lookups.fabric {
-            Some(lookup) => Some(read_first(&instant, lookup).await),
+            Some(lookup) => Some(read_fabric_first(&instant, lookup).await),
             None => None,
         }
     };
@@ -175,7 +175,9 @@ where
     let query = Query::Placement(&placement);
     let fabric_rest = async {
         match (&lookups.fabric, fabric_first) {
-            (Some(lookup), Some(first)) => Some(read_rest((&instant, &range), lookup, first).await),
+            (Some(lookup), Some(first)) => {
+                Some(read_fabric_rest((&instant, &range), lookup, first).await)
+            }
             _ => None,
         }
     };
@@ -542,6 +544,63 @@ mod tests {
         let with = read_anchors(&scope, &incidents, (true, &fields), reader).await;
         assert_eq!(hosts_of(&with), ["from-labels"]);
         assert_eq!(asked.lock().unwrap().clone(), Some(vec!["i1".to_string()]));
+    }
+
+    #[tokio::test]
+    async fn a_viewer_who_may_not_read_the_port_state_streams_gets_no_devices_and_no_note() {
+        use infra::table::alert_incidents::{FiringLabels, IncidentFirings};
+        let budget = Budget::default();
+        let scope = ReadScope {
+            org: "acme",
+            trace_streams: &[],
+            windows: Windows::of((0, 1_000_000_000)),
+            allowed: Allowed {
+                traces: false,
+                host_metrics: false,
+                kubernetes: false,
+                flows: false,
+                fabric: false,
+            },
+            budget: &budget,
+            limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
+            rows: &Rows::default(),
+            subject: Some("sw"),
+            reader: Reader::Request,
+        };
+        let values = serde_json::json!({});
+        let incidents = [IncidentLabels {
+            id: "sw",
+            group_values: &values,
+            opened_at: 0,
+        }];
+        let fields = Arc::new(GroupFields::new(
+            &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
+        ));
+        let reader = |_: Vec<String>| async {
+            Ok(FiringEvidence {
+                read: HashMap::from([(
+                    "sw".to_string(),
+                    IncidentFirings {
+                        sets: vec![FiringLabels {
+                            incident_id: "sw".to_string(),
+                            fired_at: 5,
+                            labels: Some(
+                                r#"{"hostname":"leaf-1","chassis_id":"aa:01"}"#.to_string(),
+                            ),
+                        }],
+                        total: 1,
+                    },
+                )]),
+                absent: Default::default(),
+                later_only: Default::default(),
+                unread: Default::default(),
+            })
+        };
+        let found = read_anchors(&scope, &incidents, (true, &fields), reader).await;
+        assert!(found.facts.fabric.wiring.devices().is_empty());
+        assert!(!found.notes.iter().any(|n| n.starts_with("infra:fabric")));
+        let named = &found.facts.named["sw"][0];
+        assert_eq!(named.device.name.as_deref(), Some("leaf-1"));
     }
 
     #[test]

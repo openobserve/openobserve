@@ -151,6 +151,15 @@ struct StreamScope {
     no_traces: bool,
 }
 
+/// The trace streams one incident response reads, and whether it reads none.
+#[cfg(feature = "enterprise")]
+struct TraceReads<'a> {
+    filter: &'a ReadFilter,
+    streams: &'a [String],
+    readable: Option<&'a [String]>,
+    no_traces: bool,
+}
+
 /// GetCurrentTopology
 #[utoipa::path(
     get,
@@ -169,14 +178,14 @@ struct StreamScope {
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
         ("around" = Option<String>, Query, description = "Comma-separated service names; the window's graph, read for the whole organization, keeps only the edges touching them, and their dependencies of the day before end_time are added without traffic from a read narrowed to them"),
-        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
+        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes and the network devices, and the links among them; needs the permission to list incidents and the Incidents license feature, and answers without the Traces license feature or a readable trace stream, with an empty graph"),
         ("around_incidents" = Option<bool>, Query, description = "With incidents: as around, for the incidents' services"),
         ("subject" = Option<String>, Query, description = "With incidents: the id of the incident whose tab this is; it is listed whatever its key, and the impact walk runs from its graph nodes"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
         (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), a stream name the metrics query cannot quote, a subject sent without incidents=true, or a subject that is not an incident of the organization", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: without incidents=true, the Traces license feature is missing or the user may read no trace stream; the user may not read the requested trace stream; or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
@@ -239,8 +248,13 @@ pub async fn get_current_topology(
         true => Vec::new(),
         false => trace_streams_to_read(org_id, &filter, &viewer_streams).await,
     };
-    let reads = (&filter, streams.as_slice(), viewer_streams.as_deref());
-    incident_response(&viewer, &query, (listed, (window, now)), (reads, no_traces)).await
+    let reads = TraceReads {
+        filter: &filter,
+        streams: streams.as_slice(),
+        readable: viewer_streams.as_deref(),
+        no_traces,
+    };
+    incident_response(&viewer, &query, (listed, (window, now)), reads).await
 }
 
 /// The 403 the router answers when the licence lacks `Traces`.
@@ -623,8 +637,14 @@ async fn incident_response(
     viewer: &incidents::Viewer<'_>,
     query: &ServiceGraphQuery,
     (listed, (window, now)): (Listed, ((i64, i64), i64)),
-    ((filter, streams, readable), no_traces): ((&ReadFilter, &[String], Option<&[String]>), bool),
+    reads: TraceReads<'_>,
 ) -> HttpResponse {
+    let TraceReads {
+        filter,
+        streams,
+        readable,
+        no_traces,
+    } = reads;
     let org_id = viewer.org;
     let may_get = incident_get(org_id, viewer.user_id).await;
     let subject = query.subject.as_deref();
@@ -903,7 +923,7 @@ fn scope_streams(
             visible_streams: Some(readable),
             no_traces: false,
         }),
-        (None, Some(readable)) => (incidents || !readable.is_empty()).then(|| StreamScope {
+        (None, Some(readable)) => (incidents || !readable.is_empty()).then_some(StreamScope {
             no_traces: readable.is_empty(),
             trace_stream: None,
             visible_streams: Some(readable),
@@ -2238,7 +2258,8 @@ mod tests {
             }
             let _licence = entitle_for_tests(&[Feature::Incidents, Feature::Metrics]).await;
             as_root("root@example.com");
-            let plain = get_current_topology(HANDLER_ORG, "root@example.com", asked(false, None)).await;
+            let plain =
+                get_current_topology(HANDLER_ORG, "root@example.com", asked(false, None)).await;
             assert_eq!(plain.status(), StatusCode::FORBIDDEN);
             let denied = body(plain).await;
             assert!(denied.to_string().contains("traces"), "{denied}");
