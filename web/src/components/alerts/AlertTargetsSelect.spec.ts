@@ -295,6 +295,24 @@ describe("AlertTargetsSelect", () => {
       ]);
     });
 
+    it("gives each AutoResolve row its goal as the second line, as a described destination has", () => {
+      const options = select(
+        grouped({
+          destinationOptions: ["slack"],
+          describe: { slack: { type: "Webhook", target: "", usedBy: 0 } },
+          autoResolveOptions: [
+            { label: "Scale checkout workers", value: "s-scale", detail: "Add workers on lag" },
+          ],
+        }),
+      ).props("options") as any[];
+      expect(options.find((o) => o.value === "dest:slack")?.detail).toBe("Webhook · not used yet");
+      expect(options.find((o) => o.value === "ar:s-scale")).toEqual({
+        label: "Scale checkout workers",
+        value: "ar:s-scale",
+        detail: "Add workers on lag",
+      });
+    });
+
     it("keeps the Suggested and All headers of the destinations", () => {
       const options = select(grouped({ suggested: [{ name: "email", alertCount: 2 }] })).props(
         "options",

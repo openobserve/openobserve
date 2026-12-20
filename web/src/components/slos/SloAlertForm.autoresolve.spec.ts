@@ -96,7 +96,7 @@ describe("SloAlertForm AutoResolve group", () => {
   it("offers the org's AutoResolves in Destinations", async () => {
     await mountForm();
     expect(field().props("autoResolveOptions")).toEqual([
-      { label: "Scale checkout workers", value: "s-scale" },
+      { label: "Scale checkout workers", value: "s-scale", detail: SCALE.goal },
     ]);
   });
 

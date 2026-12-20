@@ -129,6 +129,15 @@ describe("useAlertAutoResolvePicks gate", () => {
 });
 
 describe("useAlertAutoResolvePicks options and selection", () => {
+  it("gives each option the saved AutoResolve's goal as its second line", async () => {
+    await mountPicks();
+    expect(picks.options[0]).toEqual({
+      label: "Restart payments pods",
+      value: "s1",
+      detail: "Restart the payments pods that are crash-looping",
+    });
+  });
+
   it("offers what is linked and what the person may attach, and selects the firing links", async () => {
     await mountPicks();
     expect(picks.options.map((o) => [o.value, o.label])).toEqual([

@@ -48,6 +48,8 @@ export interface AlertAutoResolvePending {
 export interface AlertAutoResolveOption {
   label: I18nText;
   value: string;
+  /** The saved AutoResolve's goal, the row's second line. */
+  detail?: I18nText;
 }
 
 /**
@@ -87,7 +89,11 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     return all.filter((saved) => linked.value.has(saved.id) || attachable.includes(saved));
   });
   const options = computed<AlertAutoResolveOption[]>(() =>
-    offered.value.map((saved) => ({ label: raw(saved.name), value: saved.id })),
+    offered.value.map((saved) => ({
+      label: raw(saved.name),
+      value: saved.id,
+      detail: saved.goal ? raw(saved.goal) : undefined,
+    })),
   );
 
   // An alert that opens incidents runs one AutoResolve per incident, so a new pick replaces the rest.

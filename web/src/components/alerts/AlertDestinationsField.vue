@@ -110,6 +110,7 @@ import AlertTargetsSelect from "@/components/alerts/AlertTargetsSelect.vue";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { DestinationDescription } from "@/utils/alerts/destinationDescription";
+import type { AlertAutoResolveOption } from "@/components/alerts/useAlertAutoResolvePicks";
 
 type RawOption = string | { label: I18nText; value: string };
 
@@ -144,7 +145,7 @@ const props = withDefaults(
     /** Prepended to the picker's data-test ids, for a second picker on the same form. */
     dataTestPrefix?: string;
     /** The AutoResolves the alert may start, as the picker's AutoResolve group; absent hides it. */
-    autoResolveOptions?: { label: I18nText; value: string }[];
+    autoResolveOptions?: AlertAutoResolveOption[];
     /** Ids of the picked AutoResolves. */
     autoResolves?: string[];
   }>(),

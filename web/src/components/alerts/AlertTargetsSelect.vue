@@ -82,6 +82,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import type { DestinationDescription } from "@/utils/alerts/destinationDescription";
+import type { AlertAutoResolveOption } from "@/components/alerts/useAlertAutoResolvePicks";
 
 interface Option extends SelectOption {
   value: string;
@@ -106,7 +107,7 @@ const props = defineProps<{
   /** Prepended to every data-test, so two pickers on one form stay distinct. */
   dataTestPrefix?: string;
   /** The AutoResolves the alert may start; absent leaves a plain destinations select. */
-  autoResolveOptions?: { label: I18nText; value: string }[];
+  autoResolveOptions?: AlertAutoResolveOption[];
   /** Ids of the picked AutoResolves. */
   autoResolves?: string[];
 }>();
@@ -248,6 +249,7 @@ const options = computed<SelectOption[]>(() => {
     ...(props.autoResolveOptions ?? []).map((option) => ({
       label: option.label,
       value: `${AR}${option.value}`,
+      detail: option.detail,
     })),
   ];
 });

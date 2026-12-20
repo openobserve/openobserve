@@ -5265,7 +5265,9 @@ describe("AddAlert (OForm owner)", () => {
         const form = wrapper.vm.form;
         seedValidScheduled(form);
         form.setFieldValue("destinations", []);
-        expect(picks().options).toEqual([{ label: "Scale checkout workers", value: "s-scale" }]);
+        expect(picks().options).toEqual([
+          { label: "Scale checkout workers", value: "s-scale", detail: scale.goal },
+        ]);
         picks().pick(["s-scale"]);
         await flushPromises();
 
