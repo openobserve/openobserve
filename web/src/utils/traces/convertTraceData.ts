@@ -1676,7 +1676,7 @@ const ENTITY_COLUMNS: readonly (readonly string[])[] = [
 const columnKindOf = (e: { service_type?: string; entity?: { edge?: boolean } }) =>
   e.service_type === "net_device" ? (e.entity?.edge ? "net_edge" : "net_core") : e.service_type;
 
-// A kind no column names sits with the hosts, as it did before devices had columns of their own.
+// A kind no column names sits with the hosts.
 const HOST_COLUMN = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes("host"));
 
 function entityColumnRanks(
