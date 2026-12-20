@@ -22,6 +22,7 @@ use config::meta::{feature::Feature, service_graph::ServiceGraphData, stream::St
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::Listed,
     incident_map::{
+        flows::FLOW_STREAM,
         kube::{KUBE_PRESENCE_STREAM, KUBE_STREAMS},
         layer::AroundFacts,
         reads::{
@@ -127,17 +128,23 @@ async fn allowed_reads(viewer: &Viewer<'_>) -> Allowed {
         traces: licensed(&[Feature::Traces]),
         host_metrics: licensed(&[Feature::Metrics, Feature::HostMonitoring])
             && host_load_readable(viewer).await,
-        kubernetes: kubernetes_allowed(
+        kubernetes: stream_reads_allowed(
             licensed(&[Feature::Metrics, Feature::KubernetesMonitoring]),
             metrics_readable(viewer, KUBE_STREAMS),
             infra::schema::exists(viewer.org, StreamType::Metrics, KUBE_PRESENCE_STREAM),
+        )
+        .await,
+        flows: stream_reads_allowed(
+            licensed(&[Feature::Metrics, Feature::KubernetesMonitoring]),
+            metrics_readable(viewer, &[FLOW_STREAM]),
+            infra::schema::exists(viewer.org, StreamType::Metrics, FLOW_STREAM),
         )
         .await,
     }
 }
 
 /// The cheap guards first: the stream lookup runs only for a licensed, permitted viewer.
-async fn kubernetes_allowed(
+async fn stream_reads_allowed(
     licensed: bool,
     readable: impl Future<Output = bool>,
     present: impl Future<Output = bool>,
@@ -214,6 +221,7 @@ mod tests {
                 traces: true,
                 host_metrics: true,
                 kubernetes: false,
+                flows: false,
             },
             shared: Shared::default(),
         };
@@ -249,12 +257,12 @@ mod tests {
                 answer
             }
         };
-        assert!(!kubernetes_allowed(false, readable(true), present(true)).await);
+        assert!(!stream_reads_allowed(false, readable(true), present(true)).await);
         assert!(!readable_asked.get() && !present_asked.get());
-        assert!(!kubernetes_allowed(true, readable(false), present(true)).await);
+        assert!(!stream_reads_allowed(true, readable(false), present(true)).await);
         assert!(readable_asked.get() && !present_asked.get());
-        assert!(!kubernetes_allowed(true, readable(true), present(false)).await);
+        assert!(!stream_reads_allowed(true, readable(true), present(false)).await);
         assert!(present_asked.get());
-        assert!(kubernetes_allowed(true, readable(true), present(true)).await);
+        assert!(stream_reads_allowed(true, readable(true), present(true)).await);
     }
 }

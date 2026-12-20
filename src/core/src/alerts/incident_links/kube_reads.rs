@@ -13,13 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The Kubernetes reads of an incident's anchors (I3, I4, I6): metric queries under the read
-//! timeout, where the engine's warnings and a spent budget fail the read.
+//! The Kubernetes reads of an incident's anchors (I3, I4, I6) and the flow read (I5): metric
+//! queries under the read timeout, where the engine's warnings and a spent budget fail the read.
 
 use std::collections::{BTreeSet, HashMap};
 
 use config::meta::promql::value::{InstantValue, LabelsExt, RangeValue};
 use o2_enterprise::enterprise::alerts::incident_map::{
+    flows::{Flows, parse_flows, q_flows},
     kube::{
         NodeKey, PodKey, UnhealthyNodes, UnhealthyPods, WorkloadKey, WorkloadName,
         parse_unhealthy_nodes, parse_unhealthy_pods, q_unhealthy_nodes, q_unhealthy_pods,
@@ -115,6 +116,21 @@ pub(super) async fn read_fresh(scope: &ReadScope<'_>, fresh: &[PodKey]) -> Resul
         cut: false,
     };
     read_asked(scope, &ask).await
+}
+
+/// Stage 7's I5: the workload pairs that exchanged bytes, narrowed to `workloads`.
+pub(super) async fn read_flow_pairs(
+    scope: &ReadScope<'_>,
+    workloads: &[WorkloadKey],
+) -> Result<Flows, String> {
+    if !scope.allowed.flows {
+        return Err("flows are not licensed, absent or unreadable".to_string());
+    }
+    if scope.budget.is_spent() {
+        return Err("flow read past the read budget".to_string());
+    }
+    let query = q_flows(workloads, scope.windows.flow_secs)?;
+    Ok(parse_flows(&instant(scope, &query).await?))
 }
 
 async fn read_unhealthy_pods(scope: &ReadScope<'_>) -> Result<UnhealthyPods, String> {
@@ -411,6 +427,7 @@ mod tests {
                 traces: true,
                 host_metrics: true,
                 kubernetes,
+                flows: false,
             },
             budget,
             limiter,
