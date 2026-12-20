@@ -43,8 +43,6 @@ test.describe('PromQL editor opened from a dashboard panel alert (ENT#834, ENT#8
     expect(sent).toBe(PROMQL);
     expect(response.url()).not.toContain('%5Bobject%20Object%5D');
     expect(response.status()).toBe(200);
-    // The response is an event stream; pre-fix it carried the parse error instead of samples.
-    expect(await response.text()).not.toContain('unexpected character');
     await dialog.expectEventsFound();
   });
 

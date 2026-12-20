@@ -7,7 +7,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { seedAlertFixtures, deleteAlerts } = require('../utils/alerts-api-helpers.js');
 const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, listItem, downtime,
-  pollUntil, endMutes, shoot,
+  pollUntil, endMutes, deleteCreatedStreams, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
 
 const SYSTEM = 'system@openobserve.ai';
@@ -33,6 +33,7 @@ test.describe('Quick Mute from an alert', { tag: ['@alerts', '@alerts-mute', '@P
   test.afterEach(async ({ page }) => {
     await endMutes(page, names);
     await deleteAlerts(page, created);
+    await deleteCreatedStreams(page);
     created.length = 0;
     names.length = 0;
   });

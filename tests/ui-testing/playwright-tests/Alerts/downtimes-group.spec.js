@@ -6,7 +6,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { seedAlertFixtures, deleteAlerts, api, urls } = require('../utils/alerts-api-helpers.js');
 const {
-  createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, downtime, endMutes, shoot,
+  createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, downtime, endMutes, deleteCreatedStreams, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
 const { getUserEmail } = require('../utils/cloud-auth.js');
 
@@ -36,6 +36,7 @@ test.describe('Downtimes list — quick mutes from an alert', { tag: ['@alerts',
   test.afterEach(async ({ page }) => {
     await endMutes(page, names);
     await deleteAlerts(page, created);
+    await deleteCreatedStreams(page);
     created.length = 0;
     names.length = 0;
   });

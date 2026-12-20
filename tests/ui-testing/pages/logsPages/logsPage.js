@@ -734,51 +734,30 @@ export class LogsPage {
     }
 
     async selectIndexAndStreamJoin() {
-        // Select both default and e2e_automate streams for join queries.
-        // Retry loop with force-click fallback for cloud stability (Pattern 3).
-        //
-        // Post-OSelect-migration the legacy `log-search-index-list-stream-toggle-*`
-        // data-tests are gone; OSelect emits each option with `data-test-value="<stream>"`.
-        // Clicking the wrapper itself bubbles into the inner reka-ui PopoverTrigger and
-        // opens the popover (we avoid `[role="button"]` because native `<button>` has an
-        // implicit role that attribute selectors don't match).
-        const selectWrapper = this.page.locator('[data-test="log-search-index-list-select-stream"]');
-        const defaultOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="default"]',
-        );
-        const e2eOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="e2e_automate"]',
-        );
+        const trigger = this.getStreamPickerTrigger();
+        // A row click replaces the selection and closes the picker, so the first stream starts from a clean selection.
+        await (await this.filterStreamPickerTo('default')).click();
+        await this.expectStreamPickerClosed();
+        // Only the checkbox cell adds to the selection instead of replacing it.
+        await (await this.filterStreamPickerTo('e2e_automate')).locator('[data-select-checkbox]').click();
+        await this.page.keyboard.press('Escape');
+        await this.expectStreamPickerClosed();
+        await expect
+            .poll(async () => ((await trigger.getAttribute('data-test-selected-value')) || '').split(',').sort(), {
+                message: 'both default and e2e_automate should be selected in the stream picker',
+                timeout: 15000,
+            })
+            .toEqual(['default', 'e2e_automate']);
+    }
 
-        await selectWrapper.waitFor({ state: 'visible', timeout: 15000 });
-        await selectWrapper.click({ force: true });
-
-        // Select default stream with retry — re-open popover on miss.
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await defaultOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await defaultOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-
-        // OSelect multi-mode keeps the popover open after toggle, but be defensive —
-        // if the popover closed, re-open it before picking the second stream.
-        if (!(await e2eOption.first().isVisible({ timeout: 2000 }).catch(() => false))) {
-            await selectWrapper.click({ force: true });
-        }
-
-        // Select e2e_automate stream with retry.
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await e2eOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await e2eOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-
-        // Close the popover so the field list can render under it.
-        await this.page.keyboard.press('Escape').catch(() => {});
+    async filterStreamPickerTo(streamName) {
+        // The list is virtualised, so in an org with many streams an unfiltered target row may never be drawn.
+        await this.getStreamPickerTrigger().click({ timeout: 30000 });
+        await this.getStreamPickerPopover().waitFor({ state: 'visible', timeout: 15000 });
+        await this.page.locator(this.indexDropDownSearch).fill(streamName);
+        const option = this.getStreamPickerOption(streamName);
+        await expect(option, `stream "${streamName}" should be offered by the stream picker`).toBeVisible({ timeout: 30000 });
+        return option;
     }
 
     /**
@@ -950,25 +929,8 @@ export class LogsPage {
     }
 
     async selectIndexStreamDefault() {
-        // Post-OSelect-migration: pick the `default` option by data-test-value
-        // instead of the legacy `log-search-index-list-stream-toggle-default` toggle.
-        // Click the wrapper to open the popover (the inner reka-ui PopoverTrigger is a
-        // native <button> with implicit role — [role="button"] attribute selector
-        // doesn't match it).
-        const selectWrapper = this.page.locator('[data-test="log-search-index-list-select-stream"]');
-        const defaultOption = this.page.locator(
-            '[data-test="log-search-index-list-select-stream-option"][data-test-value="default"]',
-        );
-        await selectWrapper.waitFor({ state: 'visible', timeout: 15000 });
-        await selectWrapper.click({ force: true });
-        for (let attempt = 1; attempt <= 3; attempt++) {
-            if (await defaultOption.first().isVisible({ timeout: 3000 }).catch(() => false)) {
-                await defaultOption.first().click({ force: true });
-                break;
-            }
-            await selectWrapper.click({ force: true });
-        }
-        await this.page.keyboard.press('Escape').catch(() => {});
+        await (await this.filterStreamPickerTo('default')).click();
+        await this.expectStreamPickerClosed();
     }
 
     async selectIndexStream(streamName) {
@@ -14693,6 +14655,34 @@ export class LogsPage {
             if (reached) return presses;
         }
         throw new Error(`The Internal streams header was not highlighted within ${maxPresses} ${key} presses`);
+    }
+
+    async revealStreamPickerHeader() {
+        const firstRow = this.getStreamPickerPopover().locator('[data-vrow]').first();
+        await firstRow.waitFor({ state: 'visible', timeout: 15000 });
+        // The list draws only the rows near its scroll position, so in an org with many user streams the header starts undrawn.
+        const found = await firstRow.evaluate(async (row) => {
+            const scroller = row.parentElement.parentElement;
+            const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+            const headerSelector = '[data-test="log-search-index-list-select-stream-header"]';
+            scroller.scrollTop = 0;
+            await frame();
+            for (;;) {
+                const header = scroller.querySelector(headerSelector);
+                if (header) {
+                    header.scrollIntoView({ block: 'nearest' });
+                    await frame();
+                    return true;
+                }
+                if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight) return false;
+                const before = scroller.scrollTop;
+                scroller.scrollTop += Math.max(1, Math.floor(scroller.clientHeight / 2));
+                await frame();
+                if (scroller.scrollTop === before) return false;
+            }
+        });
+        expect(found, 'the picker must render an Internal streams header').toBe(true);
+        await expect(this.getStreamPickerHeader()).toBeInViewport();
     }
 
     /** Puts `count` made-up user streams ahead of the real ones in the logs stream list the page loads. */

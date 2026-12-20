@@ -7,7 +7,7 @@ const PageManager = require('../../pages/page-manager.js');
 const { seedAlertFixtures, deleteAlerts, getAlertGroups, isFiringOutcome } = require('../utils/alerts-api-helpers.js');
 const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, listItem, acks, history,
-  pollUntil, createUser, deleteUser, ackAs, endMutes, downtime, incidentsEnabled, shoot,
+  pollUntil, createUser, deleteUser, ackAs, endMutes, deleteCreatedStreams, downtime, incidentsEnabled, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 const { getUserEmail } = require('../utils/cloud-auth.js');
@@ -34,6 +34,7 @@ test.describe('Alert acknowledge and mute — alert screens', { tag: ['@alerts',
   test.afterEach(async ({ page }) => {
     await endMutes(page, names);
     await deleteAlerts(page, created);
+    await deleteCreatedStreams(page);
     created.length = 0;
     names.length = 0;
   });
