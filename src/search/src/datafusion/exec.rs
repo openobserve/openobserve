@@ -443,12 +443,7 @@ impl TableBuilder {
         files: Vec<FileKey>,
         schema: Arc<Schema>,
     ) -> Result<Vec<Arc<dyn TableProvider>>> {
-        let (target_partitions, _) = resolve_resources(
-            &session.id,
-            session.work_group.clone(),
-            session.target_partitions,
-        )
-        .await?;
+        let target_partitions = table_partitions(&session).await?;
         let parts = self.split_files(files);
         let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
         for part in parts {
@@ -613,6 +608,36 @@ impl fmt::Display for ScanKey {
     }
 }
 
+fn requested_partitions(target: usize) -> usize {
+    if target == 0 {
+        get_config().limit.cpu_num
+    } else {
+        target
+    }
+}
+
+// Tables consume only partitions. A session still needs its work group's memory budget.
+async fn table_partitions(session: &SearchSession) -> Result<usize> {
+    #[cfg(feature = "enterprise")]
+    if session.work_group.is_some()
+        && o2_enterprise::enterprise::common::config::get_config()
+            .work_group
+            .cpu_limit_enabled
+    {
+        let (partitions, _) = resolve_resources(
+            &session.id,
+            session.work_group.clone(),
+            session.target_partitions,
+        )
+        .await?;
+        return Ok(partitions);
+    }
+    Ok(max(
+        config::DATAFUSION_MIN_PARTITIONS,
+        requested_partitions(session.target_partitions),
+    ))
+}
+
 /// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
 /// may shrink both, and partitions never fall below `DATAFUSION_MIN_PARTITIONS`.
 async fn resolve_resources(
@@ -620,12 +645,7 @@ async fn resolve_resources(
     work_group: Option<String>,
     target_partitions: usize,
 ) -> Result<(usize, usize)> {
-    let cfg = get_config();
-    let target_partitions = if target_partitions == 0 {
-        cfg.limit.cpu_num
-    } else {
-        target_partitions
-    };
+    let target_partitions = requested_partitions(target_partitions);
     let memory_size = memory_budget().quota(MemoryConsumer::DataFusionPool);
     #[cfg(feature = "enterprise")]
     let (target_partitions, memory_size) =
@@ -717,6 +737,21 @@ mod tests {
         assert_eq!(config.options().execution.target_partitions, 8);
         assert!(config.options().execution.split_file_groups_by_statistics);
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn table_partitions_match_unrestricted_session() -> Result<()> {
+        for target in 0..=2 * config::DATAFUSION_MIN_PARTITIONS + 7 {
+            let session = SearchSession {
+                id: "scan".to_string(),
+                storage_type: StorageType::Memory,
+                work_group: None,
+                target_partitions: target,
+            };
+            let (partitions, _) = resolve_resources(&session.id, None, target).await?;
+            assert_eq!(table_partitions(&session).await?, partitions);
+        }
         Ok(())
     }
 
