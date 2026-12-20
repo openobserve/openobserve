@@ -390,6 +390,7 @@ async fn run(
         else {
             return;
         };
+        any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -461,6 +462,7 @@ async fn run(
         else {
             return;
         };
+        any_partial |= batch.is_partial;
 
         let deliverable: Vec<serde_json::Value> = batch
             .into_sorted_items(plan.sort)
@@ -499,8 +501,9 @@ async fn load_batch(
     base_request: &Request,
     sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Option<TraceBatch> {
-    let hits = match ctx.summarize_traces(plan, base_request, hits, range).await {
-        Ok(hits) => hits,
+    let (hits, summary_partial) = match ctx.summarize_traces(plan, base_request, hits, range).await
+    {
+        Ok(summary) => summary,
         Err(error) => {
             log::error!(
                 "[TRACES_STREAM trace_id {}] Q2a error ({range:?}): {error}",
@@ -510,7 +513,7 @@ async fn load_batch(
             return None;
         }
     };
-    let mut batch = TraceBatch::from_hits(&hits, range);
+    let mut batch = super::summarized_batch(&hits, range, summary_partial);
     if !batch.multi_service_ids.is_empty() && sender.is_closed() {
         return None;
     }

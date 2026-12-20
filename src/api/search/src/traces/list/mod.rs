@@ -102,15 +102,14 @@ pub async fn run(ctx: &TraceSearchContext, plan: &TraceListPlan) -> Result<Trace
     if response.hits.is_empty() {
         return Ok(TraceListResult::Empty(Box::new(response)));
     }
-    let is_partial = response.is_partial;
-    let hits = ctx
+    let page_partial = response.is_partial;
+    let (hits, summary_partial) = ctx
         .summarize_traces(plan, &request, response.hits, options.range)
         .await
         .inspect_err(|error| {
             log::error!("get traces latest full-summary error: {error:?}");
         })?;
-    let mut batch = TraceBatch::from_hits(&hits, options.range);
-    batch.is_partial = is_partial;
+    let mut batch = summarized_batch(&hits, options.range, page_partial || summary_partial);
     drop(hits);
     let service_range = batch.range;
     ctx.fill_services(&mut batch, &request, &plan.columns, service_range)
@@ -145,6 +144,13 @@ pub fn page(
     }
 }
 
+/// Every search behind a page can be cut, so the batch is partial if any of them was.
+fn summarized_batch(hits: &[json::Value], range: (i64, i64), is_partial: bool) -> TraceBatch {
+    let mut batch = TraceBatch::from_hits(hits, range);
+    batch.is_partial = is_partial;
+    batch
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,9 +174,16 @@ mod tests {
             "trace_id": "a", "trace_start_time": 100_000, "trace_end_time": 150_000,
             "span_count": 3, "service_count": 1, "root_service_name": "gateway"
         });
-        let mut batch = TraceBatch::from_hits(&[hit], (100, 150));
-        batch.is_partial = is_partial;
-        batch
+        summarized_batch(&[hit], (100, 150), is_partial)
+    }
+
+    fn service_response(is_partial: bool) -> SearchResponse {
+        let mut response = SearchResponse::default();
+        response.add_hit(json::json!({
+            "trace_id": "a", "service_name": "gateway", "svc_count": 3, "svc_duration": 10
+        }));
+        response.is_partial = is_partial;
+        response
     }
 
     #[test]
@@ -184,6 +197,30 @@ mod tests {
     #[test]
     fn page_states_a_complete_search() {
         let body = json::to_value(page(batch(false), &plan(), 5, "t".to_string())).unwrap();
+        assert_eq!(body["is_partial"], false);
+    }
+
+    #[test]
+    fn page_reports_a_partial_service_fill() {
+        let mut batch = batch(false);
+        query::absorb_services(&mut batch, service_response(true));
+        let body = json::to_value(page(batch, &plan(), 5, "t".to_string())).unwrap();
+        assert_eq!(body["is_partial"], true);
+    }
+
+    #[test]
+    fn complete_service_fill_keeps_a_partial_summary_partial() {
+        let mut batch = batch(true);
+        query::absorb_services(&mut batch, service_response(false));
+        let body = json::to_value(page(batch, &plan(), 5, "t".to_string())).unwrap();
+        assert_eq!(body["is_partial"], true);
+    }
+
+    #[test]
+    fn page_stays_complete_when_every_search_is_complete() {
+        let mut batch = batch(false);
+        query::absorb_services(&mut batch, service_response(false));
+        let body = json::to_value(page(batch, &plan(), 5, "t".to_string())).unwrap();
         assert_eq!(body["is_partial"], false);
     }
 
