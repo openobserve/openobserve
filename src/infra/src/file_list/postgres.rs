@@ -27,7 +27,7 @@ use config::{
     utils::{
         hash::Sum64,
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{end_of_the_day, now_micros},
     },
 };
 use hashbrown::{HashMap, HashSet};
@@ -738,21 +738,19 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let day_partitions =
+            if !super::split_id_query(time_range, get_config().compact.file_list_multi_thread) {
+                vec![(time_start, time_end)]
+            } else {
+                let mut partitions = Vec::new();
+                let mut start = time_start;
+                while start < time_end {
+                    let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
+                    partitions.push((start, end_of_day));
+                    start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
+                }
+                partitions
+            };
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -799,6 +797,36 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
             .with_label_values(&["query_ids", "file_list"])
             .observe(time);
         Ok(rets)
+    }
+
+    async fn query_id_stats(
+        &self,
+        stream: &str,
+        (start, end): (i64, i64),
+        max_ts_upper_bound: i64,
+    ) -> Result<Option<(i64, i64)>> {
+        let started = std::time::Instant::now();
+        let (date_from, date_to) = derive_date_range(start, end);
+        // The partitioned id index is non-unique. Fall back to query_ids when IDs repeat.
+        let query = "SELECT COUNT(*), COALESCE(SUM(original_size), 0)::BIGINT FROM file_list
+            WHERE stream = $1 AND max_ts >= $2 AND max_ts <= $3 AND min_ts < $4
+            AND date >= $5 AND date < $6 HAVING COUNT(*) = COUNT(DISTINCT id)";
+        DB_QUERY_NUMS
+            .with_label_values(&["query_id_stats", "file_list"])
+            .inc();
+        let stats = sqlx::query_as(query)
+            .bind(stream)
+            .bind(start)
+            .bind(max_ts_upper_bound)
+            .bind(end)
+            .bind(date_from)
+            .bind(date_to)
+            .fetch_optional(&*CLIENT_RO)
+            .await?;
+        DB_QUERY_TIME
+            .with_label_values(&["query_id_stats", "file_list"])
+            .observe(started.elapsed().as_secs_f64());
+        Ok(stats)
     }
 
     async fn query_ids_by_files(&self, files: &[FileKey]) -> Result<stdHashMap<String, i64>> {

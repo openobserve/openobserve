@@ -58,6 +58,12 @@ pub async fn collect_stream_files(
             let file = approx_stream_file(trace_id, org_id, stream, time_range).await;
             file_num += 1;
             original_size += file.original_size;
+        } else if let Some((count, size)) =
+            infra::file_list::query_id_stats(org_id, stream.stream_type, &stream.name, time_range)
+                .await?
+        {
+            file_num += count;
+            original_size += size;
         } else {
             let stream_files = crate::file_list::query_ids(
                 trace_id,

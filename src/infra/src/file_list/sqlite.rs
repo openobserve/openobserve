@@ -23,7 +23,7 @@ use config::{
     },
     utils::{
         parquet::parse_file_key_columns,
-        time::{DAY_MICRO_SECS, end_of_the_day, now_micros},
+        time::{end_of_the_day, now_micros},
     },
 };
 use hashbrown::HashMap;
@@ -591,21 +591,19 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
         let (time_start, time_end) = time_range;
         let stream_key = format!("{org_id}/{stream_type}/{stream_name}");
 
-        let day_partitions = if time_end - time_start <= DAY_MICRO_SECS
-            || time_end - time_start > DAY_MICRO_SECS * 30
-            || !get_config().compact.file_list_multi_thread
-        {
-            vec![(time_start, time_end)]
-        } else {
-            let mut partitions = Vec::new();
-            let mut start = time_start;
-            while start < time_end {
-                let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
-                partitions.push((start, end_of_day));
-                start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
-            }
-            partitions
-        };
+        let day_partitions =
+            if !super::split_id_query(time_range, get_config().compact.file_list_multi_thread) {
+                vec![(time_start, time_end)]
+            } else {
+                let mut partitions = Vec::new();
+                let mut start = time_start;
+                while start < time_end {
+                    let end_of_day = std::cmp::min(end_of_the_day(start), time_end);
+                    partitions.push((start, end_of_day));
+                    start = end_of_day + 1; // next day, use end_of_day + 1 microsecond
+                }
+                partitions
+            };
         log::debug!("file_list day_partitions: {day_partitions:?}");
 
         let mut tasks = Vec::with_capacity(day_partitions.len());
@@ -642,6 +640,16 @@ SELECT id, account, stream, date, file, records, index_size, mindex_size FROM fi
             };
         }
         Ok(rets)
+    }
+
+    async fn query_id_stats(
+        &self,
+        stream: &str,
+        (start, end): (i64, i64),
+        max_ts_upper_bound: i64,
+    ) -> Result<Option<(i64, i64)>> {
+        let stats = sqlite_id_stats(&CLIENT_RO, stream, start, end, max_ts_upper_bound).await?;
+        Ok(Some(stats))
     }
 
     async fn query_ids_by_files(&self, files: &[FileKey]) -> Result<stdHashMap<String, i64>> {
@@ -1926,6 +1934,25 @@ INSERT INTO {table} (id, account, org, stream, date, file, deleted, min_ts, max_
     }
 }
 
+// SQLite enforces a primary key on id. Match query_ids, including its deleted rows.
+async fn sqlite_id_stats(
+    pool: &sqlx::SqlitePool,
+    stream: &str,
+    start: i64,
+    end: i64,
+    upper: i64,
+) -> Result<(i64, i64)> {
+    let query = "SELECT COUNT(*), COALESCE(SUM(original_size), 0) FROM file_list
+        WHERE stream = $1 AND max_ts >= $2 AND max_ts <= $3 AND min_ts < $4";
+    Ok(sqlx::query_as(query)
+        .bind(stream)
+        .bind(start)
+        .bind(upper)
+        .bind(end)
+        .fetch_one(pool)
+        .await?)
+}
+
 pub async fn create_table() -> Result<()> {
     let client = CLIENT_RW.clone();
     sqlx::query(
@@ -2745,6 +2772,34 @@ mod tests {
             .connect("sqlite::memory:")
             .await
             .expect("in-memory sqlite")
+    }
+
+    #[tokio::test]
+    async fn partition_stats_match_file_id_predicates() {
+        let pool = fresh_in_memory_pool().await;
+        sqlx::query(
+            "CREATE TABLE file_list (id INTEGER PRIMARY KEY, stream TEXT, min_ts INTEGER,
+                    max_ts INTEGER, original_size INTEGER, deleted BOOLEAN)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO file_list VALUES
+            (1,'s',0,10,5,0),(2,'s',10,21,7,1),(3,'s',20,21,11,0),
+            (4,'s',0,9,13,0),(5,'t',10,10,17,0),(6,'s',10,22,19,0)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            sqlite_id_stats(&pool, "s", 10, 20, 21).await.unwrap(),
+            (2, 12)
+        );
+        assert_eq!(
+            sqlite_id_stats(&pool, "x", 10, 20, 21).await.unwrap(),
+            (0, 0)
+        );
     }
 
     /// Old-shape file_list table that pre-dates the bloom_ver column.

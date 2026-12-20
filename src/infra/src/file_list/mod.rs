@@ -26,7 +26,7 @@ use config::{
             StreamStats, StreamType,
         },
     },
-    utils::time::{hour_micros, second_micros},
+    utils::time::{DAY_MICRO_SECS, hour_micros, second_micros},
 };
 
 use crate::{
@@ -198,6 +198,12 @@ pub trait FileList: Sync + Send + 'static {
         stream_name: &str,
         time_range: (i64, i64),
     ) -> Result<Vec<FileId>>;
+    async fn query_id_stats(
+        &self,
+        stream: &str,
+        time_range: (i64, i64),
+        max_ts_upper_bound: i64,
+    ) -> Result<Option<(i64, i64)>>;
     async fn query_ids_by_files(&self, files: &[FileKey]) -> Result<stdHashMap<String, i64>>;
     async fn query_old_data_hours(
         &self,
@@ -617,6 +623,34 @@ pub async fn query_ids(
     CLIENT
         .query_ids(org_id, stream_type, stream_name, time_range)
         .await
+}
+
+fn split_id_query((start, end): (i64, i64), multi_thread: bool) -> bool {
+    let duration = end.saturating_sub(start);
+    multi_thread && duration > DAY_MICRO_SECS && duration <= 30 * DAY_MICRO_SECS
+}
+
+/// Returns file count and original bytes when one database scan covers the entire request.
+/// Dumps and daily subqueries may contain the same file. Those callers still need the IDs.
+#[tracing::instrument(name = "infra:file_list:db:query_id_stats")]
+pub async fn query_id_stats(
+    org_id: &str,
+    stream_type: StreamType,
+    stream_name: &str,
+    time_range: (i64, i64),
+) -> Result<Option<(usize, i64)>> {
+    validate_time_range(time_range)?;
+    let cfg = get_config();
+    if cfg.compact.file_list_dump_enabled
+        || split_id_query(time_range, cfg.compact.file_list_multi_thread)
+    {
+        return Ok(None);
+    }
+    let level = max_ts_bound_level(org_id, stream_type, stream_name, time_range.1).await;
+    let upper = calculate_max_ts_upper_bound(time_range.1, level);
+    let stream = format!("{org_id}/{stream_type}/{stream_name}");
+    let stats = CLIENT.query_id_stats(&stream, time_range, upper).await?;
+    Ok(stats.and_then(|(count, size)| Some((usize::try_from(count).ok()?, size))))
 }
 
 #[inline]
@@ -1172,6 +1206,15 @@ mod tests {
     use config::meta::stream::StreamStats;
 
     use super::*;
+
+    #[test]
+    fn partition_stats_skip_daily_subqueries() {
+        for hours in 0..=24 * 31 {
+            let range = (1, 1 + hours * DAY_MICRO_SECS / 24);
+            assert!(!split_id_query(range, false));
+            assert_eq!(split_id_query(range, true), hours > 24 && hours <= 24 * 30);
+        }
+    }
 
     #[test]
     fn a_stream_maps_to_its_dump_key_and_day_start() {
