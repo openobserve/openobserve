@@ -4133,7 +4133,6 @@ fn is_worked_case(incident: &infra::table::entity::alert_incidents::Model) -> bo
             .is_some_and(|a| !a.trim().is_empty())
 }
 
-/// The scalar columns of a result row, as the labels correlation matches on.
 /// The anchor keys of the rows after the first, which correlation does not read; none for a
 /// security detection, whose rows already split into cases.
 fn other_rows_labels(
@@ -4155,6 +4154,7 @@ fn other_rows_labels(
     o2_enterprise::enterprise::alerts::incident_map::row_labels_json(rows, &fields)
 }
 
+/// The scalar columns of a result row, as the labels correlation matches on.
 fn labels_from_row(row: &Map<String, Value>) -> HashMap<String, String> {
     row.iter()
         .filter_map(|(k, v)| {
@@ -17602,6 +17602,7 @@ mod tests {
             assert_eq!((got.outcome.incident_id(), ids), (first, all));
         }
     }
+
     fn device_row(chassis: &str, port: &str) -> Map<String, Value> {
         serde_json::json!({"chassis_id": chassis, "interface_name": port, "value": "2"})
             .as_object()

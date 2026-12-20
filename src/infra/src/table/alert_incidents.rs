@@ -438,6 +438,17 @@ enum Rank {
     Rest,
 }
 
+/// One distinct `(labels, row_labels)` pair of an incident's firings, at its newest firing.
+struct FiringGroup {
+    incident_id: String,
+    labels: Option<String>,
+    row_labels: Option<String>,
+    fired_at: i64,
+    rank: usize,
+    /// How many such pairs the incident has in all.
+    count: usize,
+}
+
 /// A statement under construction, with a placeholder per value in the backend's own form.
 struct Sql {
     backend: sea_orm::DbBackend,
@@ -647,20 +658,8 @@ async fn link_firing<C: ConnectionTrait>(
     })
 }
 
-/// One distinct `(labels, row_labels)` pair of an incident's firings, at its newest firing.
-struct FiringGroup {
-    incident_id: String,
-    labels: Option<String>,
-    row_labels: Option<String>,
-    fired_at: i64,
-    rank: usize,
-    /// How many such pairs the incident has in all.
-    count: usize,
-}
-
-/// Reads the groups of `query` and adds their new distinct label sets to `found`, at most `room`
-/// of them in all, and whether the groups were cut at `room`. A firing without labels is a set
-/// that names nothing.
+/// Adds the new distinct sets of `query`'s groups to `found`, at most `room`; says whether the
+/// groups were cut. A firing without labels is a set that names nothing.
 async fn read_sets<C: ConnectionTrait>(
     conn: &C,
     (incident_ids, subject): (&[String], Option<&str>),
@@ -688,9 +687,8 @@ async fn read_sets<C: ConnectionTrait>(
     Ok((expand_groups(found, groups, (rank, room)), cut))
 }
 
-/// Adds each group's first row's labels, then its other rows' sets, to its incident, newest group
-/// first and each set once; returns the sets kept, at most `room`. An incident's `total` counts
-/// every distinct set the groups read name, and one more for each group no read reached.
+/// Keeps at most `room` new sets, newest group first; `total` counts every distinct set read
+/// and one more for each group no read reached.
 fn expand_groups(
     found: &mut FiringEvidence,
     groups: Vec<FiringGroup>,
