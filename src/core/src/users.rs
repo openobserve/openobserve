@@ -236,6 +236,11 @@ pub async fn post_user(
         initiator_user.role.eq(&UserRole::Admin)
     };
 
+    // OpenFGA lets a custom role create members, but `_meta` membership is staff access.
+    #[cfg(feature = "enterprise")]
+    if meta_change_refused(org_id, initiator_id, Some(&usr_req.role.base_role)).await {
+        return Ok(MetaHttpResponse::unauthorized("Not Allowed"));
+    }
     #[cfg(feature = "enterprise")]
     let is_allowed = if get_openfga_config().enabled {
         // Permission already checked through RBAC
@@ -3989,11 +3994,25 @@ mod tests {
             let removed = remove_user_from_org(META_ORG_ID, member, editor, RemovalTarget::Any)
                 .await
                 .unwrap();
+            let new_admin = UserRequest {
+                email: format!("new-{openfga}@staff.test"),
+                password: "Pass#1234567890".to_string(),
+                role: UserOrgRole {
+                    base_role: UserRole::Admin,
+                    custom_role: None,
+                },
+                first_name: "New".to_string(),
+                last_name: String::new(),
+                is_external: false,
+                token: None,
+            };
+            let created = post_user(META_ORG_ID, new_admin, editor).await.unwrap();
             for (change, response, status) in [
                 ("role", promoted, 403),
                 ("unchanged role, name edit", renamed, 200),
                 ("add", added, 403),
                 ("remove", removed, 403),
+                ("create", created, 403),
             ] {
                 assert_eq!(response.status(), status, "{change} with OpenFGA {openfga}");
             }
