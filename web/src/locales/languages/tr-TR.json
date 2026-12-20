@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Bir satırın etrafındaki kayıtlar gösteriliyor: sonuçlara dönmek için sorguyu çalıştırın",
     "autoRunStaleTooltip": "Sonuçları güncellemek için sorguyu çalıştırın",
     "searchCancelledNotice": "Arama iptal edildi.",
+    "invalidQueryInLink": "Bu bağlantının sorgusu okunamadı ve atlandı. Gönderenden yeni bir bağlantı isteyin.",
     "linePermalink": {
       "disabledFunction": "Tek bir satırı bağlamak için fonksiyonu kapatın",
       "disabledTimestampRewrite": "Bu sorgu zaman damgasını yeniden yazar",

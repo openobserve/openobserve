@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Visualizzazione dei record attorno a una riga: esegui la query per tornare ai risultati",
     "autoRunStaleTooltip": "Esegui la query per aggiornare i risultati",
     "searchCancelledNotice": "Ricerca annullata.",
+    "invalidQueryInLink": "Non è stato possibile leggere la query di questo link, quindi è stata esclusa. Chiedi al mittente un nuovo link.",
     "linePermalink": {
       "disabledFunction": "Disattiva la funzione per collegare una singola riga",
       "disabledTimestampRewrite": "Questa query riscrive il timestamp",

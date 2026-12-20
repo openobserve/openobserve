@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "正在显示某一行附近的记录：运行查询以返回结果",
     "autoRunStaleTooltip": "运行查询以更新结果",
     "searchCancelledNotice": "搜索已取消。",
+    "invalidQueryInLink": "无法读取此链接中的查询，已将其忽略。请向发送者索取新链接。",
     "linePermalink": {
       "disabledFunction": "关闭函数以链接单行",
       "disabledTimestampRewrite": "此查询重写了时间戳",

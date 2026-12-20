@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Er worden records rond een regel getoond: voer de query uit om terug te keren naar de resultaten",
     "autoRunStaleTooltip": "Voer de query uit om de resultaten bij te werken",
     "searchCancelledNotice": "Zoeken geannuleerd.",
+    "invalidQueryInLink": "De query van deze link kon niet worden gelezen en is weggelaten. Vraag de afzender om een nieuwe link.",
     "linePermalink": {
       "disabledFunction": "Schakel de functie uit om één regel te koppelen",
       "disabledTimestampRewrite": "Deze query herschrijft de tijdstempel",

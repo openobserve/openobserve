@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "ある行の前後のレコードを表示中です。クエリを実行して結果に戻ってください",
     "autoRunStaleTooltip": "クエリを実行して結果を更新します",
     "searchCancelledNotice": "検索がキャンセルされました。",
+    "invalidQueryInLink": "このリンクのクエリを読み取れなかったため、除外されました。送信者に新しいリンクを依頼してください。",
     "linePermalink": {
       "disabledFunction": "単一の行をリンクするには関数をオフにしてください",
       "disabledTimestampRewrite": "このクエリはタイムスタンプを書き換えます",

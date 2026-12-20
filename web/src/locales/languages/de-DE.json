@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Es werden Datensätze um eine Zeile herum angezeigt: Führen Sie die Abfrage aus, um zu den Ergebnissen zurückzukehren",
     "autoRunStaleTooltip": "Führen Sie die Abfrage aus, um die Ergebnisse zu aktualisieren",
     "searchCancelledNotice": "Suche abgebrochen.",
+    "invalidQueryInLink": "Die Abfrage dieses Links konnte nicht gelesen werden und wurde weggelassen. Bitten Sie den Absender um einen neuen Link.",
     "linePermalink": {
       "disabledFunction": "Deaktivieren Sie die Funktion, um eine einzelne Zeile zu verlinken",
       "disabledTimestampRewrite": "Diese Abfrage schreibt den Zeitstempel um",

@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "عرض السجلات حول سطر: شغّل الاستعلام للعودة إلى النتائج",
     "autoRunStaleTooltip": "شغّل الاستعلام لتحديث النتائج",
     "searchCancelledNotice": "تم إلغاء البحث.",
+    "invalidQueryInLink": "تعذّرت قراءة استعلام هذا الرابط وتم استبعاده. اطلب من المرسل رابطًا جديدًا.",
     "linePermalink": {
       "disabledFunction": "أوقف الدالة لربط سطر واحد",
       "disabledTimestampRewrite": "يعيد هذا الاستعلام كتابة الطابع الزمني",
