@@ -21,6 +21,7 @@ import store from "@/test/unit/helpers/store";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import { autoresolveRefusal, autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
 import { queryClient } from "@/composables/query/queryClient";
+import { autoresolveKeys } from "@/services/autoresolve.querykeys";
 import config from "@/aws-exports";
 
 vi.mock("@/aws-exports", async (importOriginal) => {
@@ -646,6 +647,67 @@ describe("useAlertAutoResolvePicks writes", () => {
     await save(ALERT, "default");
     expect(service.removeSavedTrigger).toHaveBeenCalledTimes(2);
     expect(picks.changed).toBe(false);
+  });
+
+  it("invalidates the list once for a save with several writes, and its mutations do not", async () => {
+    await mountPicks();
+    picks.pick(["s-scale", "s-drain"]);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const refetch = vi.spyOn(queryClient, "refetchQueries");
+    await save(ALERT, "default");
+
+    expect(service.removeSavedTrigger).toHaveBeenCalledTimes(1);
+    expect(service.addSavedTrigger).toHaveBeenCalledTimes(2);
+    expect(invalidate.mock.calls.map((call) => call[0])).toEqual([
+      { queryKey: autoresolveKeys.all("default") },
+    ]);
+    expect(refetch).not.toHaveBeenCalled();
+    const metas = queryClient
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => mutation.options.meta);
+    expect(metas).toHaveLength(3);
+    for (const meta of metas) expect(meta).toEqual({ silentError: true });
+  });
+
+  it("invalidates once after early unlinks and once after the rest of the save", async () => {
+    saved = [
+      RESTART,
+      autoresolveSaved({
+        id: "s-two",
+        triggers: [autoresolveSavedTrigger({ id: "t-two", kind: "alert", alert_id: ALERT })],
+      }),
+      SCALE,
+    ];
+    await mountPicks({ createsIncident: true });
+    picks.pick(["s1", "s-two", "s-scale"]);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const plan = await picks.prepare(ALERT, "default");
+    expect(plan.unlinked.length).toBeGreaterThan(0);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    await picks.apply(ALERT, "default", plan);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes no list read at save for a new alert", async () => {
+    await mountPicks({ id: "" });
+    picks.pick(["s-scale"]);
+    service.listSaved.mockClear();
+    const plan = await picks.prepare("", "default");
+    expect(service.listSaved).not.toHaveBeenCalled();
+    expect(plan.links.map((link) => link.id)).toEqual(["s-scale"]);
+  });
+
+  it("reads only the alert's links at save and leaves the full-list cache alone", async () => {
+    await mountPicks();
+    picks.pick(["s-scale"]);
+    const cached = queryClient.getQueryData(autoresolveKeys.saved("default"));
+    expect(cached).toEqual(saved);
+    service.listSaved.mockClear();
+    service.listSaved.mockImplementation(async () => axiosReply({ autoresolve: [RESTART] }));
+    await picks.prepare(ALERT, "default");
+    expect(service.listSaved.mock.calls).toEqual([["default", { alertId: ALERT }, true]]);
+    expect(queryClient.getQueryData(autoresolveKeys.saved("default"))).toBe(cached);
   });
 
   it("links the picks of a new alert under the id its save returned", async () => {

@@ -221,9 +221,18 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
       t,
     );
 
+  // The save invalidates the list once itself, not after each write.
+  const quietly = <T extends { meta?: unknown }>(options: T): T => ({
+    ...options,
+    meta: { silentError: true },
+  });
+
   // Observers, not useMutation: the org is the save's, which can differ from the live one.
   const writeUnlinks = async (unlinks: readonly AlertAutoResolveLinkRef[], org: string) => {
-    const remove = new MutationObserver(queryClient, removeAutoResolveSavedTriggerMutation(org));
+    const remove = new MutationObserver(
+      queryClient,
+      quietly(removeAutoResolveSavedTriggerMutation(org)),
+    );
     const done: AlertAutoResolveLinkRef[] = [];
     for (const unlink of unlinks) {
       try {
@@ -237,7 +246,10 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
   };
 
   const writeLinks = async (ids: readonly string[], alertId: string, org: string) => {
-    const attach = new MutationObserver(queryClient, addAutoResolveSavedTriggerMutation(org));
+    const attach = new MutationObserver(
+      queryClient,
+      quietly(addAutoResolveSavedTriggerMutation(org)),
+    );
     const done = new Map<string, AutoResolveSavedTrigger | null>();
     for (const id of ids) {
       try {
@@ -273,11 +285,10 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     );
   };
 
-  // A fresh read that cannot join an older fetch in flight, which may predate someone's change.
-  const readFresh = async (org: string) => {
-    const fresh = (await autoresolve.listSaved(org, undefined, true)).data?.autoresolve ?? [];
+  // A read that cannot join an older list fetch in flight, which may predate someone's change.
+  const readFresh = async (org: string, alertId: string) => {
+    const fresh = (await autoresolve.listSaved(org, { alertId }, true)).data?.autoresolve ?? [];
     await queryClient.cancelQueries({ queryKey: autoresolveKeys.saved(org), exact: true });
-    queryClient.setQueryData(autoresolveKeys.saved(org), fresh);
     return fresh;
   };
 
@@ -313,7 +324,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     if (!list.enabled.value || !scheduled(target)) return EMPTY_PLAN;
     let firing: Map<string, AutoResolveSavedTrigger>;
     try {
-      firing = firingLinks(await readFresh(org), alertId);
+      firing = alertId ? firingLinks(await readFresh(org, alertId), alertId) : new Map();
     } catch (err) {
       const addIds = asked.adds.map((add) => add.id);
       const removeIds = asked.removes.map((entry) => entry.id);
@@ -354,7 +365,8 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     const unlinked = await writeUnlinks(unlinks, org);
     patchList(org, unlinked, new Map());
     forgetRemoves(unlinked);
-    await queryClient.invalidateQueries({ queryKey: autoresolveKeys.all(org) });
+    if (unlinked.length)
+      await queryClient.invalidateQueries({ queryKey: autoresolveKeys.all(org) });
     return Object.freeze({ unlinks, links, unlinked });
   };
 

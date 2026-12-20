@@ -197,7 +197,10 @@ describe("SloAlertForm AutoResolve group", () => {
 
   it("writes nothing when the org changes before the alert save is sent", async () => {
     const org = store.state.selectedOrganization;
-    await mountForm();
+    alerts.get_by_alert_id.mockResolvedValue({
+      data: { id: "a-slo", name: "slo-alert", destinations: ["dest1"], query_condition: {} },
+    });
+    await mountForm({ alertId: "a-slo" });
     field().vm.$emit("update:autoResolves", ["s-scale"]);
     service.listSaved.mockImplementationOnce(async () => {
       store.state.selectedOrganization = { ...org, identifier: "other-org" };
@@ -205,7 +208,7 @@ describe("SloAlertForm AutoResolve group", () => {
     });
     try {
       await submit();
-      expect(alerts.create_by_alert_id).not.toHaveBeenCalled();
+      expect(alerts.update_by_alert_id).not.toHaveBeenCalled();
       expect(service.addSavedTrigger).not.toHaveBeenCalled();
       expect(wrapper!.emitted("saved")).toBeFalsy();
       expect(field().props("disabled")).toBe(false);
