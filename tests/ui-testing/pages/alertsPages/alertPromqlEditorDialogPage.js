@@ -61,20 +61,22 @@ export class AlertPromqlEditorDialogPage {
     await expect(this.page.locator(this.dialogCard)).not.toContainText(/unexpected character/i);
   }
 
-  /** Editor height plus the summed scrollTop of its ancestors inside the dialog, each scrolled ancestor named in `scrollers`. */
+  /** Editor height plus its ancestors' summed scrollTop and scrollable range inside the dialog, each scrolled ancestor named in `scrollers`. */
   async measureEditor() {
     return this.editor().evaluate((el, rootSel) => {
       let scrolled = 0;
+      let range = 0;
       const scrollers = [];
       let p = el.parentElement;
       for (; p && !p.matches(rootSel); p = p.parentElement) {
         scrolled += p.scrollTop;
+        if (/auto|scroll/.test(getComputedStyle(p).overflowY)) range += p.scrollHeight - p.clientHeight;
         if (p.scrollTop > 0) {
           const name = p.getAttribute('data-test') || String(p.className).slice(0, 60) || p.tagName;
           scrollers.push(`${name}: ${p.scrollTop}/${p.scrollHeight - p.clientHeight}`);
         }
       }
-      return { height: Math.round(el.getBoundingClientRect().height), scrolled, scrollers, rootFound: Boolean(p) };
+      return { height: Math.round(el.getBoundingClientRect().height), scrolled, range, scrollers, rootFound: Boolean(p) };
     }, this.dialogRoot);
   }
 
@@ -96,19 +98,22 @@ export class AlertPromqlEditorDialogPage {
     }
   }
 
-  /** Polls until the editor has held `height` with no dialog scroll for `samples` consecutive reads. */
-  async expectEditorSteadyAt(height, { samples = 8, timeout = 20000 } = {}) {
+  /** Polls until the editor has held the pre-wheel `baseline` height, with the dialog scroll unchanged and inside the baseline range, for `samples` consecutive reads. */
+  async expectEditorSteadyAt(baseline, { samples = 8, timeout = 20000 } = {}) {
     let streak = 0;
     let last = null;
     try {
       await expect.poll(async () => {
+        const prev = last;
         last = await this.measureEditor();
-        streak = last.height === height && last.scrolled === 0 ? streak + 1 : 0;
+        // The editor hands an unconsumed wheel to the dialog by design (releaseWheelToPage), so only scroll beyond the pre-wheel range means growth.
+        const settled = prev !== null && prev.scrolled === last.scrolled && last.scrolled <= baseline.range;
+        streak = last.height === baseline.height && settled ? streak + 1 : 0;
         return streak;
       }, {
         timeout,
         intervals: [500],
-        message: `editor must hold ${height}px with no dialog scroll after the wheel stops`,
+        message: `editor must hold ${baseline.height}px and the dialog scroll must settle within its pre-wheel range of ${baseline.range}px after the wheel stops`,
       }).toBeGreaterThanOrEqual(samples);
     } catch (error) {
       // The streak alone cannot tell growth from a scrolled ancestor; the reporter prints the stack's message, so a new error carries the reading.

@@ -63,7 +63,7 @@ test.describe('PromQL editor opened from a dashboard panel alert (ENT#834, ENT#8
 
     await dialog.wheelOverEditor(10, 2000);
     // Pre-fix the editor kept growing after the wheel stopped, so it must hold its size over consecutive reads.
-    await dialog.expectEditorSteadyAt(before.height);
+    await dialog.expectEditorSteadyAt(before);
     await dialog.expectFirstLineInsideEditor();
     expect(resizeErrors).toEqual([]);
   });

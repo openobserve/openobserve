@@ -17,22 +17,25 @@ const { hexId, uniqueTraceStream } = require('../../../pages/tracesPages/tracesF
 
 // Self-hosted has no org delete, so the second org the other org-switch specs use is reused; Cloud never creates one.
 const OTHER_ORG_NAME = 'e2e_live_mode_org_switch';
-// Their text sorts in a different order from their value, so a string sort cannot pass for a numeric one.
+// Text order, entry (time) order and numeric order all differ, so neither a string sort nor an unsorted list can pass.
 const SORT_DURATIONS_MS = [80, 700, 9];
 
-/** One single-span trace per entry of `durationsMs`, named `${prefix}-<ms>ms`, each ending a minute ago. */
+/** One single-span trace per entry of `durationsMs`, named `${prefix}-<ms>ms`, a second apart so the default newest-first order is the entry order. */
 function rootSpansPayload(prefix, durationsMs) {
-  const endNs = BigInt(Date.now() - 60000) * 1000000n;
-  const spans = durationsMs.map((ms) => ({
-    traceId: hexId(16),
-    spanId: hexId(8),
-    name: `${prefix}-${ms}ms`,
-    kind: 2,
-    startTimeUnixNano: String(endNs - BigInt(ms) * 1000000n),
-    endTimeUnixNano: String(endNs),
-    attributes: [],
-    status: {},
-  }));
+  const lastEndMs = Date.now() - 60000;
+  const spans = durationsMs.map((ms, i) => {
+    const endNs = BigInt(lastEndMs - i * 1000) * 1000000n;
+    return {
+      traceId: hexId(16),
+      spanId: hexId(8),
+      name: `${prefix}-${ms}ms`,
+      kind: 2,
+      startTimeUnixNano: String(endNs - BigInt(ms) * 1000000n),
+      endTimeUnixNano: String(endNs),
+      attributes: [],
+      status: {},
+    };
+  });
   return {
     resourceSpans: [{
       resource: { attributes: [stringAttr('service.name', `${prefix}-svc`)] },

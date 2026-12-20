@@ -9,6 +9,7 @@ const { ingestBase } = require('./ingest-url.js');
 const ingestionBase = () => (process.env.INGESTION_URL || process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/$/, '');
 const apiBase = () => process.env.ZO_BASE_URL_SC || process.env.ZO_BASE_URL;
 const orgId = () => getOrgIdentifier() || 'default';
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Throws on a non-2xx so a failed seed never reads as empty, and `ingest` writes keep the passcode header instead of the session. */
 async function apiFetch(method, path, body, { ingest = false } = {}) {
@@ -160,12 +161,23 @@ async function ensureOrg(name) {
   return created.identifier;
 }
 
-/** Identifier of an org the signed-in user already belongs to, other than the test org; throws when there is none. */
+/** Mirrors the web's isTrialExpired: a trial with under a day left already paywalls; no expiry means no trial. */
+function trialPaywalls(expiryMicros) {
+  const expiry = Number(expiryMicros);
+  if (!expiryMicros || !Number.isFinite(expiry)) return false;
+  return Math.floor((expiry / 1000 - Date.now()) / DAY_MS) <= 0;
+}
+
+/** Identifier of another org the signed-in user belongs to whose pages open, since Cloud sends every page of a lapsed-trial org to Plans. */
 async function otherMemberOrg() {
   const list = await apiFetch('GET', '/organizations');
-  const other = (list.data || []).find((o) => o.identifier && o.identifier !== orgId());
-  if (!other) throw new Error(`The signed-in user belongs to no org other than ${orgId()}; add it to a second org to run the org-switch test`);
-  return other.identifier;
+  const others = (list.data || []).filter((o) => o.identifier && o.identifier !== orgId());
+  if (!others.length) throw new Error(`The signed-in user belongs to no org other than ${orgId()}; add it to a second org to run the org-switch test`);
+  for (const org of others) {
+    const settings = await apiFetch('GET', `/${org.identifier}/settings`).catch(() => null);
+    if (settings && !trialPaywalls(settings.data?.free_trial_expiry)) return org.identifier;
+  }
+  throw new Error(`Every other org of the signed-in user (${others.map((o) => o.identifier).join(', ')}) is behind the trial paywall or unreadable; add it to an org on a plan`);
 }
 
 async function ingestLogRowsFetch(stream, rows) {

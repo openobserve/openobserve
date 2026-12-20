@@ -3396,7 +3396,9 @@ export class TracesPage {
     await expect.poll(async () => (await this.getQueryEditorContent()).trim(), { timeout: 5000 }).toBe(query);
   }
 
+  // The list drops a sort click while a search runs; Run query is disabled (OSS) or hidden behind Cancel (ENT) until it ends.
   async clickResultColumnHeader(columnId) {
+    await expect(this.page.locator(this.refreshButton), 'the running search must end before a sort click').toBeEnabled({ timeout: 30000 });
     await this.page.locator(`${this.searchResultList} th[data-test="o2-table-th-${columnId}"]`).first().click();
   }
 
