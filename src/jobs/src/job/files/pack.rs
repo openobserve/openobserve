@@ -28,7 +28,10 @@ use config::{
     FileFormat, cluster, get_config,
     meta::stream::{FileMeta, StreamType},
     metrics,
-    utils::{parquet::generate_filename_with_time_range, time::now_micros},
+    utils::{
+        parquet::generate_filename_with_time_range, record_batch_ext::columns_by_name,
+        time::now_micros,
+    },
 };
 use datafusion::{
     arrow::{array::new_null_array, compute::cast, record_batch::RecordBatch},
@@ -574,7 +577,7 @@ fn build_union_schema(schemas: &[Arc<Schema>]) -> Arc<Schema> {
         }
     }
     // a field missing from some segment is filled with nulls when adapting
-    let field_in_all = |name: &str| schemas.iter().all(|s| s.index_of(name).is_ok());
+    let field_in_all = |name: &str| schemas.iter().all(|s| s.column_with_name(name).is_some());
     let fields = merged
         .into_values()
         .map(|f| {
@@ -599,19 +602,13 @@ fn adapt_batch_to_schema(
     batch: &RecordBatch,
     schema: &Arc<Schema>,
 ) -> Result<RecordBatch, anyhow::Error> {
-    let batch_schema = batch.schema();
+    let columns = columns_by_name(batch);
     let mut cols = Vec::with_capacity(schema.fields().len());
     for field in schema.fields() {
-        match batch_schema.index_of(field.name()) {
-            Ok(idx) => {
-                let col = batch.column(idx);
-                if col.data_type() == field.data_type() {
-                    cols.push(col.clone());
-                } else {
-                    cols.push(cast(col, field.data_type())?);
-                }
-            }
-            Err(_) => cols.push(new_null_array(field.data_type(), batch.num_rows())),
+        match columns.get(field.name().as_str()).copied() {
+            Some(col) if col.data_type() == field.data_type() => cols.push(col.clone()),
+            Some(col) => cols.push(cast(col, field.data_type())?),
+            None => cols.push(new_null_array(field.data_type(), batch.num_rows())),
         }
     }
     Ok(RecordBatch::try_new(schema.clone(), cols)?)
@@ -747,6 +744,36 @@ mod tests {
         assert_eq!(a2.column(2).null_count(), 0);
         assert_eq!(a1.num_rows(), 2);
         assert_eq!(a2.num_rows(), 1);
+    }
+
+    #[test]
+    fn indexed_alignment_preserves_first_match_casts_and_target_metadata() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("value", DataType::Int64, true),
+            Field::new("value", DataType::Int64, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![Some(7), None])),
+                Arc::new(Int64Array::from(vec![8, 9])),
+            ],
+        )
+        .unwrap();
+        let target = Arc::new(Schema::new_with_metadata(
+            vec![
+                Field::new("absent", DataType::Int64, true),
+                Field::new("value", DataType::Utf8, true),
+            ],
+            [("version", "2")],
+        ));
+        let output = adapt_batch_to_schema(&batch, &target).unwrap();
+        assert_eq!(output.schema(), target);
+        assert_eq!(output.column(0).null_count(), 2);
+        assert_eq!(
+            output.column(1).as_ref(),
+            &StringArray::from(vec![Some("7"), None])
+        );
     }
 
     #[test]

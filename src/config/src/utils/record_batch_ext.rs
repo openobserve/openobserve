@@ -353,6 +353,15 @@ fn make_builder(data_type: &DataType, records_len: usize) -> Box<dyn ArrayBuilde
     }
 }
 
+/// Match Arrow's column_by_name by keeping the first column with each name.
+pub fn columns_by_name(batch: &RecordBatch) -> HashMap<&str, &ArrayRef> {
+    let mut columns = HashMap::with_capacity(batch.num_columns());
+    for (field, column) in batch.schema_ref().fields().iter().zip(batch.columns()) {
+        columns.entry(field.name().as_str()).or_insert(column);
+    }
+    columns
+}
+
 pub fn format_recordbatch_by_schema(schema: Arc<Schema>, batch: RecordBatch) -> RecordBatch {
     if schema.fields().is_empty() || schema.fields() == batch.schema().fields() {
         return batch;
@@ -362,21 +371,13 @@ pub fn format_recordbatch_by_schema(schema: Arc<Schema>, batch: RecordBatch) -> 
         return RecordBatch::new_empty(schema);
     }
 
-    let batch_schema = batch.schema();
-    let batch_fields = batch_schema
-        .fields()
-        .iter()
-        .map(|f| (f.name(), f.data_type()))
-        .collect::<HashMap<_, _>>();
-
+    let columns = columns_by_name(&batch);
     let mut cols: Vec<ArrayRef> = Vec::with_capacity(schema.fields().len());
     for field in schema.fields() {
-        match batch_fields.get(field.name()) {
-            Some(data_type) if *data_type == field.data_type() => {
-                cols.push(batch.column_by_name(field.name()).unwrap().clone());
-            }
-            Some(data_type) => {
-                let col = batch.column_by_name(field.name()).unwrap();
+        match columns.get(field.name().as_str()).copied() {
+            Some(col) if col.data_type() == field.data_type() => cols.push(col.clone()),
+            Some(col) => {
+                let data_type = col.data_type();
                 let mut builder = make_builder(field.data_type(), records_len);
                 match field.data_type() {
                     DataType::Utf8 => {
@@ -827,30 +828,25 @@ pub fn merge_record_batches(
     schema: Arc<Schema>,
     record_batches: Vec<RecordBatch>,
 ) -> Result<(Arc<Schema>, RecordBatch), DataFusionError> {
-    // 1. format the record batch by schema (after format all record batch have the same schema)
     let record_batches = record_batches
         .into_iter()
         .map(|batch| format_recordbatch_by_schema(schema.clone(), batch))
         .collect::<Vec<_>>();
 
-    // 2. concatenate all record batches into one single RecordBatch
     let mut concated_record_batch = concat_batches(schema.clone(), record_batches)?;
 
-    // 3. delete all the null columns
     let num_rows = concated_record_batch.num_rows();
-    let mut null_columns = Vec::new();
-    for idx in 0..schema.fields().len() {
-        if concated_record_batch.column(idx).null_count() == num_rows {
-            null_columns.push(idx);
-        }
-    }
-    if !null_columns.is_empty() {
-        for (deleted_num, idx) in null_columns.into_iter().enumerate() {
-            concated_record_batch.remove_column(idx - deleted_num);
-        }
+    // Removing columns individually rebuilds the Arrow schema for each removal.
+    let retained = concated_record_batch
+        .columns()
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, col)| (col.null_count() != num_rows).then_some(idx))
+        .collect::<Vec<_>>();
+    if retained.len() != concated_record_batch.num_columns() {
+        concated_record_batch = concated_record_batch.project(&retained)?;
     }
 
-    // 4. sort concatenated record batch by timestamp col in desc order
     let sorted_batch = sort_record_batch_by_column(
         concated_record_batch,
         TIMESTAMP_COL_NAME,
@@ -3170,7 +3166,61 @@ mod test {
         assert_eq!(col.null_count(), 2);
     }
 
-    // ── merge_record_batches basic coverage ──────────────────────────────
+    #[test]
+    fn indexed_alignment_casts_the_first_matching_column() {
+        let source = Arc::new(Schema::new(vec![
+            Field::new("value", DataType::Int64, false),
+            Field::new("value", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            source,
+            vec![
+                Arc::new(Int64Array::from(vec![42])),
+                Arc::new(StringArray::from(vec!["shadow"])),
+            ],
+        )
+        .unwrap();
+        let target = Arc::new(Schema::new(vec![Field::new("value", DataType::Utf8, true)]));
+        let aligned = format_recordbatch_by_schema(target, batch);
+        assert_eq!(aligned.column(0).as_ref(), &StringArray::from(vec!["42"]));
+    }
+
+    #[test]
+    fn flush_projection_preserves_disjoint_columns_and_metadata() {
+        let schema = Arc::new(Schema::new_with_metadata(
+            vec![
+                Field::new("unused", DataType::Utf8, true),
+                Field::new("b", DataType::Int64, true),
+                Field::new("empty", DataType::Int64, true),
+                Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+                Field::new("a", DataType::Int64, true),
+                Field::new("absent", DataType::Boolean, true),
+            ],
+            [("stream", "traces")],
+        ));
+        let batch = |idx: usize, ts, value| {
+            RecordBatch::try_new(
+                Arc::new(schema.project(&[3, idx]).unwrap()),
+                vec![
+                    Arc::new(Int64Array::from(vec![ts])),
+                    Arc::new(Int64Array::from(vec![value])),
+                ],
+            )
+            .unwrap()
+        };
+        let batches = vec![batch(1, 1, 11), batch(4, 2, 22)];
+        let (projected, merged) = merge_record_batches("test", 0, schema.clone(), batches).unwrap();
+        assert_eq!(*projected, schema.project(&[1, 3, 4]).unwrap());
+        assert_eq!(
+            merged.column(0).as_ref(),
+            &Int64Array::from(vec![None, Some(11)])
+        );
+        assert_eq!(merged.column(1).as_ref(), &Int64Array::from(vec![2, 1]));
+        assert_eq!(
+            merged.column(2).as_ref(),
+            &Int64Array::from(vec![Some(22), None])
+        );
+    }
 
     #[test]
     fn test_merge_record_batches_basic() {
