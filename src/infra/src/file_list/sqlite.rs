@@ -2723,16 +2723,23 @@ mod tests {
     async fn test_query_ids_without_deleted_filter_sqlite() {
         // Test that query_ids no longer filters out deleted records
         let sqlite_list = SqliteFileList::new();
-        let meta = create_test_file_meta();
+        let mut meta = create_test_file_meta();
+        meta.max_ts = meta.min_ts + 1_000_000;
 
         // Add test files
-        let _ = sqlite_list
+        let id = sqlite_list
             .add(
                 "test_account",
-                "org1/logs/sqlite_ids_stream/2021/01/01/00/ids_file.parquet",
+                "files/org1/logs/sqlite_ids_stream/2021/01/01/00/ids_file.parquet",
                 &meta,
             )
-            .await;
+            .await
+            .unwrap();
+        sqlx::query("UPDATE file_list SET deleted = true WHERE id = $1")
+            .bind(id)
+            .execute(&*CLIENT_RW)
+            .await
+            .unwrap();
 
         // Query IDs (should not filter by deleted field)
         let time_range = (meta.min_ts - 1000, meta.max_ts + 1000);
@@ -2742,7 +2749,13 @@ mod tests {
 
         assert!(result.is_ok());
         let ids = result.unwrap();
-        assert!(!ids.is_empty());
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].id, id);
+        let stats = sqlite_list
+            .query_id_stats("org1/logs/sqlite_ids_stream", time_range, time_range.1)
+            .await
+            .unwrap();
+        assert_eq!(stats, Some((1, ids[0].original_size)));
     }
 
     #[tokio::test]
