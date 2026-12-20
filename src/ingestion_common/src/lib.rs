@@ -38,6 +38,7 @@ pub enum SystemJobType {
     SessionReplay,
     AiFactory,
     TelemetryAdvisor,
+    TraceSummary,
 }
 
 impl SystemJobType {
@@ -56,6 +57,7 @@ impl SystemJobType {
             SystemJobType::SessionReplay => "session_replay",
             SystemJobType::AiFactory => "ai_factory",
             SystemJobType::TelemetryAdvisor => "telemetry_advisor",
+            SystemJobType::TraceSummary => "trace_summary",
         }
     }
 }
@@ -987,6 +989,10 @@ mod tests {
         assert_eq!(
             SystemJobType::SessionReplay.as_email_local(),
             "session_replay"
+        );
+        assert_eq!(
+            SystemJobType::TraceSummary.as_email_local(),
+            "trace_summary"
         );
     }
 

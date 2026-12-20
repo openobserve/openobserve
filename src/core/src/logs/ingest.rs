@@ -1864,7 +1864,7 @@ mod tests {
     fn feature_writers_pass_the_rollup_guard_and_sdr_fail_closed() {
         use config::meta::{
             alerts::alert_calibration::DIGEST_STREAM, autoresolve::AUTORESOLVE_RUNS_STREAM,
-            self_reporting::redaction::is_platform_write,
+            self_reporting::redaction::is_platform_write, traces::TRACE_SUMMARY_STREAM,
         };
         for job in [
             SystemJobType::AlertCalibration,
@@ -1872,6 +1872,7 @@ mod tests {
             SystemJobType::AutoObserve,
             SystemJobType::SessionReplay,
             SystemJobType::TelemetryAdvisor,
+            SystemJobType::TraceSummary,
         ] {
             let writer = IngestUser::SystemJob(job);
             assert!(is_internal_writer(&writer, false), "{job:?}");
@@ -1881,6 +1882,7 @@ mod tests {
                 "_o2_autoobserve_health",
                 "_o2_sessionreplay_resources",
                 config::meta::telemetry_advisor::FACTS_STREAM,
+                TRACE_SUMMARY_STREAM,
             ] {
                 assert!(!is_blocked_internal_rollup_write(stream, &writer, false));
                 assert!(is_platform_write(false, true, stream, stream), "{stream}");

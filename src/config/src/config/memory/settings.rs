@@ -43,6 +43,7 @@ pub struct Memory {
     pub metrics: MetricsCache,
     pub queue: MemoryQueue,
     pub self_reporting: SelfReportingBuffer,
+    pub trace_summary: TraceSummaryBuffer,
     #[cfg(feature = "enterprise")]
     pub mcp: McpCache,
     #[cfg(feature = "enterprise")]
@@ -213,6 +214,16 @@ pub struct SelfReportingBuffer {
     pub ratio: u32,
 }
 
+#[derive(Serialize, EnvConfig, Default)]
+pub struct TraceSummaryBuffer {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_TRACE_SUMMARY_BUFFER",
+        default = 1,
+        help = "Share of the memory budget for the ingest-time trace summary coalescing buffer on ingesters: an integer 0-100; 0 disables buffering."
+    )]
+    pub ratio: u32,
+}
+
 #[cfg(feature = "enterprise")]
 #[derive(Serialize, EnvConfig, Default)]
 pub struct McpCache {
@@ -300,6 +311,7 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
         switches: Switches {
             file_cache: memory.file_cache.enabled,
             memory_queue: cfg.common.queue_store == "memory",
+            trace_summary: cfg.common.trace_summary_enabled,
             // The switch is enterprise config, which this crate cannot depend on.
             telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
                 .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
@@ -356,6 +368,7 @@ fn consumer_setting(
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
         MemoryConsumer::SelfReporting => memory.self_reporting.ratio,
+        MemoryConsumer::TraceSummaryBuffer => memory.trace_summary.ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
         #[cfg(feature = "enterprise")]
@@ -612,6 +625,7 @@ mod tests {
             (IndexResultCache, "0"),
             (MemoryQueue, "1"),
             (SelfReporting, "5"),
+            (TraceSummaryBuffer, "1"),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, "1"),
             #[cfg(feature = "enterprise")]

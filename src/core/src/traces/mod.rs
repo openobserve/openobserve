@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod trace_summary;
+
 use std::{
     collections::{HashMap, HashSet},
     io::Error,
@@ -1886,6 +1888,7 @@ async fn write_traces_by_stream(
     user_email: &str,
     partial_success: &mut ExportTracePartialSuccess,
 ) -> Result<(), Error> {
+    let _write_guard = trace_summary::admit_trace_write().await?;
     for (traces_stream_name, (json_data, fn_num)) in json_data_by_stream {
         // only a pipeline destination can fail here; the request's own stream is checked on entry
         if let Err(e) =
@@ -2037,9 +2040,14 @@ async fn write_traces(
     // End get stream alert
 
     // Start check for schema
-    let has_uds = infra::schema::get_settings(org_id, stream_name, StreamType::Traces)
-        .await
+    let stream_settings =
+        infra::schema::get_settings(org_id, stream_name, StreamType::Traces).await;
+    let has_uds = stream_settings
+        .as_ref()
         .is_some_and(|settings| !settings.defined_schema_fields.is_empty());
+    let is_llm_stream = stream_settings
+        .as_ref()
+        .is_some_and(|settings| settings.is_llm_stream);
     // traces write every batch with the whole stream schema, so the batch subset is not needed
     check_batch_schema(
         org_id,
@@ -2087,6 +2095,18 @@ async fn write_traces(
             .inc();
         log::error!("[TRACE_TIME_INDEX] failed to write index for {org_id}/{stream_name}: {e}");
     }
+    let summary_rows = if cfg.common.trace_summary_enabled
+        && (is_llm_stream || trace_summary::schema_has_qualifying_field(&record_schema))
+    {
+        if trace_summary::can_admit() {
+            trace_summary::aggregate_trace_summary_rows(stream_name, &json_data, is_llm_stream)
+        } else {
+            trace_summary::record_batch_drop(org_id, stream_name, &json_data);
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
 
     let mut data_buf: HashMap<String, SchemaRecords> = HashMap::new();
     let mut partition_memo = PartitionMemo::new(&partition_keys, partition_time_level);
@@ -2163,6 +2183,10 @@ async fn write_traces(
         log::error!("[TRACES] Error while writing traces: org_id: {org_id}, error: {e}");
         std::io::Error::other(e)
     })?;
+
+    if !summary_rows.is_empty() {
+        trace_summary::enqueue(org_id, summary_rows);
+    }
 
     if let Some(split) = mute_split {
         split.spawn();

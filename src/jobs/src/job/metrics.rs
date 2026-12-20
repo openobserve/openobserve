@@ -339,6 +339,9 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
             .with_label_values(&[infra::queue::memory::BACKEND_LABEL])
             .get() as usize,
         MemoryConsumer::SelfReporting => metrics::SELF_REPORTING_BUFFER_BYTES.get() as usize,
+        MemoryConsumer::TraceSummaryBuffer => {
+            openobserve_core::traces::trace_summary::buffer_used_bytes()
+        }
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => {
             openobserve_core::mcp_oauth::metadata_doc::used_bytes()

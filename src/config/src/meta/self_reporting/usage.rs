@@ -91,6 +91,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
         || stream_name.starts_with(crate::meta::autoobserve::AUTOOBSERVE_STREAM_PREFIX)
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
+        || stream_name == crate::meta::traces::TRACE_SUMMARY_STREAM
         || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
         || crate::meta::telemetry_advisor::is_advisor_stream(stream_name)
 }
@@ -1906,6 +1907,12 @@ mod tests {
         assert!(is_internal_rollup_stream("_o2_service_graph"));
         assert!(is_internal_rollup_stream("_o2_db_stats"));
         assert!(is_internal_rollup_stream("_o2_dep_stats"));
+        assert!(is_internal_rollup_stream(
+            crate::meta::traces::TRACE_SUMMARY_STREAM
+        ));
+        assert!(is_feature_writer_stream(
+            crate::meta::traces::TRACE_SUMMARY_STREAM
+        ));
         assert!(is_internal_rollup_stream("_agent_signals"));
 
         // Ordinary user streams are not — including underscore-prefixed names

@@ -572,6 +572,30 @@ mod tests {
     }
 
     #[test]
+    fn the_trace_summary_writer_reaches_only_its_log_stream_as_usage() {
+        use config::meta::traces::TRACE_SUMMARY_STREAM as stream;
+        let writer = Some(FeatureWriter::TraceSummary);
+        let ok = writer_req("demo-org", StreamType::Logs, stream, IngestionType::Usage);
+        let (org, user, _) = resolve_caller(writer, None, Some("demo-org"), &ok).unwrap();
+        assert_eq!(org, "demo-org");
+        assert_eq!(user, IngestUser::SystemJob(SystemJobType::TraceSummary));
+        let denied = [
+            writer_req("demo-org", StreamType::Logs, stream, IngestionType::Json),
+            writer_req("demo-org", StreamType::Traces, stream, IngestionType::Usage),
+            writer_req(
+                "demo-org",
+                StreamType::Logs,
+                "default",
+                IngestionType::Usage,
+            ),
+            writer_req("other", StreamType::Logs, stream, IngestionType::Usage),
+        ];
+        for req in denied {
+            assert!(resolve_caller(writer, None, Some("demo-org"), &req).is_err());
+        }
+    }
+
+    #[test]
     fn the_autoobserve_writer_reaches_only_autoobserve_streams_in_meta() {
         let writer = Some(FeatureWriter::AutoObserve);
         let meta = config::META_ORG_ID;

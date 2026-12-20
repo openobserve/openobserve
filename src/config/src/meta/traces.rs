@@ -17,6 +17,9 @@ use std::sync::LazyLock;
 
 use arrow_schema::{DataType, Field};
 
+/// Feature-owned ingest-time rollup of LLM/session traces, one partial row per (trace, hour).
+pub const TRACE_SUMMARY_STREAM: &str = "_o2_trace_summary";
+
 /// Sentinel column whose presence indicates the new `gen_ai_*` schema.
 pub const GEN_AI_SENTINEL_COLUMN: &str = "gen_ai_usage_input_tokens";
 

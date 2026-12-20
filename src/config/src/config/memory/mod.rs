@@ -42,6 +42,7 @@ pub enum MemoryConsumer {
     IndexResultCache,
     MemoryQueue,
     SelfReporting,
+    TraceSummaryBuffer,
     #[cfg(feature = "enterprise")]
     McpClientMetadataCache,
     #[cfg(feature = "enterprise")]
@@ -54,7 +55,7 @@ pub enum MemoryConsumer {
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + 4 * cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 13 + 4 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -67,6 +68,7 @@ impl MemoryConsumer {
         MemoryConsumer::IndexResultCache,
         MemoryConsumer::MemoryQueue,
         MemoryConsumer::SelfReporting,
+        MemoryConsumer::TraceSummaryBuffer,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache,
         #[cfg(feature = "enterprise")]
@@ -165,6 +167,12 @@ impl MemoryConsumer {
                 ratio_env: "ZO_MEMORY_RATIO_SELF_REPORTING",
                 ..spec
             },
+            MemoryConsumer::TraceSummaryBuffer => ConsumerSpec {
+                name: "trace_summary_buffer",
+                enabled_on: EnabledOn::TraceSummarySwitch,
+                ratio_env: "ZO_MEMORY_RATIO_TRACE_SUMMARY_BUFFER",
+                ..spec
+            },
             #[cfg(feature = "enterprise")]
             MemoryConsumer::McpClientMetadataCache => ConsumerSpec {
                 name: "mcp_client_metadata_cache",
@@ -246,6 +254,7 @@ pub enum EnabledOn {
     FileMemoryCacheSwitch,
     /// `ZO_QUEUE_STORE=memory`, which only local mode allows.
     MemoryQueueSwitch,
+    TraceSummarySwitch,
     /// Every node role, routers included.
     AnyNode,
     /// `O2_TELEMETRY_ADVISOR_ENABLED`, on the scheduler and querier nodes that sample.
@@ -272,6 +281,7 @@ impl EnabledOn {
                 switches.file_cache && (roles.querier || roles.scheduler)
             }
             EnabledOn::MemoryQueueSwitch => switches.memory_queue,
+            EnabledOn::TraceSummarySwitch => switches.trace_summary && roles.ingester,
             EnabledOn::AnyNode => true,
             #[cfg(feature = "enterprise")]
             EnabledOn::TelemetryAdvisorSwitch => {
@@ -290,6 +300,7 @@ impl EnabledOn {
 pub struct Switches {
     pub file_cache: bool,
     pub memory_queue: bool,
+    pub trace_summary: bool,
     pub telemetry_advisor: bool,
     /// The AutoObserve listener runs on this node; only an enterprise consumer reads it.
     pub autoobserve_listener: bool,
@@ -768,6 +779,8 @@ mod tests {
     const MCP: u128 = cfg!(feature = "enterprise") as u128;
     // The self-reporting buffer's default ratio, enabled on every node.
     const SR: u128 = 5;
+    // The trace summary coalescing buffer's default ratio, enabled on ingesters.
+    const TS: u128 = 1;
     const ROLE_SETS: [&str; 9] = [
         "querier",
         "ingester",
@@ -843,9 +856,23 @@ mod tests {
         assert_eq!(quota(&querier, BloomFooterCache), share(1, 102 + SR + MCP));
         assert_eq!(quota(&querier, MemTable), 0);
 
-        let ingester = allocate(&inputs("ingester", 16 * GB)).unwrap();
-        assert_eq!(quota(&ingester, MemTable), share(80, 130 + SR + MCP));
-        assert_eq!(quota(&ingester, DataFusionPool), share(50, 130 + SR + MCP));
+        let mut case = inputs("ingester", 16 * GB);
+        let disabled = allocate(&case).unwrap();
+        assert_eq!(quota(&disabled, TraceSummaryBuffer), 0);
+        assert_eq!(quota(&disabled, DataFusionPool), share(50, 130 + SR + MCP));
+
+        case.switches.trace_summary = true;
+        let ingester = allocate(&case).unwrap();
+        assert_eq!(quota(&ingester, MemTable), share(80, 130 + SR + TS + MCP));
+        assert_eq!(
+            quota(&ingester, DataFusionPool),
+            share(50, 130 + SR + TS + MCP)
+        );
+        assert_eq!(
+            quota(&ingester, TraceSummaryBuffer),
+            share(TS, 130 + SR + TS + MCP)
+        );
+        assert_eq!(quota(&querier, TraceSummaryBuffer), 0);
     }
 
     #[test]
@@ -860,6 +887,7 @@ mod tests {
                 case.switches = Switches {
                     file_cache: switch,
                     memory_queue: switch,
+                    trace_summary: switch,
                     telemetry_advisor: switch,
                     autoobserve_listener: switch,
                     service_versions: switch,
@@ -925,6 +953,13 @@ mod tests {
         for (node_role, expected) in cases {
             let allocation = allocate(&inputs(node_role, 16 * GB)).unwrap();
             assert_eq!(enabled(&allocation), expected, "{node_role}");
+            let mut summaries = inputs(node_role, 16 * GB);
+            summaries.switches.trace_summary = true;
+            assert_eq!(
+                quota(&allocate(&summaries).unwrap(), TraceSummaryBuffer) > 0,
+                summaries.roles.ingester,
+                "{node_role}"
+            );
             #[cfg(feature = "enterprise")]
             {
                 let mut versions = inputs(node_role, 16 * GB);
@@ -1252,6 +1287,7 @@ mod tests {
             (IndexResultCache, 0, 0, Scope::Process, false, ""),
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
             (SelfReporting, 0, 0, Scope::Process, true, ""),
+            (TraceSummaryBuffer, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]

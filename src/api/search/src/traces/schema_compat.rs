@@ -83,10 +83,102 @@ pub(super) struct StreamLlmLayout {
     pub(super) has_operation_name: bool,
 }
 
-/// Decide which schema generation an Arrow schema belongs to.
-///
-/// Returns `true` when the new `gen_ai_*` columns are present (i.e. the stream
-/// was ingested after PR #11626), `false` for legacy `_o2_llm` streams.
+/// SQL must omit optional columns absent from the source schema.
+#[derive(Debug, Clone)]
+pub(super) struct ValidatedLlmSchema {
+    pub(super) has_gen_ai: bool,
+    pub(super) columns: LlmColumns,
+    pub(super) session_id_columns: Vec<String>,
+    pub(super) has_input_messages: bool,
+    pub(super) has_output_messages: bool,
+    pub(super) has_total_tokens: bool,
+    pub(super) has_cache_read_input_tokens: bool,
+    pub(super) has_cache_creation_input_tokens: bool,
+    pub(super) has_cost_cache_read_input: bool,
+    pub(super) has_cost_cache_creation_input: bool,
+    pub(super) has_cost_estimated_without_cache: bool,
+    pub(super) has_cost_cache_read_savings: bool,
+    pub(super) has_cost_net_cache_impact: bool,
+    /// `gen_ai_usage_cost_status` exists (ingest marks unpriced / approximate spans).
+    pub(super) has_cost_status: bool,
+    /// New schema with `gen_ai_operation_name`, so usage totals sum only LLM-call spans.
+    pub(super) has_operation_name: bool,
+}
+
+impl ValidatedLlmSchema {
+    /// Scalar unpriced-token sum; zero when the stream predates the cost marker.
+    pub(super) fn unpriced_tokens_select(&self) -> String {
+        if !self.has_gen_ai || !self.has_cost_status {
+            return "0 as gen_ai_unpriced_tokens".to_string();
+        }
+        let tokens = if self.has_total_tokens {
+            "gen_ai_usage_total_tokens"
+        } else {
+            "COALESCE(gen_ai_usage_input_tokens, 0) + COALESCE(gen_ai_usage_output_tokens, 0)"
+        };
+        format!(
+            "COALESCE(sum(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN {tokens} ELSE 0 END), 0) as gen_ai_unpriced_tokens"
+        )
+    }
+
+    /// Per-row unpriced token sum and unpriced model list; zero / absent when the stream
+    /// predates the cost marker.
+    pub(super) fn unpriced_selects(&self) -> String {
+        let tokens = self.unpriced_tokens_select();
+        if !self.has_gen_ai || !self.has_cost_status {
+            return tokens;
+        }
+        format!(
+            "{tokens}, \
+             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_usage_cost_status = 'unpriced' \
+             AND gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_unpriced_models"
+        )
+    }
+
+    /// Without a cached schema, only required columns are safe to reference.
+    pub(super) fn fallback(has_gen_ai: bool) -> Self {
+        let columns = if has_gen_ai {
+            LlmColumns::current()
+        } else {
+            LlmColumns::legacy()
+        };
+        Self {
+            has_gen_ai,
+            columns,
+            session_id_columns: vec![columns.session_id.to_string()],
+            has_input_messages: false,
+            has_output_messages: false,
+            has_total_tokens: false,
+            has_cache_read_input_tokens: false,
+            has_cache_creation_input_tokens: false,
+            has_cost_cache_read_input: false,
+            has_cost_cache_creation_input: false,
+            has_cost_estimated_without_cache: false,
+            has_cost_cache_read_savings: false,
+            has_cost_net_cache_impact: false,
+            has_cost_status: false,
+            has_operation_name: false,
+        }
+    }
+}
+
+/// Error returned when a required LLM field is missing from the stream schema.
+#[derive(Debug)]
+pub(super) struct LlmSchemaError {
+    pub field_name: &'static str,
+    pub stream_name: String,
+}
+
+impl fmt::Display for LlmSchemaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Missing required LLM field '{}' in stream '{}'",
+            self.field_name, self.stream_name
+        )
+    }
+}
+
 pub(super) fn has_gen_ai_fields(schema: &Schema) -> bool {
     schema.field_with_name(GEN_AI_SENTINEL_COLUMN).is_ok()
 }
@@ -144,67 +236,6 @@ pub(super) fn usage_sum_expr(column: &str, has_operation_name: bool) -> String {
     }
 }
 
-/// Validated schema metadata for an LLM trace stream.
-///
-/// Produced by [`validate_llm_schema`], this struct carries:
-/// - the schema generation (gen_ai vs legacy)
-/// - the column-name layout (session_id, user_id)
-/// - which optional fields are actually present
-///
-/// Callers use this to build SQL queries that reference only columns that
-/// truly exist, and to decide whether to omit optional fields from the
-/// API response.
-#[derive(Debug, Clone)]
-pub(super) struct ValidatedLlmSchema {
-    pub(super) has_gen_ai: bool,
-    pub(super) columns: LlmColumns,
-    pub(super) has_input_messages: bool,
-    pub(super) has_output_messages: bool,
-    pub(super) has_total_tokens: bool,
-    pub(super) has_cache_read_input_tokens: bool,
-    pub(super) has_cache_creation_input_tokens: bool,
-    pub(super) has_cost_cache_read_input: bool,
-    pub(super) has_cost_cache_creation_input: bool,
-    pub(super) has_cost_estimated_without_cache: bool,
-    pub(super) has_cost_cache_read_savings: bool,
-    pub(super) has_cost_net_cache_impact: bool,
-    /// `gen_ai_usage_cost_status` exists (ingest marks unpriced / approximate spans).
-    pub(super) has_cost_status: bool,
-    /// New schema with `gen_ai_operation_name`, so usage totals sum only LLM-call spans.
-    pub(super) has_operation_name: bool,
-}
-
-impl ValidatedLlmSchema {
-    /// Scalar unpriced-token sum; zero when the stream predates the cost marker.
-    pub(super) fn unpriced_tokens_select(&self) -> String {
-        if !self.has_gen_ai || !self.has_cost_status {
-            return "0 as gen_ai_unpriced_tokens".to_string();
-        }
-        let tokens = if self.has_total_tokens {
-            "gen_ai_usage_total_tokens"
-        } else {
-            "COALESCE(gen_ai_usage_input_tokens, 0) + COALESCE(gen_ai_usage_output_tokens, 0)"
-        };
-        format!(
-            "COALESCE(sum(CASE WHEN gen_ai_usage_cost_status = 'unpriced' THEN {tokens} ELSE 0 END), 0) as gen_ai_unpriced_tokens"
-        )
-    }
-
-    /// Per-row unpriced token sum and unpriced model list; zero / absent when the stream
-    /// predates the cost marker.
-    pub(super) fn unpriced_selects(&self) -> String {
-        let tokens = self.unpriced_tokens_select();
-        if !self.has_gen_ai || !self.has_cost_status {
-            return tokens;
-        }
-        format!(
-            "{tokens}, \
-             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_usage_cost_status = 'unpriced' \
-             AND gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_unpriced_models"
-        )
-    }
-}
-
 /// Reads the per-row unpriced fields [`ValidatedLlmSchema::unpriced_selects`] adds.
 pub(super) fn parse_unpriced(item: &config::utils::json::Value) -> (i64, Vec<String>) {
     let tokens = item
@@ -220,52 +251,6 @@ pub(super) fn parse_unpriced(item: &config::utils::json::Value) -> (i64, Vec<Str
         })
         .unwrap_or_default();
     (tokens, models)
-}
-
-impl ValidatedLlmSchema {
-    /// Create a default fallback when no cached schema is available.
-    ///
-    /// Assumes required fields are present (the stream was marked LLM) and
-    /// marks optional fields as absent to avoid referencing unknown columns.
-    pub(super) fn fallback(has_gen_ai: bool) -> Self {
-        Self {
-            has_gen_ai,
-            columns: if has_gen_ai {
-                LlmColumns::current()
-            } else {
-                LlmColumns::legacy()
-            },
-            has_input_messages: false,
-            has_output_messages: false,
-            has_total_tokens: false,
-            has_cache_read_input_tokens: false,
-            has_cache_creation_input_tokens: false,
-            has_cost_cache_read_input: false,
-            has_cost_cache_creation_input: false,
-            has_cost_estimated_without_cache: false,
-            has_cost_cache_read_savings: false,
-            has_cost_net_cache_impact: false,
-            has_cost_status: false,
-            has_operation_name: false,
-        }
-    }
-}
-
-/// Error returned when a required LLM field is missing from the stream schema.
-#[derive(Debug)]
-pub(super) struct LlmSchemaError {
-    pub field_name: &'static str,
-    pub stream_name: String,
-}
-
-impl fmt::Display for LlmSchemaError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "Missing required LLM field '{}' in stream '{}'",
-            self.field_name, self.stream_name
-        )
-    }
 }
 
 /// Validate that an LLM stream's schema has all required fields.
@@ -311,13 +296,17 @@ pub(super) fn validate_llm_schema(
     let has_cost_net_cache_impact =
         has_gen_ai && schema.field_with_name(optional_fields[9]).is_ok();
 
+    let columns = if has_gen_ai {
+        LlmColumns::current()
+    } else {
+        LlmColumns::legacy()
+    };
+    let mut session_id_columns = config::meta::traces::session::session_id_columns(schema);
+    session_id_columns.sort_by_key(|column| column != columns.session_id);
     Ok(ValidatedLlmSchema {
         has_gen_ai,
-        columns: if has_gen_ai {
-            LlmColumns::current()
-        } else {
-            LlmColumns::legacy()
-        },
+        columns,
+        session_id_columns,
         has_input_messages,
         has_output_messages,
         has_total_tokens,

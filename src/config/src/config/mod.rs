@@ -2612,6 +2612,12 @@ pub struct Common {
         help = "Complete trace list summaries from the trace time index; off keeps the per-partition aggregates"
     )]
     pub trace_list_time_index_enabled: bool,
+    #[env_config(
+        name = "ZO_TRACE_SUMMARY_ENABLED",
+        default = false,
+        help = "Opt in to _o2_trace_summary writes and session reads pending cluster-wide drop tracking, source-trace deletion cleanup, and unmarked cross-batch child span handling. Keyset pagination is always enabled."
+    )]
+    pub trace_summary_enabled: bool,
     #[env_config(name = "OTEL_OTLP_HTTP_ENDPOINT", default = "")]
     pub otel_otlp_url: String,
     #[env_config(name = "OTEL_OTLP_GRPC_ENDPOINT", default = "")]

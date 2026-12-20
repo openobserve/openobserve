@@ -27,6 +27,7 @@ use config::{
         service_identity::SERVICE_SIGNALS_STREAM_PREFIX,
         stream::{SESSION_REPLAY_RESOURCES_STREAM, StreamType},
         telemetry_advisor::is_advisor_stream,
+        traces::TRACE_SUMMARY_STREAM,
     },
     utils::base64,
 };
@@ -73,10 +74,11 @@ pub enum FeatureWriter {
     SessionReplay,
     AiFactory,
     TelemetryAdvisor,
+    TraceSummary,
 }
 
 impl FeatureWriter {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::AlertCalibration,
         Self::AutoResolve,
         Self::AutoObserve,
@@ -84,6 +86,7 @@ impl FeatureWriter {
         Self::SessionReplay,
         Self::AiFactory,
         Self::TelemetryAdvisor,
+        Self::TraceSummary,
     ];
 
     pub fn from_token_name(name: &str) -> Option<Self> {
@@ -99,6 +102,7 @@ impl FeatureWriter {
             Self::SessionReplay => "_o2_sessionreplay_resources",
             Self::AiFactory => "_o2_ai_factory",
             Self::TelemetryAdvisor => "_o2_telemetry_advisor",
+            Self::TraceSummary => "_o2_trace_summary",
         }
     }
 
@@ -110,7 +114,8 @@ impl FeatureWriter {
             | Self::ServiceSignals
             | Self::SessionReplay
             | Self::AiFactory
-            | Self::TelemetryAdvisor => org,
+            | Self::TelemetryAdvisor
+            | Self::TraceSummary => org,
             Self::AutoObserve => META_ORG_ID,
         }
     }
@@ -124,6 +129,7 @@ impl FeatureWriter {
             Self::SessionReplay => stream == SESSION_REPLAY_RESOURCES_STREAM,
             Self::AiFactory => is_ai_factory_stream(stream),
             Self::TelemetryAdvisor => is_advisor_stream(stream),
+            Self::TraceSummary => stream == TRACE_SUMMARY_STREAM,
         }
     }
 
@@ -135,7 +141,8 @@ impl FeatureWriter {
             | Self::AutoObserve
             | Self::SessionReplay
             | Self::AiFactory
-            | Self::TelemetryAdvisor => &[StreamType::Logs],
+            | Self::TelemetryAdvisor
+            | Self::TraceSummary => &[StreamType::Logs],
             Self::ServiceSignals => &[StreamType::Logs, StreamType::Metrics],
         }
     }
@@ -148,7 +155,7 @@ impl FeatureWriter {
             | Self::ServiceSignals
             | Self::AiFactory
             | Self::TelemetryAdvisor => cluster_rpc::IngestionType::Json,
-            Self::AutoResolve | Self::AutoObserve | Self::SessionReplay => {
+            Self::AutoResolve | Self::AutoObserve | Self::SessionReplay | Self::TraceSummary => {
                 cluster_rpc::IngestionType::Usage
             }
         }
@@ -163,6 +170,7 @@ impl FeatureWriter {
             Self::SessionReplay => SystemJobType::SessionReplay,
             Self::AiFactory => SystemJobType::AiFactory,
             Self::TelemetryAdvisor => SystemJobType::TelemetryAdvisor,
+            Self::TraceSummary => SystemJobType::TraceSummary,
         }
     }
 
@@ -193,6 +201,7 @@ impl FeatureWriter {
             Self::SessionReplay => "Session Replay",
             Self::AiFactory => "AI Factory",
             Self::TelemetryAdvisor => "Telemetry Advisor",
+            Self::TraceSummary => "Trace Summary",
         }
     }
 
@@ -567,6 +576,17 @@ pub(crate) mod tests {
         assert!(!TelemetryAdvisor.allows("_o2_advisor_facts_x"));
         assert_eq!(TelemetryAdvisor.token_name(), "_o2_telemetry_advisor");
         assert_eq!(TelemetryAdvisor.token_org("demo-org"), "demo-org");
+        assert!(TraceSummary.allows(TRACE_SUMMARY_STREAM));
+        assert!(!TraceSummary.allows("default"));
+        assert!(!TraceSummary.allows(DIGEST_STREAM));
+        assert!(!AlertCalibration.allows(TRACE_SUMMARY_STREAM));
+        assert_eq!(TraceSummary.token_name(), "_o2_trace_summary");
+        assert_eq!(TraceSummary.token_org("demo-org"), "demo-org");
+        assert_eq!(TraceSummary.stream_types(), &[StreamType::Logs]);
+        assert_eq!(
+            TraceSummary.ingestion_type(),
+            cluster_rpc::IngestionType::Usage
+        );
         for writer in FeatureWriter::ALL {
             assert_eq!(
                 FeatureWriter::from_token_name(writer.token_name()),
@@ -720,6 +740,29 @@ pub(crate) mod tests {
         assert_eq!(credentials, "session_replay@system.local:o2oi_r");
         assert_eq!(org, "demo-org");
         assert_eq!(body.stream_name, SESSION_REPLAY_RESOURCES_STREAM);
+        assert_eq!(
+            body.ingestion_type,
+            Some(cluster_rpc::IngestionType::Usage as i32)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_trace_summary_write_sends_usage_rows_to_its_stream_with_its_credential() {
+        let transport = RecordingTransport::answering(200);
+        let token = WriterToken::for_tests(FeatureWriter::TraceSummary, "demo-org", "o2oi_ts");
+        write(&transport, &token, TRACE_SUMMARY_STREAM, b"[]".to_vec())
+            .await
+            .unwrap();
+        let err = write(&transport, &token, "default", b"[]".to_vec())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, WriteError::OutOfScope(_)), "{err:?}");
+        let sent = transport.credentials();
+        assert_eq!(sent.len(), 1);
+        let (credentials, org, body) = &sent[0];
+        assert_eq!(credentials, "trace_summary@system.local:o2oi_ts");
+        assert_eq!(org, "demo-org");
+        assert_eq!(body.stream_name, TRACE_SUMMARY_STREAM);
         assert_eq!(
             body.ingestion_type,
             Some(cluster_rpc::IngestionType::Usage as i32)

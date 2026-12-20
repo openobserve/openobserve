@@ -19,15 +19,22 @@ use config::{
     meta::{
         search::{PaginatedResponse, Request},
         stream::StreamType,
+        traces::TRACE_SUMMARY_STREAM,
     },
     metrics,
-    utils::json,
+    utils::{base64, json, time::now_micros},
 };
 use hashbrown::{HashMap, HashSet};
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::{auth::UserEmail, traces};
+use openobserve_core::{
+    auth::UserEmail,
+    traces::{
+        self,
+        session::{extract_first_user_message, extract_last_user_message, truncate_message},
+    },
+};
 use search_service::input::{CacheMode, RangeLimit, SearchInput};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 
 use crate::{
@@ -42,12 +49,22 @@ use crate::{
 const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
 /// Caps inline `trace_id IN (...)` so large pages fall back instead of bloating SQL parsing.
 const SUMMARY_TRACE_ID_LIMIT: usize = 1000;
-const MAX_JSON_DEPTH: usize = 16;
 
-/// Session-list pagination deliberately avoids an exact count query because
-/// counting every distinct session is more expensive than fetching one page.
-/// `total` is therefore a lower bound while `has_more` is true, and becomes
-/// exact on the final page.
+const MAX_SESSION_CURSOR_LEN: usize = 4096;
+const MAX_SESSION_CURSOR_ID_LEN: usize = 2048;
+const SUMMARY_CURSOR_ERROR: &str = "Invalid cursor: summary unavailable, restart from page 1";
+
+const AGENT_SPAN: &str = "gen_ai_operation_name = 'invoke_agent'";
+
+/// Hard cap on the list search `keyword`, in characters. Longer input is
+/// truncated, never rejected; the UI applies the same cap before sending.
+const SESSION_SEARCH_MAX_LEN: usize = 256;
+
+const FIRST_MESSAGE_LEN: usize = traces::trace_summary::FIRST_INPUT_PREVIEW_MAX_CHARS;
+const SESSION_TITLE_LEN: usize = 60;
+
+/// Lower bound on offset pages (exact on the final offset page); 0 on cursor pages where
+/// prior rows are uncounted.
 #[derive(Serialize, utoipa::ToSchema)]
 struct LatestSessionsResponse {
     took: usize,
@@ -61,6 +78,115 @@ struct LatestSessionsResponse {
     #[serde(skip_serializing_if = "String::is_empty")]
     function_error: String,
     has_more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionCursor {
+    src: SessionsListSource,
+    t: i64,
+    s: String,
+}
+
+impl SessionCursor {
+    async fn resolve_page<T>(
+        source: Option<SessionsListSource>,
+        summary: impl std::future::Future<Output = Option<T>>,
+    ) -> Result<Option<T>, &'static str> {
+        if source == Some(SessionsListSource::Raw) {
+            return Ok(None);
+        }
+        match summary.await {
+            None if source == Some(SessionsListSource::Rollup) => Err(SUMMARY_CURSOR_ERROR),
+            page => Ok(page),
+        }
+    }
+
+    fn encode_bounded(&self) -> Option<String> {
+        if self.t < 0 || self.s.is_empty() || self.s.len() > MAX_SESSION_CURSOR_ID_LEN {
+            return None;
+        }
+        let payload = serde_json::to_vec(self).ok()?;
+        let encoded = base64::encode_url_no_pad(&payload);
+        (encoded.len() <= MAX_SESSION_CURSOR_LEN).then_some(encoded)
+    }
+
+    fn decode(raw: &str) -> Result<Self, String> {
+        if raw.is_empty() || raw.len() > MAX_SESSION_CURSOR_LEN {
+            return Err("Invalid cursor: length out of bounds".to_string());
+        }
+        let bytes = base64::decode_url_no_pad(raw)
+            .map_err(|_| "Invalid cursor: malformed base64url encoding".to_string())?;
+        // Serde also accepts positional arrays for structs, but cursors require named fields.
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "Invalid cursor: malformed JSON payload".to_string())?;
+        if !value["src"].is_string() {
+            return Err("Invalid cursor: expected a JSON object with a source".to_string());
+        }
+        let cursor: Self = serde_json::from_value(value)
+            .map_err(|_| "Invalid cursor: malformed JSON payload".to_string())?;
+        if cursor.t < 0 || cursor.s.is_empty() || cursor.s.len() > MAX_SESSION_CURSOR_ID_LEN {
+            return Err("Invalid cursor: payload out of bounds".to_string());
+        }
+        Ok(cursor)
+    }
+
+    fn from_query(query: &HashMap<String, String>) -> Result<Option<Self>, String> {
+        query.get("cursor").map(|raw| Self::decode(raw)).transpose()
+    }
+
+    fn having_predicate(&self, last_event_expr: &str) -> String {
+        let quoted_session = config::utils::sql::quote_sql_string(&self.s);
+        format!(
+            "({last_event_expr} < {} OR ({last_event_expr} = {} AND session_id < {quoted_session}))",
+            self.t, self.t
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum SessionsListSource {
+    #[serde(rename = "s")]
+    Rollup,
+    #[serde(rename = "r")]
+    Raw,
+}
+
+struct RollupEligibility<'a> {
+    trace_summary_enabled: bool,
+    filter: &'a str,
+    search: &'a LatestSessionSearch,
+    has_harness_patterns: bool,
+    has_local_drops: bool,
+    stats_loaded: bool,
+    rollup_exists: bool,
+    rollup_doc_time_min: Option<i64>,
+    start_time: i64,
+    end_time: i64,
+    now_us: i64,
+}
+
+struct RollupSessionsRequest<'a> {
+    org_id: &'a str,
+    stream_name: &'a str,
+    filter: &'a str,
+    search: &'a LatestSessionSearch,
+    sort: LatestSessionSort,
+    validated: &'a super::schema_compat::ValidatedLlmSchema,
+    cursor: Option<&'a SessionCursor>,
+    from: i64,
+    size: i64,
+    start_time: i64,
+    end_time: i64,
+    timeout: i64,
+    cache: CacheMode,
+    trace_id: &'a str,
+    caller_user_id: &'a str,
+    user_id: Option<&'a str>,
+    range_error: &'a str,
+    started: std::time::Instant,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -104,10 +230,180 @@ impl SessionDetailsMessages {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum UserMessagePick {
-    First,
-    Last,
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct LatestSessionSearch {
+    pub(super) keyword: Option<String>,
+    pub(super) user_id: Option<String>,
+}
+
+impl LatestSessionSearch {
+    fn from_query(query: &HashMap<String, String>) -> Self {
+        Self {
+            keyword: normalize_session_search_term(query.get("keyword")),
+            user_id: normalize_session_search_term(query.get("user_id")),
+        }
+    }
+
+    /// Each holds on some span of the session, not necessarily the same one.
+    fn predicates(&self, validated: &super::schema_compat::ValidatedLlmSchema) -> Vec<String> {
+        let user_col = validated.columns.user_id;
+        let keyword = self.keyword.as_deref().map(|keyword| {
+            let user = session_search_predicate(user_col, keyword);
+            match message_search_predicate(validated, keyword) {
+                Some(messages) => format!("({user} OR {messages})"),
+                None => format!("({user})"),
+            }
+        });
+        let user = self.user_id.as_deref().map(|user| {
+            format!(
+                "{user_col} = {}",
+                config::utils::sql::quote_sql_string(user)
+            )
+        });
+        keyword.into_iter().chain(user).collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LatestSessionSortField {
+    EndTime,
+    UserId,
+    TraceCount,
+    Duration,
+    TotalTokens,
+    Cost,
+    Status,
+}
+
+impl LatestSessionSortField {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "end_time" => Ok(Self::EndTime),
+            "user_id" => Ok(Self::UserId),
+            "trace_count" => Ok(Self::TraceCount),
+            "duration" => Ok(Self::Duration),
+            "gen_ai_usage_total_tokens" => Ok(Self::TotalTokens),
+            "gen_ai_usage_cost" => Ok(Self::Cost),
+            "status" => Ok(Self::Status),
+            _ => Err(format!(
+                "Invalid sort_by field: '{value}'. Valid fields are: end_time, user_id, \
+                 trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status"
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LatestSessionSortOrder {
+    Asc,
+    Desc,
+}
+
+impl LatestSessionSortOrder {
+    fn parse(value: &str) -> Result<Self, String> {
+        match value.to_ascii_lowercase().as_str() {
+            "asc" => Ok(Self::Asc),
+            "desc" => Ok(Self::Desc),
+            _ => Err(format!(
+                "Invalid sort_order: '{value}'. Valid values are: asc, desc"
+            )),
+        }
+    }
+
+    const fn sql(self) -> &'static str {
+        match self {
+            Self::Asc => "ASC",
+            Self::Desc => "DESC",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LatestSessionSort {
+    field: LatestSessionSortField,
+    order: LatestSessionSortOrder,
+}
+
+impl LatestSessionSort {
+    fn from_query(query: &HashMap<String, String>) -> Result<Self, String> {
+        let field = query
+            .get("sort_by")
+            .map(|value| LatestSessionSortField::parse(value))
+            .transpose()?
+            .unwrap_or(LatestSessionSortField::EndTime);
+        let order = query
+            .get("sort_order")
+            .map(|value| LatestSessionSortOrder::parse(value))
+            .transpose()?
+            .unwrap_or(LatestSessionSortOrder::Desc);
+        Ok(Self { field, order })
+    }
+}
+
+impl Default for LatestSessionSort {
+    fn default() -> Self {
+        Self {
+            field: LatestSessionSortField::EndTime,
+            order: LatestSessionSortOrder::Desc,
+        }
+    }
+}
+
+#[derive(Default)]
+struct SessionReadRules {
+    harness: HashMap<String, Vec<config::meta::gen_ai::CompiledHarnessPattern>>,
+    title: config::meta::gen_ai::SessionTitleMode,
+}
+
+impl SessionReadRules {
+    async fn for_org(org_id: &str, agents: &HashSet<&str>) -> Self {
+        let config =
+            db::system_settings::get_cached_saved_gen_ai_agent_mapping_config(org_id).await;
+        Self {
+            harness: harness_by_agent(&config.harness_patterns, agents),
+            title: config.session_title,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+struct SessionTraceResponseItem {
+    trace_id: String,
+    user_ids: Vec<String>,
+    start_time: i64,
+    end_time: i64,
+    duration: i64,
+    spans: [u16; 2],
+    service_name: Vec<SessionTraceServiceNameItem>,
+    first_event: json::Value,
+    gen_ai_usage_input_tokens: i64,
+    gen_ai_usage_output_tokens: i64,
+    gen_ai_usage_total_tokens: i64,
+    gen_ai_usage_cost: f64,
+    gen_ai_usage_cache_read_input_tokens: i64,
+    gen_ai_usage_cache_creation_input_tokens: i64,
+    gen_ai_usage_cost_cache_read_input: f64,
+    gen_ai_usage_cost_cache_creation_input: f64,
+    gen_ai_usage_cost_estimated_without_cache: f64,
+    gen_ai_usage_cost_cache_read_savings: f64,
+    gen_ai_usage_cost_net_cache_impact: f64,
+    gen_ai_input_messages: Option<json::Value>,
+    /// The trace's agent, on streams with message fields; the page picks harness patterns by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_name: Option<String>,
+    models: Vec<String>,
+    /// Tokens of this trace's spans that no price matched; their cost is missing.
+    gen_ai_unpriced_tokens: i64,
+    gen_ai_unpriced_models: Vec<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct SessionTraceServiceNameItem {
+    service_name: String,
+    count: u16,
+    duration: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_type: Option<String>,
 }
 
 /// GetLatestSessions
@@ -137,6 +433,7 @@ enum UserMessagePick {
         ("timeout" = Option<i64>, Query, description = "timeout, seconds"),
         ("sort_by" = Option<String>, Query, description = "Session field to sort by: end_time, user_id, trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status (default: end_time)"),
         ("sort_order" = Option<String>, Query, description = "Sort order: asc or desc (default: desc)"),
+        ("cursor" = Option<String>, Query, description = "Opaque next_cursor from the previous page. Requires default sort (end_time desc). Restart on page 1 if the cursor source becomes unavailable (400)."),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = LatestSessionsResponse, example = json!({
@@ -217,11 +514,22 @@ pub async fn get_latest_sessions(
         Ok(sort) => sort,
         Err(message) => return MetaHttpResponse::bad_request(message),
     };
+    let cursor = match SessionCursor::from_query(&query) {
+        Ok(cursor) => cursor,
+        Err(message) => return MetaHttpResponse::bad_request(message),
+    };
+    let source = cursor.as_ref().map(|c| c.src);
+    if cursor.is_some() && sort != LatestSessionSort::default() {
+        return MetaHttpResponse::bad_request(
+            "cursor pagination is only supported with sort_by=end_time and sort_order=desc",
+        );
+    }
 
     let from = query
         .get("from")
         .map_or(0, |v| v.parse::<i64>().unwrap_or(0))
         .max(0);
+    let effective_from = if cursor.is_some() { 0 } else { from };
     let size = query
         .get("size")
         .map_or(10, |v| v.parse::<i64>().unwrap_or(10))
@@ -270,59 +578,87 @@ pub async fn get_latest_sessions(
     .await;
     let validated = match schema.as_ref() {
         Some(s) => match super::schema_compat::validate_llm_schema(s, &stream_name) {
-            Ok(v) => {
-                // Verify a session identifier column actually exists — even if
-                // all required LLM fields pass, we cannot run a session query
-                // without something to group by.
-                if s.field_with_name(v.columns.session_id).is_err() {
-                    return MetaHttpResponse::json(LatestSessionsResponse {
-                        took: 0,
-                        total: 0,
-                        from,
-                        size,
-                        hits: vec![],
-                        trace_id,
-                        function_error: String::new(),
-                        has_more: false,
-                    });
-                }
-                Some(v)
+            Ok(v) if !v.session_id_columns.is_empty() => v,
+            Ok(_) if source == Some(SessionsListSource::Rollup) => {
+                return MetaHttpResponse::bad_request(SUMMARY_CURSOR_ERROR);
+            }
+            Ok(_) => {
+                return MetaHttpResponse::json(LatestSessionsResponse {
+                    took: 0,
+                    total: 0,
+                    from: effective_from,
+                    size,
+                    hits: vec![],
+                    trace_id,
+                    function_error: String::new(),
+                    has_more: false,
+                    next_cursor: None,
+                });
             }
             Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
         },
-        None => Some(super::schema_compat::ValidatedLlmSchema::fallback(false)),
+        None => super::schema_compat::ValidatedLlmSchema::fallback(false),
     };
-    let validated = match validated {
-        Some(v) => v,
-        None => {
-            return MetaHttpResponse::json(LatestSessionsResponse {
-                took: 0,
-                total: 0,
-                from,
-                size,
-                hits: vec![],
-                trace_id,
-                function_error: String::new(),
-                has_more: false,
-            });
+    let user_id_opt = Some(user_id.to_string());
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
+
+    let request = RollupSessionsRequest {
+        org_id: &org_id,
+        stream_name: &stream_name,
+        filter: &filter,
+        search: &search,
+        sort,
+        validated: &validated,
+        cursor: cursor.as_ref(),
+        from: effective_from,
+        size,
+        start_time,
+        end_time,
+        timeout,
+        cache,
+        trace_id: &trace_id,
+        caller_user_id: user_id,
+        user_id: user_id_opt.as_deref(),
+        range_error: &range_error,
+        started: start,
+    };
+    let summary = async {
+        let schema = schema.as_ref()?;
+        if !supports_summary_schema(schema, validated.has_gen_ai) {
+            return None;
         }
-    };
-    let query_sql =
-        build_latest_session_page_sql(&stream_name, &filter, &search, &sort, &validated);
+        try_fetch_rollup_sessions(&request).await
+    }
+    .instrument(http_span.clone());
+    match SessionCursor::resolve_page(source, summary).await {
+        Ok(Some(resp)) => {
+            record_latest_sessions_metrics(&org_id, "200", start.elapsed().as_secs_f64());
+            return MetaHttpResponse::json(resp);
+        }
+        Err(message) => return MetaHttpResponse::bad_request(message),
+        Ok(None) => {}
+    }
+
+    let query_sql = build_latest_session_page_sql_with_cursor(
+        &stream_name,
+        &filter,
+        &search,
+        &sort,
+        &validated,
+        cursor.as_ref(),
+    );
     if let Some(response) =
         super::check_sql_permissions(&org_id, user_id, &query_sql, &trace_id).await
     {
         return response;
     }
-    let user_id_opt = Some(user_id.to_string());
 
     let mut req = Request::new(query_sql, start_time, end_time)
-        .with_from(from)
+        .with_from(effective_from)
         // Fetch one extra grouped session to determine whether a next page
         // exists without running a full distinct-session count query.
         .with_size(size.saturating_add(1))
         .with_timeout(timeout);
-    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     let resp_page = match search_service::search(
         SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
@@ -360,25 +696,51 @@ pub async fn get_latest_sessions(
             return map_error_to_http_response(&err, Some(trace_id));
         }
     };
-    let mut session_ids: Vec<String> = resp_page
+    let mut page_entries: Vec<(String, i64)> = resp_page
         .hits
         .iter()
-        .filter_map(|hit| hit.get("session_id").and_then(|value| value.as_str()))
-        .map(String::from)
+        .filter_map(|hit| {
+            let sid = hit.get("session_id").and_then(json::Value::as_str)?;
+            let last_activity_ns = json::get_int_value(
+                hit.get("session_last_activity")
+                    .unwrap_or(&json::Value::Null),
+            );
+            Some((sid.to_string(), last_activity_ns.div_euclid(1_000)))
+        })
         .collect();
-    let has_more = session_ids.len() > size as usize;
-    session_ids.truncate(size as usize);
-    let pagination_total = from as usize + session_ids.len() + usize::from(has_more);
+    let has_more = page_entries.len() > size as usize;
+    page_entries.truncate(size as usize);
+    let candidate_cursor =
+        if !resp_page.is_partial && has_more && sort == LatestSessionSort::default() {
+            page_entries.last().and_then(|(sid, last_us)| {
+                SessionCursor {
+                    src: SessionsListSource::Raw,
+                    t: *last_us,
+                    s: sid.clone(),
+                }
+                .encode_bounded()
+            })
+        } else {
+            None
+        };
+    let session_ids: Vec<String> = page_entries.into_iter().map(|(id, _)| id).collect();
+    let pagination_total = latest_sessions_total(
+        cursor.is_some(),
+        effective_from,
+        session_ids.len(),
+        has_more,
+    );
     if session_ids.is_empty() {
         return MetaHttpResponse::json(LatestSessionsResponse {
             took: start.elapsed().as_millis() as usize,
             total: pagination_total,
-            from,
+            from: effective_from,
             size,
             hits: vec![],
             trace_id,
             function_error: with_partial_warning(range_error, resp_page.is_partial),
             has_more,
+            next_cursor: None,
         });
     }
 
@@ -401,7 +763,7 @@ pub async fn get_latest_sessions(
         Some(page) if page.trace_count <= SUMMARY_TRACE_ID_LIMIT => {
             let mut lookup = req.clone();
             lookup.query.sql =
-                build_page_trace_ids_sql(&stream_name, validated.columns.session_id, &session_ids);
+                build_page_trace_ids_sql(&stream_name, &validated.session_id_columns, &session_ids);
             lookup.query.from = 0;
             lookup.query.size = SUMMARY_TRACE_ID_LIMIT as i64 + 1;
             lookup.query.start_time = page.start_time;
@@ -515,7 +877,7 @@ pub async fn get_latest_sessions(
     MetaHttpResponse::json(LatestSessionsResponse {
         took: (time * 1000.0) as usize,
         total: pagination_total,
-        from,
+        from: effective_from,
         size,
         hits: sessions_data,
         trace_id,
@@ -524,6 +886,9 @@ pub async fn get_latest_sessions(
             resp_page.is_partial || resp_summary.is_partial,
         ),
         has_more,
+        next_cursor: (!resp_summary.is_partial)
+            .then_some(candidate_cursor)
+            .flatten(),
     })
 }
 
@@ -909,6 +1274,15 @@ pub async fn get_session_details(
         trace_id,
         function_error: String::new(),
     })
+}
+
+/// Agent spans may repeat child usage, so count them only when LLM calls report none.
+pub(super) fn usage_rule(column: &str, has_operation_name: bool) -> String {
+    let llm_sum = super::schema_compat::usage_sum_expr(column, has_operation_name);
+    if !has_operation_name {
+        return llm_sum;
+    }
+    format!("COALESCE(NULLIF({llm_sum}, 0), sum(CASE WHEN {AGENT_SPAN} THEN {column} END), 0)")
 }
 
 fn session_trace_page(
@@ -1470,20 +1844,6 @@ fn optional_usage_expr(has_field: bool, sum_expr: &str, alias: &str) -> String {
     }
 }
 
-/// A trace's usage: the sum over its LLM-call spans, or over its agent spans when those
-/// calls report none. One aggregate over the trace's spans, so it runs where they are
-/// stored. An agent that reports the usage of the agents it calls is counted with them.
-pub(super) fn usage_rule(column: &str, has_operation_name: bool) -> String {
-    let llm_sum = super::schema_compat::usage_sum_expr(column, has_operation_name);
-    if !has_operation_name {
-        return llm_sum;
-    }
-    format!("COALESCE(NULLIF({llm_sum}, 0), sum(CASE WHEN {AGENT_SPAN} THEN {column} END), 0)")
-}
-
-/// The spans the usage rule falls back to.
-const AGENT_SPAN: &str = "gen_ai_operation_name = 'invoke_agent'";
-
 /// Older clients wrapped the agent predicate in a same-stream session
 /// membership subquery. Inside the grouped page query that becomes an
 /// unsupported `InSubquery` expression, while its inner WHERE clause has the
@@ -1524,10 +1884,6 @@ fn normalize_latest_session_filter(
         .unwrap_or_else(|| trimmed.to_string())
 }
 
-/// Hard cap on the list search `keyword`, in characters. Longer input is
-/// truncated, never rejected; the UI applies the same cap before sending.
-const SESSION_SEARCH_MAX_LEN: usize = 256;
-
 /// Trims a raw search term and caps it at [`SESSION_SEARCH_MAX_LEN`]
 /// characters. An empty result means "no search" and yields `None`.
 fn normalize_session_search_term(raw: Option<&String>) -> Option<String> {
@@ -1544,125 +1900,6 @@ fn session_search_predicate(column: &str, term: &str) -> String {
         "str_match_ignore_case({column}, {})",
         config::utils::sql::quote_sql_string(term)
     )
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(super) struct LatestSessionSearch {
-    pub(super) keyword: Option<String>,
-    pub(super) user_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LatestSessionSortField {
-    EndTime,
-    UserId,
-    TraceCount,
-    Duration,
-    TotalTokens,
-    Cost,
-    Status,
-}
-
-impl LatestSessionSortField {
-    fn parse(value: &str) -> Result<Self, String> {
-        match value.to_ascii_lowercase().as_str() {
-            "end_time" => Ok(Self::EndTime),
-            "user_id" => Ok(Self::UserId),
-            "trace_count" => Ok(Self::TraceCount),
-            "duration" => Ok(Self::Duration),
-            "gen_ai_usage_total_tokens" => Ok(Self::TotalTokens),
-            "gen_ai_usage_cost" => Ok(Self::Cost),
-            "status" => Ok(Self::Status),
-            _ => Err(format!(
-                "Invalid sort_by field: '{value}'. Valid fields are: end_time, user_id, \
-                 trace_count, duration, gen_ai_usage_total_tokens, gen_ai_usage_cost, status"
-            )),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LatestSessionSortOrder {
-    Asc,
-    Desc,
-}
-
-impl LatestSessionSortOrder {
-    fn parse(value: &str) -> Result<Self, String> {
-        match value.to_ascii_lowercase().as_str() {
-            "asc" => Ok(Self::Asc),
-            "desc" => Ok(Self::Desc),
-            _ => Err(format!(
-                "Invalid sort_order: '{value}'. Valid values are: asc, desc"
-            )),
-        }
-    }
-
-    const fn sql(self) -> &'static str {
-        match self {
-            Self::Asc => "ASC",
-            Self::Desc => "DESC",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct LatestSessionSort {
-    field: LatestSessionSortField,
-    order: LatestSessionSortOrder,
-}
-
-impl Default for LatestSessionSort {
-    fn default() -> Self {
-        Self {
-            field: LatestSessionSortField::EndTime,
-            order: LatestSessionSortOrder::Desc,
-        }
-    }
-}
-
-impl LatestSessionSort {
-    fn from_query(query: &HashMap<String, String>) -> Result<Self, String> {
-        let field = query
-            .get("sort_by")
-            .map(|value| LatestSessionSortField::parse(value))
-            .transpose()?
-            .unwrap_or(LatestSessionSortField::EndTime);
-        let order = query
-            .get("sort_order")
-            .map(|value| LatestSessionSortOrder::parse(value))
-            .transpose()?
-            .unwrap_or(LatestSessionSortOrder::Desc);
-        Ok(Self { field, order })
-    }
-}
-
-impl LatestSessionSearch {
-    fn from_query(query: &HashMap<String, String>) -> Self {
-        Self {
-            keyword: normalize_session_search_term(query.get("keyword")),
-            user_id: normalize_session_search_term(query.get("user_id")),
-        }
-    }
-
-    /// Each holds on some span of the session, not necessarily the same one.
-    fn predicates(&self, validated: &super::schema_compat::ValidatedLlmSchema) -> Vec<String> {
-        let user_col = validated.columns.user_id;
-        let keyword = self.keyword.as_deref().map(|keyword| {
-            let user = session_search_predicate(user_col, keyword);
-            match message_search_predicate(validated, keyword) {
-                Some(messages) => format!("({user} OR {messages})"),
-                None => format!("({user})"),
-            }
-        });
-        let user = self.user_id.as_deref().map(|user| {
-            format!(
-                "{user_col} = {}",
-                config::utils::sql::quote_sql_string(user)
-            )
-        });
-        keyword.into_iter().chain(user).collect()
-    }
 }
 
 fn message_search_predicate(
@@ -1705,15 +1942,426 @@ fn output_messages_column(validated: &super::schema_compat::ValidatedLlmSchema) 
     }
 }
 
-fn build_latest_session_page_sql(
+fn record_latest_sessions_metrics(org_id: &str, status: &str, elapsed: f64) {
+    let labels = [
+        "/api/org/traces/session",
+        status,
+        org_id,
+        StreamType::Traces.as_str(),
+        "",
+        "",
+    ];
+    metrics::HTTP_RESPONSE_TIME
+        .with_label_values(&labels)
+        .observe(elapsed);
+    metrics::HTTP_INCOMING_REQUESTS
+        .with_label_values(&labels)
+        .inc();
+}
+
+fn latest_sessions_total(cursor_used: bool, from: i64, page_len: usize, has_more: bool) -> usize {
+    if cursor_used {
+        0
+    } else {
+        from as usize + page_len + usize::from(has_more)
+    }
+}
+
+fn rollup_window_eligible(start_time: i64, end_time: i64, now_us: i64) -> bool {
+    let hour = traces::trace_summary::HOUR_MICROS;
+    let settle = traces::trace_summary::ROLLUP_FLUSH_SETTLE_US;
+    start_time > 0
+        && end_time > start_time
+        && start_time % hour == 0
+        && end_time % hour == 0
+        && end_time <= now_us.saturating_sub(settle)
+}
+
+fn select_sessions_list_source(input: &RollupEligibility<'_>) -> SessionsListSource {
+    let hour = traces::trace_summary::HOUR_MICROS;
+    let eligible = input.trace_summary_enabled
+        && input.filter.trim().is_empty()
+        && input.search.keyword.is_none()
+        && input.search.user_id.is_none()
+        && !input.has_harness_patterns
+        && !input.has_local_drops
+        && rollup_window_eligible(input.start_time, input.end_time, input.now_us)
+        && input.stats_loaded
+        && input.rollup_exists
+        && input
+            .rollup_doc_time_min
+            .is_some_and(|min_ts| min_ts > 0 && input.start_time >= min_ts.saturating_add(hour));
+    if eligible {
+        SessionsListSource::Rollup
+    } else {
+        SessionsListSource::Raw
+    }
+}
+
+// Mixed layouts need raw SQL because each summary row has one input preview and usage breakdown.
+fn supports_summary_schema(schema: &arrow_schema::Schema, current: bool) -> bool {
+    let other = if current {
+        &[
+            "llm_input",
+            "llm_usage_tokens_input",
+            "llm_usage_tokens_output",
+            "llm_usage_cost_total",
+        ][..]
+    } else {
+        &[
+            "gen_ai_input_messages",
+            "gen_ai_usage_output_tokens",
+            "gen_ai_usage_cost",
+            "gen_ai_operation_name",
+        ][..]
+    };
+    other
+        .iter()
+        .all(|name| schema.field_with_name(name).is_err())
+}
+
+async fn try_fetch_rollup_sessions(
+    params: &RollupSessionsRequest<'_>,
+) -> Option<LatestSessionsResponse> {
+    let cfg = get_config();
+    let now_us = now_micros();
+    let hour = traces::trace_summary::HOUR_MICROS;
+    // Short-circuit on O(1) in-memory checks before touching `schema::exists` (uncached on miss).
+    if !cfg.common.trace_summary_enabled
+        || !params.filter.trim().is_empty()
+        || params.search.keyword.is_some()
+        || params.search.user_id.is_some()
+        || !rollup_window_eligible(params.start_time, params.end_time, now_us)
+        || traces::trace_summary::has_drop_overlapping(
+            params.org_id,
+            params.stream_name,
+            params.start_time,
+            params.end_time,
+        )
+    {
+        return None;
+    }
+    let stats_loaded = infra::cache::stats::is_loaded();
+    if !stats_loaded {
+        return None;
+    }
+    let stats = infra::cache::stats::get_stream_stats(
+        params.org_id,
+        TRACE_SUMMARY_STREAM,
+        StreamType::Logs,
+    );
+    if stats.doc_time_min <= 0 || params.start_time < stats.doc_time_min.saturating_add(hour) {
+        return None;
+    }
+    let gen_ai_cfg =
+        db::system_settings::get_cached_saved_gen_ai_agent_mapping_config(params.org_id).await;
+    // Fall back to raw when harness rules exist so wrappers are stripped before the 400-char cut.
+    if !gen_ai_cfg.harness_patterns.is_empty() {
+        return None;
+    }
+    if !matches!(
+        super::try_stream_permitted(params.org_id, params.stream_name, params.caller_user_id).await,
+        Ok(true)
+    ) {
+        return None;
+    }
+    let rollup_exists =
+        infra::schema::exists(params.org_id, StreamType::Logs, TRACE_SUMMARY_STREAM).await;
+    let eligibility = RollupEligibility {
+        trace_summary_enabled: cfg.common.trace_summary_enabled,
+        filter: params.filter,
+        search: params.search,
+        has_harness_patterns: !gen_ai_cfg.harness_patterns.is_empty(),
+        has_local_drops: false,
+        stats_loaded,
+        rollup_exists,
+        rollup_doc_time_min: Some(stats.doc_time_min),
+        start_time: params.start_time,
+        end_time: params.end_time,
+        now_us,
+    };
+    if select_sessions_list_source(&eligibility) == SessionsListSource::Raw {
+        return None;
+    }
+
+    let sql = build_rollup_sessions_sql(
+        params.stream_name,
+        params.start_time,
+        params.end_time,
+        &params.sort,
+        params.validated,
+        params.cursor,
+    );
+    let req = Request::new(sql, params.start_time, params.end_time)
+        .with_from(params.from)
+        .with_size(params.size.saturating_add(1))
+        .with_timeout(params.timeout);
+
+    let resp = match search_service::search(
+        SearchInput::new(params.trace_id, params.org_id, StreamType::Logs, req)
+            .with_cache(params.cache)
+            .with_user_id(params.user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
+    .await
+    {
+        Ok(res) if !res.is_partial => res,
+        Ok(_) => {
+            log::warn!(
+                "[trace_id {}] {TRACE_SUMMARY_STREAM} returned partial results for {}/{}, \
+                 summary page unavailable",
+                params.trace_id,
+                params.org_id,
+                params.stream_name
+            );
+            return None;
+        }
+        Err(err) => {
+            log::warn!(
+                "[trace_id {}] {TRACE_SUMMARY_STREAM} query failed for {}/{}, \
+                 summary page unavailable: {err:?}",
+                params.trace_id,
+                params.org_id,
+                params.stream_name
+            );
+            return None;
+        }
+    };
+
+    let mut hits = resp.hits;
+    let has_more = hits.len() > params.size as usize;
+    hits.truncate(params.size as usize);
+    let next_cursor = if has_more && params.sort == LatestSessionSort::default() {
+        hits.last().and_then(|hit| {
+            let sid = hit.get("session_id").and_then(json::Value::as_str)?;
+            let last_us =
+                json::get_int_value(hit.get("last_event_us").unwrap_or(&json::Value::Null));
+            SessionCursor {
+                src: SessionsListSource::Rollup,
+                t: last_us,
+                s: sid.to_string(),
+            }
+            .encode_bounded()
+        })
+    } else {
+        None
+    };
+
+    let pagination_total =
+        latest_sessions_total(params.cursor.is_some(), params.from, hits.len(), has_more);
+    let read_rules = SessionReadRules {
+        harness: HashMap::new(),
+        title: gen_ai_cfg.session_title,
+    };
+    let sessions_data = normalize_rollup_session_hits(hits, &read_rules);
+    Some(LatestSessionsResponse {
+        took: params.started.elapsed().as_millis() as usize,
+        total: pagination_total,
+        from: params.from,
+        size: params.size,
+        hits: sessions_data,
+        trace_id: params.trace_id.to_string(),
+        function_error: params.range_error.to_string(),
+        has_more,
+        next_cursor,
+    })
+}
+
+// Resolving IDs after grouping lets a higher-priority ID arrive in a later batch.
+fn trace_session_expr(columns: &[String], rollup: bool) -> String {
+    let mut expressions = columns.iter().map(|column| {
+        let column = column.as_str();
+        let name = match (column, rollup) {
+            ("gen_ai.conversation.id", true) => "dotted_conversation_id",
+            ("gen_ai.conversation.id", false) => "\"gen_ai.conversation.id\"",
+            _ => column,
+        };
+        if columns.len() == 1 {
+            format!("max({name})")
+        } else {
+            format!("NULLIF(max({name}), '')")
+        }
+    });
+    match columns.len() {
+        0 => "NULL".to_string(),
+        1 => expressions.next().unwrap(),
+        _ => format!("COALESCE({})", expressions.collect::<Vec<_>>().join(", ")),
+    }
+}
+
+fn build_rollup_sessions_sql(
+    stream_name: &str,
+    start_time: i64,
+    end_time: i64,
+    sort: &LatestSessionSort,
+    validated: &super::schema_compat::ValidatedLlmSchema,
+    cursor: Option<&SessionCursor>,
+) -> String {
+    let rollup_ident = traces::session::quote_identifier(TRACE_SUMMARY_STREAM);
+    let quoted_stream = config::utils::sql::quote_sql_string(stream_name);
+    let session_expr = trace_session_expr(&validated.session_id_columns, true);
+    let (users, min_user) = if validated.has_gen_ai {
+        ("user_ids", "user_id_min")
+    } else {
+        ("llm_user_ids", "llm_user_id_min")
+    };
+    let total = if !validated.has_total_tokens {
+        "0"
+    } else if !validated.has_gen_ai {
+        "sum(llm_total_tokens)"
+    } else {
+        "COALESCE(NULLIF(sum(total_tokens), 0), sum(agent_total_tokens), 0)"
+    };
+    let unpriced = if !validated.has_gen_ai || !validated.has_cost_status {
+        "0"
+    } else if validated.has_total_tokens {
+        "sum(unpriced_total_tokens)"
+    } else {
+        "sum(unpriced_io_tokens)"
+    };
+    let having_clause = cursor.map_or_else(String::new, |cursor| {
+        format!(
+            " HAVING {}",
+            cursor.having_predicate("COALESCE(max(trace_last_event_us), 0)")
+        )
+    });
+
+    let direction = sort.order.sql();
+    let trace_min_user_col = if sort.field == LatestSessionSortField::UserId {
+        format!(", min(NULLIF({min_user}, '')) as trace_min_user_id")
+    } else {
+        String::new()
+    };
+    let (sort_projection, order_by) = match sort.field {
+        LatestSessionSortField::EndTime => (
+            String::new(),
+            format!("last_event_us {direction}, session_id {direction}"),
+        ),
+        LatestSessionSortField::UserId => (
+            ", min(trace_min_user_id) as session_sort_value".to_string(),
+            format!(
+                "session_sort_value {direction} NULLS LAST, last_event_us DESC, session_id DESC"
+            ),
+        ),
+        LatestSessionSortField::TraceCount => (
+            String::new(),
+            format!("trace_count {direction} NULLS LAST, last_event_us DESC, session_id DESC"),
+        ),
+        LatestSessionSortField::Duration => (
+            String::new(),
+            format!("duration {direction} NULLS LAST, last_event_us DESC, session_id DESC"),
+        ),
+        LatestSessionSortField::TotalTokens => (
+            String::new(),
+            format!(
+                "gen_ai_usage_total_tokens {direction} NULLS LAST, last_event_us DESC, session_id DESC"
+            ),
+        ),
+        LatestSessionSortField::Cost => (
+            String::new(),
+            format!(
+                "gen_ai_usage_cost {direction} NULLS LAST, last_event_us DESC, session_id DESC"
+            ),
+        ),
+        LatestSessionSortField::Status => (
+            ", max(CASE WHEN trace_error_count > 0 THEN 1 ELSE 0 END) as session_sort_value"
+                .to_string(),
+            format!(
+                "session_sort_value {direction} NULLS LAST, last_event_us DESC, session_id DESC"
+            ),
+        ),
+    };
+    let (trace_unpriced_models_col, session_unpriced_models_col) = if validated.has_gen_ai
+        && validated.has_cost_status
+    {
+        (
+            ", array_agg(DISTINCT unpriced_models) \
+                 FILTER (WHERE unpriced_models IS NOT NULL AND unpriced_models != '') as trace_unpriced_models",
+            "array_distinct(flatten(array_agg(trace_unpriced_models))) as gen_ai_unpriced_models, ",
+        )
+    } else {
+        ("", "")
+    };
+
+    format!(
+        "SELECT session_id, \
+         min(trace_start_min_us) * 1000 as start_time, \
+         max(trace_end_max_us) * 1000 as end_time, \
+         CASE WHEN max(trace_end_max_us) > min(trace_start_min_us) \
+              THEN (max(trace_end_max_us) - min(trace_start_min_us)) * 1000 ELSE 0 END as duration, \
+         COALESCE(max(trace_last_event_us), 0) as last_event_us, \
+         count(*) as trace_count, \
+         sum(trace_input_tokens) as gen_ai_usage_input_tokens, \
+         sum(trace_output_tokens) as gen_ai_usage_output_tokens, \
+         sum(trace_total_tokens) as gen_ai_usage_total_tokens, \
+         sum(trace_cost) as gen_ai_usage_cost, \
+         sum(trace_unpriced_tokens) as gen_ai_unpriced_tokens, \
+         sum(trace_cache_read_input_tokens) as gen_ai_usage_cache_read_input_tokens, \
+         sum(trace_cache_creation_input_tokens) as gen_ai_usage_cache_creation_input_tokens, \
+         sum(trace_cost_cache_read_input) as gen_ai_usage_cost_cache_read_input, \
+         sum(trace_cost_cache_creation_input) as gen_ai_usage_cost_cache_creation_input, \
+         sum(trace_cost_estimated_without_cache) as gen_ai_usage_cost_estimated_without_cache, \
+         sum(trace_cost_cache_read_savings) as gen_ai_usage_cost_cache_read_savings, \
+         sum(trace_cost_net_cache_impact) as gen_ai_usage_cost_net_cache_impact, \
+         {session_unpriced_models_col}\
+         sum(trace_error_count) as error_count, \
+         array_distinct(flatten(array_agg(trace_user_ids))) as user_ids, \
+         FIRST_VALUE(trace_first_input_preview ORDER BY trace_first_input_ts_ns ASC) \
+             FILTER (WHERE trace_first_input_ts_ns IS NOT NULL) as first_input_preview, \
+         FIRST_VALUE(trace_agent_name ORDER BY trace_first_input_ts_ns ASC) \
+             FILTER (WHERE trace_first_input_ts_ns IS NOT NULL) as agent_name{sort_projection} \
+         FROM (SELECT trace_id, \
+         {session_expr} as session_id, \
+         array_agg(DISTINCT {users}) \
+             FILTER (WHERE {users} IS NOT NULL AND {users} != '') as trace_user_ids, \
+         COALESCE(\
+             FIRST_VALUE(NULLIF(first_msg_agent_name, '') ORDER BY first_input_ts_ns ASC) \
+             FILTER (WHERE first_input_ts_ns > 0), \
+             FIRST_VALUE(gen_ai_agent_name ORDER BY first_agent_ts_ns ASC) \
+             FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '')\
+         ) as trace_agent_name, \
+         min(start_min_us) as trace_start_min_us, \
+         max(end_max_us) as trace_end_max_us, \
+         max(last_event_us) as trace_last_event_us, \
+         COALESCE(NULLIF(sum(input_tokens), 0), sum(agent_input_tokens), 0) as trace_input_tokens, \
+         COALESCE(NULLIF(sum(output_tokens), 0), sum(agent_output_tokens), 0) as trace_output_tokens, \
+         {total} as trace_total_tokens, \
+         COALESCE(NULLIF(sum(cost), 0.0), sum(agent_cost), 0.0) as trace_cost, \
+         COALESCE(NULLIF(sum(cache_read_input_tokens), 0), sum(agent_cache_read_input_tokens), 0) as trace_cache_read_input_tokens, \
+         COALESCE(NULLIF(sum(cache_creation_input_tokens), 0), sum(agent_cache_creation_input_tokens), 0) as trace_cache_creation_input_tokens, \
+         COALESCE(NULLIF(sum(cost_cache_read_input), 0.0), sum(agent_cost_cache_read_input), 0.0) as trace_cost_cache_read_input, \
+         COALESCE(NULLIF(sum(cost_cache_creation_input), 0.0), sum(agent_cost_cache_creation_input), 0.0) as trace_cost_cache_creation_input, \
+         COALESCE(NULLIF(sum(cost_estimated_without_cache), 0.0), sum(agent_cost_estimated_without_cache), 0.0) as trace_cost_estimated_without_cache, \
+         COALESCE(NULLIF(sum(cost_cache_read_savings), 0.0), sum(agent_cost_cache_read_savings), 0.0) as trace_cost_cache_read_savings, \
+         COALESCE(NULLIF(sum(cost_net_cache_impact), 0.0), sum(agent_cost_net_cache_impact), 0.0) as trace_cost_net_cache_impact, \
+         {unpriced} as trace_unpriced_tokens, \
+         sum(error_count) as trace_error_count, \
+         min(first_input_ts_ns) \
+             FILTER (WHERE first_input_ts_ns > 0) as trace_first_input_ts_ns, \
+         FIRST_VALUE(first_input_preview ORDER BY first_input_ts_ns ASC) \
+             FILTER (WHERE first_input_ts_ns > 0) as trace_first_input_preview\
+         {trace_min_user_col}{trace_unpriced_models_col} \
+         FROM {rollup_ident} \
+         WHERE source_stream = {quoted_stream} \
+         AND hour_bucket_us >= {start_time} \
+         AND hour_bucket_us < {end_time} \
+         GROUP BY trace_id) \
+         WHERE session_id IS NOT NULL AND session_id != '' \
+         GROUP BY session_id{having_clause} \
+         ORDER BY {order_by}"
+    )
+}
+
+fn build_latest_session_page_sql_with_cursor(
     stream_name: &str,
     filter: &str,
     search: &LatestSessionSearch,
     sort: &LatestSessionSort,
     validated: &super::schema_compat::ValidatedLlmSchema,
+    cursor: Option<&SessionCursor>,
 ) -> String {
-    let session_id_col = validated.columns.session_id;
-    let filter = normalize_latest_session_filter(filter, stream_name, session_id_col);
+    let session_expr = trace_session_expr(&validated.session_id_columns, false);
+    let filter = normalize_latest_session_filter(filter, stream_name, validated.columns.session_id);
     // Separate per-trace flags: SDKs put `user.id` on the agent span, messages on its chat child.
     let conditions: Vec<String> = std::iter::once(filter)
         .filter(|filter| !filter.is_empty())
@@ -1726,13 +2374,18 @@ fn build_latest_session_page_sql(
             format!(", max(CASE WHEN {predicate} THEN 1 ELSE 0 END) as session_match_{index}")
         })
         .collect();
-    let membership_filter = if conditions.is_empty() {
+    let mut having_checks: Vec<String> = (0..conditions.len())
+        .map(|index| format!("max(session_match_{index}) = 1"))
+        .collect();
+    if let Some(cursor) = cursor {
+        having_checks.push(
+            cursor.having_predicate("CAST(COALESCE(max(trace_last_activity), 0) / 1000 AS BIGINT)"),
+        );
+    }
+    let membership_filter = if having_checks.is_empty() {
         String::new()
     } else {
-        let checks: Vec<String> = (0..conditions.len())
-            .map(|index| format!("max(session_match_{index}) = 1"))
-            .collect();
-        format!(" HAVING {}", checks.join(" AND "))
+        format!(" HAVING {}", having_checks.join(" AND "))
     };
     let direction = sort.order.sql();
     let (trace_sort, session_sort) = latest_session_sort_expressions(sort.field, validated);
@@ -1752,6 +2405,12 @@ fn build_latest_session_page_sql(
             ),
         ),
     };
+    // Coalesce nullable `end_time` to 0 so ORDER BY and keyset HAVING agree on null rows.
+    let trace_last_activity_expr = if sort.field == LatestSessionSortField::EndTime {
+        "CAST(COALESCE(max(end_time), 0) / 1000 AS BIGINT) * 1000"
+    } else {
+        "COALESCE(max(end_time), 0)"
+    };
     let stream_ident = traces::session::quote_identifier(stream_name);
     // Grouping all traces then dropping sessionless ones beats a `trace_id IN (SELECT ...)`.
     // Scalar range + count stay O(sessions) and let the summary narrow to the winning page.
@@ -1759,8 +2418,8 @@ fn build_latest_session_page_sql(
         "SELECT session_id, max(trace_last_activity) as session_last_activity, \
          count(*) as session_trace_count, min(trace_first_ts) as session_first_ts, \
          max(trace_last_ts) as session_last_ts{sort_projection} \
-         FROM (SELECT max({session_id_col}) as session_id, trace_id, \
-         max(end_time) as trace_last_activity, min({TIMESTAMP_COL_NAME}) as trace_first_ts, \
+         FROM (SELECT {session_expr} as session_id, trace_id, \
+         {trace_last_activity_expr} as trace_last_activity, min({TIMESTAMP_COL_NAME}) as trace_first_ts, \
          max({TIMESTAMP_COL_NAME}) as trace_last_ts{trace_sort_projection}{match_columns} \
          FROM {stream_ident} \
          GROUP BY trace_id) \
@@ -1772,14 +2431,20 @@ fn build_latest_session_page_sql(
 
 fn build_page_trace_ids_sql(
     stream_name: &str,
-    session_id_col: &str,
+    columns: &[String],
     session_ids: &[String],
 ) -> String {
     let stream_ident = traces::session::quote_identifier(stream_name);
-    let predicate = config::meta::traces::session::key_in_predicate(
-        session_id_col,
-        session_ids.iter().map(String::as_str),
-    );
+    let predicate = columns
+        .iter()
+        .map(|column| {
+            config::meta::traces::session::key_in_predicate(
+                column,
+                session_ids.iter().map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
     format!("SELECT DISTINCT trace_id FROM {stream_ident} WHERE {predicate}")
 }
 
@@ -1845,7 +2510,7 @@ fn build_latest_sessions_sql(
     validated: &super::schema_compat::ValidatedLlmSchema,
     trace_ids: Option<&[String]>,
 ) -> String {
-    let session_id_col = validated.columns.session_id;
+    let session_expr = trace_session_expr(&validated.session_id_columns, false);
     let user_id_col = validated.columns.user_id;
     let trace_filter = trace_ids.map_or_else(String::new, |ids| {
         format!("WHERE {} ", traces::session::trace_id_predicate(ids))
@@ -1986,7 +2651,7 @@ fn build_latest_sessions_sql(
          sum(error_count) as error_count, \
          array_distinct(flatten(array_agg(user_ids))) as user_ids, \
          {session_first_message_expr} \
-         FROM (SELECT max({session_id_col}) as session_id, trace_id, {agent_name_expr}\
+         FROM (SELECT {session_expr} as session_id, trace_id, {agent_name_expr}\
          min(start_time) as start_time, \
          max(end_time) as end_time, \
          {input_tokens_expr} as gen_ai_usage_input_tokens, \
@@ -2101,23 +2766,6 @@ fn with_partial_warning(mut function_error: String, is_partial: bool) -> String 
     function_error
 }
 
-#[derive(Default)]
-struct SessionReadRules {
-    harness: HashMap<String, Vec<config::meta::gen_ai::CompiledHarnessPattern>>,
-    title: config::meta::gen_ai::SessionTitleMode,
-}
-
-impl SessionReadRules {
-    async fn for_org(org_id: &str, agents: &HashSet<&str>) -> Self {
-        let config =
-            db::system_settings::get_cached_saved_gen_ai_agent_mapping_config(org_id).await;
-        Self {
-            harness: harness_by_agent(&config.harness_patterns, agents),
-            title: config.session_title,
-        }
-    }
-}
-
 /// Save refuses duplicate agents; for older stored duplicates the first rule wins.
 fn harness_by_agent(
     rules: &[config::meta::gen_ai::HarnessPatternRule],
@@ -2136,8 +2784,106 @@ fn harness_by_agent(
     harness
 }
 
-const FIRST_MESSAGE_LEN: usize = 400;
-const SESSION_TITLE_LEN: usize = 60;
+fn normalize_session_hit(hit: &mut json::Value, full: Option<String>, rules: &SessionReadRules) {
+    let patterns = hit
+        .get("agent_name")
+        .and_then(|value| value.as_str())
+        .and_then(|agent| rules.harness.get(agent));
+    let (first_user_message, hidden, only) = match (full, patterns) {
+        (Some(text), Some(patterns)) => {
+            let stripped = config::meta::gen_ai::strip_harness(&text, patterns);
+            (
+                truncate_message(&stripped.text, FIRST_MESSAGE_LEN),
+                stripped.hidden,
+                stripped.only,
+            )
+        }
+        (full, _) => (full, 0, None),
+    };
+    let title = match rules.title {
+        config::meta::gen_ai::SessionTitleMode::FirstRequest => {
+            first_user_message.as_deref().map(session_title)
+        }
+        config::meta::gen_ai::SessionTitleMode::Off => None,
+    };
+    let Some(hit) = hit.as_object_mut() else {
+        return;
+    };
+
+    hit.remove("zo_sql_timestamp");
+    hit.remove("gen_ai_input_messages");
+    hit.remove("first_input_preview");
+    hit.remove("last_event_us");
+    hit.remove("session_sort_value");
+    hit.insert(
+        "first_user_message".to_string(),
+        first_user_message.map_or(json::Value::Null, json::Value::String),
+    );
+    if hidden > 0 {
+        hit.insert("harness_hidden".to_string(), json::json!(hidden));
+    }
+    if let Some(only) = only {
+        hit.insert("harness_only".to_string(), json::Value::String(only));
+    }
+    if let Some(title) = title {
+        hit.insert("session_title".to_string(), json::Value::String(title));
+    }
+
+    match hit.get_mut("user_ids") {
+        Some(json::Value::Array(user_ids)) => {
+            user_ids.retain(|value| value.as_str().is_some_and(|value| !value.is_empty()));
+            user_ids.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+            user_ids.dedup();
+        }
+        Some(slot @ json::Value::Null) => *slot = json::Value::Array(Vec::new()),
+        _ => {}
+    }
+}
+
+fn flatten_json_array_field(hit: &mut json::Value, key: &str) {
+    let Some(slot) = hit.as_object_mut().and_then(|obj| obj.get_mut(key)) else {
+        return;
+    };
+    match slot {
+        json::Value::Array(items) => {
+            let mut values: Vec<String> = items
+                .iter()
+                .filter_map(json::Value::as_str)
+                .filter(|entry| !entry.is_empty())
+                .filter_map(|entry| match serde_json::from_str::<Vec<String>>(entry) {
+                    Ok(values) => Some(values),
+                    Err(err) => {
+                        log::warn!("Invalid trace summary {key} array: {err}");
+                        None
+                    }
+                })
+                .flatten()
+                .collect();
+            values.sort_unstable();
+            values.dedup();
+            *items = values.into_iter().map(json::Value::String).collect();
+        }
+        json::Value::Null => *slot = json::Value::Array(Vec::new()),
+        _ => {}
+    }
+}
+
+fn normalize_rollup_session_hits(
+    mut hits: Vec<json::Value>,
+    rules: &SessionReadRules,
+) -> Vec<json::Value> {
+    for hit in &mut hits {
+        flatten_json_array_field(hit, "user_ids");
+        flatten_json_array_field(hit, "gen_ai_unpriced_models");
+        let preview = hit
+            .get("first_input_preview")
+            .and_then(json::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        normalize_session_hit(hit, preview, rules);
+    }
+    hits
+}
 
 fn normalize_latest_session_hits(
     mut hits: Vec<json::Value>,
@@ -2145,63 +2891,22 @@ fn normalize_latest_session_hits(
     rules: &SessionReadRules,
 ) -> Vec<json::Value> {
     for hit in &mut hits {
-        let patterns = hit
+        let has_patterns = hit
             .get("agent_name")
             .and_then(|value| value.as_str())
-            .and_then(|agent| rules.harness.get(agent));
+            .is_some_and(|agent| rules.harness.contains_key(agent));
         // Hide harness text before the cut, or a long wrapper pushes the request past it.
         let full = hit.get("gen_ai_input_messages").and_then(|value| {
             extract_first_user_message(
                 value,
-                if patterns.is_some() {
+                if has_patterns {
                     usize::MAX
                 } else {
                     FIRST_MESSAGE_LEN
                 },
             )
         });
-        let (first_user_message, hidden, only) = match (full, patterns) {
-            (Some(text), Some(patterns)) => {
-                let stripped = config::meta::gen_ai::strip_harness(&text, patterns);
-                (
-                    truncate_message(&stripped.text, FIRST_MESSAGE_LEN),
-                    stripped.hidden,
-                    stripped.only,
-                )
-            }
-            (full, _) => (full, 0, None),
-        };
-        let title = match rules.title {
-            config::meta::gen_ai::SessionTitleMode::FirstRequest => {
-                first_user_message.as_deref().map(session_title)
-            }
-            config::meta::gen_ai::SessionTitleMode::Off => None,
-        };
-        let Some(hit) = hit.as_object_mut() else {
-            continue;
-        };
-
-        hit.remove("zo_sql_timestamp");
-        hit.remove("gen_ai_input_messages");
-        hit.insert(
-            "first_user_message".to_string(),
-            first_user_message.map_or(json::Value::Null, json::Value::String),
-        );
-        if hidden > 0 {
-            hit.insert("harness_hidden".to_string(), json::json!(hidden));
-        }
-        if let Some(only) = only {
-            hit.insert("harness_only".to_string(), json::Value::String(only));
-        }
-        if let Some(title) = title {
-            hit.insert("session_title".to_string(), json::Value::String(title));
-        }
-
-        if let Some(json::Value::Array(user_ids)) = hit.get_mut("user_ids") {
-            user_ids.retain(|value| value.as_str().is_some_and(|value| !value.is_empty()));
-            user_ids.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
-            user_ids.dedup();
-        }
+        normalize_session_hit(hit, full, rules);
     }
     let page_order: HashMap<&str, usize> = session_ids
         .iter()
@@ -2221,46 +2926,6 @@ fn normalize_latest_session_hits(
     hits
 }
 
-#[derive(Debug, Serialize)]
-struct SessionTraceResponseItem {
-    trace_id: String,
-    user_ids: Vec<String>,
-    start_time: i64,
-    end_time: i64,
-    duration: i64,
-    spans: [u16; 2],
-    service_name: Vec<SessionTraceServiceNameItem>,
-    first_event: json::Value,
-    gen_ai_usage_input_tokens: i64,
-    gen_ai_usage_output_tokens: i64,
-    gen_ai_usage_total_tokens: i64,
-    gen_ai_usage_cost: f64,
-    gen_ai_usage_cache_read_input_tokens: i64,
-    gen_ai_usage_cache_creation_input_tokens: i64,
-    gen_ai_usage_cost_cache_read_input: f64,
-    gen_ai_usage_cost_cache_creation_input: f64,
-    gen_ai_usage_cost_estimated_without_cache: f64,
-    gen_ai_usage_cost_cache_read_savings: f64,
-    gen_ai_usage_cost_net_cache_impact: f64,
-    gen_ai_input_messages: Option<json::Value>,
-    /// The trace's agent, on streams with message fields; the page picks harness patterns by it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agent_name: Option<String>,
-    models: Vec<String>,
-    /// Tokens of this trace's spans that no price matched; their cost is missing.
-    gen_ai_unpriced_tokens: i64,
-    gen_ai_unpriced_models: Vec<String>,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct SessionTraceServiceNameItem {
-    service_name: String,
-    count: u16,
-    duration: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    service_type: Option<String>,
-}
-
 /// The request's first line, cut at a word near `SESSION_TITLE_LEN` characters.
 fn session_title(request: &str) -> String {
     let line = request
@@ -2274,242 +2939,6 @@ fn session_title(request: &str) -> String {
     let cut: String = line.chars().take(SESSION_TITLE_LEN).collect();
     let cut = cut.rsplit_once(' ').map_or(cut.as_str(), |(head, _)| head);
     format!("{}…", cut.trim_end())
-}
-
-fn take_chars(value: &str, max_len: usize) -> String {
-    if value.len() <= max_len {
-        value.to_string()
-    } else {
-        value.chars().take(max_len).collect()
-    }
-}
-
-fn truncate_message(value: &str, max_len: usize) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(take_chars(trimmed, max_len))
-}
-
-fn non_null_field<'a>(
-    obj: &'a json::Map<String, json::Value>,
-    key: &str,
-) -> Option<&'a json::Value> {
-    obj.get(key).filter(|value| !value.is_null())
-}
-
-fn message_body(obj: &json::Map<String, json::Value>) -> Option<&json::Value> {
-    ["content", "text", "parts", "contents", "blocks"]
-        .into_iter()
-        .find_map(|key| non_null_field(obj, key))
-}
-
-fn is_user_role(role: &str) -> bool {
-    role.eq_ignore_ascii_case("user") || role.eq_ignore_ascii_case("human")
-}
-
-fn is_known_message_role(role: &str) -> bool {
-    [
-        "system",
-        "developer",
-        "user",
-        "human",
-        "assistant",
-        "model",
-        "ai",
-        "tool",
-        "function",
-    ]
-    .iter()
-    .any(|known| role.eq_ignore_ascii_case(known))
-}
-
-fn unwrap_message_object(value: &json::Value) -> Option<&json::Map<String, json::Value>> {
-    let obj = value.as_object()?;
-    if is_non_message_record(obj) {
-        return None;
-    }
-    if non_null_field(obj, "role").is_none()
-        && message_body(obj).is_none()
-        && let Some(inner) = obj.get("message").and_then(json::Value::as_object)
-    {
-        return (!is_non_message_record(inner)).then_some(inner);
-    }
-    Some(obj)
-}
-
-fn normalize_message_object(
-    value: &json::Value,
-) -> Option<(Option<&str>, &json::Map<String, json::Value>)> {
-    let obj = unwrap_message_object(value)?;
-    if obj.get("type").and_then(json::Value::as_str) == Some("constructor")
-        && obj.contains_key("lc")
-        && let Some(kwargs) = obj.get("kwargs").and_then(json::Value::as_object)
-    {
-        let class_role = obj
-            .get("id")
-            .and_then(json::Value::as_array)
-            .and_then(|id| id.last())
-            .and_then(json::Value::as_str)
-            .map(|name| {
-                name.strip_suffix("MessageChunk")
-                    .or_else(|| name.strip_suffix("Message"))
-                    .unwrap_or(name)
-            })
-            .filter(|role| !role.is_empty());
-        let role = non_null_field(kwargs, "role")
-            .and_then(json::Value::as_str)
-            .or_else(|| non_null_field(kwargs, "type").and_then(json::Value::as_str))
-            .or(class_role);
-        return Some((role, kwargs));
-    }
-    if non_null_field(obj, "role").is_none()
-        && let Some(data) = obj.get("data").and_then(json::Value::as_object)
-        && let Some(msg_type) = obj.get("type").and_then(json::Value::as_str)
-        && is_known_message_role(msg_type)
-    {
-        let role = non_null_field(data, "role")
-            .and_then(json::Value::as_str)
-            .or(Some(msg_type));
-        return Some((role, data));
-    }
-    let role = non_null_field(obj, "role").and_then(json::Value::as_str);
-    Some((role, obj))
-}
-
-fn flatten_message_slice(values: &[json::Value]) -> Vec<&json::Value> {
-    if !values.is_empty() && values.iter().all(json::Value::is_array) {
-        values
-            .iter()
-            .filter_map(json::Value::as_array)
-            .flat_map(|batch| batch.iter())
-            .collect()
-    } else {
-        values.iter().collect()
-    }
-}
-
-fn content_value_to_text_with_depth(
-    value: &json::Value,
-    max_len: usize,
-    depth: usize,
-) -> Option<String> {
-    if depth == 0 {
-        return None;
-    }
-    match value {
-        json::Value::Null => None,
-        json::Value::Bool(value) => Some(take_chars(&value.to_string(), max_len)),
-        json::Value::Number(value) => Some(take_chars(&value.to_string(), max_len)),
-        json::Value::String(value) => truncate_message(value, max_len),
-        json::Value::Array(values) => {
-            let mut out = String::new();
-            let mut remaining = max_len;
-            for item in values {
-                if remaining == 0 || (!out.is_empty() && remaining == 1) {
-                    break;
-                }
-                let limit = if out.is_empty() {
-                    remaining
-                } else {
-                    remaining - 1
-                };
-                let Some(part) = content_value_to_text_with_depth(item, limit, depth - 1) else {
-                    continue;
-                };
-                if !out.is_empty() {
-                    out.push('\n');
-                    remaining -= 1;
-                }
-                let taken = take_chars(&part, remaining);
-                remaining = remaining.saturating_sub(taken.chars().count());
-                out.push_str(&taken);
-            }
-            (!out.is_empty()).then_some(out)
-        }
-        json::Value::Object(value) => {
-            if let Some(inner) = non_null_field(value, "message_content") {
-                return content_value_to_text_with_depth(inner, max_len, depth - 1);
-            }
-            if let Some(part_type) = value.get("type").and_then(json::Value::as_str) {
-                if matches!(part_type, "text" | "input_text" | "output_text") {
-                    return non_null_field(value, "content")
-                        .or_else(|| non_null_field(value, "text"))
-                        .and_then(|v| content_value_to_text_with_depth(v, max_len, depth - 1));
-                }
-                return None;
-            }
-            message_body(value)
-                .and_then(|v| content_value_to_text_with_depth(v, max_len, depth - 1))
-        }
-    }
-}
-
-fn within_json_depth(value: &json::Value, max_depth: usize) -> bool {
-    match value {
-        json::Value::Array(items) => {
-            max_depth > 0
-                && items
-                    .iter()
-                    .all(|item| within_json_depth(item, max_depth - 1))
-        }
-        json::Value::Object(map) => {
-            max_depth > 0
-                && map
-                    .values()
-                    .all(|item| within_json_depth(item, max_depth - 1))
-        }
-        _ => true,
-    }
-}
-
-fn is_non_message_record(obj: &json::Map<String, json::Value>) -> bool {
-    if let Some(record_type) = obj.get("type").and_then(json::Value::as_str)
-        && (matches!(
-            record_type,
-            "function_call"
-                | "function_call_output"
-                | "tool_call"
-                | "tool_result"
-                | "tool_use"
-                | "tool_call_response"
-                | "server_tool_call"
-                | "server_tool_call_response"
-                | "redacted_thinking"
-        ) || (record_type == "reasoning"
-            && obj.get("summary").is_some_and(json::Value::is_array)))
-    {
-        return true;
-    }
-    message_body(obj).is_none()
-        && (["tool_call", "functionCall", "function_call", "toolUse"]
-            .into_iter()
-            .any(|key| obj.get(key).is_some_and(json::Value::is_object))
-            || obj.contains_key("tool_calls")
-            || obj.get("toolName").is_some_and(json::Value::is_string))
-}
-
-fn any_value_to_text_with_depth(
-    value: &json::Value,
-    max_len: usize,
-    depth: usize,
-) -> Option<String> {
-    if depth == 0 {
-        return None;
-    }
-    if value.as_object().is_some_and(is_non_message_record) {
-        return None;
-    }
-    content_value_to_text_with_depth(value, max_len, depth).or_else(|| match value {
-        json::Value::Null | json::Value::String(_) => None,
-        json::Value::Array(value) if value.is_empty() => None,
-        json::Value::Object(value) if value.is_empty() => None,
-        _ if !within_json_depth(value, depth) => None,
-        _ => json::to_string(value)
-            .ok()
-            .and_then(|s| truncate_message(&s, max_len)),
-    })
 }
 
 fn has_non_blank_user_message(value: &json::Value) -> bool {
@@ -2577,106 +3006,62 @@ fn preview_turn_input_messages(
     Some(json::json!([{ "role": "user", "content": text }]))
 }
 
-fn extract_first_user_message(value: &json::Value, max_len: usize) -> Option<String> {
-    extract_user_message_with_depth(value, max_len, UserMessagePick::First, MAX_JSON_DEPTH)
-}
-
-fn extract_last_user_message(value: &json::Value, max_len: usize) -> Option<String> {
-    extract_user_message_with_depth(value, max_len, UserMessagePick::Last, MAX_JSON_DEPTH)
-}
-
-fn extract_message_text(message: &json::Value, max_len: usize, depth: usize) -> Option<String> {
-    let (role, body_obj) = normalize_message_object(message)?;
-    if !role.is_some_and(is_user_role) || is_non_message_record(body_obj) {
-        return None;
-    }
-    message_body(body_obj)
-        .and_then(|body| content_value_to_text_with_depth(body, max_len, depth))
-        .and_then(|text| truncate_message(&text, max_len))
-}
-
-fn extract_roleless_item_text(item: &json::Value, max_len: usize, depth: usize) -> Option<String> {
-    if depth == 0 {
-        return None;
-    }
-    if item.is_object() {
-        let (_, obj) = normalize_message_object(item)?;
-        if is_non_message_record(obj) {
-            return None;
-        }
-        if let Some(body) = message_body(obj) {
-            return content_value_to_text_with_depth(body, max_len, depth - 1);
-        }
-    }
-    any_value_to_text_with_depth(item, max_len, depth - 1)
-}
-
-fn extract_user_message_with_depth(
-    value: &json::Value,
-    max_len: usize,
-    pick: UserMessagePick,
-    depth: usize,
-) -> Option<String> {
-    if depth == 0 {
-        return None;
-    }
-    match value {
-        json::Value::Null => None,
-        json::Value::String(value) => match json::from_str::<json::Value>(value) {
-            Ok(json::Value::String(parsed)) => truncate_message(&parsed, max_len),
-            Ok(parsed) => extract_user_message_with_depth(&parsed, max_len, pick, depth - 1),
-            Err(_) => truncate_message(value, max_len),
-        },
-        json::Value::Array(values) => {
-            let items = flatten_message_slice(values);
-            let contains_messages = items
-                .iter()
-                .any(|item| normalize_message_object(item).is_some_and(|(role, _)| role.is_some()));
-            let extract = |item: &json::Value| {
-                if contains_messages {
-                    extract_message_text(item, max_len, depth - 1)
-                } else {
-                    extract_roleless_item_text(item, max_len, depth - 1)
-                }
-            };
-            match pick {
-                UserMessagePick::First => items.into_iter().find_map(extract),
-                UserMessagePick::Last => items.into_iter().rev().find_map(extract),
-            }
-        }
-        json::Value::Object(_) => {
-            let (role, obj) = normalize_message_object(value)?;
-            if let Some(role) = role {
-                if !is_user_role(role) || is_non_message_record(obj) {
-                    return None;
-                }
-                return message_body(obj)
-                    .and_then(|body| content_value_to_text_with_depth(body, max_len, depth - 1));
-            }
-            if is_non_message_record(obj) {
-                return None;
-            }
-            if let Some(messages) =
-                non_null_field(obj, "messages").or_else(|| non_null_field(obj, "contents"))
-            {
-                return extract_user_message_with_depth(messages, max_len, pick, depth - 1);
-            }
-            if let Some(body) = message_body(obj) {
-                return content_value_to_text_with_depth(body, max_len, depth - 1);
-            }
-            any_value_to_text_with_depth(value, max_len, depth - 1)
-        }
-        json::Value::Bool(_) | json::Value::Number(_) => {
-            any_value_to_text_with_depth(value, max_len, depth - 1)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use datafusion::{
+        arrow::{
+            array::{Float64Array, Int64Array, StringArray},
+            datatypes::{DataType, Field, Schema},
+            record_batch::RecordBatch,
+            util::display::array_value_to_string,
+        },
+        datasource::MemTable,
+        prelude::SessionContext,
+    };
     use serde_json::json;
 
     use super::*;
+
+    #[derive(Clone)]
+    struct CursorRng(u64);
+
+    impl CursorRng {
+        fn new(seed: u64) -> Self {
+            Self(seed)
+        }
+
+        fn next_u64(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+
+        fn usize(&mut self, bound: usize) -> usize {
+            (self.next_u64() as usize) % bound
+        }
+    }
+
+    fn build_latest_session_page_sql(
+        stream_name: &str,
+        filter: &str,
+        search: &LatestSessionSearch,
+        sort: &LatestSessionSort,
+        validated: &super::super::schema_compat::ValidatedLlmSchema,
+    ) -> String {
+        build_latest_session_page_sql_with_cursor(
+            stream_name,
+            filter,
+            search,
+            sort,
+            validated,
+            None,
+        )
+    }
 
     // The agent's harness text is hidden before the 400-character cut.
     #[test]
@@ -3898,7 +4283,7 @@ mod tests {
         );
         let lookup = build_page_trace_ids_sql(
             "bench\"traces",
-            "gen_ai_conversation_id",
+            &["gen_ai_conversation_id".into()],
             &["session-1".to_string()],
         );
         let details = build_session_trace_details_sql(
@@ -3955,7 +4340,7 @@ mod tests {
     fn page_trace_ids_sql_quotes_stream_column_and_session_ids() {
         let sql = build_page_trace_ids_sql(
             "bench_traces",
-            "gen_ai_conversation_id",
+            &["gen_ai_conversation_id".into()],
             &["s1".to_string(), "s'2".to_string()],
         );
         assert_eq!(
@@ -4453,13 +4838,13 @@ mod tests {
         );
 
         let mut deep = json!("leaf");
-        for _ in 0..=MAX_JSON_DEPTH {
+        for _ in 0..=traces::session::MAX_JSON_DEPTH {
             deep = json!({"messages": deep});
         }
         assert_eq!(preview(deep), None);
 
         let mut deep_arr = json!({"prompt": "nested"});
-        for _ in 0..=MAX_JSON_DEPTH {
+        for _ in 0..=traces::session::MAX_JSON_DEPTH {
             deep_arr = json!([deep_arr]);
         }
         assert_eq!(preview(deep_arr), None);
@@ -4570,5 +4955,1085 @@ mod tests {
              FILTER (WHERE gen_ai_agent_name IS NOT NULL AND gen_ai_agent_name != '') as agent_name \
              FROM \"bench\"\"traces\" WHERE (\"gen_ai_conversation_id\" = 'sess''1' OR \"session_id\" = 'sess''1')"
         );
+    }
+
+    #[test]
+    fn rollup_fallback_chooses_raw_for_pre_coverage_keyword_filter_or_missing_stats() {
+        let hour = traces::trace_summary::HOUR_MICROS;
+        let h0 = 1_700_002_800_000_000i64 - (1_700_002_800_000_000i64 % hour);
+        let doc_min = Some(h0 + 123_456);
+        let start = h0 + 2 * hour;
+        let end = h0 + 4 * hour;
+        let now = end + traces::trace_summary::ROLLUP_FLUSH_SETTLE_US + 1;
+        let empty = LatestSessionSearch::default();
+        let user_only = LatestSessionSearch {
+            keyword: None,
+            user_id: Some("alice".to_string()),
+        };
+        let comma_user = LatestSessionSearch {
+            keyword: None,
+            user_id: Some("a,b".to_string()),
+        };
+        let with_keyword = LatestSessionSearch {
+            keyword: Some("refund".to_string()),
+            user_id: None,
+        };
+        let default_elig = || RollupEligibility {
+            trace_summary_enabled: true,
+            filter: "",
+            search: &empty,
+            has_harness_patterns: false,
+            has_local_drops: false,
+            stats_loaded: true,
+            rollup_exists: true,
+            rollup_doc_time_min: doc_min,
+            start_time: start,
+            end_time: end,
+            now_us: now,
+        };
+
+        assert_eq!(
+            select_sessions_list_source(&default_elig()),
+            SessionsListSource::Rollup
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                filter: "   ",
+                search: &user_only,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+
+        // First partial rollout hour (start < doc_time_min + 1h) must fall back to raw.
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                start_time: h0 + hour,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        // Sub-hour boundaries must fall back to raw to avoid partial-hour mismatch.
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                start_time: start + 1_000,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                end_time: end - 1_000,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        // Window ending within flush settle window falls back to raw.
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                now_us: end,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                has_harness_patterns: true,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                has_local_drops: true,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                search: &comma_user,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                search: &with_keyword,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                filter: "span_status = 'ERROR'",
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                stats_loaded: false,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                rollup_exists: false,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                rollup_doc_time_min: None,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                rollup_doc_time_min: Some(0),
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+        assert_eq!(
+            select_sessions_list_source(&RollupEligibility {
+                trace_summary_enabled: false,
+                ..default_elig()
+            }),
+            SessionsListSource::Raw
+        );
+    }
+
+    #[test]
+    fn rollup_sessions_sql_projects_expected_columns_quotes_identifiers_and_applies_cursor() {
+        let cursor = SessionCursor {
+            src: SessionsListSource::Rollup,
+            t: 1_700_000_500_000_000,
+            s: "sess'; DROP TABLE x; --".to_string(),
+        };
+        let mut validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
+        validated.has_cost_status = true;
+        let sql = build_rollup_sessions_sql(
+            "llm'traces",
+            1_700_002_800_000_000,
+            1_700_006_400_000_000,
+            &LatestSessionSort::default(),
+            &validated,
+            Some(&cursor),
+        );
+        assert!(sql.contains("FROM \"_o2_trace_summary\""));
+        assert!(sql.contains("WHERE source_stream = 'llm''traces'"));
+        assert!(sql.contains("AND hour_bucket_us >= 1700002800000000"));
+        assert!(sql.contains("AND hour_bucket_us < 1700006400000000"));
+        assert!(!sql.contains("strpos"));
+        assert!(sql.contains(
+            "sum(trace_cache_read_input_tokens) as gen_ai_usage_cache_read_input_tokens"
+        ));
+        assert!(sql.contains("sum(trace_unpriced_tokens) as gen_ai_unpriced_tokens"));
+        assert!(sql.contains("gen_ai_unpriced_models"));
+        assert!(sql.contains(
+            "HAVING (COALESCE(max(trace_last_event_us), 0) < 1700000500000000 \
+             OR (COALESCE(max(trace_last_event_us), 0) = 1700000500000000 AND session_id < 'sess''; DROP TABLE x; --'))"
+        ));
+        assert!(sql.contains("ORDER BY last_event_us DESC, session_id DESC"));
+
+        let raw_sql = build_latest_session_page_sql_with_cursor(
+            "bench_traces",
+            "",
+            &LatestSessionSearch::default(),
+            &LatestSessionSort::default(),
+            &validated,
+            Some(&cursor),
+        );
+        assert!(raw_sql.contains("COALESCE(max(end_time), 0)"));
+        assert!(raw_sql.contains(
+            "HAVING (CAST(COALESCE(max(trace_last_activity), 0) / 1000 AS BIGINT) < 1700000500000000 \
+             OR (CAST(COALESCE(max(trace_last_activity), 0) / 1000 AS BIGINT) = 1700000500000000 \
+             AND session_id < 'sess''; DROP TABLE x; --'))"
+        ));
+    }
+
+    #[test]
+    fn mixed_usage_or_message_layouts_require_raw_queries() {
+        let schema = Schema::new(vec![
+            Field::new("gen_ai_input_messages", DataType::Utf8, true),
+            Field::new("llm_input", DataType::Utf8, true),
+        ]);
+        assert!(!supports_summary_schema(&schema, true));
+        assert!(!supports_summary_schema(&schema, false));
+    }
+
+    #[tokio::test]
+    async fn cursor_cannot_switch_sources() {
+        use SessionsListSource::{Raw, Rollup};
+        assert_eq!(
+            SessionCursor::resolve_page(Some(Raw), async {
+                panic!("raw cursor must skip summary search")
+            })
+            .await,
+            Ok(None::<u8>)
+        );
+        for source in [None, Some(Rollup)] {
+            assert_eq!(
+                SessionCursor::resolve_page(source, async { Some(42) }).await,
+                Ok(Some(42))
+            );
+        }
+        assert_eq!(
+            SessionCursor::resolve_page(Some(Rollup), async { None::<u8> }).await,
+            Err(SUMMARY_CURSOR_ERROR)
+        );
+        assert_eq!(
+            SessionCursor::resolve_page(None, async { None::<u8> }).await,
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn session_cursor_encoding_decoding_and_validation() {
+        let cases = [
+            SessionCursor {
+                src: SessionsListSource::Rollup,
+                t: 1_700_000_000_000_000,
+                s: "sess-123".to_string(),
+            },
+            SessionCursor {
+                src: SessionsListSource::Raw,
+                t: 0,
+                s: "s'; DROP TABLE _o2_trace_summary; --".to_string(),
+            },
+            SessionCursor {
+                src: SessionsListSource::Raw,
+                t: 1_700_000_999_999_999,
+                s: "café/session+with=special🚀".to_string(),
+            },
+        ];
+        for case in &cases {
+            let encoded = case.encode_bounded().unwrap();
+            assert!(!encoded.contains('='));
+            assert!(!encoded.contains('+'));
+            assert!(!encoded.contains('/'));
+            assert_eq!(SessionCursor::decode(&encoded).unwrap(), *case);
+            let mut q = HashMap::new();
+            q.insert("cursor".to_string(), encoded);
+            assert_eq!(SessionCursor::from_query(&q).unwrap(), Some(case.clone()));
+        }
+
+        // Extreme session IDs never produce a cursor that `decode` would reject.
+        assert_eq!(
+            SessionCursor {
+                src: SessionsListSource::Raw,
+                t: 1,
+                s: "a".repeat(MAX_SESSION_CURSOR_ID_LEN + 1),
+            }
+            .encode_bounded(),
+            None
+        );
+        assert_eq!(
+            SessionCursor {
+                src: SessionsListSource::Raw,
+                t: 1,
+                s: "\u{0001}".repeat(800),
+            }
+            .encode_bounded(),
+            None
+        );
+
+        assert_eq!(latest_sessions_total(false, 0, 2, true), 3);
+        assert_eq!(latest_sessions_total(false, 2, 1, false), 3);
+        assert_eq!(latest_sessions_total(true, 0, 1, false), 0);
+        assert_eq!(latest_sessions_total(true, 0, 2, true), 0);
+
+        let empty_q: HashMap<String, String> = HashMap::new();
+        assert_eq!(SessionCursor::from_query(&empty_q).unwrap(), None);
+
+        assert_eq!(serde_json::to_value(&cases[0]).unwrap()["src"], "s");
+        assert_eq!(serde_json::to_value(&cases[1]).unwrap()["src"], "r");
+        let missing_src = base64::encode_url_no_pad(br#"{"t":1,"s":"ok"}"#);
+        let unknown_src = base64::encode_url_no_pad(br#"{"t":1,"s":"ok","src":"x"}"#);
+        let oversized_id = base64::encode_url_no_pad(
+            format!(
+                "{{\"src\":\"r\",\"t\":1,\"s\":\"{}\"}}",
+                "a".repeat(MAX_SESSION_CURSOR_ID_LEN + 1)
+            )
+            .as_bytes(),
+        );
+        let negative_t = base64::encode_url_no_pad(br#"{"src":"r","t":-1,"s":"ok"}"#);
+        let empty_s = base64::encode_url_no_pad(br#"{"src":"r","t":1,"s":""}"#);
+        let extra_field = base64::encode_url_no_pad(br#"{"src":"r","t":1,"s":"ok","extra":true}"#);
+        let array_payload = base64::encode_url_no_pad(br#"["r",1,"ok"]"#);
+        let non_json = base64::encode_url_no_pad(b"not-json");
+        let padded_std = base64::encode(r#"{"src":"r","t":1,"s":"ok"}"#);
+        let too_long = "A".repeat(MAX_SESSION_CURSOR_LEN + 1);
+
+        for bad in [
+            "",
+            "!!!invalid-base64!!!",
+            padded_std.as_str(),
+            too_long.as_str(),
+            missing_src.as_str(),
+            unknown_src.as_str(),
+            oversized_id.as_str(),
+            negative_t.as_str(),
+            empty_s.as_str(),
+            extra_field.as_str(),
+            array_payload.as_str(),
+            non_json.as_str(),
+        ] {
+            assert!(
+                SessionCursor::decode(bad).is_err(),
+                "expected err for {bad:?}"
+            );
+        }
+    }
+
+    fn simulate_keyset_page(
+        rows: &[(i64, String)],
+        cursor: Option<&SessionCursor>,
+        size: usize,
+    ) -> (Vec<(i64, String)>, Option<String>) {
+        let mut eligible: Vec<(i64, String)> = rows
+            .iter()
+            .filter(|(t, s)| match cursor {
+                None => true,
+                Some(c) => *t < c.t || (*t == c.t && s.as_str() < c.s.as_str()),
+            })
+            .cloned()
+            .collect();
+        eligible.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let has_more = eligible.len() > size;
+        eligible.truncate(size);
+        let next = if has_more {
+            eligible.last().and_then(|(t, s)| {
+                SessionCursor {
+                    src: SessionsListSource::Raw,
+                    t: *t,
+                    s: s.clone(),
+                }
+                .encode_bounded()
+            })
+        } else {
+            None
+        };
+        (eligible, next)
+    }
+
+    #[test]
+    fn keyset_pagination_dst_traverses_tied_timestamps_and_concurrent_writes_without_skips_or_dups()
+    {
+        let mut rng = CursorRng::new(42);
+        let base_ts = 1_700_000_000_000_000i64;
+        let mut sessions: Vec<(i64, String)> = Vec::new();
+        for i in 0..240usize {
+            let cluster = (rng.usize(24) as i64) * 1_000_000;
+            let sid = if i % 17 == 0 {
+                format!("s'{i:03};\"tie")
+            } else {
+                format!("sess-{i:03}")
+            };
+            sessions.push((base_ts + cluster, sid));
+        }
+
+        let mut expected = sessions.clone();
+        expected.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+        for page_size in [1usize, 2, 3, 7, 13, 50] {
+            let mut cursor_str: Option<String> = None;
+            let mut visited = Vec::new();
+            let mut seen = HashSet::new();
+            loop {
+                let decoded = cursor_str
+                    .as_deref()
+                    .map(|c| SessionCursor::decode(c).unwrap());
+                let (page, next) = simulate_keyset_page(&sessions, decoded.as_ref(), page_size);
+                assert!(page.len() <= page_size);
+                for row in page {
+                    assert!(seen.insert(row.1.clone()), "duplicate session {}", row.1);
+                    visited.push(row);
+                }
+                cursor_str = next;
+                if cursor_str.is_none() {
+                    break;
+                }
+            }
+            assert_eq!(visited, expected, "page_size={page_size}");
+        }
+
+        let mut live = sessions.clone();
+        let mut untouched: HashSet<String> = live.iter().map(|(_, s)| s.clone()).collect();
+        let mut cursor_str: Option<String> = None;
+        let mut seen = HashSet::new();
+        let mut prev_key: Option<(i64, String)> = None;
+        let mut step = 0usize;
+        loop {
+            let decoded = cursor_str
+                .as_deref()
+                .map(|c| SessionCursor::decode(c).unwrap());
+            let (page, next) = simulate_keyset_page(&live, decoded.as_ref(), 7);
+            for (t, s) in &page {
+                assert!(
+                    seen.insert(s.clone()),
+                    "duplicate under concurrent writes: {s}"
+                );
+                if let Some((pt, ps)) = &prev_key {
+                    assert!(
+                        *t < *pt || (*t == *pt && s.as_str() < ps.as_str()),
+                        "non-monotonic cursor order: ({t}, {s}) after ({pt}, {ps})"
+                    );
+                }
+                prev_key = Some((*t, s.clone()));
+            }
+            step += 1;
+            if step <= 10 {
+                live.push((
+                    base_ts + 99_000_000 + step as i64,
+                    format!("new-head-{step}"),
+                ));
+                live.push((base_ts - 10_000 - step as i64, format!("new-tail-{step}")));
+                if let Some(target) = live
+                    .iter_mut()
+                    .find(|(_, s)| untouched.contains(s) && !seen.contains(s))
+                {
+                    untouched.remove(&target.1);
+                    target.0 = base_ts + 200_000_000 + step as i64;
+                }
+            }
+            cursor_str = next;
+            if cursor_str.is_none() {
+                break;
+            }
+            assert!(step < 200, "pagination did not terminate");
+        }
+        for s in &untouched {
+            assert!(
+                seen.contains(s),
+                "untouched session {s} was skipped during concurrent writes"
+            );
+        }
+    }
+
+    fn parity_span(start: i64, trace: i64, index: i64) -> json::Value {
+        let session = trace / 2;
+        let ts = start + trace * 100;
+        let message = match (index, session % 4) {
+            (0, _) => String::new(),
+            (1, 0) => json!([{"role": "system", "content": "internal"}]).to_string(),
+            (1, 1) => json!({"prompt": "hello"}).to_string(),
+            (1, 2) => format!("{} b", "a".repeat(399)),
+            _ => {
+                json!([{"role": "user", "content": format!("request {trace}/{index}")}]).to_string()
+            }
+        };
+        json!({
+            "_timestamp": ts,
+            "trace_id": format!("trace-{trace}"),
+            "start_time": ts * 1000 + index,
+            "end_time": (session % 7 != 0).then_some((ts + 10) * 1000),
+            "span_status": "OK",
+            "gen_ai_conversation_id": (index == 0 && session % 3 == 0).then(|| format!("session-{session}")),
+            "session_id": (index == 1 && session % 3 != 2).then(|| format!("z-{session}")),
+            "llm_session_id": (index == 2).then(|| format!("zz-{session}")),
+            "user_id": format!("user,{}", (trace + index) % 13),
+            "gen_ai_agent_name": (index != 1 || session % 2 == 0).then(|| format!("agent-{trace}-{index}")),
+            "gen_ai_input_messages": message,
+            "gen_ai_response_model": "model",
+            "gen_ai_operation_name": if index == 0 { "invoke_agent" } else { "chat" },
+            "gen_ai_usage_input_tokens": trace + index + 1,
+            "gen_ai_usage_output_tokens": 3,
+            "gen_ai_usage_total_tokens": (session % 5 != 0).then_some(trace + index + 4),
+            "gen_ai_usage_cost": 0.0
+        })
+    }
+
+    fn register_parity_table(
+        ctx: &SessionContext,
+        name: &str,
+        rows: &[json::Value],
+    ) -> Arc<Schema> {
+        use datafusion::arrow::json::{ReaderBuilder, reader::infer_json_schema_from_iterator};
+
+        let schema = Arc::new(infer_json_schema_from_iterator(rows.iter().map(Ok)).unwrap());
+        let mut decoder = ReaderBuilder::new(schema.clone())
+            .with_batch_size(rows.len())
+            .build_decoder()
+            .unwrap();
+        for row in rows {
+            let bytes = serde_json::to_vec(row).unwrap();
+            assert_eq!(decoder.decode(&bytes).unwrap(), bytes.len());
+        }
+        let batch = decoder.flush().unwrap().unwrap();
+        let table = MemTable::try_new(schema.clone(), vec![vec![batch]]).unwrap();
+        ctx.register_table(name, Arc::new(table)).unwrap();
+        schema
+    }
+
+    async fn parity_hits(ctx: &SessionContext, sql: &str) -> Vec<json::Value> {
+        let batches = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        config::utils::arrow::record_batches_to_json_rows(&batches.iter().collect::<Vec<_>>())
+            .unwrap()
+            .into_iter()
+            .map(json::Value::Object)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn randomly_split_traces_match_raw_sessions_in_order() {
+        let hour = traces::trace_summary::HOUR_MICROS;
+        let start = 470_000 * hour;
+        let mut rng = CursorRng::new(0xabc123);
+        let mut batches = vec![Vec::new(); 17];
+        let mut raw = Vec::new();
+        for trace in 0..600 {
+            for index in 0..3 {
+                let span = parity_span(start, trace, index);
+                let batch = rng.usize(batches.len());
+                batches[batch].push((
+                    span["_timestamp"].as_i64().unwrap(),
+                    span.as_object().unwrap().clone(),
+                ));
+                raw.push(span);
+            }
+        }
+        let summaries: Vec<_> = batches
+            .iter()
+            .flat_map(|batch| {
+                traces::trace_summary::aggregate_trace_summary_rows("raw", batch, false)
+            })
+            .map(|row| serde_json::to_value(row).unwrap())
+            .collect();
+        assert!(summaries.len() > 600);
+        let ctx = SessionContext::new();
+        let schema = register_parity_table(&ctx, "raw", &raw);
+        register_parity_table(&ctx, TRACE_SUMMARY_STREAM, &summaries);
+        let validated = super::super::schema_compat::validate_llm_schema(&schema, "raw").unwrap();
+        let sort = LatestSessionSort::default();
+        let page = build_latest_session_page_sql(
+            "raw",
+            "",
+            &LatestSessionSearch::default(),
+            &sort,
+            &validated,
+        );
+        let ids: Vec<_> = parity_hits(&ctx, &page)
+            .await
+            .iter()
+            .map(|hit| hit["session_id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids.len(), 300);
+        for id in ["session-0", "z-1", "zz-2"] {
+            assert!(ids.iter().any(|sid| sid == id));
+        }
+        let details = build_latest_sessions_sql("raw", &ids, &validated, None);
+        let rollup = build_rollup_sessions_sql("raw", start, start + hour, &sort, &validated, None);
+        let rules = SessionReadRules::default();
+        let expected =
+            normalize_latest_session_hits(parity_hits(&ctx, &details).await, &ids, &rules);
+        let actual = normalize_rollup_session_hits(parity_hits(&ctx, &rollup).await, &rules);
+        assert_eq!(expected.len(), ids.len());
+        assert_eq!(actual.len(), ids.len());
+        for (raw, summary) in expected.iter().zip(&actual) {
+            for key in [
+                "session_id",
+                "trace_count",
+                "gen_ai_usage_input_tokens",
+                "gen_ai_usage_output_tokens",
+                "gen_ai_usage_total_tokens",
+                "user_ids",
+                "agent_name",
+                "first_user_message",
+            ] {
+                assert_eq!(raw[key], summary[key], "{} {key}", raw["session_id"]);
+            }
+        }
+    }
+
+    fn rollup_memtable_batch() -> RecordBatch {
+        let hour = traces::trace_summary::HOUR_MICROS;
+        let h0 = 1_700_002_800_000_000i64 - (1_700_002_800_000_000i64 % hour);
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("hour_bucket_us", DataType::Int64, false),
+            Field::new("source_stream", DataType::Utf8, false),
+            Field::new("trace_id", DataType::Utf8, false),
+            Field::new("gen_ai_conversation_id", DataType::Utf8, false),
+            Field::new("user_ids", DataType::Utf8, false),
+            Field::new("first_agent_ts_ns", DataType::Int64, false),
+            Field::new("gen_ai_agent_name", DataType::Utf8, false),
+            Field::new("user_id_min", DataType::Utf8, false),
+            Field::new("first_msg_agent_name", DataType::Utf8, false),
+            Field::new("gen_ai_agent_version", DataType::Utf8, false),
+            Field::new("service_name", DataType::Utf8, false),
+            Field::new("span_count", DataType::Int64, false),
+            Field::new("llm_span_count", DataType::Int64, false),
+            Field::new("error_count", DataType::Int64, false),
+            Field::new("input_tokens", DataType::Int64, false),
+            Field::new("output_tokens", DataType::Int64, false),
+            Field::new("total_tokens", DataType::Int64, false),
+            Field::new("cost", DataType::Float64, false),
+            Field::new("cache_read_input_tokens", DataType::Int64, false),
+            Field::new("cache_creation_input_tokens", DataType::Int64, false),
+            Field::new("cost_cache_read_input", DataType::Float64, false),
+            Field::new("cost_cache_creation_input", DataType::Float64, false),
+            Field::new("cost_estimated_without_cache", DataType::Float64, false),
+            Field::new("cost_cache_read_savings", DataType::Float64, false),
+            Field::new("cost_net_cache_impact", DataType::Float64, false),
+            Field::new("agent_input_tokens", DataType::Int64, false),
+            Field::new("agent_output_tokens", DataType::Int64, false),
+            Field::new("agent_total_tokens", DataType::Int64, false),
+            Field::new("agent_cost", DataType::Float64, false),
+            Field::new("agent_cache_read_input_tokens", DataType::Int64, false),
+            Field::new("agent_cache_creation_input_tokens", DataType::Int64, false),
+            Field::new("agent_cost_cache_read_input", DataType::Float64, false),
+            Field::new("agent_cost_cache_creation_input", DataType::Float64, false),
+            Field::new(
+                "agent_cost_estimated_without_cache",
+                DataType::Float64,
+                false,
+            ),
+            Field::new("agent_cost_cache_read_savings", DataType::Float64, false),
+            Field::new("agent_cost_net_cache_impact", DataType::Float64, false),
+            Field::new("unpriced_total_tokens", DataType::Int64, false),
+            Field::new("unpriced_models", DataType::Utf8, false),
+            Field::new("start_min_us", DataType::Int64, false),
+            Field::new("end_max_us", DataType::Int64, false),
+            Field::new("last_event_us", DataType::Int64, false),
+            Field::new("first_input_ts_ns", DataType::Int64, false),
+            Field::new("first_input_preview", DataType::Utf8, false),
+            Field::new("models", DataType::Utf8, false),
+        ]));
+        RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![
+                    h0 + 1_000,
+                    h0 + 2_000,
+                    h0 + 3_000,
+                    h0 + 4_000,
+                    h0 - 1_000,
+                    h0 + 5_000,
+                ])),
+                Arc::new(Int64Array::from(vec![h0, h0, h0, h0, h0 - hour, h0])),
+                Arc::new(StringArray::from(vec![
+                    "llm_s", "llm_s", "llm_s", "llm_s", "llm_s", "other_s",
+                ])),
+                Arc::new(StringArray::from(vec![
+                    "t1", "t1", "t2", "t3", "t4", "t_other",
+                ])),
+                Arc::new(StringArray::from(vec![
+                    "s_top", "", "s_a", "s'b", "s_old", "s_other",
+                ])),
+                Arc::new(StringArray::from(vec![
+                    r#"["u1","u2"]"#,
+                    "[]",
+                    r#"["u10"]"#,
+                    r#"["u3"]"#,
+                    r#"["u4"]"#,
+                    r#"["u9"]"#,
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    h0 + 1_000,
+                    h0 + 2_000,
+                    h0 + 3_000,
+                    h0 + 4_000,
+                    h0 - 1_000,
+                    h0 + 5_000,
+                ])),
+                Arc::new(StringArray::from(vec![
+                    "planner",
+                    "zzz-later",
+                    "coder",
+                    "agent_only",
+                    "planner",
+                    "other",
+                ])),
+                Arc::new(StringArray::from(vec!["u1", "", "u10", "u3", "u4", "u9"])),
+                Arc::new(StringArray::from(vec![
+                    "",
+                    "planner",
+                    "coder",
+                    "agent_only",
+                    "planner",
+                    "other",
+                ])),
+                Arc::new(StringArray::from(vec!["v1", "", "v1", "v2", "v1", "v1"])),
+                Arc::new(StringArray::from(vec!["gw", "gw", "gw", "gw", "gw", "gw"])),
+                Arc::new(Int64Array::from(vec![1, 2, 2, 1, 1, 1])),
+                Arc::new(Int64Array::from(vec![0, 2, 1, 0, 1, 1])),
+                Arc::new(Int64Array::from(vec![0, 1, 0, 0, 0, 0])),
+                Arc::new(Int64Array::from(vec![0, 100, 40, 0, 10, 999])),
+                Arc::new(Int64Array::from(vec![0, 50, 20, 0, 5, 999])),
+                Arc::new(Int64Array::from(vec![0, 150, 60, 0, 15, 1998])),
+                Arc::new(Float64Array::from(vec![0.0, 0.25, 0.1, 0.0, 0.01, 9.9])),
+                Arc::new(Int64Array::from(vec![0, 20, 10, 0, 0, 0])),
+                Arc::new(Int64Array::from(vec![0, 5, 0, 0, 0, 0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.01, 0.005, 0.0, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.02, 0.0, 0.0, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.30, 0.12, 0.0, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.05, 0.02, 0.0, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, -0.03, -0.02, 0.0, 0.0, 0.0])),
+                Arc::new(Int64Array::from(vec![100, 0, 0, 80, 0, 0])),
+                Arc::new(Int64Array::from(vec![50, 0, 0, 20, 0, 0])),
+                Arc::new(Int64Array::from(vec![150, 0, 0, 100, 0, 0])),
+                Arc::new(Float64Array::from(vec![0.25, 0.0, 0.0, 0.5, 0.0, 0.0])),
+                Arc::new(Int64Array::from(vec![0, 0, 0, 15, 0, 0])),
+                Arc::new(Int64Array::from(vec![0, 0, 0, 0, 0, 0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.0, 0.0, 0.01, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.0, 0.0, 0.55, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.0, 0.0, 0.05, 0.0, 0.0])),
+                Arc::new(Float64Array::from(vec![0.0, 0.0, 0.0, -0.04, 0.0, 0.0])),
+                Arc::new(Int64Array::from(vec![0, 30, 0, 0, 0, 0])),
+                Arc::new(StringArray::from(vec![
+                    "",
+                    r#"["model-b"]"#,
+                    "",
+                    "",
+                    "",
+                    "",
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    h0 + 1_000,
+                    h0 + 2_000,
+                    h0 + 3_000,
+                    h0 + 4_000,
+                    h0 - 1_000,
+                    h0 + 5_000,
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    h0 + 30_000,
+                    h0 + 35_000,
+                    h0 + 20_000,
+                    h0 + 20_000,
+                    h0 - 500,
+                    h0 + 99_000,
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    h0 + 30_000,
+                    h0 + 35_000,
+                    h0 + 20_000,
+                    h0 + 20_000,
+                    h0 - 500,
+                    h0 + 99_000,
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    0,
+                    h0 + 2_000,
+                    h0 + 3_000,
+                    h0 + 4_000,
+                    h0 - 1_000,
+                    h0 + 5_000,
+                ])),
+                Arc::new(StringArray::from(vec![
+                    "",
+                    "hello from t1",
+                    "hello from a",
+                    "hello from b",
+                    "out of window",
+                    "other stream",
+                ])),
+                Arc::new(StringArray::from(vec![
+                    "", "model-a", "model-a", "", "model-a", "model-a",
+                ])),
+            ],
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rollup_and_raw_keyset_sql_execute_cleanly_in_datafusion_with_zero_skips_or_dups() {
+        let hour = traces::trace_summary::HOUR_MICROS;
+        let h0 = 1_700_002_800_000_000i64 - (1_700_002_800_000_000i64 % hour);
+        let rollup_batch = rollup_memtable_batch();
+        let ctx = SessionContext::new();
+        ctx.register_table(
+            TRACE_SUMMARY_STREAM,
+            Arc::new(MemTable::try_new(rollup_batch.schema(), vec![vec![rollup_batch]]).unwrap()),
+        )
+        .unwrap();
+
+        let mut validated = super::super::schema_compat::ValidatedLlmSchema::fallback(true);
+        validated.has_cost_status = true;
+        validated.has_total_tokens = true;
+        validated.has_input_messages = true;
+        let mut cursor: Option<SessionCursor> = None;
+        let mut collected = Vec::new();
+        loop {
+            let sql = format!(
+                "{} LIMIT 3",
+                build_rollup_sessions_sql(
+                    "llm_s",
+                    h0,
+                    h0 + hour,
+                    &LatestSessionSort::default(),
+                    &validated,
+                    cursor.as_ref(),
+                )
+            );
+            let batches = ctx.sql(&sql).await.unwrap().collect().await.unwrap();
+            let mut page = Vec::new();
+            for batch in batches {
+                for r in 0..batch.num_rows() {
+                    let sid = array_value_to_string(batch.column_by_name("session_id").unwrap(), r)
+                        .unwrap();
+                    let last_us: i64 =
+                        array_value_to_string(batch.column_by_name("last_event_us").unwrap(), r)
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                    let total_toks: i64 = array_value_to_string(
+                        batch.column_by_name("gen_ai_usage_total_tokens").unwrap(),
+                        r,
+                    )
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                    let unpriced_toks: i64 = array_value_to_string(
+                        batch.column_by_name("gen_ai_unpriced_tokens").unwrap(),
+                        r,
+                    )
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                    let cache_read: i64 = array_value_to_string(
+                        batch
+                            .column_by_name("gen_ai_usage_cache_read_input_tokens")
+                            .unwrap(),
+                        r,
+                    )
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                    let net_impact: f64 = array_value_to_string(
+                        batch
+                            .column_by_name("gen_ai_usage_cost_net_cache_impact")
+                            .unwrap(),
+                        r,
+                    )
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                    let errs: i64 =
+                        array_value_to_string(batch.column_by_name("error_count").unwrap(), r)
+                            .unwrap()
+                            .parse()
+                            .unwrap();
+                    let preview = array_value_to_string(
+                        batch.column_by_name("first_input_preview").unwrap(),
+                        r,
+                    )
+                    .unwrap();
+                    let agent =
+                        array_value_to_string(batch.column_by_name("agent_name").unwrap(), r)
+                            .unwrap();
+                    page.push((
+                        sid,
+                        last_us,
+                        total_toks,
+                        unpriced_toks,
+                        cache_read,
+                        net_impact,
+                        errs,
+                        preview,
+                        agent,
+                    ));
+                }
+            }
+            let has_more = page.len() > 2;
+            page.truncate(2);
+            cursor = if has_more {
+                page.last().map(|(sid, last_us, ..)| {
+                    let enc = SessionCursor {
+                        src: SessionsListSource::Rollup,
+                        t: *last_us,
+                        s: sid.clone(),
+                    }
+                    .encode_bounded()
+                    .unwrap();
+                    SessionCursor::decode(&enc).unwrap()
+                })
+            } else {
+                None
+            };
+            collected.extend(page);
+            if cursor.is_none() {
+                break;
+            }
+        }
+
+        // Order: s_top (35k), s_a (20k, 's_a' > 's\'b'), s'b (20k, agent-only 100 tokens).
+        assert_eq!(collected.len(), 3);
+        assert_eq!(
+            collected[0],
+            (
+                "s_top".to_string(),
+                h0 + 35_000,
+                150,
+                30,
+                20,
+                -0.03,
+                1,
+                "hello from t1".to_string(),
+                "planner".to_string(),
+            )
+        );
+        assert_eq!(
+            collected[1],
+            (
+                "s_a".to_string(),
+                h0 + 20_000,
+                60,
+                0,
+                10,
+                -0.02,
+                0,
+                "hello from a".to_string(),
+                "coder".to_string(),
+            )
+        );
+        assert_eq!(
+            collected[2],
+            (
+                "s'b".to_string(),
+                h0 + 20_000,
+                100,
+                0,
+                15,
+                -0.04,
+                0,
+                "hello from b".to_string(),
+                "agent_only".to_string(),
+            )
+        );
+
+        let user_sql = build_rollup_sessions_sql(
+            "llm_s",
+            h0,
+            h0 + hour,
+            &LatestSessionSort {
+                field: LatestSessionSortField::UserId,
+                order: LatestSessionSortOrder::Asc,
+            },
+            &validated,
+            None,
+        );
+        let user_batches = ctx.sql(&user_sql).await.unwrap().collect().await.unwrap();
+        let mut matched = Vec::new();
+        for batch in &user_batches {
+            for r in 0..batch.num_rows() {
+                matched.push(
+                    array_value_to_string(batch.column_by_name("session_id").unwrap(), r).unwrap(),
+                );
+            }
+        }
+        assert_eq!(matched, vec!["s_top", "s_a", "s'b"]);
+
+        // Raw keyset SQL handles tied sub-microsecond timestamps and nullable `end_time` rows.
+        let raw_schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("trace_id", DataType::Utf8, false),
+            Field::new("gen_ai_conversation_id", DataType::Utf8, false),
+            Field::new("end_time", DataType::Int64, true),
+        ]));
+        let raw_batch = RecordBatch::try_new(
+            raw_schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![h0, h0, h0, h0, h0])),
+                Arc::new(StringArray::from(vec!["rt1", "rt2", "rt3", "rt4", "rt5"])),
+                Arc::new(StringArray::from(vec![
+                    "s_aaa", "s_zzz", "s'mid", "s_null_b", "s_null_a",
+                ])),
+                Arc::new(Int64Array::from(vec![
+                    Some((h0 + 20_000) * 1_000 + 800),
+                    Some((h0 + 20_000) * 1_000 + 200),
+                    Some((h0 + 10_000) * 1_000),
+                    None,
+                    None,
+                ])),
+            ],
+        )
+        .unwrap();
+        ctx.register_table(
+            "raw_traces",
+            Arc::new(MemTable::try_new(raw_schema, vec![vec![raw_batch]]).unwrap()),
+        )
+        .unwrap();
+
+        let mut raw_cursor: Option<SessionCursor> = None;
+        let mut raw_ids = Vec::new();
+        loop {
+            let sql = format!(
+                "{} LIMIT 2",
+                build_latest_session_page_sql_with_cursor(
+                    "raw_traces",
+                    "",
+                    &LatestSessionSearch::default(),
+                    &LatestSessionSort::default(),
+                    &validated,
+                    raw_cursor.as_ref(),
+                )
+            );
+            let batches = ctx.sql(&sql).await.unwrap().collect().await.unwrap();
+            let mut page = Vec::new();
+            for batch in batches {
+                for r in 0..batch.num_rows() {
+                    let sid = array_value_to_string(batch.column(0), r).unwrap();
+                    let last_ns: i64 = array_value_to_string(batch.column(1), r)
+                        .unwrap()
+                        .parse()
+                        .unwrap();
+                    page.push((sid, last_ns.div_euclid(1_000)));
+                }
+            }
+            let has_more = page.len() > 1;
+            page.truncate(1);
+            raw_cursor = if has_more {
+                page.last().map(|(sid, last_us)| SessionCursor {
+                    src: SessionsListSource::Raw,
+                    t: *last_us,
+                    s: sid.clone(),
+                })
+            } else {
+                None
+            };
+            raw_ids.extend(page.into_iter().map(|(sid, _)| sid));
+            if raw_cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(
+            raw_ids,
+            vec!["s_zzz", "s_aaa", "s'mid", "s_null_b", "s_null_a"]
+        );
+
+        let rules = SessionReadRules {
+            title: config::meta::gen_ai::SessionTitleMode::FirstRequest,
+            ..Default::default()
+        };
+        let normalized = normalize_rollup_session_hits(
+            vec![json!({
+                "session_id": "s_top",
+                "agent_name": "planner",
+                "last_event_us": h0 + 35_000,
+                "first_input_preview": "Fix pagination",
+                "user_ids": [r#"["u2,alias","u1"]"#, r#"["u1"]"#],
+                "gen_ai_unpriced_models": [r#"["model-b","model-a"]"#, r#"["model-b"]"#],
+                "session_sort_value": 1
+            })],
+            &rules,
+        );
+        assert_eq!(normalized[0]["first_user_message"], "Fix pagination");
+        assert_eq!(normalized[0]["session_title"], "Fix pagination");
+        assert_eq!(normalized[0]["user_ids"], json!(["u1", "u2,alias"]));
+        assert_eq!(
+            normalized[0]["gen_ai_unpriced_models"],
+            json!(["model-a", "model-b"])
+        );
+        assert!(normalized[0].get("last_event_us").is_none());
+        assert!(normalized[0].get("first_input_preview").is_none());
+        assert!(normalized[0].get("session_sort_value").is_none());
     }
 }

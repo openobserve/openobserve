@@ -1935,6 +1935,7 @@ mod tests {
             "_o2_sessionreplay_resources",
             config::meta::telemetry_advisor::FACTS_STREAM,
             config::meta::telemetry_advisor::FINDINGS_STREAM,
+            config::meta::traces::TRACE_SUMMARY_STREAM,
         ] {
             let err = handle_request(
                 0,

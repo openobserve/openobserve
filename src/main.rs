@@ -430,7 +430,9 @@ async fn run() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::autoobserve::listener::shutdown().await;
 
-    // stop gRPC server
+    // Summary writes depend on the local gRPC transport until the last flush completes.
+    openobserve_core::traces::trace_summary::flush_all().await;
+
     grpc_shutudown_tx.send(()).ok();
     grpc_stopped_rx.await.ok();
     #[cfg(feature = "enterprise")]

@@ -61,6 +61,16 @@ pub fn decode_url(s: &str) -> Result<String, Error> {
     decode(&s)
 }
 
+pub fn encode_url_no_pad(b: &[u8]) -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+pub fn decode_url_no_pad(s: impl AsRef<[u8]>) -> Result<Vec<u8>, Error> {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(s.as_ref())
+        .map_err(|e| Error::new(ErrorKind::InvalidData, format!("base64 decode error: {e}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +246,17 @@ mod tests {
 
         // But decode_raw should succeed
         assert!(decode_raw(&encoded).is_ok());
+    }
+
+    #[test]
+    fn test_url_no_pad_roundtrip_and_rejection() {
+        let payload = br#"{"t":1700000000000000,"s":"sess/with+chars=?"}"#;
+        let encoded = encode_url_no_pad(payload);
+        assert!(!encoded.contains('='));
+        assert!(!encoded.contains('+'));
+        assert!(!encoded.contains('/'));
+        assert_eq!(decode_url_no_pad(&encoded).unwrap(), payload);
+        assert!(decode_url_no_pad("a+b/c=").is_err());
+        assert!(decode_url_no_pad("%%%").is_err());
     }
 }

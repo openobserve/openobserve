@@ -284,7 +284,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -322,9 +322,11 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 82] = [
     ("api/search/src/traces/details.rs", "get_trace_details", Caller::Routed("traces::details::")),
     ("api/search/src/traces/list/query.rs", "search", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
     ("api/search/src/traces/list/stream.rs", "run", Caller::Helper("latest traces; traces/mod.rs checks the licence")),
+    ("api/search/src/traces/session.rs", "fetch_session_harness_agent", Caller::InHandler),
     ("api/search/src/traces/session.rs", "fetch_session_trace_hits", Caller::InHandler),
     ("api/search/src/traces/session.rs", "get_latest_sessions", Caller::InHandler),
     ("api/search/src/traces/session.rs", "get_session_details", Caller::InHandler),
+    ("api/search/src/traces/session.rs", "try_fetch_rollup_sessions", Caller::InHandler),
     ("api/search/src/traces/time_index/mod.rs", "search_index_window", Caller::InHandler),
     ("api/search/src/traces/user.rs", "get_latest_users", Caller::InHandler),
     ("core/src/ai_chat.rs", "search_rows", Caller::Operational),
