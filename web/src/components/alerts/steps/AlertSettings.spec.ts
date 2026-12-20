@@ -693,6 +693,7 @@ describe("AlertSettings — an AutoResolve as the only target", () => {
       shown: true,
       options: [{ label: "Restart payments pods", value: "s1" }],
       selected,
+      reaching: selected,
       pick: vi.fn(),
     };
     const host = mount(

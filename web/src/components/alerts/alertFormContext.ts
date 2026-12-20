@@ -54,7 +54,7 @@ export interface AlertFormContext {
   thresholdGuide?: ShallowRef<ThresholdGuide | null>;
   /** What the starter sentence still waits for, set while it hides the threshold for a missing pick. */
   conditionWaits?: Ref<I18nText | null>;
-  /** The AutoResolves picked in Destinations, which count as somewhere the alert goes. */
+  /** The AutoResolves that run when the alert fires, which count as somewhere the alert goes. */
   autoResolves?: ComputedRef<readonly string[]>;
   /** The preview's verdict at the latest window: how many groups would fire now. */
   previewStatus?: ComputedRef<{

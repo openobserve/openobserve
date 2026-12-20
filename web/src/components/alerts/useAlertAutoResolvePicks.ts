@@ -136,6 +136,14 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     const kept = [...linked.value.keys()].filter((id) => !hidden.value.has(id));
     return [...kept, ...adds.value.map((add) => add.id).filter((id) => !linked.value.has(id))];
   });
+  // What runs when the alert fires: a paused link stays picked but reaches nobody.
+  const reaching = computed<string[]>(() => {
+    if (!shown.value) return [];
+    const running = [...linked.value]
+      .filter(([id, link]) => link.enabled && !hidden.value.has(id))
+      .map(([id]) => id);
+    return [...running, ...adds.value.map((add) => add.id).filter((id) => !linked.value.has(id))];
+  });
   // The server lets an incident alert run one AutoResolve; a paused link does not count.
   const runners = (): AlertAutoResolveLinkRef[] =>
     [...linked.value]
@@ -419,6 +427,7 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     shown,
     options,
     selected,
+    reaching,
     pending,
     changed,
     change,

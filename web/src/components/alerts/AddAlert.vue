@@ -2433,7 +2433,7 @@ export default defineComponent({
         return !!anomaly.alert_enabled && !anomaly.alert_destination_ids?.length;
       }
       return !reachesSomeone(
-        { ...alertForm.formData.value, autoresolves: autoResolvePicks.selected },
+        { ...alertForm.formData.value, autoresolves: autoResolvePicks.reaching },
         store.state.zoConfig,
       );
     });
@@ -2555,7 +2555,7 @@ export default defineComponent({
       thresholdGuide: shallowRef(null),
       conditionWaits,
       previewStatus: activeEvaluationStatus,
-      autoResolves: computed(() => autoResolvePicks.selected),
+      autoResolves: computed(() => autoResolvePicks.reaching),
     });
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.

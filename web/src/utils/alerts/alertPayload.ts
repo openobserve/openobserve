@@ -111,7 +111,7 @@ export interface SaveAlertContext {
   editVersion?: { value: string | null };
   /** The AutoResolves picked in Destinations: a plan fixed before the alert save, written after it. */
   autoResolvePicks?: {
-    selected: readonly string[];
+    reaching: readonly string[];
     prepare: (
       alertId: string,
       org: string,
@@ -543,7 +543,7 @@ export const prepareAndSaveAlert = async (
   };
   const reachesTarget = hasDeliveryTarget({
     ...payload,
-    autoresolves: payload.is_real_time ? [] : autoResolvePicks?.selected,
+    autoresolves: payload.is_real_time ? [] : autoResolvePicks?.reaching,
   });
 
   try {

@@ -560,7 +560,7 @@ export default defineComponent({
       () =>
         !hasDeliveryTarget({
           ...notificationTargets.value,
-          autoresolves: props.autoResolvePicks?.selected,
+          autoresolves: props.autoResolvePicks?.reaching,
         }),
     );
     // An AutoResolve receives no recovery message, so recovery needs a destination or on-call team.

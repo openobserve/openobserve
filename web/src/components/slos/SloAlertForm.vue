@@ -82,7 +82,7 @@
         !hasDeliveryTarget({
           ...form,
           oncall_team: existing?.oncall_team,
-          autoresolves: autoResolvePicks.selected,
+          autoresolves: autoResolvePicks.reaching,
         })
       "
       show-status

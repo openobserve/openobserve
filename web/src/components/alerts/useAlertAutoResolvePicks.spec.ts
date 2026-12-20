@@ -281,6 +281,27 @@ describe("useAlertAutoResolvePicks options and selection", () => {
   });
 });
 
+describe("useAlertAutoResolvePicks reaching", () => {
+  it("shows a paused link as picked but does not count it as reaching anyone", async () => {
+    saved = [{ ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-scale", enabled: false })] }];
+    await mountPicks();
+    expect(picks.selected).toEqual(["s-scale"]);
+    expect(picks.reaching).toEqual([]);
+  });
+
+  it("counts an enabled link and a pending add as reaching", async () => {
+    await mountPicks();
+    picks.pick(["s1", "s-scale"]);
+    expect(picks.reaching).toEqual(["s1", "s-scale"]);
+  });
+
+  it("does not count an enabled link picked for removal", async () => {
+    await mountPicks();
+    picks.pick([]);
+    expect(picks.reaching).toEqual([]);
+  });
+});
+
 describe("useAlertAutoResolvePicks pending picks", () => {
   it("has nothing pending until the person picks", async () => {
     await mountPicks();

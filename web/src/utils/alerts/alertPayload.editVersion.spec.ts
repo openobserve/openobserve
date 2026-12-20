@@ -173,8 +173,8 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     createsIncident: false,
     unlinked: [],
   };
-  const picks = (selected: string[]) => ({
-    selected,
+  const picks = (reaching: string[]) => ({
+    reaching,
     prepare: vi.fn(async () => PLAN),
     apply: vi.fn(async () => {}),
     abort: vi.fn(),
@@ -242,6 +242,18 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     await prepareAndSaveAlert(noDestination(), {
       ...contextWith({ value: null }),
       autoResolvePicks: picks([]),
+    });
+
+    expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");
+  });
+
+  it("says an alert whose only AutoResolve link is paused notifies nobody", async () => {
+    (alertsService.update_by_alert_id as any).mockResolvedValue({ data: {}, headers: {} });
+    const paused = { ...picks([]), selected: ["ar-paused"] };
+
+    await prepareAndSaveAlert(noDestination(), {
+      ...contextWith({ value: null }),
+      autoResolvePicks: paused,
     });
 
     expect(lastToast()).toBe("alerts.messages.alertUpdatedNoDestination");

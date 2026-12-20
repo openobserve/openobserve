@@ -944,7 +944,7 @@ export function useAlertForm(
   /** The alert's targets with the AutoResolves picked in Destinations, which count as one. */
   const withAutoResolves = <T extends object>(alert: T) => ({
     ...alert,
-    autoresolves: autoResolvePicks.selected,
+    autoresolves: autoResolvePicks.reaching,
   });
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
   const autoObserveDraft = computed(
