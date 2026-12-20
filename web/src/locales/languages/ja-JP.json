@@ -4461,7 +4461,8 @@
     "memberAllChanged": "すでに {count} 人が {org} のメンバーです。現在は {count} 人全員が {role} です。",
     "memberShowList": "リストを表示",
     "notInvitedHeader": "{count} 人のユーザーは招待されませんでした | {count} 人のユーザーは招待されませんでした",
-    "notInvitedFreeOrgLimit": "すでに {limit} 個の無料組織に所属しています: {emails} | すでに {limit} 個の無料組織に所属しています: {emails}",
+    "notInvitedFreeOrgLimit": "別の無料組織には招待できません: {emails}",
+    "notInvitedFreeOrgLimitWhy": "1人が所属できる無料組織は最大{limit}個で、+タグや大文字小文字の違いだけのメールアドレスは同一人物として扱われます。無料組織からの退出を依頼するか、有料組織から招待してください。 | 1人が所属できる無料組織は最大{limit}個で、+タグや大文字小文字の違いだけのメールアドレスは同一人物として扱われます。無料組織からの退出を依頼するか、有料組織から招待してください。",
     "notInvitedDomain": "メールドメインが許可されていません: {emails} | メールドメインが許可されていません: {emails}",
     "notInvitedInvalid": "有効なメールアドレスではありません: {emails} | 有効なメールアドレスではありません: {emails}",
     "notInvitedOther": "招待されていません: {emails}",
@@ -8160,7 +8161,7 @@
     "snmpTroubleTrapsQ": "トラップが届かない",
     "snmpTroubleTrapsA": "デバイスのトラップ送信先を UDP 162 のコレクターの IP に設定し、ファイアウォールでそのポートを許可してください。Docker や Kubernetes では、ホストネットワークまたは `externalTrafficPolicy: Local` を使用しない限り、NAT が送信元 IP を書き換えることがあります。",
     "snmpUninstallLabel": "SNMP コレクターを削除",
-    "gnmiTagline": "gNMI をサポートするルーター、スイッチ、ファイアウォールからインターフェースのトラフィック、エラー、破棄数、ステータスをストリーミングで取得し、Telegraf で収集します。",
+    "gnmiTagline": "gNMI をサポートするルーター、スイッチ、ファイアウォールからストリーミングされるインターフェースのトラフィック、エラー、破棄、ステータス。デバイスのホスト名と各ポートの LLDP ネイバーでラベル付けされ、Telegraf で収集されます。",
     "gnmiRuntime": "Linux、Docker、Kubernetes",
     "gnmiDashboardBadge": "gNMI ダッシュボード",
     "gnmiInstallTitle": "gNMI コレクターをインストール",
@@ -8185,15 +8186,15 @@
     "gnmiK8sInstallNote": "デバイス一覧を変更するには、コマンドを再実行してください。設定は一時ディレクトリで構築され、Secret に格納されると削除されます。",
     "gnmiManualHint": "Telegraf の設定を自分で書きたい場合は、代わりに[手動](#manual)セットアップを使用してください。",
     "gnmiConfigTitle": "Telegraf の設定を記述する",
-    "gnmiConfigDesc": "これを `gnmi-telegraf.conf` として保存します。`addresses` にデバイスを列挙し、`username` と `password` を設定します。プライベート CA または自己署名証明書の場合は、`tls_ca` または `insecure_skip_verify` のコメントを解除してください。",
-    "gnmiConfigNote": "ブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとにブロックを追加してください。status プロセッサは残してください。OpenConfig のステータス名を数値に変換します。",
+    "gnmiConfigDesc": "これを `gnmi-telegraf.conf` として保存します。3 つの `[[inputs.gnmi]]` ブロックすべてで、デバイスを `addresses` に列挙し、`username` と `password` を設定します。プライベート CA または自己署名証明書の場合は、各ブロックで `tls_ca` または `insecure_skip_verify` のコメントを解除してください。",
+    "gnmiConfigNote": "1 つのブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとに、それらのデバイスを含む 3 つのブロックを追加してください。両方のプロセッサを保持してください。Starlark のプロセッサはホスト名と LLDP ネイバーのラベルを追加し、ステータスのプロセッサは OpenConfig のステータス名を数値に変換します。",
     "gnmiRunTitle": "Telegraf を実行する",
     "gnmiRunDesc": "前の手順の設定で Telegraf を起動します。",
     "gnmiRunLinuxNote": "これは、以前にこの方法で設定したソースを含め、`telegraf.conf` 全体を置き換えます。初回実行時にはパッケージの元のファイルが `telegraf.conf.orig` として保持されます。既存の設定を保持する場合や、1 台のホストで複数のソースを実行する場合は、別個の `openobserve-gnmi` サービスを実行するスクリプトを使用してください。",
     "gnmiRunDockerNote": "`tls_ca` を設定した場合は、両方の `docker run` コマンドに `-v` オプションを追加し、設定に記述したパスに CA ファイルをマウントしてください。",
     "gnmiRunK8sNote": "マニフェストは 1 つの Telegraf Pod を実行します。`tls_ca` を設定した場合は、CA を `gnmi-telegraf.conf` と同じ場所に `ca.pem` として保存してください。コマンドがそれを Secret に追加し、マニフェストが `/etc/openobserve-gnmi` にマウントします。",
     "gnmiVerifyDesc": "サンプルは 1〜2 分以内に `gnmi_interface_*` ストリームとして届きます。到着すると、**gNMI デバイス**ダッシュボードがデフォルトフォルダに追加されます。",
-    "gnmiVerifyNote": "`source` ラベルは、入力したデバイスアドレスからポートを除いたものです。",
+    "gnmiVerifyNote": "`source` ラベルは、入力したデバイスアドレスからポートを除いたものです。`hostname`、`chassis_id`、`neighbor_*` ラベルは、デバイスが OpenConfig の system モデルと LLDP モデルを提供している場合に表示されます。",
     "pillGnmiTraffic": "インターフェイストラフィック",
     "pillGnmiErrors": "エラーと破棄",
     "pillGnmiStatus": "インターフェイスステータス",
@@ -8206,6 +8207,8 @@
     "gnmiTroubleAuthA": "ユーザー名またはパスワードが間違っているか、そのユーザーが gNMI を使用できない可能性があります。デバイス上で確認してください。",
     "gnmiTroubleTlsQ": "ログに「certificate signed by unknown authority」と表示される",
     "gnmiTroubleTlsA": "デバイスが自己署名証明書、またはプライベート CA の証明書を使用しています。自己署名証明書オプションを使用するか、デバイスファイルオプションで `tls_ca` に CA ファイルを設定してください。",
+    "gnmiTroubleLabelsQ": "メトリクスにホスト名や LLDP ネイバーのラベルがない",
+    "gnmiTroubleLabelsA": "デバイスが OpenConfig の system モデルまたは LLDP モデルを提供していない場合、ログには `[inputs.gnmi::system]` または `[inputs.gnmi::lldp]` エラーとして表示されます。あるいはポートに LLDP ネイバーがない場合です。いずれの場合もインターフェースのメトリクスは流れ続け、拒否されたサブスクリプションはコレクターが 5 分ごとに再試行します。",
     "gnmiUninstallLabel": "gNMI コレクターを削除",
     "redfishTagline": "Redfish に対応したサーバー管理コントローラー（BMC）から、温度、ファン回転数、消費電力、コンポーネントの健全性を Telegraf で収集します。",
     "redfishRuntime": "Linux、Docker、Kubernetes",
@@ -12116,8 +12119,7 @@
     "viewInTarget": "{target} で表示",
     "viewTarget": "{target} を表示",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "または、次のいずれかを試してください"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -12140,13 +12142,6 @@
         "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "nginx ログから JSON を解析するために VRL を記述してください",
-      "regexRedact": "正規表現パターンを生成してメールを編集する",
-      "mapStreamSchema": "「default」ストリームのスキーマをマップする",
-      "promqlCpu": "80% 以上の CPU を使用するポッド用の PromQL を記述する",
-      "lastAlertFired": "前回のアラートはなぜ起動されたのですか？"
     },
     "placeholderRotation": {
       "one": "過去 1 時間のエラーを表示...",
@@ -14858,8 +14853,42 @@
         "reason": {
           "noService": "サービスなし",
           "notInGraph": "サービスがサービスグラフに含まれていません",
+          "notDrawn": "読みやすさを保つためマップから除外",
           "tabNoService": "このインシデントにはサービスがないため、サービスグラフ上に配置できません。",
-          "tabNotInGraph": "このインシデントのサービス {service} は、このウィンドウのサービスグラフに含まれていません。"
+          "tabNotInGraph": "このインシデントのサービス {service} は、このウィンドウのサービスグラフに含まれていません。",
+          "tabNotDrawn": "読みやすさを保つため、マップはこのインシデントの対象を省略しました。"
+        },
+        "infra": {
+          "kind": {
+            "host": "ホスト",
+            "managed_db": "マネージドデータベース",
+            "pod": "Pod",
+            "workload": "ワークロード",
+            "k8s_node": "Kubernetes ノード"
+          },
+          "cluster": "クラスター: {value}",
+          "namespace": "名前空間: {value}",
+          "controller": "コントローラー: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "他に {count} 件の異常またはアンカーされた Pod が表示されていません | 他に {count} 件の異常またはアンカーされた Pod が表示されていません",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "インスタンス",
+            "cluster": "クラスター"
+          },
+          "state": {
+            "failing": "障害",
+            "warning": "警告",
+            "ok": "正常",
+            "unknown": "状態不明"
+          },
+          "suspect": "疑わしい: 異常だが自身のアラートなし",
+          "namedBy": "名前の取得元"
         },
         "nodeIncidents": "インシデント",
         "nodeIncidentsEmpty": "このウィンドウでこのサービスにインシデントはありません。",
@@ -14868,6 +14897,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "無題のインシデント",
         "more": "さらに {count} 件のインシデントが表示されていません。 | さらに {count} 件のインシデントが表示されていません。",
+        "degraded": "このマップの一部が欠けている可能性があります。データの一部を読み取れなかったか、省略されました。",
         "neighbourhoodMissing": "このウィンドウにトラフィックがない依存関係は読み込めなかったため、表示されていません。",
         "relation": {
           "causedBy": "原因の可能性が高い",
@@ -20207,7 +20237,12 @@
         "rpc": "RPC",
         "agent": "エージェント",
         "tool": "ツール",
-        "model": "モデル"
+        "model": "モデル",
+        "host": "ホスト",
+        "managed_db": "マネージドデータベース",
+        "pod": "Pod",
+        "workload": "ワークロード",
+        "k8s_node": "Kubernetes ノード"
       },
       "loading": "サービスグラフを読み込んでいます...",
       "retry": "再試行",
@@ -27954,7 +27989,8 @@
       "invalidJsonFormat": "無効なJSON形式です",
       "invalidJsonFormatInTheUrl": "URL内のJSON形式が無効です",
       "errorParsingJsonFromFile": "ファイル {fileName} からJSONを解析中にエラーが発生しました",
-      "noUrlToShare": "共有するURLがありません"
+      "noUrlToShare": "共有するURLがありません",
+      "authzUnavailable": "権限サービスが一時的に利用できません。数秒後に再試行してください。"
     },
     "sidebar": {
       "folderAddedSuccessfully": "フォルダーが正常に追加されました",
@@ -28682,6 +28718,141 @@
       "exponentName": "指数"
     }
   },
+  "supportSessions": {
+    "title": "サポートセッション",
+    "navDesc": "承認者が設定する、トラブルシューティング用の期間限定ルートアクセス。",
+    "subtitle": "トラブルシューティング用の期間限定ルートアクセス。時間数は承認者が設定し、すべての操作はあなたのメールアドレスで記録されます。",
+    "actionFailed": "リクエストを完了できませんでした。もう一度お試しください。",
+    "request": {
+      "title": "サポートセッションをリクエスト",
+      "description": "承認者が設定した時間数(1〜8)で、すべての組織におけるルートアクセス。",
+      "org": "組織",
+      "orgPlaceholder": "組織を選択",
+      "orgHelp": "リクエストとともに記録されます。セッションはここで開始されます。",
+      "orgsFailed": "組織を読み込めませんでした。",
+      "orgsRetry": "再試行",
+      "orgRequired": "組織を選択してください。",
+      "reason": "理由",
+      "reasonPlaceholder": "実施したい内容とその理由(例: チケット番号と必要な時間)",
+      "reasonHelp": "承認者がこれを読みます。セッションストリップにも表示されます。",
+      "reasonShort": "10文字以上入力してください。",
+      "reasonLong": "500文字以内で入力してください。",
+      "footnote": "通知は送信されません。送信後、承認者に伝えてください。",
+      "send": "リクエストを送信",
+      "sent": "リクエストを送信しました。通知は送信されないため、承認者に伝えてください。"
+    },
+    "open": {
+      "title": "未完了のリクエスト",
+      "descEveryone": "全員の待機中・承認済み・実行中のリクエスト。",
+      "descOwn": "あなたの待機中・承認済み・実行中のリクエスト。",
+      "emptyEveryone": "待機中または実行中のものはありません。",
+      "emptyOwn": "未完了のリクエストはありません。上記から送信してください。"
+    },
+    "closed": {
+      "title": "過去24時間にクローズしたもの",
+      "descEveryone": "終了および期限切れのリクエスト(監査ログから)。",
+      "descOwn": "あなたの終了および期限切れのリクエスト(監査ログから)。",
+      "empty": "過去24時間にクローズしたものはありません。",
+      "loadFailed": "クローズしたリクエストを読み込めませんでした。",
+      "openAuditLog": "監査ログを開く",
+      "ended": "終了",
+      "expired": "期限切れ",
+      "endedBy": "{who} による、{time}",
+      "endedByYou": "あなたによる、{time}",
+      "notApproved": "時間内に承認されず、{time}",
+      "neverStarted": "承認済み、未開始、{time}",
+      "lastActive": "最終アクティブ {time}",
+      "requestAgain": "もう一度リクエスト"
+    },
+    "column": {
+      "requestedBy": "リクエスト元",
+      "organization": "組織",
+      "reason": "理由",
+      "state": "状態",
+      "time": "時刻",
+      "outcome": "結果"
+    },
+    "you": "あなた",
+    "state": {
+      "pending": "承認待ち",
+      "approved": "承認済み · {hours} 時間",
+      "active": "アクティブ"
+    },
+    "time": {
+      "pending": "{time}に期限切れ",
+      "pendingNote": "承認されない場合",
+      "ends": "{time}に終了",
+      "notStarted": "· 未開始",
+      "left": "· 残り{left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h}時間{m}分",
+      "minutes": "{m}分",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "承認",
+    "end": "終了",
+    "start": "セッションを開始",
+    "startDialog": {
+      "title": "サポートセッションを開始",
+      "body": "このブラウザーは、{time}までご自身のサインインからrootセッションに切り替わります。{org}に移動します。セッションが終了すると、再度サインインが必要です。",
+      "ends": "終了",
+      "endsValue": "{time} · 今から{left}"
+    },
+    "approveDialog": {
+      "title": "サポートセッションを承認",
+      "sent": "送信済み",
+      "sentValue": "{sent} · 承認されない場合{time}に期限切れ",
+      "hours": "時間",
+      "hoursOption": "{hours}時間",
+      "custom": "カスタム",
+      "customHours": "時間",
+      "hoursUnit": "時間",
+      "help": "時間は承認時点からカウントされ、セッションの開始が遅れても変わりません。",
+      "helpEnds": "{time}に終了します。時間は承認時点からカウントされ、セッションの開始が遅れても変わりません。",
+      "hoursInvalid": "1から8までの整数で時間を入力してください。",
+      "note": "セッションはすべての組織でroot権限を持ちます。早期終了は開始後にのみ可能です。",
+      "approved": "{hours}時間承認されました。{time}に終了します。 | {hours}時間承認されました。{time}に終了します。"
+    },
+    "endDialog": {
+      "title": "サポートセッションを終了",
+      "body": "{email}は次の操作時にrootアクセスを失います。すでにストリーミング中のレスポンスは完了します。この操作は元に戻せません。",
+      "confirm": "セッションを終了",
+      "ended": "{email}のセッションを終了しました。"
+    },
+    "notice": {
+      "unavailable": "サポートセッションは利用できません",
+      "loadFailed": "サポートセッションを読み込めませんでした",
+      "loadFailedText": "実行中のセッションには影響しません。",
+      "signOut": "サインアウト",
+      "endSession": "セッションを終了",
+      "retry": "再試行"
+    },
+    "strip": {
+      "rootAs": "{email}としてのroot",
+      "timeLeft": "残り{left}",
+      "underFive": "残り5分",
+      "endSession": "セッションを終了",
+      "details": "サポートセッション",
+      "actingAs": "代理実行",
+      "actingAsValue": "root、{email}として記録",
+      "organization": "組織",
+      "reason": "理由",
+      "ends": "終了",
+      "endsValue": "{time} · 残り{left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "サポートセッションが終了しました",
+      "endedShort": "終了",
+      "endedSub": "作業を続けるにはサインインしてください",
+      "endTitle": "サポートセッションを終了",
+      "endBody": "Root としての操作を停止し、サインアウトされます。戻るには、サインインして新しいリクエストを送信してください。"
+    },
+    "ended": {
+      "title": "サポートセッションが終了しました",
+      "body": "サポートセッションが終了しました。サインインして新しいリクエストを送信してください。",
+      "signIn": "サインイン"
+    }
+  },
   "passwordPolicy": {
     "complexity": "複雑さ",
     "complexityDesc": "新しいパスワードすべてに必要な条件です。",
@@ -28797,6 +28968,7 @@
     "reportDetail": "レポート",
     "sharedChat": "共有チャット",
     "passwordPolicy": "パスワードポリシー",
+    "supportSessions": "サポートセッション",
     "dashboardTvPlaylist": "TV プレイリスト",
     "loginCallback": "ログインコールバック",
     "slackOAuthCallback": "Slackに接続中",
@@ -41061,8 +41233,6 @@
         "replace": "置き換え"
       },
       "starter": {
-        "otherToolToO2": "別のツールのクエリを OpenObserve SQL に変換",
-        "mapStreamSchema": "`{stream}` のスキーマをマッピングする",
         "alerts": {
           "1": "過去24時間で最も多く発火したアラートはどれですか？",
           "2": "`{stream}` のエラーに対するアラートを作成してください",
@@ -41239,8 +41409,7 @@
       "copyQuery": "クエリをコピー",
       "seriesCount": "{count} シリーズ",
       "meta": "{range} · {series}",
-      "name": "{title}、{series}",
-      "legend": "シリーズ"
+      "name": "{title}、{series}"
     },
     "steer": {
       "sent": "送信済み · エージェントは次のステップで読みます",

@@ -24,9 +24,10 @@ import { createRouter, createWebHistory } from "vue-router";
 const seededSession = vi.hoisted(() => ({ extra: {} as Record<string, unknown> }));
 
 // Reactive like the real store, so computeds over the selected session follow getSession().
-vi.mock("@/composables/useSessionReplay", async () => {
+vi.mock("@/composables/useSessionReplay", async (importOriginal) => {
   const { reactive } = await import("vue");
   return {
+    ...(await importOriginal<typeof import("@/composables/useSessionReplay")>()),
     default: () => ({
       sessionState: reactive({
         data: {
@@ -36,7 +37,10 @@ vi.mock("@/composables/useSessionReplay", async () => {
             browser: "Chrome",
             os: "macOS",
             ip: "1.2.3.4",
+            user_name: null,
             user_email: "user@example.com",
+            user_id: null,
+            identity_org: "default",
             city: "San Francisco",
             country: "US",
             session_id: "session-abc",
@@ -288,6 +292,7 @@ import store from "@/test/unit/helpers/store";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import searchService from "@/services/search";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import i18n from "@/locales";
 import { ACTIVE_WINDOW_MS, LIVE_POLL_MS } from "@/utils/rum/sessionReplayLive";
 import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
@@ -444,8 +449,7 @@ describe("SessionViewer.vue", () => {
       expect(backBtn.exists()).toBe(true);
     });
 
-    it("should show Unknown User when session has no user email initially", () => {
-      // Default sessionDetails.user_email starts as "" before session load
+    it("should show Unknown User before loading the session identity", () => {
       vi.mocked(searchService.search).mockReturnValueOnce(new Promise(() => {}));
       const pending = mountSessionViewer(router);
       expect(pending.text()).toContain("Unknown User");
@@ -1196,6 +1200,80 @@ function resetStreaming(responder: (sql: string, from: number) => any) {
   streaming.cancel?.mockClear();
 }
 
+describe("SessionViewer.vue — session user label", () => {
+  afterEach(() => {
+    seededSession.extra = {};
+    streamsMock.getStream = null;
+    resetStreaming(() => []);
+  });
+
+  it.each([
+    {
+      scenario: "a matching list selection takes precedence over the events",
+      selection: { user_name: "Replay user", user_id: "user-42" },
+      events: [{ usr_email: "other@example.com" }],
+      expected: "user@example.com",
+    },
+    {
+      scenario: "a different session cannot supply the label",
+      selection: { session_id: "other-session" },
+      events: [{}, { usr_email: " ", usr_name: " Replay user " }],
+      expected: "Replay user",
+    },
+    {
+      scenario: "a different organization cannot supply the label",
+      selection: { identity_org: "other-org" },
+      events: [{}, { usr_id: 0 }],
+      expected: "0",
+    },
+    {
+      scenario: "a later email outranks a name and ID on a shared link",
+      selection: { user_email: " " },
+      events: [{}, { usr_id: "42", usr_name: "Ada" }, { usr_email: " ada@example.test " }],
+      expected: "ada@example.test",
+    },
+    {
+      scenario: "anonymous events leave the session unidentified",
+      selection: { user_email: null },
+      events: [{}, { usr_email: " ", usr_name: " " }],
+      expected: null,
+    },
+  ])("$scenario", async ({ selection, events, expected }) => {
+    seededSession.extra = selection;
+    streamsMock.getStream = async () => ({
+      name: "_rumdata",
+      schema: [{ name: "usr_id" }, { name: "usr_email" }, { name: "usr_name" }],
+    });
+    resetStreaming(rowsResponder(fixtureRows));
+    const search = vi.mocked(searchService.search);
+    search.mockClear();
+    const hits = events.map((identity, index) => ({
+      type: "action",
+      action_id: String(index),
+      date: S + index,
+      ...identity,
+    }));
+    search.mockResolvedValueOnce(axiosReply({ hits: [sessionLookupRow] }));
+    search.mockResolvedValueOnce(axiosReply({ hits }));
+    const wrapper = await mountLoaded();
+    try {
+      const subtitle = wrapper.get('[data-test="session-viewer-subtitle"]').text();
+      expect(subtitle).toContain(expected ?? "Unknown User");
+      expect(
+        wrapper.findComponent({ name: "PlayerEventsSidebar" }).props("sessionDetails"),
+      ).toMatchObject({ user_label: expected });
+      const queries = [
+        ...streaming.sqls,
+        ...search.mock.calls.map(([request]) => request.query.query.sql),
+      ].filter((sql) => /from "_rumdata"/i.test(sql));
+      expect(queries).toHaveLength(1);
+      expect(queries[0]).toMatch(/select \* from "_rumdata"/i);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
 // n segments one second apart; only the first holds a full snapshot.
 function manyRows(n: number) {
   return Array.from({ length: n }, (_, i) => ({
@@ -1798,6 +1876,10 @@ describe("SessionViewer.vue — server-clock query windows (Risk 3)", () => {
       startTime: minTs - 60_000_000,
       endTime: maxTs + 60_000_000,
     });
+    expect((wrapper.vm as any).sessionLinkRange()).toEqual({
+      start: minTs - 60_000_000,
+      end: maxTs + 60_000_000,
+    });
     wrapper.unmount();
   });
 
@@ -1821,6 +1903,8 @@ describe("SessionViewer.vue — server-clock query windows (Risk 3)", () => {
       start: sessionLookupRow.start_time * 1000 - 60_000_000,
       end: lateMax + 60_000_000,
     });
+    // The cross-links cover the same events the player loaded.
+    expect((wrapper.vm as any).sessionLinkRange()).toEqual(sidebar.props("rumWindowUs"));
     wrapper.unmount();
   });
 
@@ -2977,6 +3061,11 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
       .findAllComponents(OBadge)
       .find((badge) => badge.attributes("data-test") === "session-viewer-live-badge");
     expect(liveBadge?.props("variant")).toBe("success");
+    // A live link ends at the polling bound (now plus the overlap), not at the replay's last row.
+    expect(vm.sessionLinkRange()).toEqual({
+      start: L * 1000 - 60_000_000,
+      end: Date.now() * 1000 + 60_000_000,
+    });
     live.unmount();
 
     const ended = await mountLive(NOW - ACTIVE_WINDOW_MS - 1);
@@ -3234,11 +3323,27 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
     wrapper.unmount();
   });
 
+  it("ends a session link no earlier than the latest loaded event plus the tail", async () => {
+    const eventTs = maxTs + 55_000_000;
+    server.rum = [
+      { type: "action", action_id: "a1", action_type: "click", date: L + 20, _timestamp: eventTs },
+    ];
+    const wrapper = await mountLive(NOW - ACTIVE_WINDOW_MS - 1);
+    const vm = wrapper.vm as any;
+    expect(vm.segmentEvents).toHaveLength(1);
+    expect(vm.isLive).toBe(false);
+    expect(vm.sessionLinkRange().end).toBe(eventTs + 60_000_000);
+    wrapper.unmount();
+  });
+
   it("picks up failed requests from the live tail", async () => {
-    streamsMock.getStream = async () => ({
-      name: "_rumdata",
-      schema: [{ name: "resource_type" }, { name: "resource_status_code" }],
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const getStream = vi.fn(async (name: string) => {
+      if (name === "_rumdata") await gate;
+      return { name, schema: [{ name: "resource_type" }, { name: "resource_status_code" }] };
     });
+    streamsMock.getStream = getStream;
     const wrapper = await mountLive();
     const vm = wrapper.vm as any;
     expect(vm.segmentEvents).toHaveLength(0);
@@ -3255,10 +3360,16 @@ describe("SessionViewer.vue — sessions still being recorded (G9)", () => {
       },
     ];
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(manifestPolls().length).toBeGreaterThan(0);
+    expect(vm.segmentEvents).toHaveLength(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(vm.segmentEvents.map((event: any) => event.name)).toEqual([
       "No response GET https://api.test/live",
     ]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(getStream.mock.calls.filter(([name]) => name === "_rumdata")).toHaveLength(1);
     wrapper.unmount();
   });
 
@@ -4565,6 +4676,7 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
               {
                 start_time: 1692884313968,
                 end_time: 1692884769270,
+                user_name: "Events-only user",
                 user_email: null,
                 source: "browser",
                 ...probeExtra,
@@ -4602,6 +4714,34 @@ describe("SessionViewer.vue — events-only view for a session with no replay (A
     const events = seen.find((q) => q.includes('from "_rumdata"') && q.includes("type='view'"));
     expect(events).toContain("order by date asc");
     wrapper.unmount();
+  });
+
+  it("uses the identity from the events-only session probe", async () => {
+    const wrapper = await mountEventsOnly();
+    expect(wrapper.find('[data-test="session-viewer-subtitle"]').text()).toContain(
+      "Events-only user",
+    );
+    wrapper.unmount();
+  });
+
+  it("does not reuse metadata from a previous replay on an events-only link", async () => {
+    seededSession.extra = {
+      session_id: "previous-replay",
+      browser: "Previous browser",
+      ip: "203.0.113.7",
+      city: "Previous city",
+    };
+    const wrapper = await mountEventsOnly();
+    try {
+      const subtitle = wrapper.find('[data-test="session-viewer-subtitle"]').text();
+      expect(subtitle).toContain("Events-only user");
+      expect(subtitle).not.toContain("Previous browser");
+      expect(subtitle).not.toContain("203.0.113.7");
+      expect(subtitle).not.toContain("Previous city");
+    } finally {
+      wrapper.unmount();
+      seededSession.extra = {};
+    }
   });
 
   it.each([

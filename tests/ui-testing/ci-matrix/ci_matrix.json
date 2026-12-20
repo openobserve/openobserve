@@ -402,6 +402,7 @@
     "run_files": [
       "iam-form-validation.spec.js",
       "serviceAccount.spec.js",
+      "serviceAccountRemoveAccess.spec.js",
       "users.spec.js",
       "settings-form-validation.spec.js",
       "theme.spec.js",

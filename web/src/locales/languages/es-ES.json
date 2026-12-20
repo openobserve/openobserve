@@ -4461,7 +4461,8 @@
     "memberAllChanged": "{count} ya son miembros de {org}. Ahora los {count} son {role}.",
     "memberShowList": "Mostrar lista",
     "notInvitedHeader": "{count} usuario no fue invitado | {count} usuarios no fueron invitados",
-    "notInvitedFreeOrgLimit": "Ya está en {limit} organización gratuita: {emails} | Ya están en {limit} organizaciones gratuitas: {emails}",
+    "notInvitedFreeOrgLimit": "No se puede invitar a otra organización gratuita: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Una persona puede estar en hasta {limit} organización gratuita, y las direcciones que solo difieren en una etiqueta +tag o en mayúsculas/minúsculas cuentan como una sola persona. Pídele que abandone una organización gratuita o envíale una invitación desde una organización de pago. | Una persona puede estar en hasta {limit} organizaciones gratuitas, y las direcciones que solo difieren en una etiqueta +tag o en mayúsculas/minúsculas cuentan como una sola persona. Pídele que abandone una organización gratuita o envíale una invitación desde una organización de pago.",
     "notInvitedDomain": "Dominio de correo no permitido: {emails} | Dominios de correo no permitidos: {emails}",
     "notInvitedInvalid": "Dirección de correo no válida: {emails} | Direcciones de correo no válidas: {emails}",
     "notInvitedOther": "No invitados: {emails}",
@@ -8160,7 +8161,7 @@
     "snmpTroubleTrapsQ": "No llegan traps",
     "snmpTroubleTrapsA": "Configura el destino de traps del dispositivo con la IP del recopilador en UDP 162 y permite ese puerto en cualquier firewall. En Docker o Kubernetes, el NAT puede reescribir la IP del emisor a menos que uses redes de host o `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Eliminar el recopilador SNMP",
-    "gnmiTagline": "Tráfico, errores, descartes y estado de las interfaces que routers, switches y firewalls compatibles con gNMI envían por streaming, recopilados con Telegraf.",
+    "gnmiTagline": "Tráfico, errores, descartes y estado de las interfaces transmitidos desde routers, switches y firewalls compatibles con gNMI, etiquetados con el nombre de host del dispositivo y el vecino LLDP de cada puerto, recopilados con Telegraf.",
     "gnmiRuntime": "Linux, Docker o Kubernetes",
     "gnmiDashboardBadge": "Dashboard de gNMI",
     "gnmiInstallTitle": "Instala el colector de gNMI",
@@ -8185,15 +8186,15 @@
     "gnmiK8sInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos; genera la configuración en un directorio temporal y lo elimina en cuanto el Secret la contiene.",
     "gnmiManualHint": "¿Prefieres escribir tú mismo la configuración de Telegraf? Usa mejor la configuración [Manual](#manual).",
     "gnmiConfigTitle": "Escribe la configuración de Telegraf",
-    "gnmiConfigDesc": "Guarda esto como `gnmi-telegraf.conf`. Enumera tus dispositivos en `addresses` y define `username` y `password`. Para una CA privada o un certificado autofirmado, descomenta `tls_ca` o `insecure_skip_verify`.",
-    "gnmiConfigNote": "Todos los dispositivos de un bloque comparten sus credenciales, así que añade un bloque por cada conjunto de credenciales. Mantén el procesador de estado: convierte los nombres de estado de OpenConfig en números.",
+    "gnmiConfigDesc": "Guarda esto como `gnmi-telegraf.conf`. En los tres bloques `[[inputs.gnmi]]`, enumera tus dispositivos en `addresses` y establece `username` y `password`. Para una CA privada o un certificado autofirmado, descomenta `tls_ca` o `insecure_skip_verify` en cada uno.",
+    "gnmiConfigNote": "Todos los dispositivos de un bloque comparten sus credenciales, así que, por cada conjunto de credenciales, vuelve a añadir los tres bloques con esos dispositivos. Mantén ambos procesadores: el de Starlark añade las etiquetas del nombre de host y del vecino LLDP, y el de estado convierte los nombres de estado de OpenConfig en números.",
     "gnmiRunTitle": "Ejecuta Telegraf",
     "gnmiRunDesc": "Inicia Telegraf con la configuración del paso anterior.",
     "gnmiRunLinuxNote": "Esto reemplaza todo el `telegraf.conf`, incluida una fuente configurada así anteriormente; la primera ejecución conserva el original del paquete como `telegraf.conf.orig`. Para mantener una configuración existente o ejecutar varias fuentes en un mismo host, usa el script, que ejecuta un servicio `openobserve-gnmi` aparte.",
     "gnmiRunDockerNote": "Si defines `tls_ca`, añade a ambos comandos `docker run` una opción `-v` que monte el archivo de la CA en la ruta que indica la configuración.",
     "gnmiRunK8sNote": "El manifiesto ejecuta un único pod de Telegraf. Si defines `tls_ca`, guarda la CA como `ca.pem` junto a `gnmi-telegraf.conf`; el comando la añade al Secret, que el manifiesto monta en `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Las muestras llegan como streams `gnmi_interface_*` en uno o dos minutos. Cuando llegan, añadimos el dashboard **gNMI devices** a tu carpeta Default.",
-    "gnmiVerifyNote": "La etiqueta `source` es la dirección del dispositivo tal como la escribiste, sin el puerto.",
+    "gnmiVerifyNote": "La etiqueta `source` es la dirección del dispositivo tal como la escribiste, sin el puerto. Las etiquetas `hostname`, `chassis_id` y `neighbor_*` aparecen cuando el dispositivo sirve los modelos de sistema y LLDP de OpenConfig.",
     "pillGnmiTraffic": "Tráfico de interfaces",
     "pillGnmiErrors": "Errores y descartes",
     "pillGnmiStatus": "Estado de las interfaces",
@@ -8206,6 +8207,8 @@
     "gnmiTroubleAuthA": "El nombre de usuario o la contraseña son incorrectos, o ese usuario no puede usar gNMI. Compruébalos en el dispositivo.",
     "gnmiTroubleTlsQ": "El log indica «certificate signed by unknown authority»",
     "gnmiTroubleTlsA": "El dispositivo usa un certificado autofirmado o uno de una CA privada. Usa la opción Certificado autofirmado o la opción Archivo de dispositivos con `tls_ca` definido con el archivo de la CA.",
+    "gnmiTroubleLabelsQ": "Las métricas no tienen etiquetas de nombre de host ni de vecino LLDP",
+    "gnmiTroubleLabelsA": "El dispositivo no sirve el modelo de sistema de OpenConfig ni el de LLDP, lo que el registro muestra como un error `[inputs.gnmi::system]` o `[inputs.gnmi::lldp]`, o el puerto no tiene vecino LLDP. Las métricas de interfaz siguen llegando en cualquiera de los dos casos, y el recopilador reintenta una suscripción rechazada cada 5 minutos.",
     "gnmiUninstallLabel": "Eliminar el colector de gNMI",
     "redfishTagline": "Temperaturas, velocidades de ventilador, consumo de energía y estado de los componentes de los controladores de gestión de servidores (BMC) compatibles con Redfish, recopilados con Telegraf.",
     "redfishRuntime": "Linux, Docker o Kubernetes",
@@ -12116,8 +12119,7 @@
     "viewInTarget": "Ver en {target}",
     "viewTarget": "Ver {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "O prueba uno de estos"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -12140,13 +12142,6 @@
         "description": "Alertas y pipelines VRL en la ingesta.",
         "prompt": "Ayúdame a crear una alerta"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Escriba VRL para analizar JSON desde mis logs de nginx",
-      "regexRedact": "Genere un patrón de expresiones regulares para redactar correos electrónicos",
-      "mapStreamSchema": "Mapear el esquema de mi stream \"default\"",
-      "promqlCpu": "Escriba ProMQL para pods con más del 80% de CPU",
-      "lastAlertFired": "¿Por qué se activó mi última alerta?"
     },
     "placeholderRotation": {
       "one": "Muéstrame los errores de la última hora...",
@@ -14858,8 +14853,42 @@
         "reason": {
           "noService": "Sin servicio",
           "notInGraph": "El servicio no está en el mapa de servicios",
+          "notDrawn": "Omitido del mapa para mantenerlo legible",
           "tabNoService": "Este incidente no tiene servicio, por lo que no se puede ubicar en el mapa de servicios.",
-          "tabNotInGraph": "Su servicio, {service}, no está en el mapa de servicios en esta ventana."
+          "tabNotInGraph": "Su servicio, {service}, no está en el mapa de servicios en esta ventana.",
+          "tabNotDrawn": "El mapa ha omitido aquello sobre lo que se asienta este incidente para mantenerlo legible."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Base de datos gestionada",
+            "pod": "Pod",
+            "workload": "Carga de trabajo",
+            "k8s_node": "Nodo de Kubernetes"
+          },
+          "cluster": "Clúster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controlador: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} pod más no mostrado, en mal estado o anclado | {count} pods más no mostrados, en mal estado o anclados",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instancia",
+            "cluster": "Clúster"
+          },
+          "state": {
+            "failing": "Con fallos",
+            "warning": "Advertencia",
+            "ok": "Saludable",
+            "unknown": "Estado desconocido"
+          },
+          "suspect": "Sospechoso: en mal estado y sin alerta propia",
+          "namedBy": "Nombrado por"
         },
         "nodeIncidents": "Incidentes",
         "nodeIncidentsEmpty": "No hay incidentes en este servicio en la ventana.",
@@ -14868,6 +14897,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Incidente sin título",
         "more": "No se muestra {count} incidente más. | No se muestran {count} incidentes más.",
+        "degraded": "Es posible que falte parte de este mapa: algunos de sus datos no se pudieron leer o se omitieron.",
         "neighbourhoodMissing": "No se pudieron cargar las dependencias sin tráfico en esta ventana, por lo que no se muestran.",
         "relation": {
           "causedBy": "Probablemente causado por",
@@ -20207,7 +20237,12 @@
         "rpc": "RPC",
         "agent": "Agentes",
         "tool": "Herramientas",
-        "model": "Modelos"
+        "model": "Modelos",
+        "host": "Hosts",
+        "managed_db": "Bases de datos gestionadas",
+        "pod": "Pods",
+        "workload": "Cargas de trabajo",
+        "k8s_node": "Nodos de Kubernetes"
       },
       "loading": "Cargando gráfico de servicio...",
       "retry": "Reintentar",
@@ -27954,7 +27989,8 @@
       "invalidJsonFormat": "Formato JSON no válido",
       "invalidJsonFormatInTheUrl": "Formato JSON no válido en la URL",
       "errorParsingJsonFromFile": "Error al analizar JSON del archivo {fileName}",
-      "noUrlToShare": "No hay URL para compartir"
+      "noUrlToShare": "No hay URL para compartir",
+      "authzUnavailable": "El servicio de permisos no está disponible temporalmente. Vuelve a intentarlo en unos segundos."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Carpeta agregada correctamente",
@@ -28682,6 +28718,141 @@
       "exponentName": "Exponente"
     }
   },
+  "supportSessions": {
+    "title": "Sesiones de soporte",
+    "navDesc": "Acceso root limitado en el tiempo para resolución de problemas, configurado por un aprobador.",
+    "subtitle": "Acceso root limitado en el tiempo para resolución de problemas. Un aprobador establece las horas; todo queda registrado con tu correo electrónico.",
+    "actionFailed": "No se pudo completar la solicitud. Inténtalo de nuevo.",
+    "request": {
+      "title": "Solicitar una sesión de soporte",
+      "description": "Acceso root en todas las organizaciones, durante las horas que establezca un aprobador (1 a 8).",
+      "org": "Organización",
+      "orgPlaceholder": "Selecciona una organización",
+      "orgHelp": "Se registra con la solicitud. La sesión se abre aquí.",
+      "orgsFailed": "No se pudieron cargar las organizaciones.",
+      "orgsRetry": "Reintentar",
+      "orgRequired": "Elige una organización.",
+      "reason": "Motivo",
+      "reasonPlaceholder": "Qué necesitas hacer y por qué; por ejemplo, un número de ticket y cuánto tiempo necesitas",
+      "reasonHelp": "El aprobador lee esto. También se muestra en tu barra de sesión.",
+      "reasonShort": "Introduce al menos 10 caracteres.",
+      "reasonLong": "Usa 500 caracteres o menos.",
+      "footnote": "Nadie recibe notificación. Después de enviarla, avisa a un aprobador.",
+      "send": "Enviar solicitud",
+      "sent": "Solicitud enviada. Nadie recibe notificación, así que avisa a un aprobador."
+    },
+    "open": {
+      "title": "Solicitudes abiertas",
+      "descEveryone": "Solicitudes en espera, aprobadas y en ejecución de todos.",
+      "descOwn": "Tus solicitudes en espera, aprobadas y en ejecución.",
+      "emptyEveryone": "No hay nada en espera ni en ejecución.",
+      "emptyOwn": "No hay solicitudes abiertas. Envía una arriba."
+    },
+    "closed": {
+      "title": "Cerradas en las últimas 24 horas",
+      "descEveryone": "Solicitudes finalizadas y caducadas, del registro de auditoría.",
+      "descOwn": "Tus solicitudes finalizadas y caducadas, del registro de auditoría.",
+      "empty": "No se ha cerrado nada en las últimas 24 horas.",
+      "loadFailed": "No se pudieron cargar las solicitudes cerradas.",
+      "openAuditLog": "Abrir registro de auditoría",
+      "ended": "Finalizada",
+      "expired": "Caducada",
+      "endedBy": "por {who}, {time}",
+      "endedByYou": "por ti, {time}",
+      "notApproved": "no aprobada a tiempo, {time}",
+      "neverStarted": "aprobada, nunca iniciada, {time}",
+      "lastActive": "última actividad {time}",
+      "requestAgain": "Solicitar de nuevo"
+    },
+    "column": {
+      "requestedBy": "Solicitada por",
+      "organization": "Organización",
+      "reason": "Motivo",
+      "state": "Estado",
+      "time": "Tiempo",
+      "outcome": "Resultado"
+    },
+    "you": "Tú",
+    "state": {
+      "pending": "Pendiente de aprobación",
+      "approved": "Aprobada · {hours} h",
+      "active": "Activa"
+    },
+    "time": {
+      "pending": "Caduca {time}",
+      "pendingNote": "si no se aprueba",
+      "ends": "Finaliza {time}",
+      "notStarted": "· no iniciada",
+      "left": "· quedan {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Aprobar",
+    "end": "Finalizar",
+    "start": "Iniciar sesión de soporte",
+    "startDialog": {
+      "title": "Iniciar sesión de soporte",
+      "body": "Este navegador cambia de tu propio inicio de sesión a una sesión de root hasta {time}. Entrarás en {org}. Cuando finalice la sesión, volverás a iniciar sesión.",
+      "ends": "Finaliza",
+      "endsValue": "{time} · dentro de {left}"
+    },
+    "approveDialog": {
+      "title": "Aprobar sesión de soporte",
+      "sent": "Enviada",
+      "sentValue": "{sent} · caduca {time} si no se aprueba",
+      "hours": "Horas",
+      "hoursOption": "{hours} h",
+      "custom": "Personalizado",
+      "customHours": "Horas",
+      "hoursUnit": "horas",
+      "help": "El tiempo cuenta desde la aprobación, aunque la sesión se inicie más tarde.",
+      "helpEnds": "Finaliza a las {time}. El tiempo cuenta desde la aprobación, aunque la sesión se inicie más tarde.",
+      "hoursInvalid": "Introduce un número entero de horas de 1 a 8.",
+      "note": "La sesión es root en todas las organizaciones. Solo puede finalizarse antes de tiempo una vez iniciada.",
+      "approved": "Aprobada durante {hours} hora. Finaliza a las {time}. | Aprobada durante {hours} horas. Finaliza a las {time}."
+    },
+    "endDialog": {
+      "title": "Finalizar sesión de soporte",
+      "body": "{email} pierde el acceso root en su siguiente acción. Una respuesta que ya se está transmitiendo finalizará. Esto no se puede deshacer.",
+      "confirm": "Finalizar sesión",
+      "ended": "Se ha finalizado la sesión de {email}."
+    },
+    "notice": {
+      "unavailable": "Las sesiones de soporte no están disponibles",
+      "loadFailed": "No se pudieron cargar las sesiones de soporte",
+      "loadFailedText": "Las sesiones en curso no se ven afectadas.",
+      "signOut": "Cerrar sesión",
+      "endSession": "Finalizar sesión",
+      "retry": "Reintentar"
+    },
+    "strip": {
+      "rootAs": "Root como {email}",
+      "timeLeft": "quedan {left}",
+      "underFive": "Quedan 5 minutos",
+      "endSession": "Finalizar sesión",
+      "details": "Sesión de soporte",
+      "actingAs": "Actuando como",
+      "actingAsValue": "root, registrado como {email}",
+      "organization": "Organización",
+      "reason": "Motivo",
+      "ends": "Finaliza",
+      "endsValue": "{time} · quedan {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Sesión de soporte finalizada",
+      "endedShort": "Finalizada",
+      "endedSub": "Inicia sesión para seguir trabajando",
+      "endTitle": "Finalizar sesión de soporte",
+      "endBody": "Dejarás de actuar como root y se cerrará tu sesión. Para volver, inicia sesión y envía una nueva solicitud."
+    },
+    "ended": {
+      "title": "Sesión de soporte finalizada",
+      "body": "Tu sesión de soporte ha finalizado. Inicia sesión y envía una nueva solicitud.",
+      "signIn": "Iniciar sesión"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complejidad",
     "complexityDesc": "Lo que debe contener cada contraseña nueva.",
@@ -28797,6 +28968,7 @@
     "reportDetail": "Informe",
     "sharedChat": "Chat compartido",
     "passwordPolicy": "Política de contraseñas",
+    "supportSessions": "Sesiones de soporte",
     "dashboardTvPlaylist": "Lista de TV",
     "loginCallback": "Devolución de llamada de inicio de sesión",
     "slackOAuthCallback": "Conectando con Slack",
@@ -41061,8 +41233,6 @@
         "replace": "Sustituir"
       },
       "starter": {
-        "otherToolToO2": "Convierte una consulta de otra herramienta a SQL de OpenObserve",
-        "mapStreamSchema": "Mapea el esquema de `{stream}`",
         "alerts": {
           "1": "¿Qué alertas se dispararon con más frecuencia en las últimas 24 horas?",
           "2": "Redacta una alerta para errores en `{stream}`",
@@ -41239,8 +41409,7 @@
       "copyQuery": "Copiar consulta",
       "seriesCount": "{count} series",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Series"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Enviado · el agente lo lee en su siguiente paso",

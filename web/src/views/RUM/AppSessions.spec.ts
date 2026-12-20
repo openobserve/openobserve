@@ -228,7 +228,7 @@ describe("AppSessions.vue", () => {
           },
           OTable: {
             template:
-              '<div data-test="app-table" v-bind="$attrs"><slot name="empty" /><slot name="cell-frustration_count" :row="{ frustration_count: 0 }" /><slot name="cell-location" :row="{ geo_info_country: \'\', geo_info_city: \'\' }" /></div>',
+              '<div data-test="app-table" v-bind="$attrs"><slot name="empty" /><slot name="cell-frustration_count" :row="{ frustration_count: 0 }" /><slot name="cell-location" :row="{ geo_info_country: \'\', geo_info_city: \'\' }" /><template v-for="row in data" :key="row.session_id"><slot name="cell-session" :row="row" /></template></div>',
             props: ["data", "columns", "loading", "rowKey"],
           },
           DateTime: {
@@ -726,6 +726,82 @@ describe("AppSessions.vue", () => {
       expect(mainQuerySql).toContain('FROM "_rumdata"');
       for (const fragment of present) expect(mainQuerySql).toContain(fragment);
       for (const field of absent) expect(mainQuerySql).not.toContain(field);
+    });
+  });
+
+  describe("session user labels", () => {
+    it("displays and sorts by email, then name, then ID without a label picker", async () => {
+      const search = vi.mocked(searchService.search);
+      const originalSearch = search.getMockImplementation();
+      await flushPromises();
+      mockStreams.getStream.mockResolvedValueOnce({
+        schema: [
+          ...mockStreamData.schema,
+          { name: "usr_name", type: "UTF8" },
+          { name: "usr_id", type: "UTF8" },
+        ],
+      });
+      await wrapper.vm.getStreamFields();
+      expect(wrapper.vm.streamFields.map((field: { name: string }) => field.name)).toEqual(
+        expect.arrayContaining(["usr_name", "usr_email", "usr_id"]),
+      );
+      search.mockClear();
+      search.mockImplementation(async (request) => ({
+        data: {
+          hits: request.query.query.sql?.includes("GROUP BY session_id")
+            ? [
+                {
+                  session_id: "email-user",
+                  user_name: "Jane Doe",
+                  user_email: "jane@example.com",
+                  user_id: "user-1",
+                },
+                { session_id: "named-user", user_email: " ", user_name: "Ada" },
+                { session_id: "identified-user", user_name: "  ", user_id: "user-2" },
+                { session_id: "anonymous-user" },
+              ]
+            : [],
+        },
+      }));
+
+      try {
+        wrapper.vm.getSessions();
+        await flushPromises();
+
+        const userLabels = wrapper
+          .findAll('[data-test="rum-app-sessions-user-label"]')
+          .map((cell) => cell.text());
+        const labelColumn = wrapper.vm.tableColumns.find(
+          (column: { id: string }) => column.id === "session",
+        );
+        const sortValues = wrapper.vm.tableRows.map(
+          (row: Record<string, unknown>) => row[labelColumn.accessorKey],
+        );
+        const query = search.mock.calls[0][0].query.query.sql;
+        expect(query).toMatch(/\busr_name\b.*\buser_name\b/i);
+        expect(query).toMatch(/\busr_id\b.*\buser_id\b/i);
+        expect(userLabels).toEqual(["jane@example.com", "Ada", "user-2", "Unknown"]);
+        expect(sortValues).toEqual(userLabels);
+        expect(wrapper.find('[data-test="rum-app-sessions-user-label-order"]').exists()).toBe(
+          false,
+        );
+      } finally {
+        if (originalSearch) search.mockImplementation(originalSearch);
+      }
+    });
+
+    it("does not reference identity columns missing from the org schema", async () => {
+      const search = vi.mocked(searchService.search);
+      await flushPromises();
+      search.mockClear();
+      wrapper.vm.getSessions();
+      await flushPromises();
+
+      const sql = search.mock.calls[0][0].query.query.sql;
+      expect(sql).toMatch(/\busr_email\b.*\buser_email\b/i);
+      expect(sql).not.toMatch(/\busr_(name|id)\b/i);
+      expect(sql).toMatch(/NULL[^,]*\buser_name\b/i);
+      expect(sql).toMatch(/NULL[^,]*\buser_id\b/i);
     });
   });
 
