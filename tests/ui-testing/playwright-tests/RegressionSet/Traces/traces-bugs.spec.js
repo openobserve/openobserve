@@ -17,8 +17,8 @@ const { hexId, uniqueTraceStream } = require('../../../pages/tracesPages/tracesF
 
 // Self-hosted has no org delete, so the second org the other org-switch specs use is reused; Cloud never creates one.
 const OTHER_ORG_NAME = 'e2e_live_mode_org_switch';
-// Text order, entry (time) order and numeric order all differ, so neither a string sort nor an unsorted list can pass.
-const SORT_DURATIONS_MS = [80, 700, 9];
+// Entry (time) order, both text orders and both numeric orders all differ, so neither a string sort nor an unsorted list can pass.
+const SORT_DURATIONS_MS = [80, 700, 9, 60];
 
 /** One single-span trace per entry of `durationsMs`, named `${prefix}-<ms>ms`, a second apart so the default newest-first order is the entry order. */
 function rootSpansPayload(prefix, durationsMs) {

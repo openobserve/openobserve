@@ -174,7 +174,7 @@ async function otherMemberOrg() {
   const others = (list.data || []).filter((o) => o.identifier && o.identifier !== orgId());
   if (!others.length) throw new Error(`The signed-in user belongs to no org other than ${orgId()}; add it to a second org to run the org-switch test`);
   for (const org of others) {
-    const settings = await apiFetch('GET', `/${org.identifier}/settings`).catch(() => null);
+    const settings = await apiFetch('GET', `/${org.identifier}/settings`).catch((e) => testLogger.warn(`Settings read failed for ${org.identifier}: ${e.message}`));
     if (settings && !trialPaywalls(settings.data?.free_trial_expiry)) return org.identifier;
   }
   throw new Error(`Every other org of the signed-in user (${others.map((o) => o.identifier).join(', ')}) is behind the trial paywall or unreadable; add it to an org on a plan`);
