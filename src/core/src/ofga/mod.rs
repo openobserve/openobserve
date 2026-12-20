@@ -189,7 +189,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // 1. create a cluster lock
     let locker = dist_lock::lock("/ofga/model/", 0)
         .await
-        .expect("Failed to acquire lock for openFGA");
+        .map_err(|e| anyhow::anyhow!("Failed to acquire lock for openFGA: {e}"))?;
 
     // check again, if ofga model is already updated by other node
     let mut existing_meta = match db::ofga::get_ofga_model().await {

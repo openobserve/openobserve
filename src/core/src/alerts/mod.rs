@@ -40,6 +40,7 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
+    alerts::scheduler::site_guard::AlertSites,
     search::{
         grpc_search::{grpc_search, grpc_search_multi},
         input::SearchInput,
@@ -288,7 +289,11 @@ impl QueryConditionExt for QueryCondition {
                 )
                 .await
                 {
-                    Ok(v) if !v.warnings.is_empty() => {
+                    Ok(v)
+                        if !v.warnings.is_empty()
+                            && !scheduler::site_guard::alert_response_sites()
+                                .excuses(&v.warnings) =>
+                    {
                         return Err(anyhow::anyhow!(
                             "Partial response: {}",
                             v.warnings.join(", ")
@@ -617,7 +622,7 @@ impl QueryConditionExt for QueryCondition {
                     &SearchEventType::Alerts.to_string(),
                     "",
                 );
-                complete_response(v)?
+                complete_response(v, &scheduler::site_guard::alert_response_sites())?
             }
             Err(e) => {
                 let message = match &e {
@@ -890,12 +895,15 @@ async fn run_alert_count_query(
     let resp = grpc_search(SearchInput::internal(trace_id, org_id, stream_type, req))
         .await
         .and_then(|output| output.into_response())?;
-    alert_count(resp)
+    alert_count(resp, &scheduler::site_guard::alert_response_sites())
 }
 
 /// The exact count and its query time from a COUNT(*) response. [pure]
-fn alert_count(resp: config::meta::search::Response) -> Result<(f64, i64), anyhow::Error> {
-    let resp = complete_response(resp)?;
+fn alert_count(
+    resp: config::meta::search::Response,
+    sites: &AlertSites,
+) -> Result<(f64, i64), anyhow::Error> {
+    let resp = complete_response(resp, sites)?;
     let count = resp
         .hits
         .first()
@@ -905,15 +913,25 @@ fn alert_count(resp: config::meta::search::Response) -> Result<(f64, i64), anyho
     Ok((count, resp.took as i64))
 }
 
-/// The response with its permissible function errors cleared, or Err if it is still partial. [pure]
+/// The response with its permissible function errors cleared, or Err if it is still partial and
+/// the run does not evaluate on partial data. [pure]
 fn complete_response(
     mut resp: config::meta::search::Response,
+    sites: &AlertSites,
 ) -> Result<config::meta::search::Response, anyhow::Error> {
-    if is_permissable_function_error(&resp.function_error) {
-        resp.function_error.clear();
-        resp.is_partial = false;
-    }
-    if resp.is_partial {
+    // With a site not reporting, the marker may share an entry with any failure, so only the
+    // exact texts can excuse a partial response.
+    let refused = match sites {
+        AlertSites::AsToday => {
+            if is_permissable_function_error(&resp.function_error) {
+                resp.function_error.clear();
+                resp.is_partial = false;
+            }
+            resp.is_partial
+        }
+        _ => resp.is_partial && !sites.excuses(&resp.function_error),
+    };
+    if refused {
         return Err(anyhow::anyhow!(
             "Partial response: {}",
             resp.function_error.join(", ")
@@ -2132,22 +2150,63 @@ mod tests {
             }
         };
         let counted = || vec![serde_json::json!({ "zo_alert_count": 3 })];
+        const MISSING_C: &str = "site r3/scc is not reporting; results exclude its data";
+        let marker = config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE;
+        let missing = || resp(true, &[MISSING_C, marker], counted());
+        let also_failed = format!("{MISSING_C} \n node ingester-2 returned 503, {marker}");
+        let c = || vec!["r3/scc".to_string()];
         let cases = [
-            ("complete", resp(false, &[], counted()), Some((3.0, 7))),
+            (
+                "complete",
+                resp(false, &[], counted()),
+                AlertSites::AsToday,
+                Some((3.0, 7)),
+            ),
             (
                 "permissible partial",
                 resp(true, &[search::CAPPED_RESULTS_MSG], counted()),
+                AlertSites::AsToday,
                 Some((3.0, 7)),
             ),
             (
                 "node failed",
                 resp(true, &["node ingester-2 returned 503"], counted()),
+                AlertSites::AsToday,
                 None,
             ),
-            ("missing column", resp(false, &[], vec![]), None),
+            (
+                "site missing, skipped",
+                missing(),
+                AlertSites::Skip(c()),
+                None,
+            ),
+            (
+                "site missing, partial allowed",
+                missing(),
+                AlertSites::EvaluatePartial(c()),
+                Some((3.0, 7)),
+            ),
+            (
+                "site missing and a node failed, partial allowed",
+                resp(true, &[&also_failed], counted()),
+                AlertSites::EvaluatePartial(c()),
+                None,
+            ),
+            (
+                "partial with no cause, partial allowed",
+                resp(true, &[], counted()),
+                AlertSites::EvaluatePartial(c()),
+                None,
+            ),
+            (
+                "missing column",
+                resp(false, &[], vec![]),
+                AlertSites::AsToday,
+                None,
+            ),
         ];
-        for (name, resp, expected) in cases {
-            assert_eq!(alert_count(resp).ok(), expected, "{name}");
+        for (name, resp, sites, expected) in cases {
+            assert_eq!(alert_count(resp, &sites).ok(), expected, "{name}");
         }
     }
 

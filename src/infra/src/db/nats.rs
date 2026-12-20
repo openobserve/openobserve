@@ -35,7 +35,7 @@ use config::{
 use futures::{Stream, StreamExt, TryStreamExt};
 use hashbrown::HashMap;
 use tokio::{
-    sync::{Mutex, OnceCell, mpsc, watch},
+    sync::{Mutex, Notify, OnceCell, mpsc, watch},
     task::JoinHandle,
 };
 
@@ -54,6 +54,8 @@ const AI_CHAT_ACTIVE_MAX_AGE_SECS: u64 = 30;
 // Every watcher recreation leaves a consumer on the server, so a failing one must back off.
 const KV_WATCH_BACKOFF_MIN: u64 = 1; // seconds
 const KV_WATCH_BACKOFF_MAX: u64 = 30; // seconds
+// A watch that cannot be created is replaced by a listing this often (seconds).
+const KV_WATCH_POLL_INTERVAL: u64 = 2;
 // consecutive errors without a single healthy entry before the watcher is recreated
 const KV_WATCH_MAX_ERRORS: usize = 3;
 // Even when the watcher is silent the key is re-checked this often (seconds).
@@ -149,13 +151,31 @@ impl NatsDb {
                 if last_revision > bucket.stream.cached_info().state.last_sequence {
                     last_revision = 0;
                 }
-                let entries = if last_revision == 0 {
-                    bucket.watch_all().await
-                } else {
-                    bucket.watch_all_from_revision(last_revision + 1).await
-                };
-                let mut entries = match entries {
+                let mut entries = match open_watch(&bucket, last_revision).await {
                     Ok(v) => v,
+                    Err(e) if js_error_class(&e) == JsErrorClass::Unavailable => {
+                        log::error!(
+                            "[NATS:kv_watch] prefix: {prefix}, bucket.watch_all unavailable, polling until it opens: {e}"
+                        );
+                        // A watch that never ran reports changes from the moment it was asked for.
+                        if last_revision == 0 {
+                            last_revision = bucket.stream.cached_info().state.last_sequence;
+                        }
+                        let poll = WatchPoll {
+                            bucket: &bucket,
+                            prefix: &prefix,
+                            item_prefix: new_key,
+                            bucket_prefix: &bucket_prefix,
+                            tx: &tx,
+                        };
+                        let Some(v) = poll.run(&mut last_revision).await else {
+                            break;
+                        };
+                        log::info!(
+                            "[NATS:kv_watch] prefix: {prefix}, watcher opened after polling"
+                        );
+                        v
+                    }
                     Err(e) => {
                         log::error!(
                             "[NATS:kv_watch] prefix: {prefix}, bucket.watch_all error: {e}"
@@ -898,6 +918,143 @@ enum Renewal {
     Lost,
 }
 
+/// Pause between retries of a call that waits for JetStream, logging each failure streak once.
+pub struct JetStreamRetry {
+    what: String,
+    secs: u64,
+    failing: bool,
+}
+
+impl JetStreamRetry {
+    pub fn new(what: impl Into<String>) -> Self {
+        Self {
+            what: what.into(),
+            secs: KV_WATCH_BACKOFF_MIN,
+            failing: false,
+        }
+    }
+
+    /// Sleeps the current step; only the first failure of a streak is logged.
+    pub async fn failed(&mut self, err: &(dyn std::fmt::Display + Send + Sync)) {
+        if !self.failing {
+            log::error!("{} failed, retrying: {err}", self.what);
+            self.failing = true;
+        }
+        self.secs = kv_watch_backoff(self.secs).await;
+    }
+
+    pub fn succeeded(&mut self) {
+        if self.failing {
+            log::info!("{} recovered", self.what);
+        }
+        self.reset();
+    }
+
+    /// Ends a failure streak without the recovery line, for a caller that cannot see the success.
+    pub fn reset(&mut self) {
+        self.failing = false;
+        self.secs = KV_WATCH_BACKOFF_MIN;
+    }
+}
+
+/// Only `Missing` may create a bucket and only `Unavailable` is worth a retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsErrorClass {
+    Missing,
+    Unavailable,
+    Other,
+}
+
+/// Stands in for a watch that cannot be created by listing the bucket and diffing the polls.
+struct WatchPoll<'a> {
+    bucket: &'a jetstream::kv::Store,
+    prefix: &'a str,
+    item_prefix: &'a str,
+    bucket_prefix: &'a str,
+    tx: &'a mpsc::Sender<Event>,
+}
+
+impl WatchPoll<'_> {
+    /// Polls until a watch opens and returns it; `None` when the node goes offline first.
+    async fn run(&self, last_revision: &mut u64) -> Option<jetstream::kv::Watch> {
+        let resume = AtomicU64::new(*last_revision);
+        let watch = tokio::select! {
+            watch = self.open_when_possible(&resume) => Some(watch),
+            _ = self.poll_until_offline(&resume) => None,
+        };
+        *last_revision = resume.load(Ordering::Acquire);
+        watch
+    }
+
+    // A create can hang for the whole request timeout, so it runs beside the polls, not between.
+    async fn open_when_possible(&self, resume: &AtomicU64) -> jetstream::kv::Watch {
+        let mut backoff = KV_WATCH_BACKOFF_MIN;
+        loop {
+            backoff = kv_watch_backoff(backoff).await;
+            // The resume point is exact, so even an empty bucket is watched from its start.
+            let from = resume.load(Ordering::Acquire) + 1;
+            if let Ok(watch) = self.bucket.watch_all_from_revision(from).await {
+                return watch;
+            }
+        }
+    }
+
+    async fn poll_until_offline(&self, resume: &AtomicU64) {
+        let floor = resume.load(Ordering::Acquire);
+        let mut snapshot: Option<HashMap<String, u64>> = None;
+        let mut failing = false;
+        while !cluster::is_offline() {
+            match self.poll().await {
+                Ok((polled, last_sequence)) => {
+                    if failing {
+                        log::info!("[NATS:kv_watch] prefix: {}, poll recovered", self.prefix);
+                        failing = false;
+                    }
+                    let (events, live) = poll_diff(snapshot.as_ref(), floor, polled);
+                    // The snapshot and the resume point move only past events the receiver took.
+                    if !deliver(self.tx, events).await {
+                        return;
+                    }
+                    snapshot = Some(live);
+                    resume.store(last_sequence, Ordering::Release);
+                }
+                Err(e) if !failing => {
+                    log::error!("[NATS:kv_watch] prefix: {}, poll error: {e}", self.prefix);
+                    failing = true;
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_secs(KV_WATCH_POLL_INTERVAL)).await;
+        }
+    }
+
+    /// The keys under the prefix and the bucket's last sequence, read before any key was.
+    async fn poll(&self) -> Result<(Vec<PolledKey>, u64)> {
+        let (keys, last_sequence) = keys_at(self.bucket, self.item_prefix).await?;
+        let mut polled = Vec::with_capacity(keys.len());
+        for key in keys {
+            // A key whose entry is gone expired after the listing.
+            let Some(entry) = self.bucket.entry(key_encode(&key)).await? else {
+                continue;
+            };
+            let live = entry.operation == jetstream::kv::Operation::Put;
+            polled.push(PolledKey {
+                key: format!("{}{key}", self.bucket_prefix),
+                revision: entry.revision,
+                value: live.then_some(entry.value),
+            });
+        }
+        Ok((polled, last_sequence))
+    }
+}
+
+/// One key as a poll read it; `value` is `None` for a delete or purge marker.
+struct PolledKey {
+    key: String,
+    revision: u64,
+    value: Option<Bytes>,
+}
+
 pub async fn get_nats_client() -> &'static Client {
     NATS_CLIENT
         .get_or_try_init(connect)
@@ -913,6 +1070,11 @@ pub async fn try_get_nats_client() -> Result<&'static Client> {
 /// How many slow-consumer events the shared client has reported since start.
 pub fn slow_consumer_events() -> u64 {
     SLOW_CONSUMER_EVENTS.load(Ordering::Acquire)
+}
+
+/// Whether an error says JetStream could not answer for now, so the call is worth a retry.
+pub fn is_unavailable(err: &impl std::fmt::Display) -> bool {
+    js_error_class(err) == JsErrorClass::Unavailable
 }
 
 pub async fn kv_store(key: &str) -> Result<jetstream::kv::Store> {
@@ -953,6 +1115,12 @@ async fn get_bucket_by_key<'a>(
     // An existing bucket created with different parameters would make `create` conflict.
     let kv = match jetstream.get_key_value(&bucket.bucket).await {
         Ok(kv) => kv,
+        // Without a meta leader an existing bucket answers "unavailable" and no create can succeed.
+        Err(e) if js_error_class(&e) == JsErrorClass::Unavailable => {
+            return Err(Error::Message(format!(
+                "[NATS:get_bucket_by_key] jetstream kv {bucket_name} unavailable: {e}"
+            )));
+        }
         Err(_) => jetstream.create_key_value(bucket).await.map_err(|e| {
             Error::Message(format!(
                 "[NATS:get_bucket_by_key] create jetstream kv {bucket_name} error: {e}"
@@ -965,7 +1133,95 @@ async fn get_bucket_by_key<'a>(
 // sleep for the current backoff, then return the next one
 async fn kv_watch_backoff(secs: u64) -> u64 {
     tokio::time::sleep(Duration::from_secs(secs)).await;
+    next_backoff(secs)
+}
+
+fn next_backoff(secs: u64) -> u64 {
     std::cmp::min(secs * 2, KV_WATCH_BACKOFF_MAX)
+}
+
+// The client keeps the JetStream code in a different error kind per call; only the text is uniform.
+fn js_error_class(err: &impl std::fmt::Display) -> JsErrorClass {
+    let text = err.to_string();
+    if text.contains("error code 10059)") {
+        return JsErrorClass::Missing;
+    }
+    let unavailable = [
+        "error code 10008)",
+        "error code 10118)",
+        "timed out",
+        "no responders",
+    ];
+    if unavailable.iter().any(|marker| text.contains(marker)) {
+        JsErrorClass::Unavailable
+    } else {
+        JsErrorClass::Other
+    }
+}
+
+/// Waits for room instead of dropping an event; `false` when the receiver is gone.
+async fn deliver(tx: &mpsc::Sender<Event>, events: Vec<Event>) -> bool {
+    for event in events {
+        if tx.send(event).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+async fn open_watch(
+    bucket: &jetstream::kv::Store,
+    last_revision: u64,
+) -> std::result::Result<jetstream::kv::Watch, jetstream::kv::WatchError> {
+    if last_revision == 0 {
+        bucket.watch_all().await
+    } else {
+        bucket.watch_all_from_revision(last_revision + 1).await
+    }
+}
+
+/// Events between two polls and the live keys of the new one; a first poll (`prev` is `None`)
+/// reports only revisions above `floor`.
+fn poll_diff(
+    prev: Option<&HashMap<String, u64>>,
+    floor: u64,
+    polled: Vec<PolledKey>,
+) -> (Vec<Event>, HashMap<String, u64>) {
+    let event = |key: String, value: Option<Bytes>| {
+        let data = EventData {
+            key,
+            start_dt: None,
+            value,
+        };
+        match data.value {
+            Some(_) => Event::Put(data),
+            None => Event::Delete(data),
+        }
+    };
+    let mut events = Vec::new();
+    let mut live = HashMap::new();
+    let mut gone: Vec<&String> = prev.into_iter().flat_map(|prev| prev.keys()).collect();
+    gone.sort();
+    for item in polled {
+        if let Ok(at) = gone.binary_search(&&item.key) {
+            gone.remove(at);
+        }
+        let known = prev.and_then(|prev| prev.get(&item.key)).copied();
+        let changed = match (prev, &item.value) {
+            (None, _) => item.revision > floor,
+            (Some(_), Some(_)) => known != Some(item.revision),
+            (Some(_), None) => known.is_some(),
+        };
+        if item.value.is_some() {
+            live.insert(item.key.clone(), item.revision);
+        }
+        if changed {
+            events.push(event(item.key, item.value));
+        }
+    }
+    // A key the listing no longer has expired without leaving a marker.
+    events.extend(gone.into_iter().map(|key| event(key.clone(), None)));
+    (events, live)
 }
 
 async fn connect() -> Result<async_nats::Client> {
@@ -1004,42 +1260,32 @@ async fn connect() -> Result<async_nats::Client> {
 }
 
 async fn keys(kv: &jetstream::kv::Store, prefix: &str) -> Result<Vec<String>> {
-    let mut consumer = kv
-        .stream
-        .create_consumer(jetstream::consumer::push::OrderedConfig {
-            deliver_subject: ider::ksuid(),
-            description: Some("kv history consumer".to_string()),
-            headers_only: true,
-            replay_policy: jetstream::consumer::ReplayPolicy::Instant,
-            // We only need to know the latest state for each key, not the whole history
-            deliver_policy: jetstream::consumer::DeliverPolicy::All,
-            ..Default::default()
-        })
-        .await?;
+    Ok(keys_at(kv, prefix).await?.0)
+}
 
-    if let Ok(info) = consumer.info().await
-        && info.num_pending == 0
-    {
-        return Ok(Vec::new());
-    }
-    let messages = consumer.messages().await?.map_ok(|message| {
-        let pending = message.info().ok().map(|info| info.pending);
-        (message.subject.to_string(), pending)
-    });
-    collect_keys(messages, &kv.name, &kv.prefix, prefix).await
+// The stream answers its own subject listing, so unlike a consumer it needs no meta leader.
+// The last sequence comes from the same reply: every revision up to it is in the listing.
+async fn keys_at(kv: &jetstream::kv::Store, prefix: &str) -> Result<(Vec<String>, u64)> {
+    let subjects = kv
+        .stream
+        .info_with_subjects(format!("{}>", kv.prefix))
+        .await?;
+    let last_sequence = subjects.info.state.last_sequence;
+    let subjects = subjects.map_ok(|(subject, _)| subject);
+    let keys = collect_keys(subjects, &kv.name, &kv.prefix, prefix).await?;
+    Ok((keys, last_sequence))
 }
 
 // a stream error must fail the listing: a partial key set would pass for a complete one
 async fn collect_keys<E: std::fmt::Display>(
-    messages: impl Stream<Item = std::result::Result<(String, Option<u64>), E>>,
+    subjects: impl Stream<Item = std::result::Result<String, E>>,
     bucket: &str,
     kv_prefix: &str,
     prefix: &str,
 ) -> Result<Vec<String>> {
-    let mut messages = std::pin::pin!(messages);
+    let mut subjects = std::pin::pin!(subjects);
     let mut keys = Vec::new();
-    let mut complete = false;
-    while let Some((subject, pending)) = messages
+    while let Some(subject) = subjects
         .try_next()
         .await
         .map_err(|e| Error::Message(format!("[NATS:keys] bucket {bucket}, stream error: {e}")))?
@@ -1050,16 +1296,6 @@ async fn collect_keys<E: std::fmt::Display>(
             Some(_) => {}
             None => log::warn!("[NATS:keys] bucket {bucket}, skipping undecodable key: {key}"),
         }
-        if pending == Some(0) {
-            complete = true;
-            break;
-        }
-    }
-    // the stream only ends on its own when the subscription closes, so the listing is partial
-    if !complete {
-        return Err(Error::Message(format!(
-            "[NATS:keys] bucket {bucket}, stream ended before the last key"
-        )));
     }
     keys.sort();
     keys.dedup();
@@ -1071,45 +1307,77 @@ fn remaining(expiration_micros: i64) -> Duration {
 }
 
 async fn wait_for_delete(bucket: &jetstream::kv::Store, key: &str, orig_key: &str) -> Result<()> {
-    let mut ticker =
-        tokio::time::interval(tokio::time::Duration::from_secs(LOCKER_WATCHER_CHECK_TTL));
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut watcher = bucket.watch(key).await?;
-    let mut stream_exited = false;
+    let watch_tried = Notify::new();
+    // A watch create can hang for the whole request timeout, so the key check runs beside it.
+    tokio::select! {
+        res = watch_for_delete(bucket, key, orig_key, &watch_tried) => res,
+        res = check_until_deleted(bucket, key, orig_key, &watch_tried) => res,
+    }
+}
+
+async fn watch_for_delete(
+    bucket: &jetstream::kv::Store,
+    key: &str,
+    orig_key: &str,
+    watch_tried: &Notify,
+) -> Result<()> {
     loop {
-        // NATS watch streams can terminate on their own; reconnect when one does.
-        if stream_exited {
-            stream_exited = false;
-            watcher = bucket.watch(key).await?;
-        }
-        tokio::select! {
-            _ = ticker.tick() => {
-                if check_exist_lock(bucket, key, orig_key).await? {
+        let watcher = open_lock_watch(bucket, key).await;
+        watch_tried.notify_one();
+        let Some(mut watcher) = watcher? else {
+            tokio::time::sleep(Duration::from_secs(KV_WATCH_POLL_INTERVAL)).await;
+            continue;
+        };
+        // NATS watch streams can terminate on their own; the outer loop reconnects when one does.
+        while let Some(res) = watcher.next().await {
+            match res {
+                Ok(entry)
+                    if matches!(
+                        entry.operation,
+                        jetstream::kv::Operation::Delete | jetstream::kv::Operation::Purge
+                    ) =>
+                {
                     return Ok(());
                 }
-            }
-            res = watcher.next() => {
-                match res {
-                    Some(r) => {
-                        match r {
-                            Ok(entry) => {
-                                 // If it was a delete, return now
-                                if matches!(entry.operation, jetstream::kv::Operation::Delete | jetstream::kv::Operation::Purge) {
-                                     return Ok(());
-                                }
-                                log::debug!("nats event was not delete, continuing to wait the key: {orig_key}");
-                             }
-                            Err(e) => {
-                                log::error!("nats got error from key watcher, will wait for next event, key: {orig_key}, error: {e}");
-                             }
-                        }
-                    }
-                    None => {
-                        stream_exited = true;
-                     }
+                Ok(_) => {
+                    log::debug!("nats event was not delete, continuing to wait the key: {orig_key}")
                 }
+                Err(e) => log::error!(
+                    "nats got error from key watcher, will wait for next event, key: {orig_key}, error: {e}"
+                ),
             }
         }
+    }
+}
+
+async fn check_until_deleted(
+    bucket: &jetstream::kv::Store,
+    key: &str,
+    orig_key: &str,
+    watch_tried: &Notify,
+) -> Result<()> {
+    let every = Duration::from_secs(LOCKER_WATCHER_CHECK_TTL);
+    // The first check follows the first watch attempt, so no release falls between the two.
+    let _ = tokio::time::timeout(every, watch_tried.notified()).await;
+    let mut ticker = tokio::time::interval(every);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if check_exist_lock(bucket, key, orig_key).await? {
+            return Ok(());
+        }
+    }
+}
+
+// `None` while JetStream cannot create the watch: the caller's key check carries the wait.
+async fn open_lock_watch(
+    bucket: &jetstream::kv::Store,
+    key: &str,
+) -> Result<Option<jetstream::kv::Watch>> {
+    match bucket.watch(key).await {
+        Ok(watcher) => Ok(Some(watcher)),
+        Err(e) if js_error_class(&e) == JsErrorClass::Unavailable => Ok(None),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -1314,30 +1582,207 @@ mod tests {
     #[tokio::test]
     async fn test_collect_keys_fails_on_stream_error() {
         let subject = |key: &str| format!("$KV.nodes.{}", key_encode(key));
-        let messages = futures::stream::iter(vec![
-            Ok((subject("/nodes/new"), Some(1))),
-            Err("consumer deleted"),
-            Ok((subject("/nodes/old"), Some(0))),
+        let subjects = futures::stream::iter(vec![
+            Ok(subject("/nodes/new")),
+            Err("no responders"),
+            Ok(subject("/nodes/old")),
         ]);
-        let err = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
+        let err = collect_keys(subjects, "nodes", "$KV.nodes.", "/nodes/")
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("consumer deleted"), "{err}");
+        assert!(err.to_string().contains("no responders"), "{err}");
 
-        let messages = futures::stream::iter(vec![Ok::<_, &str>((subject("/nodes/new"), Some(1)))]);
-        let err = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("before the last key"), "{err}");
-
-        let messages = futures::stream::iter(vec![
-            Ok::<_, &str>((subject("/nodes/new"), Some(1))),
-            Ok((subject("/nodes/old"), Some(0))),
+        // a paged subject listing arrives unordered and ends by itself
+        let subjects = futures::stream::iter(vec![
+            Ok::<_, &str>(subject("/nodes/old")),
+            Ok(subject("/other/key")),
+            Ok(subject("/nodes/new")),
+            Ok(subject("/nodes/old")),
         ]);
-        let keys = collect_keys(messages, "nodes", "$KV.nodes.", "/nodes/")
+        let keys = collect_keys(subjects, "nodes", "$KV.nodes.", "/nodes/")
             .await
             .unwrap();
         assert_eq!(keys, ["/nodes/new", "/nodes/old"]);
+    }
+
+    #[test]
+    fn test_js_error_class_separates_a_missing_bucket_from_an_unreachable_one() {
+        use JsErrorClass::*;
+        let js = |text: &str, code: u32| {
+            format!("failed to get the bucket: {text} (code 503, error code {code})")
+        };
+        let cases = [
+            (js("stream not found", 10059), Missing),
+            (
+                js("JetStream system temporarily unavailable", 10008),
+                Unavailable,
+            ),
+            (js("jetstream cluster not available", 10118), Unavailable),
+            (
+                "failed to get the bucket: timed out".to_string(),
+                Unavailable,
+            ),
+            (
+                "watch consumer creation failed: no responders".to_string(),
+                Unavailable,
+            ),
+            (
+                js(
+                    "stream name already in use with a different configuration",
+                    10058,
+                ),
+                Other,
+            ),
+            ("invalid Key Value Store name".to_string(), Other),
+        ];
+        for (text, class) in cases {
+            assert_eq!(js_error_class(&text), class, "{text}");
+            // the super cluster claim reader takes "does not exist" for "no claim"
+            assert!(
+                class != Unavailable || !text.contains("does not exist"),
+                "{text}"
+            );
+            assert_eq!(is_unavailable(&text), class == Unavailable, "{text}");
+        }
+    }
+
+    #[test]
+    fn test_poll_diff_reports_each_change_once() {
+        let polled = |items: &[(&str, u64, bool)]| -> Vec<PolledKey> {
+            items
+                .iter()
+                .map(|(key, revision, live)| PolledKey {
+                    key: key.to_string(),
+                    revision: *revision,
+                    value: live.then(|| Bytes::from(revision.to_string())),
+                })
+                .collect()
+        };
+        let prev: HashMap<String, u64> = [("/nodes/a", 3), ("/nodes/b", 4), ("/nodes/c", 5)]
+            .into_iter()
+            .map(|(key, revision)| (key.to_string(), revision))
+            .collect();
+        // (name, prev, floor, polled, events as (put, key), live keys after)
+        #[allow(clippy::type_complexity)]
+        let cases: [(
+            &str,
+            Option<&HashMap<String, u64>>,
+            u64,
+            Vec<PolledKey>,
+            Vec<(bool, &str)>,
+            Vec<&str>,
+        ); 4] = [
+            (
+                "a first poll reports the puts and markers written after the watch was asked for",
+                None,
+                3,
+                polled(&[
+                    ("/nodes/a", 3, true),
+                    ("/nodes/b", 4, true),
+                    ("/nodes/c", 5, false),
+                ]),
+                vec![(true, "/nodes/b"), (false, "/nodes/c")],
+                vec!["/nodes/a", "/nodes/b"],
+            ),
+            (
+                "an unchanged bucket is silent",
+                Some(&prev),
+                3,
+                polled(&[
+                    ("/nodes/a", 3, true),
+                    ("/nodes/b", 4, true),
+                    ("/nodes/c", 5, true),
+                ]),
+                vec![],
+                vec!["/nodes/a", "/nodes/b", "/nodes/c"],
+            ),
+            (
+                "new and changed keys are puts, a marker and an expired key are deletes",
+                Some(&prev),
+                3,
+                polled(&[
+                    ("/nodes/a", 7, true),
+                    ("/nodes/b", 8, false),
+                    ("/nodes/d", 9, true),
+                ]),
+                vec![
+                    (true, "/nodes/a"),
+                    (true, "/nodes/d"),
+                    (false, "/nodes/b"),
+                    (false, "/nodes/c"),
+                ],
+                vec!["/nodes/a", "/nodes/d"],
+            ),
+            (
+                "a key created and deleted between two polls is no event",
+                Some(&prev),
+                3,
+                polled(&[
+                    ("/nodes/a", 3, true),
+                    ("/nodes/b", 4, true),
+                    ("/nodes/c", 5, true),
+                    ("/nodes/e", 9, false),
+                ]),
+                vec![],
+                vec!["/nodes/a", "/nodes/b", "/nodes/c"],
+            ),
+        ];
+        for (name, prev, floor, polled, want_events, want_live) in cases {
+            let (events, live) = poll_diff(prev, floor, polled);
+            let mut got: Vec<(bool, String)> = events
+                .into_iter()
+                .map(|event| match event {
+                    Event::Put(data) => (data.value.is_some(), data.key),
+                    Event::Delete(data) => (data.value.is_some(), data.key),
+                    Event::Empty => unreachable!(),
+                })
+                .collect();
+            got.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let want: Vec<(bool, String)> = want_events
+                .into_iter()
+                .map(|(put, key)| (put, key.to_string()))
+                .collect();
+            assert_eq!(got, want, "{name}");
+            let mut live: Vec<String> = live.into_keys().collect();
+            live.sort();
+            assert_eq!(live, want_live, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_deliver_waits_for_a_full_channel() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let put = |key: &str| {
+            Event::Put(EventData {
+                key: key.to_string(),
+                value: Some(Bytes::new()),
+                start_dt: None,
+            })
+        };
+        let events = vec![put("/nodes/a"), put("/nodes/b"), put("/nodes/c")];
+        let (delivered, got) = tokio::join!(deliver(&tx, events), async {
+            let mut got = Vec::new();
+            while got.len() < 3 {
+                match rx.recv().await {
+                    Some(Event::Put(data)) => got.push(data.key),
+                    other => panic!("unexpected event: {other:?}"),
+                }
+            }
+            got
+        });
+        assert!(delivered);
+        assert_eq!(got, ["/nodes/a", "/nodes/b", "/nodes/c"]);
+        drop(rx);
+        assert!(!deliver(&tx, vec![put("/nodes/d")]).await);
+    }
+
+    #[test]
+    fn test_next_backoff_doubles_to_the_cap() {
+        let steps: Vec<u64> =
+            std::iter::successors(Some(KV_WATCH_BACKOFF_MIN), |s| Some(next_backoff(*s)))
+                .take(7)
+                .collect();
+        assert_eq!(steps, [1, 2, 4, 8, 16, 30, 30]);
     }
 
     #[tokio::test]

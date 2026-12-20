@@ -42,7 +42,9 @@ use config::meta::alerts::{
 use super::{
     context::NotificationContext,
     custom::scan_and_replace_var,
+    format::ChannelFormat,
     modifiers::{Applied, apply_modifier, is_well_formed},
+    render::{RenderError, RenderedMessage, render},
 };
 
 /// Visible marker for an in-context variable with no value — design §5.3.
@@ -231,6 +233,48 @@ pub fn resolve_content(
         severity: ctx.level,
         unknown_variables,
     }
+}
+
+/// Renders `content` for `format`. A partial firing's sent message shows the missing-site line:
+/// it leads the body, and other content, never a system link, gives way while a cap cuts it.
+pub fn render_sent(
+    format: ChannelFormat,
+    content: &mut RenderedContent,
+    ctx: &NotificationContext,
+) -> Result<RenderedMessage, RenderError> {
+    let rendered = render(format, content, ctx)?;
+    let Some(line) = ctx.missing_sites_line() else {
+        return Ok(rendered);
+    };
+    if sent_shows(&rendered, &line) {
+        return Ok(rendered);
+    }
+    let lead = if PLAIN_TEXT_BODY_FAMILIES.contains(&format.channel_family()) {
+        line.clone()
+    } else {
+        escape_markdown(&line)
+    };
+    content.body_markdown = if content.body_markdown.trim().is_empty() {
+        lead.clone()
+    } else {
+        format!("{lead}\n\n{}", content.body_markdown)
+    };
+    let mut rendered = render(format, content, ctx)?;
+    // A total size cap, such as Discord's, gives the body its room last.
+    let mut step = 0;
+    while !sent_shows(&rendered, &line) && step < 3 {
+        if content.fields.pop().is_none() {
+            give_way(content, step, &lead);
+            step += 1;
+        }
+        rendered = render(format, content, ctx)?;
+    }
+    if !sent_shows(&rendered, &line) {
+        log::warn!(
+            "[NOTIFICATION] partial firing sent to {format:?} without its missing-site line"
+        );
+    }
+    Ok(rendered)
 }
 
 /// Appends Primary, then Detail unless it is blank or repeats `alert_url`. On an anomaly an
@@ -518,6 +562,47 @@ fn escape_markdown(value: &str) -> String {
     out
 }
 
+/// Gives up one more part of a partial firing's message, least needed first, so `lead` fits.
+fn give_way(content: &mut RenderedContent, step: usize, lead: &str) {
+    match step {
+        0 => content.links.retain(|link| link.reserved),
+        1 => content
+            .links
+            .iter_mut()
+            .for_each(|link| link.label = truncate(&link.label, 32)),
+        _ => {
+            content.body_markdown = lead.to_string();
+            content.rows.clear();
+            content.row_lines = None;
+        }
+    }
+}
+
+/// Whether a sent message holds `line` as written or markdown-escaped, also inside a JSON string.
+fn sent_shows(rendered: &RenderedMessage, line: &str) -> bool {
+    let texts = match rendered {
+        RenderedMessage::Http { body } => vec![body],
+        RenderedMessage::Email {
+            subject,
+            html,
+            text,
+        } => vec![subject, html, text],
+        RenderedMessage::Sns { subject, message } => vec![subject, message],
+    };
+    let escaped = escape_markdown(line);
+    let json = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    let forms = [json(line), json(&escaped)];
+    let forms = [
+        line,
+        escaped.as_str(),
+        forms[0].trim_matches('"'),
+        forms[1].trim_matches('"'),
+    ];
+    texts
+        .iter()
+        .any(|text| forms.iter().any(|form| text.contains(form)))
+}
+
 fn truncate(value: &str, len: usize) -> String {
     if len > 0 && len < value.chars().count() {
         value.chars().take(len).collect()
@@ -551,6 +636,10 @@ pub(crate) fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bo
 
 /// The value a `{name}` token takes for `ctx`, in the substitution engine's tier order.
 pub(crate) fn var_value(name: &str, ctx: &NotificationContext) -> Option<String> {
+    // Read here, not from the scalar lists, so no webhook envelope gains a key.
+    if name == "missing_sites" {
+        return Some(ctx.render_hints.missing_sites.join(", "));
+    }
     if let Some((_, v)) = extra_scalar_vars(ctx).into_iter().find(|(n, _)| *n == name) {
         return Some(v);
     }
@@ -1183,7 +1272,7 @@ mod tests {
         use config::meta::alerts::content_spec::ContentSpec;
 
         let spec = ContentSpec {
-            title: "t".into(),
+            title: "r3/scc".into(),
             body: "**{alert_name}** fired at {alert_agg_value}".into(),
             ..Default::default()
         };
@@ -1192,10 +1281,103 @@ mod tests {
         // own `**` is not. What matters is what the user SEES, so assert the
         // rendered result rather than the intermediate escape soup.
         assert_eq!(r.body_markdown, r#"**CPU \"high\"** fired at 92\.5"#);
-        assert_eq!(
-            crate::alerts::notifications::render::markdown::markdown_to_plaintext(&r.body_markdown),
-            r#"CPU "high" fired at 92.5"#
-        );
+        let plain = crate::alerts::notifications::render::markdown::markdown_to_plaintext;
+        assert_eq!(plain(&r.body_markdown), r#"CPU "high" fired at 92.5"#);
+        // A partial firing's sent message shows the missing-site line once, also when the place the
+        // template put it is dropped or cut by the renderer; a title naming the site is not it.
+        use config::meta::alerts::content_spec::ContentField;
+        let field = |value: &str| ContentField {
+            label: "f".into(),
+            value: value.into(),
+            show_when: None,
+        };
+        let mut eleven = vec![field("x"); 10];
+        eleven.push(field("{alert_description}"));
+        let described = ContentSpec {
+            body: "{alert_description}".into(),
+            ..spec.clone()
+        };
+        let mut long = fixture_ctx();
+        long.alert_description = "x".repeat(4000);
+        let full = ContentSpec {
+            fields: vec![field(&"y".repeat(1000)); 6],
+            ..spec.clone()
+        };
+        let mut detailed = fixture_ctx();
+        detailed.alert_detail_url = "https://o2.example/detail".into();
+        let reserved = ContentSpec {
+            links: vec![ContentLink {
+                label: "z".repeat(5000),
+                url: detailed.alert_detail_url.clone(),
+                show_when: None,
+            }],
+            ..spec.clone()
+        };
+        let discord = ChannelFormat::Discord;
+        let slack = ChannelFormat::Slack;
+        let one = ["r3/scc".to_string()];
+        let many: Vec<String> = (0..200)
+            .map(|i| format!("region-{i}/cluster-{i}"))
+            .collect();
+        let many_shown = "200 sites are not reporting (region-0/cluster-0,";
+        for (name, spec, ctx, format, keeps, sites) in [
+            (
+                "many sites",
+                spec.clone(),
+                fixture_ctx(),
+                slack,
+                many_shown,
+                &many[..],
+            ),
+            ("title", spec.clone(), fixture_ctx(), slack, "", &one[..]),
+            ("body", described.clone(), fixture_ctx(), discord, "", &one),
+            (
+                "eleventh field",
+                ContentSpec {
+                    fields: eleven,
+                    ..spec
+                },
+                fixture_ctx(),
+                slack,
+                "",
+                &one,
+            ),
+            ("cut body", described, long, slack, "", &one),
+            ("full embed", full, fixture_ctx(), discord, "", &one),
+            (
+                "reserved link",
+                reserved,
+                detailed,
+                discord,
+                "o2.example/detail",
+                &one,
+            ),
+        ] {
+            let ctx = ctx.with_missing_sites(sites);
+            let mut content = resolve_content(&spec, &ctx, format.channel_family());
+            let Ok(RenderedMessage::Http { body }) = render_sent(format, &mut content, &ctx) else {
+                panic!("{name}");
+            };
+            assert_eq!(body.matches("not reporting").count(), 1, "{name}");
+            assert!(body.contains(keeps), "{name}");
+            let line = ctx.missing_sites_line().unwrap();
+            for other in [
+                slack,
+                ChannelFormat::TeamsAdaptiveCard,
+                ChannelFormat::TeamsMessageCard,
+                discord,
+                ChannelFormat::PagerDuty,
+                ChannelFormat::Opsgenie,
+                ChannelFormat::ServiceNow,
+                ChannelFormat::Email,
+                ChannelFormat::Sns,
+                ChannelFormat::Webhook,
+            ] {
+                let mut content = resolve_content(&spec, &ctx, other.channel_family());
+                let sent = render_sent(other, &mut content, &ctx).unwrap();
+                assert!(sent_shows(&sent, &line), "{name} {other:?}");
+            }
+        }
     }
 
     #[test]

@@ -543,6 +543,19 @@ impl GroupClassification {
         self
     }
 
+    /// The firing groups only, counted as lower bounds: an evaluation that missed a site proves
+    /// nothing about a group it saw below the threshold or did not see.
+    pub fn firing_only(mut self) -> Self {
+        self.groups
+            .retain(|group| group.level.is_some_and(|level| level.is_firing()));
+        self.dropped.clear();
+        self.page = FetchPage {
+            filled: true,
+            reached_healthy: false,
+        };
+        self
+    }
+
     /// The group that produced the worst level — the one whose value goes on
     /// the single per-evaluation trigger record (D8).
     pub fn worst_group(&self) -> Option<&ClassifiedGroup> {
@@ -4843,6 +4856,26 @@ mod tests {
 
         fn key(host: &str) -> String {
             group_key(&labels(&[("host", host)]))
+        }
+
+        #[test]
+        fn a_partial_evaluation_closes_no_group() {
+            let mut db = HashMap::new();
+            evaluate(&mut db, &[("a", 0.0), ("b", 0.0)], 10 * SEC, 0);
+            deliver(&mut db, "a", "ep-a", 11 * SEC);
+            let obs = [("a", 5.0), ("b", 0.0)]
+                .iter()
+                .map(|(host, v)| GroupObservation::new(labels(&[("host", host)]), *v))
+                .collect();
+            let c = classify_groups(obs, &critical_below_one(), 500).firing_only();
+            let plan = plan_group_updates("alert-1", &c, &db, 20 * SEC, 0, 0);
+            assert!(plan.closed_episodes.is_empty());
+            let written: Vec<_> = plan
+                .updates
+                .iter()
+                .filter_map(|u| u.state.as_ref())
+                .collect();
+            assert!(written.iter().all(|state| state.group_key != key("a")));
         }
 
         #[test]

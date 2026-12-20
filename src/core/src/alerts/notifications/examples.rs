@@ -104,7 +104,7 @@ pub const DOWNTIME_VARIABLES: [&str; 9] = [
     "downtime_url",
 ];
 
-const COMMON_VARIABLES: [&str; 30] = [
+const COMMON_VARIABLES: [&str; 31] = [
     "org_name",
     "stream_type",
     "stream_name",
@@ -119,6 +119,7 @@ const COMMON_VARIABLES: [&str; 30] = [
     "alert_status",
     "episode_id",
     "recovery_reason",
+    "missing_sites",
     "alert_priority",
     "alert_tags",
     "alert_threshold_crit",

@@ -304,6 +304,7 @@ pub async fn get_announcements(Path(org_id): Path<String>) -> Response {
                 Err(e) => log::error!("Error building downtime banners for {org_id}: {e}"),
             }
         }
+        banners.extend(openobserve_core::alerts::scheduler::paused_notice::paused_banner());
 
         MetaHttpResponse::json(AnnouncementsResponse {
             banners,

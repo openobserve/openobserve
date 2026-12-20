@@ -25,7 +25,8 @@ use super::{
     format::ChannelFormat,
     jira,
     platform::{self, platform_of},
-    render, resolve_content,
+    resolve::render_sent,
+    resolve_content,
 };
 use crate::alerts::{
     alert::{
@@ -167,8 +168,8 @@ async fn send_content(
         SendError::Render(format!("Invalid content template {}: {e}", template.name))
     })?;
     let format = derive_channel_format(dest_type);
-    let content = resolve_content(&spec, ctx, format.channel_family());
-    let rendered = render(format, &content, ctx)
+    let mut content = resolve_content(&spec, ctx, format.channel_family());
+    let rendered = render_sent(format, &mut content, ctx)
         .map_err(|e| SendError::Render(format!("Renderer failed: {e}")))?;
 
     match (rendered, dest_type) {

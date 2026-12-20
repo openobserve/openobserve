@@ -283,6 +283,23 @@ async fn backfill_sys_rca_agent_openfga_tuples() {
     }
 }
 
+// Runs after startup went on without the model; ends on success or on an error no wait can fix.
+#[cfg(feature = "enterprise")]
+async fn retry_ofga_init(mut err: anyhow::Error) {
+    let mut retry = infra::db::nats::JetStreamRetry::new("OFGA init");
+    loop {
+        retry.failed(&format!("{err:#}")).await;
+        if config::cluster::is_offline() {
+            return;
+        }
+        match openobserve_core::ofga::init().await {
+            Ok(()) => return retry.succeeded(),
+            Err(e) if infra::db::nats::is_unavailable(&format!("{e:#}")) => err = e,
+            Err(e) => return log::error!("OFGA init failed: {e}"),
+        }
+    }
+}
+
 #[cfg(feature = "enterprise")]
 async fn enforce_usage_stream_retention() {
     use config::{
@@ -725,7 +742,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
         if get_openfga_config().enabled
             && let Err(e) = openobserve_core::ofga::init().await
         {
-            log::error!("OFGA init failed: {e}");
+            // The shared model is on the super cluster bus, which can be out of reach for now.
+            let shared = get_o2_config().super_cluster.enabled;
+            if shared && infra::db::nats::is_unavailable(&format!("{e:#}")) {
+                tokio::task::spawn(retry_ofga_init(e));
+            } else {
+                log::error!("OFGA init failed: {e}");
+            }
         }
         // One-time OpenFGA migrations — dist_lock ensures only one node runs each
         // migration even in multi-node deployments. KV flag prevents re-runs.

@@ -32,8 +32,10 @@
 //!
 //! Configuration snapshots are last-write-wins, which is safe because a stale
 //! one self-corrects on the next edit. A **response** is not: it carries who
-//! answered the page, so it is applied only when its `updated_at` is at least
-//! the replica's. A handler that errors leaves its message unacked and moves
+//! answered the page, so it is applied only when it is on a newer ladder run, or
+//! on the same run at a later state, or at the same state with an `updated_at`
+//! at least the replica's; a resolve always lands and no open snapshot undoes it.
+//! A handler that errors leaves its message unacked and moves
 //! on, so the queue redelivers it behind the messages that overtook it — and a
 //! stale snapshot applied blind clears `acked_by` and hands the record back to
 //! the sweep that re-arms ladders.
@@ -47,13 +49,13 @@
 //! paging a record somebody already answered.
 
 use config::meta::oncall::{
-    EscalationPolicy, OwnershipRule, Response, ResponseEvent, Schedule, ScheduleOverride, Team,
-    TeamMember, Unavailability,
+    EscalationPolicy, OwnershipRule, Response, ResponseEvent, ResponseState, Schedule,
+    ScheduleOverride, Team, TeamMember, Unavailability, response::FIRST_LADDER_RUN,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, Set,
     TransactionTrait,
-    sea_query::{Expr, SimpleExpr},
+    sea_query::{Expr, ExprTrait, Func, SimpleExpr},
 };
 
 use super::entity::{
@@ -513,7 +515,7 @@ async fn put_response_in<C: ConnectionTrait>(
             oncall_responses::Entity::update_many()
                 .set(model.into_active_model().reset_all())
                 .filter(oncall_responses::Column::Id.eq(&response.id))
-                .filter(oncall_responses::Column::UpdatedAt.lte(response.updated_at))
+                .filter(stored_is_behind(response))
                 .exec(conn)
                 .await?;
         }
@@ -522,6 +524,39 @@ async fn put_response_in<C: ConnectionTrait>(
         }
     }
     Ok(())
+}
+
+/// Whether the stored row is behind `response`: newer run, else later state, else revision. Every
+/// local move to an earlier state starts a run, so a page re-sent during a cut cannot undo an ack.
+fn stored_is_behind(response: &Response) -> SimpleExpr {
+    use oncall_responses::Column;
+
+    let resolved = ResponseState::Resolved.to_i32();
+    // No local path leaves Resolved, so both sides of a cut must keep it whatever the other's run.
+    if response.state == ResponseState::Resolved {
+        return Column::State
+            .ne(resolved)
+            .or(Column::UpdatedAt.lte(response.updated_at));
+    }
+    // A row written before runs existed is on the first one, as `next_ladder_run` reads it.
+    let run = || -> SimpleExpr {
+        Func::coalesce([
+            Expr::col(Column::LadderRun).into(),
+            Expr::value(FIRST_LADDER_RUN),
+        ])
+        .into()
+    };
+    let snapshot_run = response.ladder_run.unwrap_or(FIRST_LADDER_RUN);
+    // State ids are in lifecycle order, so a lower id is an earlier state.
+    let state = response.state.to_i32();
+    let same_run = Column::State.lt(state).or(Column::State
+        .eq(state)
+        .and(Column::UpdatedAt.lte(response.updated_at)));
+    Column::State.ne(resolved).and(
+        run()
+            .lt(snapshot_run)
+            .or(run().eq(snapshot_run).and(same_run)),
+    )
 }
 
 /// [`put_event`] against a caller-supplied connection.
@@ -970,6 +1005,57 @@ mod tests {
         assert_eq!(row.state, ResponseState::Acknowledged.to_i32());
         assert_eq!(row.acked_by.as_deref(), Some("ana@o2.ai"));
         assert_eq!(row.acked_at, Some(99));
+    }
+
+    /// After a cut the two sides trade snapshots: an ack must beat a page re-sent on the same run,
+    /// while a handoff's new run must still land over the ack.
+    #[tokio::test]
+    async fn test_a_later_run_or_state_beats_a_newer_revision() {
+        use ResponseState::{Acknowledged as Acked, Resolved, Triggered};
+        let (ana, bo) = (Some("ana@o2.ai"), Some("bo@o2.ai"));
+        #[rustfmt::skip]
+        let cases = [
+            ((Triggered, None, Some(2), 20), (Acked, ana, Some(2), 10), true, "older ack"),
+            ((Acked, ana, Some(2), 10), (Triggered, None, Some(2), 20), false, "newer page"),
+            ((Acked, ana, None, 10), (Triggered, None, Some(1), 20), false, "runless ack"),
+            ((Acked, ana, Some(2), 20), (Resolved, ana, Some(2), 10), true, "older resolve"),
+            ((Acked, ana, Some(2), 20), (Triggered, None, Some(3), 30), true, "handoff"),
+            ((Resolved, ana, Some(2), 20), (Triggered, None, Some(3), 30), false, "handoff over resolve"),
+            ((Triggered, None, Some(3), 30), (Resolved, ana, Some(2), 20), true, "resolve over handoff"),
+            ((Acked, ana, Some(2), 10), (Acked, bo, Some(2), 20), true, "newer take-over"),
+            ((Acked, ana, Some(2), 20), (Acked, bo, Some(2), 10), false, "older take-over"),
+        ];
+        for (stored, snapshot, applies, label) in cases {
+            let db = db().await;
+            for (state, acked_by, ladder_run, updated_at) in [stored, snapshot] {
+                let acked_by = acked_by.map(str::to_string);
+                let r = Response {
+                    state,
+                    acked_by,
+                    ladder_run,
+                    updated_at,
+                    ..a_response()
+                };
+                put_response_in(&db, &r).await.unwrap();
+            }
+
+            let row = oncall_responses::Entity::find_by_id("resp_1")
+                .one(&db)
+                .await
+                .unwrap()
+                .unwrap();
+            let (state, acked_by, run, at) = if applies { snapshot } else { stored };
+            assert_eq!(
+                (
+                    row.state,
+                    row.acked_by.as_deref(),
+                    row.ladder_run,
+                    row.updated_at
+                ),
+                (state.to_i32(), acked_by, run, at),
+                "{label}"
+            );
+        }
     }
 
     /// The retry of a failed send is the same page at a later `at`, so it must

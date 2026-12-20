@@ -139,4 +139,12 @@ impl StreamingAggsSlice {
     pub fn is_complete_hit(&self) -> bool {
         matches!(self.source, SliceSource::Cached(_))
     }
+
+    /// The slice kept when a site was left out before the query ran, so no remote reports it.
+    pub fn without_remote_data(mut self) -> Self {
+        if let SliceSource::Run(window) = self.source {
+            self.source = SliceSource::Run(window.without_remote_data());
+        }
+        self
+    }
 }

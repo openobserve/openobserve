@@ -35,6 +35,8 @@ use crate::{
 
 pub const PARTIAL_ERROR_RESPONSE_MESSAGE: &str =
     "Please be aware that the response is based on partial data";
+/// Joins the partial texts a super cluster search leader puts into one function error entry.
+pub const PARTIAL_ERR_SEPARATOR: &str = " \n ";
 /// The scan-level redaction function; the scanning node recognises its own projection by it.
 pub const SDR_REDACT_UDF_NAME: &str = "sdr_redact";
 /// The column a `track_total_hits` search returns its one count row in.

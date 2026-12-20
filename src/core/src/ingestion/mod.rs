@@ -1210,7 +1210,19 @@ async fn claim_and_send(
         alert.name
     );
     let outcome = alert
-        .send_notification(&trace_id, rows, now, None, now, None, None, None, &[], None)
+        .send_notification(
+            &trace_id,
+            rows,
+            now,
+            None,
+            now,
+            None,
+            None,
+            None,
+            &[],
+            None,
+            &[],
+        )
         .await;
     let firing = realtime_delivery(run, &outcome);
     if firing == Firing::SendFailed && claimed == Claim::Won {

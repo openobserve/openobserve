@@ -17,7 +17,10 @@
 use std::hash::{Hash, Hasher};
 use std::{
     collections::{HashMap, HashSet},
-    sync::LazyLock as Lazy,
+    sync::{
+        Arc, LazyLock as Lazy,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -544,6 +547,29 @@ impl ExecutablePipeline {
         records: Vec<Value>,
         stream_name: Option<String>,
     ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
+        self.run_batch(org_id, records, stream_name, None).await
+    }
+
+    /// `process_batch`, plus the number of rows its remote destination nodes accepted.
+    pub async fn process_batch_counting_remote(
+        &self,
+        org_id: &str,
+        records: Vec<Value>,
+    ) -> Result<(HashMap<StreamParams, Vec<(usize, Value)>>, usize)> {
+        let remote_rows = Arc::new(AtomicUsize::new(0));
+        let results = self
+            .run_batch(org_id, records, None, Some(remote_rows.clone()))
+            .await?;
+        Ok((results, remote_rows.load(Ordering::Relaxed)))
+    }
+
+    async fn run_batch(
+        &self,
+        org_id: &str,
+        records: Vec<Value>,
+        stream_name: Option<String>,
+        remote_rows: Option<Arc<AtomicUsize>>,
+    ) -> Result<HashMap<StreamParams, Vec<(usize, Value)>>> {
         let batch_size = records.len();
         let pipeline_name = self.name.clone();
         // Unique invocation ID to correlate logs across concurrent pipeline runs
@@ -655,6 +681,7 @@ impl ExecutablePipeline {
                 cancel: None,
                 flatten_records: true, // ingest depends on flattened records
                 ingest_other_types: self.is_realtime,
+                remote_rows: remote_rows.clone(),
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -948,6 +975,7 @@ impl ExecutablePipeline {
                 flatten_records: false,
                 source_stream_name: "system_workflow_trigger".to_string(),
                 ingest_other_types: true,
+                remote_rows: None,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -1296,6 +1324,7 @@ struct ProcessMetadata {
     /// A realtime caller writes only its own stream type; a scheduled caller writes every
     /// destination with the node's meta (enrichment `append_data`), so it gets all rows back.
     ingest_other_types: bool,
+    remote_rows: Option<Arc<AtomicUsize>>,
 }
 
 #[allow(clippy::type_complexity)]
@@ -1854,6 +1883,9 @@ async fn process_remote_stream_node(
         metadata.pipeline_name,
         records.len()
     );
+    if let Some(remote_rows) = &metadata.remote_rows {
+        remote_rows.fetch_add(records.len(), Ordering::Relaxed);
+    }
     if !records.is_empty() {
         // Group records by batch_key for routing to different remote streams
         let mut records_by_batch_key: HashMap<String, Vec<json::Value>> = HashMap::new();
@@ -3551,6 +3583,7 @@ mod tests {
             cancel: None,
             flatten_records: true,
             ingest_other_types: true,
+            remote_rows: None,
         };
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(1);
         let (child_tx, mut child_rx) = tokio::sync::mpsc::channel(1);
@@ -4122,6 +4155,7 @@ mod tests {
             cancel: None,
             flatten_records: true,
             ingest_other_types: true,
+            remote_rows: None,
         }
     }
 
@@ -4794,6 +4828,7 @@ mod tests {
             cancel: None,
             flatten_records: false,
             ingest_other_types: true,
+            remote_rows: None,
         }
     }
 

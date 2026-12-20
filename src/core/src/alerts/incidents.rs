@@ -408,12 +408,14 @@ impl GroupingDecision {
     }
 }
 
-/// A firing's rows, level, observed value and run time, as its notification renders them.
+/// A firing's rows, level, observed value, run time and the sites it could not see, as its
+/// notification renders them.
 type FiringNotice<'a> = (
     &'a [Map<String, Value>],
     Option<config::meta::alerts::level::AlertLevel>,
     Option<f64>,
     i64,
+    &'a [String],
 );
 
 /// A region-wide turn on one key: a detection opening its next entity case, or a case escalating.
@@ -584,6 +586,8 @@ pub(crate) struct RoutedIncident {
     pub record: Option<config::meta::oncall::Response>,
     /// Paging or linking the record failed; a record that paged is kept beside the error.
     pub error: Option<anyhow::Error>,
+    /// The pages `record` opened for the impacted teams of its service.
+    pub impacted: Vec<config::meta::oncall::Response>,
 }
 
 /// The kv marker of an incident the org's page budget held back, naming the page that used it.
@@ -661,6 +665,7 @@ impl FindingPager for OncallPager {
                     error: Some(e.context(format!(
                         "reading the AutoObserve paging team for {org_id}/{incident_id}"
                     ))),
+                    impacted: Vec::new(),
                 };
             }
         };
@@ -1213,18 +1218,13 @@ async fn collect_incident_destinations(
 /// Send an incident notification: `alert`'s own destinations get its rows and template, merged-in
 /// ones a rowless context and their own template.
 #[cfg(feature = "enterprise")]
-#[allow(clippy::too_many_arguments)]
 async fn send_incident_notifications(
     alert: &Alert,
-    notify_rows: &[Map<String, Value>],
-    level: Option<config::meta::alerts::level::AlertLevel>,
-    actual_value: Option<f64>,
+    firing: FiringNotice<'_>,
     incident_id: &str,
     event: &str,
-    triggered_at: i64,
     dest_names: &[String],
 ) -> Option<String> {
-    let firing = (notify_rows, level, actual_value, triggered_at);
     send_incident_summary(alert, firing, incident_id, event, None, dest_names).await
 }
 
@@ -1232,7 +1232,7 @@ async fn send_incident_notifications(
 #[cfg(feature = "enterprise")]
 async fn send_incident_summary(
     alert: &Alert,
-    (notify_rows, level, actual_value, triggered_at): FiringNotice<'_>,
+    (notify_rows, level, actual_value, triggered_at, missing_sites): FiringNotice<'_>,
     incident_id: &str,
     event: &str,
     summary: Option<&str>,
@@ -1267,7 +1267,8 @@ async fn send_incident_summary(
             None,
             false,
         )
-        .await;
+        .await
+        .with_missing_sites(missing_sites);
         sends.push(IncidentSend {
             ctx,
             dest_names: own,
@@ -1287,7 +1288,8 @@ async fn send_incident_summary(
             None,
             false,
         )
-        .await;
+        .await
+        .with_missing_sites(missing_sites);
         sends.push(IncidentSend {
             ctx,
             dest_names: others,
@@ -1622,14 +1624,18 @@ async fn send_incident_severity_notification(org_id: &str, incident_id: &str) {
     let merged_destinations =
         collect_incident_destinations(org_id, incident_id, &first_alert.destinations, None).await;
 
+    let firing = (
+        &[][..],
+        None,
+        None,
+        chrono::Utc::now().timestamp_micros(),
+        &[][..],
+    );
     send_incident_notifications(
         &first_alert,
-        &[],
-        None,
-        None,
+        firing,
         incident_id,
         "severity_changed",
-        chrono::Utc::now().timestamp_micros(),
         &merged_destinations,
     )
     .await;
@@ -1691,6 +1697,8 @@ pub async fn correlate_alert_to_incident(
     downtime: Option<&config::meta::downtimes::ActiveDowntime>,
     // Where a backfill run's own window starts; `None` outside a backfill.
     history_before: Option<i64>,
+    // Sites a partial evaluation could not see; its notifications name them.
+    missing_sites: &[String],
 ) -> Result<Option<CorrelatedIncident>, anyhow::Error> {
     use o2_enterprise::enterprise::security::{cases, detection};
 
@@ -1724,6 +1732,7 @@ pub async fn correlate_alert_to_incident(
                 downtime,
                 historical,
                 &scan,
+                missing_sites,
             )
         })
         .await?;
@@ -1763,6 +1772,7 @@ pub async fn correlate_alert_to_incident(
                 downtime,
                 part.historical,
                 &scan,
+                missing_sites,
             )
         })
         .await?;
@@ -2115,6 +2125,7 @@ async fn correlate_rows(
     downtime: Option<&config::meta::downtimes::ActiveDowntime>,
     historical: bool,
     scan: &RiskScan,
+    missing_sites: &[String],
 ) -> Result<Option<CorrelatedIncident>, anyhow::Error> {
     let mut labels = labels_from_row(result_row);
     let semantic_groups =
@@ -2458,6 +2469,10 @@ async fn correlate_rows(
     // The on-call record routing opened; its team decides L0 for the incident.
     #[cfg(feature = "enterprise")]
     let mut routed_origin: Option<config::meta::oncall::Response> = None;
+    #[cfg(feature = "enterprise")]
+    let mut routed_impacted = Vec::new();
+    #[cfg(feature = "enterprise")]
+    let paging_started = config::utils::time::now_micros();
     // Only on creation: an alert joining an existing incident must not open a second record.
     #[cfg(feature = "enterprise")]
     if let IncidentCorrelationOutcome::NewIncidentCreated {
@@ -2517,6 +2532,20 @@ async fn correlate_rows(
             log::error!("[incidents] {e:#}");
         }
         routed_origin = routed.record;
+        routed_impacted = routed.impacted;
+    }
+    // Only what this firing opened names its missing sites; an un-muted incident predates it.
+    #[cfg(feature = "enterprise")]
+    if let IncidentCorrelationOutcome::NewIncidentCreated { incident_id, .. } = &outcome {
+        let pages: Vec<_> = routed_origin.iter().chain(&routed_impacted).collect();
+        crate::alerts::scheduler::handlers::note_partial_incident(
+            &alert.org_id,
+            correlation.created.then_some(incident_id.as_str()),
+            &pages,
+            missing_sites,
+            paging_started,
+        )
+        .await;
     }
 
     // A new alert is new evidence, so a page whose ladder ran out may page again.
@@ -2574,12 +2603,15 @@ async fn correlate_rows(
                 notify_attempted = !merged_destinations.is_empty();
                 notify_error = send_incident_notifications(
                     alert,
-                    notify_rows,
-                    eval_level,
-                    actual_value,
+                    (
+                        notify_rows,
+                        eval_level,
+                        actual_value,
+                        triggered_at,
+                        missing_sites,
+                    ),
                     incident_id,
                     event,
-                    triggered_at,
                     &merged_destinations,
                 )
                 .await;
@@ -3930,7 +3962,7 @@ async fn send_case_digest(org_id: &str, case_id: &str) {
         &entities,
         &detection_rule_title(&alert),
     );
-    let firing: FiringNotice<'_> = (&[], None, None, claimed_at);
+    let firing: FiringNotice<'_> = (&[], None, None, claimed_at, &[]);
     let send = send_incident_summary(
         &alert,
         firing,
@@ -6793,12 +6825,9 @@ async fn start_removed_member_incident(
     if let Some(alert) = definition {
         send_incident_notifications(
             alert,
-            &[],
-            None,
-            None,
+            (&[], None, None, firing.alert_fired_at, &[]),
             incident_id,
             "new_incident_created",
-            firing.alert_fired_at,
             &destinations,
         )
         .await;
@@ -7763,12 +7792,14 @@ async fn routed_from(
             return RoutedIncident {
                 record: None,
                 error: None,
+                impacted: Vec::new(),
             };
         }
         Err(e) => {
             return RoutedIncident {
                 record: None,
                 error: Some(e.context(format!("on-call paging failed for {org_id}/{incident_id}"))),
+                impacted: Vec::new(),
             };
         }
     };
@@ -7778,14 +7809,21 @@ async fn routed_from(
         .err()
         .map(|e| anyhow::anyhow!("could not link on-call record for {org_id}/{incident_id}: {e}"));
     // The blast radius hangs off whichever record actually paged, which here is this one.
-    if let Err(e) =
-        crate::alerts::scheduler::handlers::page_blast_radius(org_id, &origin, dimensions).await
+    let mut impacted = Vec::new();
+    if let Err(e) = crate::alerts::scheduler::handlers::page_blast_radius(
+        org_id,
+        &origin,
+        dimensions,
+        &mut impacted,
+    )
+    .await
     {
         log::error!("[incidents] impacted paging failed for {org_id}/{incident_id}: {e}");
     }
     RoutedIncident {
         record: Some(origin),
         error,
+        impacted,
     }
 }
 
@@ -9987,12 +10025,14 @@ mod tests {
                     return RoutedIncident {
                         record: Some(record),
                         error: None,
+                        impacted: Vec::new(),
                     };
                 }
                 if s.refuse_route {
                     return RoutedIncident {
                         record: None,
                         error: Some(anyhow::anyhow!("paging refused")),
+                        impacted: Vec::new(),
                     };
                 }
                 let mut record = page_record(org_id, incident_id, title);
@@ -10003,6 +10043,7 @@ mod tests {
                     return RoutedIncident {
                         record: Some(record),
                         error: Some(anyhow::anyhow!("link refused")),
+                        impacted: Vec::new(),
                     };
                 }
                 record.incident_id = Some(incident_id.to_string());
@@ -10010,6 +10051,7 @@ mod tests {
                 RoutedIncident {
                     record: Some(record),
                     error: None,
+                    impacted: Vec::new(),
                 }
             }
 
@@ -12397,6 +12439,7 @@ mod tests {
                 RoutedIncident {
                     record: None,
                     error: self.refuse.then(|| anyhow::anyhow!("paging refused")),
+                    impacted: Vec::new(),
                 }
             }
         }
@@ -13205,16 +13248,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_firing_joins_acks_and_resolves_only_incidents_of_its_own_kind() {
-        use config::meta::alerts::{
-            alert::{Alert, SIEM_ATTRIBUTE},
-            incidents::KeyType,
-            recovery::{EpisodeInput, apply_episode, recovery_event},
-            state::{AlertState, ROLLUP_GROUP_KEY, StateUpdate},
+        use config::meta::{
+            alerts::{
+                alert::{Alert, SIEM_ATTRIBUTE},
+                incidents::{IncidentEventType, KeyType},
+                recovery::{EpisodeInput, apply_episode, recovery_event},
+                state::{AlertState, ROLLUP_GROUP_KEY, StateUpdate},
+            },
+            oncall::{ResponderRole, SubjectRef, SubjectType},
         };
         use infra::table::alert_incidents::{
             CaseActivity, add_alert_to_incident, create, get_incident_alerts_rw, get_rw,
             resolve_alert_firings, update_status,
         };
+        use sea_orm::ConnectionTrait;
         use svix_ksuid::{Ksuid, KsuidLike};
 
         struct Only(String);
@@ -13346,13 +13393,65 @@ mod tests {
             } else {
                 let fired = serde_json::Map::from_iter([("_timestamp".to_string(), 2.into())]);
                 let rows = std::slice::from_ref(&fired);
-                correlate_alert_to_incident(&alert, &fired, rows, 2, None, None, None, None)
+                let missing = ["r3/scc".to_string()];
+                let opened = correlate_alert_to_incident(
+                    &alert, &fired, rows, 2, None, None, None, None, &missing,
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome
+                .incident_id()
+                .to_string();
+                // A partial firing names its sites on the incident it opened, not on an older one.
+                let reason = crate::alerts::scheduler::site_guard::partial_reason(&missing);
+                for (incident, noted) in [(&opened, true), (&existing.id, false)] {
+                    let events = infra::table::incident_events::get(&org, incident)
+                        .await
+                        .unwrap();
+                    let names = events.iter().any(|e| match &e.event_type {
+                        IncidentEventType::Comment { comment, .. } => *comment == reason,
+                        _ => false,
+                    });
+                    assert_eq!(names, noted, "{row:?}");
+                }
+                // Each page it opened is named, routing's impacted pages too; an earlier one is
+                // not.
+                let conn = infra::db::get_orm_client_rw().await;
+                let backend = conn.get_database_backend();
+                let mut events = sea_orm::Schema::new(backend)
+                    .create_table_from_entity(infra::table::entity::oncall_response_events::Entity);
+                conn.execute(backend.build(events.if_not_exists()))
+                    .await
+                    .unwrap();
+                let page = async |name: &str, role: ResponderRole| {
+                    let subject =
+                        SubjectRef::new(SubjectType::Incident, format!("{opened}:{name}"), 1);
+                    let none = infra::table::oncall_responses::Provenance {
+                        origin_response_id: None,
+                    };
+                    infra::table::oncall_responses::open_or_get(
+                        &org, &subject, None, 2, None, role, none,
+                    )
                     .await
                     .unwrap()
-                    .unwrap()
-                    .outcome
-                    .incident_id()
-                    .to_string()
+                    .0
+                };
+                let earlier = page("earlier", ResponderRole::Owner).await;
+                let started = config::utils::time::now_micros();
+                let owner = page("owner", ResponderRole::Owner).await;
+                let impacted = page("impacted", ResponderRole::Impacted).await;
+                let pages = [&earlier, &owner, &impacted];
+                crate::alerts::scheduler::handlers::note_partial_incident(
+                    &org, None, &pages, &missing, started,
+                )
+                .await;
+                for (page, noted) in pages.into_iter().zip([false, true, true]) {
+                    let events = infra::table::oncall_responses::list_events(&page.id).await;
+                    let names = events.unwrap().iter().any(|e| e.body == reason);
+                    assert_eq!(names, noted, "{}", page.subject.source_id);
+                }
+                opened
             };
 
             assert_ne!(joined, existing.id, "{row:?}");
@@ -15939,10 +16038,19 @@ mod tests {
                 .clone(),
         ];
 
-        let correlated =
-            correlate_alert_to_incident(&alert, &rows[0], &rows, 2 * HOUR, None, None, None, None)
-                .await
-                .unwrap();
+        let correlated = correlate_alert_to_incident(
+            &alert,
+            &rows[0],
+            &rows,
+            2 * HOUR,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
 
         assert!(correlated.is_some(), "no service still opens an incident");
         let (incidents, total) = list_incidents_filtered(&org, None, CaseFilter::All, 10, 0)
@@ -15991,9 +16099,19 @@ mod tests {
             let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
             let rows = entity_rows("hostname", &hosts, HOUR);
 
-            correlate_alert_to_incident(&alert, &rows[0], &rows, 2 * HOUR, None, None, None, None)
-                .await
-                .unwrap();
+            correlate_alert_to_incident(
+                &alert,
+                &rows[0],
+                &rows,
+                2 * HOUR,
+                None,
+                None,
+                None,
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
 
             let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::OnlyCases, 100, 0)
                 .await
@@ -16045,11 +16163,20 @@ mod tests {
             10 * HOUR + week + HOUR,
         ] {
             let rows = entity_rows("src_ip", &["10.1.2.3"], at);
-            let correlated =
-                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let correlated = correlate_alert_to_incident(
+                &alert,
+                &rows[0],
+                &rows,
+                at,
+                None,
+                None,
+                None,
+                None,
+                &[],
+            )
+            .await
+            .unwrap()
+            .unwrap();
             cases.push(correlated.outcome.incident_id().to_string());
             outcomes.push(correlated.outcome);
         }
@@ -16146,6 +16273,7 @@ mod tests {
                     None,
                     None,
                     history_before,
+                    &[],
                 )
                 .await
                 .unwrap()
@@ -16352,11 +16480,20 @@ mod tests {
         let mut case = String::new();
         for (at, address) in [(HOUR, "198.51.100.47"), (2 * HOUR, "198.51.100.77")] {
             let rows = entity_rows("src_ip", &[address], at);
-            let correlated =
-                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let correlated = correlate_alert_to_incident(
+                &alert,
+                &rows[0],
+                &rows,
+                at,
+                None,
+                None,
+                None,
+                None,
+                &[],
+            )
+            .await
+            .unwrap()
+            .unwrap();
             case = correlated.outcome.incident_id().to_string();
         }
         common::infra::config::ALERTS.write().await.insert(
@@ -16458,6 +16595,7 @@ mod tests {
             None,
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -16527,7 +16665,17 @@ mod tests {
 
         // One task polls them in turn, so each runs up to its next wait before the next one moves.
         futures::future::join_all(firings.iter().map(|rows| {
-            correlate_alert_to_incident(&alert, &rows[0], rows, 2 * HOUR, None, None, None, None)
+            correlate_alert_to_incident(
+                &alert,
+                &rows[0],
+                rows,
+                2 * HOUR,
+                None,
+                None,
+                None,
+                None,
+                &[],
+            )
         }))
         .await
         .into_iter()
@@ -16905,14 +17053,23 @@ mod tests {
                 .unwrap()
                 .clone(),
         ];
-        let ops_incident =
-            correlate_alert_to_incident(&ops, &rows[0], &rows, 2 * HOUR, None, None, None, None)
-                .await
-                .unwrap()
-                .unwrap()
-                .outcome
-                .incident_id()
-                .to_string();
+        let ops_incident = correlate_alert_to_incident(
+            &ops,
+            &rows[0],
+            &rows,
+            2 * HOUR,
+            None,
+            None,
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .outcome
+        .incident_id()
+        .to_string();
 
         let titled = |id: &str, title: &str| CaseRef {
             id: id.to_string(),
@@ -17089,7 +17246,8 @@ mod tests {
     async fn fire_on_ip(alert: &Alert, ip: &str, at: i64) -> String {
         let rows = entity_rows("src_ip", &[ip], at);
         let correlated =
-            correlate_alert_to_incident(alert, &rows[0], &rows, at, None, None, None, None).await;
+            correlate_alert_to_incident(alert, &rows[0], &rows, at, None, None, None, None, &[])
+                .await;
         correlated
             .unwrap()
             .unwrap()
@@ -17192,9 +17350,19 @@ mod tests {
             for firings in 1..=2 {
                 let at = (1 + firings) * HOUR;
                 let rows = entity_rows(field, values, at - HOUR);
-                correlate_alert_to_incident(&alert, &rows[0], &rows, at, None, None, None, None)
-                    .await
-                    .unwrap();
+                correlate_alert_to_incident(
+                    &alert,
+                    &rows[0],
+                    &rows,
+                    at,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &[],
+                )
+                .await
+                .unwrap();
 
                 let (cases, total) = list_incidents_filtered(&org, None, CaseFilter::All, 100, 0)
                     .await
@@ -17319,6 +17487,7 @@ mod tests {
             None,
             None,
             Some(now - HOUR),
+            &[],
         )
         .await
         .unwrap();

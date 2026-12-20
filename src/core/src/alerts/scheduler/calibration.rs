@@ -40,13 +40,15 @@ use infra::{
 use serde::{Deserialize, Serialize};
 use usage_reporting::publish_triggers_usage;
 
+use super::site_guard::SITE_WAIT_RECHECK_SECS;
+
 const CONFIG_RETRY_SECS: i64 = 60;
 const MAX_CONFIG_RETRY_SECS: i64 = 86_400;
 const WRITE_ALLOWANCE_SECS: i64 = 60;
 
 type ConfigRead = Result<Option<CalibrationConfig>, InfraError>;
-/// A due pass's analysed window and whether its digest waits for a later run, or why it failed.
-type Analysis = Result<((i64, i64), bool), String>;
+/// What a due pass's analysis left behind, or why it failed.
+type Analysis = Result<Analysed, String>;
 
 /// What a calibration row carries from one pass to the next.
 #[derive(Default, Deserialize, Serialize)]
@@ -144,11 +146,26 @@ impl<'a> Pass<'a> {
                 None,
             ),
             Self::Due(config) => match analysis.unwrap_or_else(|| Err("no analysis ran".into())) {
-                Ok((window, false)) => (config, RunOutcome::Succeeded, None, Some(window)),
+                Ok(Analysed::Written(window)) => {
+                    (config, RunOutcome::Succeeded, None, Some(window))
+                }
                 // Nothing was written, so the run is a skip whose reason the page names.
-                Ok((window, true)) => {
+                Ok(Analysed::Deferred(window)) => {
                     deferred = true;
                     (config, RunOutcome::Skipped, None, Some(window))
+                }
+                // Rechecked soon with the row's retries and miss count as they were.
+                Ok(Analysed::WaitingForSites(reason)) => {
+                    data.last_run = Some(LastRun {
+                        status: RunOutcome::Skipped,
+                        error: Some(reason.clone()),
+                        finished_at: now,
+                        deferred: false,
+                    });
+                    return Outcome {
+                        keeps_retries: true,
+                        ..Outcome::skipped(now, SITE_WAIT_RECHECK_SECS, reason)
+                    };
                 }
                 Err(e) => (config, RunOutcome::Error, Some(e), None),
             },
@@ -167,6 +184,7 @@ impl<'a> Pass<'a> {
             error,
             next_run_at: next_by_cadence(now, config),
             window,
+            keeps_retries: false,
         }
     }
 }
@@ -179,6 +197,8 @@ struct Outcome {
     next_run_at: i64,
     /// The window actually analysed, which a clamp may have shortened.
     window: Option<(i64, i64)>,
+    /// A wait for a site is not an attempt, so the row's retries are not reset.
+    keeps_retries: bool,
 }
 
 impl Outcome {
@@ -188,8 +208,20 @@ impl Outcome {
             error: Some(reason),
             next_run_at: now.saturating_add(second_micros(wait_secs)),
             window: None,
+            keeps_retries: false,
         }
     }
+}
+
+/// What the analysis of a due pass did with its window.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+#[derive(Debug, PartialEq)]
+enum Analysed {
+    Written((i64, i64)),
+    /// The digest waits for a later run.
+    Deferred((i64, i64)),
+    /// An expected site was not reporting after the searches, so no digest was written.
+    WaitingForSites(String),
 }
 
 pub(super) async fn handle_triggers(
@@ -219,7 +251,9 @@ pub(super) async fn handle_triggers(
     let outcome = pass.settle(&mut data, trigger.retries, finished_at, analysis);
     let row = trigger_data(&trigger, &outcome, started_at, finished_at, trace_id);
     trigger.status = TriggerStatus::Waiting;
-    trigger.retries = 0;
+    if !outcome.keeps_retries {
+        trigger.retries = 0;
+    }
     trigger.next_run_at = outcome.next_run_at;
     trigger.data = json::to_string(&data)?;
     // Local and fenced: a broadcast completion would let a region without the config take over.
@@ -284,7 +318,7 @@ async fn analyse(
     trigger: &Trigger,
     config: &CalibrationConfig,
     time_left: std::time::Duration,
-) -> Result<((i64, i64), bool), anyhow::Error> {
+) -> Result<Analysed, anyhow::Error> {
     use o2_enterprise::enterprise::alert_calibration_service::run_pass;
 
     use crate::{
@@ -326,6 +360,10 @@ async fn analyse(
     if !held {
         anyhow::bail!("lost the claim before writing the digest");
     }
+    // The searches may have run without a site that went silent; that window is not analysed again.
+    if let Some(reason) = super::site_guard::site_wait() {
+        return Ok(Analysed::WaitingForSites(reason));
+    }
     let written = write_digest_records(&trigger.org, &token, pass.records).await?;
     let window = (pass.window.start_micros, pass.window.end_micros);
     // Best-effort: the next pass retries, and a deleted alert's dismissal hides nothing meanwhile.
@@ -335,7 +373,11 @@ async fn analyse(
             trigger.org
         );
     }
-    Ok((window, written == DigestWrite::Deferred))
+    Ok(if written == DigestWrite::Deferred {
+        Analysed::Deferred(window)
+    } else {
+        Analysed::Written(window)
+    })
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -343,7 +385,7 @@ async fn analyse(
     _trigger: &Trigger,
     _config: &CalibrationConfig,
     _time_left: std::time::Duration,
-) -> Result<((i64, i64), bool), anyhow::Error> {
+) -> Result<Analysed, anyhow::Error> {
     anyhow::bail!("alert calibration is an enterprise feature")
 }
 
@@ -524,8 +566,12 @@ mod tests {
             ..Default::default()
         };
         let enabled = config(true, 30);
-        let done =
-            Pass::Due(&enabled).settle(&mut data, 0, NOW, Some(Ok(((NOW - MINUTE, NOW), false))));
+        let done = Pass::Due(&enabled).settle(
+            &mut data,
+            0,
+            NOW,
+            Some(Ok(Analysed::Written((NOW - MINUTE, NOW)))),
+        );
         assert_eq!(data.config_misses, 0);
         assert_eq!(
             (done.status, done.next_run_at, done.window),
@@ -565,7 +611,8 @@ mod tests {
         let mut data = JobData::default();
         let enabled = config(true, 30);
         let window = (NOW - MINUTE, NOW);
-        let deferred = Pass::Due(&enabled).settle(&mut data, 0, NOW, Some(Ok((window, true))));
+        let deferred =
+            Pass::Due(&enabled).settle(&mut data, 0, NOW, Some(Ok(Analysed::Deferred(window))));
         assert_eq!(
             (deferred.status, deferred.error, deferred.window),
             (RunOutcome::Skipped, None, Some(window))
@@ -580,10 +627,30 @@ mod tests {
             })
         );
         assert_eq!(json::to_value(&data.last_run).unwrap()["deferred"], true);
-        Pass::Due(&enabled).settle(&mut data, 0, NOW + MINUTE, Some(Ok((window, false))));
+        Pass::Due(&enabled).settle(
+            &mut data,
+            0,
+            NOW + MINUTE,
+            Some(Ok(Analysed::Written(window))),
+        );
         let written = json::to_value(&data.last_run).unwrap();
         assert_eq!(written["status"], "succeeded");
         assert!(written.get("deferred").is_none());
+        let reason = "waiting for site eu-west/scb: not reporting".to_string();
+        let waiting = Analysed::WaitingForSites(reason.clone());
+        data.config_misses = 4;
+        let waited = Pass::Due(&enabled).settle(&mut data, 2, NOW, Some(Ok(waiting)));
+        assert_eq!(
+            (waited.status, waited.window, waited.next_run_at),
+            (RunOutcome::Skipped, None, NOW + MINUTE)
+        );
+        assert!(waited.keeps_retries);
+        assert_eq!(data.config_misses, 4);
+        let last_run = data.last_run.unwrap();
+        assert_eq!(
+            (last_run.status, last_run.error, last_run.deferred),
+            (RunOutcome::Skipped, Some(reason), false)
+        );
     }
 
     #[test]
@@ -635,6 +702,7 @@ mod tests {
             error: None,
             next_run_at: NOW + MINUTE,
             window: Some((NOW - 60 * MINUTE, NOW - MINUTE)),
+            keeps_retries: false,
         };
         let row = trigger_data(&trigger, &outcome, NOW, NOW + 1_000_000, "t");
         assert_eq!(
