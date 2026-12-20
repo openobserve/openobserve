@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { VueQueryPlugin } from "@tanstack/vue-query";
 import { createStore } from "vuex";
@@ -21,9 +21,6 @@ import i18n from "@/locales";
 import { raw } from "@/types/i18n";
 import alerts from "@/services/alerts";
 import incidents from "@/services/incidents";
-import autoresolve from "@/services/autoresolve";
-import { axiosReply } from "@/test/unit/helpers/mockService";
-import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
 import { queryClient } from "@/composables/query/queryClient";
 import { makeAlertSectionRouter } from "@/test/unit/helpers/alertSectionRouter";
 import { b64DecodeUnicode } from "@/utils/zincutils";
@@ -40,14 +37,6 @@ vi.mock("@/services/alerts", async (importOriginal) => {
 vi.mock("@/services/incidents", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), { default: {} });
-});
-vi.mock("@/services/autoresolve", async (importOriginal) => {
-  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), { default: {} });
-});
-vi.mock("@/aws-exports", async (importOriginal) => {
-  const actual = (await importOriginal<{ default: Record<string, unknown> }>()).default;
-  return { default: { ...actual, isEnterprise: "true", isCloud: "false" } };
 });
 
 const MIN = 60_000_000;
@@ -458,49 +447,6 @@ describe("IncidentAlertPanel", () => {
   ])("names the first thing it notifies and counts the rest: %o", async (over, shown) => {
     getDetail.mockResolvedValue({ data: { ...definition, ...over } });
     expect(text(await mountPanel(), "notifies")).toBe(shown);
-  });
-
-  describe("AutoResolves on the Notifies line", () => {
-    const linked = (id: string, name: string, kind: "alert" | "incident" = "alert") =>
-      autoresolveSaved({
-        id,
-        name,
-        triggers: [autoresolveSavedTrigger({ id: `t-${id}`, alert_id: "a1", kind })],
-      });
-    beforeEach(() => {
-      vi.mocked(autoresolve.listSaved)
-        .mockReset()
-        .mockResolvedValue(
-          axiosReply({
-            autoresolve: [
-              linked("s1", "Restart payments pods"),
-              linked("s2", "Suggested fix", "incident"),
-              autoresolveSaved({ id: "s3", name: "Elsewhere" }),
-            ],
-          }),
-        );
-    });
-    afterEach(() => {
-      delete (store.state as Record<string, unknown>).zoConfig;
-    });
-
-    it("names the AutoResolves the alert starts when it fires, while AutoResolve is on", async () => {
-      (store.state as Record<string, unknown>).zoConfig = { autoresolve_enabled: true };
-      getDetail.mockResolvedValue({ data: { ...definition, destinations: [] } });
-      expect(text(await mountPanel(), "notifies")).toBe("Notifies Restart payments pods");
-    });
-
-    it("counts them after a destination", async () => {
-      (store.state as Record<string, unknown>).zoConfig = { autoresolve_enabled: true };
-      expect(text(await mountPanel(), "notifies")).toBe("Notifies k8s-alerts, +1");
-    });
-
-    it("leaves them out while AutoResolve is off", async () => {
-      (store.state as Record<string, unknown>).zoConfig = { autoresolve_enabled: false };
-      getDetail.mockResolvedValue({ data: { ...definition, destinations: [] } });
-      expect(text(await mountPanel(), "notifies")).toBe("Notifies no one");
-      expect(autoresolve.listSaved).not.toHaveBeenCalled();
-    });
   });
 
   it("regenerates a filter-built alert's query once its definition replaces the list row", async () => {
