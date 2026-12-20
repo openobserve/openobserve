@@ -10,9 +10,9 @@ const ingestionBase = () => (process.env.INGESTION_URL || process.env.ZO_BASE_UR
 const apiBase = () => process.env.ZO_BASE_URL_SC || process.env.ZO_BASE_URL;
 const orgId = () => getOrgIdentifier() || 'default';
 
-/** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). */
-async function apiFetch(method, path, body) {
-  const res = await sessionFetch(`${ingestionBase()}/api${path}`, {
+/** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). `ingest` keeps a write on the passcode header. */
+async function apiFetch(method, path, body, { ingest = false } = {}) {
+  const res = await (ingest ? fetch : sessionFetch)(`${ingestionBase()}/api${path}`, {
     method,
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -32,7 +32,7 @@ async function ingestPromCounter(metric, job) {
     value: i * 10,
     _timestamp: (now - (20 - i) * 30_000) * 1000,
   }));
-  await apiFetch('POST', `/${orgId()}/ingest/metrics/_json`, rows);
+  await apiFetch('POST', `/${orgId()}/ingest/metrics/_json`, rows, { ingest: true });
 }
 
 /** Create a one-panel dashboard whose line panel runs `promql` over `metric`; resolves to its dashboard id. */
@@ -161,7 +161,7 @@ async function ensureOrg(name) {
 }
 
 async function ingestLogRowsFetch(stream, rows) {
-  await apiFetch('POST', `/${orgId()}/${stream}/_json`, rows);
+  await apiFetch('POST', `/${orgId()}/${stream}/_json`, rows, { ingest: true });
 }
 
 /** Ingest `rows` into a logs stream through `request` and return the response. */

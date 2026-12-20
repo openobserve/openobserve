@@ -8,8 +8,7 @@ const { seedAlertFixtures, deleteAlerts, api, urls } = require('../utils/alerts-
 const {
   createFiringSingle, createFiringMulti, waitFiring, waitGroupsFiring, downtime, endMutes, shoot,
 } = require('../utils/alert-ack-mute-helpers.js');
-
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const { getUserEmail } = require('../utils/cloud-auth.js');
 
 async function muteViaApi(page, alertId, body) {
   const r = await api(page, 'post', `${urls().v2}/alerts/${alertId}/mute?folder=default`, body);
@@ -94,6 +93,6 @@ test.describe('Downtimes list — quick mutes from an alert', { tag: ['@alerts',
     await page.locator(`[data-test="downtime-list-${muted.downtime_id}-end-now"]`).click();
     await page.locator('[data-test="confirm-dialog"] [data-test="o-dialog-primary-btn"]').click();
     await expect.poll(async () => (await downtime(page, muted.downtime_id))?.cancelled_at, { timeout: 15000 }).toBeTruthy();
-    expect((await downtime(page, muted.downtime_id)).cancelled_by).toBe(ROOT);
+    expect((await downtime(page, muted.downtime_id)).cancelled_by).toBe(getUserEmail());
   });
 });

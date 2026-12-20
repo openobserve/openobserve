@@ -10,7 +10,7 @@ const {
   MINUTE_MS, usFromNow, createTemporaryAlert, setCreatesIncident, listLeases, activeLease, endLease, keepLease,
 } = require('../utils/alert-lease-helpers.js');
 
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const ROOT = require('../utils/cloud-auth.js').getUserEmail();
 const REASON = 'checkout stopped receiving data';
 
 test.describe.configure({ mode: 'parallel' });

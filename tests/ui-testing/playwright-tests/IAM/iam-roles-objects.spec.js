@@ -26,6 +26,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const PageManager = require('../../pages/page-manager.js');
 const { openNavFlyoutChild } = require('../../pages/commonActions.js');
 const testLogger = require('../utils/test-logger.js');
+const { isCloudEnvironment } = require('../utils/cloud-auth.js');
 const {
     ns, req, listRoles, createRole, setRolePerms, getPerms, makeTracker, uniq, org, rbacEnabled,
     createDashboardFolder, createDashboardIn,
@@ -94,7 +95,7 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
             ]);
             await expect
                 .poll(async () => (await req(page, 'GET', `/streams/${S_LOG}/schema?type=logs`)).status,
-                    { timeout: 30000, intervals: [500, 1000, 2000] })
+                    { timeout: isCloudEnvironment() ? 60000 : 30000, intervals: [500, 1000, 2000] })
                 .toBeLessThan(400);
 
             testLogger.info('object-format fixtures ready');
@@ -131,7 +132,7 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
     }, async ({ page }) => {
         await openFresh(page, 'dash');
         await pm.rolesPage.openModule('dfolder');
-        await pm.rolesPage.openNode(fid);
+        await pm.rolesPage.openNode(fid, F_OBJ);
 
         const payload = await tickFirstRowAndSave(page);
         expect(payload, 'save fired no PUT').toBeTruthy();
@@ -225,7 +226,7 @@ test.describe('IAM · Edit Role · saved object format', { tag: '@enterprise' },
     }, async ({ page }) => {
         await openFresh(page, 'undo');
         await pm.rolesPage.openModule('dfolder');
-        await pm.rolesPage.openNode(fid);
+        await pm.rolesPage.openNode(fid, F_OBJ);
 
         const boxes = pm.rolesPage.entityCheckboxes('AllowGet');
         await expect.poll(async () => await boxes.count(), { timeout: 20000 }).toBeGreaterThan(0);

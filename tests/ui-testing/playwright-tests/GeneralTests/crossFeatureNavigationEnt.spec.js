@@ -8,7 +8,7 @@ const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
 const TAGS = ['@crossFeatureNavEnt', '@navigation', '@enterprise', '@all'];
 // The shard sets no on-call, AutoResolve, synthetics or ZO_EXPERIMENTAL flag.
-const FLAG_GATED = ['onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve'];
+const FLAG_GATED = ['onCallResponses', 'onCallTeams', 'onCallRouting', 'onCallMine', 'autoresolve', 'synthetics', 'autoobserve'];
 // Cloud runs with workflows off, and the nav gates Fleet and the Incident Map on isEnterprise, not isCloud.
 if (isCloudEnvironment()) FLAG_GATED.push('workflows', 'fleet', 'incidentMap');
 

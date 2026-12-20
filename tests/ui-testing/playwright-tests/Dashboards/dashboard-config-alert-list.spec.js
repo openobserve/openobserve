@@ -48,10 +48,9 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       const fx = await seedAlertList();
       const byState = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
 
-      // The panel reads the alerts API, never the search API.
-      const searchRequests = actions.recordSearchRequests();
-
       await setupAlertListPanelWithConfig(page, pm, dashboardName);
+      // Recorded after the switch: with Auto Run on, the new panel's default count(*) query runs before it becomes an alert list.
+      const searchRequests = actions.recordSearchRequests();
       await pm.chartTypeSelector.expectChartTypeSelected("alert-list");
       // No query, so Apply must not report "Query-1 is empty" or any other error.
       await expect(actions.dashboardErrorItems).toHaveCount(0);

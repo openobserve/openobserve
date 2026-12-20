@@ -1,6 +1,6 @@
 // REST seeding, lookups and cleanup for AI observability regression specs: gen_ai OTLP spans, agents and prompts.
 const crypto = require('crypto');
-const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, sessionFetch } = require('./cloud-auth.js');
 
 const BASE = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, '');
 
@@ -9,8 +9,9 @@ const str = (key, v) => ({ key, value: { stringValue: v } });
 const int = (key, v) => ({ key, value: { intValue: String(v) } });
 
 async function isEnterpriseBuild() {
-  const cfg = await (await fetch(`${BASE}/api/${orgIdentifier()}/config`, { headers: getAuthHeaders() })).json().catch(() => ({}));
-  return cfg.build_type === 'enterprise';
+  const cfg = await (await sessionFetch(`${BASE}/api/${orgIdentifier()}/config`, { headers: getAuthHeaders() })).json().catch(() => ({}));
+  // Cloud builds carry the enterprise features but report their own build type.
+  return cfg.build_type === 'enterprise' || cfg.build_type === 'cloud';
 }
 
 async function ingestOtlpTraces(stream, resourceSpans) {
@@ -23,7 +24,7 @@ async function ingestOtlpTraces(stream, resourceSpans) {
 }
 
 async function deleteTraceStream(stream) {
-  await fetch(`${BASE}/api/${orgIdentifier()}/streams/${stream}?type=traces`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
+  await sessionFetch(`${BASE}/api/${orgIdentifier()}/streams/${stream}?type=traces`, { method: 'DELETE', headers: getAuthHeaders() }).catch(() => {});
 }
 
 function agentResourceSpans(agent, offsetMs) {
@@ -56,7 +57,7 @@ function agentResourceSpans(agent, offsetMs) {
 const seedAgentSpans = (stream, agents) => ingestOtlpTraces(stream, agents.map((a, i) => agentResourceSpans(a, i * 1000)));
 
 async function registeredAgentsFrom(stream) {
-  const res = await fetch(`${BASE}/api/${orgIdentifier()}/gen_ai/agents`, { headers: getAuthHeaders() });
+  const res = await sessionFetch(`${BASE}/api/${orgIdentifier()}/gen_ai/agents`, { headers: getAuthHeaders() });
   const body = await res.json().catch(() => ({}));
   return (body.agents || []).filter((a) => a.source_stream === stream);
 }
@@ -153,13 +154,13 @@ function genAiAgentRecord(name, env) {
 }
 
 async function findPromptByName(name) {
-  const res = await fetch(`${BASE}/api/${orgIdentifier()}/prompts`, { headers: getAuthHeaders() });
+  const res = await sessionFetch(`${BASE}/api/${orgIdentifier()}/prompts`, { headers: getAuthHeaders() });
   const body = await res.json().catch(() => ({}));
   return (body.list || body.prompts || body || []).find?.((p) => p.name === name) || null;
 }
 
 async function archivePrompt(entityId) {
-  await fetch(`${BASE}/api/${orgIdentifier()}/prompts/${entityId}/archive`, { method: 'POST', headers: getAuthHeaders() }).catch(() => {});
+  await sessionFetch(`${BASE}/api/${orgIdentifier()}/prompts/${entityId}/archive`, { method: 'POST', headers: getAuthHeaders() }).catch(() => {});
 }
 
 module.exports = {

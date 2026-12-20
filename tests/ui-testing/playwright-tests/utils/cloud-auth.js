@@ -74,6 +74,11 @@ function getOrgIdentifier() {
     return process.env['ORGNAME'];
 }
 
+/** The signed-in user's email: on cloud each shard signs in as its own Dex user, which ZO_ROOT_USER_EMAIL may not name. */
+function getUserEmail() {
+    return (isCloudEnvironment() && getCloudConfig()?.userEmail) || process.env['ZO_ROOT_USER_EMAIL'];
+}
+
 /**
  * Drop the in-memory cloud-config cache so the next getCloudConfig()/getAuthHeaders()
  * re-reads cloud-config.json from disk. Call after the file has been rewritten with a
@@ -156,4 +161,4 @@ async function sessionFetch(url, { method = 'GET', headers, body } = {}) {
     }
 }
 
-module.exports = { getAuthHeaders, isCloudEnvironment, getCloudConfig, getOrgIdentifier, resetCloudConfigCache, refreshCloudConfig, authedRequest, sessionFetch };
+module.exports = { getAuthHeaders, isCloudEnvironment, getCloudConfig, getOrgIdentifier, getUserEmail, resetCloudConfigCache, refreshCloudConfig, authedRequest, sessionFetch };

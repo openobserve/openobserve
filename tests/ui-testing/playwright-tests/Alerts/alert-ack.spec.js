@@ -11,7 +11,7 @@ const {
 } = require('../utils/alert-ack-mute-helpers.js');
 const { isCloudEnvironment } = require('../../pages/cloudPages/cloud-env.js');
 
-const ROOT = process.env.ZO_ROOT_USER_EMAIL;
+const ROOT = require('../utils/cloud-auth.js').getUserEmail();
 
 test.describe.configure({ mode: 'serial' });
 

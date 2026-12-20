@@ -25,7 +25,7 @@ export const decodeUrlSafeBase64 = (text) =>
 
 // Import testLogger for proper logging
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest } = require('../../playwright-tests/utils/cloud-auth.js');
+const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment, authedRequest, sessionFetch } = require('../../playwright-tests/utils/cloud-auth.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { decodeSql } = require('../../playwright-tests/utils/dashboard-auto-run-fixtures.js');
 const { FilterBuilderDriver } = require('../generalPages/filterBuilderPage.js');
@@ -13433,13 +13433,12 @@ export class LogsPage {
      * @param {number} timeout
      */
     async waitForStreamsListed(names, timeout = 20000) {
-        const fetch = (await import('node-fetch')).default;
         const orgId = getOrgIdentifier();
         const url = `${process.env.INGESTION_URL}/api/${orgId}/streams?type=logs`;
         const deadline = Date.now() + timeout;
         while (Date.now() < deadline) {
             try {
-                const res = await fetch(url, { headers: getAuthHeaders() });
+                const res = await sessionFetch(url, { headers: getAuthHeaders() });
                 const body = await res.json();
                 const existing = new Set((body.list || []).map((s) => s.name));
                 if (names.every((n) => existing.has(n))) {
@@ -13457,10 +13456,9 @@ export class LogsPage {
 
     /** Every logs stream in the org as `{ name, internal }`, read from the streams API. */
     async getLogStreams() {
-        const fetch = (await import('node-fetch')).default;
         const orgId = getOrgIdentifier();
         const url = `${process.env.INGESTION_URL}/api/${orgId}/streams?type=logs`;
-        const res = await fetch(url, { headers: getAuthHeaders() });
+        const res = await sessionFetch(url, { headers: getAuthHeaders() });
         if (!res.ok) throw new Error(`Listing streams failed: HTTP ${res.status}`);
         const body = await res.json();
         return (body.list || []).map((s) => ({ name: s.name, internal: s.is_internal === true }));

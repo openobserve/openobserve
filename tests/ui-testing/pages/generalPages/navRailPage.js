@@ -14,6 +14,8 @@ const STALL_MS = 80;
 const SCAN_ATTEMPTS = 3;
 const ACTIVE_TILE = '[data-test^="menu-link-"][aria-current="page"]';
 const CORE_TILES = ['/', '/logs', '/metrics', '/traces', '/alerts', '/dashboards', '/streams', '/settings'];
+// Billing is a cloud-only account page, not a feature landing, so the tile walk leaves it out.
+const SKIPPED_TILES = ['/billings'];
 
 export const tileLink = (dataTest) => dataTest.replace(/^menu-link-/, '').replace(/-item$/, '');
 
@@ -36,6 +38,8 @@ export const NAV_ROUTES = {
   incidentList: { tile: '/alerts', group: 'reliability', child: 'incidentList', path: '/incidents', title: 'Incidents', indicator: 'incident-list', ent: true },
   incidentMap: { tile: '/alerts', group: 'reliability', child: 'incidentMap', path: '/incident-map', title: 'Incident Map', indicator: 'incident-map-page', ent: true },
   downtimes: { tile: '/alerts', group: 'reliability', child: 'downtimes', path: '/downtimes', title: 'Downtimes', indicator: 'downtime-list-page', ent: true },
+  onCallResponses: { tile: '/alerts', group: 'reliability', child: 'onCallResponses', path: '/oncall/responses', title: 'On-call pages', indicator: 'oncall-responses-page', ent: true },
+  onCallTeams: { tile: '/alerts', group: 'reliability', child: 'onCallTeams', path: '/oncall/teams', title: 'On-call teams', indicator: 'oncall-teams-page', ent: true },
   onCallRouting: { tile: '/alerts', group: 'reliability', child: 'onCallRouting', path: '/oncall/routing', title: 'On-call routing', indicator: 'oncall-routing-page', ent: true },
   autoresolve: { tile: '/alerts', group: 'reliability', child: 'autoresolve', path: '/autoresolve', title: null, indicator: 'autoresolve-home-page', ent: true },
   onCallMine: { tile: '/alerts', group: 'reliability', child: 'onCallMine', path: '/oncall/me', title: 'My on-call', indicator: 'oncall-mine-page', ent: true },
@@ -519,7 +523,7 @@ export class NavRailPage {
   }
 
   async walkTiles(order, part, parts, errors) {
-    const links = (await this.railTiles()).map((t) => tileLink(t.dataTest));
+    const links = (await this.railTiles()).map((t) => tileLink(t.dataTest)).filter((l) => !SKIPPED_TILES.includes(l));
     for (const core of CORE_TILES) expect(links, `core tile ${core} present`).toContain(core);
     const ordered = order === 'reverse' ? [...links].reverse() : links;
     const size = Math.ceil(ordered.length / parts);
