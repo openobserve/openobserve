@@ -153,11 +153,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <dl
                         v-for="(record, index) in rowsOf(row.step)"
                         :key="index"
-                        :class="FIELDS_CLASS"
+                        :class="KV_GRID_CLASS"
                       >
                         <template v-for="key in columnsOf(row.step)" :key="key">
-                          <dt class="text-text-secondary truncate">{{ fieldLabel(key) }}</dt>
-                          <dd class="text-text-heading break-words">
+                          <dt :class="KV_LABEL_CLASS">{{ fieldLabel(key) }}</dt>
+                          <dd :class="[KV_VALUE_CLASS, 'text-text-body']">
                             {{ cellText(key, record[key]) }}
                           </dd>
                         </template>
@@ -180,12 +180,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                   <dl
                     v-if="row.step.result?.fields?.length"
-                    :class="FIELDS_CLASS"
+                    :class="KV_GRID_CLASS"
                     :data-test="`assistant-walkthrough-fields-${row.step.callId}`"
                   >
                     <template v-for="[name, value] in row.step.result.fields" :key="name">
-                      <dt class="text-text-secondary truncate">{{ fieldLabel(name) }}</dt>
-                      <dd class="text-text-heading break-words">{{ cellText(name, value) }}</dd>
+                      <dt :class="KV_LABEL_CLASS">{{ fieldLabel(name) }}</dt>
+                      <dd :class="[KV_VALUE_CLASS, 'text-text-body']">
+                        {{ cellText(name, value) }}
+                      </dd>
                     </template>
                   </dl>
                   <OButton
@@ -222,7 +224,12 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { useRouter } from "vue-router";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
-import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import {
+  KV_GRID_CLASS,
+  KV_LABEL_CLASS,
+  KV_VALUE_CLASS,
+  TOUCH_TARGET_CLASS,
+} from "@/components/ai-assistant/common/assistantUi";
 import {
   assistantEvidenceHostKey,
   assistantWalkthroughKey,
@@ -271,8 +278,6 @@ interface PaneLink {
 
 const ROW_CLASS =
   "flex w-full min-w-0 items-center gap-2 rounded-default min-h-9 px-2! py-1.5! text-start";
-
-const FIELDS_CLASS = "grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-xs";
 
 // Up to this many records show as label and value; more become a table.
 const STACKED_ROWS = 2;
