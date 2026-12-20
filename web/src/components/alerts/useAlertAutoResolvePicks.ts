@@ -83,21 +83,22 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
     offered.value.map((saved) => ({ label: raw(saved.name), value: saved.id })),
   );
 
+  // An alert that opens incidents runs one AutoResolve per incident, so a new pick replaces the rest.
+  const onePerIncident = (ids: string[], latest: string | undefined) =>
+    alert().createsIncident && latest ? [latest] : ids;
+
   const added = ref<string[]>([]);
   const removed = ref<string[]>([]);
   const selected = computed<string[]>(() => {
     if (!shown.value) return [];
     const kept = [...linked.value.keys()].filter((id) => !removed.value.includes(id));
-    return [...kept, ...added.value.filter((id) => !linked.value.has(id))];
+    const pending = added.value.filter((id) => !linked.value.has(id));
+    return onePerIncident([...kept, ...pending], pending[pending.length - 1]);
   });
 
-  // An alert that opens incidents runs one AutoResolve per incident, so a new pick replaces it.
   const pick = (ids: readonly string[]) => {
-    let next = [...ids];
-    if (alert().createsIncident && next.length > 1) {
-      const fresh = next.filter((id) => !selected.value.includes(id));
-      next = [fresh[fresh.length - 1] ?? next[next.length - 1]];
-    }
+    const fresh = ids.filter((id) => !selected.value.includes(id));
+    const next = onePerIncident([...ids], fresh[fresh.length - 1]);
     added.value = next.filter((id) => !linked.value.has(id));
     removed.value = [...linked.value.keys()].filter((id) => !next.includes(id));
   };
@@ -112,12 +113,12 @@ export function useAlertAutoResolvePicks(alert: () => AlertAutoResolvePickTarget
 
   /** Writes the picks for the saved alert; each refusal is told in its own toast. */
   const apply = async (alertId: string) => {
-    const unlinks = removed.value.flatMap((id) => {
-      const saved = linked.value.get(id);
-      const link = saved ? firingLink(saved, alertId) : null;
-      return link ? [{ id, triggerId: link.id }] : [];
+    const chosen = selected.value;
+    const unlinks = [...linked.value.values()].flatMap((saved) => {
+      const link = chosen.includes(saved.id) ? null : firingLink(saved, alertId);
+      return link ? [{ id: saved.id, triggerId: link.id }] : [];
     });
-    const links = shown.value ? added.value.filter((id) => !linked.value.has(id)) : [];
+    const links = chosen.filter((id) => !linked.value.has(id));
     added.value = [];
     removed.value = [];
     const link = async (id: string) => {

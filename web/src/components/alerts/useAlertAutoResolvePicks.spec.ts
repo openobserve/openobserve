@@ -169,6 +169,27 @@ describe("useAlertAutoResolvePicks options and selection", () => {
     expect(picks.selected).toEqual(["s-drain"]);
   });
 
+  it("keeps the latest pick only once the alert starts opening incidents", async () => {
+    await mountPicks({ id: "" });
+    picks.pick(["s-scale", "s-drain"]);
+    target.createsIncident = true;
+    expect(picks.selected).toEqual(["s-drain"]);
+
+    service.addSavedTrigger.mockResolvedValue(axiosReply(DRAIN));
+    await picks.apply("a-new");
+    expect(service.addSavedTrigger.mock.calls).toEqual([
+      ["default", "s-drain", { alert_id: "a-new", kind: "alert" }],
+    ]);
+  });
+
+  it("leaves the links an incident alert already holds when nothing new is picked", async () => {
+    saved = [RESTART, { ...SCALE, triggers: [autoresolveSavedTrigger({ id: "t-scale" })] }];
+    await mountPicks({ createsIncident: true });
+    expect(picks.selected).toEqual(["s1", "s-scale"]);
+    picks.pick(["s1", "s-scale"]);
+    expect(picks.selected).toEqual(["s1", "s-scale"]);
+  });
+
   it("lets an alert that opens no incidents start several", async () => {
     await mountPicks();
     picks.pick(["s1", "s-scale"]);
