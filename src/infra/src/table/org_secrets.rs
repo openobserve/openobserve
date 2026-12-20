@@ -30,8 +30,6 @@ use crate::{db::get_orm_client_rw, errors};
 
 pub const SOURCE_LOCAL: &str = "local";
 pub const SOURCE_POINTER: &str = "pointer";
-/// What every new row holds in the legacy `allowed_hosts` column.
-pub const NO_HOSTS: &str = "[]";
 
 /// A row without its ciphertext, so a list does not load every sealed value.
 #[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
@@ -150,8 +148,7 @@ pub async fn has_pointer_to<C: ConnectionTrait>(
 }
 
 /// A taken name fails with a unique violation; see [`is_name_taken`].
-pub async fn insert<C: ConnectionTrait>(conn: &C, mut row: Model) -> Result<(), DbErr> {
-    row.allowed_hosts = NO_HOSTS.to_string();
+pub async fn insert<C: ConnectionTrait>(conn: &C, row: Model) -> Result<(), DbErr> {
     Entity::insert(row.into_active_model()).exec(conn).await?;
     Ok(())
 }
@@ -170,7 +167,6 @@ pub async fn update<C: ConnectionTrait>(conn: &C, row: Model) -> Result<bool, Db
         locator: Set(row.locator),
         version: Set(row.version),
         json_key: Set(row.json_key),
-        allowed_hosts: NotSet,
         created_by: NotSet,
         updated_by: Set(row.updated_by),
         created_at: NotSet,
@@ -259,7 +255,6 @@ mod tests {
             locator: String::new(),
             version: String::new(),
             json_key: String::new(),
-            allowed_hosts: r#"["api.example.com"]"#.to_string(),
             created_by: "a@example.com".to_string(),
             updated_by: "a@example.com".to_string(),
             created_at: 1,
@@ -383,21 +378,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ids(shared), ["s4"]);
-    }
-
-    #[tokio::test]
-    async fn the_legacy_hosts_column_is_written_empty_and_never_updated() {
-        let db = db().await;
-        insert(&db, row("o1", "s1", "TOKEN")).await.unwrap();
-        assert_eq!(
-            get(&db, "o1", "s1").await.unwrap().unwrap().allowed_hosts,
-            NO_HOSTS
-        );
-        assert!(update(&db, row("o1", "s1", "TOKEN")).await.unwrap());
-        assert_eq!(
-            get(&db, "o1", "s1").await.unwrap().unwrap().allowed_hosts,
-            NO_HOSTS
-        );
     }
 
     #[tokio::test]

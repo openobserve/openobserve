@@ -6144,9 +6144,9 @@ mod tests {
         for sql in [
             format!(
                 "INSERT INTO org_secrets (id, org_id, name, description, source, ciphertext, \
-                 backend_id, locator, version, json_key, allowed_hosts, created_by, updated_by, \
-                 created_at, updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', \
-                 '', '', '', '', '[]', 'u', 'u', 1, 1)"
+                 backend_id, locator, version, json_key, created_by, updated_by, created_at, \
+                 updated_at) VALUES ('{secret}', '{org}', 'TOKEN', '', 'local', 'c', '', '', '', \
+                 '', 'u', 'u', 1, 1)"
             ),
             format!(
                 "INSERT INTO org_secret_backends (id, org_id, name, provider, auth_mode, config, \

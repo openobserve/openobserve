@@ -35,9 +35,6 @@ pub struct Model {
     pub locator: String,
     pub version: String,
     pub json_key: String,
-    /// Legacy host allowlist, kept so an older node can still read the row; always `[]`, never
-    /// read.
-    pub allowed_hosts: String,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,

@@ -22,6 +22,8 @@ pub const REF_VALIDATIONS_TABLE: &str = "secret_ref_validations";
 
 /// `(table, column)`: nullable text columns added to tables that exist.
 const ADDED_COLUMNS: &[(&str, &str)] = &[("synthetics_probe_tokens", "location_id")];
+/// `(table, column)`: unused text columns that shipped `NOT NULL`, so inserts need them gone.
+const DROPPED_COLUMNS: &[(&str, &str)] = &[("org_secrets", "allowed_hosts")];
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -43,10 +45,40 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
+        for &(table, column) in DROPPED_COLUMNS {
+            if manager.has_table(table).await? && manager.has_column(table, column).await? {
+                manager
+                    .alter_table(
+                        Table::alter()
+                            .table(Alias::new(table))
+                            .drop_column(Alias::new(column))
+                            .to_owned(),
+                    )
+                    .await?;
+            }
+        }
         Ok(())
     }
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for &(table, column) in DROPPED_COLUMNS {
+            if !manager.has_table(table).await? || manager.has_column(table, column).await? {
+                continue;
+            }
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(Alias::new(table))
+                        .add_column(
+                            ColumnDef::new(Alias::new(column))
+                                .text()
+                                .not_null()
+                                .default("[]"),
+                        )
+                        .to_owned(),
+                )
+                .await?;
+        }
         for &(table, column) in ADDED_COLUMNS.iter().rev() {
             if !manager.has_table(table).await? || !manager.has_column(table, column).await? {
                 continue;
@@ -135,7 +167,9 @@ mod tests {
     use sea_orm::ConnectionTrait;
 
     use super::*;
-    use crate::table::migration::sqlite_and_postgres_for_test;
+    use crate::table::migration::{
+        m20261231_000009_create_org_secrets, sqlite_and_postgres_for_test,
+    };
 
     #[tokio::test]
     async fn up_is_repeatable_and_down_reverts_everything() {
@@ -167,6 +201,46 @@ mod tests {
             assert!(
                 manager
                     .has_column("synthetics_probe_tokens", "token")
+                    .await
+                    .unwrap()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn up_drops_the_shipped_hosts_column_so_rows_insert_without_it() {
+        const INSERT: &str = "INSERT INTO org_secrets (id, org_id, name, description, source, \
+                              ciphertext, backend_id, locator, version, json_key, created_by, \
+                              updated_by, created_at, updated_at) VALUES ('s1', 'o1', 'TOKEN', '', \
+                              'local', 'c', '', '', '', '', 'u', 'u', 1, 1)";
+        for db in sqlite_and_postgres_for_test("secret_store_drop_hosts").await {
+            let manager = SchemaManager::new(&db);
+            m20261231_000009_create_org_secrets::Migration
+                .up(&manager)
+                .await
+                .unwrap();
+            assert!(
+                manager
+                    .has_column("org_secrets", "allowed_hosts")
+                    .await
+                    .unwrap()
+            );
+            assert!(db.execute_unprepared(INSERT).await.is_err());
+
+            Migration.up(&manager).await.unwrap();
+            Migration.up(&manager).await.unwrap();
+            assert!(
+                !manager
+                    .has_column("org_secrets", "allowed_hosts")
+                    .await
+                    .unwrap()
+            );
+            db.execute_unprepared(INSERT).await.unwrap();
+
+            Migration.down(&manager).await.unwrap();
+            assert!(
+                manager
+                    .has_column("org_secrets", "allowed_hosts")
                     .await
                     .unwrap()
             );

@@ -137,7 +137,7 @@ const props = withDefaults(
     testId?: string;
     /** `false` while the server would refuse a stored value, so Keep current would only restore a refusal. */
     keepable?: boolean;
-    /** Where the values are sent, so the picker can check each secret's allowed hosts. */
+    /** The URL the values are sent to, for the picker's compatibility check. */
     destinationUrl?: string;
   }>(),
   {
