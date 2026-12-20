@@ -12512,7 +12512,13 @@
       "chip": "이 알림에서 시작되는 AutoResolve {count}개: {names} | 이 알림에서 시작되는 AutoResolve {count}개: {names}",
       "deleteWarning": "이 알림에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림은 그대로 유지됩니다. 이 알림에서는 더 이상 시작되지 않습니다. | 이 알림에서 시작되는 AutoResolve {count}개: {names}. 저장된 상태로 유지되며 다른 알림은 그대로 유지됩니다. 이 알림에서는 더 이상 시작되지 않습니다.",
       "cloneNote": "AutoResolve는 복사되지 않습니다. 복제본은 아무것도 연결되지 않은 상태로 시작합니다. 저장한 후 하나를 연결하세요.",
-      "saveFirst": "먼저 알림을 저장한 다음 여기 또는 알림 목록에서 AutoResolve를 연결하세요.",
+      "saveFirst": "대상에서 AutoResolve를 선택하세요. 알림이 저장되면 여기에서 편집하거나 교체할 수 있습니다.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "다른 사람이 {name}을(를) 이 알림에 다시 연결했으므로 유지되었습니다.",
+        "notAttached": "{name}이(가) 이 알림에 연결되지 않았습니다.",
+        "notRemoved": "{name}이(가) 이 알림에서 제거되지 않았습니다."
+      },
       "drawer": {
         "title": "{alert}용 AutoResolve",
         "subtitle": "여기서 변경한 내용은 즉시 저장됩니다.",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU 높음",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "사용 가능한 대상이 없습니다.",
+      "targetsDestinationsGroup": "대상",
       "refreshDestinations": "대상 새로고침",
       "addNewDestination": "새 대상",
       "timezoneWarning": "경고: 표시된 시간대는 대략적인 시간대입니다.정확한 시간대를 수동으로 확인하고 선택하십시오.",
@@ -15477,7 +15484,7 @@
           "slos": "이 조직의 모든 SLO"
         },
         "matchedNow": "오늘 {matched}",
-        "outro": "기간 내에 이들 모두에 대한 알림 및 온콜 호출이 중지됩니다.",
+        "outro": "기간 내에 모든 항목에 대해 알림 및 호출이 중지됩니다.",
         "cancel": "취소",
         "confirm": "모두 음소거",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: 이 다운타임이 항목의 절반 이상과 일치합니다. 이 조직의 대부분은 기간 내에 알림을 보내지 않습니다.",
         "whatHappens": "발생하는 일",
         "keepRunning": "평가와 검사는 계속 실행되고 기록을 유지합니다.",
-        "noNotifications": "알림 및 온콜 호출이 중지됩니다.",
+        "noNotifications": "알림 및 호출이 중지됩니다.",
         "mutedIncidents": "인시던트는 음소거된 상태로 열리고 기간 이후에 알림을 보냅니다."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "SLO {count}개 음소거 | SLO {count}개 음소거",
           "items": "항목 {count}개 음소거 | 항목 {count}개 음소거"
         },
-        "subtitle": "계속 실행되며 기록도 유지됩니다. 알림과 호출은 기간이 끝날 때까지 중단됩니다.",
+        "subtitle": "계속 실행되며 기록이 유지됩니다. 기간이 끝날 때까지 알림 및 호출이 중지됩니다.",
         "muteFor": "음소거 기간",
         "fileIn": "저장 위치",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "알림이 복구되거나 늦어도 24시간 후에 종료됩니다.",
         "confirmUntilClear": "해소될 때까지 음소거",
         "titleOne": "{name} 음소거",
-        "subtitleOne": "알림은 계속 실행되고 기록도 유지됩니다. 알림 및 호출은 기간이 끝날 때까지 중지됩니다.",
+        "subtitleOne": "계속 실행되며 기록이 유지됩니다. 기간이 끝날 때까지 알림 및 호출이 중지됩니다.",
         "untilTime": "{time}까지.",
         "groups": "그룹",
         "groupsThis": "이 그룹",

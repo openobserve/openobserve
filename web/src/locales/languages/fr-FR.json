@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve démarre depuis cette alerte : {names} | {count} AutoResolve démarrent depuis cette alerte : {names}",
       "deleteWarning": "{count} AutoResolve démarre depuis cette alerte : {names}. Il reste enregistré et conserve ses autres alertes. Plus rien ne le démarre depuis cette alerte. | {count} AutoResolve démarrent depuis cette alerte : {names}. Ils restent enregistrés et conservent leurs autres alertes. Plus rien ne les démarre depuis cette alerte.",
       "cloneNote": "Les AutoResolve ne sont pas copiés. Le clone démarre sans aucun. Attachez-en un après l’avoir enregistré.",
-      "saveFirst": "Enregistrez d’abord l’alerte, puis attachez un AutoResolve ici ou depuis la liste des alertes.",
+      "saveFirst": "Choisissez un AutoResolve dans Destinations. Une fois l'alerte enregistrée, vous pouvez le modifier ou le remplacer ici.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Quelqu'un d'autre a de nouveau associé {name} à cette alerte, il a donc été conservé.",
+        "notAttached": "{name} n'a pas été associé à cette alerte",
+        "notRemoved": "{name} n'a pas été retiré de cette alerte"
+      },
       "drawer": {
         "title": "AutoResolve pour {alert}",
         "subtitle": "Les modifications ici sont enregistrées immédiatement",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU élevé",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Aucune destination disponible",
+      "targetsDestinationsGroup": "Destinations",
       "refreshDestinations": "Actualiser les destinations",
       "addNewDestination": "Nouvelle destination",
       "timezoneWarning": "Avertissement : le fuseau horaire affiché est approximatif. Vérifiez-le et sélectionnez manuellement le bon fuseau horaire.",
@@ -15477,7 +15484,7 @@
           "slos": "Tous les SLO de cette organisation"
         },
         "matchedNow": "{matched} aujourd'hui",
-        "outro": "Les notifications et les appels d'astreinte s'arrêtent pour tous pendant la fenêtre.",
+        "outro": "Les notifications et les notifications d'astreinte s'arrêtent pour toutes pendant la fenêtre.",
         "cancel": "Annuler",
         "confirm": "Tout mettre en sourdine",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules} : la période de maintenance correspond à plus de la moitié des éléments. La plupart des éléments de cette organisation n'enverront aucune notification pendant la fenêtre.",
         "whatHappens": "Ce qui se passe",
         "keepRunning": "Les évaluations et les vérifications continuent de s'exécuter et conservent leur historique.",
-        "noNotifications": "Les notifications, y compris les notifications d'astreinte, s'arrêtent.",
+        "noNotifications": "Les notifications et les notifications d'astreinte s'arrêtent.",
         "mutedIncidents": "Les incidents s'ouvrent en sourdine et envoient leurs notifications après la fenêtre."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Mettre {count} SLO en sourdine | Mettre {count} SLO en sourdine",
           "items": "Mettre {count} élément en sourdine | Mettre {count} éléments en sourdine"
         },
-        "subtitle": "Les éléments continuent de s'exécuter et conservent leur historique. Les notifications et les appels d'astreinte s'arrêtent jusqu'à la fin de la fenêtre.",
+        "subtitle": "Elles continuent de fonctionner et conservent leur historique. Les notifications et les notifications d'astreinte s'arrêtent jusqu'à la fin de la fenêtre.",
         "muteFor": "Mettre en sourdine pendant",
         "fileIn": "Classer dans",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Se termine lorsque l'alerte se rétablit, ou après 24 h au plus tard.",
         "confirmUntilClear": "Mettre en sourdine jusqu'à résolution",
         "titleOne": "Mettre en sourdine {name}",
-        "subtitleOne": "L'alerte continue de s'exécuter et conserve son historique. Les notifications et les appels d'astreinte sont suspendus jusqu'à la fin de la fenêtre.",
+        "subtitleOne": "Elle continue de fonctionner et conserve son historique. Les notifications et les notifications d'astreinte s'arrêtent jusqu'à la fin de la fenêtre.",
         "untilTime": "Jusqu'à {time}.",
         "groups": "Groupes",
         "groupsThis": "Ce groupe",

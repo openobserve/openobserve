@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve inicia-se a partir deste alerta: {names} | {count} AutoResolves iniciam-se a partir deste alerta: {names}",
       "deleteWarning": "{count} AutoResolve inicia-se a partir deste alerta: {names}. Continua guardado e mantém os seus outros alertas. Nada o volta a iniciar a partir deste alerta. | {count} AutoResolves iniciam-se a partir deste alerta: {names}. Continuam guardados e mantêm os seus outros alertas. Nada os volta a iniciar a partir deste alerta.",
       "cloneNote": "Os AutoResolves não são copiados. A cópia começa sem nenhum. Associe um depois de a guardar.",
-      "saveFirst": "Guarde o alerta primeiro e, depois, associe um AutoResolve aqui ou a partir da lista de alertas.",
+      "saveFirst": "Selecione um AutoResolve em Destinos. Depois de o alerta ser guardado, pode editá-lo ou substituí-lo aqui.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Outra pessoa voltou a associar {name} a este alerta, por isso foi mantido",
+        "notAttached": "{name} não foi associado a este alerta",
+        "notRemoved": "{name} não foi removido deste alerta"
+      },
       "drawer": {
         "title": "AutoResolve para {alert}",
         "subtitle": "As alterações aqui são guardadas de imediato",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU alta",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Nenhum destino disponível",
+      "targetsDestinationsGroup": "Destinos",
       "refreshDestinations": "Atualizar destinos",
       "addNewDestination": "Novo destino",
       "timezoneWarning": "Aviso: O fuso horário apresentado é aproximado. Verifique e selecione o fuso horário correto manualmente.",
@@ -15477,7 +15484,7 @@
           "slos": "Todos os SLOs desta organização"
         },
         "matchedNow": "{matched} hoje",
-        "outro": "Notificações e acionamentos de piquete param para todos eles dentro da janela.",
+        "outro": "As notificações e os acionamentos param para todos eles dentro da janela.",
         "cancel": "Cancelar",
         "confirm": "Silenciar tudo",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: a janela de manutenção corresponde a mais de metade dos itens. A maior parte desta organização não notificará dentro da janela.",
         "whatHappens": "O que acontece",
         "keepRunning": "As avaliações e verificações continuam em execução e mantêm o seu histórico.",
-        "noNotifications": "Notificações e acionamentos de piquete param.",
+        "noNotifications": "As notificações e os acionamentos param.",
         "mutedIncidents": "Os incidentes são abertos silenciados e notificam após a janela."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Silenciar {count} SLO | Silenciar {count} SLOs",
           "items": "Silenciar {count} item | Silenciar {count} itens"
         },
-        "subtitle": "Continuam em execução e mantêm o seu histórico. Notificações e acionamentos param até a janela terminar.",
+        "subtitle": "Continuam a ser executados e mantêm o histórico. As notificações e os acionamentos param até a janela terminar.",
         "muteFor": "Silenciar por",
         "fileIn": "Arquivar em",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Termina quando o alerta recuperar, ou após 24 h, no máximo.",
         "confirmUntilClear": "Silenciar até que recupere",
         "titleOne": "Silenciar {name}",
-        "subtitleOne": "Continua a ser executado e mantém o histórico. As notificações e os acionamentos param até que a janela termine.",
+        "subtitleOne": "Continua a ser executado e mantém o histórico. As notificações e os acionamentos param até a janela terminar.",
         "untilTime": "Até {time}.",
         "groups": "Grupos",
         "groupsThis": "Este grupo",

@@ -12512,7 +12512,13 @@
       "chip": "{count} 件の AutoResolve がこのアラートから開始します: {names} | {count} 件の AutoResolve がこのアラートから開始します: {names}",
       "deleteWarning": "{count} 件の AutoResolve がこのアラートから開始します: {names}。保存されたまま残り、他のアラートは保持されます。このアラートから再び開始されることはなくなります。 | {count} 件の AutoResolve がこのアラートから開始します: {names}。保存されたまま残り、他のアラートは保持されます。このアラートから再び開始されることはなくなります。",
       "cloneNote": "AutoResolve はコピーされません。クローンには何もアタッチされていません。保存後に1つアタッチしてください。",
-      "saveFirst": "先にアラートを保存してから、ここまたはアラート一覧から AutoResolve をアタッチしてください。",
+      "saveFirst": "宛先で AutoResolve を選択してください。アラートを保存すると、ここで編集または差し替えができます。",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "{name} が別のユーザーによってこのアラートに再び関連付けられたため、保持されました",
+        "notAttached": "{name} はこのアラートに関連付けられませんでした",
+        "notRemoved": "{name} はこのアラートから削除されませんでした"
+      },
       "drawer": {
         "title": "{alert} の AutoResolve",
         "subtitle": "ここでの変更は即座に保存されます",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU 高負荷",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "利用可能な宛先がありません",
+      "targetsDestinationsGroup": "宛先",
       "refreshDestinations": "宛先を更新",
       "addNewDestination": "新しい宛先",
       "timezoneWarning": "警告:表示されているタイムゾーンはおおよそのものです。正しいタイムゾーンを手動で確認して選択してください。",
@@ -15477,7 +15484,7 @@
           "slos": "この組織内のすべての SLO"
         },
         "matchedNow": "本日 {matched}",
-        "outro": "ウィンドウ内では、それらすべてについて通知とオンコール呼び出しが停止します。",
+        "outro": "ウィンドウ内では、それらすべてで通知と呼び出しが停止します。",
         "cancel": "キャンセル",
         "confirm": "すべてミュート",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: このダウンタイムはアイテムの半数以上に一致しています。この組織の大部分はウィンドウ内で通知されません。",
         "whatHappens": "何が起こるか",
         "keepRunning": "評価とチェックは実行され続け、履歴も保持されます。",
-        "noNotifications": "通知とオンコール呼び出しが停止します。",
+        "noNotifications": "通知と呼び出しが停止します。",
         "mutedIncidents": "インシデントはミュート状態でオープンし、ウィンドウ終了後に通知されます。"
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "{count} 件の SLO をミュート | {count} 件の SLO をミュート",
           "items": "{count} 件の項目をミュート | {count} 件の項目をミュート"
         },
-        "subtitle": "実行と履歴の記録は継続されます。通知と呼び出しはウィンドウが終了するまで停止します。",
+        "subtitle": "実行と履歴は継続して保持されます。通知と呼び出しは、ウィンドウが終了するまで停止します。",
         "muteFor": "ミュート期間",
         "fileIn": "保存先",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "アラートが復旧すると終了します。最長 24 時間です。",
         "confirmUntilClear": "復旧するまでミュート",
         "titleOne": "{name} をミュート",
-        "subtitleOne": "アラートは実行を続け、履歴も保持します。ウィンドウが終了するまで、通知と呼び出しは停止します。",
+        "subtitleOne": "実行と履歴は継続して保持されます。通知と呼び出しは、ウィンドウが終了するまで停止します。",
         "untilTime": "{time} まで。",
         "groups": "グループ",
         "groupsThis": "このグループ",

@@ -12507,7 +12507,13 @@
       "chip": "此警示會啟動 {count} 個 AutoResolve：{names} | 此警示會啟動 {count} 個 AutoResolve：{names}",
       "deleteWarning": "此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。 | 此警示會啟動 {count} 個 AutoResolve：{names}。它會保持儲存狀態並保留其他警示。此警示之後不會再啟動它。",
       "cloneNote": "AutoResolve 不會被複製。複本最初不含任何 AutoResolve。儲存後再附加一個。",
-      "saveFirst": "請先儲存警示，然後在此處或從警示清單附加 AutoResolve。",
+      "saveFirst": "在「目標」中選擇一個 AutoResolve。警示儲存後，您即可在此編輯或更換。",
+      "destinations": {
+        "count": "{count} 個 AutoResolve | {count} 個 AutoResolve",
+        "attachedAgain": "其他人又將 {name} 附加到這則警示，因此予以保留",
+        "notAttached": "{name} 未附加到此警示",
+        "notRemoved": "{name} 未從此警示移除"
+      },
       "drawer": {
         "title": "{alert} 的 AutoResolve",
         "subtitle": "此處的變更會立即儲存",
@@ -14268,6 +14274,7 @@
       "helpLegendLiveExample": "高 CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "沒有可用的目標",
+      "targetsDestinationsGroup": "目標",
       "refreshDestinations": "重新整理目標",
       "addNewDestination": "新增目標",
       "timezoneWarning": "警告：顯示的時區為近似值。請手動驗證並選擇正確的時區。",
@@ -15472,7 +15479,7 @@
           "slos": "此組織中的每個 SLO"
         },
         "matchedNow": "今天 {matched}",
-        "outro": "在時段內，上述所有項目的通知與值班呼叫都會停止。",
+        "outro": "在時段內，所有這些的通知與值班呼叫都會停止。",
         "cancel": "取消",
         "confirm": "全部靜音",
         "titleOne": {
@@ -15492,7 +15499,7 @@
         "largeMatch": "{modules}：此時段符合超過半數的項目。此組織中大多數項目在時段內都不會通知。",
         "whatHappens": "會發生什麼",
         "keepRunning": "評估與檢查會持續執行並保留其歷史記錄。",
-        "noNotifications": "通知與值班呼叫會停止。",
+        "noNotifications": "通知與值班呼叫停止。",
         "mutedIncidents": "事件會以靜音狀態開啟，並在時段結束後通知。"
       },
       "band": {
@@ -15549,7 +15556,7 @@
           "slos": "靜音 {count} 個 SLO | 靜音 {count} 個 SLO",
           "items": "靜音 {count} 個項目 | 靜音 {count} 個項目"
         },
-        "subtitle": "它們會繼續執行並保留歷史記錄。通知和呼叫會停止，直到時間範圍結束。",
+        "subtitle": "它們會繼續執行並保留歷史記錄。通知與呼叫會停止，直到時段結束。",
         "muteFor": "靜音時長",
         "fileIn": "歸檔至",
         "presets": {
@@ -15575,7 +15582,7 @@
         "untilClearHint": "警示恢復時結束，或最晚於 24 小時後結束。",
         "confirmUntilClear": "靜音直到解除",
         "titleOne": "靜音 {name}",
-        "subtitleOne": "警示會持續執行並保留歷史記錄。通知與值班呼叫會停止，直到時段結束。",
+        "subtitleOne": "它會繼續執行並保留歷史記錄。通知與呼叫會停止，直到時段結束。",
         "untilTime": "直到 {time}。",
         "groups": "群組",
         "groupsThis": "此群組",

@@ -12512,7 +12512,13 @@
       "chip": "此告警会启动 {count} 个 AutoResolve：{names} | 此告警会启动 {count} 个 AutoResolve：{names}",
       "deleteWarning": "此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。 | 此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。",
       "cloneNote": "AutoResolve 不会被复制。克隆项初始不包含任何 AutoResolve。保存后再附加一个。",
-      "saveFirst": "请先保存告警，然后在此处或从告警列表中附加 AutoResolve。",
+      "saveFirst": "在目标中选择一个 AutoResolve。保存告警后，您可以在此处编辑或更换它。",
+      "destinations": {
+        "count": "{count} 个 AutoResolve | {count} 个 AutoResolve",
+        "attachedAgain": "其他人再次将 {name} 关联到此告警，因此保留了它",
+        "notAttached": "{name} 未关联到此告警",
+        "notRemoved": "{name} 未从此告警中移除"
+      },
       "drawer": {
         "title": "{alert} 的 AutoResolve",
         "subtitle": "此处的更改会立即保存",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "高 CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "无可用目标",
+      "targetsDestinationsGroup": "目标",
       "refreshDestinations": "刷新目标",
       "addNewDestination": "新建目标",
       "timezoneWarning": "警告：显示的时区是近似值。手动验证并选择正确的时区。",
@@ -15477,7 +15484,7 @@
           "slos": "此组织中的每个 SLO"
         },
         "matchedNow": "今天 {matched}",
-        "outro": "在窗口内，所有这些的通知和值班呼叫都会停止。",
+        "outro": "在窗口期内，所有对象的通知和值班呼叫都将停止。",
         "cancel": "取消",
         "confirm": "全部静默",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}：此停用时段匹配超过半数的项。此组织的大部分内容在窗口内不会发送通知。",
         "whatHappens": "会发生什么",
         "keepRunning": "评估和检查会继续运行并保留其历史记录。",
-        "noNotifications": "通知和值班呼叫会停止。",
+        "noNotifications": "通知和值班呼叫将停止。",
         "mutedIncidents": "事件以静默状态开启，并在窗口结束后发送通知。"
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "静音 {count} 个 SLO | 静音 {count} 个 SLO",
           "items": "静音 {count} 个项目 | 静音 {count} 个项目"
         },
-        "subtitle": "它们会继续运行并保留历史记录。通知和值班呼叫会在窗口结束前停止。",
+        "subtitle": "它们会继续运行并保留历史记录。通知和值班呼叫将停止，直到窗口结束。",
         "muteFor": "静音时长",
         "fileIn": "归档到",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "告警恢复时结束，最晚 24 小时后结束。",
         "confirmUntilClear": "静默直到恢复",
         "titleOne": "静默 {name}",
-        "subtitleOne": "告警会继续运行并保留历史记录。静默期结束前，通知和值班呼叫将停止。",
+        "subtitleOne": "它会继续运行并保留历史记录。通知和值班呼叫将停止，直到窗口结束。",
         "untilTime": "直到 {time}。",
         "groups": "组",
         "groupsThis": "此组",

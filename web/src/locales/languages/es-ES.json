@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve se inicia desde esta alerta: {names} | {count} AutoResolve se inician desde esta alerta: {names}",
       "deleteWarning": "{count} AutoResolve se inicia desde esta alerta: {names}. Permanece guardado y conserva sus otras alertas. Nada lo volverá a iniciar desde esta alerta. | {count} AutoResolve se inician desde esta alerta: {names}. Permanecen guardados y conservan sus otras alertas. Nada los volverá a iniciar desde esta alerta.",
       "cloneNote": "Los AutoResolve no se copian. El clon empieza sin ninguno. Vincula uno después de guardarlo.",
-      "saveFirst": "Guarda primero la alerta y, después, vincula un AutoResolve aquí o desde la lista de alertas.",
+      "saveFirst": "Elige un AutoResolve en Destinos. Una vez guardada la alerta, puedes editarlo o cambiarlo aquí.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Otra persona volvió a adjuntar {name} a esta alerta, así que se mantuvo",
+        "notAttached": "{name} no se adjuntó a esta alerta",
+        "notRemoved": "{name} no se eliminó de esta alerta"
+      },
       "drawer": {
         "title": "AutoResolve para {alert}",
         "subtitle": "Los cambios aquí se guardan al instante",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU alta",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "No hay destinos disponibles",
+      "targetsDestinationsGroup": "Destinos",
       "refreshDestinations": "Actualizar destinos",
       "addNewDestination": "Nuevo destino",
       "timezoneWarning": "Advertencia: La zona horaria que se muestra es aproximada. Verifica y selecciona la zona horaria correcta manualmente.",
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: el periodo de mantenimiento coincide con más de la mitad de los elementos. La mayor parte de esta organización no notificará dentro de la ventana.",
         "whatHappens": "Qué ocurre",
         "keepRunning": "Las evaluaciones y comprobaciones siguen ejecutándose y conservan su historial.",
-        "noNotifications": "Las notificaciones y los avisos de guardia se detienen.",
+        "noNotifications": "Se detienen las notificaciones y los avisos de guardia.",
         "mutedIncidents": "Los incidentes se abren silenciados y notifican después de la ventana."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Silenciar {count} SLO | Silenciar {count} SLOs",
           "items": "Silenciar {count} elemento | Silenciar {count} elementos"
         },
-        "subtitle": "Siguen ejecutándose y conservan su historial. Las notificaciones y los avisos se detienen hasta que finalice la ventana.",
+        "subtitle": "Siguen ejecutándose y conservan su historial. Las notificaciones y los avisos se detienen hasta que termina la ventana.",
         "muteFor": "Silenciar durante",
         "fileIn": "Archivar en",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Finaliza cuando la alerta se restablezca o, como máximo, tras 24 h.",
         "confirmUntilClear": "Silenciar hasta que se restablezca",
         "titleOne": "Silenciar {name}",
-        "subtitleOne": "Sigue ejecutándose y conserva su historial. Las notificaciones y los avisos se detienen hasta que finalice la ventana.",
+        "subtitleOne": "Sigue ejecutándose y conserva su historial. Las notificaciones y los avisos se detienen hasta que termina la ventana.",
         "untilTime": "Hasta {time}.",
         "groups": "Grupos",
         "groupsThis": "Este grupo",

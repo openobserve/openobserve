@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve uruchamia się z tego alertu: {names} | {count} AutoResolve uruchamiają się z tego alertu: {names}",
       "deleteWarning": "{count} AutoResolve uruchamia się z tego alertu: {names}. Pozostanie zapisany i zachowa swoje pozostałe alerty. Nic nie uruchomi go już ponownie z tego alertu. | {count} AutoResolve uruchamiają się z tego alertu: {names}. Pozostaną zapisane i zachowają swoje pozostałe alerty. Nic nie uruchomi ich już ponownie z tego alertu.",
       "cloneNote": "AutoResolve nie są kopiowane. Klon nie ma żadnego. Dołącz jeden po jego zapisaniu.",
-      "saveFirst": "Najpierw zapisz alert, a następnie dołącz AutoResolve tutaj lub z listy alertów.",
+      "saveFirst": "Wybierz AutoResolve w Miejscach docelowych. Po zapisaniu alertu możesz go tu edytować lub podmienić.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Ktoś inny ponownie podpiął {name} do tego alertu, więc pozostał podpięty",
+        "notAttached": "Nie podpięto {name} do tego alertu",
+        "notRemoved": "Nie usunięto {name} z tego alertu"
+      },
       "drawer": {
         "title": "AutoResolve dla {alert}",
         "subtitle": "Zmiany tutaj zapisują się od razu",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "Wysokie obciążenie CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Brak dostępnych miejsc docelowych",
+      "targetsDestinationsGroup": "Miejsca docelowe",
       "refreshDestinations": "Odśwież miejsca docelowe",
       "addNewDestination": "Nowe miejsce docelowe",
       "timezoneWarning": "Ostrzeżenie: Wyświetlona strefa czasowa jest przybliżona. Zweryfikuj i wybierz poprawną strefę czasową ręcznie.",
@@ -15477,7 +15484,7 @@
           "slos": "Każdy SLO w tej organizacji"
         },
         "matchedNow": "{matched} dzisiaj",
-        "outro": "Powiadomienia i wezwania dyżurne zostają wstrzymane dla nich wszystkich w obrębie okna.",
+        "outro": "Powiadomienia i wezwania zatrzymują się dla wszystkich z nich w obrębie okna.",
         "cancel": "Anuluj",
         "confirm": "Wycisz wszystko",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: okno serwisowe obejmuje ponad połowę elementów. Większość tej organizacji nie będzie wysyłać powiadomień w obrębie okna.",
         "whatHappens": "Co się dzieje",
         "keepRunning": "Ewaluacje i testy nadal działają i zachowują swoją historię.",
-        "noNotifications": "Powiadomienia i wezwania dyżurne zostają wstrzymane.",
+        "noNotifications": "Powiadomienia i wezwania zatrzymują się.",
         "mutedIncidents": "Incydenty są otwierane jako wyciszone i powiadamiają po zakończeniu okna."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Wycisz {count} SLO | Wycisz {count} SLO",
           "items": "Wycisz {count} element | Wycisz elementy ({count})"
         },
-        "subtitle": "Działają dalej i zachowują swoją historię. Powiadomienia i wezwania zostają wstrzymane do końca okna.",
+        "subtitle": "Dalej działają i zachowują historię. Powiadomienia i wezwania zatrzymują się do końca okna.",
         "muteFor": "Wycisz na",
         "fileIn": "Zapisz w",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Kończy się, gdy alert ustąpi, lub najpóźniej po 24 godz.",
         "confirmUntilClear": "Wycisz do ustąpienia",
         "titleOne": "Wycisz {name}",
-        "subtitleOne": "Działa dalej i zachowuje historię. Powiadomienia i wezwania są wstrzymane do końca okna serwisowego.",
+        "subtitleOne": "Dalej działa i zachowuje historię. Powiadomienia i wezwania zatrzymują się do końca okna.",
         "untilTime": "Do {time}.",
         "groups": "Grupy",
         "groupsThis": "Ta grupa",

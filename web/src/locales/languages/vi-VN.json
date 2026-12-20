@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve bắt đầu từ cảnh báo này: {names} | {count} AutoResolve bắt đầu từ cảnh báo này: {names}",
       "deleteWarning": "{count} AutoResolve bắt đầu từ cảnh báo này: {names}. Nó vẫn được lưu và vẫn giữ các cảnh báo khác. Nó sẽ không còn được bắt đầu từ cảnh báo này nữa. | {count} AutoResolve bắt đầu từ cảnh báo này: {names}. Chúng vẫn được lưu và vẫn giữ các cảnh báo khác. Chúng sẽ không còn được bắt đầu từ cảnh báo này nữa.",
       "cloneNote": "Các AutoResolve không được sao chép. Bản sao bắt đầu mà không có AutoResolve nào. Hãy đính kèm một AutoResolve sau khi bản sao được lưu.",
-      "saveFirst": "Hãy lưu cảnh báo trước, sau đó đính kèm AutoResolve tại đây hoặc từ danh sách cảnh báo.",
+      "saveFirst": "Chọn một AutoResolve trong mục Đích. Sau khi cảnh báo được lưu, bạn có thể chỉnh sửa hoặc hoán đổi nó tại đây.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Người khác đã gắn lại {name} vào cảnh báo này, nên nó đã được giữ lại",
+        "notAttached": "{name} không được gắn vào cảnh báo này",
+        "notRemoved": "{name} không được xóa khỏi cảnh báo này"
+      },
       "drawer": {
         "title": "AutoResolve cho {alert}",
         "subtitle": "Thay đổi tại đây được lưu ngay lập tức",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU cao",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Không có đích khả dụng",
+      "targetsDestinationsGroup": "Đích",
       "refreshDestinations": "Làm mới đích",
       "addNewDestination": "Đích mới",
       "timezoneWarning": "Cảnh báo: Múi giờ hiển thị chỉ là xấp xỉ. Hãy xác minh và chọn múi giờ chính xác theo cách thủ công.",
@@ -15477,7 +15484,7 @@
           "slos": "Mọi SLO trong tổ chức này"
         },
         "matchedNow": "{matched} hôm nay",
-        "outro": "Thông báo và thông báo trực đều dừng cho tất cả chúng trong cửa sổ này.",
+        "outro": "Thông báo và thông báo trực sẽ dừng đối với tất cả chúng trong khung thời gian.",
         "cancel": "Hủy",
         "confirm": "Tắt thông báo tất cả",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: thời gian bảo trì khớp với hơn một nửa số mục. Phần lớn tổ chức này sẽ không nhận thông báo trong cửa sổ này.",
         "whatHappens": "Điều gì sẽ xảy ra",
         "keepRunning": "Các đánh giá và kiểm tra vẫn tiếp tục chạy và giữ nguyên lịch sử.",
-        "noNotifications": "Thông báo và thông báo trực sẽ dừng lại.",
+        "noNotifications": "Thông báo và thông báo trực sẽ dừng.",
         "mutedIncidents": "Sự cố mở ra ở trạng thái tắt thông báo và sẽ gửi thông báo sau khi cửa sổ kết thúc."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Tắt thông báo {count} SLO | Tắt thông báo {count} SLO",
           "items": "Tắt thông báo {count} mục | Tắt thông báo {count} mục"
         },
-        "subtitle": "Chúng vẫn tiếp tục chạy và giữ nguyên lịch sử. Thông báo và thông báo trực sẽ dừng cho đến khi khung thời gian kết thúc.",
+        "subtitle": "Chúng vẫn tiếp tục chạy và giữ lịch sử. Thông báo và thông báo trực sẽ dừng cho đến khi khung thời gian kết thúc.",
         "muteFor": "Tắt thông báo trong",
         "fileIn": "Lưu vào",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Kết thúc khi cảnh báo phục hồi, hoặc chậm nhất sau 24 giờ.",
         "confirmUntilClear": "Tạm tắt cho đến khi hết",
         "titleOne": "Tạm tắt {name}",
-        "subtitleOne": "Cảnh báo vẫn chạy và giữ nguyên lịch sử. Thông báo và thông báo trực dừng lại cho đến khi cửa sổ kết thúc.",
+        "subtitleOne": "Nó vẫn tiếp tục chạy và giữ lịch sử. Thông báo và thông báo trực sẽ dừng cho đến khi khung thời gian kết thúc.",
         "untilTime": "Cho đến {time}.",
         "groups": "Nhóm",
         "groupsThis": "Nhóm này",

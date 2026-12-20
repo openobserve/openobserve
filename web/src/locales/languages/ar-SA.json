@@ -12512,7 +12512,13 @@
       "chip": "يبدأ {count} AutoResolve من هذا التنبيه: {names} | تبدأ {count} AutoResolve من هذا التنبيه: {names}",
       "deleteWarning": "يبدأ {count} AutoResolve من هذا التنبيه: {names}. يبقى محفوظًا ويحتفظ بتنبي�اته الأخرى. لن يبدأه أي شيء من هذا التنبيه مرة أخرى. | تبدأ {count} AutoResolve من هذا التنبيه: {names}. تبقى محفوظة وتحتفظ بتنبي�اتها الأخرى. لن يبدأها أي شيء من هذا التنبيه مرة أخرى.",
       "cloneNote": "لا تُنسخ عمليات AutoResolve. تبدأ النسخة المستنسخة بدون أي منها. أرفق واحدة بعد حفظها.",
-      "saveFirst": "احفظ التنبيه أولًا، ثم أرفق AutoResolve هنا أو من قائمة التنبيهات.",
+      "saveFirst": "اختر AutoResolve في الوجهات. بعد حفظ التنبيه، يمكنك تعديله أو تبديله هنا.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "قام شخص آخر بربط {name} بهذا التنبيه مرة أخرى، لذا تم الاحتفاظ به.",
+        "notAttached": "لم يتم ربط {name} بهذا التنبيه.",
+        "notRemoved": "لم تتم إزالة {name} من هذا التنبيه."
+      },
       "drawer": {
         "title": "AutoResolve للتنبيه {alert}",
         "subtitle": "تُحفظ التغييرات هنا فورًا",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "المعالج العالي",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "لا توجد وجهات متاحة",
+      "targetsDestinationsGroup": "الوجهات",
       "refreshDestinations": "تحديث الوجهات",
       "addNewDestination": "وجهة جديدة",
       "timezoneWarning": "تحذير: المنطقة الزمنية المعروضة تقريبية. تحقق واختر المنطقة الزمنية الصحيحة يدويا.",
@@ -15554,7 +15561,7 @@
           "slos": "كتم {count} SLO | كتم {count} SLOs",
           "items": "كتم {count} عنصر | كتم {count} من العناصر"
         },
-        "subtitle": "تظل تعمل وتحتفظ بسجلّها. تتوقف الإشعارات والنداءات حتى انتهاء النافذة.",
+        "subtitle": "تستمر في العمل وتحتفظ بسجلها. تتوقف الإشعارات ونداءات المناوبة حتى انتهاء النافذة.",
         "muteFor": "كتم لمدة",
         "fileIn": "حفظ في",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "ينتهي عندما يتعافى التنبيه، أو بعد 24 ساعة على الأكثر.",
         "confirmUntilClear": "كتم حتى يزول",
         "titleOne": "كتم {name}",
-        "subtitleOne": "يستمر في العمل ويحتفظ بتاريخه. تتوقف الإشعارات ونداءات المناوبة حتى انتهاء النافذة.",
+        "subtitleOne": "يستمر في العمل ويحتفظ بسجله. تتوقف الإشعارات ونداءات المناوبة حتى انتهاء النافذة.",
         "untilTime": "حتى {time}.",
         "groups": "المجموعات",
         "groupsThis": "هذه المجموعة",

@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve wordt gestart vanuit dit alarm: {names} | {count} AutoResolves worden gestart vanuit dit alarm: {names}",
       "deleteWarning": "{count} AutoResolve wordt gestart vanuit dit alarm: {names}. Deze blijft opgeslagen en behoudt de overige alarmen. Niets start deze opnieuw vanuit dit alarm. | {count} AutoResolves worden gestart vanuit dit alarm: {names}. Ze blijven opgeslagen en behouden hun overige alarmen. Niets start ze opnieuw vanuit dit alarm.",
       "cloneNote": "AutoResolves worden niet gekopieerd. De kloon start zonder. Koppel er een nadat deze is opgeslagen.",
-      "saveFirst": "Sla het alarm eerst op en koppel daarna een AutoResolve hier of vanuit de alarmenlijst.",
+      "saveFirst": "Kies een AutoResolve in Bestemmingen. Zodra het alarm is opgeslagen, kun je het hier bewerken of wisselen.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolves",
+        "attachedAgain": "Iemand anders heeft {name} opnieuw aan dit alarm gekoppeld, dus het is behouden",
+        "notAttached": "{name} is niet aan dit alarm gekoppeld",
+        "notRemoved": "{name} is niet van dit alarm verwijderd"
+      },
       "drawer": {
         "title": "AutoResolve voor {alert}",
         "subtitle": "Wijzigingen hier worden direct opgeslagen",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "Hoge CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Geen bestemmingen beschikbaar",
+      "targetsDestinationsGroup": "Bestemmingen",
       "refreshDestinations": "Bestemmingen vernieuwen",
       "addNewDestination": "Nieuwe bestemming",
       "timezoneWarning": "Waarschuwing: De weergegeven tijdzone is bij benadering. Controleer en selecteer handmatig de juiste tijdzone.",
@@ -15477,7 +15484,7 @@
           "slos": "Elke SLO in deze organisatie"
         },
         "matchedNow": "{matched} vandaag",
-        "outro": "Meldingen en piketoproepen stoppen voor al deze items binnen het venster.",
+        "outro": "Meldingen en oproepen stoppen voor allemaal binnen het venster.",
         "cancel": "Annuleren",
         "confirm": "Alles dempen",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: de onderhoudsperiode komt overeen met meer dan de helft van de items. Het grootste deel van deze organisatie verstuurt geen meldingen binnen het venster.",
         "whatHappens": "Wat gebeurt er",
         "keepRunning": "Evaluaties en controles blijven draaien en behouden hun geschiedenis.",
-        "noNotifications": "Meldingen en piketoproepen stoppen.",
+        "noNotifications": "Meldingen en oproepen stoppen.",
         "mutedIncidents": "Incidenten starten gedempt en melden na het venster."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "Demp {count} SLO | Demp {count} SLO's",
           "items": "Demp {count} item | Demp {count} items"
         },
-        "subtitle": "Ze blijven draaien en behouden hun geschiedenis. Meldingen en piketoproepen stoppen tot het venster eindigt.",
+        "subtitle": "Ze blijven draaien en behouden hun geschiedenis. Meldingen en oproepen stoppen tot het venster eindigt.",
         "muteFor": "Demp voor",
         "fileIn": "Opbergen in",
         "presets": {

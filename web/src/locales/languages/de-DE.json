@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve startet bei diesem Alarm: {names} | {count} AutoResolves starten bei diesem Alarm: {names}",
       "deleteWarning": "{count} AutoResolve startet bei diesem Alarm: {names}. Es bleibt gespeichert und behält seine anderen Alarme. Nichts startet es wieder bei diesem Alarm. | {count} AutoResolves starten bei diesem Alarm: {names}. Sie bleiben gespeichert und behalten ihre anderen Alarme. Nichts startet sie wieder bei diesem Alarm.",
       "cloneNote": "AutoResolves werden nicht kopiert. Der Klon startet ohne. Verknüpfen Sie eines, nachdem er gespeichert wurde.",
-      "saveFirst": "Speichern Sie zuerst den Alarm und verknüpfen Sie dann ein AutoResolve hier oder aus der Alarmliste.",
+      "saveFirst": "Wählen Sie unter Ziele ein AutoResolve aus. Sobald der Alarm gespeichert ist, können Sie es hier bearbeiten oder austauschen.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Jemand anderes hat {name} erneut an diesen Alarm angehängt, daher wurde es beibehalten",
+        "notAttached": "{name} wurde nicht an diesen Alarm angehängt",
+        "notRemoved": "{name} wurde nicht von diesem Alarm entfernt"
+      },
       "drawer": {
         "title": "AutoResolve für {alert}",
         "subtitle": "Änderungen hier werden sofort gespeichert",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "Hohe CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Keine Ziele verfügbar",
+      "targetsDestinationsGroup": "Ziele",
       "refreshDestinations": "Ziele aktualisieren",
       "addNewDestination": "Neues Ziel",
       "timezoneWarning": "Warnung: Die angezeigte Zeitzone ist eine ungefähre Angabe. Überprüfen Sie die richtige Zeitzone und wählen Sie sie manuell aus.",
@@ -15477,7 +15484,7 @@
           "slos": "Jeder SLO in dieser Organisation"
         },
         "matchedNow": "{matched} heute",
-        "outro": "Benachrichtigungen und On-Call-Alarmierungen stoppen für alle von ihnen innerhalb des Fensters.",
+        "outro": "Benachrichtigungen und Alarmierungen werden für alle von ihnen innerhalb des Wartungsfensters gestoppt.",
         "cancel": "Abbrechen",
         "confirm": "Alle stummschalten",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: Das Wartungsfenster trifft auf mehr als die Hälfte der Elemente zu. Der Großteil dieser Organisation wird innerhalb des Fensters nicht benachrichtigen.",
         "whatHappens": "Was passiert",
         "keepRunning": "Auswertungen und Prüfungen laufen weiter und behalten ihren Verlauf.",
-        "noNotifications": "Benachrichtigungen und On-Call-Alarmierungen stoppen.",
+        "noNotifications": "Benachrichtigungen und Alarmierungen werden gestoppt.",
         "mutedIncidents": "Vorfälle werden stumm eröffnet und benachrichtigen erst nach dem Fenster."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "{count} SLO stummschalten | {count} SLOs stummschalten",
           "items": "{count} Element stummschalten | {count} Elemente stummschalten"
         },
-        "subtitle": "Sie laufen weiter und behalten ihren Verlauf. Benachrichtigungen und Alarmierungen werden bis zum Ende des Zeitfensters gestoppt.",
+        "subtitle": "Sie laufen weiter und behalten ihre Historie. Benachrichtigungen und Alarmierungen werden bis zum Ende des Wartungsfensters gestoppt.",
         "muteFor": "Stummschalten für",
         "fileIn": "Ablegen in",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Endet, sobald der Alarm abklingt, spätestens nach 24 h.",
         "confirmUntilClear": "Bis zur Entwarnung stummschalten",
         "titleOne": "{name} stummschalten",
-        "subtitleOne": "Er läuft weiter und behält seinen Verlauf. Benachrichtigungen und Alarmierungen werden bis zum Ende des Zeitfensters ausgesetzt.",
+        "subtitleOne": "Er läuft weiter und behält seine Historie. Benachrichtigungen und Alarmierungen werden bis zum Ende des Wartungsfensters gestoppt.",
         "untilTime": "Bis {time}.",
         "groups": "Gruppen",
         "groupsThis": "Diese Gruppe",

@@ -4716,7 +4716,7 @@
       "moduleGroupData": "Veri",
       "moduleGroupDashboards": "Gösterge panoları ve Raporlar",
       "moduleGroupAlerting": "Uyarılar",
-      "moduleGroupPipelines": "İşlem hatları",
+      "moduleGroupPipelines": "İşlem Hatları",
       "moduleGroupMonitoring": "İzleme",
       "moduleGroupAi": "Yapay Zeka Gözlemlenebilirliği",
       "moduleGroupAccess": "Erişim",
@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve bu uyarıdan başlar: {names} | {count} AutoResolve bu uyarıdan başlar: {names}",
       "deleteWarning": "{count} AutoResolve bu uyarıdan başlar: {names}. Kayıtlı kalır ve diğer uyarılarını korur. Artık hiçbir şey onu bu uyarıdan başlatmaz. | {count} AutoResolve bu uyarıdan başlar: {names}. Kayıtlı kalır ve diğer uyarılarını korur. Artık hiçbir şey onu bu uyarıdan başlatmaz.",
       "cloneNote": "AutoResolve'lar kopyalanmaz. Kopya hiçbiri olmadan başlar. Kaydedildikten sonra bir tane bağlayın.",
-      "saveFirst": "Önce uyarıyı kaydedin, ardından buraya veya uyarı listesinden bir AutoResolve bağlayın.",
+      "saveFirst": "Hedefler içinden bir AutoResolve seçin. Uyarı kaydedildikten sonra buradan düzenleyebilir veya değiştirebilirsiniz.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Başka biri {name} öğesini bu uyarıya yeniden ekledi, bu yüzden korundu",
+        "notAttached": "{name} bu uyarıya eklenmedi",
+        "notRemoved": "{name} bu uyarıdan kaldırılmadı"
+      },
       "drawer": {
         "title": "{alert} için AutoResolve",
         "subtitle": "Buradaki değişiklikler hemen kaydedilir",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "Yüksek CPU",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Kullanılabilir hedef yok",
+      "targetsDestinationsGroup": "Hedefler",
       "refreshDestinations": "Hedefleri yenile",
       "addNewDestination": "Yeni hedef",
       "timezoneWarning": "Uyarı: Görüntülenen saat dilimi yaklaşıktır. Doğru saat dilimini manuel olarak doğrulayın ve seçin.",
@@ -15477,7 +15484,7 @@
           "slos": "Bu kuruluştaki tüm SLO'lar"
         },
         "matchedNow": "bugün {matched}",
-        "outro": "Pencere içinde hepsi için bildirimler ve nöbet çağrıları durur.",
+        "outro": "Pencere içinde hepsi için bildirimler ve çağrılar durur.",
         "cancel": "İptal",
         "confirm": "Tümünü sessize al",
         "titleOne": {
@@ -15497,7 +15504,7 @@
         "largeMatch": "{modules}: bakım penceresi, öğelerin yarısından fazlasıyla eşleşiyor. Bu kuruluşun büyük kısmı pencere içinde bildirim göndermeyecek.",
         "whatHappens": "Ne olur",
         "keepRunning": "Değerlendirmeler ve kontroller çalışmaya devam eder ve geçmişlerini korur.",
-        "noNotifications": "Bildirimler ve nöbet çağrıları durur.",
+        "noNotifications": "Bildirimler ve çağrılar durur.",
         "mutedIncidents": "Vakalar sessiz olarak açılır ve pencere sonrasında bildirim gönderir."
       },
       "band": {
@@ -15554,7 +15561,7 @@
           "slos": "{count} SLO'yu sustur | {count} SLO'yu sustur",
           "items": "{count} öğeyi sustur | {count} öğeyi sustur"
         },
-        "subtitle": "Çalışmaya devam eder ve geçmişlerini korurlar. Bildirimler ve çağrılar pencere bitene kadar durur.",
+        "subtitle": "Çalışmaya devam ederler ve geçmişlerini korurlar. Bildirimler ve çağrılar pencere bitene kadar durur.",
         "muteFor": "Susturma süresi",
         "fileIn": "Dosyalama yeri",
         "presets": {
@@ -15580,7 +15587,7 @@
         "untilClearHint": "Uyarı düzeldiğinde veya en geç 24 saat sonra sona erer.",
         "confirmUntilClear": "Düzelene kadar sessize al",
         "titleOne": "{name} öğesini sessize al",
-        "subtitleOne": "Çalışmaya ve geçmişini tutmaya devam eder. Bildirimler ve çağrılar pencere sona erene kadar durur.",
+        "subtitleOne": "Çalışmaya devam eder ve geçmişini korur. Bildirimler ve çağrılar pencere bitene kadar durur.",
         "untilTime": "{time} zamanına kadar.",
         "groups": "Gruplar",
         "groupsThis": "Bu grup",

@@ -12512,7 +12512,13 @@
       "chip": "{count} AutoResolve si avvia da questo avviso: {names} | {count} AutoResolve si avviano da questo avviso: {names}",
       "deleteWarning": "{count} AutoResolve si avvia da questo avviso: {names}. Resta salvato e mantiene i suoi altri avvisi. Nulla lo avvia più da questo avviso. | {count} AutoResolve si avviano da questo avviso: {names}. Restano salvati e mantengono i loro altri avvisi. Nulla li avvia più da questo avviso.",
       "cloneNote": "Gli AutoResolve non vengono copiati. Il clone inizia senza nessuno. Collegane uno dopo averlo salvato.",
-      "saveFirst": "Salva prima l'avviso, poi collega un AutoResolve qui o dall'elenco degli avvisi.",
+      "saveFirst": "Scegli un AutoResolve nella sezione Destinazioni. Una volta salvato l'avviso, puoi modificarlo o sostituirlo qui.",
+      "destinations": {
+        "count": "{count} AutoResolve | {count} AutoResolve",
+        "attachedAgain": "Qualcun altro ha collegato di nuovo {name} a questo avviso, quindi è stato mantenuto",
+        "notAttached": "{name} non è stato collegato a questo avviso",
+        "notRemoved": "{name} non è stato rimosso da questo avviso"
+      },
       "drawer": {
         "title": "AutoResolve per {alert}",
         "subtitle": "Le modifiche qui vengono salvate subito",
@@ -14273,6 +14279,7 @@
       "helpLegendLiveExample": "CPU elevata",
       "helpLegendSampleExample": "42",
       "noDestinationsAvailable": "Nessuna destinazione disponibile",
+      "targetsDestinationsGroup": "Destinazioni",
       "refreshDestinations": "Aggiorna destinazioni",
       "addNewDestination": "Nuova destinazione",
       "timezoneWarning": "Avvertenza: il fuso orario visualizzato è approssimativo. Verifica e seleziona manualmente il fuso orario corretto.",
@@ -15477,7 +15484,7 @@
           "slos": "Tutti gli SLO in questa organizzazione"
         },
         "matchedNow": "{matched} oggi",
-        "outro": "Le notifiche e le notifiche di reperibilità si interrompono per tutti questi elementi all'interno della finestra.",
+        "outro": "Le notifiche e le notifiche di reperibilità si interrompono per tutti all'interno della finestra.",
         "cancel": "Annulla",
         "confirm": "Silenzia tutto",
         "titleOne": {
@@ -15554,7 +15561,7 @@
           "slos": "Silenzia {count} SLO | Silenzia {count} SLO",
           "items": "Silenzia {count} elemento | Silenzia {count} elementi"
         },
-        "subtitle": "Continuano a funzionare e mantengono la loro cronologia. Le notifiche e le notifiche di reperibilità si interrompono fino alla fine della finestra.",
+        "subtitle": "Continuano a funzionare e conservano la loro cronologia. Le notifiche e le notifiche di reperibilità si interrompono fino alla fine della finestra.",
         "muteFor": "Silenzia per",
         "fileIn": "Archivia in",
         "presets": {
