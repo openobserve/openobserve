@@ -104,6 +104,36 @@ impl FromStr for MCPMethod {
     }
 }
 
+/// Whether a run token's scope admits `method` on `path` (relative to `/api`, from the org on).
+pub type RunScope = fn(&str, &str) -> bool;
+
+/// Which tools a caller may list, find and run; compare variants with `matches!`, as a run's
+/// scope is a function pointer.
+#[derive(Debug, Clone, Copy)]
+pub enum ToolAccess {
+    Any,
+    /// An AutoResolve run's token: only the reads its scope admits.
+    ReadOnly(RunScope),
+    /// A person without `PUT` on the org's MCP permission: only tools whose `x-o2-mcp` states
+    /// `enabled` and `readOnlyHint` true.
+    RoleReadOnly,
+    /// An OAuth connection the person or an admin made read-only: the tools `RoleReadOnly` reaches.
+    GrantReadOnly,
+}
+
+impl ToolAccess {
+    /// Whether the caller may list, find and name the tool.
+    pub fn allows(self, tool: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::ReadOnly(in_scope) => crate::tools::run_may_call(tool, in_scope),
+            Self::RoleReadOnly | Self::GrantReadOnly => {
+                config::utils::mcp_marker::read_only_tool_method(tool).is_some()
+            }
+        }
+    }
+}
+
 // MCP Error Codes with discriminant values
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[repr(i32)]
@@ -283,6 +313,9 @@ pub struct MCPTool {
     /// Optional annotations describing tool behavior (new in 2025-11-25)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotations: Option<Value>,
+    /// OpenObserve's own facts about the tool (`o2/operation`, `o2/telemetry`).
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
     // Internal fields for HTTP execution (not serialized to clients)
     #[serde(skip)]
     pub http_method: String,
@@ -349,6 +382,10 @@ pub struct ToolSummary {
     pub description: Option<String>,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<Value>,
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
     /// Whether this tool requires user confirmation before execution
     #[serde(
         rename = "requiresConfirmation",

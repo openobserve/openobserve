@@ -20,7 +20,10 @@ use std::{
 };
 
 use config::meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, ScanStats};
-use datafusion::physical_plan::{ExecutionPlan, ExecutionPlanVisitor};
+use datafusion::{
+    common::DataFusionError,
+    physical_plan::{ExecutionPlan, ExecutionPlanVisitor},
+};
 use infra::runtime::DATAFUSION_RUNTIME;
 use sqlparser::ast::{BinaryOperator, Expr};
 use tokio::sync::Mutex;
@@ -81,7 +84,7 @@ impl ScanStatsVisitor {
 }
 
 impl ExecutionPlanVisitor for ScanStatsVisitor {
-    type Error = datafusion::common::DataFusionError;
+    type Error = DataFusionError;
 
     fn pre_visit(&mut self, plan: &dyn ExecutionPlan) -> Result<bool, Self::Error> {
         let mayby_remote_scan_exec = plan.downcast_ref::<RemoteScanExec>();
@@ -178,10 +181,6 @@ pub fn trim_quotes(s: &str) -> String {
         .to_string()
 }
 
-pub fn is_value(e: &Expr) -> bool {
-    matches!(e, Expr::Value(_))
-}
-
 pub fn is_field(e: &Expr) -> bool {
     matches!(e, Expr::Identifier(_) | Expr::CompoundIdentifier(_))
 }
@@ -226,6 +225,7 @@ pub fn is_permissable_function_error(function_error: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use datafusion::{arrow::datatypes::Schema, physical_plan::empty::EmptyExec};
     use sqlparser::ast::{BinaryOperator, Expr, Ident, Value};
 
     use super::*;
@@ -343,17 +343,6 @@ mod tests {
     }
 
     #[test]
-    fn test_is_value() {
-        // Test value expression
-        let value_expr = Expr::Value(Value::Number("123".to_string(), false).into());
-        assert!(is_value(&value_expr));
-
-        // Test non-value expression
-        let ident_expr = Expr::Identifier(Ident::new("field".to_string()));
-        assert!(!is_value(&ident_expr));
-    }
-
-    #[test]
     fn test_is_field() {
         // Test identifier expression
         let ident_expr = Expr::Identifier(Ident::new("field".to_string()));
@@ -399,9 +388,7 @@ mod tests {
         let mut visitor = ScanStatsVisitor::new();
 
         // Create a mock execution plan that's not a RemoteScanExec
-        let mock_plan = datafusion::physical_plan::empty::EmptyExec::new(Arc::new(
-            datafusion::arrow::datatypes::Schema::empty(),
-        ));
+        let mock_plan = EmptyExec::new(Arc::new(Schema::empty()));
 
         let result = visitor.pre_visit(&mock_plan);
         assert!(result.is_ok_and(|v| v));

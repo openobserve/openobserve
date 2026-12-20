@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(any(feature = "enterprise", test))]
+use std::collections::HashSet;
+
 use ::promql;
 use axum::{
     body::{Body, Bytes},
@@ -32,7 +35,11 @@ use openobserve_core::{auth::UserEmail, metrics};
 use promql_parser::parser;
 use promql_service as core_promql;
 #[cfg(feature = "enterprise")]
-use {config::meta::stream::StreamType, o2_openfga::meta::mapping::OFGA_MODELS};
+use {
+    config::meta::stream::StreamType,
+    o2_openfga::meta::mapping::OFGA_MODELS,
+    openobserve_core::authz::unavailable::{self, AuthzUnavailable},
+};
 
 use crate::{
     common::{
@@ -41,6 +48,73 @@ use crate::{
     },
     search::error_utils::map_error_to_http_response,
 };
+
+/// Metric Checks [`authorize_metrics`] keeps in flight at once.
+#[cfg(feature = "enterprise")]
+const METRIC_CHECK_CONCURRENCY: usize = 16;
+
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, PartialEq)]
+enum MetricGrants {
+    All,
+    Only(HashSet<String>),
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl MetricGrants {
+    /// Reads OpenFGA objects `{model}:{id}`; an `{model}:_all_{org}` object grants every metric.
+    fn from_objects(org_id: &str, model: &str, objects: &[String]) -> Self {
+        let all = format!("{model}:_all_{org_id}");
+        if objects.contains(&all) {
+            return Self::All;
+        }
+        let prefix = format!("{model}:");
+        Self::Only(
+            objects
+                .iter()
+                .filter_map(|object| object.strip_prefix(&prefix))
+                .map(str::to_string)
+                .collect(),
+        )
+    }
+
+    /// Grants name a metric by its OpenFGA id, as `check_metric_permissions` checks it.
+    fn allows(&self, metric: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(ids) => {
+                ids.contains(&config::utils::str::into_ofga_supported_format(metric))
+            }
+        }
+    }
+
+    fn retain_names(&self, names: &mut Vec<String>) {
+        names.retain(|name| self.allows(name));
+    }
+
+    /// Applies `limit` after filtering, keeping the alphabetically first metrics as listing does.
+    fn retain_keys<V>(&self, map: &mut hashbrown::HashMap<String, V>, limit: Option<usize>) {
+        map.retain(|name, _| self.allows(name));
+        if let Some(limit) = limit
+            && map.len() > limit
+        {
+            let mut names = map.keys().cloned().collect::<Vec<_>>();
+            names.sort();
+            for name in names.into_iter().skip(limit) {
+                map.remove(&name);
+            }
+        }
+    }
+
+    /// A limit applied before filtering would cut permitted metrics; `0` stays so the read is
+    /// skipped.
+    fn take_limit(&self, limit: &mut Option<usize>) -> Option<usize> {
+        match self {
+            Self::Only(_) if *limit != Some(0) => limit.take(),
+            _ => None,
+        }
+    }
+}
 
 /// prometheus remote-write endpoint for metrics
 #[utoipa::path(
@@ -62,6 +136,7 @@ use crate::{
         (status = 200, description = "Ingested; empty body"),
         (status = 400, description = "Not a protobuf body, the payload cannot be ingested, or part of it was not written", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
+        (status = 503, description = "Ingester overloaded; retry", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -81,7 +156,10 @@ pub async fn remote_write(
     if content_type == "application/x-protobuf" {
         match metrics::prom::remote_write(&org_id, body, user).await {
             Ok(outcome) => remote_write_response(outcome),
-            Err(e) => MetaHttpResponse::bad_request(e),
+            Err(e) => match e.downcast_ref::<errors::Error>() {
+                Some(errors::Error::ResourceError(_)) => MetaHttpResponse::service_unavailable(e),
+                _ => MetaHttpResponse::bad_request(e),
+            },
         }
     } else {
         MetaHttpResponse::bad_request("Bad Request")
@@ -148,7 +226,7 @@ fn remote_write_response(outcome: metrics::prom::RemoteWriteOutcome) -> Response
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Execute PromQL instant query", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Execute PromQL instant query", "category": "metrics"}))
     )
 )]
 pub async fn query_get(
@@ -209,7 +287,7 @@ async fn query(
     let trace_id = get_or_create_trace_id(headers, &http_span);
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
         let ast = match promql::parse(&req.query.clone().unwrap_or_default()) {
@@ -344,7 +422,7 @@ async fn query(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Execute PromQL range query", "category": "metrics", "pinned": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Execute PromQL range query", "category": "metrics", "pinned": true}))
     )
 )]
 pub async fn query_range_get(
@@ -467,7 +545,7 @@ pub async fn query_range_post(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn query_exemplars_get(
@@ -539,7 +617,7 @@ async fn query_range(
     }
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
 
@@ -678,7 +756,7 @@ async fn query_range(
     tag = "Metrics",
     operation_id = "PrometheusMetadata",
     summary = "Get metric metadata",
-    description = "Retrieves metadata information about metrics including their type, help text, and units. Provides essential information for understanding metric semantics and proper usage in queries and visualizations.",
+    description = "Retrieves metadata information about metrics including their type, help text, and units. Provides essential information for understanding metric semantics and proper usage in queries and visualizations. With RBAC, `metric` is checked against that metric; without it the result holds only the metrics the caller may read, and `limit` applies after that filter.",
     security(
         ("Authorization"= [])
     ),
@@ -712,12 +790,12 @@ async fn query_range(
               ]
             }
         })),
-        (status = 403, description = "No permission to read metrics", content_type = "application/json", body = ()),
+        (status = 403, description = "No read permission on the requested metric", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus metadata", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus metadata", "category": "metrics"}))
     )
 )]
 pub async fn metadata(
@@ -726,63 +804,39 @@ pub async fn metadata(
     Headers(_user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    {
-        use openobserve_core::auth::AuthExtractor;
-
-        if !db::user::is_root_user(&_user_email.user_id) {
-            use db::org_users::get_cached_user_org;
-            let user = match get_cached_user_org(&org_id, &_user_email.user_id) {
-                Some(u) => u,
-                None => return MetaHttpResponse::forbidden("Unauthorized Access"),
-            };
-            let stream_type_str = StreamType::Metrics.as_str();
-            // When filtering to a specific metric, check that stream; otherwise check org-level
-            let o2_type = match &req.metric {
-                Some(metric_name) => format!(
-                    "{}:{}",
-                    OFGA_MODELS
-                        .get(stream_type_str)
-                        .map_or(stream_type_str, |model| model.key),
-                    metric_name
-                ),
-                None => format!(
-                    "{}:{}",
-                    OFGA_MODELS
-                        .get(stream_type_str)
-                        .map_or(stream_type_str, |model| model.key),
-                    org_id
-                ),
-            };
-            if !openobserve_core::authz::check_permissions(
-                &_user_email.user_id,
-                AuthExtractor {
-                    auth: "".to_string(),
-                    method: "GET".to_string(),
-                    o2_type,
-                    org_id: org_id.clone(),
-                    bypass_check: false,
-                    parent_id: "".to_string(),
-                    use_all_org: false,
-                    use_self_context: false,
-                    use_self_parent: true,
-                    feature: None,
-                },
-                user.role,
-                user.is_external,
-            )
-            .await
+    let mut req = req;
+    #[cfg(feature = "enterprise")]
+    let grants = match req.metric.clone() {
+        Some(metric) => {
+            if let Some(res) =
+                check_metric_permissions(&org_id, &_user_email.user_id, [metric]).await
             {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+                return res;
             }
+            MetricGrants::All
         }
-    }
+        None => match metric_grants(&org_id, &_user_email.user_id).await {
+            Ok(grants) => grants,
+            Err(res) => return res,
+        },
+    };
+    #[cfg(feature = "enterprise")]
+    let limit = grants.take_limit(&mut req.limit);
 
     match metrics::prom::get_metadata(&org_id, req).await {
-        Ok(resp) => (
-            StatusCode::OK,
-            axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
-        )
-            .into_response(),
+        Ok(resp) => {
+            #[cfg(feature = "enterprise")]
+            let resp = {
+                let mut resp = resp;
+                grants.retain_keys(&mut resp, limit);
+                resp
+            };
+            (
+                StatusCode::OK,
+                axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
+            )
+                .into_response()
+        }
         Err(err) => {
             log::error!("get_metadata failed: {err}");
             (
@@ -845,7 +899,7 @@ pub async fn metadata(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus series, start and end time are optional (default: last 24 hours)", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus series, start and end time are optional (default: last 24 hours)", "category": "metrics"}))
     )
 )]
 pub async fn series_get(
@@ -915,7 +969,7 @@ async fn series(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) = search_service::check_search_allowed(org_id, None) {
+        if let Err(e) = search_service::gate::check_search_allowed(org_id, None) {
             return MetaHttpResponse::too_many_requests(e);
         }
     }
@@ -957,7 +1011,7 @@ async fn series(
     tag = "Metrics",
     operation_id = "PrometheusLabels",
     summary = "Get metric label names",
-    description = "Returns a list of label names available in the metric data within the specified time range. Optionally filter by series selector to get labels for specific metrics. Useful for building dynamic queries and understanding data structure.",
+    description = "Returns a list of label names available in the metric data within the specified time range. Optionally filter by series selector to get labels for specific metrics. Useful for building dynamic queries and understanding data structure. With RBAC, the metric in `match[]` is checked per metric; without `match[]` the caller needs read on all metrics.",
     security(
         ("Authorization"= [])
     ),
@@ -995,12 +1049,12 @@ async fn series(
             ]
         })),
         (status = 400, description = "Invalid match[] or time range", content_type = "application/json", body = ()),
-        (status = 403, description = "No permission to read metrics", content_type = "application/json", body = ()),
+        (status = 403, description = "No read permission on the requested metric, or on all metrics when match[] is absent", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus label names, must have start and end time", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus label names, must have start and end time", "category": "metrics"}))
     )
 )]
 pub async fn labels_get(
@@ -1025,6 +1079,7 @@ pub async fn labels_get(
     request_body(content = inline(config::meta::promql::RequestLabels), description = "Form fields; they win over the same fields in the query string", content_type = "application/x-www-form-urlencoded"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::promql::ApiFuncResponse<Vec<String>>),
+        (status = 403, description = "No read permission on the requested metric, or on all metrics when match[] is absent", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
@@ -1050,47 +1105,6 @@ async fn labels(
     req: config::meta::promql::RequestLabels,
     _user_email: &str,
 ) -> Response {
-    #[cfg(feature = "enterprise")]
-    {
-        use openobserve_core::auth::AuthExtractor;
-
-        if !db::user::is_root_user(_user_email) {
-            use db::org_users::get_cached_user_org;
-            let user = match get_cached_user_org(org_id, _user_email) {
-                Some(u) => u,
-                None => return MetaHttpResponse::forbidden("Unauthorized Access"),
-            };
-            let stream_type_str = StreamType::Metrics.as_str();
-            if !openobserve_core::authz::check_permissions(
-                _user_email,
-                AuthExtractor {
-                    auth: "".to_string(),
-                    method: "GET".to_string(),
-                    o2_type: format!(
-                        "{}:{}",
-                        OFGA_MODELS
-                            .get(stream_type_str)
-                            .map_or(stream_type_str, |model| model.key),
-                        org_id
-                    ),
-                    org_id: org_id.to_string(),
-                    bypass_check: false,
-                    parent_id: "".to_string(),
-                    use_all_org: false,
-                    use_self_context: false,
-                    use_self_parent: true,
-                    feature: None,
-                },
-                user.role,
-                user.is_external,
-            )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
-            }
-        }
-    }
-
     let config::meta::promql::RequestLabels {
         matcher,
         start,
@@ -1108,6 +1122,22 @@ async fn labels(
                 .into_response();
         }
     };
+
+    #[cfg(feature = "enterprise")]
+    {
+        // without match[] the label names of every metric are returned
+        let denied = match selector
+            .as_ref()
+            .and_then(metrics::prom::try_into_metric_name)
+        {
+            Some(metric) => check_metric_permissions(org_id, _user_email, [metric]).await,
+            None => require_all_metrics(org_id, _user_email).await.err(),
+        };
+        if let Some(res) = denied {
+            return res;
+        }
+    }
+
     match metrics::prom::get_labels(org_id, selector, start, end).await {
         Ok(resp) => (
             StatusCode::OK,
@@ -1138,7 +1168,7 @@ async fn labels(
     tag = "Metrics",
     operation_id = "PrometheusLabelValues",
     summary = "Get label values",
-    description = "Returns values for a label within the specified time range. Labels other than __name__ require match[] to identify a metric; requests without a metric return 400 because querying all metrics streams is unsupported.",
+    description = "Returns values for a label within the specified time range. Labels other than __name__ require match[] to identify a metric; requests without a metric return 400 because querying all metrics streams is unsupported. With RBAC, the metric in `match[]` is checked per metric, and __name__ values without a metric list only the metrics the caller may read.",
     security(
         ("Authorization"= [])
     ),
@@ -1158,12 +1188,12 @@ async fn labels(
             ]
         })),
         (status = 400, description = "Invalid parameters or match[] does not identify a metric", content_type = "application/json", body = ()),
-        (status = 403, description = "No permission to read metrics", content_type = "application/json", body = ()),
+        (status = 403, description = "No read permission on the requested metric", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus label values", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus label values", "category": "metrics"}))
     )
 )]
 pub async fn label_values(
@@ -1171,47 +1201,6 @@ pub async fn label_values(
     Query(req): Query<config::meta::promql::RequestLabelValues>,
     Headers(_user_email): Headers<UserEmail>,
 ) -> Response {
-    #[cfg(feature = "enterprise")]
-    {
-        use openobserve_core::auth::AuthExtractor;
-
-        if !db::user::is_root_user(&_user_email.user_id) {
-            use db::org_users::get_cached_user_org;
-            let user = match get_cached_user_org(&org_id, &_user_email.user_id) {
-                Some(u) => u,
-                None => return MetaHttpResponse::forbidden("Unauthorized Access"),
-            };
-            let stream_type_str = StreamType::Metrics.as_str();
-            if !openobserve_core::authz::check_permissions(
-                &_user_email.user_id,
-                AuthExtractor {
-                    auth: "".to_string(),
-                    method: "GET".to_string(),
-                    o2_type: format!(
-                        "{}:{}",
-                        OFGA_MODELS
-                            .get(stream_type_str)
-                            .map_or(stream_type_str, |model| model.key),
-                        org_id
-                    ),
-                    org_id: org_id.clone(),
-                    bypass_check: false,
-                    parent_id: "".to_string(),
-                    use_all_org: false,
-                    use_self_context: false,
-                    use_self_parent: true,
-                    feature: None,
-                },
-                user.role,
-                user.is_external,
-            )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
-            }
-        }
-    }
-
     let config::meta::promql::RequestLabelValues {
         matcher,
         start,
@@ -1230,12 +1219,49 @@ pub async fn label_values(
                     .into_response();
             }
         };
+
+    // only `__name__` values may be asked for without naming a metric
+    #[cfg(feature = "enterprise")]
+    let grants = match selector
+        .as_ref()
+        .and_then(metrics::prom::try_into_metric_name)
+    {
+        Some(metric) => {
+            if let Some(res) =
+                check_metric_permissions(&org_id, &_user_email.user_id, [metric]).await
+            {
+                return res;
+            }
+            MetricGrants::All
+        }
+        None if label_name == config::meta::promql::NAME_LABEL => {
+            match metric_grants(&org_id, &_user_email.user_id).await {
+                Ok(grants) => grants,
+                Err(res) => return res,
+            }
+        }
+        None => {
+            if let Err(res) = require_all_metrics(&org_id, &_user_email.user_id).await {
+                return res;
+            }
+            MetricGrants::All
+        }
+    };
+
     match metrics::prom::get_label_values(&org_id, label_name, selector, start, end).await {
-        Ok(resp) => (
-            StatusCode::OK,
-            axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
-        )
-            .into_response(),
+        Ok(resp) => {
+            #[cfg(feature = "enterprise")]
+            let resp = {
+                let mut resp = resp;
+                grants.retain_names(&mut resp);
+                resp
+            };
+            (
+                StatusCode::OK,
+                axum::Json(config::meta::promql::ApiFuncResponse::ok(resp, None)),
+            )
+                .into_response()
+        }
         Err(err) => {
             log::error!("get_label_values failed: {err}");
             (
@@ -1387,7 +1413,7 @@ fn validate_range_window(start: i64, end: i64) -> Result<(), String> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Format PromQL query", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Format PromQL query", "category": "metrics"}))
     )
 )]
 pub async fn format_query_get(
@@ -1456,7 +1482,7 @@ pub async fn format_query_post(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn parse_tree(
@@ -1509,17 +1535,61 @@ async fn check_metric_permissions(
     user_id: &str,
     names: impl IntoIterator<Item = String>,
 ) -> Option<Response> {
-    for name in names {
-        if let Some(res) = openobserve_core::authz::check_stream_permissions(
-            &name,
-            org_id,
-            user_id,
-            &StreamType::Metrics,
-            openobserve_core::authz::StreamPermissionResourceType::Search,
-        )
+    let mut names = names.into_iter().peekable();
+    if names.peek().is_none() || db::user::is_root_user(user_id) {
+        return None;
+    }
+    // With RBAC off the batch sends no Check, so a non-member is refused here.
+    if openobserve_core::users::get_user(Some(org_id), user_id)
         .await
-        {
-            return Some(res);
+        .is_none()
+    {
+        return Some(MetaHttpResponse::forbidden("Unauthorized Access"));
+    }
+    let checker = openobserve_core::authz::active_checker();
+    authorize_metrics(checker.as_ref(), org_id, user_id, names).await
+}
+
+/// One Check per distinct metric, in parallel: 403 when one is denied, 503 when OpenFGA cannot
+/// answer. An org-wide probe would add calls for a custom role, so none is sent.
+#[cfg(feature = "enterprise")]
+async fn authorize_metrics(
+    checker: &dyn openobserve_core::authz::StreamAccessChecker,
+    org_id: &str,
+    user_id: &str,
+    names: impl IntoIterator<Item = String>,
+) -> Option<Response> {
+    use openobserve_core::authz::{TypedStream, list};
+
+    if !checker.enforces_rbac().await
+        || checker.is_root(user_id).await
+        || checker.is_root_or_admin(org_id, user_id).await
+    {
+        return None;
+    }
+    let wanted: HashSet<String> = names.into_iter().collect();
+    let mut answers = futures::stream::iter(wanted)
+        .map(|name| async move {
+            let stream = TypedStream {
+                org_id: org_id.to_string(),
+                stream_type: StreamType::Metrics,
+                name,
+            };
+            let (allowed, denials) =
+                list::error_denials_of(checker.can_read_stream(user_id, &stream)).await;
+            (allowed, denials.first())
+        })
+        .buffer_unordered(METRIC_CHECK_CONCURRENCY);
+    while let Some((allowed, outage)) = answers.next().await {
+        match (allowed, outage) {
+            (true, _) => {}
+            (false, None) => return Some(MetaHttpResponse::forbidden("Unauthorized Access")),
+            (false, Some(reason)) => {
+                return Some(unavailable::unavailable_response(
+                    unavailable::SITE_STREAM_CHECK,
+                    reason.into(),
+                ));
+            }
         }
     }
     None
@@ -1532,6 +1602,83 @@ fn series_metric_names(selector: Option<&parser::VectorSelector>) -> Vec<String>
         .and_then(metrics::prom::try_into_metric_name)
         .into_iter()
         .collect()
+}
+
+/// A Check, not `org_wide_readable`, so an unreachable OpenFGA still admits offline-access roles.
+#[cfg(feature = "enterprise")]
+async fn reads_all_metrics(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    use openobserve_core::auth::AuthExtractor;
+
+    if db::user::is_root_user(user_id) {
+        return Ok(true);
+    }
+    let Some(user) = db::org_users::get_cached_user_org(org_id, user_id) else {
+        return Ok(false);
+    };
+    // `use_all_org` rewrites the org id in the object to `_all_{org}`
+    openobserve_core::authz::try_check_permissions(
+        user_id,
+        AuthExtractor {
+            auth: "".to_string(),
+            method: "GET".to_string(),
+            o2_type: format!("{}:{org_id}", metrics_model()),
+            org_id: org_id.to_string(),
+            bypass_check: false,
+            parent_id: "".to_string(),
+            use_all_org: true,
+            use_self_context: false,
+            use_self_parent: false,
+            feature: None,
+        },
+        user.role,
+        user.is_external,
+    )
+    .await
+}
+
+/// [`reads_all_metrics`] as a handler answer: 403 when denied, 503 when OpenFGA cannot answer.
+#[cfg(feature = "enterprise")]
+async fn require_all_metrics(org_id: &str, user_id: &str) -> Result<(), Response> {
+    unavailable::require_permission(
+        reads_all_metrics(org_id, user_id).await,
+        "Unauthorized Access",
+    )
+}
+
+/// Ignores `list_only_permitted`: this list is the only gate on the metric names a caller sees.
+#[cfg(feature = "enterprise")]
+async fn metric_grants(org_id: &str, user_id: &str) -> Result<MetricGrants, Response> {
+    match reads_all_metrics(org_id, user_id).await {
+        Ok(true) => return Ok(MetricGrants::All),
+        Ok(false) => {}
+        Err(err) => {
+            return Err(unavailable::unavailable_response(
+                unavailable::SITE_PERMISSION_CHECK,
+                err,
+            ));
+        }
+    }
+    if db::org_users::get_cached_user_org(org_id, user_id).is_none() {
+        return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+    }
+    let model = metrics_model();
+    match db::authz::list_permitted_objects(org_id, user_id, "GET", model).await {
+        Ok(None) => Ok(MetricGrants::All),
+        // ListObjects answers `_all_` for admin/editor/viewer unasked; only the Check may grant all
+        Ok(Some(objects)) => match MetricGrants::from_objects(org_id, model, &objects) {
+            MetricGrants::All => Err(MetaHttpResponse::forbidden("Unauthorized Access")),
+            grants => Ok(grants),
+        },
+        Err(e) => Err(unavailable::list_error_response(&e)),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+fn metrics_model() -> &'static str {
+    let type_str = StreamType::Metrics.as_str();
+    OFGA_MODELS
+        .get(type_str)
+        .map_or(type_str, |model| model.key)
 }
 
 fn search_timeout(timeout: Option<String>) -> i64 {
@@ -1636,7 +1783,7 @@ async fn search_streaming(
     // generate partitions
     let partitions = generate_search_partition(&req.query, start, end, req.step);
     log::info!(
-        "[HTTP2_STREAM PromQL trace_id {trace_id}] Generated {} partitions with time range [{start},{end}], partitions: {partitions:?}",
+        "[PROMQL_STREAM trace_id {trace_id}] Generated {} partitions with time range [{start},{end}], partitions: {partitions:?}",
         partitions.len(),
     );
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(
@@ -1655,7 +1802,7 @@ async fn search_streaming(
         };
         if tx.send(Ok(promql_metadata)).await.is_err() {
             log::warn!(
-                "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending metadata to client",
+                "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending metadata to client",
             );
             return;
         }
@@ -1686,15 +1833,13 @@ async fn search_streaming(
                     };
                     if tx.send(Ok(res)).await.is_err() {
                         log::warn!(
-                            "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending data to client",
+                            "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending data to client",
                         );
                         break;
                     }
                 }
                 Err(err) => {
-                    log::error!(
-                        "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Error in search: {err}"
-                    );
+                    log::error!("[PROMQL_STREAM trace_id {req_trace_id}] Error in search: {err}");
                     let err_res = match err {
                         infra::errors::Error::ErrorCode(ref code) => {
                             let message = code.get_message();
@@ -1710,7 +1855,7 @@ async fn search_streaming(
                     };
                     if tx.send(Ok(err_res)).await.is_err() {
                         log::warn!(
-                            "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending error to client",
+                            "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending error to client",
                         );
                         break;
                     }
@@ -1725,7 +1870,7 @@ async fn search_streaming(
                 .is_err()
             {
                 log::warn!(
-                    "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending progress event to client",
+                    "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending progress event to client",
                 );
                 break;
             }
@@ -1733,7 +1878,7 @@ async fn search_streaming(
         // Send Done
         if tx.send(Ok(StreamResponses::Done)).await.is_err() {
             log::warn!(
-                "[HTTP2_STREAM PromQL trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
+                "[PROMQL_STREAM trace_id {req_trace_id}] Sender is closed, stop sending done event to client",
             );
         }
     });
@@ -1744,9 +1889,7 @@ async fn search_streaming(
         let chunks_iter = match result {
             Ok(v) => v.to_chunks(),
             Err(err) => {
-                log::error!(
-                    "[HTTP2_STREAM PromQL trace_id {trace_id}] Error in search stream: {err}"
-                );
+                log::error!("[PROMQL_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 let err_res = match err {
                     infra::errors::Error::ErrorCode(ref code) => {
                         // if err code is cancelled return cancelled response
@@ -1940,6 +2083,9 @@ mod tests {
             "async fn query(",
             "async fn query_range(",
             "async fn series(",
+            "async fn labels(",
+            "pub async fn label_values(",
+            "pub async fn metadata(",
         ] {
             let start = text
                 .find(signature)
@@ -1950,12 +2096,132 @@ mod tests {
                 body.contains("check_metric_permissions("),
                 "{signature} must check every metric it reads"
             );
+            assert!(
+                !body.contains(concat!("AuthExtractor", " {")),
+                "{signature} must check metrics through the shared helpers"
+            );
         }
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             !flat.contains(concat!("if user.is_external", " && !")),
             "a metric permission check must not depend on how the user signed in"
         );
+        assert!(
+            !text.contains(concat!("authz::check_stream_", "permissions(")),
+            "metrics must be authorized in one batch, not one Check per metric"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn metric_fake(user: &str, granted: &[&str]) -> openobserve_core::authz::FakeStreamChecker {
+        let fake = openobserve_core::authz::FakeStreamChecker::default();
+        for name in granted {
+            fake.grant_read(
+                user,
+                &openobserve_core::authz::TypedStream {
+                    org_id: "promql_authz_org".to_string(),
+                    stream_type: StreamType::Metrics,
+                    name: name.to_string(),
+                },
+            );
+        }
+        fake
+    }
+
+    #[cfg(feature = "enterprise")]
+    async fn authorize(
+        fake: &openobserve_core::authz::FakeStreamChecker,
+        user: &str,
+        names: &[&str],
+    ) -> Option<Response> {
+        let names = names.iter().map(|name| name.to_string());
+        authorize_metrics(fake, "promql_authz_org", user, names).await
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_all_allowed_pass_and_one_denied_metric_answers_403() {
+        use openobserve_core::authz::list::ListMode;
+
+        let user = "promql-authz-deny@example.com";
+        for mode in [ListMode::Off, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            let resp = authorize(&fake, user, &["up", "cpu", "mem"]).await;
+            assert_eq!(resp.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_outage_answers_503_not_403() {
+        use openobserve_core::authz::list::{ListMode, UnavailableReason};
+
+        let user = "promql-authz-outage@example.com";
+        for mode in [ListMode::Off, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            fake.fail_every_call(user, UnavailableReason::Timeout);
+            let resp = authorize(&fake, user, &["up", "cpu"])
+                .await
+                .expect("an outage must not allow");
+            assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE, "{mode:?}");
+            assert_eq!(resp.headers()["x-o2-authz"], "unavailable", "{mode:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_named_twice_are_checked_once() {
+        let user = "promql-authz-dedup@example.com";
+        let fake = metric_fake(user, &["up", "cpu"]);
+        assert!(
+            authorize(&fake, user, &["up", "cpu", "up", "up"])
+                .await
+                .is_none()
+        );
+        assert_eq!(fake.calls(user).streams, 2);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_custom_role_reading_two_metrics_sends_two_calls_in_every_mode() {
+        use openobserve_core::authz::list::{ListMode, SMALL_REQUEST_OBJECTS};
+
+        let user = "promql-authz-calls@example.com";
+        for mode in [ListMode::Off, ListMode::Shadow, ListMode::On] {
+            let fake = metric_fake(user, &["up", "cpu"]);
+            fake.set_list_mode(user, mode);
+            fake.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            let calls = fake.calls(user);
+            let sent = calls.streams + calls.org_wide.len() + calls.total();
+            assert_eq!((sent, calls.streams), (2, 2), "{mode:?}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_read_org_wide_still_pass_without_an_org_wide_probe() {
+        let user = "promql-authz-wide@example.com";
+        let fake = metric_fake(user, &[]);
+        fake.grant_read_all(user, "promql_authz_org", StreamType::Metrics);
+        assert!(authorize(&fake, user, &["a", "b", "c"]).await.is_none());
+        let calls = fake.calls(user);
+        assert_eq!((calls.org_wide.len(), calls.streams), (0, 3));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn metrics_of_root_and_org_admin_send_no_check() {
+        let fake = metric_fake("other@example.com", &[]);
+        fake.grant_root("root@example.com");
+        fake.grant_admin("promql_authz_org", "admin@example.com");
+        for user in ["root@example.com", "admin@example.com"] {
+            assert!(authorize(&fake, user, &["up", "cpu"]).await.is_none());
+            assert_eq!(fake.calls(user).streams, 0, "{user}");
+        }
     }
 
     #[tokio::test]
@@ -2010,6 +2276,45 @@ mod tests {
         assert!(body.contains("samples: 1"), "{body}");
     }
 
+    // cloud builds check the org's trial before the memtable, which needs a live org
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn a_full_memtable_refuses_remote_write_with_503_and_a_bad_body_with_400() {
+        use config::memory::{self, MemoryConsumer};
+
+        let full = memory::memory_budget().quota(MemoryConsumer::MemTable) as i64;
+        let memtable = config::metrics::INGEST_MEMTABLE_ARROW_BYTES.with_label_values::<&str>(&[]);
+        for (fill, status, message) in [
+            (0, StatusCode::BAD_REQUEST, "Invalid snappy compressed data"),
+            (
+                full,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "MemoryTableOverflowError",
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("Content-Type", "application/x-protobuf".parse().unwrap());
+            memtable.add(fill);
+            let resp = remote_write(
+                Path("default".to_string()),
+                Headers(UserEmail {
+                    user_id: "a@a.com".to_string(),
+                }),
+                headers,
+                Bytes::from_static(b"\xff"),
+            )
+            .await;
+            memtable.sub(fill);
+            let got = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(got, status, "{body}");
+            assert!(body.contains(message), "{body}");
+        }
+    }
+
     #[test]
     fn series_without_match_checks_no_metric() {
         assert!(series_metric_names(None).is_empty());
@@ -2018,6 +2323,98 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         };
         assert_eq!(series_metric_names(Some(&selector)), ["up"]);
+    }
+
+    fn objects(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn a_grant_on_the_org_named_metric_unlocks_only_that_metric() {
+        let grants =
+            MetricGrants::from_objects("default", "metrics", &objects(&["metrics:default"]));
+        assert!(grants.allows("default"));
+        assert!(!grants.allows("m_secret"));
+        assert_ne!(grants, MetricGrants::All);
+    }
+
+    #[test]
+    fn only_the_all_metrics_object_of_this_org_grants_every_metric() {
+        let all = MetricGrants::from_objects(
+            "default",
+            "metrics",
+            &objects(&["metrics:m_open", "metrics:_all_default"]),
+        );
+        assert_eq!(all, MetricGrants::All);
+        for other in [
+            "metrics:_all_other",
+            "logs:_all_default",
+            "stream:_all_default",
+        ] {
+            let grants = MetricGrants::from_objects("default", "metrics", &objects(&[other]));
+            assert!(!grants.allows("m_open"), "{other}");
+        }
+    }
+
+    #[test]
+    fn metric_grants_match_the_openfga_id_of_the_name() {
+        let grants = MetricGrants::from_objects(
+            "default",
+            "metrics",
+            &objects(&["metrics:job.rate5m", "logs:m_secret", "metrics:m_open"]),
+        );
+        assert!(grants.allows("job:rate5m"));
+        assert!(grants.allows("m_open"));
+        assert!(!grants.allows("m_secret"));
+    }
+
+    #[test]
+    fn metric_names_keep_only_permitted_ones() {
+        let grants = MetricGrants::from_objects("default", "metrics", &objects(&["metrics:b"]));
+        let mut names = objects(&["a", "b", "c"]);
+        grants.retain_names(&mut names);
+        assert_eq!(names, ["b"]);
+
+        let mut names = objects(&["a", "b", "c"]);
+        MetricGrants::All.retain_names(&mut names);
+        assert_eq!(names, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn metadata_limit_counts_only_permitted_metrics_in_name_order() {
+        let grants = MetricGrants::from_objects(
+            "default",
+            "metrics",
+            &objects(&["metrics:d", "metrics:b", "metrics:c"]),
+        );
+        let mut map: hashbrown::HashMap<String, ()> =
+            ["a", "b", "c", "d"].map(|k| (k.to_string(), ())).into();
+        grants.retain_keys(&mut map, Some(2));
+        let mut keys = map.into_keys().collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["b", "c"]);
+
+        let mut map: hashbrown::HashMap<String, ()> =
+            ["a", "b"].map(|k| (k.to_string(), ())).into();
+        MetricGrants::All.retain_keys(&mut map, None);
+        assert_eq!(map.len(), 2);
+    }
+
+    #[test]
+    fn metadata_limit_moves_after_the_filter_except_zero() {
+        let only = MetricGrants::from_objects("default", "metrics", &objects(&["metrics:b"]));
+
+        let mut limit = Some(2);
+        assert_eq!(only.take_limit(&mut limit), Some(2));
+        assert_eq!(limit, None);
+
+        let mut limit = Some(0);
+        assert_eq!(only.take_limit(&mut limit), None);
+        assert_eq!(limit, Some(0));
+
+        let mut limit = Some(2);
+        assert_eq!(MetricGrants::All.take_limit(&mut limit), None);
+        assert_eq!(limit, Some(2));
     }
 
     async fn parse_tree_response(query: &str) -> (StatusCode, serde_json::Value) {
@@ -2206,9 +2603,154 @@ mod tests {
                 user(),
             )
             .await,
+            labels_get(
+                Path("default".to_owned()),
+                Query(config::meta::promql::RequestLabels {
+                    matcher: None,
+                    start: None,
+                    end: None,
+                }),
+                user(),
+            )
+            .await,
+            label_values(
+                Path(("default".to_owned(), "__name__".to_owned())),
+                Query(config::meta::promql::RequestLabelValues {
+                    matcher: None,
+                    start: None,
+                    end: None,
+                }),
+                user(),
+            )
+            .await,
+            metadata(
+                Path("default".to_owned()),
+                Query(config::meta::promql::RequestMetadata {
+                    limit: None,
+                    metric: None,
+                }),
+                user(),
+            )
+            .await,
         ];
         for (i, response) in responses.into_iter().enumerate() {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "handler #{i}");
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn metric_discovery_answers_503_when_openfga_cannot_answer() {
+        use common::infra::config::{ORG_USERS, USERS};
+        use config::meta::user::{UserRole, UserType};
+        use infra::table::{org_users::OrgUserRecord, users::UserRecord};
+
+        const CHILD: &str = "O2_PROMQL_AUTHZ_OUTAGE_CHILD";
+        // The OpenFGA switch is read once per process, so only a child can turn it on.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "promql::tests::metric_discovery_answers_503_when_openfga_cannot_answer",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("O2_OPENFGA_ENABLED", "true")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let user = "svc-promql-outage@example.com";
+        USERS.insert(
+            user.to_string(),
+            UserRecord {
+                email: user.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: false,
+                password_ext: None,
+                user_type: UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        ORG_USERS.insert(
+            format!("default/{user}"),
+            OrgUserRecord {
+                email: user.to_string(),
+                org_id: "default".to_string(),
+                role: UserRole::ServiceAccount,
+                token: String::new(),
+                rum_token: None,
+                created_at: 0,
+                allow_static_token: true,
+            },
+        );
+        let headers = || {
+            Headers(UserEmail {
+                user_id: user.to_owned(),
+            })
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let responses = runtime.block_on(async {
+            [
+                labels_get(
+                    Path("default".to_owned()),
+                    Query(config::meta::promql::RequestLabels {
+                        matcher: None,
+                        start: None,
+                        end: None,
+                    }),
+                    headers(),
+                )
+                .await,
+                label_values(
+                    Path(("default".to_owned(), "__name__".to_owned())),
+                    Query(config::meta::promql::RequestLabelValues {
+                        matcher: None,
+                        start: None,
+                        end: None,
+                    }),
+                    headers(),
+                )
+                .await,
+                metadata(
+                    Path("default".to_owned()),
+                    Query(config::meta::promql::RequestMetadata {
+                        limit: None,
+                        metric: None,
+                    }),
+                    headers(),
+                )
+                .await,
+            ]
+        });
+        for (i, response) in responses.into_iter().enumerate() {
+            assert_eq!(
+                response.status(),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "handler #{i}"
+            );
+            assert_eq!(
+                response.headers()["x-o2-authz"],
+                "unavailable",
+                "handler #{i}"
+            );
         }
     }
 

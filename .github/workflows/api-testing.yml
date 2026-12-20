@@ -80,9 +80,9 @@ jobs:
 
       - uses: ./.github/actions/github-auth
       - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: nightly-2026-10-24
+          toolchain: nightly-2026-12-01
 
       - name: Setup Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -181,7 +181,7 @@ jobs:
             sleep 1
           done
           # The wall-clock alert files run in api_alerts_pending_tests.
-          IGNORES="--ignore=tests/regression --ignore=tests/query_agent --ignore=tests/vortex --ignore=tests/alerts/test_pending_silence.py --ignore=tests/alerts/test_alert_ack.py --ignore=tests/alerts/test_firing_cycle.py"
+          IGNORES="--ignore=tests/regression --ignore=tests/query_agent --ignore=tests/vortex --ignore=tests/alerts/test_pending_silence.py --ignore=tests/alerts/test_alert_ack.py --ignore=tests/alerts/test_firing_cycle.py --ignore=tests/alerts/test_alert_leases_wallclock.py"
           rc=0
           # loadfile keeps each file on one worker, so module fixtures and in-file order still hold.
           rye run pytest $IGNORES -m "not serial" -n 4 --dist loadfile --junitxml=junit-integration.xml || rc=$?
@@ -379,7 +379,7 @@ jobs:
             fi
             sleep 1
           done
-          rye run pytest tests/alerts/test_pending_silence.py tests/alerts/test_alert_ack.py tests/alerts/test_firing_cycle.py -n 11 -v --junitxml=junit-alerts-pending.xml
+          rye run pytest tests/alerts/test_pending_silence.py tests/alerts/test_alert_ack.py tests/alerts/test_firing_cycle.py tests/alerts/test_alert_leases_wallclock.py -n 11 -v --junitxml=junit-alerts-pending.xml
           kill $SERVER_PID || true
         working-directory: tests/api-testing/
 
@@ -605,6 +605,8 @@ jobs:
           INTEG: ${{ needs.api_integration_tests.result }}
           AGENT: ${{ needs.api_query_agent_tests.result }}
           PEND: ${{ needs.api_alerts_pending_tests.result }}
+          REPORT_BRANCH: ${{ github.head_ref || github.ref_name }}
+          REPORT_PR: ${{ github.event.pull_request.number }}
         run: |
           if [ "$INTEG" = "skipped" ] && [ "$AGENT" = "skipped" ] && [ "$PEND" = "skipped" ]; then
             echo "::notice::no API tests ran (no relevant changes) — skipping metrics"; exit 0
@@ -631,3 +633,20 @@ jobs:
             fi
           fi
           bash .github/scripts/o2-run-report.sh
+          # One row per failed/errored test -> ci_test_results, same fields as the UI rows.
+          if [ -d junit-xml ]; then
+            if FAILED=$(python3 .github/scripts/parse-api-junit.py junit-xml --failed) \
+              && printf '%s' "$FAILED" | jq -c --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" --arg repo "$GITHUB_REPOSITORY" \
+                --arg branch "${REPORT_BRANCH:-}" --arg pr "${REPORT_PR:-}" \
+                '[.[] | {run_id:$run_id, run_attempt:($run_attempt|tonumber), repo:$repo, suite:"api", workflow:"test", ingest_source:"live", status:.status, module:.module, test_title:.title, test_file:.file, branch:(if $branch=="" then null else $branch end), pr_number:(if $pr=="" then null else ($pr|tonumber) end)}]' \
+                > api_failed_rows.json; then
+              echo "API failed tests: $(jq 'length' api_failed_rows.json)"
+              if [ "$(jq 'length' api_failed_rows.json)" -gt 0 ]; then
+                bash .github/scripts/o2-report.sh ci_test_results api_failed_rows.json
+              fi
+            else
+              echo "::warning::could not build per-test API failure rows; ci_test_results not updated for this run"
+            fi
+          else
+            echo "::warning::no API junit downloaded; ci_test_results not updated for this run"
+          fi

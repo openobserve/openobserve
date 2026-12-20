@@ -182,38 +182,12 @@ pub fn is_value(expr: &Arc<dyn PhysicalExpr>) -> bool {
     expr.downcast_ref::<Literal>().is_some()
 }
 
-pub fn is_only_timestamp_filter(expr: &[&Arc<dyn PhysicalExpr>]) -> bool {
-    expr.iter().all(|expr| is_timestamp_filter(expr))
-}
-
-fn is_timestamp_filter(expr: &Arc<dyn PhysicalExpr>) -> bool {
-    if let Some(expr) = expr.downcast_ref::<BinaryExpr>() {
-        match expr.op() {
-            Operator::Gt | Operator::GtEq | Operator::Lt | Operator::LtEq => {
-                let column = if is_value(expr.left()) && is_column(expr.right()) {
-                    get_column_name(expr.right())
-                } else if is_value(expr.right()) && is_column(expr.left()) {
-                    get_column_name(expr.left())
-                } else {
-                    return false;
-                };
-
-                if column != TIMESTAMP_COL_NAME {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
-    } else {
-        return false;
-    }
-    true
-}
-
 #[cfg(test)]
 mod tests {
+    use arrow::datatypes::{DataType, Field, Schema};
     use datafusion::{
-        physical_expr::expressions::Column, physical_plan::expressions::Literal,
+        physical_expr::expressions::Column,
+        physical_plan::{empty::EmptyExec, expressions::Literal},
         scalar::ScalarValue,
     };
 
@@ -307,9 +281,6 @@ mod tests {
 
     #[test]
     fn test_is_aggregate_exec_false_for_empty_exec() {
-        use arrow::datatypes::{DataType, Field, Schema};
-        use datafusion::physical_plan::empty::EmptyExec;
-
         let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int32, false)]));
         let exec: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(schema));
         assert!(!is_aggregate_exec(&exec));
@@ -332,7 +303,7 @@ mod tests {
     fn test_disjunction_empty_returns_true_literal() {
         let result = disjunction(vec![]);
         // empty → lit(true)
-        let lit = result.downcast_ref::<datafusion::physical_plan::expressions::Literal>();
+        let lit = result.downcast_ref::<Literal>();
         assert!(lit.is_some());
     }
 
@@ -341,11 +312,5 @@ mod tests {
         let expr = utf8_literal("x");
         let result = disjunction(vec![expr.clone()]);
         assert!(is_value(&result));
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter_empty_slice() {
-        // all() on empty = true
-        assert!(is_only_timestamp_filter(&[]));
     }
 }

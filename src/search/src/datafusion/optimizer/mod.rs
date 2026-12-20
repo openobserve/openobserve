@@ -25,7 +25,6 @@ pub mod utils;
 
 use std::{collections::HashMap, sync::Arc};
 
-use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, datafusion::request::Request};
 use datafusion::{
     common::{Result, TableReference},
     execution::context::SQLOptions,
@@ -34,6 +33,7 @@ use datafusion::{
         common_subexpr_eliminate::CommonSubexprEliminate,
         decorrelate_lateral_join::DecorrelateLateralJoin,
         decorrelate_predicate_subquery::DecorrelatePredicateSubquery,
+        eliminate_aggregate_distinct::EliminateAggregateDistinct,
         eliminate_cross_join::EliminateCrossJoin,
         eliminate_duplicated_expr::EliminateDuplicatedExpr,
         eliminate_filter::EliminateFilter,
@@ -58,15 +58,16 @@ use datafusion::{
     },
     physical_optimizer::{
         PhysicalOptimizerRule, aggregate_statistics::AggregateStatistics,
-        combine_partial_final_agg::CombinePartialFinalAggregate, ensure_coop::EnsureCooperative,
+        combine_partial_final_agg::CombinePartialFinalAggregate,
+        eliminate_constant_join::EliminateConstantJoin, ensure_coop::EnsureCooperative,
         ensure_requirements::EnsureRequirements, filter_pushdown::FilterPushdown,
         hash_join_buffering::HashJoinBuffering, join_selection::JoinSelection,
         limit_pushdown::LimitPushdown, limit_pushdown_past_window::LimitPushPastWindows,
         limited_distinct_aggregation::LimitedDistinctAggregation,
         output_requirements::OutputRequirements, projection_pushdown::ProjectionPushdown,
-        pushdown_sort::PushdownSort, sanity_checker::SanityCheckPlan,
-        topk_aggregation::TopKAggregation, topk_repartition::TopKRepartition,
-        update_aggr_exprs::OptimizeAggregateOrder, window_topn::WindowTopN,
+        pushdown_sort::PushdownSort, topk_aggregation::TopKAggregation,
+        topk_repartition::TopKRepartition, update_aggr_exprs::OptimizeAggregateOrder,
+        window_topn::WindowTopN,
     },
     physical_plan::ExecutionPlan,
     prelude::SessionContext,
@@ -80,38 +81,27 @@ use crate::{
     datafusion::{
         optimizer::{
             add_sort_and_limit::AddSortAndLimitRule,
-            analyzer::{
-                remove_index_fields::RemoveIndexFieldsRule, shared_subplan::MarkSharedSubplanRule,
-            },
-            like_to_str_match::RewriteLikeToStrMatch,
-            limit_join_right_side::LimitJoinRightSide,
-            rewrite_histogram::RewriteHistogram,
-            shared_subplan::StripDivergedSharedSubplanRule,
+            analyzer::shared_subplan::MarkSharedSubplanRule,
+            like_to_str_match::RewriteLikeToStrMatch, limit_join_right_side::LimitJoinRightSide,
+            rewrite_histogram::RewriteHistogram, shared_subplan::StripDivergedSharedSubplanRule,
         },
         physical_optimizer::{
             aggregate_topk::AggregateTopkRule,
             context::{PhysicalOptimizerContext, generate_streaming_agg_rules},
             distribute_analyze::optimize_distribute_analyze,
-            eliminate_aggregate::EliminateAggregateRule,
             index_optimizer::LeaderIndexOptimizerRule,
             join_reorder::JoinReorderRule,
+            leader_scan_check::LeaderScanCheckRule,
             remote_scan::generate_remote_scan_rules,
             shared_subplan::SharedSubplanRule,
         },
+        request::Request,
     },
     sql::Sql,
 };
 
-pub fn generate_analyzer_rules(sql: &Sql) -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
-    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> =
-        vec![Arc::new(RemoveIndexFieldsRule::new(
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ORIGINAL_DATA_COL_NAME)),
-            sql.columns
-                .iter()
-                .any(|(_, columns)| columns.contains(ALL_VALUES_COL_NAME)),
-        ))];
+pub fn generate_analyzer_rules() -> Vec<Arc<dyn AnalyzerRule + Send + Sync>> {
+    let mut rules: Vec<Arc<dyn AnalyzerRule + Send + Sync>> = Vec::new();
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(MarkSharedSubplanRule::new()));
     }
@@ -187,6 +177,8 @@ pub fn generate_optimizer_rules(
     // PushDownLimit
     rules.push(Arc::new(PushDownLimit::new()));
     rules.push(Arc::new(PushDownFilter::new()));
+    // Must be before SingleDistinctToGroupBy, or min(DISTINCT x) still gets an inner dedup group by
+    rules.push(Arc::new(EliminateAggregateDistinct::new()));
     rules.push(Arc::new(SingleDistinctToGroupBy::new()));
     // The previous optimizations added expressions and projections,
     // that might benefit from the following rules
@@ -232,9 +224,10 @@ pub fn generate_physical_optimizer_rules(
 ) -> Vec<Arc<dyn PhysicalOptimizerRule + Send + Sync>> {
     let mut rules: Vec<Arc<dyn PhysicalOptimizerRule + Send + Sync>> = Vec::with_capacity(32);
 
-    // DataFusion 55.1 defaults in PhysicalOptimizer::new() order; a test guards drift on upgrade.
+    // DataFusion 56 defaults in PhysicalOptimizer::new() order; a test guards drift on upgrade.
     rules.push(Arc::new(OutputRequirements::new_add_mode()));
     rules.push(Arc::new(AggregateStatistics::new()));
+    rules.push(Arc::new(EliminateConstantJoin::new()));
     // Must be before EnsureRequirements: the chosen join mode decides the required distribution
     rules.push(Arc::new(JoinSelection::new()));
     rules.push(Arc::new(LimitedDistinctAggregation::new()));
@@ -260,9 +253,11 @@ pub fn generate_physical_optimizer_rules(
     // *********** custom rules ***********
     rules.push(Arc::new(JoinReorderRule::new()));
 
+    let mut has_remote_scan = false;
     for context in contexts.into_iter() {
         match context {
             PhysicalOptimizerContext::RemoteScan(context) => {
+                has_remote_scan = true;
                 rules.push(generate_remote_scan_rules(req, sql, context));
             }
             PhysicalOptimizerContext::AggregateTopk => {
@@ -271,7 +266,6 @@ pub fn generate_physical_optimizer_rules(
             PhysicalOptimizerContext::StreamingAggregation(context) => {
                 if let Some(context) = context {
                     rules.push(generate_streaming_agg_rules(context));
-                    rules.push(Arc::new(EliminateAggregateRule::new()));
                 }
             }
         }
@@ -285,14 +279,16 @@ pub fn generate_physical_optimizer_rules(
 
     rules.push(Arc::new(LimitPushdown::new()));
 
-    // Must be last: the shared markers are merged only after every copy is fully rewritten.
+    // Must be the last rewrite: the shared markers are merged only after every copy is rewritten.
     if config::get_config().search.feature_shared_cte_enabled {
         rules.push(Arc::new(SharedSubplanRule::new()));
     }
-    // ************************************
 
-    // Validates the final plan, so custom rules cannot break order or distribution requirements
-    rules.push(Arc::new(SanityCheckPlan::new()));
+    // Must be last: it checks the plan every rewrite above produced.
+    if has_remote_scan {
+        rules.push(Arc::new(LeaderScanCheckRule::new(req.trace_id.clone())));
+    }
+    // ************************************
 
     rules
 }
@@ -324,20 +320,6 @@ fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
             .into_iter()
             .filter(|index_field| schema.contains_field(index_field))
             .collect::<HashSet<_>>();
-        // An index shortcut on a redacted field would return its raw terms.
-        #[cfg(feature = "vectorscan")]
-        let idx_fields = {
-            use config::meta::sql::TableReferenceExt;
-            let protected = crate::datafusion::physical_optimizer::sdr_redact::protected_columns(
-                &sql.org_id,
-                stream_name.get_stream_type(sql.stream_type),
-                &stream_name.stream_name(),
-            );
-            idx_fields
-                .into_iter()
-                .filter(|field| !protected.contains(field))
-                .collect::<HashSet<_>>()
-        };
         index_fields.insert(stream_name.clone(), idx_fields);
     }
     index_fields
@@ -346,7 +328,7 @@ fn stream_index_fields(sql: &Sql) -> HashMap<TableReference, HashSet<String>> {
 #[cfg(test)]
 mod tests {
     use arrow::{
-        array::{ArrayRef, Int64Array, RecordBatch, StringArray, StructArray},
+        array::{ArrayRef, Int64Array, RecordBatch, StringArray, StringViewArray, StructArray},
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Fields, Schema};
@@ -357,27 +339,28 @@ mod tests {
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         optimizer::Optimizer,
         physical_optimizer::optimizer::PhysicalOptimizer,
+        physical_plan::displayable,
         prelude::SessionConfig,
     };
     use datafusion_proto::bytes::physical_plan_from_bytes_with_extension_codec;
 
     use super::*;
-    use crate::{
-        datafusion::{
-            context::SearchContextBuilder,
-            datasource::empty_table::NewEmptyTable,
-            distributed::{
-                codec::get_physical_extension_codec, remote_scan::remote_scan_exec::RemoteScanExec,
-            },
-            optimizer::rewrite_histogram::RewriteHistogram,
-            physical_optimizer::{
-                context::{RemoteScanContext, StreamingAggregationContext},
-                remote_scan::RemoteScanRule,
-            },
-            physical_plan::streaming_aggs_exec::registry,
-            udf::time::histogram,
+    use crate::datafusion::{
+        context::SearchContextBuilder,
+        datasource::empty_table::NewEmptyTable,
+        distributed::{
+            codec::get_physical_extension_codec, remote_scan::remote_scan_exec::RemoteScanExec,
         },
-        sql::visitor::streaming_aggregate::matches_streaming_aggregate_pattern,
+        optimizer::rewrite_histogram::RewriteHistogram,
+        physical_optimizer::{
+            context::RemoteScanContext, remote_scan::RemoteScanRule,
+            stream_aggregate::cache_point::tests::plan_cache_point,
+        },
+        physical_plan::streaming_aggs_exec::{
+            exec::StreamingAggsExec,
+            state::{SliceSource, StreamingAggsSlice, StreamingAggsState, WindowFile},
+        },
+        udf::time::histogram,
     };
 
     const MINUTE_MICROS: i64 = 60_000_000;
@@ -403,6 +386,7 @@ mod tests {
         "eliminate_outer_join",
         "push_down_limit",
         "push_down_filter",
+        "eliminate_aggregate_distinct",
         "single_distinct_aggregation_to_group_by",
         "eliminate_group_by_constant",
         "common_sub_expression_eliminate",
@@ -421,7 +405,6 @@ mod tests {
             org_id: "default".to_string(),
             stream_type: StreamType::Logs,
             stream_names: vec![],
-            has_match_all: false,
             equal_items: Default::default(),
             columns: Default::default(),
             aliases: vec![],
@@ -429,13 +412,12 @@ mod tests {
             limit: 100,
             offset: 0,
             time_range: (0, 0),
-            group_by: vec![],
             order_by: vec![],
             histogram_interval: None,
             timezone: None,
             histogram_offset: Some(0),
             sorted_by_time: false,
-            sampling_config: None,
+            raw_streams: Default::default(),
         }
     }
 
@@ -700,11 +682,9 @@ mod tests {
         let upstream = PhysicalOptimizer::new()
             .rules
             .iter()
-            .filter(|rule| rule.name() != "SanityCheckPlan")
             .map(|rule| format!("{rule:?}"))
             .collect::<Vec<_>>();
         let rules = generate_physical_optimizer_rules(&Request::default(), &test_sql(), vec![]);
-        assert_eq!(rules.last().unwrap().name(), "SanityCheckPlan");
         // Debug, not name(): both OutputRequirements modes share one name.
         let ours = rules[..upstream.len()]
             .iter()
@@ -736,7 +716,7 @@ mod tests {
             Arc::new(schema),
             vec![
                 Arc::new(Int64Array::from(vec![1, 2, 3])) as ArrayRef,
-                Arc::new(arrow::array::StringViewArray::from_iter([
+                Arc::new(StringViewArray::from_iter([
                     Some("auth-gw"),
                     Some("billing"),
                     None,
@@ -810,6 +790,7 @@ mod tests {
         let mut expected = vec![
             "OutputRequirements",
             "aggregate_statistics",
+            "EliminateConstantJoin",
             "join_selection",
             "LimitedDistinctAggregation",
             "FilterPushdown",
@@ -837,7 +818,7 @@ mod tests {
         if config::get_config().search.feature_shared_cte_enabled {
             expected.push("SharedSubplanRule");
         }
-        expected.push("SanityCheckPlan");
+        expected.push("LeaderScanCheckRule");
         let actual = ctx
             .state()
             .physical_optimizers()
@@ -847,18 +828,34 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
-    async fn plan_with_every_rule(
-        sql: &str,
-        is_leader: bool,
-        streaming: bool,
-        use_index: bool,
-    ) -> Result<Arc<dyn ExecutionPlan>> {
-        let schema = Arc::new(Schema::new(vec![
+    fn every_rule_schema() -> Arc<Schema> {
+        Arc::new(Schema::new(vec![
             Field::new("_timestamp", DataType::Int64, false),
             Field::new("k8s_cluster", DataType::Utf8, true),
             Field::new("event_name", DataType::Utf8, true),
             Field::new("value", DataType::Int64, true),
-        ]));
+        ]))
+    }
+
+    // Plans the query as the partition admission does, without the remote scan rules.
+    async fn admits_streaming_aggregate(sql: &str) -> bool {
+        let ctx = SearchContextBuilder::new()
+            .build(&Request::default(), &Arc::new(test_sql()))
+            .await
+            .unwrap();
+        let partitions = ctx.state().config().target_partitions();
+        let table = NewEmptyTable::new("t", every_rule_schema()).with_partitions(partitions);
+        ctx.register_table("t", Arc::new(table)).unwrap();
+        plan_cache_point(&ctx, sql).await.is_some()
+    }
+
+    async fn plan_with_every_rule(
+        sql: &str,
+        is_leader: bool,
+        source: Option<SliceSource>,
+        use_index: bool,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        let schema = every_rule_schema();
         let nodes = (0..3)
             .map(|_| {
                 Arc::new(config::meta::cluster::Node::default())
@@ -867,18 +864,22 @@ mod tests {
             .collect();
         let mut partitioned_file_lists = hashbrown::HashMap::new();
         partitioned_file_lists.insert(TableReference::from("t"), vec![]);
-        registry::init_cache("plan_with_every_rule", 0, 1, "plan_with_every_rule", 60);
-        let streaming = streaming.then(|| StreamingAggregationContext {
-            streaming_id: "plan_with_every_rule".to_string(),
-            start_time: 0,
-            end_time: 1,
-            is_complete_cache_hit: Arc::new(parking_lot::Mutex::new(false)),
-            overwrite_cache: false,
+        let streaming_aggs = source.map(|source| {
+            let id = "plan_with_every_rule".to_string();
+            StreamingAggsSlice {
+                state: Arc::new(StreamingAggsState::new(id, String::new(), None, false)),
+                range: [0, 1],
+                source,
+                slice_only: false,
+            }
         });
         let req = Request {
             use_index,
+            time_range: Some((0, 1)),
+            streaming_aggs,
             ..Request::default()
         };
+        let streaming = req.streaming_aggs.clone();
         let sorted_by_time = !config::utils::sql::is_complex_query(sql).unwrap();
         let meta = Sql {
             limit: 21,
@@ -1004,6 +1005,17 @@ mod tests {
                     ORDER BY _timestamp DESC LIMIT 21",
                 false,
             ),
+            (
+                "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name",
+                true,
+            ),
+            (
+                "WITH s AS (SELECT histogram(_timestamp, '1 day') AS day, k8s_cluster, \
+                    count(*) AS c FROM t WHERE event_name = 'x' GROUP BY day, k8s_cluster \
+                    HAVING count(*) > 40) \
+                    SELECT day, count(k8s_cluster) FROM s GROUP BY day ORDER BY day DESC",
+                true,
+            ),
             // A CTE read twice goes through SharedSubplanRule
             (
                 "WITH c AS (SELECT event_name FROM t WHERE value > 1) \
@@ -1011,20 +1023,32 @@ mod tests {
                     ORDER BY a.event_name LIMIT 21",
                 false,
             ),
+            // AI budget spend: the constant key is the secondary sort and there is no LIMIT
+            (
+                "SELECT event_name, SUM(value) AS total FROM t WHERE event_name = '500' \
+                    GROUP BY event_name ORDER BY total DESC, event_name",
+                true,
+            ),
         ];
+        let miss = SliceSource::Run(WindowFile::Skip);
+        let complete_hit = SliceSource::Cached(vec![]);
         let mut failures = vec![];
         for (sql, streamable) in queries {
-            // Mirrors is_streaming_aggregate, so a plan production never builds is not tested
-            let gate = config::utils::sql::is_simple_aggregate_query(sql).unwrap()
-                || matches_streaming_aggregate_pattern(sql).unwrap();
-            assert_eq!(gate, streamable, "{sql}");
+            // Mirrors the partition admission, so a plan production never builds is not tested
+            assert_eq!(admits_streaming_aggregate(sql).await, streamable, "{sql}");
+            let sources = if streamable {
+                vec![None, Some(miss.clone()), Some(complete_hit.clone())]
+            } else {
+                vec![None]
+            };
             for is_leader in [false, true] {
-                for streaming in [false, streamable] {
+                for source in &sources {
                     for use_index in [false, true] {
-                        let plan = plan_with_every_rule(sql, is_leader, streaming, use_index).await;
+                        let plan =
+                            plan_with_every_rule(sql, is_leader, source.clone(), use_index).await;
                         if let Err(e) = plan {
                             failures.push(format!(
-                                "leader={is_leader} streaming={streaming} index={use_index}: {sql}\n{e}"
+                                "leader={is_leader} streaming={source:?} index={use_index}: {sql}\n{e}"
                             ));
                         }
                     }
@@ -1032,5 +1056,29 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    }
+
+    #[tokio::test]
+    async fn test_single_node_caches_streaming_aggregate_above_the_remote_scan() {
+        let sql = "SELECT event_name, count(*) AS c FROM t WHERE value > 1 GROUP BY event_name";
+        let source = Some(SliceSource::Run(WindowFile::Skip));
+        let plan = plan_with_every_rule(sql, false, source, false)
+            .await
+            .unwrap();
+
+        let mut cache_point_on_leader = false;
+        plan.apply(|node| {
+            if node.downcast_ref::<RemoteScanExec>().is_some() {
+                return Ok(TreeNodeRecursion::Jump);
+            }
+            cache_point_on_leader |= node.downcast_ref::<StreamingAggsExec>().is_some();
+            Ok(TreeNodeRecursion::Continue)
+        })
+        .unwrap();
+        assert!(
+            cache_point_on_leader,
+            "{}",
+            displayable(plan.as_ref()).indent(false)
+        );
     }
 }

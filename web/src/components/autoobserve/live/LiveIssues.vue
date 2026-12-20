@@ -158,14 +158,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span class="text-text-secondary tabular-nums">· {{ sectionRows.length }}</span>
       </p>
     </template>
-    <template #cell-id="{ row }">
-      <span
-        class="text-text-body font-mono text-xs whitespace-nowrap tabular-nums"
-        :title="row.id"
-        data-test="autoobserve-live-issues-id"
-        >{{ row.shortId }}</span
-      >
-    </template>
     <template #cell-incident="{ row }">
       <!-- The padding sits outside the clamp, which would otherwise show the top of line three in it. -->
       <div class="flex min-w-0 flex-col gap-1 py-1.5 whitespace-normal">
@@ -411,7 +403,6 @@ import {
   issueCause,
   issueEndUs,
   issueMeta,
-  issueShortId,
   issueStreams,
   type IssueStreamInfo,
   type LiveIssueTab,
@@ -423,7 +414,6 @@ type StatusFilter = "open" | "resolved" | "all";
 
 interface IssueRow {
   id: string;
-  shortId: string;
   item: AutoObserveIncidentItem;
   sentence: I18nText;
   meta: I18nText[];
@@ -551,7 +541,6 @@ const all = computed<IssueRow[]>(() =>
     const cause = issueCause(t, zone.value, item, issues.now.value);
     return {
       id: item.incident.id,
-      shortId: issueShortId(item.incident.id),
       item,
       sentence,
       meta: issueMeta(t, zone.value, item, issues.now.value),
@@ -674,7 +663,6 @@ const closeIncident = () => {
 };
 
 const columns = computed<OTableColumnDef<IssueRow>[]>(() => [
-  { id: "id", header: t("autoobserve.issueLive.columns.id"), accessorKey: "shortId", size: 96 },
   {
     id: "incident",
     header: copy.value.colIncident,

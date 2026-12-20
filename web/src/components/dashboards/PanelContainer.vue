@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :data-test-panel-id="props.data.id"
     :data-test-panel-title="props.data.title"
     :data-panel-type="props.data.type"
+    data-assistant-source-scope=""
   >
     <div
       :class="{
@@ -356,6 +357,51 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <OTooltip :content="refreshTooltip" />
         </OButton>
+        <ODropdown
+          v-if="assistantMenuItemsShown || exploreMenuItemsShown"
+          side="bottom"
+          align="end"
+        >
+          <template #trigger>
+            <OButton
+              variant="ghost"
+              size="icon"
+              :aria-label="
+                exploreMenuItemsShown
+                  ? t('dashboard.moreActions')
+                  : t('assistant.entry.panelActions')
+              "
+              :data-test="
+                exploreMenuItemsShown
+                  ? 'panel-explore-actions-btn'
+                  : `dashboard-panel-${props.data.title}-ai-menu`
+              "
+            >
+              <OIcon name="more-vert" size="sm" />
+            </OButton>
+          </template>
+          <template v-if="assistantMenuItemsShown">
+            <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
+            <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
+          </template>
+          <ODropdownSeparator v-if="assistantMenuItemsShown && exploreMenuItemsShown" />
+          <template v-if="exploreMenuItemsShown">
+            <ODropdownItem
+              data-test="panel-explore-create-alert"
+              icon-left="shield-alert-outline"
+              @select="$emit('exploreCreateAlert', props.data)"
+            >
+              {{ t("dashboard.panelContainer.exploreCreateAlert") }}
+            </ODropdownItem>
+            <ODropdownItem
+              data-test="panel-explore-add-to-dashboard"
+              icon-left="dashboard"
+              @select="$emit('exploreAddToDashboard', props.data)"
+            >
+              {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
+            </ODropdownItem>
+          </template>
+        </ODropdown>
         <!-- simplifiedPanelView panels are ephemeral (Insights / Drill down): delete without a confirm -->
         <OButton
           v-if="!viewOnly && simplifiedPanelView"
@@ -369,41 +415,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip side="bottom" :content="t('panel.deletePanel')" />
         </OButton>
 
-        <!-- Only in viewOnly, so it can never sit beside the panel's own Create alert. -->
-        <ODropdown v-if="viewOnly && exploreActions" side="bottom" align="end">
-          <template #trigger>
-            <OButton
-              :aria-label="t('dashboard.moreActions')"
-              variant="ghost"
-              size="icon"
-              data-test="panel-explore-actions-btn"
-            >
-              <OIcon name="more-vert" size="sm" />
-            </OButton>
-          </template>
-          <ODropdownItem
-            data-test="panel-explore-create-alert"
-            icon-left="shield-alert-outline"
-            @select="$emit('exploreCreateAlert', props.data)"
-          >
-            {{ t("dashboard.panelContainer.exploreCreateAlert") }}
-          </ODropdownItem>
-          <ODropdownItem
-            data-test="panel-explore-add-to-dashboard"
-            icon-left="dashboard"
-            @select="$emit('exploreAddToDashboard', props.data)"
-          >
-            {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
-          </ODropdownItem>
-        </ODropdown>
         <!-- Dropdown menu (shown when simplifiedPanelView is false) -->
-        <ODropdown side="bottom" align="end" v-if="!viewOnly && !simplifiedPanelView">
+        <ODropdown side="bottom" align="end" fit-viewport v-if="!viewOnly && !simplifiedPanelView">
           <template #trigger>
             <OButton
               :aria-label="
                 showDraftDot
-                  ? t('dashboard.panelDraft.panelActionsDot')
-                  : t('dashboard.moreActions')
+                  ? t('dashboard.panelDraft.panelActionsDot', { title: menuTitle })
+                  : t('dashboard.panelContainer.actionsFor', { title: menuTitle })
               "
               variant="ghost"
               size="icon"
@@ -418,6 +437,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </OButton>
           </template>
+          <template v-if="aiMenuShown">
+            <ODropdownSub
+              align-first-item
+              :text-value="t('brand.askAutobot')"
+              data-test="dashboard-panel-ask-autobot-submenu"
+            >
+              <template #icon-left><AssistantSpark :size="16" /></template>
+              <template #trigger>{{ t("brand.askAutobot") }}</template>
+              <template #icon-right
+                ><OIcon name="chevron-right" size="sm" class="ms-auto"
+              /></template>
+              <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
+              <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
+            </ODropdownSub>
+            <ODropdownSeparator compact />
+          </template>
           <ODropdownItem
             v-if="!simplifiedPanelView && !isLayoutEditing"
             data-test="dashboard-edit-panel"
@@ -425,7 +460,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             shortcut-id="panelEdit"
           >
             <template #icon-left><OIcon name="edit" size="sm" /></template>
-            {{ t("panel.editPanel") }}
+            {{ t("dashboard.panelContainer.editPanel") }}
             <template v-if="showDraftDot" #icon-right>
               <OTooltip :content="t('dashboard.panelDraft.panelDot')" side="right">
                 <span
@@ -436,16 +471,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </OTooltip>
             </template>
-          </ODropdownItem>
-          <ODropdownItem
-            v-if="showDataViewToggle && !isLayoutEditing"
-            data-test="dashboard-panel-data-view-toggle"
-            @select="previewView = isDataView ? 'chart' : 'data'"
-          >
-            <template #icon-left
-              ><OIcon :name="isDataView ? 'show-chart' : 'table-chart'" size="sm"
-            /></template>
-            {{ isDataView ? t("panel.showChart") : t("panel.showRawData") }}
           </ODropdownItem>
           <ODropdownItem
             v-if="!simplifiedPanelView && layoutMode !== 'view'"
@@ -467,6 +492,106 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("panel.duplicate") }}
             </ODropdownItem>
             <ODropdownItem
+              v-if="!simplifiedPanelView"
+              data-test="dashboard-move-to-another-panel"
+              @select="onPanelModifyClick('MovePanel')"
+            >
+              <template #icon-left><OIcon name="drive-file-move" size="sm" /></template>
+              {{ t("panel.moveToAnotherTab") }}
+            </ODropdownItem>
+            <ODropdownSeparator compact />
+            <ODropdownItem
+              v-if="!simplifiedPanelView"
+              data-test="dashboard-refresh-without-cache"
+              @select="onPanelModifyClick('Refresh')"
+              icon-left="cached"
+            >
+              {{ t("dashboard.panelContainer.refreshCacheReload") }}
+            </ODropdownItem>
+            <template v-if="showDataViewToggle || (metaData && metaData.queries?.length > 0)">
+              <ODropdownSeparator compact />
+              <ODropdownItem
+                v-if="showDataViewToggle"
+                data-test="dashboard-panel-data-view-toggle"
+                @select="previewView = isDataView ? 'chart' : 'data'"
+              >
+                <template #icon-left
+                  ><OIcon :name="isDataView ? 'show-chart' : 'table-chart'" size="sm"
+                /></template>
+                {{ isDataView ? t("panel.showChart") : t("panel.showRawData") }}
+              </ODropdownItem>
+              <ODropdownItem
+                v-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
+                data-test="dashboard-query-inspector-panel"
+                @select="showViewPanel = true"
+                shortcut-id="panelQueryInspector"
+              >
+                <template #icon-left><OIcon name="manage-search" size="sm" /></template>
+                {{ t("panel.queryInspector") }}
+              </ODropdownItem>
+              <ODropdownItem
+                v-if="
+                  !simplifiedPanelView && metaData && metaData.queries?.length > 0 && goToLogsLocked
+                "
+                disabled
+                focusable-unavailable
+                icon-left="lock"
+                :description="goToLogsLockedReason"
+                data-test="dashboard-move-to-logs-module"
+              >
+                {{ t("panel.goToLogs") }}
+              </ODropdownItem>
+              <ODropdownItem
+                v-else-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
+                :disabled="props.data.queryType != 'sql'"
+                data-test="dashboard-move-to-logs-module"
+                @select="onLogPanel"
+                icon-left="search"
+              >
+                {{ t("panel.goToLogs") }}
+              </ODropdownItem>
+              <!-- Alert creation is shared platform machinery: this contributes the
+                 panel's state through a pure adapter and the action owns the rest
+                 (label, confirm dialog, transport). See CreateAlertAction.vue. -->
+              <CreateAlertAction
+                v-if="!simplifiedPanelView && canCreateAlert"
+                variant="menu-item"
+                source="panel"
+                :build="buildPanelAlertPrefill"
+                :disabled-reason="alertDisabledReason"
+                data-test="dashboard-create-alert-from-panel"
+              />
+            </template>
+            <template v-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0">
+              <ODropdownSeparator compact />
+              <ODropdownSub
+                align-first-item
+                :text-value="t('common.download')"
+                data-test="dashboard-panel-download-submenu"
+              >
+                <template #icon-left><OIcon name="file-download" size="sm" /></template>
+                <template #trigger>{{ t("common.download") }}</template>
+                <template #icon-right
+                  ><OIcon name="chevron-right" size="sm" class="ms-auto"
+                /></template>
+                <ODropdownItem
+                  data-test="dashboard-panel-download-as-csv-btn"
+                  @select="PanleSchemaRendererRef?.downloadDataAsCSV(panelFileName)"
+                >
+                  <template #icon-left><OIcon name="file-download" size="sm" /></template>
+                  {{ raw("CSV") }}
+                </ODropdownItem>
+                <ODropdownItem
+                  data-test="dashboard-panel-download-as-json-btn"
+                  @select="PanleSchemaRendererRef?.downloadDataAsJSON(panelFileName)"
+                >
+                  <template #icon-left><OIcon name="data-object" size="sm" /></template>
+                  {{ raw("JSON") }}
+                </ODropdownItem>
+              </ODropdownSub>
+            </template>
+            <ODropdownSeparator compact />
+            <ODropdownItem
               data-test="dashboard-delete-panel"
               @select="onPanelModifyClick('DeletePanel')"
               shortcut-id="panelDelete"
@@ -476,79 +601,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               /></template>
               {{ t("panel.deletePanel") }}
             </ODropdownItem>
-            <ODropdownItem
-              v-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
-              data-test="dashboard-query-inspector-panel"
-              @select="showViewPanel = true"
-              shortcut-id="panelQueryInspector"
-            >
-              <template #icon-left><OIcon name="manage-search" size="sm" /></template>
-              {{ t("panel.queryInspector") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
-              data-test="dashboard-panel-download-as-csv-btn"
-              @select="PanleSchemaRendererRef?.downloadDataAsCSV(panelFileName)"
-            >
-              <template #icon-left><OIcon name="file-download" size="sm" /></template>
-              {{ t("panel.downloadAsCSV") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
-              data-test="dashboard-panel-download-as-json-btn"
-              @select="PanleSchemaRendererRef?.downloadDataAsJSON(panelFileName)"
-            >
-              <template #icon-left><OIcon name="data-object" size="sm" /></template>
-              {{ t("panel.downloadAsJSON") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-if="
-                !simplifiedPanelView && metaData && metaData.queries?.length > 0 && goToLogsLocked
-              "
-              disabled
-              focusable-unavailable
-              icon-left="lock"
-              :description="goToLogsLockedReason"
-              data-test="dashboard-move-to-logs-module"
-            >
-              {{ t("panel.goToLogs") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-else-if="!simplifiedPanelView && metaData && metaData.queries?.length > 0"
-              :disabled="props.data.queryType != 'sql'"
-              data-test="dashboard-move-to-logs-module"
-              @select="onLogPanel"
-              icon-left="search"
-            >
-              {{ t("panel.goToLogs") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-if="!simplifiedPanelView"
-              data-test="dashboard-refresh-without-cache"
-              @select="onPanelModifyClick('Refresh')"
-              icon-left="cached"
-            >
-              {{ t("dashboard.panelContainer.refreshCacheReload") }}
-            </ODropdownItem>
-            <ODropdownItem
-              v-if="!simplifiedPanelView"
-              data-test="dashboard-move-to-another-panel"
-              @select="onPanelModifyClick('MovePanel')"
-            >
-              <template #icon-left><OIcon name="drive-file-move" size="sm" /></template>
-              {{ t("panel.moveToAnotherTab") }}
-            </ODropdownItem>
-            <!-- Alert creation is shared platform machinery: this contributes the
-                 panel's state through a pure adapter and the action owns the rest
-                 (label, confirm dialog, transport). See CreateAlertAction.vue. -->
-            <CreateAlertAction
-              v-if="!simplifiedPanelView && canCreateAlert"
-              variant="menu-item"
-              source="panel"
-              :build="buildPanelAlertPrefill"
-              :disabled-reason="alertDisabledReason"
-              data-test="dashboard-create-alert-from-panel"
-            />
           </template>
         </ODropdown>
       </PanelBar>
@@ -598,6 +650,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @region-join-update="handleRegionJoinUpdate"
         @sankey-notice-update="handleSankeyNoticeUpdate"
         @treemap-notice-update="handleTreemapNoticeUpdate"
+        @funnel-notice-update="handleFunnelNoticeUpdate"
+        @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
+        @boxplot-notice-update="handleBoxplotNoticeUpdate"
+        @hostmap-notice-update="handleHostmapNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -614,11 +670,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="PanleSchemaRendererRef"
         :allowAnnotationsAdd="!props.injectedPanelData"
         :allowDrilldown="!props.injectedPanelData"
+        :allowPointExplore="!!props.allowPointExplore"
+        :autoTooltipTimeFormat="!!props.autoTooltipTimeFormat"
         :allowAlertCreation="allowAlertCreation"
         @show-legends="showLegendsDialog = true"
         :showLegendsButton="props.showLegendsButton"
         @series-data-update="onCuratedSeriesData"
-        @send-to-ai-chat="(value, append) => $emit('sendToAiChat', value, append)"
       ></PanelSchemaRenderer>
       <PanelDataView
         v-if="showDataOverlay"
@@ -718,6 +775,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import useBreakpoint from "@/composables/useBreakpoint";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
+import { panelBuild } from "@/components/dashboards/panelDoors";
+import { useAssistantGate } from "@/composables/assistant/pure";
 import {
   defineComponent,
   ref,
@@ -750,6 +810,8 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
+import ODropdownSub from "@/lib/overlay/Dropdown/ODropdownSub.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { isEqual } from "lodash-es";
@@ -811,7 +873,6 @@ export default defineComponent({
     "onEditLayout",
     "update:runId",
     "contextmenu",
-    "sendToAiChat",
     "exploreCreateAlert",
     "exploreAddToDashboard",
   ],
@@ -834,6 +895,8 @@ export default defineComponent({
     "dashboardName",
     "folderName",
     "allowAlertCreation",
+    "allowPointExplore",
+    "autoTooltipTimeFormat",
     "panelVariablesConfig",
     "simplifiedPanelView",
     "shouldRefreshWithoutCache",
@@ -845,6 +908,12 @@ export default defineComponent({
     "exploreActions",
   ],
   components: {
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
+    AssistantSpark: defineAsyncComponent(
+      () => import("@/components/ai-assistant/common/AssistantSpark.vue"),
+    ),
     OTag,
     OBadge,
     OSkeleton,
@@ -859,6 +928,8 @@ export default defineComponent({
     OIcon,
     ODropdown,
     ODropdownItem,
+    ODropdownSeparator,
+    ODropdownSub,
     OTooltip,
     OTruncatedText,
     CreateAlertAction,
@@ -878,12 +949,42 @@ export default defineComponent({
       context: () => ({ tabId: props.tabId, panelId: props.data?.id }),
     });
     const panelFileName = computed(() => toPanelFileName(panelTitle.value));
+    // Every panel has a ⋮, so its name carries the title a screen reader tells them apart by.
+    const menuTitle = computed(() => panelTitle.value.trim() || t("panel.namePlaceholder"));
     // A runtime stamp from embedding pages (the traces Rate unit); stored dashboards never carry it.
     const titleMeta = computed(() => props.data?.config?.title_meta as string | undefined);
     // The header-end info button is hidden in the simplified view, so its description sits by the title.
     const showInlineDescription = computed(
       () => !!props.simplifiedPanelView && !props.viewOnly && !!props.data?.description,
     );
+
+    // Panel doors work in every host, view-only included: a viewer can still ask.
+    const loadedOrg = useLoadedOrg(
+      () => props.data,
+      () => store.state.selectedOrganization?.identifier ?? "",
+    );
+    const panelDoor = (verb: "explain" | "add_to_chat") => ({
+      verb,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "panel" as const,
+      label: t(verb === "explain" ? "assistant.entry.explainPanel" : "assistant.entry.addPanel"),
+      tooltip: t(
+        verb === "explain" ? "assistant.entry.tooltip.explainPanel" : "assistant.entry.tooltip.add",
+      ),
+      dataTest:
+        verb === "explain" ? ("ai-entry-panel-explain" as const) : ("ai-entry-panel-add" as const),
+      objectKey: `${props.dashboardId ?? ""}:${String(props.data?.id ?? "")}`,
+      build: panelBuild(() => ({
+        org: store.state.selectedOrganization?.identifier ?? "",
+        dashboardId: props.dashboardId,
+        dashboardTitle: props.dashboardName,
+        panel: props.data,
+        time: props.selectedTimeDate,
+        variables: props.variablesData,
+        timeZone: store.state.timezone || "UTC",
+      })),
+    });
     // Curated pages stamp this; stored dashboards never carry it, so the badge
     // and the body dimming are both invisible outside them (§6.3).
     const curatedBadge = computed(
@@ -1034,6 +1135,10 @@ export default defineComponent({
       seriesLimit,
       sankeyNotice,
       treemapNotice,
+      funnelNotice,
+      flameGraphNotice,
+      boxplotNotice,
+      hostmapNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1042,6 +1147,10 @@ export default defineComponent({
       handleRegionJoinUpdate,
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
+      handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
+      handleBoxplotNoticeUpdate,
+      handleHostmapNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1133,6 +1242,14 @@ export default defineComponent({
         !!sankeyNotice.value?.returnLinks ||
         !!sankeyNotice.value?.skippedRows ||
         !!treemapNotice.value?.skippedRows ||
+        !!treemapNotice.value?.ignoredQueries ||
+        !!funnelNotice.value?.skippedRows ||
+        !!funnelNotice.value?.ignoredQueries ||
+        !!flameGraphNotice.value?.skippedRows ||
+        !!flameGraphNotice.value?.ignoredQueries ||
+        (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
+        (!!boxplotNotice.value?.capped && boxplotNotice.value.rawRows > 0) ||
+        !!hostmapNotice.value?.unmappedText ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1145,6 +1262,16 @@ export default defineComponent({
       if (isCurrentlyHoveredPanel.value || isMobile.value) return narrowHide;
       return `invisible pointer-events-none ${narrowHide}`.trim();
     });
+    // Assistant items leave the view-only menu when the doors would hide.
+    const assistantGate = useAssistantGate();
+    const aiMenuShown = computed(
+      () => !["loading", "not_entitled", "not_configured"].includes(assistantGate.value),
+    );
+    const assistantMenuItemsShown = computed(
+      () => (props.viewOnly || props.simplifiedPanelView) && aiMenuShown.value,
+    );
+    // Only in viewOnly, so it can never sit beside the panel's own Create alert.
+    const exploreMenuItemsShown = computed(() => props.viewOnly && props.exploreActions);
 
     //for edit panel
     const onEditPanel = (data: any, focus?: PanelEditorFocusTarget) => {
@@ -1328,6 +1455,7 @@ export default defineComponent({
           panelData,
           route.query.folder ?? "default",
           route.query.tab ?? data.panels[0]?.tabId,
+          { variableNames: [], newPanelId: panelId, sourcePanelId: data.id },
         );
 
         // Show a success notification.
@@ -1618,6 +1746,10 @@ export default defineComponent({
     });
 
     return {
+      panelDoor,
+      aiMenuShown,
+      assistantMenuItemsShown,
+      exploreMenuItemsShown,
       props,
       goToLogsLocked,
       goToLogsLockedReason,
@@ -1643,6 +1775,7 @@ export default defineComponent({
       titleMeta,
       showInlineDescription,
       panelFileName,
+      menuTitle,
       alertDisabledReason,
       canCreateAlert,
       onEditPanel,
@@ -1686,6 +1819,7 @@ export default defineComponent({
       isPartialData,
       handleIsPartialDataUpdate,
       t,
+      raw,
       showLegendsDialog,
       currentPanelData,
       outlinedRunningWithErrors: "running-with-errors",
@@ -1709,6 +1843,10 @@ export default defineComponent({
       handleRegionJoinUpdate,
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
+      handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
+      handleBoxplotNoticeUpdate,
+      handleHostmapNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

@@ -32,6 +32,7 @@ import analytics from "@/services/product_analytics";
 // Mock commons utility
 vi.mock("@/utils/commons", () => ({
   getAllDashboards: vi.fn().mockResolvedValue([]),
+  getFoldersList: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock notifications
@@ -49,10 +50,12 @@ vi.mock("@/utils/dashboard/convertDashboardSchemaVersion", () => ({
   convertDashboardSchemaVersion: vi.fn((data) => data),
 }));
 
+import { FAVORITES_FOLDER_ID } from "@/composables/useFavoriteDashboards";
 import AddDashboard from "@/components/dashboards/AddDashboard.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import dashboardService from "@/services/dashboards";
+import { getAllDashboards, getFoldersList } from "@/utils/commons";
 
 describe("AddDashboard", () => {
   let wrapper: any;
@@ -97,7 +100,7 @@ describe("AddDashboard", () => {
           SelectFolderDropdown: {
             name: "SelectFolderDropdown",
             template: '<div data-test="folder-dropdown"></div>',
-            props: ["activeFolderId"],
+            props: ["activeFolderId", "loading"],
             emits: ["folder-selected"],
           },
         },
@@ -262,6 +265,21 @@ describe("AddDashboard", () => {
       expect(payload).toEqual(["new-dashboard-1", "default"]);
     });
 
+    it("creates and opens the dashboard in the default folder when created from Favorites", async () => {
+      wrapper = createWrapper({ activeFolderId: FAVORITES_FOLDER_ID });
+
+      await wrapper.vm.onSubmit({ name: "From favorites", description: "" });
+      await flushPromises();
+
+      expect(dashboardService.create).toHaveBeenCalledWith(
+        "test-org",
+        expect.objectContaining({ title: "From favorites" }),
+        "default",
+      );
+      expect(getAllDashboards).toHaveBeenCalledWith(store, "default", true);
+      expect(wrapper.emitted("updated")![0]).toEqual(["new-dashboard-1", "default"]);
+    });
+
     it("should show a positive notification on success", async () => {
       wrapper = createWrapper();
 
@@ -290,6 +308,110 @@ describe("AddDashboard", () => {
         expect.any(Object),
         "folder-1",
       );
+    });
+
+    describe("opened before the folder list has loaded", () => {
+      const folders = [
+        { folderId: "default", name: "Default" },
+        { folderId: "folder-1", name: "Folder 1" },
+      ];
+      beforeEach(() => {
+        store.state.organizationData = { folders: [] };
+      });
+
+      it("shows the page's folder once the list arrives", async () => {
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+        expect(wrapper.vm.selectedFolder.value).toBe("default");
+
+        store.state.organizationData.folders = folders;
+        await flushPromises();
+
+        expect(wrapper.vm.selectedFolder).toEqual({ label: "Folder 1", value: "folder-1" });
+        expect(
+          wrapper.findComponent({ name: "SelectFolderDropdown" }).props("activeFolderId"),
+        ).toBe("folder-1");
+      });
+
+      it("saves into the page's folder when Save comes before the list", async () => {
+        vi.mocked(getFoldersList).mockImplementationOnce(async () => {
+          store.state.organizationData.folders = folders;
+        });
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+
+        await wrapper.vm.onSubmit({ name: "Early", description: "" });
+        await flushPromises();
+
+        expect(getFoldersList).toHaveBeenCalledWith(store);
+        expect(dashboardService.create).toHaveBeenCalledWith(
+          "test-org",
+          expect.objectContaining({ title: "Early" }),
+          "folder-1",
+        );
+      });
+
+      it("shows the folder picker as loading until the list arrives", async () => {
+        let land!: () => void;
+        vi.mocked(getFoldersList).mockImplementationOnce(
+          () => new Promise<void>((resolve) => (land = resolve)),
+        );
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+        const picker = wrapper.findComponent({ name: "SelectFolderDropdown" });
+        expect(picker.props("loading")).toBe(true);
+
+        store.state.organizationData.folders = folders;
+        land();
+        await flushPromises();
+
+        expect(picker.props("loading")).toBe(false);
+      });
+
+      it("still saves, into the folder shown, when the folder list fails to load", async () => {
+        vi.mocked(getFoldersList).mockRejectedValueOnce(new Error("offline"));
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+
+        await wrapper.vm.onSubmit({ name: "Offline", description: "" });
+        await flushPromises();
+
+        expect(wrapper.findComponent({ name: "SelectFolderDropdown" }).props("loading")).toBe(
+          false,
+        );
+        expect(dashboardService.create).toHaveBeenCalledWith(
+          "test-org",
+          expect.objectContaining({ title: "Offline" }),
+          "default",
+        );
+      });
+
+      it("drops the save when the dialog closes while the folder list loads", async () => {
+        let land!: () => void;
+        vi.mocked(getFoldersList).mockImplementationOnce(
+          () => new Promise<void>((resolve) => (land = resolve)),
+        );
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+
+        const saving = wrapper.vm.onSubmit({ name: "Closed", description: "" });
+        wrapper.unmount();
+        wrapper = null;
+        store.state.organizationData.folders = folders;
+        land();
+        await saving;
+        await flushPromises();
+
+        expect(dashboardService.create).not.toHaveBeenCalled();
+      });
+
+      it("keeps a folder the user picked when the list changes later", async () => {
+        store.state.organizationData.folders = folders;
+        wrapper = createWrapper({ activeFolderId: "folder-1" });
+        await wrapper
+          .findComponent({ name: "SelectFolderDropdown" })
+          .vm.$emit("folder-selected", { label: "Default", value: "default" });
+
+        store.state.organizationData.folders = [...folders];
+        await flushPromises();
+
+        expect(wrapper.vm.selectedFolder.value).toBe("default");
+      });
     });
 
     it("does not create when the name is empty (schema blocks submit)", async () => {

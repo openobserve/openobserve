@@ -40,6 +40,8 @@ export interface InlineEditProps {
   disabled?: boolean;
   /** Renders the value as plain text with no edit affordance at all. */
   readonly?: boolean;
+  /** Draws the pencil beside the value; off where the hover box alone says the title is editable. @default true */
+  showIcon?: boolean;
   /** Invalid state — red border while editing, red value in display mode. */
   error?: boolean;
   /** Message rendered below the control (absolutely, so the header never reflows). */

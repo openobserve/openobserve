@@ -245,9 +245,8 @@ pub async fn save_in(
                 if endpoint.url.is_empty() {
                     return Err(DestinationError::EmptyUrl);
                 }
-                // SSRF protection: validate the URL (incl. DNS resolution) before
-                // persisting so the alert fire path can't be tricked into reading
-                // internal services via a destination saved with a malicious URL.
+                // Validate the URL (incl. DNS) before saving, so a fire never reaches an
+                // internal service through a destination saved with a malicious URL.
                 if let Err(e) =
                     common::utils::ssrf_guard::SsrfGuard::validate_destination_url_with_config_async(
                         &endpoint.url,
@@ -310,11 +309,8 @@ pub async fn save_in(
         ref destination_type,
     } = destination.module
     {
-        // Check if this is a prebuilt destination (has destination_type metadata).
-        // Templates are optional now (design §4.4 — org-default/compiled-in
-        // fallback covers the None case), so a missing template no longer
-        // implies "assume prebuilt" — only an EXPLICIT `prebuilt_*` reference
-        // triggers the auto-association below.
+        // A missing template falls back to the org default at send time, so only an explicit
+        // `prebuilt_*` reference triggers the auto-association below.
         let prebuilt_type = match destination_type {
             DestinationType::Http(endpoint) => endpoint.destination_type.as_deref(),
             DestinationType::Email(_) => {
@@ -352,8 +348,8 @@ pub async fn save_in(
         }
     }
 
-    // The write stores null for a name it finds no row for, so refuse it here. The lookup falls
-    // back to the default org and follows renames; the canonical name is what the write resolves.
+    // The write fails on a name it finds no row for, so refuse it here with a clear error. The
+    // lookup reads the default org only for a system template and follows renames.
     if let Module::Alert {
         template: Some(template_name),
         ..
@@ -380,12 +376,7 @@ pub async fn save_in(
     Ok(saved)
 }
 
-/// Validates email destination configuration and sends a test email.
-/// Performs the same validations as save() for email destinations:
-/// 1. Checks SMTP is enabled
-/// 2. Validates recipients are not empty
-/// 3. Validates each recipient is a user in the org
-/// 4. Sends a test email via the shared send_email_notification function
+/// Sends a test email after the same checks `save` runs on email destinations.
 pub async fn test_email(
     org_id: &str,
     recipients: &[String],
@@ -1018,12 +1009,66 @@ mod tests {
         }
     }
 
-    /// An unknown name is refused; a name only the default org holds still saves.
+    #[test]
+    fn a_saved_secret_reference_header_goes_out_as_literal_bytes() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::a_saved_secret_reference_header_goes_out_as_literal_bytes"
+            ),
+            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            || async {
+                meta_store().await;
+                let (base, heads) = crate::ssrf_test_support::capture_server().await;
+                let (org_id, name) = ("test_org_literal_secret_ref", "literal_ref");
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                let dest = Destination {
+                    id: None,
+                    org_id: org_id.to_string(),
+                    name: name.to_string(),
+                    module: Module::Alert {
+                        template: None,
+                        destination_type: DestinationType::Http(Endpoint {
+                            url: format!("{base}/hook"),
+                            method: HTTPType::POST,
+                            headers: Some(
+                                [(
+                                    "Authorization".to_string(),
+                                    "Bearer {{secrets.Api_Key}}".to_string(),
+                                )]
+                                .into_iter()
+                                .collect(),
+                            ),
+                            ..Default::default()
+                        }),
+                    },
+                };
+                save(name, dest, true).await.expect("saves");
+                let mut ctx = crate::alerts::notifications::NotificationContext::default();
+                let sent =
+                    crate::alerts::notifications::notify::notify(org_id, name, &[], None, &mut ctx)
+                        .await;
+                let _ = db::alerts::destinations::delete(org_id, name).await;
+                assert!(sent.is_ok(), "{sent:?}");
+                let heads = heads.lock().unwrap();
+                assert_eq!(heads.len(), 1, "{heads:?}");
+                // HTTP/1 lowercases header names; the value bytes must arrive exactly as saved.
+                assert!(
+                    heads[0].contains("\r\nauthorization: Bearer {{secrets.Api_Key}}\r\n"),
+                    "{}",
+                    heads[0]
+                );
+            },
+        );
+    }
+
+    /// An unknown name and a user template of the `_meta` org are refused; a system template
+    /// of the `_meta` org still saves.
     #[tokio::test]
-    async fn test_save_refuses_an_unknown_template_and_keeps_the_default_org_fallback() {
+    async fn test_save_refuses_an_unknown_template_and_shares_only_system_templates() {
         meta_store().await;
         let org_id = "test_org_unknown_template";
-        let shared = "b22_shared_template";
+        let (user, system) = ("b22_shared_template", "o2_default_b22_shared_template");
         let _ = db::alerts::destinations::delete(org_id, "b22_typo").await;
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
 
@@ -1040,38 +1085,49 @@ mod tests {
         );
         assert_eq!(err.to_string(), "template 'no_such_t' does not exist");
 
-        infra::table::templates::put(Template {
-            org_id: config::DEFAULT_ORG.to_string(),
-            name: shared.to_string(),
-            body: "{}".to_string(),
-            template_type: config::meta::destinations::TemplateType::Http,
-            ..Default::default()
-        })
-        .await
-        .expect("default org template");
+        for name in [user, system] {
+            infra::table::templates::put(Template {
+                org_id: config::META_ORG_ID.to_string(),
+                name: name.to_string(),
+                body: "{}".to_string(),
+                template_type: config::meta::destinations::TemplateType::Http,
+                ..Default::default()
+            })
+            .await
+            .expect("template");
+        }
+        let err = save("b22_shared", sns_destination(org_id, "", Some(user)), true)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, DestinationError::UnknownTemplate(ref n) if n == user),
+            "{err:?}"
+        );
         let saved = save(
             "b22_shared",
-            sns_destination(org_id, "", Some(shared)),
+            sns_destination(org_id, "", Some(system)),
             true,
         )
         .await
-        .expect("default org fallback saves");
+        .expect("a system template of the _meta org saves");
         assert!(
-            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == system),
             "{saved:?}"
         );
-        // Read the row back: the write stored the default org template's id, not null.
+        // Read the row back: the write stored the _meta org template's id, not null.
         let stored = infra::table::destinations::get(org_id, "b22_shared")
             .await
             .expect("read back")
             .expect("row");
         assert!(
-            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == system),
             "{stored:?}"
         );
 
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
-        let _ = infra::table::templates::delete(config::DEFAULT_ORG, shared).await;
+        for name in [user, system] {
+            let _ = infra::table::templates::delete(config::META_ORG_ID, name).await;
+        }
     }
 
     /// A create over the 256-character column refuses with a 400 error, not the raw DB error.

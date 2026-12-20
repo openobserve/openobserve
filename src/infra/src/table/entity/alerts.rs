@@ -90,6 +90,9 @@ pub struct Model {
     pub notify_on_recovery: Option<bool>,
     /// JSON array of destination names. NULL = the recovery follows the firing's own destinations.
     pub recovery_destinations: Option<String>,
+    /// JSON array of destination names for WARNING-level sends. NULL = every level uses
+    /// `destinations`.
+    pub warning_destinations: Option<String>,
     /// How long the condition must stay clear before the episode recovers.
     /// NULL or 0 recovers on the first clear evaluation.
     pub keep_firing_for_seconds: Option<i64>,
@@ -181,6 +184,7 @@ mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         };

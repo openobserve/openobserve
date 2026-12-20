@@ -51,7 +51,15 @@ const RUM: BrowserRumConfig = {
 };
 
 // The SDK may be initialised once per page load, so each case gets a fresh module.
-const loadHelper = async () => (await import("./initBrowserRum")).initBrowserRum;
+// The SDK chunk loads on a later tick, so the helper waits for it and reports RUM's state afterwards.
+const loadHelper = async () => {
+  const { initBrowserRum, isBrowserRumStarted } = await import("./initBrowserRum");
+  return async (...args: Parameters<typeof initBrowserRum>) => {
+    const requested = initBrowserRum(...args);
+    await new Promise((resolve) => setTimeout(resolve));
+    return requested && isBrowserRumStarted();
+  };
+};
 
 const rumBeforeSend = (): ((event: Record<string, unknown>) => boolean) =>
   rumInit.mock.calls[0][0].beforeSend;
@@ -74,7 +82,7 @@ describe("initBrowserRum", () => {
     cloudFlag.isCloud = "true";
     const initBrowserRum = await loadHelper();
 
-    initBrowserRum(RUM, "http://localhost:5080");
+    await initBrowserRum(RUM, "http://localhost:5080");
 
     expect(rumInit.mock.calls[0][0].defaultPrivacyLevel).toBe("mask");
   });
@@ -82,7 +90,7 @@ describe("initBrowserRum", () => {
   it("keeps replay unmasked outside cloud", async () => {
     const initBrowserRum = await loadHelper();
 
-    initBrowserRum(RUM, "http://localhost:5080");
+    await initBrowserRum(RUM, "http://localhost:5080");
 
     expect(rumInit.mock.calls[0][0].defaultPrivacyLevel).toBe("allow");
   });
@@ -90,7 +98,7 @@ describe("initBrowserRum", () => {
   it("initialises the RUM and logs SDKs from the full config's rum block", async () => {
     const initBrowserRum = await loadHelper();
 
-    expect(initBrowserRum(RUM, "http://localhost:5080")).toBe(true);
+    expect(await initBrowserRum(RUM, "http://localhost:5080")).toBe(true);
 
     expect(rumInit).toHaveBeenCalledTimes(1);
     expect(rumInit.mock.calls[0][0]).toMatchObject({
@@ -117,8 +125,8 @@ describe("initBrowserRum", () => {
   it("initialises only once when the full config arrives again for another org", async () => {
     const initBrowserRum = await loadHelper();
 
-    expect(initBrowserRum(RUM, "http://localhost:5080")).toBe(true);
-    expect(initBrowserRum({ ...RUM }, "http://localhost:5080")).toBe(true);
+    expect(await initBrowserRum(RUM, "http://localhost:5080")).toBe(true);
+    expect(await initBrowserRum({ ...RUM }, "http://localhost:5080")).toBe(true);
 
     expect(rumInit).toHaveBeenCalledTimes(1);
     expect(logsInit).toHaveBeenCalledTimes(1);
@@ -131,7 +139,7 @@ describe("initBrowserRum", () => {
   ])("does not initialise when rum is %s", async (_label, rum) => {
     const initBrowserRum = await loadHelper();
 
-    expect(initBrowserRum(rum, "http://localhost:5080")).toBe(false);
+    expect(await initBrowserRum(rum, "http://localhost:5080")).toBe(false);
 
     expect(rumInit).not.toHaveBeenCalled();
     expect(logsInit).not.toHaveBeenCalled();
@@ -144,7 +152,7 @@ describe("initBrowserRum", () => {
       throw new Error("rum boom");
     });
 
-    expect(() => initBrowserRum(RUM, "")).not.toThrow();
+    await expect(initBrowserRum(RUM, "")).resolves.toBe(false);
 
     expect(logsInit).toHaveBeenCalledTimes(1);
     expect(consoleError).toHaveBeenCalled();
@@ -158,12 +166,54 @@ describe("initBrowserRum", () => {
       throw new Error("rum boom");
     });
 
-    expect(initBrowserRum(RUM, "")).toBe(false);
-    expect(initBrowserRum(RUM, "")).toBe(true);
+    expect(await initBrowserRum(RUM, "")).toBe(false);
+    expect(await initBrowserRum(RUM, "")).toBe(true);
 
     expect(rumInit).toHaveBeenCalledTimes(2);
     expect(logsInit).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();
+  });
+
+  it("initialises once when a second config arrives while the SDK chunk is loading", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.doMock("@openobserve/browser-rum", async () => {
+      await gate;
+      return { openobserveRum: { init: rumInit } };
+    });
+    const { initBrowserRum } = await import("./initBrowserRum");
+
+    expect(initBrowserRum(RUM, "")).toBe(true);
+    expect(initBrowserRum({ ...RUM }, "")).toBe(true);
+    expect(rumInit).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(rumInit).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(rumInit).toHaveBeenCalledTimes(1);
+    expect(logsInit).toHaveBeenCalledTimes(1);
+    vi.doMock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
+  });
+
+  it("reads RUM as on while the SDK chunk loads, and off again if it fails to load", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.doMock("@openobserve/browser-rum", () => {
+      throw new Error("chunk failed to load");
+    });
+    const { initBrowserRum, isBrowserRumStarted } = await import("./initBrowserRum");
+
+    expect(initBrowserRum(RUM, "")).toBe(true);
+    expect(isBrowserRumStarted()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(isBrowserRumStarted()).toBe(false);
+    expect(consoleError).toHaveBeenCalledWith(
+      "Failed to load the browser RUM SDK:",
+      expect.any(Error),
+    );
+    expect(rumInit).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+    vi.doMock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
   });
 
   it.each([["client_token"], ["application_id"], ["site"]])(
@@ -172,10 +222,10 @@ describe("initBrowserRum", () => {
       const initBrowserRum = await loadHelper();
       const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
-      expect(initBrowserRum({ ...RUM, [field]: "" }, "")).toBe(false);
+      expect(await initBrowserRum({ ...RUM, [field]: "" }, "")).toBe(false);
       expect(rumInit).not.toHaveBeenCalled();
 
-      expect(initBrowserRum(RUM, "")).toBe(true);
+      expect(await initBrowserRum(RUM, "")).toBe(true);
       expect(rumInit).toHaveBeenCalledTimes(1);
       expect(rumInit.mock.calls[0][0]).toMatchObject({
         applicationId: "app",
@@ -189,7 +239,9 @@ describe("initBrowserRum", () => {
 
 describe("initBrowserRum beforeSend", () => {
   beforeEach(async () => {
-    (await loadHelper())(RUM, "");
+    await (
+      await loadHelper()
+    )(RUM, "");
   });
 
   it("drops an error whose every frame is a Chrome extension", () => {

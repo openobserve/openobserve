@@ -13,124 +13,42 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import AiToolsets from "./AiToolsets.vue";
-import aiToolsetsService from "@/services/ai_toolsets";
-import { queryClient } from "@/composables/query/queryClient";
-import i18n from "@/locales";
-import store from "@/test/unit/helpers/store";
-import router from "@/test/unit/helpers/router";
-import { resetListViewState, useListViewState } from "@/composables/useListViewState";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineComponent, h } from "vue";
 
-vi.mock("@/services/ai_toolsets", () => ({
-  default: { list: vi.fn(async () => ({ data: { toolsets: [] } })), delete: vi.fn() },
+import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import FeatureLockBoundary from "@/components/common/FeatureLockBoundary.vue";
+
+import AiToolsets from "./AiToolsets.vue";
+import { settingsHarness } from "./assistant/assistantSettings.test-helpers";
+
+vi.mock("@/composables/assistant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/assistant")>()),
+  useAssistantCapability: () => fakeAssistant("available").handle,
 }));
 
-const mountPage = () =>
-  mount(AiToolsets, {
-    global: {
-      plugins: [i18n, store, router],
-      provide: { store },
-      stubs: { AddAiToolset: true, ConfirmDialog: true, OTable: true },
-    },
-  });
+let wrapper: ReturnType<typeof mount> | null = null;
 
-describe("AiToolsets list view state", () => {
-  beforeEach(() => resetListViewState());
-
-  it("restores saved search, page size, page and sort", async () => {
-    Object.assign(useListViewState("ai-toolsets", {}), {
-      filterQuery: "abc",
-      pageSize: 50,
-      currentPage: 2,
-      sortBy: "name",
-      sortOrder: "desc",
-    });
-    const w: any = mountPage();
-    await flushPromises();
-    expect([
-      w.vm.filterQuery,
-      w.vm.pageSize,
-      w.vm.currentPage,
-      w.vm.sortBy,
-      w.vm.sortOrder,
-    ]).toEqual(["abc", 50, 2, "name", "desc"]);
-    w.unmount();
-  });
-
-  it("saves changes so they survive unmount", async () => {
-    const w: any = mountPage();
-    await flushPromises();
-    w.vm.filterQuery = "xyz";
-    w.vm.pageSize = 100;
-    await flushPromises();
-    w.unmount();
-    expect(useListViewState("ai-toolsets", {})).toMatchObject({
-      filterQuery: "xyz",
-      pageSize: 100,
-    });
-  });
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = null;
 });
 
-describe("AiToolsets license lock", () => {
-  const mountWithEmpty = () =>
-    mount(AiToolsets, {
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: {
-          AddAiToolset: true,
-          ConfirmDialog: true,
-          OTable: { template: "<div><slot name='empty' /></div>" },
-          OEmptyState: { name: "OEmptyState", template: "<div data-test='empty-stub' />" },
-        },
-      },
+describe("AiToolsets under a license lock", () => {
+  it.each(["add", "edit"])("shows the locked page, not the %s form", async (action) => {
+    const harness = settingsHarness({ features: { ai_assistant: "locked" } });
+    await harness.router.push(`/settings/ai_toolsets?action=${action}&id=1`);
+    const Locked = defineComponent({
+      setup: () => () =>
+        h(FeatureLockBoundary, { feature: "ai_assistant" }, { default: () => h(AiToolsets) }),
     });
-
-  beforeEach(() => {
-    queryClient.clear();
-    vi.mocked(aiToolsetsService.list).mockClear();
-  });
-
-  afterEach(() => {
-    store.state.zoConfig.features = {};
-  });
-
-  it.each(["ai_toolsets", "ai_assistant"])(
-    "requests no toolsets while %s is locked and leaves the dimmed page's table empty",
-    async (feature) => {
-      store.state.zoConfig.features = { [feature]: "locked" };
-      const w = mountWithEmpty();
-      await flushPromises();
-      expect(aiToolsetsService.list).not.toHaveBeenCalled();
-      expect(w.find("[data-test='empty-stub']").exists()).toBe(true);
-      await (w.vm as any).refreshData();
-      expect(aiToolsetsService.list).not.toHaveBeenCalled();
-      w.unmount();
-    },
-  );
-
-  it("loads the toolsets and keeps the regular empty state when ai_toolsets is enabled", async () => {
-    store.state.zoConfig.features = { ai_toolsets: "enabled" };
-    const w = mountWithEmpty();
+    wrapper = mount(Locked, { global: { plugins: harness.plugins } });
     await flushPromises();
-    expect(aiToolsetsService.list).toHaveBeenCalled();
-    expect(w.find("[data-test='empty-stub']").exists()).toBe(true);
-    w.unmount();
-  });
-});
-
-describe("AiToolsets delete confirm", () => {
-  it("names the toolset and uses a destructive OK button", async () => {
-    const w: any = mountPage();
-    await flushPromises();
-    w.vm.confirmDeleteToolset({ id: "t1", name: "github-tools" });
-    await flushPromises();
-    const dialog = w.findComponent({ name: "ConfirmDialog" });
-    expect(dialog.props("messageKeypath")).toBe("aiToolset.deleteMessage");
-    expect(dialog.props("messageName")).toBe("github-tools");
-    expect(dialog.props("okVariant")).toBe("destructive");
-    w.unmount();
+    expect(wrapper.find('[data-test="page-layout-license-locked"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-toolsets-page-title"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-toolset-form-title"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-toolset-back-btn"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-toolsets-add-btn"]').exists()).toBe(false);
   });
 });

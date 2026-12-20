@@ -13,22 +13,50 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
-import { mount, flushPromises } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { enableAutoUnmount, mount, flushPromises } from "@vue/test-utils";
 import i18n from "@/locales";
 import ContentTemplateForm from "./ContentTemplateForm.vue";
+import VariablePicker from "./VariablePicker.vue";
+import { COMMON_CHIPS } from "./variableOptions";
+
+const monacoMock = vi.hoisted(() => ({
+  registerCompletionItemProvider: vi.fn(),
+  dispose: vi.fn(),
+}));
+vi.mock("monaco-editor/esm/vs/editor/editor.api", () => ({
+  languages: {
+    registerCompletionItemProvider: (...args: unknown[]) => {
+      monacoMock.registerCompletionItemProvider(...args);
+      return { dispose: monacoMock.dispose };
+    },
+    CompletionItemKind: { Variable: 4 },
+  },
+  editor: { EditorOption: { lineHeight: 66 } },
+  Range: function (this: any, ...args: number[]) {
+    this.args = args;
+  },
+}));
+
+enableAutoUnmount(afterEach);
+
+const groups = [
+  { name: "common", variables: ["alert_name"] },
+  { name: "anomaly", variables: ["anomaly_headline"] },
+];
 import { emptyContentSpec, starterContentSpec } from "./contentSpec";
 
 const editorStub = {
   name: "QueryEditor",
   template: '<div class="stub-editor"></div>',
   props: ["query", "editorId", "language"],
-  emits: ["update:query"],
+  emits: ["update:query", "focus"],
 };
 
-async function mountForm(modelValue = emptyContentSpec()) {
+async function mountForm(modelValue = emptyContentSpec(), extra: Record<string, unknown> = {}) {
   const w = mount(ContentTemplateForm, {
-    props: { modelValue, "onUpdate:modelValue": () => {} },
+    props: { modelValue, "onUpdate:modelValue": () => {}, ...extra },
+    attachTo: document.body,
     global: {
       plugins: [i18n],
       stubs: { QueryEditor: editorStub },
@@ -93,6 +121,24 @@ describe("ContentTemplateForm", () => {
     expect(
       w.find(`[data-test="content-template-form-optional-collapsible"]`).attributes("data-state"),
     ).toBe("closed");
+  });
+
+  it("opens when a restored draft replaces the seed with the user's fields, without a remount", async () => {
+    const seed = starterContentSpec();
+    const w = mount(ContentTemplateForm, {
+      props: { modelValue: seed, isSeeded: true, "onUpdate:modelValue": () => {} },
+      global: { plugins: [i18n], stubs: { QueryEditor: editorStub } },
+    });
+    await flushPromises();
+    const disclosure = () =>
+      w.findComponent('[data-test="content-template-form-optional-collapsible"]') as any;
+    expect(disclosure().props("modelValue")).toBe(false);
+
+    await w.setProps({
+      modelValue: { ...seed, fields: [{ label: "Owner", value: "{stream_name}" }] },
+      isSeeded: false,
+    });
+    expect(disclosure().props("modelValue")).toBe(true);
   });
 
   it("auto-opens for the SAME spec once it is no longer a fresh seed", async () => {
@@ -248,14 +294,246 @@ describe("ContentTemplateForm", () => {
     expect(last.body).toContain("{alert_name}");
   });
 
-  it('shows a "+N more" affordance that reveals the rest of the variable list', async () => {
+  it("shows exactly the 8 common chips for every Preview as kind, with the search hint", async () => {
     const w = await mountForm();
-    const more = w.find('[data-test="content-template-form-variable-chips-more-btn"]');
-    expect(more.exists()).toBe(true);
-    await more.trigger("click");
+    const chips = () =>
+      w.findAll('[data-test^="content-template-form-variable-chip-"]').map((c) => c.text());
+    const expected = [...COMMON_CHIPS].map((name) => `{${name}}`);
+    expect(chips()).toEqual(expected);
+    for (const previewKind of ["anomaly", "synthetics", "on_call"]) {
+      await w.setProps({ previewKind, variableGroups: groups });
+      expect(chips()).toEqual(expected);
+    }
     expect(w.find('[data-test="content-template-form-variable-chips-more-btn"]').exists()).toBe(
       false,
     );
+    expect(w.find('[data-test="content-template-form-variable-hint"]').text()).toBe(
+      "Type { in the title or body to search every variable.",
+    );
+  });
+
+  it("puts Add to this template right under the chip row", async () => {
+    const w = await mountForm();
+    const bodyBlock = w.find('[data-test="content-template-form-variable-chips"]').element
+      .parentElement!;
+    expect(
+      bodyBlock.nextElementSibling?.getAttribute("data-test") ??
+        bodyBlock.nextElementSibling?.querySelector("[data-test]")?.getAttribute("data-test"),
+    ).toBe("content-template-form-optional-collapsible");
+  });
+
+  it.each([
+    ["", "5.125rem"],
+    ["a\nb\nc\nd\ne\nf", "7.5rem"],
+    [Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n"), "24.125rem"],
+  ])("sizes the body editor from 4 to 20 lines (%#)", async (body, height) => {
+    const w = await mountForm({ ...emptyContentSpec(), body });
+    const editor = w.findComponent({ name: "QueryEditor" });
+    expect((editor.element as HTMLElement).style.height).toBe(height);
+  });
+
+  describe("Insert variable", () => {
+    const picker = (w: any, which: "body" | "title") =>
+      w
+        .findAllComponents(VariablePicker)
+        .find(
+          (p: any) =>
+            p.attributes("data-test") === `content-template-form-${which}-variable-picker`,
+        );
+
+    it("opens the picker from the button with the groups, samples and kind", async () => {
+      const w = await mountForm(emptyContentSpec(), {
+        variableGroups: groups,
+        variableSamples: { alert_name: "x" },
+        variableSamplesByKind: { synthetics: { alert_name: "y" } },
+        previewKind: "anomaly",
+        pickerKind: "synthetics",
+      });
+      expect(picker(w, "body")).toBeUndefined();
+      await w.find('[data-test="content-template-form-insert-variable-btn"]').trigger("click");
+      await flushPromises();
+      const p = picker(w, "body");
+      expect(p.props()).toMatchObject({
+        groups,
+        samples: { alert_name: "x" },
+        samplesByKind: { synthetics: { alert_name: "y" } },
+        kind: "anomaly",
+        initialTab: "synthetics",
+      });
+      expect(document.activeElement).toBe(
+        p.find('[data-test="variable-picker-search"] input').element,
+      );
+
+      await p.vm.$emit("insert", "anomaly_headline");
+      await flushPromises();
+      expect((w.emitted("update:modelValue")!.at(-1)![0] as any).body).toBe("{anomaly_headline}");
+      expect(picker(w, "body")).toBeUndefined();
+    });
+
+    it("closes on Esc and returns focus to the editor", async () => {
+      const w = await mountForm();
+      await w.find('[data-test="content-template-form-insert-variable-btn"]').trigger("click");
+      await flushPromises();
+      // Set after the re-render, which rebinds the template ref to the stub.
+      const focus = vi.fn();
+      (w.vm as any).bodyEditorRef = { editorObj: { focus } };
+      await picker(w, "body").vm.$emit("close");
+      await flushPromises();
+      expect(picker(w, "body")).toBeUndefined();
+      expect(focus).toHaveBeenCalled();
+    });
+
+    it("gives the Title single-brace suggestions with each group and sample", async () => {
+      const w = await mountForm(emptyContentSpec(), {
+        variableGroups: groups,
+        variableSamples: { alert_name: "error rate", anomaly_headline: "" },
+        previewKind: "anomaly",
+      });
+      const title = w.findComponent({ name: "OTemplateInput" });
+      expect(title.props("delimiter")).toBe("single");
+      expect(title.props("values")).toEqual({ alert_name: "error rate", anomaly_headline: "" });
+      expect(
+        (title.props("suggestions") as any[]).map((s) => [s.name, String(s.description)]),
+      ).toEqual([
+        ["alert_name", "Common · error rate"],
+        ["anomaly_headline", "Anomaly · empty for Anomaly"],
+      ]);
+
+      await title.vm.$emit("update:modelValue", "Hi {alert_name}");
+      expect((w.emitted("update:modelValue")!.at(-1)![0] as any).title).toBe("Hi {alert_name}");
+    });
+
+    it("names only the group in a Title suggestion when the server sends no samples", async () => {
+      const w = await mountForm(emptyContentSpec(), { variableGroups: groups });
+      const title = w.findComponent({ name: "OTemplateInput" });
+      expect(String((title.props("suggestions") as any[])[1].description)).toBe("Anomaly");
+      expect(title.props("values")).toBeUndefined();
+    });
+  });
+
+  it("grows with the lines Monaco shows, wrapped ones included, up to 20", async () => {
+    const w = await mountForm();
+    let lineHeight = 19;
+    let contentHeight = 10 * 19 + 6;
+    let onSize: () => void = () => {};
+    const sizeDispose = vi.fn();
+    const editorObj = {
+      getModel: () => ({}),
+      getOption: (id: number) => (id === 66 ? lineHeight : undefined),
+      getContentHeight: () => contentHeight,
+      onDidContentSizeChange: (cb: () => void) => {
+        onSize = cb;
+        return { dispose: sizeDispose };
+      },
+    };
+    (w.vm as any).bodyEditorRef = { editorObj };
+    await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
+    await flushPromises();
+    const height = () =>
+      (w.findComponent({ name: "QueryEditor" }).element as HTMLElement).style.height;
+    expect(height()).toBe("12.25rem");
+
+    contentHeight = 30 * 19 + 6;
+    onSize();
+    await flushPromises();
+    expect(height()).toBe("24.125rem");
+
+    // A larger measured line height sizes 20 of its lines, not 20 default ones.
+    lineHeight = 20;
+    contentHeight = 30 * 20 + 6;
+    onSize();
+    await flushPromises();
+    expect(height()).toBe("25.375rem");
+    w.unmount();
+    expect(sizeDispose).toHaveBeenCalledTimes(1);
+  });
+
+  it("sizes a saved wrapped body once Monaco is ready, before any focus", async () => {
+    const w = await mountForm();
+    const editorObj = {
+      getModel: () => ({}),
+      getOption: (id: number) => (id === 66 ? 19 : undefined),
+      getContentHeight: () => 10 * 19 + 6,
+      onDidContentSizeChange: () => ({ dispose: vi.fn() }),
+    };
+    (w.vm as any).bodyEditorRef = { editorObj, editorReady: false };
+    await flushPromises();
+    const height = () =>
+      (w.findComponent({ name: "QueryEditor" }).element as HTMLElement).style.height;
+    expect(height()).toBe("5.125rem");
+
+    (w.vm as any).bodyEditorRef = { editorObj, editorReady: true };
+    await flushPromises();
+    expect(height()).toBe("12.25rem");
+    w.unmount();
+  });
+
+  describe("the body { completion", () => {
+    it("serves only this editor's model, replaces the typed {word} and is disposed on unmount", async () => {
+      monacoMock.registerCompletionItemProvider.mockClear();
+      monacoMock.dispose.mockClear();
+      const w = await mountForm(emptyContentSpec(), {
+        variableGroups: groups,
+        variableSamples: { anomaly_headline: "Error spike" },
+        previewKind: "anomaly",
+      });
+      let lineText = "See {anom}";
+      const model = { getLineContent: () => lineText };
+      (w.vm as any).bodyEditorRef = { editorObj: { getModel: () => model } };
+      await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
+      await flushPromises();
+      expect(monacoMock.registerCompletionItemProvider).toHaveBeenCalledTimes(1);
+      const [language, provider] = monacoMock.registerCompletionItemProvider.mock.calls[0];
+      expect(language).toBe("markdown");
+      expect(provider.triggerCharacters).toEqual(["{"]);
+
+      expect(provider.provideCompletionItems({}, { lineNumber: 1, column: 10 })).toEqual({
+        suggestions: [],
+      });
+      const { suggestions } = provider.provideCompletionItems(model, {
+        lineNumber: 1,
+        column: 10,
+      });
+      // Filtered here by the typed name, with one filterText, so Monaco keeps the group order.
+      expect(suggestions.map((s: any) => s.insertText)).toEqual(["{anomaly_headline}"]);
+      expect(suggestions[0].filterText).toBe("{anom");
+      expect(provider.provideCompletionItems(model, { lineNumber: 1, column: 10 }).incomplete).toBe(
+        true,
+      );
+      const headline = suggestions.find((s: any) => s.insertText === "{anomaly_headline}");
+      expect(headline.label.description).toBe("Error spike");
+      // An auto-closed brace is replaced too, so the caret lands after the token.
+      expect(headline.insertText).toBe("{anomaly_headline}");
+      expect(headline.range).toEqual({ args: [1, 5, 1, 11] });
+      // Monaco puts the caret after the inserted text, so the next typed text follows the token.
+      const [, start, , end] = headline.range.args;
+      const applied = lineText.slice(0, start - 1) + headline.insertText;
+      expect(`${applied} failed${lineText.slice(end - 1)}`).toBe("See {anomaly_headline} failed");
+
+      const at = (text: string) => {
+        lineText = text;
+        return provider.provideCompletionItems(model, { lineNumber: 1, column: 10 }).suggestions[0];
+      };
+      // The whole token under the caret is replaced, and its `:N}` is written back.
+      expect(at("See {anomaly_score} now")).toMatchObject({
+        insertText: "{anomaly_headline}",
+        range: { args: [1, 5, 1, 20] },
+      });
+      expect(at("See {anomaly_headline:30} now")).toMatchObject({
+        insertText: "{anomaly_headline:30}",
+        range: { args: [1, 5, 1, 26] },
+      });
+      expect(at("See {anom")).toMatchObject({
+        insertText: "{anomaly_headline}",
+        range: { args: [1, 5, 1, 10] },
+      });
+
+      await w.findComponent({ name: "QueryEditor" }).vm.$emit("focus");
+      await flushPromises();
+      expect(monacoMock.registerCompletionItemProvider).toHaveBeenCalledTimes(1);
+      w.unmount();
+      expect(monacoMock.dispose).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("toolbar actions", () => {

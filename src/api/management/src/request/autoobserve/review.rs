@@ -70,7 +70,7 @@ impl VerdictBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List the findings AutoObserve would have paged for, with their verdicts and precision", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List the findings AutoObserve would have paged for, with their verdicts and precision", "category": "autoobserve"}))
     )
 )]
 pub async fn get_review(
@@ -116,7 +116,7 @@ pub async fn get_review(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Record whether a finding AutoObserve would have paged for was real", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Record whether a finding AutoObserve would have paged for was real", "category": "autoobserve"}))
     )
 )]
 pub async fn put_verdict(

@@ -63,6 +63,12 @@ export const useRecentSearchesEditorHost = (
     enabled.value ? recentQueryList(list.data.value ?? []).filter(accepts) : [],
   );
 
+  let dismissed = false;
+  const closeByEscape = () => {
+    open.value = false;
+    dismissed = true;
+  };
+
   const host: RecentSearchesEditorHost = {
     queries,
     onFocus: (box) => {
@@ -71,13 +77,14 @@ export const useRecentSearchesEditorHost = (
       listActive.value = true;
       if (options.opensOnFocus()) open.value = true;
     },
-    onEdit: (isBlank, wasBlank) => {
+    onEdit: (isBlank, _wasBlank) => {
       const isEmpty = enabled.value && emptyWith(isBlank);
-      open.value = recentsOpenAfterEdit(open.value, emptyWith(wasBlank), isEmpty);
+      open.value = recentsOpenAfterEdit(open.value, isEmpty, dismissed);
+      dismissed = false;
     },
     onKeydown: (event) => {
       if (!open.value) return;
-      routeEditorKeyToRecents(event, dropdownRef.value, () => (open.value = false));
+      routeEditorKeyToRecents(event, dropdownRef.value, closeByEscape);
     },
   };
   provide(RECENT_SEARCHES_EDITOR_HOST, host);

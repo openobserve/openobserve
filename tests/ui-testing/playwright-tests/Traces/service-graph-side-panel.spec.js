@@ -128,6 +128,8 @@ test.describe("Service Graph Side Panel (non-modal drawer) testcases", () => {
     testLogger.info('RED charts section is visible');
 
     await pm.serviceGraphPage.expectOperationsSectionVisible();
+    // The table shows while the operations query is still loading, so poll instead of counting once.
+    await expect.poll(() => pm.serviceGraphPage.getOperationsTableRowCount(), { timeout: 15000 }).toBeGreaterThan(0);
     const rowCount = await pm.serviceGraphPage.getOperationsTableRowCount();
     testLogger.info(`Operations table rows: ${rowCount}`);
     expect(rowCount).toBeGreaterThan(0);

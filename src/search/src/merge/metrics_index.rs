@@ -20,7 +20,7 @@ use arrow::array::RecordBatch;
 use arrow_schema::Schema;
 use config::{get_config, meta::stream::FileMeta};
 use datafusion::error::{DataFusionError, Result};
-use metrics_index::block::{BlockWriter, ParentMetadata};
+use metrics_index::block::{BlockWriter, ParentMetadata, SERIES_IDENTITY_CHANGED};
 use parquet::file::metadata::ParquetMetaData;
 use tokio::task::JoinHandle;
 use vortex::{arrow::ArrowSessionExt, file::OpenOptionsSessionExt, session::VortexSession};
@@ -69,13 +69,20 @@ impl Blocks {
         let Self::Active(mut active) = self else {
             return Ok(self);
         };
-        let active = EncodingJob::run(move || {
+        let written = EncodingJob::run(move || {
             active.writer.write(&batch)?;
             Ok(active)
         })
-        .await?
-        .map_err(|error| DataFusionError::External(error.into()))?;
-        Ok(Self::Active(active))
+        .await?;
+        match written {
+            Ok(active) => Ok(Self::Active(active)),
+            // data written before a series-hash fix can never be indexed; keep it unindexed
+            Err(error) if error.to_string() == SERIES_IDENTITY_CHANGED => {
+                log::error!("metrics merge output left without an index: {error}");
+                Ok(Self::SkippedUnsupported)
+            }
+            Err(error) => Err(DataFusionError::External(error.into())),
+        }
     }
 
     pub async fn finish(

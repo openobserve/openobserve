@@ -27,7 +27,12 @@ use o2_enterprise::enterprise::license::{
     rotate_instance_key, undo_raise,
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::{AuthExtractor, UserEmail};
+use openobserve_core::{
+    auth::{AuthExtractor, UserEmail},
+    authz::unavailable::{
+        AuthzUnavailable, SITE_PERMISSION_CHECK, require_permission, unavailable_response,
+    },
+};
 use serde::{Deserialize, Serialize};
 
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
@@ -141,16 +146,16 @@ struct KeyCheckResponse {
     waivers_removed: Vec<Waiver>,
 }
 
-async fn check_license_permission(user_id: &str, method: &str) -> Result<(), anyhow::Error> {
+async fn check_license_permission(user_id: &str, method: &str) -> Result<bool, AuthzUnavailable> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
     use openobserve_core::users::get_user;
 
     if !db::user::is_root_user(user_id) {
         let user = match get_user(Some("_meta"), user_id).await {
             Some(v) => v,
-            None => return Err(anyhow::anyhow!("Unauthorized access to license")),
+            None => return Ok(false),
         };
-        if !openobserve_api_common::auth::validator::check_permissions(
+        return openobserve_core::authz::try_check_permissions(
             user_id,
             AuthExtractor {
                 auth: "".to_string(),
@@ -172,49 +177,52 @@ async fn check_license_permission(user_id: &str, method: &str) -> Result<(), any
             user.role,
             user.is_external,
         )
-        .await
-        {
-            return Err(anyhow::anyhow!("Unauthorized Access to license"));
-        }
+        .await;
     }
-    Ok(())
+    Ok(true)
 }
 
 // root, else the handler's PUT check and the middleware's route check under its cached _meta role
-async fn can_update_license<F, Fut>(user_id: &str, handler_allows: bool, route_check: F) -> bool
+async fn can_update_license<F, Fut>(
+    user_id: &str,
+    handler_allows: bool,
+    route_check: F,
+) -> Result<bool, AuthzUnavailable>
 where
     F: FnOnce(AuthExtractor, UserRole) -> Fut,
-    Fut: std::future::Future<Output = bool>,
+    Fut: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     if db::user::is_root_user(user_id) {
-        return true;
+        return Ok(true);
     }
     // the middleware takes the _meta role from this cache; on a miss, no is the safe answer
     let cached =
         common::infra::config::ORG_USERS.get(&format!("{}/{user_id}", config::META_ORG_ID));
     let Some(role) = cached.map(|u| u.role.clone()) else {
-        return false;
+        return Ok(false);
     };
     let Some(route) = refresh_route() else {
-        return false;
+        return Ok(false);
     };
-    handler_allows
-        && route_check(
-            AuthExtractor {
-                auth: String::new(),
-                method: route.method,
-                o2_type: route.o2_type,
-                org_id: route.org_id,
-                bypass_check: false,
-                parent_id: route.parent_id,
-                use_all_org: route.use_all_org,
-                use_self_context: route.use_self_context,
-                use_self_parent: route.use_self_parent,
-                feature: route.feature,
-            },
-            role,
-        )
-        .await
+    if !handler_allows {
+        return Ok(false);
+    }
+    route_check(
+        AuthExtractor {
+            auth: String::new(),
+            method: route.method,
+            o2_type: route.o2_type,
+            org_id: route.org_id,
+            bypass_check: false,
+            parent_id: route.parent_id,
+            use_all_org: route.use_all_org,
+            use_self_context: route.use_self_context,
+            use_self_parent: route.use_self_parent,
+            feature: route.feature,
+        },
+        role,
+    )
+    .await
 }
 
 fn refresh_route() -> Option<o2_openfga::meta::route_permissions::ResolvedRoute> {
@@ -227,11 +235,10 @@ fn refresh_route() -> Option<o2_openfga::meta::route_permissions::ResolvedRoute>
     )
 }
 
-// license admins need the instance id to request a license, unless it doubles as the grpc token
+// license admins need the instance id to request a license
 fn viewer_license_fields(
     is_root: bool,
     is_license_admin: bool,
-    internal_grpc_token: &str,
     redact_key: bool,
     key: Option<String>,
     mut license: Option<License>,
@@ -246,10 +253,8 @@ fn viewer_license_fields(
     } else {
         key
     };
-    let instance_id = config::get_instance_id();
-    let is_grpc_token = internal_grpc_token.is_empty() || internal_grpc_token == instance_id;
-    let installation_id = if is_root || (is_license_admin && !is_grpc_token) {
-        instance_id
+    let installation_id = if is_root || is_license_admin {
+        config::get_instance_id()
     } else {
         String::new()
     };
@@ -589,13 +594,13 @@ pub async fn get_license_info(Headers(email): Headers<UserEmail>) -> Response {
     let env_key_in_use = env_key_in_use(&o2_cfg.common.license_key, key.as_deref());
     let is_root = db::user::is_root_user(&email.user_id);
     let is_license_admin = is_root
-        || check_license_permission(&email.user_id, "PUT")
-            .await
-            .is_ok();
+        || match check_license_permission(&email.user_id, "PUT").await {
+            Ok(allowed) => allowed,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        };
     let (key, license, installation_id) = viewer_license_fields(
         is_root,
         is_license_admin,
-        &config::meta::cluster::get_internal_grpc_token(),
         o2_cfg.common.redact_license_key,
         key,
         license,
@@ -619,10 +624,18 @@ pub async fn get_license_info(Headers(email): Headers<UserEmail>) -> Response {
         env_key_active: env_key_active(&o2_cfg.common.license_key),
         env_key_in_use,
         // check_permissions ignores is_external
-        can_update_license: can_update_license(&email.user_id, is_license_admin, |auth, role| {
-            openobserve_core::authz::check_permissions(&email.user_id, auth, role, false)
-        })
-        .await,
+        can_update_license: match can_update_license(
+            &email.user_id,
+            is_license_admin,
+            |auth, role| {
+                openobserve_core::authz::try_check_permissions(&email.user_id, auth, role, false)
+            },
+        )
+        .await
+        {
+            Ok(allowed) => allowed,
+            Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+        },
         rev_hwm_warning: rev_hwm_warning(),
         refresh: viewer_refresh_status(
             is_root,
@@ -662,8 +675,11 @@ pub async fn store_license(
     axum::Json(req): axum::Json<SaveLicenseRequest>,
 ) -> Response {
     let email = user_email.user_id;
-    if check_license_permission(&email, "PUT").await.is_err() {
-        return MetaHttpResponse::forbidden("Unauthorized Access to license");
+    if let Err(res) = require_permission(
+        check_license_permission(&email, "PUT").await,
+        "Unauthorized Access to license",
+    ) {
+        return res;
     }
 
     let o2_cfg = o2_enterprise::enterprise::common::config::get_config();
@@ -737,8 +753,11 @@ pub async fn store_license(
 )]
 pub async fn refresh_license_limits(Headers(user_email): Headers<UserEmail>) -> Response {
     let email = user_email.user_id;
-    if check_license_permission(&email, "PUT").await.is_err() {
-        return MetaHttpResponse::forbidden("Unauthorized Access to license");
+    if let Err(res) = require_permission(
+        check_license_permission(&email, "PUT").await,
+        "Unauthorized Access to license",
+    ) {
+        return res;
     }
 
     let limits_refreshed = get_license().await.is_some() && license::update().await.is_ok();
@@ -767,8 +786,11 @@ pub async fn refresh_license_limits(Headers(user_email): Headers<UserEmail>) -> 
 )]
 pub async fn rotate_license_key(Headers(user_email): Headers<UserEmail>) -> Response {
     let email = user_email.user_id;
-    if check_license_permission(&email, "PUT").await.is_err() {
-        return MetaHttpResponse::forbidden("Unauthorized Access to license");
+    if let Err(res) = require_permission(
+        check_license_permission(&email, "PUT").await,
+        "Unauthorized Access to license",
+    ) {
+        return res;
     }
 
     let limits_refreshed = get_license().await.is_some() && license::update().await.is_ok();
@@ -832,20 +854,10 @@ mod tests {
     }
 
     fn response_json(is_root: bool, is_license_admin: bool) -> String {
-        response_json_with_token(is_root, is_license_admin, "cluster-token-distinct")
-    }
-
-    fn response_json_with_token(is_root: bool, is_license_admin: bool, grpc_token: &str) -> String {
         config::cache_instance_id(INSTANCE_ID);
         let (key, license) = stored_license();
-        let (key, license, installation_id) = viewer_license_fields(
-            is_root,
-            is_license_admin,
-            grpc_token,
-            false,
-            Some(key),
-            Some(license),
-        );
+        let (key, license, installation_id) =
+            viewer_license_fields(is_root, is_license_admin, false, Some(key), Some(license));
         let mut status = status_fixture();
         status.waivers[0].installation_id = Some(INSTANCE_ID.into());
         let input = status.input.clone();
@@ -945,10 +957,8 @@ mod tests {
 
     #[test]
     fn test_waiver_installation_ids_are_visible_to_root_only() {
-        for (is_license_admin, token) in
-            [(false, "cluster-token-distinct"), (true, ""), (true, "x")]
-        {
-            let viewer = response_json_with_token(false, is_license_admin, token);
+        for is_license_admin in [false, true] {
+            let viewer = response_json(false, is_license_admin);
             let ids = waiver_installation_ids(&viewer);
             assert_eq!(ids.len(), 3, "{viewer}");
             assert!(ids.iter().all(|id| id.is_null()), "{viewer}");
@@ -963,30 +973,6 @@ mod tests {
                 json::json!(OTHER_INSTANCE_ID)
             ]
         );
-    }
-
-    #[test]
-    fn test_license_admins_never_get_an_installation_id_that_is_the_grpc_token() {
-        for token in ["", INSTANCE_ID] {
-            let admin = response_json_with_token(false, true, token);
-            let admin_json: json::Value = json::from_str(&admin).unwrap();
-            assert_eq!(admin_json["installation_id"], "", "token {token:?}");
-            assert!(!admin.contains(INSTANCE_ID), "{admin}");
-        }
-        let root = response_json_with_token(true, true, "");
-        let root: json::Value = json::from_str(&root).unwrap();
-        assert_eq!(root["installation_id"], INSTANCE_ID);
-    }
-
-    #[test]
-    fn test_license_admins_get_the_installation_id_once_a_stored_token_replaces_it() {
-        config::cache_instance_id(INSTANCE_ID);
-        config::cache_stored_grpc_token("stored-random-token");
-        let token = config::meta::cluster::get_internal_grpc_token();
-        config::cache_stored_grpc_token("");
-        let admin = response_json_with_token(false, true, &token);
-        let admin: json::Value = json::from_str(&admin).unwrap();
-        assert_eq!(admin["installation_id"], INSTANCE_ID);
     }
 
     #[test]
@@ -2182,7 +2168,11 @@ mod tests {
     #[tokio::test]
     async fn test_root_may_update_the_license_whatever_the_checks_say() {
         join("default", "lw-root@flag.test", UserRole::Root);
-        assert!(can_update_license("lw-root@flag.test", false, |_, _| async { false }).await);
+        assert!(
+            can_update_license("lw-root@flag.test", false, |_, _| async { Ok(false) })
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -2191,10 +2181,10 @@ mod tests {
         let seen = std::sync::Mutex::new(None);
         let allowed = can_update_license("lw-editor@flag.test", true, |auth, role| {
             *seen.lock().unwrap() = Some((auth.method, auth.o2_type, auth.org_id, role));
-            async { true }
+            async { Ok(true) }
         })
         .await;
-        assert!(allowed);
+        assert_eq!(allowed, Ok(true));
         let seen = seen.into_inner().unwrap().expect("route check ran");
         assert_eq!(
             seen,
@@ -2210,14 +2200,23 @@ mod tests {
     #[tokio::test]
     async fn test_a_meta_member_the_route_check_denies_gets_no_refresh() {
         join("_meta", "lw-viewer@flag.test", UserRole::Viewer);
-        assert!(!can_update_license("lw-viewer@flag.test", true, |_, _| async { false }).await);
+        assert_eq!(
+            can_update_license("lw-viewer@flag.test", true, |_, _| async { Ok(false) }).await,
+            Ok(false)
+        );
     }
 
     #[tokio::test]
     async fn test_no_refresh_without_the_handler_check_or_a_cached_meta_role() {
         join("_meta", "lw-admin@flag.test", UserRole::Admin);
-        assert!(!can_update_license("lw-admin@flag.test", false, |_, _| async { true }).await);
+        assert_eq!(
+            can_update_license("lw-admin@flag.test", false, |_, _| async { Ok(true) }).await,
+            Ok(false)
+        );
         join("lw-acme", "lw-member@flag.test", UserRole::Admin);
-        assert!(!can_update_license("lw-member@flag.test", true, |_, _| async { true }).await);
+        assert_eq!(
+            can_update_license("lw-member@flag.test", true, |_, _| async { Ok(true) }).await,
+            Ok(false)
+        );
     }
 }

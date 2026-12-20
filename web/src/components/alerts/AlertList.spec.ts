@@ -15,11 +15,16 @@
 
 import { foldersQuery } from "@/services/common.queries";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
-import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, onTestFinished, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import { http, HttpResponse } from "msw";
 // Mock aws-exports so isEnterprise / isCloud can be controlled per-test
+const openAssistant = vi.hoisted(() => vi.fn().mockResolvedValue({ ok: true }));
+vi.mock("@/composables/assistant", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  openAssistant,
+}));
 vi.mock("@/aws-exports", () => ({
   default: {
     isCloud: "false",
@@ -31,6 +36,13 @@ vi.mock("@/aws-exports", () => ({
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
   const actual: any = await importOriginal();
   return { ...actual, toast: vi.fn((...args: unknown[]) => actual.toast(...args)) };
+});
+
+// Passthrough that records whether the list loaded the assistant follow module.
+const rcaFollowLoads = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/components/ai-assistant/shell/rcaFollow", async (importOriginal) => {
+  rcaFollowLoads.count += 1;
+  return await importOriginal();
 });
 
 // Passthrough spy: the real live region still speaks, and specs can count what was said.
@@ -88,9 +100,19 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
     },
   });
 });
+vi.mock("@/services/autoresolve", async (importOriginal) => {
+  const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
+  return overlayServiceMock(await importOriginal(), { default: { listSaved: vi.fn() } });
+});
 
+import { justAddedAlerts, markJustAdded } from "@/utils/alerts/justAddedAlerts";
 import AlertList from "@/components/alerts/AlertList.vue";
+import AlertListAutoResolveAction from "@/components/alerts/AlertListAutoResolveAction.vue";
+import AutoResolveService from "@/services/autoresolve";
+import { autoresolveSaved, autoresolveSavedTrigger } from "@/test/unit/fixtures/autoresolveSaved";
+import { axiosReply } from "@/test/unit/helpers/mockService";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import { TOOLTIP_DELAY_MS } from "@/lib/styles/motion";
 import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
@@ -99,6 +121,7 @@ import AlertService from "@/services/alerts";
 import DowntimeService from "@/services/downtimes";
 import { queryClient } from "@/composables/query/queryClient";
 import { alertKeys } from "@/services/alerts.querykeys";
+import { templateKeys } from "@/services/alert_templates.querykeys";
 import { fenceAlertWrite } from "@/services/alerts.readFence";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { setMutationNotifier } from "@/composables/query/queryClient";
@@ -107,6 +130,7 @@ import TemplateService from "@/services/alert_templates";
 import DestinationService from "@/services/alert_destination";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import { ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
+import { provideFeatureLock } from "@/composables/useFeatureLock";
 import {
   deleteEditorDraft,
   readEditorDraft,
@@ -264,9 +288,24 @@ async function mountAlertList({ renderTable = true, realFolders = false, keepRou
         ODrawer: ODrawerStub,
         ConfirmDialog: {
           name: "ConfirmDialog",
-          props: ["modelValue", "title", "message", "messageKeypath", "messageName", "okVariant"],
+          props: [
+            "modelValue",
+            "title",
+            "message",
+            "messageKeypath",
+            "messageName",
+            "warningMessage",
+            "okVariant",
+          ],
           emits: ["update:ok", "update:cancel", "update:modelValue"],
           template: '<div class="confirm-dialog-stub" :data-open="modelValue"></div>',
+        },
+        AlertAutoResolveDrawer: {
+          name: "AlertAutoResolveDrawer",
+          props: ["open", "alert", "canAct"],
+          emits: ["update:open"],
+          template:
+            '<div data-test="alert-autoresolve-drawer-stub" :data-open="open" :data-alert="alert.id"></div>',
         },
         // Real reka-ui toggle groups slow every mount, and this file mounts 70 times — enough to push borderline tests past their timeouts.
         OToggleGroup: {
@@ -520,6 +559,13 @@ describe("AlertList - basic rendering", () => {
     await waitData(wrapper);
     expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
   });
+
+  it("renders the list without loading the assistant follow module", async () => {
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    expect(wrapper.find(".app-page-header h1").text()).toBe("Alerts");
+    expect(rcaFollowLoads.count).toBe(0);
+  });
 });
 
 // 2. Data fetching and columns behavior
@@ -528,6 +574,20 @@ describe("AlertList - data fetching and columns", () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
     expect(wrapper.vm.filteredResults.length).toBe(alertsDB.length);
+  });
+
+  it("re-reads the list when the assistant changed alerts after an approval, and ignores other events", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    await flushPromises();
+    const { useAiDashboardEvents } = await import("@/composables/useAiDashboardEvents");
+    const reads = (alertsSvc.listByFolderId as any).mock.calls.length;
+    useAiDashboardEvents().emit({ type: "dashboard_updated" });
+    await flushPromises();
+    expect((alertsSvc.listByFolderId as any).mock.calls.length).toBe(reads);
+    useAiDashboardEvents().emit({ type: "alerts_changed" });
+    await flushPromises();
+    expect((alertsSvc.listByFolderId as any).mock.calls.length).toBeGreaterThan(reads);
   });
 
   // A destination made in the form's new tab never expires this tab's cache, so only a forced read shows it.
@@ -609,7 +669,8 @@ describe("AlertList - data fetching and columns", () => {
     const texts = wrapper
       .findAll('[data-test="o2-table-cell-frequency"]')
       .map((c: any) => c.text());
-    expect(texts).toEqual(["15 Mins", "*/10 * * * *", "--"]);
+    // Rows are listed by name: Cron, Interval, RealTime.
+    expect(texts).toEqual(["*/10 * * * *", "15 Mins", "--"]);
   });
 
   it("states a zero firing count in the groups cell when no group fires", async () => {
@@ -765,6 +826,75 @@ describe("AlertList - data fetching and columns", () => {
     expect(wrapper.vm.stateFilters).toEqual([]);
   });
 
+  it("filters the list by tag, ANDing multiple selected tags", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    wrapper.vm.filteredResults = [
+      { enabled: true, name: "a", tags: ["prod", "payments"] },
+      { enabled: true, name: "b", tags: ["prod"] },
+      { enabled: true, name: "c", tags: ["payments"] },
+      { enabled: true, name: "d", tags: [] },
+    ];
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.vm.availableTags).toEqual(["payments", "prod"]);
+
+    wrapper.vm.tagFilter = ["prod"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a", "b"]);
+
+    wrapper.vm.tagFilter = ["prod", "payments"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a"]);
+
+    wrapper.vm.tagFilter = [];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.length).toBe(4);
+  });
+
+  it("keeps the tag filter on screen while a selected tag has no rows in view", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    const tagSelect = () => wrapper.find('[data-test="alert-list-tag-filter"]');
+    wrapper.vm.filteredResults = [{ enabled: true, name: "a", tags: [] }];
+    await flushPromises();
+    expect(tagSelect().exists()).toBe(false);
+
+    wrapper.vm.filteredResults = [
+      { enabled: true, name: "a", tags: ["prod"] },
+      { enabled: true, name: "b", tags: ["staging"] },
+    ];
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    wrapper.vm.filteredResults = [{ enabled: true, name: "b", tags: ["staging"] }];
+    await flushPromises();
+    expect(wrapper.vm.availableTags).toEqual(["prod", "staging"]);
+
+    wrapper.vm.filteredResults = [{ enabled: true, name: "c", tags: [] }];
+    await flushPromises();
+    expect(wrapper.vm.displayedAlerts).toEqual([]);
+    expect(wrapper.vm.availableTags).toEqual(["prod"]);
+    expect(tagSelect().exists()).toBe(true);
+  });
+
+  it("clears the tag filter when the folder or the tab changes", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    wrapper.vm.tagFilter = ["payments"];
+    await flushPromises();
+    await wrapper.vm.updateActiveFolderId("team-b");
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
+
+    wrapper.vm.tagFilter = ["payments"];
+    await flushPromises();
+    wrapper.vm.activeTab = "scheduled";
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
+  });
+
   it("dynamicQueryModel binds to filterQuery by default and to searchQuery when across-folders toggled", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
@@ -880,7 +1010,7 @@ describe("AlertList - row actions", () => {
       .filter((tip) =>
         [
           i18n.global.t("alerts.pause"),
-          i18n.global.t("alerts.start"),
+          i18n.global.t("alerts.resume"),
           i18n.global.t("alerts.edit"),
           i18n.global.t("alerts.clone"),
         ].includes(tip.props("content")),
@@ -968,6 +1098,26 @@ describe("AlertList - row actions", () => {
       .findAllComponents({ name: "OTable" })
       .find((c: any) => "forbidden" in c.props());
     expect(table.props("forbiddenResource")).toBe("alert_folders");
+  });
+
+  // OTable sizes the actions column from actionCount and clips the cell, so an undercount hides buttons.
+  it("budgets the actions column for every visible row button", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    const row = wrapper.vm.filteredResults[0];
+    const cell = wrapper
+      .find(`[data-test="alert-list-${row.name}-more-options"]`)
+      .element.closest(".actions-container") as HTMLElement;
+    const visible = [...cell.querySelectorAll("button")].filter(
+      (b) => !b.classList.contains("hidden"),
+    );
+    const actions = wrapper
+      .findAllComponents({ name: "OTable" })
+      .find((c: any) => "forbidden" in c.props())
+      .props("columns")
+      .find((c: any) => c.id === "actions");
+    expect(visible.length).toBe(4);
+    expect(actions.meta.actionCount).toBe(visible.length);
   });
 
   it("closes the clone's loading toast when the clone is refused with a 403", async () => {
@@ -1390,6 +1540,47 @@ describe("AlertList - router query behaviors", () => {
     expect(wrapper.vm.formData?.name).toBe("After apply");
   });
 
+  it("the editor fetches the alert with the folder its Edit link carries, not the sidebar's", async () => {
+    // The server checks folder-scoped grants against this folder; in the all-folders view the two differ.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = {
+      action: "update",
+      alert_id: "a7",
+      folder: "team-b",
+    };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", "team-b");
+  });
+
+  it("the editor fetches the alert with no folder when its Edit link names none, as /alerts/edit/<id> does", async () => {
+    // The sidebar's folder is not the alert's, and a grant on the alert's folder alone could be refused for it.
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a7" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(expect.anything(), "a7", undefined);
+  });
+
+  it("an edit link without a folder opens the alert in its own folder, in a fresh form", async () => {
+    const wrapper: any = await mountAlertList();
+    await flushPromises();
+    await wrapper.vm.handleActionQuery("add");
+    await flushPromises();
+    const form = () => wrapper.find("add-alert-stub");
+    const addForm = form().element;
+    (alertsSvc.get_by_alert_id as any).mockResolvedValue({
+      data: { ...alertsDB[0], id: "a8", folder_id: "team-c" },
+    });
+    wrapper.vm.router.currentRoute.value.query = { action: "update", alert_id: "a8" };
+    await wrapper.vm.handleActionQuery("update");
+    await flushPromises();
+    expect(wrapper.vm.editFolderId).toBe("team-c");
+    expect(form().element).not.toBe(addForm);
+  });
+
   // The editor opens an alert from its detail cache (getAlertById), and a save
   // reaches the list through update:list → refreshList.
   it("refreshList marks cached alert copies stale so reopening the editor shows the save", async () => {
@@ -1426,6 +1617,26 @@ describe("AlertList - pagination restoration", () => {
     expect(wrapper.vm.oTableRef.table.getState().pagination.pageIndex).toBe(2);
   });
 
+  it("a save hand-off opens on the saved alert's page and marks its row", async () => {
+    (store.state as any).organizationData.allAlertsListByFolderId = {};
+    alertsDB = Array.from({ length: 15 }, (_, i) => makeAlert(i + 1));
+    Object.assign(useListViewState("alerts", {}), { perPage: 5, currentPage: 1 });
+    router.currentRoute.value.query = { state: ALERT_LIST_ALL_STATES, saved: "alert-12" };
+    const replace = vi.spyOn(router, "replace");
+    const wrapper: any = await mountAlertList({ keepRoute: true });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await flushPromises();
+
+    const table = wrapper.vm.oTableRef.table;
+    const rows = table.getPrePaginationRowModel().rows;
+    const at = rows.findIndex((r: any) => r.original.alert_id === "alert-12");
+    expect(table.getState().pagination.pageIndex).toBe(Math.floor(at / 5));
+    expect(wrapper.vm.landedRowIndex).toBe(rows[at].index);
+    expect(replace).toHaveBeenCalledWith({ query: { state: ALERT_LIST_ALL_STATES } });
+    replace.mockRestore();
+  });
+
   it("resets the persisted page on a folder switch so it is not restored onto the new folder", async () => {
     (store.state as any).organizationData.allAlertsListByFolderId = {};
     alertsDB = Array.from({ length: 15 }, (_, i) => makeAlert(i + 1));
@@ -1459,6 +1670,10 @@ describe("AlertList - row actions keep the view", () => {
     wrapper.find(`[data-test="alert-list-${name}-pause-start-alert"]`);
   const errorToasts = () =>
     (toast as any).mock.calls.filter(([opts]: any[]) => opts?.variant === "error");
+  const successToasts = () =>
+    (toast as any).mock.calls
+      .map(([opts]: any[]) => opts)
+      .filter((opts: any) => opts?.variant === "success");
 
   // 25 active alerts, five a page, opened on page 2 under the Active tile.
   const mountOnPageTwo = async (stateFilter: string | null = "active") => {
@@ -1505,56 +1720,51 @@ describe("AlertList - row actions keep the view", () => {
     expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
     expect(toggleBtn(wrapper, "Alert 6").attributes("aria-busy")).toBeUndefined();
     expect(toggleBtn(wrapper, "Alert 6").attributes("data-row-action")).toBe("resume");
-    expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 
-  it("announces a row leaving the filter once, politely, with no toast", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      const wrapper = await mountOnPageTwo();
+  it.each([
+    ["active", false, "Alert 6 paused. No longer matches filter"],
+    ["paused", true, "Alert 6 resumed. No longer matches filter"],
+    [null, false, "Alert 6 paused"],
+  ])(
+    "confirms one row's write once, in a toast with Undo (filter %s)",
+    async (filter, enabled, message) => {
+      const wrapper = await mountOnPageTwo(enabled ? "active" : filter);
+      if (enabled) {
+        await toggleBtn(wrapper, "Alert 6").trigger("click");
+        await flushPromises();
+        wrapper.vm.stateFilters = [filter];
+        await flushPromises();
+      }
       vi.mocked(announcePolite).mockClear();
       (toast as any).mockClear();
 
       await toggleBtn(wrapper, "Alert 6").trigger("click");
       await flushPromises();
-      vi.advanceTimersByTime(100);
+      expect(successToasts()).toEqual([
+        expect.objectContaining({ message, action: expect.objectContaining({ label: "Undo" }) }),
+      ]);
+      expect(announcePolite).not.toHaveBeenCalled();
+    },
+  );
 
-      expect(announcePolite).toHaveBeenCalledTimes(1);
-      expect(announcePolite).toHaveBeenCalledWith("Alert 6 paused. No longer matches filter");
-      expect(document.querySelector('[data-test="region-announcer"]')?.textContent).toBe(
-        "Alert 6 paused. No longer matches filter",
-      );
-      expect(
-        document.querySelector('[data-test="region-announcer"]')?.getAttribute("aria-live"),
-      ).toBe("polite");
-      expect(toast).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("names the resume when a resumed row leaves the Paused tile", async () => {
-    const wrapper = await mountOnPageTwo();
-    await toggleBtn(wrapper, "Alert 6").trigger("click");
-    await flushPromises();
-    wrapper.vm.stateFilters = ["paused"];
-    await flushPromises();
-    vi.mocked(announcePolite).mockClear();
-    alertsSvc.toggle_state_by_alert_id.mockResolvedValueOnce({ data: { enabled: true } });
-
-    await toggleBtn(wrapper, "Alert 6").trigger("click");
-    await flushPromises();
-    expect(announcePolite).toHaveBeenCalledTimes(1);
-    expect(announcePolite).toHaveBeenCalledWith("Alert 6 resumed. No longer matches filter");
-  });
-
-  it("says nothing when the toggled row still matches the filter", async () => {
+  it("Undo writes the previous state back and offers no second Undo", async () => {
     const wrapper = await mountOnPageTwo(null);
-    vi.mocked(announcePolite).mockClear();
+    expect(toggleBtn(wrapper, "Alert 6").attributes("aria-label")).toBeTruthy();
     await toggleBtn(wrapper, "Alert 6").trigger("click");
     await flushPromises();
-    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(false);
-    expect(announcePolite).not.toHaveBeenCalled();
+    const undo = successToasts()[0].action.handler;
+    (toast as any).mockClear();
+    alertsSvc.toggle_state_by_alert_id.mockClear();
+
+    undo();
+    await flushPromises();
+    expect(alertsSvc.toggle_state_by_alert_id.mock.calls.map((c: any[]) => c.slice(1, 3))).toEqual([
+      ["alert-6", true],
+    ]);
+    expect(wrapper.vm.filteredResults.find((r: any) => r.name === "Alert 6").enabled).toBe(true);
+    expect(successToasts()).toEqual([expect.objectContaining({ message: "Alert 6 resumed" })]);
+    expect(successToasts()[0].action).toBeUndefined();
   });
 
   it("announces a bulk write once, naming one row and counting many", async () => {
@@ -2276,6 +2486,23 @@ describe("AlertList - row actions keep the view", () => {
     expect(pageIndex(wrapper)).toBe(1);
   });
 
+  it("starts a tag change on page 1 and drops the selection", async () => {
+    const wrapper = await mountOnPageTwo(null);
+    wrapper.vm.filteredResults.forEach((r: any, i: number) => (r.tags = i < 15 ? ["prod"] : []));
+    wrapper.vm.selectedAlertIds = ["alert-7", "alert-20"];
+    wrapper.vm.allSelectedAlerts = true;
+    await flushPromises();
+
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    expect(wrapper.vm.displayedAlerts).toHaveLength(15);
+    expect(pageIndex(wrapper)).toBe(0);
+    expect(wrapper.vm.currentPage).toBe(1);
+    expect(wrapper.vm.selectedAlertIds).toEqual([]);
+    expect(wrapper.vm.selectedAlerts).toEqual([]);
+    expect(wrapper.vm.allSelectedAlerts).toBe(false);
+  });
+
   it("still starts a new tile filter on page 1", async () => {
     const wrapper = await mountOnPageTwo(null);
     wrapper.vm.onStatSelect("active");
@@ -2448,6 +2675,9 @@ describe("AlertList - filters from the Overview links", () => {
       wrapper.vm.stateFilters = [];
       await flushPromises();
       expect(wrapper.find('[data-test="alert-list-status-unavailable"]').exists()).toBe(true);
+      // An unread state is unknown, so the row must not claim the alert never ran.
+      expect(wrapper.find('[data-test="alert-list-Alert 93-update-alert"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="alert-list-Alert 93-last-outcome"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
 
       // A search that empties a folder holding alerts is a filtered list, not a first run.
@@ -2487,6 +2717,47 @@ describe("AlertList - filters from the Overview links", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
     expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-2"]);
+  });
+
+  it.each([
+    ["a permission-service outage", { status: 503, data: { error_code: "authz_unavailable" } }],
+    ["a server error", { status: 500, data: {} }],
+  ])(
+    "leaves the skeleton for the status error when the first load fails with %s, with one toast, and a retry loads",
+    async (_, response) => {
+      alertsDB = [{ ...makeAlert(1), last_outcome: "firing" } as any];
+      alertsSvc.listByFolderId.mockImplementation(async () => ({ data: { list: alertsDB } }));
+      alertsSvc.listByFolderId.mockRejectedValueOnce({ response });
+      vi.mocked(toast).mockClear();
+      const wrapper = await withQuery({});
+
+      expect(wrapper.vm.loading).toBe(false);
+      expect(wrapper.vm.fetching).toBe(false);
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(true);
+      const errorToasts = vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error");
+      expect(errorToasts).toHaveLength(response.status === 503 ? 0 : 1);
+
+      await wrapper.get('[data-test="alert-list-empty-status-retry"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.find('[data-test="alert-list-empty-status-error"]').exists()).toBe(false);
+      expect(wrapper.vm.displayedAlerts.map((r: any) => r.alert_id)).toEqual(["alert-1"]);
+    },
+  );
+
+  it("adds no template or destination toast to the outage toast when those reads fail in an outage", async () => {
+    const outage = {
+      response: { status: 503, headers: {}, data: { error_code: "authz_unavailable" } },
+    };
+    queryClient.clear();
+    templatesSvc.list.mockRejectedValue(outage);
+    destinationsSvc.list.mockRejectedValue(outage);
+    vi.mocked(toast).mockClear();
+    const wrapper = await withQuery({});
+
+    expect(wrapper.exists()).toBe(true);
+    expect(templatesSvc.list).toHaveBeenCalled();
+    expect(destinationsSvc.list).toHaveBeenCalled();
+    expect(vi.mocked(toast).mock.calls.filter(([o]: any[]) => o.variant === "error")).toEqual([]);
   });
 
   it.each([
@@ -2883,6 +3154,47 @@ describe("AlertList - micro validations", () => {
     expect(wrapper.vm.filteredResults.length).toBeGreaterThan(0);
   });
 
+  it("deleteAlertByAlertId shows the server's reason when a delete fails", async () => {
+    alertsSvc.delete_by_alert_id.mockRejectedValueOnce({
+      response: { status: 400, data: { code: 400, message: "Alert is in use by a pipeline" } },
+    } as any);
+
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    await wrapper.vm.deleteAlertByAlertId();
+    await flushPromises();
+
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "error", message: "Alert is in use by a pipeline" }),
+    );
+  });
+
+  it("lists alerts in the Name column's ascending order before any sort is picked", async () => {
+    (store.state as any).organizationData.allAlertsListByFolderId = {};
+    alertsDB = ["alert_100", "alert_10", "Alert_2", "alert_1"].map((name, i) =>
+      makeAlert(i + 1, { name }),
+    );
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    const tableNames = () =>
+      wrapper.vm.oTableRef.table.getRowModel().rows.map((r: any) => r.original.name);
+    const natural = ["alert_1", "Alert_2", "alert_10", "alert_100"];
+
+    expect(wrapper.vm.sortBy).toBe("");
+    expect(tableNames()).toEqual(natural);
+
+    wrapper.vm.sortBy = "name";
+    wrapper.vm.sortOrder = "asc";
+    await flushPromises();
+    expect(tableNames()).toEqual(natural);
+
+    wrapper.vm.sortOrder = "desc";
+    await flushPromises();
+    expect(tableNames()).toEqual([...natural].reverse());
+  });
+
   it("toggleAlertState sets loading map during request", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
@@ -2975,23 +3287,20 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tabValues).toContain("anomalyDetection");
   });
 
-  it("should show anomalyDetection tab locked when isEnterprise=false (opensource frontend)", async () => {
+  it("should omit the anomalyDetection tab when isEnterprise=false (opensource frontend)", async () => {
     (config as any).isEnterprise = "false";
     (config as any).isCloud = "false";
     (store.state as any).zoConfig.build_type = "enterprise";
 
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
-  it("should show anomalyDetection tab locked by default (no env vars set)", async () => {
-    // isEnterprise defaults to "false" → feature locked, not hidden
+  it("should omit the anomalyDetection tab by default (no env vars set)", async () => {
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
   it("should include anomalyDetection tab in alertTabs when enabled", async () => {
@@ -3005,14 +3314,13 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
     expect(tabValues).toContain("anomalyDetection");
   });
 
-  it("should show anomalyDetection tab locked in alertTabs when not entitled", async () => {
+  it("should omit the anomalyDetection tab from alertTabs when not entitled", async () => {
     (config as any).isEnterprise = "false";
     (config as any).isCloud = "false";
 
     const wrapper: any = await mountAlertList();
     const tab = wrapper.vm.alertTabs.find((t: any) => t.value === "anomalyDetection");
-    expect(tab).toBeTruthy();
-    expect(tab.locked).toBe(true);
+    expect(tab).toBeUndefined();
   });
 
   it("should fall back activeTab to 'all' when anomalyDetection tab requested but feature disabled", async () => {
@@ -3061,6 +3369,10 @@ describe("AlertList - isAnomalyDetectionEnabled", () => {
       const add = wrapper.find('[data-test="alert-list-add-alert-btn"]');
       expect(add.attributes("disabled")).toBeDefined();
       expect(wrapper.find('[data-test="alert-list-add-anomaly-lock"]').exists()).toBe(true);
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      await flushPromises();
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
     });
 
     it("locks editing anomaly rows but not scheduled ones", async () => {
@@ -3230,7 +3542,10 @@ describe("AlertList - ODialog/ODrawer migration", () => {
     const row = wrapper.vm.filteredResults.find(
       (r: any) => r.alert_type !== "Composite" && r.type !== "anomaly",
     );
-    const key = alertKeys.detail(store.state.selectedOrganization.identifier, row.alert_id);
+    const key = [
+      ...alertKeys.detail(store.state.selectedOrganization.identifier, row.alert_id),
+      "default",
+    ];
     queryClient.removeQueries({ queryKey: key, exact: true });
 
     try {
@@ -3297,7 +3612,44 @@ describe("AlertList - ODialog/ODrawer migration", () => {
     expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(
       expect.anything(),
       row.alert_id,
-      undefined,
+      "default",
+    );
+  });
+
+  it("duplicateAlert fetches the alert with the row's own folder, not the sidebar's", async () => {
+    // The server checks folder-scoped grants against this folder; in the all-folders view the two differ.
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    const row = { ...wrapper.vm.filteredResults[0], folder_name: { id: "team-b" } };
+    await wrapper.vm.duplicateAlert(row);
+    await flushPromises();
+
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(
+      expect.anything(),
+      row.alert_id,
+      "team-b",
+    );
+  });
+
+  it("duplicateAlert keeps the row's folder when the dialog's folder picker changes mid-load", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    const row = {
+      ...wrapper.vm.filteredResults[0],
+      folder_name: { id: "team-b" },
+      stream_type: "logs",
+    };
+    const pending = wrapper.vm.duplicateAlert(row);
+    wrapper.vm.folderIdToBeCloned = "destination";
+    await pending;
+    await flushPromises();
+
+    expect(alertsSvc.get_by_alert_id).toHaveBeenCalledWith(
+      expect.anything(),
+      row.alert_id,
+      "team-b",
     );
   });
 
@@ -3468,6 +3820,13 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(row.alert_id).toBe("composite-1");
     });
 
+    // The row's count reads this key; the dashboards Alert list keeps its own children count.
+    it("counts a composite's sub-alerts, one in the singular", () => {
+      const t = i18n.global.t as (key: string, named: Record<string, unknown>) => string;
+      expect(t("alerts.composite.subAlertCount", { count: 1 })).toBe("1 sub-alert");
+      expect(t("alerts.composite.subAlertCount", { count: 3 })).toBe("3 sub-alerts");
+    });
+
     it("exposes Composite as a distinct list filter", async () => {
       const wrapper: any = await mountAlertList();
       await waitData(wrapper);
@@ -3527,6 +3886,25 @@ describe("AlertList - ODialog/ODrawer migration", () => {
         wrapper.find('[data-test="alerts-composite-reference-parent-parent-1"]').exists(),
       ).toBe(true);
     });
+
+    it("drops the alerts a 503 bulk delete reports as already deleted", async () => {
+      const wrapper: any = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.filteredResults[0].selected = true;
+      wrapper.vm.filteredResults[1].selected = true;
+      await wrapper.vm.$nextTick();
+      const [deleted, kept] = wrapper.vm.selectedAlerts.map((alert: AlertV2) => alert.alert_id);
+      alertsSvc.bulkDelete.mockRejectedValueOnce({
+        response: { status: 503, data: { successful: [deleted] } },
+      });
+
+      await wrapper.vm.bulkDeleteAlerts();
+      await flushPromises();
+
+      const ids = wrapper.vm.filteredResults.map((alert: AlertV2) => alert.alert_id);
+      expect(ids).not.toContain(deleted);
+      expect(ids).toContain(kept);
+    });
   }, 15000);
 
   /**
@@ -3578,6 +3956,29 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       expect(String(wrapper.vm.runOutcomeTooltip(row))).toContain(
         i18n.global.t("alerts.asOf") as string,
       );
+    });
+
+    it("dates the outcome tooltip in browser time when the chosen zone is unusable", async () => {
+      const { wrapper, row } = await anomalyRow();
+      const previous = store.state.timezone;
+      // The store takes `?timezone=` unchecked; vitest pins TZ=UTC, so browser time is UTC here.
+      store.state.timezone = "Bogus/Zone";
+      try {
+        expect(String(wrapper.vm.runOutcomeTooltip(row))).toContain("2023-11-14 22:13:20");
+      } finally {
+        store.state.timezone = previous;
+      }
+    });
+
+    it("dates the outcome tooltip in the chosen timezone, like the time columns", async () => {
+      const { wrapper, row } = await anomalyRow();
+      const previous = store.state.timezone;
+      store.state.timezone = "America/New_York";
+      try {
+        expect(String(wrapper.vm.runOutcomeTooltip(row))).toContain("2023-11-14 17:13:20");
+      } finally {
+        store.state.timezone = previous;
+      }
     });
 
     it("marks a firing row under an active downtime as a muted firing", async () => {
@@ -4480,20 +4881,6 @@ describe("AlertList - first run and the alert library", () => {
       .findAllComponents({ name: "OEmptyState" })
       .find((c: any) => c.props("preset") === "no-alerts");
 
-  it("puts an Alert library button in the header that opens the library", async () => {
-    const wrapper: any = await mountList();
-    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
-
-    const button = wrapper.find('[data-test="alert-list-alert-library-btn"]');
-    expect(button.text()).toContain("Alert library");
-    await button.trigger("click");
-
-    expect(push).toHaveBeenCalledWith({
-      name: "alertLibrary",
-      query: { org_identifier: store.state.selectedOrganization.identifier },
-    });
-  });
-
   it("shows the first-run empty state at block size with New alert, Alert library and Import", async () => {
     const wrapper = await mountEmpty();
     const state = emptyState(wrapper);
@@ -4518,9 +4905,9 @@ describe("AlertList - first run and the alert library", () => {
   it("leads the first-run actions with the library, at lg size, when the library is shown", async () => {
     const wrapper = await mountEmpty();
     expect(emptyActions(wrapper)).toEqual([
-      { id: "alert-list-empty-alert-library", variant: "primary", size: "lg" },
-      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-alert-library", variant: "outline", size: "lg" },
       { id: "alert-list-empty-new-alert", variant: "outline", size: "lg" },
+      { id: "alert-list-empty-import", variant: "outline", size: "lg" },
     ]);
   });
 
@@ -4533,7 +4920,7 @@ describe("AlertList - first run and the alert library", () => {
     ]);
   });
 
-  it("starts a new alert from the empty state, as the header's New alert does", async () => {
+  it("opens the form straight from the empty state's New alert, with no menu", async () => {
     const wrapper = await mountEmpty();
     const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
     await wrapper.find('[data-test="alert-list-empty-new-alert"]').trigger("click");
@@ -4544,6 +4931,76 @@ describe("AlertList - first run and the alert library", () => {
         query: expect.objectContaining({ action: "add" }),
       }),
     );
+    expect(document.body.querySelector('[data-test="create-starter-menu"]')).toBeNull();
+    wrapper.unmount();
+  });
+
+  it("offers Create with AI in the empty state only where the assistant is on", async () => {
+    const ai = '[data-test="alert-list-empty-create-with-ai"]';
+    const off = await mountEmpty();
+    expect(off.find(ai).exists()).toBe(false);
+    off.unmount();
+
+    const original = (store.state as any).zoConfig;
+    (store.state as any).zoConfig = { ...original, build_type: "enterprise", ai_enabled: true };
+    config.isEnterprise = "true";
+    onTestFinished(() => {
+      (store.state as any).zoConfig = original;
+      config.isEnterprise = "false";
+    });
+    const wrapper = await mountEmpty();
+    expect(emptyActions(wrapper).map(({ id }: { id: string }) => id)).toEqual([
+      "alert-list-empty-alert-library",
+      "alert-list-empty-create-with-ai",
+      "alert-list-empty-new-alert",
+      "alert-list-empty-import",
+    ]);
+    await wrapper.find(ai).trigger("click");
+    await vi.waitFor(() =>
+      expect(openAssistant).toHaveBeenCalledWith(
+        expect.objectContaining({ objectKind: "alert", thread: "new" }),
+      ),
+    );
+    wrapper.unmount();
+  });
+
+  it("The form in New alert's menu opens the add-alert form the way New alert did before", async () => {
+    const wrapper = await mountList();
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-add-alert-btn"]').trigger("click");
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="create-starter-use-form"]')!.click();
+    await flushPromises();
+    expect(push).toHaveBeenCalledWith({
+      name: "alertList",
+      query: {
+        ...wrapper.vm.router.currentRoute.value.query,
+        action: "add",
+        org_identifier: store.state.selectedOrganization.identifier,
+        folder: "default",
+        alert_type: wrapper.vm.activeTab,
+      },
+    });
+    wrapper.unmount();
+  });
+
+  it("lands a starter's new alerts in their folder and marks only their rows", async () => {
+    const wrapper = await mountList();
+    vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    const name = alertsDB[1].name;
+    markJustAdded({ folderId: "default", names: [name] });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await flushPromises();
+    const marked = wrapper
+      .findAll('[data-test="alert-list-table"] tbody tr')
+      .filter((tr: any) => tr.classes().includes("outline-accent"));
+    expect([marked.length, marked[0]?.text().includes(name), justAddedAlerts.value]).toEqual([
+      1,
+      true,
+      null,
+    ]);
+    wrapper.unmount();
   });
 
   it("opens the library from the empty state", async () => {
@@ -4567,6 +5024,102 @@ describe("AlertList - first run and the alert library", () => {
     );
   });
 
+  const setupSteps = (wrapper: any) => wrapper.find('[data-test="alert-list-setup-steps"]');
+  // mountEmpty only empties the table; first run means the folder itself holds no alert.
+  const mountFirstRun = async () => {
+    const wrapper = await mountEmpty();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.getAlertsFn(store, "default", "", true, "", true);
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+    return wrapper;
+  };
+  const stepDone = (wrapper: any) =>
+    wrapper.findAllComponents({ name: "OStep" }).map((s: any) => s.props("done"));
+
+  it("walks a first-run org through Template, Destination and Alert, Destination next", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [] } as any);
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(2);
+    expect(stepDone(wrapper)).toEqual([true, false, false]);
+    expect(setupSteps(wrapper).text()).toContain(
+      i18n.global.t("alerts.alertSettings.noDestinationNote"),
+    );
+
+    const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+    await wrapper.find('[data-test="alert-list-setup-new-destination"]').trigger("click");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "alertDestinations",
+        query: expect.objectContaining({ action: "add" }),
+      }),
+    );
+  });
+
+  it("ticks Destination once the org has one and moves on to the alert", async () => {
+    destinationsSvc.list.mockResolvedValue({ data: [{ name: "ops-email" }] } as any);
+    const wrapper = await mountFirstRun();
+
+    expect(wrapper.findComponent({ name: "OStepper" }).props("modelValue")).toBe(3);
+    expect(stepDone(wrapper)).toEqual([true, true, false]);
+    expect(wrapper.find('[data-test="alert-list-setup-new-destination"]').exists()).toBe(false);
+  });
+
+  // The type tabs read only their own type, so an empty one is no proof the folder is empty.
+  it("shows no setup steps on an empty type tab of a folder that holds other alerts", async () => {
+    const wrapper: any = await mountList();
+    await wrapper.vm.refreshDestination();
+    (alertsSvc.listByFolderId as any).mockResolvedValue({ data: { list: [] } });
+    await wrapper.vm.onAlertTabChange("composite");
+    await flushPromises();
+
+    expect(wrapper.vm.activeTab).toBe("composite");
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step while the destination list is still loading", async () => {
+    queryClient.clear();
+    destinationsSvc.list.mockReturnValue(new Promise(() => {}) as any);
+    const wrapper = await mountFirstRun();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read templates", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    templatesSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.getTemplates(true);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="alert-list-create-template-text"]').exists()).toBe(false);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("claims no setup step when the role cannot read destinations", async () => {
+    const wrapper = await mountFirstRun();
+    expect(setupSteps(wrapper).exists()).toBe(true);
+
+    destinationsSvc.list.mockRejectedValue({ response: { status: 403 } });
+    await wrapper.vm.refreshDestination();
+    await flushPromises();
+
+    expect(emptyState(wrapper)?.exists()).toBe(true);
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
+  it("shows no setup steps on a filtered empty list, or while the folder holds alerts", async () => {
+    const wrapper = await mountEmpty();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+    wrapper.vm.filterQuery = "nothing-matches";
+    await flushPromises();
+    expect(setupSteps(wrapper).exists()).toBe(false);
+  });
+
   it("keeps the filtered empty state to Clear filters alone", async () => {
     const wrapper = await mountEmpty();
     wrapper.vm.filterQuery = "nothing-matches";
@@ -4581,6 +5134,17 @@ describe("AlertList - first run and the alert library", () => {
     emptyState(wrapper).vm.$emit("action", "clear-filters");
     await flushPromises();
     expect(wrapper.vm.filterQuery).toBe("");
+  });
+
+  it("clears a selected tag from the filtered empty state", async () => {
+    const wrapper = await mountEmpty();
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    expect(emptyState(wrapper).props("filtered")).toBe(true);
+
+    emptyState(wrapper).vm.$emit("action", "clear-filters");
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
   });
 
   it("names an empty Firing tile by scope, shows all alerts from it, and keeps first run for an empty folder", async () => {
@@ -4606,6 +5170,45 @@ describe("AlertList - first run and the alert library", () => {
     await flushPromises();
     expect(emptyState(wrapper).props("filtered")).toBe(false);
     expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(true);
+    // Its "—" tiles say on hover that there is nothing to count, not that a load failed.
+    await wrapper.get('[data-test="alert-summary-firing"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("No alerts to count here");
+    wrapper.vm.statusUnavailable = true;
+    await wrapper.get('[data-test="alert-summary-firing"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("Couldn't load alert status");
+    await wrapper.get('[data-test="alert-summary-total"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("No alerts to count here");
+    wrapper.vm.statusUnavailable = false;
+    // With other folders in the org, an empty folder is no first run: it points to them.
+    const searchAllFolders = '[data-test="alert-list-empty-search-all-folders"]';
+    const folders = (store.state as any).organizationData.foldersByType;
+    (store.state as any).organizationData.foldersByType = {
+      ...folders,
+      alerts: [{ folderId: "default" }, { folderId: "ops" }],
+    };
+    wrapper.vm.searchAcrossFolders = false;
+    await flushPromises();
+    wrapper.vm.allAlerts = [];
+    wrapper.vm.filteredResults = [];
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(false);
+    // Clearing the tile keeps the folder state and its way to other folders; adding one here takes its place.
+    await wrapper.get('[data-test="alert-list-empty-show-all"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-list-empty-show-all"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(true);
+    // An org with no templates still holds alerts in other folders, so the folder state wins.
+    const templates = wrapper.vm.templates;
+    wrapper.vm.templates = [];
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    wrapper.vm.templates = templates;
+    await flushPromises();
+    await wrapper.get(searchAllFolders).trigger("click");
+    expect(wrapper.vm.searchAcrossFolders).toBe(true);
+    (store.state as any).organizationData.foldersByType = folders;
   });
 
   it("scopes the quiet state to the alert type the toggle narrowed the rows to", async () => {
@@ -4658,5 +5261,445 @@ describe("AlertList - first run and the alert library", () => {
   it("passes the compact flag to the summary strip", async () => {
     const wrapper: any = await mountList();
     expect(wrapper.findComponent({ name: "OStatStrip" }).props("compact")).toBe(true);
+  });
+
+  describe("New alert in an org with no template", () => {
+    // A route an earlier spec left behind can open the editor in place of the list, so each case starts on the bare list.
+    beforeEach(() => {
+      router.currentRoute.value.name = "alertList";
+      router.currentRoute.value.query = {} as any;
+    });
+
+    const reason = () => i18n.global.t("alerts.noTemplatesMsg");
+    const reasonTooltipOpen = () =>
+      Array.from(document.body.querySelectorAll('[data-test="o-tooltip-content"]')).some((el) =>
+        el.textContent?.includes(reason()),
+      );
+    const pressNewAlertShortcut = async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      await flushPromises();
+    };
+    const addAlertPushes = (push: ReturnType<typeof vi.spyOn>) =>
+      push.mock.calls.filter(([to]: any[]) => to?.query?.action === "add");
+
+    it("names the missing template on hover and on keyboard focus, and still opens nothing", async () => {
+      templatesSvc.list.mockResolvedValue({ data: [] } as any);
+      const wrapper = await mountList();
+      const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+
+      expect(add.attributes("aria-disabled")).toBe("true");
+      const describedBy = add.attributes("aria-describedby");
+      expect(describedBy).toBeTruthy();
+      expect(wrapper.get(`[id="${describedBy}"]`).text()).toBe(reason());
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        add.element.dispatchEvent(new MouseEvent("mouseenter"));
+        vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+        await flushPromises();
+        expect(reasonTooltipOpen()).toBe(true);
+        add.element.dispatchEvent(new MouseEvent("mouseleave"));
+        await flushPromises();
+        expect(reasonTooltipOpen()).toBe(false);
+
+        // Focus does not bubble, so this only opens when the tooltip listens on the button itself.
+        add.element.dispatchEvent(new FocusEvent("focus"));
+        vi.advanceTimersByTime(TOOLTIP_DELAY_MS);
+        await flushPromises();
+        expect(reasonTooltipOpen()).toBe(true);
+        add.element.dispatchEvent(new FocusEvent("blur"));
+        await flushPromises();
+      } finally {
+        vi.useRealTimers();
+      }
+
+      await add.trigger("click");
+      await flushPromises();
+      expect(addAlertPushes(push)).toEqual([]);
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
+    });
+
+    it("leaves the hover to the reason while unavailable, and the draft dot keeps its own tooltip otherwise", async () => {
+      const scope: EditorDraftScope = {
+        kind: "alert",
+        org: String(store.state.selectedOrganization?.identifier ?? ""),
+        entityId: null,
+        userEmail: String(store.state.userInfo?.email ?? ""),
+      };
+      writeEditorDraft(scope, { data: { values: {}, tab: "condition", folderId: "default" } });
+      try {
+        templatesSvc.list.mockResolvedValue({ data: [] } as any);
+        const wrapper = await mountList();
+        const dot = () =>
+          wrapper
+            .findAllComponents(EditorDraftDot)
+            .find((c: any) => c.props("dataTest") === "alert-list-add-alert-draft-dot");
+        expect(dot()?.props("tooltip")).toBe(false);
+
+        wrapper.vm.templates = [{ name: "template1" }];
+        await flushPromises();
+        expect(dot()?.props("tooltip")).toBe(true);
+      } finally {
+        deleteEditorDraft(scope);
+      }
+    });
+
+    it("gives New alert no unavailable reason once a template exists", async () => {
+      const wrapper = await mountList();
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBeUndefined();
+      expect(add.attributes("aria-describedby")).toBeUndefined();
+      expect(
+        wrapper.findAllComponents(OTooltip).some((tip: any) => tip.props("content") === reason()),
+      ).toBe(false);
+    });
+
+    // A template made in another tab or by another user never expires this tab's cached list.
+    it("re-reads an empty cached template list, so a template made elsewhere enables New alert", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), []);
+      templatesSvc.list.mockResolvedValue({ data: [{ name: "made elsewhere" }] } as any);
+
+      const wrapper = await mountList();
+
+      expect(templatesSvc.list).toHaveBeenCalledTimes(1);
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBeUndefined();
+      expect(add.attributes("aria-describedby")).toBeUndefined();
+    });
+
+    it("serves a cached template list that has a template without asking the server again", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), [{ name: "template1" }]);
+
+      const wrapper = await mountList();
+
+      expect(templatesSvc.list).not.toHaveBeenCalled();
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBeUndefined();
+    });
+
+    it.each([
+      ["with a template", [{ name: "template1" }]],
+      ["with no template", []],
+    ])("blames no missing template on a license-locked page %s", async (_case, templates) => {
+      templatesSvc.list.mockResolvedValue({ data: templates } as any);
+      const LockedPage = defineComponent({
+        setup() {
+          provideFeatureLock(ref("alerts"));
+          return () => h(AlertList);
+        },
+      });
+      const wrapper = mount(LockedPage, {
+        attachTo: node,
+        global: {
+          plugins: [i18n, store, router],
+          stubs: { OTable: true, FolderList: true, AddAlert: true, ImportAlert: true },
+        },
+      });
+      mountedWrappers.push(wrapper);
+      await flushPromises();
+
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBe("true");
+      expect(add.attributes("disabled")).toBeDefined();
+      expect(add.attributes("aria-describedby")).toBeUndefined();
+      expect(add.text()).not.toContain(reason());
+      expect(
+        wrapper.findAllComponents(OTooltip).some((tip: any) => tip.props("content") === reason()),
+      ).toBe(false);
+
+      // With a template the shortcut still pushes the editor route, which would land in the next case.
+      vi.spyOn(router, "push").mockResolvedValue(undefined);
+      vi.mocked(toast).mockClear();
+      await pressNewAlertShortcut();
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ message: reason() }));
+    });
+
+    it("blames no missing template on a license-locked Anomaly detection tab", async () => {
+      const zoConfig = (store.state as any).zoConfig;
+      const saved = {
+        isEnterprise: (config as any).isEnterprise,
+        buildType: zoConfig.build_type,
+        anomalyEnabled: zoConfig.anomaly_detection_enabled,
+        features: zoConfig.features,
+      };
+      (config as any).isEnterprise = "true";
+      zoConfig.build_type = "enterprise";
+      zoConfig.anomaly_detection_enabled = true;
+      zoConfig.features = { anomaly_detection: "locked" };
+      try {
+        templatesSvc.list.mockResolvedValue({ data: [] } as any);
+        const wrapper = await mountList();
+        await wrapper.vm.onAlertTabChange("anomalyDetection");
+        await flushPromises();
+        expect(wrapper.find('[data-test="alert-list-add-anomaly-lock"]').exists()).toBe(true);
+
+        const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+        expect(add.attributes("aria-describedby")).toBeUndefined();
+        expect(
+          wrapper.findAllComponents(OTooltip).some((tip: any) => tip.props("content") === reason()),
+        ).toBe(false);
+
+        vi.mocked(toast).mockClear();
+        await pressNewAlertShortcut();
+        expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ message: reason() }));
+      } finally {
+        (config as any).isEnterprise = saved.isEnterprise;
+        zoConfig.build_type = saved.buildType;
+        zoConfig.anomaly_detection_enabled = saved.anomalyEnabled;
+        zoConfig.features = saved.features;
+      }
+    });
+
+    it("answers the New alert shortcut with the same reason and opens nothing", async () => {
+      templatesSvc.list.mockResolvedValue({ data: [] } as any);
+      const wrapper = await mountList();
+      const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+      vi.mocked(toast).mockClear();
+
+      await pressNewAlertShortcut();
+
+      expect(vi.mocked(toast).mock.calls.map(([opts]) => opts)).toEqual([
+        { variant: "warning", message: reason() },
+      ]);
+      expect(addAlertPushes(push)).toEqual([]);
+      expect(wrapper.vm.showAddAlertDialog).toBe(false);
+    });
+
+    it.each(["showAddAlertDialog", "showImportAlertDialog"])(
+      "keeps the New alert shortcut silent while %s replaces the list",
+      async (screen) => {
+        templatesSvc.list.mockResolvedValue({ data: [] } as any);
+        const wrapper = await mountList();
+        wrapper.vm[screen] = true;
+        await flushPromises();
+        vi.mocked(toast).mockClear();
+
+        await pressNewAlertShortcut();
+
+        expect(toast).not.toHaveBeenCalled();
+      },
+    );
+
+    it("opens the starter from the New alert shortcut, with no toast, once a template exists", async () => {
+      const wrapper = await mountList();
+      const openStarter = vi.spyOn(wrapper.vm.alertStarterRef, "openStarter");
+      vi.mocked(toast).mockClear();
+
+      await pressNewAlertShortcut();
+
+      expect(openStarter).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("AlertList - AutoResolve", () => {
+  const autoresolveSvc = vi.mocked(AutoResolveService);
+  const SCHEDULED = "Scheduled Alert A";
+  const REAL_TIME = "RealTime Alert B";
+  const DRAWER = '[data-test="alert-autoresolve-drawer-stub"]';
+  const wrench = (name: string) => `[data-test="alert-list-${name}-autoresolve"]`;
+  const chip = (name: string) => `[data-test="alert-list-${name}-autoresolve-chip"]`;
+  const zoConfig = store.state.zoConfig as Record<string, unknown>;
+  let before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+
+  const onAlert1 = (id: string, name: string) =>
+    autoresolveSaved({
+      id,
+      name,
+      triggers: [autoresolveSavedTrigger({ id: `t-${id}`, alert_id: "alert-1" })],
+    });
+  const SAVED = [
+    onAlert1("s1", "Restart payments pods"),
+    onAlert1("s2", "Page the payments lead"),
+    autoresolveSaved({ id: "s3", name: "Starts from no alert" }),
+  ];
+
+  const mountList = async (saved: unknown = SAVED) => {
+    if (saved instanceof Error) autoresolveSvc.listSaved.mockRejectedValue(saved);
+    else autoresolveSvc.listSaved.mockResolvedValue(axiosReply({ autoresolve: saved }));
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    return wrapper;
+  };
+  const refused = (status: number) => Object.assign(new Error("refused"), { response: { status } });
+
+  beforeEach(() => {
+    before = { isEnterprise: config.isEnterprise, zoConfig: { ...zoConfig } };
+    config.isEnterprise = "true";
+    zoConfig.autoresolve_enabled = true;
+    queryClient.clear();
+  });
+
+  afterEach(() => {
+    config.isEnterprise = before.isEnterprise;
+    for (const key of Object.keys(zoConfig)) if (!(key in before.zoConfig)) delete zoConfig[key];
+    Object.assign(zoConfig, before.zoConfig);
+    queryClient.clear();
+  });
+
+  it("counts the AutoResolves of each alert from one read of the saved list", async () => {
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved.mock.calls).toEqual([["default", undefined, true]]);
+    expect(wrapper.find(chip(SCHEDULED)).text()).toBe("2");
+    expect(wrapper.find(chip(SCHEDULED)).attributes("aria-label")).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead",
+    );
+    expect(wrapper.find(chip("Scheduled Alert C")).exists()).toBe(false);
+    expect(wrapper.find(chip(REAL_TIME)).exists()).toBe(false);
+  });
+
+  it.each([
+    ["an OSS build", "false", true],
+    ["autoresolve_enabled is off", "true", false],
+  ])("draws no wrench and no chip, and reads nothing, when %s", async (_case, ent, flag) => {
+    config.isEnterprise = ent;
+    zoConfig.autoresolve_enabled = flag;
+    const wrapper = await mountList();
+
+    expect(autoresolveSvc.listSaved).not.toHaveBeenCalled();
+    expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(true);
+  });
+
+  it.each([403, 404])(
+    "draws nothing of AutoResolve when the read is refused with %i",
+    async (status) => {
+      const wrapper = await mountList(refused(status));
+
+      expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(wrench(SCHEDULED)).exists()).toBe(false);
+      expect(wrapper.find(`[data-test="alert-list-${SCHEDULED}-update-alert"]`).exists()).toBe(
+        true,
+      );
+      expect(wrapper.find(DRAWER).exists()).toBe(false);
+    },
+  );
+
+  it("keeps the wrench, without chips, when the read fails for another reason", async () => {
+    const wrapper = await mountList(refused(500));
+
+    expect(wrapper.find(chip(SCHEDULED)).exists()).toBe(false);
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench sits in each row's actions and is disabled on a real-time row, with the reason", async () => {
+    const wrapper = await mountList();
+
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("aria-label")).toBe("AutoResolve");
+    expect(wrapper.find(wrench(REAL_TIME)).attributes("disabled")).toBeDefined();
+    const action = wrapper
+      .findAllComponents(AlertListAutoResolveAction)
+      .find((candidate) => candidate.props("name") === REAL_TIME);
+    expect(action?.findComponent(OTooltip).props("content")).toBe(
+      "AutoResolve starts from scheduled alerts.",
+    );
+  });
+
+  it.each([
+    ["an anomaly row", { type: "anomaly", is_real_time: "anomaly" }],
+    ["a composite row", { alert_type: "Composite", is_real_time: "composite" }],
+  ])("the wrench is disabled on %s", async (_case, fields) => {
+    const wrapper = await mountList();
+    const row = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "x-1",
+      uuid: "x-1",
+      name: "Other",
+      ...fields,
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, row];
+    await flushPromises();
+
+    expect(wrapper.find(wrench("Other")).attributes("disabled")).toBeDefined();
+  });
+
+  it("the wrench is disabled exactly when the row's Edit is", async () => {
+    zoConfig.build_type = "enterprise";
+    zoConfig.anomaly_detection_enabled = true;
+    zoConfig.features = { anomaly_detection: "locked" };
+    const wrapper = await mountList();
+    const slo = {
+      ...wrapper.vm.filteredResults[0],
+      alert_id: "slo-1",
+      uuid: "slo-1",
+      name: "SLO burn",
+      type: "slo",
+    };
+    wrapper.vm.filteredResults = [...wrapper.vm.filteredResults, slo];
+    await flushPromises();
+    const edit = (name: string) => wrapper.find(`[data-test="alert-list-${name}-update-alert"]`);
+
+    expect(edit("SLO burn").attributes("disabled")).toBeDefined();
+    expect(wrapper.find(wrench("SLO burn")).attributes("disabled")).toBeDefined();
+    expect(edit(SCHEDULED).attributes("disabled")).toBeUndefined();
+    expect(wrapper.find(wrench(SCHEDULED)).attributes("disabled")).toBeUndefined();
+  });
+
+  it("the wrench opens the drawer for that row's alert", async () => {
+    const wrapper = await mountList();
+    expect(wrapper.find(DRAWER).exists()).toBe(false);
+
+    await wrapper.find(wrench("Scheduled Alert C")).trigger("click");
+
+    const drawer = wrapper.findComponent({ name: "AlertAutoResolveDrawer" });
+    expect(drawer.props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-3", name: "Scheduled Alert C", unsupported: false },
+      canAct: true,
+    });
+
+    drawer.vm.$emit("update:open", false);
+    await flushPromises();
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props("open")).toBe(false);
+  });
+
+  it("the count chip opens the same drawer", async () => {
+    const wrapper = await mountList();
+
+    await wrapper.find(chip(SCHEDULED)).trigger("click");
+
+    expect(wrapper.findComponent({ name: "AlertAutoResolveDrawer" }).props()).toMatchObject({
+      open: true,
+      alert: { id: "alert-1", name: SCHEDULED },
+    });
+  });
+
+  it("the delete dialog names the AutoResolves that start from the alert", async () => {
+    const wrapper = await mountList();
+    const warning = () =>
+      wrapper
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((dialog) => dialog.props("messageKeypath") === "alerts.deleteAlertMessage")
+        ?.props("warningMessage");
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    expect(warning()).toBe(
+      "2 AutoResolves start from this alert: Restart payments pods and Page the payments lead. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
+    );
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[2] });
+    expect(warning()).toBeUndefined();
+  });
+
+  it("the clone dialog says AutoResolves are not copied, only when the source has any", async () => {
+    const wrapper = await mountList();
+    const note = '[data-test="to-be-clone-autoresolve-note"]';
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[2]);
+    await flushPromises();
+    expect(wrapper.find(note).exists()).toBe(false);
+
+    await wrapper.vm.duplicateAlert(wrapper.vm.filteredResults[0]);
+    await flushPromises();
+    expect(wrapper.find(note).text()).toBe(
+      "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
+    );
   });
 });

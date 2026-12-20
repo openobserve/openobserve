@@ -42,6 +42,7 @@ use o2_enterprise::enterprise::{
         verdict::Metric,
     },
 };
+use search_service::input::SearchInput;
 use serde_json::{Map, Value, json};
 use sketches_ddsketch::DDSketch;
 
@@ -144,28 +145,12 @@ impl Searcher for LiveSearch {
     ) -> impl Future<Output = anyhow::Result<Vec<Value>>> + Send {
         let org = self.org.clone();
         async move {
-            let request = search::Request {
-                query: search::Query {
-                    sql,
-                    start_time: range.0,
-                    end_time: range.1,
-                    size: size as i64,
-                    ..Default::default()
-                },
-                regions: vec![],
-                clusters: vec![],
-                timeout: SECTION_TIMEOUT.as_secs() as i64,
-                use_cache: false,
-                ..Default::default()
-            };
-            let response = crate::search::search(
-                &config::ider::generate(),
-                &org,
-                StreamType::Logs,
-                None,
-                &request,
-            )
-            .await?;
+            let request = search::Request::new(sql, range.0, range.1)
+                .with_size(size as i64)
+                .with_timeout(SECTION_TIMEOUT.as_secs() as i64);
+            let input =
+                SearchInput::internal(config::ider::generate(), &org, StreamType::Logs, request);
+            let response = search_service::search(input).await?;
             anyhow::ensure!(!response.is_partial, "partial RUM drill search");
             Ok(response.hits)
         }
@@ -1295,6 +1280,7 @@ mod tests {
         NAME_LABEL,
         value::{Label, RangeValue, Sample},
     };
+    use datafusion::prelude::SessionContext;
     use o2_enterprise::enterprise::{
         agent_signals::compare::CiKind,
         search::datafusion::udaf::ddsketch::{encode_tagged, sketch_config},
@@ -1973,7 +1959,7 @@ mod tests {
             "SELECT * FROM (SELECT {} AS _timestamp, 'Checkout.service' AS service) WHERE {filter}",
             arm.start
         );
-        let batches = datafusion::prelude::SessionContext::new()
+        let batches = SessionContext::new()
             .sql(&sql)
             .await
             .unwrap()

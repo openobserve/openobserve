@@ -13,11 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appendConjunct,
   DEFAULT_TOKEN_LIMITS,
   isAuthoredStatement,
+  isKeywordBeingTyped,
   looksLikeSqlStatement,
   materializeFreeText,
   phrasePlan,
@@ -28,14 +29,17 @@ import {
   streamTextTarget,
   stripCommentLines,
   suggestRecovery,
+  staysSqlStatement,
   tokenLimitsFromConfig,
   type FreeTextContext,
   type StreamWithSchema,
   type TextSearchTarget,
 } from "@/utils/query/freeTextFilter";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
 import { addSpacesToOperators } from "@/utils/queryUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import useStreams from "@/composables/useStreams";
+import store from "@/stores";
 import i18nInstance from "@/locales";
 
 const fakeStore = vi.hoisted(() => ({
@@ -301,6 +305,56 @@ describe("freeTextFilter", () => {
       expect(renderFts("\"k8s.pod name\" = 'x'")).toBe("\"k8s.pod name\" = 'x'");
       expect(renderFts("")).toBe("");
       expect(renderFts("  -- only a comment  ")).toBe("");
+    });
+  });
+
+  describe("SQL-word field names in the sent filter", () => {
+    const ORDER_FIELDS = new Set(["order", "level", "k8s-pod"]);
+    const render = (raw: string) => renderPlan(planFilter(raw, ORDER_FIELDS), FTS, ORDER_FIELDS);
+    let zoConfig: unknown;
+    beforeEach(() => {
+      zoConfig = store.state.zoConfig;
+      store.state.zoConfig = { ...(zoConfig as object), sql_reserved_keywords: ["ORDER"] };
+    });
+    afterEach(() => {
+      store.state.zoConfig = zoConfig;
+    });
+
+    it.each([
+      [`(order = 'a' OR order = 'b')`, `("order" = 'a' OR "order" = 'b')`],
+      [`(order='a' OR order='b')`, `("order"='a' OR "order"='b')`],
+      [`(order IS NULL OR order = '')`, `("order" IS NULL OR "order" = '')`],
+      [`order = 'order' AND level = 'x'`, `"order" = 'order' AND level = 'x'`],
+      [`str_match(order, 'order')`, `str_match("order", 'order')`],
+      [`"order" = 'a'`, `"order" = 'a'`],
+      [`(k8s-pod = 'a')`, `("k8s-pod" = 'a')`],
+      [`"level" = 'a'`, `level = 'a'`],
+      [`(order~'x')`, `("order"~'x')`],
+      [`order||'x' = 'y'`, `"order"||'x' = 'y'`],
+      [`order::int > 1`, `"order"::int > 1`],
+      [`order+1 > 2`, `"order"+1 > 2`],
+      [`order*2>1`, `"order"*2 > 1`],
+      [`order%2=0`, `"order"%2 = 0`],
+      [`order/2=1`, `"order"/2 = 1`],
+      [`order[1] = 'a'`, `"order"[1] = 'a'`],
+      [`order = 'a';`, `"order" = 'a';`],
+      [`a.b = 'x' AND k8s-pod = 'y'`, `a.b = 'x' AND "k8s-pod" = 'y'`],
+      [`"s".order = 'a'`, `"s"."order" = 'a'`],
+      [`logs.order = 'a'`, `logs."order" = 'a'`],
+      [`"we""ird" = 'a'`, `"we""ird" = 'a'`],
+    ])("quotes every name in %s", (raw, sent) => {
+      expect(render(raw)).toBe(sent);
+    });
+
+    it("quotes names on every line of a newline-separated filter", () => {
+      expect(render(`order = 'a'\nAND (order = 'b')`)).toBe(`"order" = 'a'\nAND ("order" = 'b')`);
+    });
+
+    it("leaves names inside comments and literals alone", () => {
+      expect(render(`order = 'a' /* order */`)).toBe(`"order" = 'a' /* order */`);
+      expect(render(`order = 'a'/* order */`)).toBe(`"order" = 'a'/* order */`);
+      expect(render(`order/* order */ = 'a'`)).toBe(`"order"/* order */ = 'a'`);
+      expect(render(`level = 'it''s order'`)).toBe(`level = 'it''s order'`);
     });
   });
 
@@ -794,28 +848,14 @@ describe("freeTextFilter", () => {
       });
     });
 
-    it("keeps _original and _all_values after removeSchemaFields strips them", () => {
+    it("keeps _all_values after removeSchemaFields strips it", () => {
       const { removeSchemaFields } = useStreams((i18nInstance.global as any).t);
-      const original = removeSchemaFields({
-        name: "s",
-        schema: [
-          utf8("_timestamp"),
-          { name: "code", type: "Int64" },
-          utf8("_original"),
-          utf8("_o2_id"),
-        ],
-        settings: { index_original_data: true },
-      });
       const allValues = removeSchemaFields({
         name: "s",
         schema: [utf8("_timestamp"), utf8("_all_values")],
         settings: { index_all_values: true },
       });
-      expect(original.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp", "code"]);
-      expect(streamTextTarget(original, [])).toEqual({
-        mode: "fts",
-        fields: ["_original"],
-      });
+      expect(allValues.schema.map((f: { name: string }) => f.name)).toEqual(["_timestamp"]);
       expect(streamTextTarget(allValues, [])).toEqual({
         mode: "fts",
         fields: ["_all_values"],
@@ -876,13 +916,48 @@ describe("freeTextFilter", () => {
       }
     });
 
-    it("materialises free text and wraps the whole filter (AC6.9)", () => {
+    it("materialises free text and wraps it only when it holds a top-level OR (AC6.9)", () => {
       expect(appendConjunct("timeout", "level='error'", ["s"], ftsCtx)).toBe(
-        "(\nmatch_all('timeout')\n) AND level='error'",
+        "match_all('timeout') AND level='error'",
       );
       expect(appendConjunct("timeout OR refused", "level='error'", ["s", "t"], ftsCtx)).toBe(
         "(\nmatch_all('timeout') OR match_all('refused')\n) AND level='error'",
       );
+    });
+
+    it("appends flat when no top-level OR or comment could change the meaning", () => {
+      const cases: Array<[string, string]> = [
+        ["activity_name = 'Create'", "activity_name = 'Create' AND x=1"],
+        ["match_all('x')", "match_all('x') AND x=1"],
+        ["a = 1 AND b = 2", "a = 1 AND b = 2 AND x=1"],
+        ["msg = 'x OR y'", "msg = 'x OR y' AND x=1"],
+        ['"or" = 1', '"or" = 1 AND x=1'],
+        ["a = 1 AND (b = 2 OR c = 3)", "a = 1 AND (b = 2 OR c = 3) AND x=1"],
+        ["NOT a = 1", "NOT a = 1 AND x=1"],
+        ["a BETWEEN 1 AND 5", "a BETWEEN 1 AND 5 AND x=1"],
+        ["order_id = 1\n", "order_id = 1 AND x=1"],
+      ];
+      for (const [filter, expected] of cases) {
+        expect(appendConjunct(filter, "x=1", ["s"], ftsCtx)).toBe(expected);
+      }
+    });
+
+    it("keeps the wrapper for a top-level OR, a comment or a filter it cannot scan", () => {
+      const cases: Array<[string, string]> = [
+        ["a = 1 OR b = 2", "(\na = 1 OR b = 2\n) AND x=1"],
+        ["a = 1 or b = 2", "(\na = 1 or b = 2\n) AND x=1"],
+        ["a = f(1)OR b = 2", "(\na = f(1)OR b = 2\n) AND x=1"],
+        ["a = 'x'OR b = 2", "(\na = 'x'OR b = 2\n) AND x=1"],
+        ["a = 1 AND b = 2 -- note", "(\na = 1 AND b = 2 -- note\n) AND x=1"],
+        ["a = 1 /* note */", "(\na = 1 /* note */\n) AND x=1"],
+        ["a = (1", "(\na = (1\n) AND x=1"],
+        ["a = 1)", "(\na = 1)\n) AND x=1"],
+        ["a = 'x", "(\na = 'x\n) AND x=1"],
+        ["a = 1;", "(\na = 1;\n) AND x=1"],
+      ];
+      for (const [filter, expected] of cases) {
+        expect(appendConjunct(filter, "x=1", ["s"], ftsCtx)).toBe(expected);
+      }
     });
 
     it("wraps a plain SQL filter so an inline comment cannot swallow the predicate", () => {
@@ -903,13 +978,13 @@ describe("freeTextFilter", () => {
       expect(materializeFreeText("timeout", ["unknown"], ftsCtx)).toBeNull();
     });
 
-    it("does not nest another wrapper when a grouped AND chain gets a new predicate", () => {
+    it("keeps an AND chain flat as predicates are added one by one", () => {
       let query = "error_id = 'a'";
       for (const predicate of ["error_source = 'console'", "action_id is null", "x is null"]) {
         query = appendConjunct(query, predicate, ["s"], ftsCtx);
       }
       expect(query).toBe(
-        "(\nerror_id = 'a'\n) AND error_source = 'console' AND action_id is null AND x is null",
+        "error_id = 'a' AND error_source = 'console' AND action_id is null AND x is null",
       );
     });
 
@@ -964,7 +1039,7 @@ describe("freeTextFilter", () => {
     it("honours the token gate from the context", () => {
       const ctx = { ...ftsCtx, tokenLimits: { min: 8, max: 64 } };
       expect(appendConjunct("timeout", "level='error'", ["s"], ctx)).toBe(
-        "(\ntimeout\n) AND level='error'",
+        "timeout AND level='error'",
       );
     });
   });
@@ -986,10 +1061,31 @@ describe("freeTextFilter", () => {
       ["explain select * from s"],
       ["EXPLAIN ANALYZE VERBOSE select level from s"],
       ["-- plan\nexplain analyze select * from s"],
+      ['( SELECT * FROM "s" )'],
+      ["((select level from s));"],
+      ["(select * from s where msg = ')') -- done"],
     ])("%s is an authored statement and flips", (raw) => {
       expect(isAuthoredStatement(raw)).toBe(true);
       expect(looksLikeSqlStatement(raw, lookup)).toBe(true);
       expect(looksLikeSqlStatement(raw)).toBe(true);
+    });
+
+    it.each([
+      ['(SELECT count(*) FROM "s") > 0'],
+      ['((SELECT count(*) FROM "s") > 0)'],
+      ['(SELECT count(*) FROM "s" WHERE x'],
+      ["(level='error') OR x"],
+      ["(select_count > 5)"],
+    ])("%s is not a statement", (raw) => {
+      expect(isAuthoredStatement(raw)).toBe(false);
+      expect(looksLikeSqlStatement(raw)).toBe(false);
+    });
+
+    it("unwraps only brackets around the whole text", () => {
+      expect(unwrapStatement("( (select 1) ) ;")).toBe("select 1");
+      expect(unwrapStatement("(select 1) union (select 2)")).toBe("(select 1) union (select 2)");
+      expect(unwrapStatement("(select ')')")).toBe("select ')'");
+      expect(unwrapStatement("(select 1")).toBe("(select 1");
     });
 
     it("keeps a filter on a field named explain in filter mode", () => {
@@ -1082,7 +1178,7 @@ describe("freeTextFilter", () => {
       const parens = `${"(".repeat(5000)}timeout${")".repeat(5000)}`;
       expect(planFilter(parens, FIELDS).kind).toBe("unclassified");
       expect(appendConjunct(nots, "level='x'", ["s"], ctxFor({ s: FTS }))).toBe(
-        `(\n${nots}\n) AND level='x'`,
+        `${nots} AND level='x'`,
       );
     });
 
@@ -1459,10 +1555,10 @@ describe("freeTextFilter", () => {
     it("keeps a one-line --word filter when a value is appended", () => {
       const ctx = ctxFor({ s: FTS });
       expect(appendConjunct("--404", "level='error'", ["s"], ctx)).toBe(
-        "(\nNOT match_all('404')\n) AND level='error'",
+        "NOT match_all('404') AND level='error'",
       );
       expect(appendConjunct("--note", "level='error'", ["s"], ctx)).toBe(
-        "(\nNOT match_all('note')\n) AND level='error'",
+        "NOT match_all('note') AND level='error'",
       );
     });
 
@@ -1485,4 +1581,34 @@ describe("freeTextFilter", () => {
       );
     });
   });
+});
+
+describe("isKeywordBeingTyped", () => {
+  it.each(["S", " se ", "Expl", "w", 's * FROM "default"', 'selec * from "default" WHERE a = 1'])(
+    "reads %j as a keyword being typed",
+    (text) => expect(isKeywordBeingTyped(text)).toBe(true),
+  );
+
+  it.each(["w = 1", "exp(duration) > 1", "explain = 'x'", "e = 'from'", '* FROM "default"'])(
+    "reads %j as a filter",
+    (text) => expect(isKeywordBeingTyped(text)).toBe(false),
+  );
+});
+
+describe("staysSqlStatement", () => {
+  it.each([
+    "(",
+    " (( ",
+    "( SEL",
+    "( /* c */ SEL",
+    "( -- note",
+    '( SELECT * FROM "default" )',
+    '(SELECT * FROM "default") U',
+    "((select 1) ORD",
+  ])("keeps SQL Mode on for %j", (text) => expect(staysSqlStatement(text)).toBe(true));
+
+  it.each(["(level = 'error')", "(w = 1)", "duration > 5", "-- note"])(
+    "turns SQL Mode off for %j",
+    (text) => expect(staysSqlStatement(text)).toBe(false),
+  );
 });

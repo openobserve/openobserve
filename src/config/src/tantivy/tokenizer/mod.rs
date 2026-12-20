@@ -65,8 +65,8 @@ mod tests {
     #[test]
     fn test_o2_collect_search_tokens_basic() {
         let tokens = o2_collect_search_tokens("hello world");
-        assert!(tokens.contains(&"hello".to_string()));
-        assert!(tokens.contains(&"world".to_string()));
+        assert!(tokens.iter().any(|i| i == "hello"));
+        assert!(tokens.iter().any(|i| i == "world"));
     }
 
     #[test]
@@ -84,8 +84,8 @@ mod tests {
     #[test]
     fn test_o2_collect_search_tokens_short_words_filtered() {
         let tokens = o2_collect_search_tokens("a b hello");
-        assert!(!tokens.contains(&"a".to_string()));
-        assert!(!tokens.contains(&"b".to_string()));
-        assert!(tokens.contains(&"hello".to_string()));
+        assert!(!tokens.iter().any(|i| i == "a"));
+        assert!(!tokens.iter().any(|i| i == "b"));
+        assert!(tokens.iter().any(|i| i == "hello"));
     }
 }

@@ -17,6 +17,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import { defineComponent } from "vue";
 import { createStore } from "vuex";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import AlertDestinationsField from "./AlertDestinationsField.vue";
 
@@ -48,7 +49,16 @@ vi.mock("@/services/workflows", async (importOriginal) => {
 
 const TargetsStub = defineComponent({
   name: "AlertTargetsSelect",
-  props: ["workflowOptions", "workflowsEnabled", "placeholder", "lockedWorkflowNames"],
+  props: [
+    "workflowOptions",
+    "workflowsEnabled",
+    "workflowsLocked",
+    "workflowsLicenseLocked",
+    "placeholder",
+    "lockedWorkflowNames",
+    "noWorkflowButton",
+    "oneLine",
+  ],
   emits: ["refresh"],
   template: "<div />",
 });
@@ -91,6 +101,27 @@ describe("AlertDestinationsField workflows", () => {
     expect(options.map((o) => o.value)).toEqual(["wf-1"]);
   });
 
+  it("shows no locked Create workflow affordance on an OSS build", async () => {
+    (config as any).isEnterprise = "false";
+    try {
+      wrapper = mountField({ supportsWorkflows: true });
+      await flushPromises();
+
+      const targets = wrapper.findComponent(TargetsStub);
+      expect(targets.props("workflowsLocked")).toBe(false);
+      expect(targets.props("workflowsLicenseLocked")).toBe(false);
+    } finally {
+      (config as any).isEnterprise = "true";
+    }
+  });
+
+  it("keeps the locked affordance on an Enterprise build whose license denies workflows", async () => {
+    wrapper = mountField({ supportsWorkflows: true }, { features: { workflows: "locked" } });
+    await flushPromises();
+
+    expect(wrapper.findComponent(TargetsStub).props("workflowsLicenseLocked")).toBe(true);
+  });
+
   it("serves a reopened form from the cache", async () => {
     wrapper = mountField();
     await flushPromises();
@@ -116,6 +147,18 @@ describe("AlertDestinationsField workflows", () => {
   });
 });
 
+describe("AlertDestinationsField New workflow link", () => {
+  const LINK = '[data-test="create-workflow-btn"]';
+  it.each([
+    ["outside a setting row", { showStatus: true }],
+    ["on the recovery field", { settingRow: true, supportsWorkflows: false }],
+  ])("leaves the workflow button to the picker %s", (_where, props) => {
+    const wrapper = mountField(props);
+    expect(wrapper.find(LINK).exists()).toBe(false);
+    expect(wrapper.findComponent(TargetsStub).props("noWorkflowButton")).toBeFalsy();
+  });
+});
+
 describe("AlertDestinationsField status line", () => {
   const NOTE = '[data-test="alert-settings-destinations-note"]';
   const STATUS = '[data-test="alert-settings-destinations-status"]';
@@ -124,6 +167,19 @@ describe("AlertDestinationsField status line", () => {
 
   it("is not marked required", () => {
     expect(mountField().text()).not.toContain("*");
+  });
+
+  it("renders as a setting row when asked, keeping its label and status line", () => {
+    const wrapper = mountField({ settingRow: true, notifiesNobody: true, showStatus: true });
+    const row = wrapper.findComponent({ name: "OSettingRow" });
+    expect(row.exists()).toBe(true);
+    expect(row.props("label")).toBe(t("alerts.destination"));
+    expect(row.props("fill")).toBe(true);
+    expect(wrapper.find(NOTE).exists()).toBe(true);
+  });
+
+  it("keeps its own side label when not a setting row", () => {
+    expect(mountField().findComponent({ name: "OSettingRow" }).exists()).toBe(false);
   });
 
   it("says no destination is notified when the alert has nowhere to send", () => {
@@ -207,6 +263,19 @@ describe("AlertDestinationsField status line", () => {
       ).find(STATUS);
       expect(status.text()).toBe("Locked: needs On-Call");
       expect(status.find(LOCK_ONCALL).exists()).toBe(true);
+    });
+
+    it("shows no on-call lock on an OSS build, which has no on-call to upgrade to", () => {
+      config.isEnterprise = "false";
+      try {
+        const status = mountField(
+          { showStatus: true, oncallTeam: "tm" },
+          { ...features(["oncall"]), oncall_enabled: false },
+        ).find(STATUS);
+        expect(status.find(LOCK_ONCALL).exists()).toBe(false);
+      } finally {
+        config.isEnterprise = "true";
+      }
     });
 
     it("separates two locks and shows no sends-to sentence", () => {

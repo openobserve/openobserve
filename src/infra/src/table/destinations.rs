@@ -15,10 +15,10 @@
 
 use std::str::FromStr;
 
-use config::{ider, meta::destinations, utils::json};
+use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, DatabaseConnection, EntityTrait,
-    ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
 };
 
 use crate::{
@@ -61,23 +61,29 @@ impl Model {
 pub async fn put(
     destination: destinations::Destination,
 ) -> Result<destinations::Destination, Error> {
+    put_in(get_orm_client_rw().await, destination).await
+}
+
+pub async fn put_in<C: ConnectionTrait>(
+    conn: &C,
+    destination: destinations::Destination,
+) -> Result<destinations::Destination, Error> {
     // Template is now optional - only look it up if one is specified
     let template_id = if let destinations::Module::Alert {
         template: Some(template_name),
         ..
     } = &destination.module
+        && !template_name.is_empty()
     {
-        super::templates::get(&destination.org_id, template_name)
-            .await?
-            .and_then(|temp| temp.id.map(|id| id.to_string()))
+        Some(template_id_in(conn, &destination.org_id, template_name).await?)
     } else {
         None
     };
 
-    let client = get_orm_client_rw().await;
+    let stored_type = stored_type(&destination.module)?;
 
     let (model, template): (Model, Option<String>) =
-        match get_model_and_template(client, &destination.org_id, &destination.name).await? {
+        match get_model_and_template(conn, &destination.org_id, &destination.name).await? {
             Some((model, ..)) => {
                 let mut active: ActiveModel = model.into();
                 active.name = Set(destination.name);
@@ -85,27 +91,27 @@ pub async fn put(
                 let new_template = match destination.module {
                     destinations::Module::Alert {
                         template: new_template,
-                        destination_type,
+                        ..
                     } => {
                         // Template is optional - only set template_id if a template is specified
                         active.template_id = Set(template_id);
                         active.module = Set("alert".to_string());
-                        active.r#type = Set(json::to_value(destination_type)?);
+                        active.r#type = Set(stored_type);
                         new_template
                     }
-                    destinations::Module::Pipeline { endpoint } => {
+                    destinations::Module::Pipeline { .. } => {
                         active.template_id = Set(None);
                         active.module = Set("pipeline".to_string());
-                        active.r#type = Set(json::to_value(endpoint)?);
+                        active.r#type = Set(stored_type);
                         None
                     }
                 };
-                (active.update(client).await?.try_into_model()?, new_template)
+                (active.update(conn).await?.try_into_model()?, new_template)
             }
             None => {
                 let (active, new_template) = {
                     let mut active = ActiveModel {
-                        id: Set(destination.id.map_or_else(ider::uuid, |id| id.to_string())),
+                        id: Set(destination.id.map_or_else(ider::ksuid, |id| id.to_string())),
                         org: Set(destination.org_id),
                         name: Set(destination.name),
                         template_id: Set(None),
@@ -115,24 +121,24 @@ pub async fn put(
                     let new_template = match destination.module {
                         destinations::Module::Alert {
                             template: new_template,
-                            destination_type,
+                            ..
                         } => {
                             // Template is optional - only set template_id if a template is
                             // specified
                             active.module = Set("alert".to_string());
                             active.template_id = Set(template_id);
-                            active.r#type = Set(json::to_value(destination_type)?);
+                            active.r#type = Set(stored_type);
                             new_template
                         }
-                        destinations::Module::Pipeline { endpoint } => {
+                        destinations::Module::Pipeline { .. } => {
                             active.module = Set("pipeline".to_string());
-                            active.r#type = Set(json::to_value(endpoint)?);
+                            active.r#type = Set(stored_type);
                             None
                         }
                     };
                     (active, new_template)
                 };
-                (active.insert(client).await?.try_into_model()?, new_template)
+                (active.insert(conn).await?.try_into_model()?, new_template)
             }
         };
     model.try_into(template)
@@ -142,9 +148,33 @@ pub async fn get(org_id: &str, name: &str) -> Result<Option<destinations::Destin
     get_on(get_orm_client_ro().await, org_id, name).await
 }
 
+pub async fn get_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<destinations::Destination>, Error> {
+    // An old node reads a newer release's type as not found, as the list path does.
+    Ok(get_model_and_template(db, org_id, name)
+        .await?
+        .and_then(|row| decode_models(vec![row]).pop()))
+}
+
 /// Whether a row exists under this name, decodable by this binary or not.
 pub async fn exists_row(org_id: &str, name: &str) -> Result<bool, Error> {
     exists_row_on(get_orm_client_ro().await, org_id, name).await
+}
+
+pub async fn exists_row_on<C: ConnectionTrait>(
+    db: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<bool, Error> {
+    Ok(Entity::find()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Name.eq(name))
+        .one(db)
+        .await?
+        .is_some())
 }
 
 pub async fn list(
@@ -173,6 +203,35 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Deletes all destinations of the org and returns their names.
+pub async fn delete_by_org(org_id: &str) -> Result<Vec<String>, Error> {
+    let client = get_orm_client_rw().await;
+    let delete = Entity::delete_many().filter(Column::Org.eq(org_id));
+    Ok(super::delete_returning(client, delete, &[Column::Name]).await?)
+}
+
+/// Names of the org's destinations.
+pub async fn list_names_by_org(org_id: &str) -> Result<Vec<String>, Error> {
+    let client = get_orm_client_ro().await;
+    let names = Entity::find()
+        .select_only()
+        .column(Column::Name)
+        .filter(Column::Org.eq(org_id))
+        .into_tuple::<String>()
+        .all(client)
+        .await?;
+    Ok(names)
+}
+
+fn stored_type(module: &destinations::Module) -> Result<json::Value, Error> {
+    Ok(match module {
+        destinations::Module::Alert {
+            destination_type, ..
+        } => json::to_value(destination_type)?,
+        destinations::Module::Pipeline { endpoint } => json::to_value(endpoint)?,
+    })
+}
+
 /// Skips rows this binary cannot decode, so a newer destination type never fails the whole list.
 fn decode_models(rows: Vec<(Model, Option<String>)>) -> Vec<destinations::Destination> {
     rows.into_iter()
@@ -190,28 +249,24 @@ fn decode_models(rows: Vec<(Model, Option<String>)>) -> Vec<destinations::Destin
         .collect()
 }
 
-async fn get_on(
-    db: &DatabaseConnection,
+/// The id of the template the destination binds; a name with no row the org may read is an error.
+async fn template_id_in<C: ConnectionTrait>(
+    conn: &C,
     org_id: &str,
     name: &str,
-) -> Result<Option<destinations::Destination>, Error> {
-    // An old node reads a newer release's type as not found, as the list path does.
-    Ok(get_model_and_template(db, org_id, name)
-        .await?
-        .and_then(|row| decode_models(vec![row]).pop()))
+) -> Result<String, Error> {
+    let mut template = super::templates::get_with(conn, org_id, name).await?;
+    if template.is_none() && super::templates::reads_meta_row(org_id, name) {
+        template = super::templates::get_with(conn, META_ORG_ID, name).await?;
+    }
+    template
+        .and_then(|t| t.id)
+        .map(|id| id.to_string())
+        .ok_or_else(|| DestinationError::AlertDestTemplateNotFound.into())
 }
 
-async fn exists_row_on(db: &DatabaseConnection, org_id: &str, name: &str) -> Result<bool, Error> {
-    Ok(Entity::find()
-        .filter(Column::Org.eq(org_id))
-        .filter(Column::Name.eq(name))
-        .one(db)
-        .await?
-        .is_some())
-}
-
-async fn get_model_and_template(
-    db: &DatabaseConnection,
+async fn get_model_and_template<C: ConnectionTrait>(
+    db: &C,
     org_id: &str,
     name: &str,
 ) -> Result<Option<(Model, Option<String>)>, sea_orm::DbErr> {
@@ -246,32 +301,47 @@ async fn list_models(
         .collect())
 }
 
-/// Deletes all destinations of the org and returns their names.
-pub async fn delete_by_org(org_id: &str) -> Result<Vec<String>, Error> {
-    let client = get_orm_client_rw().await;
-    let delete = Entity::delete_many().filter(Column::Org.eq(org_id));
-    Ok(super::delete_returning(client, delete, &[Column::Name]).await?)
-}
-
-/// Names of the org's destinations.
-pub async fn list_names_by_org(org_id: &str) -> Result<Vec<String>, Error> {
-    let client = get_orm_client_ro().await;
-    let names = Entity::find()
-        .select_only()
-        .column(Column::Name)
-        .filter(Column::Org.eq(org_id))
-        .into_tuple::<String>()
-        .all(client)
-        .await?;
-    Ok(names)
-}
-
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database, Schema};
+    use sea_orm::{ConnectionTrait, Database, Schema, TransactionTrait};
     use svix_ksuid::KsuidLike as _;
 
     use super::*;
+
+    #[tokio::test]
+    async fn put_in_reads_the_template_on_the_callers_transaction() {
+        if std::env::var_os("ZO_META_STORE").is_none() {
+            return;
+        }
+        let db = db_with_rows().await;
+        let txn = db.begin().await.unwrap();
+        let template = destinations::Template {
+            name: "new-template".into(),
+            org_id: "myorg".into(),
+            ..Default::default()
+        };
+        let template = crate::table::templates::put_with(&txn, template)
+            .await
+            .unwrap();
+        let dest = destinations::Destination {
+            name: "uses-template".into(),
+            org_id: template.org_id,
+            module: destinations::Module::Alert {
+                template: Some(template.name),
+                destination_type: Default::default(),
+            },
+            id: None,
+        };
+        put_in(&txn, dest).await.unwrap();
+        let row = get_model_and_template(&txn, "myorg", "uses-template")
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(row.template_id, Some(template.id.unwrap().to_string()));
+        txn.rollback().await.unwrap();
+        assert!(!exists_row_on(&db, "myorg", "uses-template").await.unwrap());
+    }
 
     fn make_model(id: &str, module: &str, type_json: serde_json::Value) -> Model {
         Model {
@@ -400,5 +470,49 @@ mod tests {
         let model = make_model("not-a-ksuid", "alert", type_json);
         let result = model.try_into(None);
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn template_id_reads_the_meta_org_only_for_a_system_template() {
+        let db = db_with_rows().await;
+        let id = |t: destinations::Template| t.id.unwrap().to_string();
+        let put = |org: &str, name: &str| {
+            crate::table::templates::put_with(
+                &db,
+                destinations::Template {
+                    org_id: org.to_string(),
+                    name: name.to_string(),
+                    template_type: destinations::TemplateType::Http,
+                    ..Default::default()
+                },
+            )
+        };
+        let system = id(put(META_ORG_ID, "prebuilt_slack").await.unwrap());
+        put(META_ORG_ID, "shared").await.unwrap();
+        let own = id(put("myorg", "mine").await.unwrap());
+
+        let read = |org: &'static str, name: &'static str| template_id_in(&db, org, name);
+        assert_eq!(read("myorg", "prebuilt_slack").await.unwrap(), system);
+        assert_eq!(read("myorg", "mine").await.unwrap(), own);
+        assert!(read("myorg", "shared").await.is_err());
+        assert!(read("other", "mine").await.is_err());
+
+        let dest = |template: &str| destinations::Destination {
+            name: "my-dest".into(),
+            org_id: "myorg".into(),
+            module: destinations::Module::Alert {
+                template: Some(template.to_string()),
+                destination_type: Default::default(),
+            },
+            id: None,
+        };
+        assert!(put_in(&db, dest("no_such_template")).await.is_err());
+        put_in(&db, dest("prebuilt_slack")).await.unwrap();
+        let row = get_model_and_template(&db, "myorg", "my-dest")
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(row.template_id, Some(system));
     }
 }

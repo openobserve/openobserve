@@ -383,13 +383,14 @@ export default defineComponent({
             },
           );
         } catch (err) {
-          const e = err as { response?: { data?: { message?: string } }; message?: string };
+          const e = err as { response?: { status?: number; data?: { message?: string } } };
+          // The http layer already shows the access notice naming the missing permission.
+          if (e?.response?.status === 403) return;
+          const serverMessage = e?.response?.data?.message;
           showErrorNotification(
-            raw(
-              e?.response?.data?.message ||
-                e?.message ||
-                t(folderKey(props.type, "toastMessages.sidebar.folderDeletionFailed")),
-            ),
+            serverMessage
+              ? raw(serverMessage)
+              : t(folderKey(props.type, "toastMessages.sidebar.folderDeletionFailed")),
             {
               timeout: 2000,
             },

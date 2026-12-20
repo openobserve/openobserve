@@ -7819,20 +7819,23 @@ fn idx_seed_is_a_secondary_index_never_fts_or_bloom() {
     assert!(
         settings
             .index_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must land in index_fields — that is the tantivy secondary index"
     );
     assert!(
         !settings
             .full_text_search_keys
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must NEVER be a full-text-search key: wrong tokenizer, wrong column, and the \
          settings store rejects a field that is both FTS and secondary index"
     );
     assert!(
         !settings
             .bloom_filter_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string()),
+            .iter()
+            .any(|i: &String| i == server_vantage::O2_DBM_KIND),
         "the field must NOT be a bloom filter field: `activity` is present in nearly every file, \
          which is exactly what blooms are worst at"
     );
@@ -8080,7 +8083,8 @@ fn idx_seed_proceeds_when_the_field_is_a_bloom_filter_field() {
     assert!(
         settings
             .index_fields
-            .contains(&server_vantage::O2_DBM_KIND.to_string())
+            .iter()
+            .any(|i| i == server_vantage::O2_DBM_KIND)
     );
     assert_eq!(
         settings.bloom_filter_fields,
@@ -8090,13 +8094,8 @@ fn idx_seed_proceeds_when_the_field_is_a_bloom_filter_field() {
     );
 }
 
-/// A bounded-cardinality tripwire guarding SELECTIVITY: a tantivy index only pays
-/// off when a term matches a small minority of rows, and `guard_matched_rows`
-/// abandons the index for a file once matches exceed
-/// `inverted_index_skip_threshold` percent (default 35). With 8 kinds the most
-/// common one, `activity`, sits around 21% — under the cutoff but not comfortably.
-/// Fewer kinds means a LARGER share each and a greater chance of tripping the
-/// guard.
+/// A bounded-cardinality tripwire guarding SELECTIVITY: fewer kinds means a
+/// larger row share each, so the index prunes less.
 #[test]
 fn idx_seed_kind_cardinality_stays_small() {
     let kinds = [
@@ -8205,9 +8204,7 @@ fn idx_seed_trigger_fires_on_a_mixed_batch() {
 // the WHOLE condition and the read falls back to a full scan — no index at all.
 //
 // That is the worst place to lose it: deadlock and blocking are the RARE kinds,
-// the ones whose row share sits far under `inverted_index_skip_threshold` (35%)
-// and where the index actually pays. `statement` — measured at 50.4% of rows —
-// is already past the cutoff and gains nothing either way.
+// where the index prunes the most.
 //
 // So the seeded set is the canonical kind column PLUS the union of the marker
 // columns of `DEADLOCK_MARKERS` and `BLOCKING_MARKERS`. Nothing else: every

@@ -895,8 +895,9 @@ mod tests {
         ));
 
         let title = |ctx| resolve_content(&compiled_default_content(), ctx, "slack").title;
-        assert_eq!(title(&live), "🔵 Nightly \"deploy\" <db> started");
-        assert_eq!(title(&test), "[TEST] 🔵 Nightly \"deploy\" <db> started");
+        // The default Slack title drops the dot, because the color bar shows the severity.
+        assert_eq!(title(&live), "Nightly \"deploy\" <db> started");
+        assert_eq!(title(&test), "[TEST] Nightly \"deploy\" <db> started");
 
         let text = |ctx| {
             let Route::Legacy(json) = route(&resolved_for(""), ctx).unwrap() else {
@@ -975,7 +976,7 @@ mod tests {
         );
         let ctx = downtime_context(&row(None), &due(NotificationEvent::Started), 7, vars);
         let content = resolve_content(&compiled_default_content(), &ctx, "slack");
-        assert_eq!(content.title, "🔵 Nightly \"deploy\" <db> started");
+        assert_eq!(content.title, "Nightly \"deploy\" <db> started");
         let labels: Vec<&str> = content.fields.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, ["Event", "Window", "Muted", "Time"]);
         assert_eq!(content.fields[0].1, "Started");

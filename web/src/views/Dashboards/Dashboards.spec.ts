@@ -19,6 +19,9 @@ vi.mock("@/services/dashboards", async (importOriginal) => {
 });
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
+
+const listReports = vi.hoisted(() => vi.fn());
+vi.mock("@/services/reports", () => ({ default: { listByFolderId: listReports } }));
 import analytics from "@/services/product_analytics";
 import dashboardService from "@/services/dashboards";
 import { deleteDashboardById } from "@/utils/commons";
@@ -215,6 +218,10 @@ const createMockI18n = () => {
           newFolder: "New Folder",
           cancel: "Cancel",
           save: "Save",
+          deleteDashboardReportsWarning:
+            "Deleting also deletes this report: {names} | Deleting also deletes these {count} reports: {names}",
+          deleteDashboardReportsWarningMore:
+            "Deleting also deletes these {count} reports: {names} and {more} more",
         },
       },
     },
@@ -301,6 +308,7 @@ const buildGlobalConfig = (
     },
     AddDashboard: {
       name: "AddDashboard",
+      props: ["activeFolderId"],
       template: '<div data-test-stub="add-dashboard"></div>',
       methods: { submit: vi.fn() },
     },
@@ -387,6 +395,33 @@ describe("Dashboards.vue", () => {
   });
 
   describe("Component Initialization", () => {
+    it("gives New dashboard and Import the URL's folder while the landing folder is still undecided", async () => {
+      let finishFolders!: () => void;
+      vi.mocked(commons.getFoldersList).mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishFolders = resolve)),
+      );
+      await router.push({ path: "/dashboards", query: { folder: "folder1" } });
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n, { folder: "folder1" }),
+      });
+      await nextTick();
+      const newDashboardFolder = () =>
+        wrapper.findComponent({ name: "AddDashboard" }).props("activeFolderId");
+
+      expect(wrapper.vm.activeFolderId).toBeNull();
+      expect(newDashboardFolder()).toBe("folder1");
+      const push = vi.spyOn(router, "push").mockResolvedValueOnce(undefined);
+      wrapper.vm.importDashboard();
+      expect(push).toHaveBeenCalledWith(
+        expect.objectContaining({ query: expect.objectContaining({ folder: "folder1" }) }),
+      );
+
+      finishFolders();
+      await flushPromises();
+      expect(wrapper.vm.activeFolderId).toBe("folder1");
+      expect(newDashboardFolder()).toBe("folder1");
+    });
+
     it("should initialize with default folder when no route query parameter", async () => {
       wrapper = shallowMount(Dashboards, {
         global: buildGlobalConfig(store, router, i18n, {}),
@@ -755,6 +790,36 @@ describe("Dashboards.vue", () => {
       expect(wrapper.vm.activeFolderId).toBe("default");
     });
 
+    it("stamps the landing folder onto the URL by replacing the entry, so Back leaves the page in one press", async () => {
+      await router.push({ path: "/dashboards" });
+      const push = vi.spyOn(router, "push");
+      const replace = vi.spyOn(router, "replace");
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(storeWithTwo(), router, i18n),
+      });
+      await settle();
+
+      const stamped = (spy: typeof push) =>
+        spy.mock.calls.filter(
+          ([to]) => typeof to === "object" && (to as any).query?.folder === "default",
+        );
+      expect(stamped(replace).length).toBeGreaterThan(0);
+      expect(stamped(push)).toHaveLength(0);
+    });
+
+    it("still pushes an entry when the user switches folder", async () => {
+      await router.push({ path: "/dashboards", query: { folder: "default" } });
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(storeWithTwo(), router, i18n),
+      });
+      await settle();
+      const push = vi.spyOn(router, "push");
+      wrapper.vm.updateActiveFolderId("folder1");
+      await settle();
+
+      expect(push.mock.calls.some(([to]) => (to as any).query?.folder === "folder1")).toBe(true);
+    });
+
     it("a folder deep link beats the favorites-first landing", async () => {
       useFavoriteDashboards().favorites.value = [
         { dashboardId: "dash1", folderId: "default", label: "Dashboard 1" },
@@ -910,6 +975,153 @@ describe("Dashboards.vue", () => {
         messageName: "cpu-overview",
         okVariant: "destructive",
       });
+    });
+
+    const findDialog = (dataTest: string) =>
+      wrapper
+        .findAllComponents({ name: "ConfirmDialog" })
+        .find((c) => c.vm.$attrs["data-test"] === dataTest);
+
+    // The list API returns one row per report and dashboard pair.
+    const reportsUsing = (...dashboardIds: string[][]) =>
+      listReports.mockResolvedValue({
+        data: dashboardIds.flatMap((ids, i) =>
+          ids.map((dashboard) => ({
+            report_id: `r${i}`,
+            name: `report-${i}`,
+            dashboards: [{ dashboard, folder: "default" }],
+          })),
+        ),
+      });
+
+    it("names only the first five reports when a dashboard feeds many", async () => {
+      reportsUsing(...Array.from({ length: 80 }, () => ["d1"]));
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      await wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+      await flushPromises();
+
+      expect(findDialog("dashboard-confirm-dialog").props("warningMessage")).toBe(
+        "Deleting also deletes these 80 reports: report-0, report-1, report-10, report-11, report-12 and 75 more",
+      );
+    });
+
+    it("lists only the reports left with no dashboard, not those that cover another one", async () => {
+      reportsUsing(["d1", "d2"], ["d2"], ["d1"]);
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+      await flushPromises();
+
+      expect(findDialog("dashboard-confirm-dialog").props("warningMessage")).toBe(
+        "Deleting also deletes this report: report-2",
+      );
+    });
+
+    it("shows no reports warning when no report includes the dashboard", async () => {
+      reportsUsing(["d2"]);
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+      await flushPromises();
+
+      expect(findDialog("dashboard-confirm-dialog").props("warningMessage")).toBeUndefined();
+    });
+
+    it("shows the clicked delete action loading until the reports warning is ready", async () => {
+      let resolveReports: (value: { data: [] }) => void = () => {};
+      listReports.mockReturnValue(new Promise((resolve) => (resolveReports = resolve)));
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      const opening = wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+      await nextTick();
+
+      expect(wrapper.vm.deleteLoadingId).toBe("d1");
+      expect(wrapper.vm.confirmDeleteDialog).toBe(false);
+      wrapper.vm.showDeleteDialogFn({ row: { id: "d2", name: "mem-overview" } });
+      expect(wrapper.vm.selectedDelete.id).toBe("d1");
+
+      resolveReports({ data: [] });
+      await opening;
+
+      expect(wrapper.vm.deleteLoadingId).toBeNull();
+      expect(wrapper.vm.confirmDeleteDialog).toBe(true);
+    });
+
+    it("shows the bulk delete button loading until the reports warning is ready", async () => {
+      let resolveReports: (value: { data: [] }) => void = () => {};
+      listReports.mockReturnValue(new Promise((resolve) => (resolveReports = resolve)));
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      const opening = wrapper.vm.openBulkDeleteDialog();
+      await nextTick();
+
+      expect(wrapper.vm.bulkDeleteLoading).toBe(true);
+      expect(wrapper.vm.confirmBulkDelete).toBe(false);
+
+      resolveReports({ data: [] });
+      await opening;
+
+      expect(wrapper.vm.bulkDeleteLoading).toBe(false);
+      expect(wrapper.vm.confirmBulkDelete).toBe(true);
+    });
+
+    it("opens the delete dialog without the warning when listing reports hangs", async () => {
+      listReports.mockReturnValue(new Promise(() => {}));
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const opening = wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+        await vi.advanceTimersByTimeAsync(5000);
+        await opening;
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(wrapper.vm.confirmDeleteDialog).toBe(true);
+      expect(wrapper.vm.deleteLoadingId).toBeNull();
+      expect(findDialog("dashboard-confirm-dialog").props("warningMessage")).toBeUndefined();
+    });
+
+    it("still opens the delete dialog when reports cannot be listed", async () => {
+      listReports.mockRejectedValue({ response: { status: 403 } });
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      await wrapper.vm.showDeleteDialogFn({ row: { id: "d1", name: "cpu-overview" } });
+
+      expect(listReports).toHaveBeenLastCalledWith(
+        "test-org",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { silentForbidden: true },
+      );
+      expect(wrapper.vm.confirmDeleteDialog).toBe(true);
+      expect(findDialog("dashboard-confirm-dialog").props("warningMessage")).toBeUndefined();
+    });
+
+    it("names a report once when it covers several dashboards in a bulk delete", async () => {
+      reportsUsing(["d3", "d4"], ["d5"]);
+      wrapper = shallowMount(Dashboards, {
+        global: buildGlobalConfig(store, router, i18n),
+      });
+      await flushPromises();
+      wrapper.vm.selectedIds = ["d3", "d4"];
+      wrapper.vm.openBulkDeleteDialog();
+      await flushPromises();
+
+      expect(findDialog("dashboard-confirm-bulk-delete-dialog").props("warningMessage")).toBe(
+        "Deleting also deletes this report: report-0",
+      );
     });
 
     it("uses a destructive button in the bulk delete dialog", () => {
@@ -1278,6 +1490,157 @@ describe("Dashboards.vue", () => {
       expect(() => wrapper.vm.dashboards).not.toThrow();
       vi.mocked(dashboardService.list).mockResolvedValue([] as any);
     });
+  });
+  describe("Cross-folder search races", () => {
+    beforeEach(() => resetListViewState());
+    afterEach(() => resetListViewState());
+
+    const pending = () => {
+      let resolve!: (response: unknown) => void;
+      const promise = new Promise((r) => (resolve = r));
+      return { promise, resolve };
+    };
+    const found = (title: string) => ({
+      data: {
+        dashboards: [
+          {
+            version: 8,
+            v8: { dashboardId: title, title, created: "2026-11-30T10:00:00.000Z" },
+            hash: 1,
+            folder_id: "default",
+            folder_name: "Default",
+          },
+        ],
+      },
+      config: { params: { title } },
+    });
+    const titles = () => wrapper.vm.filteredResults.map((r: any) => r.dashboard.title);
+    const searchedTitles = () => vi.mocked(dashboardService.list).mock.calls.map((c) => c[7]);
+    // The spec's AbortController stub hands out plain objects, so a call's signal names its controller.
+    const controllerOfCall = (index: number) => {
+      const signal = vi.mocked(dashboardService.list).mock.calls[index][8]?.signal;
+      return vi
+        .mocked(global.AbortController)
+        .mock.results.map((r) => r.value)
+        .find((c) => signal && c.signal === signal);
+    };
+    const type = async (query: string) => {
+      wrapper.vm.searchQuery = query;
+      await flushPromises();
+      wrapper.vm.debouncedSearch.flush();
+      await flushPromises();
+    };
+    const mountAcrossFolders = async () => {
+      wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
+      await flushPromises();
+      wrapper.vm.searchAcrossFolders = true;
+      await flushPromises();
+      vi.mocked(dashboardService.list).mockClear();
+    };
+
+    it("lets only the newest query write the results and the loading state, and aborts the one it replaced", async () => {
+      await mountAcrossFolders();
+      vi.mocked(dashboardService.list).mockResolvedValueOnce(found("cpu") as any);
+      await type("cpu");
+      expect(titles()).toEqual(["cpu"]);
+
+      const replaced = pending();
+      const newest = pending();
+      vi.mocked(dashboardService.list)
+        .mockReturnValueOnce(replaced.promise as any)
+        .mockReturnValueOnce(newest.promise as any);
+      await type("cpu u");
+      await type("cpu us");
+      expect(searchedTitles()).toEqual(["cpu", "cpu u", "cpu us"]);
+
+      replaced.resolve(found("cpu u"));
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(true);
+      expect(titles()).toEqual(["cpu"]);
+      expect(controllerOfCall(1)?.abort.mock.calls).toHaveLength(1);
+
+      newest.resolve(found("cpu us"));
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(false);
+      expect(titles()).toEqual(["cpu us"]);
+    });
+
+    it("aborts the search in flight when the query is cleared, and its late answer writes nothing", async () => {
+      await mountAcrossFolders();
+      const late = pending();
+      vi.mocked(dashboardService.list).mockReturnValueOnce(late.promise as any);
+      await type("cpu");
+
+      await type("");
+      expect(controllerOfCall(0)?.abort.mock.calls).toHaveLength(1);
+      expect(wrapper.vm.loading).toBe(false);
+
+      late.resolve(found("cpu"));
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(false);
+      expect(titles()).toEqual([]);
+    });
+
+    it("searches once when switching to All folders carries the folder's query over", async () => {
+      wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
+      await flushPromises();
+      wrapper.vm.filterQuery = "cpu";
+      await flushPromises();
+      vi.mocked(dashboardService.list)
+        .mockClear()
+        .mockResolvedValueOnce(found("cpu") as any);
+
+      wrapper.vm.searchAcrossFolders = true;
+      await flushPromises();
+      wrapper.vm.debouncedSearch.flush();
+      await flushPromises();
+
+      expect(searchedTitles()).toEqual(["cpu"]);
+      expect(titles()).toEqual(["cpu"]);
+      expect(wrapper.vm.loading).toBe(false);
+    });
+  });
+  describe("No-match empty state", () => {
+    const scopes = [
+      { scope: "This folder", acrossFolders: false, model: "filterQuery" },
+      { scope: "All folders", acrossFolders: true, model: "searchQuery" },
+    ];
+    beforeEach(() => resetListViewState());
+    afterEach(() => resetListViewState());
+
+    it.each(scopes)(
+      "hands a $scope search with no match to the template cards, which hide on it",
+      async ({ acrossFolders, model }) => {
+        wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
+        await flushPromises();
+        wrapper.vm.searchAcrossFolders = acrossFolders;
+        await flushPromises();
+        wrapper.vm[model] = "no such dashboard";
+        await flushPromises();
+        // The cards' own spec pins that a non-empty filterQuery hides them.
+        const cards = wrapper.findComponent({ name: "TemplateSuggestionCards" });
+        expect(cards.props("filterQuery")).toBe("no such dashboard");
+      },
+    );
+
+    it.each(scopes)(
+      "reads a $scope search with no match as filtered, and Clear clears that search",
+      async ({ acrossFolders, model }) => {
+        wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
+        await flushPromises();
+        wrapper.vm.searchAcrossFolders = acrossFolders;
+        await flushPromises();
+        wrapper.vm[model] = "no such dashboard";
+        await flushPromises();
+        const emptyState = () => wrapper.findComponent({ name: "OEmptyState" });
+        expect(emptyState().props("filtered")).toBe(true);
+
+        emptyState().vm.$emit("action", "clear-filters");
+        await flushPromises();
+        expect(wrapper.vm[model]).toBe("");
+        expect(emptyState().props("filtered")).toBe(false);
+      },
+    );
   });
   describe("Folder load cancellation", () => {
     it("stays silent when a folder load is cancelled by a newer one", async () => {

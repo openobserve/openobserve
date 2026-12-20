@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use config::utils::size::bytes_to_human_readable;
+use config::{meta::search::Request, utils::size::bytes_to_human_readable};
 use hashbrown::HashSet;
 use prettytable::{Cell, Row, Table};
 
@@ -26,19 +26,7 @@ pub async fn query(
     let time_range = config::utils::time::parse_milliseconds(time_range)?;
     let time_end = config::utils::time::now_micros();
     let time_start = time_end - (time_range as i64 * 1000);
-    let query = config::meta::search::Query {
-        sql: sql.to_string(),
-        from: 0,
-        size: limit,
-        start_time: time_start,
-        end_time: time_end,
-        quick_mode: false,
-        ..Default::default()
-    };
-    let search_req = config::meta::search::Request {
-        query,
-        ..Default::default()
-    };
+    let search_req = Request::new(sql, time_start, time_end).with_size(limit);
     let url = format!("/api/{org}/_search");
     let body = serde_json::to_vec(&search_req)?;
     let response = request(&url, Some(body), reqwest::Method::POST).await?;
@@ -630,9 +618,9 @@ mod tests {
         }
 
         assert_eq!(columns.len(), 3);
-        assert!(columns.contains(&"field1".to_string()));
-        assert!(columns.contains(&"field2".to_string()));
-        assert!(columns.contains(&"field3".to_string()));
+        assert!(columns.iter().any(|i: &String| i == "field1"));
+        assert!(columns.iter().any(|i: &String| i == "field2"));
+        assert!(columns.iter().any(|i: &String| i == "field3"));
     }
 
     #[test]

@@ -39,10 +39,8 @@ use crate::datafusion::physical_optimizer::index_optimizer::utils::{
 ///         CoalescePartitionsExec
 ///           AggregateExec: mode=Partial, gby=[], aggr=[count(Int64(1))]
 ///             ProjectionExec: expr=[]
-///               CoalesceBatchesExec: target_batch_size=8192
-///                 FilterExec: _timestamp@0 >= 175256100000000 AND _timestamp@0 < 17525610000000000
-///                   CooperativeExec
-///                     NewEmptyExec: name="default"
+///               CooperativeExec
+///                 NewEmptyExec: name="default"
 pub fn is_simple_count(plan: Arc<dyn ExecutionPlan>) -> Option<IndexOptimizeMode> {
     let mut visitor = SimpleCountVisitor::new();
     let _ = plan.visit(&mut visitor);
@@ -94,6 +92,7 @@ mod tests {
     use arrow_schema::{DataType, Field, Schema};
     use datafusion::{
         common::Result,
+        physical_plan::empty::EmptyExec,
         prelude::{SessionConfig, SessionContext},
     };
 
@@ -171,14 +170,12 @@ mod tests {
 
     #[test]
     fn test_is_simple_count_returns_none_for_empty_exec() {
-        use datafusion::physical_plan::empty::EmptyExec;
         let schema = Arc::new(arrow_schema::Schema::new(vec![arrow_schema::Field::new(
             "a",
             arrow_schema::DataType::Int32,
             false,
         )]));
-        let plan: Arc<dyn datafusion::physical_plan::ExecutionPlan> =
-            Arc::new(EmptyExec::new(schema));
+        let plan: Arc<dyn ExecutionPlan> = Arc::new(EmptyExec::new(schema));
         assert!(is_simple_count(plan).is_none());
     }
 }

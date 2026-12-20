@@ -23,6 +23,7 @@ const dotColorMap: Record<TimelineItemVariant, string> = {
   primary: "var(--color-timeline-dot-primary)",
   success: "var(--color-timeline-dot-success)",
   destructive: "var(--color-timeline-dot-destructive)",
+  warning: "var(--color-timeline-dot-warning)",
   info: "var(--color-timeline-dot-info)",
   muted: "var(--color-timeline-dot-muted)",
 };

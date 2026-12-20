@@ -52,10 +52,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { configQuery, isFullConfigLoaded } from "@/services/config.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { defineComponent, onBeforeMount, ref } from "vue";
+import { defineAsyncComponent, defineComponent, onBeforeMount, ref } from "vue";
 import { useRouter } from "vue-router";
 import Login from "@/components/login/Login.vue";
-import InvitationList from "@/components/iam/users/InvitationList.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import config from "@/aws-exports";
 import { useStore } from "vuex";
@@ -78,12 +77,14 @@ import { expireSession } from "@/utils/sessionServices";
 import { isSameOriginRedirect } from "@/utils/safeUrl";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
 import { capturePrefill } from "@/components/login/firstSourceOptions";
+import { takeAddedSignIn } from "@/utils/ssoLink";
 
 export default defineComponent({
   name: "LoginPage",
   components: {
     Login,
-    InvitationList,
+    // Shown only after sign-in with pending invitations, so the table stack stays out of the entry.
+    InvitationList: defineAsyncComponent(() => import("@/components/iam/users/InvitationList.vue")),
     OSpinner,
   },
   setup() {
@@ -377,6 +378,9 @@ export default defineComponent({
               loginState: true,
               userInfo: this.userInfo,
             });
+            if (takeAddedSignIn()) {
+              toast({ variant: "success", message: this.t("login.ssoCode.signedInAdded") });
+            }
             this.getDefaultOrganization();
             // this.redirectUser();
           } else {

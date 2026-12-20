@@ -27,7 +27,7 @@ use config::{
     meta::{
         alerts::alert,
         promql::*,
-        search::default_use_cache,
+        search::{Request, default_use_cache},
         self_reporting::usage::UsageType,
         stream::{StreamParams, StreamPartition, StreamStats, StreamType},
     },
@@ -51,7 +51,10 @@ use promql::utils::absent_label_rejects_all;
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
-use search_service;
+use search_service::{
+    self,
+    input::{CacheMode, SearchInput},
+};
 
 use super::{
     columnar, ingest,
@@ -185,7 +188,7 @@ pub async fn remote_write(
     let mut stream_pipeline_inputs: HashMap<String, Vec<(json::Value, i64)>> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let decoded = config::utils::snappy::decode_raw_snappy(&body, cfg.limit.req_payload_limit)
@@ -227,9 +230,13 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) =
-            db::schema::update_setting(org_id, &metric_name, StreamType::Metrics, extra_metadata)
-                .await
+        if let Err(e) = ::schema::update_stream_metadata(
+            org_id,
+            &metric_name,
+            StreamType::Metrics,
+            extra_metadata,
+        )
+        .await
         {
             log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
         }
@@ -642,14 +649,25 @@ pub async fn remote_write(
         );
     }
 
-    let (pipeline_outputs, _) = ingest::run_pipelines(
+    let (pipeline_outputs, failures) = ingest::run_pipelines(
         org_id,
         &stream_executable_pipelines,
         stream_pipeline_inputs,
+        sample_timestamp,
         &user_defined_schema_map,
         &mut stream_partitioning_map,
     )
     .await;
+    for failure in failures {
+        match failure {
+            // the response stays a full write; the drop shows on the pipeline's error list
+            ingest::PipelineFailure::DroppedOutputs { error, .. } => {
+                usage_reporting::publish_error(*error).await
+            }
+            ingest::PipelineFailure::MissingInputs { .. }
+            | ingest::PipelineFailure::Batch { .. } => {}
+        }
+    }
     for (stream_name, records) in pipeline_outputs {
         // a pipeline rewrote the labels, so the series hash is recomputed from its output
         json_data_by_stream.entry(stream_name).or_default().extend(
@@ -663,7 +681,7 @@ pub async fn remote_write(
 
     let step_start = std::time::Instant::now();
     for (stream_name, mut json_data) in json_data_by_stream {
-        #[cfg(feature = "vectorscan")]
+        #[cfg(feature = "enterprise")]
         apply_redaction(org_id, &stream_name, &mut json_data).await;
         finish_identity_columns(&mut json_data);
         let has_uds = matches!(user_defined_schema_map.get(&stream_name), Some(Some(_)));
@@ -760,6 +778,14 @@ pub async fn remote_write(
     }
 
     Ok(outcome)
+}
+
+/// The sample timestamp of a pipeline output that no input sample stands behind.
+pub(super) fn sample_timestamp(record: &json::Map<String, json::Value>) -> anyhow::Result<i64> {
+    record
+        .get(TIMESTAMP_COL_NAME)
+        .and_then(json::Value::as_i64)
+        .ok_or_else(|| anyhow::anyhow!("{TIMESTAMP_COL_NAME} is missing or not an integer"))
 }
 
 pub async fn get_metadata(org_id: &str, req: RequestMetadata) -> Result<ResponseMetadata> {
@@ -865,29 +891,9 @@ fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
     (start, end)
 }
 
-fn metadata_search_request(sql: String, start: i64, end: i64) -> config::meta::search::Request {
+fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
     let (start, end) = normalize_series_time_range(start, end);
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            from: 0,
-            size: 1000,
-            start_time: start,
-            end_time: end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: None,
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-    }
+    Request::new(sql, start, end).with_size(1000)
 }
 
 pub async fn get_series(
@@ -917,7 +923,9 @@ pub async fn get_series(
     };
 
     let req = metadata_search_request(sql, start, end);
-    let series = match search_service::search("", org_id, StreamType::Metrics, None, &req).await {
+    let input = SearchInput::internal("", org_id, StreamType::Metrics, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let series = match search_service::search(input).await {
         Err(err) => {
             log::error!("search series error: org_id: {org_id}, error: {err}");
             return Err(err);
@@ -1078,7 +1086,9 @@ pub async fn get_label_values(
     let sql = metadata_sql(&metric_name, &[&label_name], &schema, selector.as_ref());
 
     let req = metadata_search_request(sql, start, end);
-    let mut label_values = match search_service::search("", org_id, stream_type, None, &req).await {
+    let input = SearchInput::internal("", org_id, stream_type, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let mut label_values = match search_service::search(input).await {
         Ok(resp) => resp
             .hits
             .iter()
@@ -1218,7 +1228,7 @@ fn metadata_sql(
 
 /// Fills in `__hash__` and `_timestamp`, so the schema below sees the fields that get written.
 /// Redacts a stream's pending records and drops the series hash computed from the raw labels.
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 async fn apply_redaction(org_id: &str, stream_name: &str, json_data: &mut [PendingRecord]) {
     if json_data.is_empty()
         || config::meta::self_reporting::redaction::is_self_reporting_stream(
@@ -1574,6 +1584,20 @@ async fn prom_ha_handler(
 #[cfg(test)]
 mod tests {
     use config::utils::flatten::format_label_name_owned;
+    use datafusion::{
+        arrow::{
+            array::StringArray,
+            datatypes::{DataType, Field},
+            record_batch::RecordBatch,
+        },
+        common::TableReference,
+        prelude::SessionContext,
+        sql::sqlparser::{
+            ast::{Expr, Value, visit_expressions_mut},
+            dialect::{Dialect, GenericDialect, PostgreSqlDialect},
+            parser::Parser,
+        },
+    };
     use promql_parser::{
         label::{MatchOp, Matcher, Matchers},
         parser::VectorSelector,
@@ -1583,17 +1607,7 @@ mod tests {
 
     #[test]
     fn metadata_sql_round_trips_matcher_values() {
-        use datafusion::sql::sqlparser::{
-            ast::{Expr, Value, visit_expressions_mut},
-            dialect::{Dialect, GenericDialect, PostgreSqlDialect},
-            parser::Parser,
-        };
-
-        let schema = Schema::new(vec![datafusion::arrow::datatypes::Field::new(
-            "job",
-            datafusion::arrow::datatypes::DataType::Utf8,
-            true,
-        )]);
+        let schema = Schema::new(vec![Field::new("job", DataType::Utf8, true)]);
         let values = [
             "worker's",
             r"worker\\path",
@@ -1661,11 +1675,6 @@ mod tests {
     async fn metadata_sql_executes_matchers_without_changing_selected_rows() {
         use std::sync::Arc;
 
-        use datafusion::{
-            arrow::{array::StringArray, record_batch::RecordBatch},
-            common::TableReference,
-            prelude::SessionContext,
-        };
         use search::datafusion::udf::regex::regexp::{REGEX_MATCH_UDF, REGEX_NOT_MATCH_UDF};
 
         for (op, pattern, matching) in [
@@ -1731,10 +1740,6 @@ mod tests {
     async fn metadata_sql_reads_null_label_as_empty() {
         use std::sync::Arc;
 
-        use datafusion::{
-            arrow::{array::StringArray, record_batch::RecordBatch},
-            prelude::SessionContext,
-        };
         use search::datafusion::udf::regex::regexp::{REGEX_MATCH_UDF, REGEX_NOT_MATCH_UDF};
 
         let ctx = SessionContext::new();
@@ -1790,10 +1795,6 @@ mod tests {
     async fn metadata_sql_anchors_regex_matchers_to_the_whole_value() {
         use std::sync::Arc;
 
-        use datafusion::{
-            arrow::{array::StringArray, record_batch::RecordBatch},
-            prelude::SessionContext,
-        };
         use search::datafusion::udf::regex::regexp::{REGEX_MATCH_UDF, REGEX_NOT_MATCH_UDF};
 
         let values = [
@@ -1866,11 +1867,6 @@ mod tests {
 
     #[test]
     fn metadata_sql_quotes_identifiers_and_preserves_field_selection() {
-        use datafusion::{
-            arrow::datatypes::{DataType, Field},
-            sql::sqlparser::{dialect::GenericDialect, parser::Parser},
-        };
-
         let parser::Expr::VectorSelector(selector) = parser::parse(
             r#"{__name__='metric"name',job="ok",missing="skip",_timestamp="skip",value="skip"}"#,
         )
@@ -1918,8 +1914,6 @@ mod tests {
 
     #[test]
     fn selector_on_absent_label_matches_nothing_unless_empty_passes() {
-        use datafusion::arrow::datatypes::{DataType, Field};
-
         let schema = Schema::new(vec![Field::new("job", DataType::Utf8, true)]);
         for (query, nothing) in [
             (r#"m{uuid="x"}"#, true),
@@ -1940,11 +1934,7 @@ mod tests {
     }
 
     fn schema_with_metadata(blob: &str) -> Schema {
-        Schema::empty().with_metadata(
-            [(METADATA_LABEL.to_string(), blob.to_string())]
-                .into_iter()
-                .collect(),
-        )
+        Schema::empty().with_metadata([(METADATA_LABEL.to_string(), blob.to_string())])
     }
 
     /// Note `MetadataObject` carries only type/help/unit -- the family name is dropped on the
@@ -2267,8 +2257,6 @@ mod tests {
 
     #[test]
     fn test_sample_cell_keeps_a_stale_marker_only_for_a_stream_with_a_value_column() {
-        use datafusion::arrow::datatypes::{DataType, Field};
-
         let stale = f64::from_bits(config::meta::promql::STALE_NAN_BITS);
         let with_value = SchemaCache::new(Schema::new(vec![
             Field::new(NAME_LABEL, DataType::Utf8, true),
@@ -2628,46 +2616,32 @@ mod tests {
         .await
         .unwrap();
 
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Metrics, &long_name)
-                .is_some();
         // stale markers, float or histogram, count as written; a histogram missing buckets does not
-        let expected_written = if bounded {
-            WrittenCounts {
-                samples: 2,
-                histograms: 1,
-                exemplars: 0,
-            }
-        } else {
-            WrittenCounts {
-                samples: 3,
-                histograms: 3,
-                exemplars: 2,
-            }
+        let expected_written = WrittenCounts {
+            samples: 2,
+            histograms: 1,
+            exemplars: 0,
         };
         assert_eq!(outcome.written, expected_written);
-        match outcome.rejected {
-            Some(reason) => assert!(
-                bounded
-                    && reason.starts_with(
-                        "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
-                    ),
-                "{reason}"
+        let reason = outcome.rejected.unwrap();
+        assert!(
+            reason.starts_with(
+                "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
             ),
-            None => assert!(!bounded),
-        }
+            "{reason}"
+        );
         let labels = [WRITE_ENDPOINT, "400", org_id, "metrics", "", ""];
         let rejected_requests = config::metrics::HTTP_INCOMING_REQUESTS
             .with_label_values(&labels)
             .get();
-        assert_eq!(rejected_requests > 0, bounded);
+        assert!(rejected_requests > 0);
         let expected = [
             ("test_prom_key_len_ok".to_string(), true),
             (format!("{histogram_name}_sum"), true),
-            (long_name, !bounded),
-            (format!("{histogram_name}_count"), !bounded),
-            (format!("{histogram_name}_bucket"), !bounded),
-            (exemplars_stream_name(&histogram_name), !bounded),
+            (long_name, false),
+            (format!("{histogram_name}_count"), false),
+            (format!("{histogram_name}_bucket"), false),
+            (exemplars_stream_name(&histogram_name), false),
         ];
         for (name, created) in expected {
             let exists = infra::schema::exists(org_id, StreamType::Metrics, &name).await;

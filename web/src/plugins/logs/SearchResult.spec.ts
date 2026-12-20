@@ -17,6 +17,7 @@ import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import SearchResult from "@/plugins/logs/SearchResult.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { resetLogsAutoRunForTests } from "@/composables/useLogs/logsAutoRun";
@@ -55,18 +56,66 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       "virtualScroll",
       "rowClass",
       "getRowStatusColor",
+      "cellActionsInRow",
     ],
+    emits: ["toolbar-closed"],
     template:
       '<div data-test="otable-stub">' +
       '<div v-if="$slots[\'loading-banner\']" data-test="otable-stub-has-loading-banner-slot" />' +
       '<div v-for="(r, i) in (data || [])" :key="i" data-test="otable-stub-row" :class="rowClass ? rowClass(r) : \'\'" :data-row-status-color="getRowStatusColor ? getRowStatusColor(r) : \'\'">' +
-      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /></div>' +
+      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" :close="() => $emit(\'toolbar-closed\')" /></div>' +
       "</div>" +
       "</div>",
   },
 }));
 
 // Named stub so both progress bars on the page can be told apart by their props.
+const assistantGate = await vi.hoisted(async () => (await import("vue")).ref("loading"));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/assistant/pure")>();
+  const { computed } = await import("vue");
+  return { ...actual, useAssistantGate: () => computed(() => assistantGate.value) };
+});
+
+const addDoorToChat = vi.hoisted(() => vi.fn());
+vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/logs/logsDoors")>()),
+  addDoorToChat,
+  currentUserOrgKey: () => "u|org-a",
+}));
+
+// Spy on what reaches the clipboard while keeping the real helper.
+const clipboardSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/clipboard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/clipboard")>();
+  return {
+    ...actual,
+    copyToClipboard: (...args: Parameters<typeof actual.copyToClipboard>) => {
+      clipboardSpy(...args);
+      return actual.copyToClipboard(...args);
+    },
+  };
+});
+const findRelatedTelemetry = vi.hoisted(() => vi.fn());
+const toastSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>();
+  return {
+    ...actual,
+    toast: (...args: Parameters<typeof actual.toast>) => {
+      toastSpy(...args);
+      return actual.toast(...args);
+    },
+  };
+});
+vi.mock("@/composables/useServiceCorrelation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useServiceCorrelation")>();
+  return {
+    ...actual,
+    useServiceCorrelation: () => ({ ...actual.useServiceCorrelation(), findRelatedTelemetry }),
+  };
+});
+
 vi.mock("@/components/common/LoadingProgress.vue", () => ({
   default: {
     name: "LoadingProgress",
@@ -122,7 +171,6 @@ describe("SearchResult Component", () => {
           ChartRenderer: true,
           SanitizedHtmlRenderer: true,
           CellActions: true,
-          O2AIContextAddBtn: true,
           PatternDetailsDialog: true,
           ODrawer: oDrawerStub,
         },
@@ -133,6 +181,28 @@ describe("SearchResult Component", () => {
     });
 
     await flushPromises();
+  });
+
+  describe("query function warning", () => {
+    const warningText = async (functionError: unknown) => {
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.functionError = functionError;
+      wrapper.vm.isFunctionErrorOpen = true;
+      await flushPromises();
+      return wrapper.find('[data-test="log-search-result-function-error"] pre').text();
+    };
+
+    it("shows a list of messages as text, not as escaped JSON", async () => {
+      const text = await warningText(['error[E203]: syntax error\n  "x" is not valid']);
+      expect(text).toBe('error[E203]: syntax error\n  "x" is not valid');
+      expect(text).not.toContain("\\n");
+      expect(text).not.toContain('\\"');
+    });
+
+    it("unwraps a message that arrives as JSON text", async () => {
+      const text = await warningText(JSON.stringify(["bad\nfunction"]));
+      expect(text).toBe("bad\nfunction");
+    });
   });
 
   afterEach(() => {
@@ -263,6 +333,22 @@ describe("SearchResult Component", () => {
       expect(wrapper.emitted()["expandlog"]).toEqual([[3]]);
     });
 
+    it("merges the (empty) breakdown row into the field's picked values as the blank row", () => {
+      wrapper.vm.pinnedTooltip = { ...wrapper.vm.pinnedTooltip, field: "level" };
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "level", dataType: "Utf8" }];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.applyPinnedFilter("", "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level is null OR level = '')",
+      );
+      wrapper.vm.searchObj.data.query = "";
+    });
+
     it("filters the (empty) breakdown row by NULL only for a numeric field", () => {
       wrapper.vm.pinnedTooltip = { ...wrapper.vm.pinnedTooltip, field: "status" };
       wrapper.vm.searchObj.data.stream.selectedStreamFields = [
@@ -303,20 +389,46 @@ describe("SearchResult Component", () => {
       expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(expression);
     });
 
+    it("joins a row Include to the field's picked values", () => {
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.streamResults.list = [
+        { name: "logs", schema: [{ name: "level", type: "Utf8" }] },
+      ];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.addSearchTerm("level", "error", "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level = 'error')",
+      );
+      wrapper.vm.searchObj.data.query = "";
+    });
+
+    it("joins a null cell's Include to the field's picked values as null alone", () => {
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["logs"];
+      wrapper.vm.searchObj.data.streamResults.list = [
+        { name: "logs", schema: [{ name: "level", type: "Utf8" }] },
+      ];
+      wrapper.vm.searchObj.data.query = "level = 'info'";
+
+      wrapper.vm.addSearchTerm("level", wrapper.vm.toSearchTermValue(null), "include");
+
+      expect(wrapper.vm.searchObj.data.stream.addToFilterMode).toBe("replace");
+      expect(wrapper.vm.searchObj.data.stream.addToFilter).toBe(
+        "(level = 'info' OR level is null)",
+      );
+      wrapper.vm.searchObj.data.query = "";
+    });
+
     it("should toggle error details", async () => {
       wrapper.vm.disableMoreErrorDetails = false;
 
       await wrapper.vm.toggleErrorDetails();
 
       expect(wrapper.vm.disableMoreErrorDetails).toBe(true);
-    });
-
-    it("should send to AI chat", async () => {
-      const testValue = { message: "test message" };
-
-      await wrapper.vm.sendToAiChat(testValue);
-
-      expect(wrapper.emitted()["sendToAiChat"]).toEqual([[testValue, true]]); // includes append parameter
     });
   });
 
@@ -493,6 +605,26 @@ describe("SearchResult Component", () => {
       await wrapper.vm.copyLogToClipboard(mockLog, false);
 
       expect(typeof wrapper.vm.copyLogToClipboard).toBe("function");
+    });
+
+    it("copies a text cell value without surrounding quotes", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard("slackb.com");
+
+      expect(clipboardSpy).toHaveBeenCalledWith("slackb.com", expect.anything(), expect.anything());
+    });
+
+    it("still copies an object as JSON", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard({ env: "prod" });
+
+      expect(clipboardSpy).toHaveBeenCalledWith(
+        '{"env":"prod"}',
+        expect.anything(),
+        expect.anything(),
+      );
     });
   });
 
@@ -876,6 +1008,72 @@ describe("SearchResult Component", () => {
     });
   });
 
+  describe("Column filler and removal (o2-enterprise #4049)", () => {
+    const setupColumns = (fields: string[]) => {
+      const { data, meta } = wrapper.vm.searchObj;
+      meta.sqlMode = false;
+      meta.isFtsDefaultColumn = false;
+      data.stream.selectedStream = ["app"];
+      data.resultGrid.colOrder = {};
+      data.resultGrid.colSizes = {};
+      data.queryResults = {
+        hits: [{ _timestamp: 1, severity: "", service_name: "api", host: "h1" }],
+      };
+      data.stream.selectedFields = [...fields];
+      wrapper.vm.updateGridColumns();
+    };
+    const columnIds = () => wrapper.vm.searchObj.data.resultGrid.columns.map((c: any) => c.id);
+    const fillerIds = () =>
+      wrapper.vm.searchObj.data.resultGrid.columns
+        .filter((c: any) => c.meta?.fillRemaining)
+        .map((c: any) => c.id);
+
+    it("moves the filler to the new last column after a drag", () => {
+      setupColumns(["severity", "host"]);
+      expect(fillerIds()).toEqual(["host"]);
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("keeps a closed stream-name column closed after a drag", () => {
+      setupColumns(["severity", "host"]);
+      const { data } = wrapper.vm.searchObj;
+      data.stream.selectedStream = ["app", "web"];
+      data.queryResults.hits = [
+        { _timestamp: 1, severity: "", host: "h1", _stream_name: "app" },
+        { _timestamp: 2, severity: "", host: "h2", _stream_name: "web" },
+      ];
+      wrapper.vm.updateGridColumns();
+      expect(columnIds()).toContain("_stream_name");
+      wrapper.vm.closeColumn({ id: "_stream_name" });
+
+      wrapper.vm.handleColumnOrderUpdate(["_timestamp", "host", "severity"]);
+
+      expect(columnIds()).toEqual(["_timestamp", "host", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("goes straight to the final columns when the last column is removed", () => {
+      setupColumns(["severity", "service_name"]);
+
+      wrapper.vm.closeColumn({ id: "service_name" });
+
+      expect(columnIds()).toEqual(["_timestamp", "severity"]);
+      expect(fillerIds()).toEqual(["severity"]);
+    });
+
+    it("shows source at once when the only added column is removed", () => {
+      setupColumns(["severity"]);
+
+      wrapper.vm.closeColumn({ id: "severity" });
+
+      expect(columnIds()).toEqual(["_timestamp", "source"]);
+    });
+  });
+
   describe("Additional Methods Coverage", () => {
     it("should handle recordsPerPage with streaming and jobId", async () => {
       wrapper.vm.searchObj.communicationMethod = "streaming";
@@ -1001,6 +1199,16 @@ describe("SearchResult Component", () => {
         startTime: wrapper.vm.searchObj.data.datetime.startTime,
         endTime: wrapper.vm.searchObj.data.datetime.endTime,
       });
+    });
+  });
+
+  describe("Row selection", () => {
+    it("has no row checkboxes or selection toolbar", async () => {
+      wrapper.vm.searchObj.data.queryResults.hits = [{ _timestamp: 1, message: "a" }];
+      await flushPromises();
+
+      expect(wrapper.vm.selectedLogRows).toBeUndefined();
+      expect(wrapper.find('[data-test="logs-search-result-selection-bar"]').exists()).toBe(false);
     });
   });
 
@@ -1297,12 +1505,17 @@ describe("SearchResult Component", () => {
     });
 
     afterEach(async () => {
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.loadingHistogram = false;
+      await flushPromises();
+      vi.clearAllTimers();
       vi.useRealTimers();
       wrapper.vm.searchObj.data.histogram = saved.histogram;
       wrapper.vm.searchObj.meta.showHistogram = saved.showHistogram;
       wrapper.vm.searchObj.meta.logsVisualizeToggle = saved.toggle;
       wrapper.vm.searchObj.data.queryResults = saved.queryResults;
       wrapper.vm.searchObj.data.searchAround.indexTimestamp = -1;
+      wrapper.vm.plotChart = {};
       await flushPromises();
     });
 
@@ -1312,29 +1525,74 @@ describe("SearchResult Component", () => {
       expect(wrapper.vm.summaryView.updating).toBe(true);
       expect(wrapper.vm.searchObj.meta.lastRunAt).toBe(1);
 
-      chart().vm.$emit("finished");
+      chart().vm.$emit("painted");
       await flushPromises();
       expect(wrapper.vm.summaryView.updating).toBe(false);
       expect(wrapper.vm.summaryView.parts).toEqual(parts);
       expect(wrapper.vm.searchObj.meta.lastRunAt).toBeGreaterThan(1);
     });
 
+    it("exposes the exact total on the records chip when the label is rounded", async () => {
+      const exact = { start: 1, end: 50, total: "3.0K", totalExact: "3,000", took: 120 };
+      const histogram = landed();
+      histogram.chartParams.titleParts = exact as any;
+      await runUntilHistogramLands(histogram);
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      expect(wrapper.vm.recordsChips.totalExact).toBe("3,000");
+      expect(wrapper.find('[data-test="logs-result-records-chip"]').text()).toContain("3.0K");
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips).toContain("3,000");
+      expect(wrapper.find('[data-test="logs-result-records-chip"] .sr-only').text()).toBe(
+        "(3,000)",
+      );
+    });
+
+    it("leaves the records chip without an exact total when the label is already exact", async () => {
+      const histogram = landed();
+      histogram.chartParams.titleParts = { start: 1, end: 50, total: "50", took: 120 } as any;
+      await runUntilHistogramLands(histogram);
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      expect(wrapper.vm.recordsChips.totalExact).toBeNull();
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips.filter((c) => /^[\d,]+\+?$/.test(String(c)))).toHaveLength(0);
+      expect(wrapper.find('[data-test="logs-result-records-chip"] .sr-only').exists()).toBe(false);
+    });
+
+    it("gives the patterns events chip the exact total too", async () => {
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "patterns";
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ _timestamp: 1 }], total: 3000, took: 5 };
+      wrapper.vm.patternsState = {
+        patterns: { patterns: [], statistics: { total_patterns_found: 2, extraction_time_ms: 1 } },
+      };
+      await flushPromises();
+
+      expect(wrapper.vm.patternChips).toMatchObject({ events: "3.0K", eventsExact: "3,000" });
+      const tooltips = wrapper.findAllComponents(OTooltip).map((c) => c.props("content"));
+      expect(tooltips).toContain("3,000");
+    });
+
     it("keeps the previous chart dimmed until the re-run's chart has painted", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       await runUntilHistogramLands(landed());
-      chart().vm.$emit("finished");
+      chart().vm.$emit("painted");
       await flushPromises();
 
       await runUntilHistogramLands(landed());
-      expect(wrapper.find(".histogram-chart").classes()).not.toContain(STALE_DIM);
+      expect(wrapper.find(".histogram-chart").classes()).not.toContain("opacity-60");
       vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
       await nextTick();
-      expect(wrapper.find(".histogram-chart").classes()).toContain(STALE_DIM);
+      expect(wrapper.find(".histogram-chart").classes()).toEqual(
+        expect.arrayContaining(STALE_DIM.split(" ")),
+      );
       expect(wrapper.vm.summaryView.updating).toBe(true);
 
-      chart().vm.$emit("finished");
+      chart().vm.$emit("painted");
       await flushPromises();
-      expect(wrapper.find(".histogram-chart").classes()).not.toContain(STALE_DIM);
+      expect(wrapper.find(".histogram-chart").classes()).not.toContain("opacity-60");
       expect(wrapper.vm.summaryView.updating).toBe(false);
     });
 
@@ -1351,7 +1609,7 @@ describe("SearchResult Component", () => {
 
     it("settles without chips after search-around instead of staying dimmed", async () => {
       await runUntilHistogramLands(landed());
-      chart().vm.$emit("finished");
+      chart().vm.$emit("painted");
       await flushPromises();
 
       wrapper.vm.searchObj.data.searchAround.indexTimestamp = 1_700_000_000_000_000;
@@ -1364,6 +1622,149 @@ describe("SearchResult Component", () => {
       await flushPromises();
 
       expect(wrapper.vm.summaryView).toMatchObject({ parts: null, updating: false });
+    });
+
+    const empty = () => ({ ...landed(), xData: [], yData: [] });
+    const startHistogramStream = async () => {
+      wrapper.vm.searchObj.loading = true;
+      wrapper.vm.searchObj.data.histogram = empty();
+      await flushPromises();
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ _timestamp: 1 }] };
+      wrapper.vm.searchObj.loadingHistogram = true;
+      wrapper.vm.searchObj.loading = false;
+      await flushPromises();
+    };
+    const streamChunk = async (yData: number[]) => {
+      wrapper.vm.searchObj.data.histogram = { ...landed(), yData };
+      await flushPromises();
+    };
+    const endHistogramStream = async () => {
+      wrapper.vm.searchObj.loadingHistogram = false;
+      await flushPromises();
+    };
+    const dimmed = () => wrapper.find(".histogram-chart").classes().includes("opacity-60");
+
+    it("repaints the chart on every chunk while the histogram streams", async () => {
+      wrapper.vm.plotChart = {};
+      await startHistogramStream();
+      expect(chart().exists()).toBe(false);
+
+      await streamChunk([1, 2, 3]);
+      expect(chart().exists()).toBe(true);
+      const first = wrapper.vm.plotChart;
+      await streamChunk([4, 5, 6]);
+      expect(wrapper.vm.plotChart).not.toBe(first);
+      expect(wrapper.vm.plotChart.options.animation).toBe(false);
+    });
+
+    it("never marks the first run's own streaming chart stale", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      wrapper.vm.plotChart = {};
+      await startHistogramStream();
+      await streamChunk([1, 2, 3]);
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(wrapper.vm.histogramView).toEqual({ phase: "chart", stale: false });
+      expect(dimmed()).toBe(false);
+
+      await endHistogramStream();
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(dimmed()).toBe(false);
+    });
+
+    it("dims the previous chart on a re-run only until the first new chunk paints", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await runUntilHistogramLands(landed());
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      await startHistogramStream();
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(dimmed()).toBe(true);
+      chart().vm.$emit("painted");
+      await nextTick();
+      expect(dimmed()).toBe(true);
+
+      await streamChunk([4, 5, 6]);
+      expect(dimmed()).toBe(true);
+      chart().vm.$emit("painted");
+      await nextTick();
+      expect(dimmed()).toBe(false);
+      expect(wrapper.vm.summaryView.updating).toBe(true);
+
+      await streamChunk([7, 8, 9]);
+      await endHistogramStream();
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(dimmed()).toBe(false);
+    });
+
+    it("dims the previous chart when a re-run replaces a histogram that is still streaming", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      wrapper.vm.plotChart = {};
+      await startHistogramStream();
+      await streamChunk([1, 2, 3]);
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      wrapper.vm.searchObj.loading = true;
+      wrapper.vm.searchObj.data.histogram = empty();
+      await flushPromises();
+      wrapper.vm.searchObj.loading = false;
+      await flushPromises();
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(wrapper.vm.searchObj.loadingHistogram).toBe(true);
+      expect(dimmed()).toBe(true);
+
+      await streamChunk([4, 5, 6]);
+      chart().vm.$emit("painted");
+      await nextTick();
+      expect(dimmed()).toBe(false);
+    });
+
+    it("settles the status row only on the final chart's paint", async () => {
+      await startHistogramStream();
+      await streamChunk([1, 2, 3]);
+      chart().vm.$emit("finished");
+      chart().vm.$emit("painted");
+      await flushPromises();
+      expect(wrapper.vm.summaryView.updating).toBe(true);
+      expect(wrapper.vm.searchObj.meta.lastRunAt).toBe(1);
+
+      await streamChunk([4, 5, 6]);
+      await endHistogramStream();
+      chart().vm.$emit("finished");
+      await flushPromises();
+      expect(wrapper.vm.summaryView.updating).toBe(true);
+
+      chart().vm.$emit("painted");
+      await flushPromises();
+      expect(wrapper.vm.summaryView).toMatchObject({ updating: false, parts });
+      expect(wrapper.vm.searchObj.meta.lastRunAt).toBeGreaterThan(1);
+    });
+
+    it("never dims or waits on a paint in live mode", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      await runUntilHistogramLands(landed());
+      chart().vm.$emit("painted");
+      await flushPromises();
+
+      wrapper.vm.searchObj.meta.refreshInterval = 10;
+      wrapper.vm.searchObj.loadingHistogram = true;
+      await flushPromises();
+      await streamChunk([4, 5, 6]);
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(dimmed()).toBe(false);
+
+      await endHistogramStream();
+      expect(wrapper.vm.chartPaintPending).toBe(false);
+      vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
+      await nextTick();
+      expect(dimmed()).toBe(false);
     });
 
     it("settles after a bounded wait when the chart never reports a paint", async () => {
@@ -1550,12 +1951,90 @@ describe("SearchResult Component", () => {
     });
   });
 
-  describe("correlation under a license lock", () => {
+  describe("correlation from a log row", () => {
     it("starts no correlation lookup while the license locks correlation", async () => {
       store.state.zoConfig = { ...store.state.zoConfig, features: { correlation: "locked" } };
       await wrapper.vm.openCorrelationFromLog({ _timestamp: 1, service: "checkout" });
       expect(wrapper.vm.correlationLoading).toBe(false);
       expect(wrapper.vm.correlationContext).toBeNull();
+    });
+
+    it("checks metric data only for the streams the Metrics tab names, over its window", async () => {
+      const related = (metrics: object[]) => ({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics, traces: [], profiles: [] },
+        },
+      });
+      findRelatedTelemetry.mockResolvedValueOnce(related([{ stream_name: "cpu", filters: {} }]));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      expect(findRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+
+      const { timeRange, checkMetricData } = wrapper.vm.correlationDashboardProps;
+      const answer = [{ stream_name: "cpu", filters: {}, has_data: true }];
+      findRelatedTelemetry.mockResolvedValueOnce(related(answer));
+      const { signal } = new AbortController();
+      await expect(checkMetricData(timeRange, ["cpu"], signal)).resolves.toEqual(answer);
+      expect(findRelatedTelemetry.mock.lastCall!.slice(3)).toEqual([
+        "app",
+        { start: timeRange.startTime, end: timeRange.endTime },
+        expect.objectContaining({ orByName: true, checkData: true, checkStreams: ["cpu"], signal }),
+      ]);
+    });
+
+    it("runs the latest lookup while an older one is in flight, and ignores the older answer", async () => {
+      const related = (service: string) => ({
+        correlationData: {
+          service_name: service,
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      let answerOld = (_: unknown) => {};
+      findRelatedTelemetry
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(related("payments"));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      const old = wrapper.vm.openCorrelationFromLog({
+        _timestamp: 1_000_000_000,
+        service: "checkout",
+      });
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "payments" });
+      const [oldSignal, newSignal] = findRelatedTelemetry.mock.calls.map((call) => call[5].signal);
+      expect([oldSignal?.aborted, newSignal?.aborted]).toEqual([true, false]);
+      answerOld(related("checkout"));
+      await old;
+      expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+      expect(wrapper.vm.correlationDashboardProps.serviceName).toBe("payments");
+      expect(wrapper.vm.correlationLoading).toBe(false);
+    });
+
+    it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      findRelatedTelemetry.mockResolvedValueOnce({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          ambiguous_locations: places,
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      const everyPlace = wrapper.vm.correlationDashboardProps;
+
+      findRelatedTelemetry.mockResolvedValueOnce(null);
+      await everyPlace.placeScope.choose(places[0]);
+      expect(wrapper.vm.correlationDashboardProps).toBe(everyPlace);
+      const [notice] = toastSpy.mock.lastCall!;
+      expect({ ...notice, message: String(notice.message) }).toEqual({
+        variant: "warning",
+        message: "Nothing related found in c1.",
+      });
     });
   });
 });
@@ -1583,7 +2062,6 @@ describe("SearchResult rows while a search re-runs", () => {
           ChartRenderer: true,
           SanitizedHtmlRenderer: true,
           CellActions: true,
-          O2AIContextAddBtn: true,
           PatternDetailsDialog: true,
           ODrawer: oDrawerStub,
         },
@@ -1615,13 +2093,13 @@ describe("SearchResult rows while a search re-runs", () => {
     try {
       await rerun();
       expect(table().attributes("data-stale-rows")).toBe("true");
-      expect(table().classes()).not.toContain(STALE_DIM);
+      expect(table().classes()).not.toContain("opacity-60");
       vi.advanceTimersByTime(STALE_DIM_DELAY_MS - 1);
       await nextTick();
-      expect(table().classes()).not.toContain(STALE_DIM);
+      expect(table().classes()).not.toContain("opacity-60");
       vi.advanceTimersByTime(1);
       await nextTick();
-      expect(table().classes()).toContain(STALE_DIM);
+      expect(table().classes()).toEqual(expect.arrayContaining(STALE_DIM.split(" ")));
 
       wrapper.vm.searchObj.loading = false;
       wrapper.vm.searchObj.data.queryResults = { hits: [...rows] };
@@ -1631,7 +2109,7 @@ describe("SearchResult rows while a search re-runs", () => {
       vi.advanceTimersByTime(STALE_DIM_DELAY_MS);
       await nextTick();
       expect(table().attributes("data-stale-rows")).toBe("true");
-      expect(table().classes()).not.toContain(STALE_DIM);
+      expect(table().classes()).not.toContain("opacity-60");
     } finally {
       wrapper.vm.searchObj.meta.refreshInterval = 0;
       vi.useRealTimers();
@@ -1702,5 +2180,120 @@ describe("SearchResult rows while a search re-runs", () => {
 
     expect(table().props("data")).toHaveLength(0);
     expect(table().props("loading")).toBe(true);
+  });
+});
+
+describe("SearchResult AI doors (as on main: add to chat only)", () => {
+  let wrapper: any;
+  const slotted = { template: '<div><slot name="trigger" /><slot /></div>' };
+  const doorStub = { props: ["dataTest"], template: '<i :data-test="dataTest" />' };
+  const sparkleStub = {
+    props: ["label"],
+    emits: ["sendToAiChat"],
+    template: '<button :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
+  };
+  const row = { _timestamp: 1, message: "a" };
+
+  const mountResult = async () => {
+    wrapper = mount(SearchResult, {
+      attachTo: document.body,
+      global: {
+        provide: { store },
+        plugins: [i18n],
+        stubs: {
+          DetailTable: true,
+          ChartRenderer: true,
+          SanitizedHtmlRenderer: true,
+          CellActions: true,
+          PatternDetailsDialog: true,
+          ODrawer: oDrawerStub,
+          OContextMenu: slotted,
+          OContextMenuItem: slotted,
+          OContextMenuLabel: slotted,
+          OContextMenuSeparator: { template: '<hr data-test="ctx-sep" />' },
+          AiEntryButton: doorStub,
+          O2AIContextAddBtn: sparkleStub,
+        },
+      },
+      props: { expandedLogs: [] },
+    });
+    await flushPromises();
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    wrapper.vm.searchObj.data.stream.streamType = "logs";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+    wrapper.vm.searchObj.loading = false;
+    wrapper.vm.searchObj.data.queryResults = { hits: [row] };
+    await flushPromises();
+  };
+
+  beforeEach(async () => {
+    resetLogsAutoRunForTests();
+    HTMLElement.prototype.scrollTo = vi.fn();
+    addDoorToChat.mockClear();
+    assistantGate.value = "available";
+    store.state.zoConfig = { ...store.state.zoConfig, timestamp_column: "_timestamp" };
+    store.state.selectedOrganization = { identifier: "test-org" };
+    await mountResult();
+  });
+
+  afterEach(() => {
+    assistantGate.value = "loading";
+    wrapper.unmount();
+  });
+
+  it("offers main's sparkle on the timestamp cell hover, adding that row bound to the loaded org", async () => {
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
+    expect(cell.findAll('[data-test="logs-search-result-ai-btn"]')).toHaveLength(1);
+    expect(cell.get('[data-test="logs-search-result-ai-btn"]').attributes("aria-label")).toBe(
+      "Add log row to chat",
+    );
+    await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
+    expect(addDoorToChat).toHaveBeenCalledWith(
+      expect.objectContaining({ objectKind: "log_row", boundOrg: "test-org" }),
+      "u|org-a",
+      null,
+    );
+    expect(wrapper.find('[data-test="ai-entry-log-row-explain"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-entry-log-field-explain"]').exists()).toBe(false);
+  });
+
+  it("closes the cell toolbar once its sparkle added the row, and keeps it on the row it acts on", async () => {
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    const table = wrapper.findComponent({ name: "OTable" });
+    // The stub's props are untyped, so the bare attribute arrives as "" rather than true.
+    expect(table.props("cellActionsInRow")).toBe("");
+    const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
+    await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
+    expect(addDoorToChat).toHaveBeenCalledTimes(1);
+    expect(table.emitted("toolbar-closed")).toHaveLength(1);
+  });
+
+  it("right-click offers add value and add row, and no explain items", async () => {
+    wrapper.vm.contextCell = { columnId: "message", row, value: "a" };
+    await flushPromises();
+    const menu = wrapper.find('[data-test="log-context-menu-field"]').element.parentElement!;
+    expect(menu.querySelectorAll('[data-test="ai-entry-log-field-add"]')).toHaveLength(1);
+    expect(menu.querySelectorAll('[data-test="ai-entry-log-row-add"]').length).toBeGreaterThan(0);
+    expect(menu.querySelector('[data-test$="-explain"]')).toBeNull();
+  });
+
+  it("drops the AI separator and doors while the assistant is unavailable", async () => {
+    assistantGate.value = "unavailable";
+    wrapper.vm.contextCell = { columnId: "message", row, value: "a" };
+    await flushPromises();
+    const menu = wrapper.find('[data-test="log-context-menu-field"]').element.parentElement!;
+    expect(menu.querySelectorAll('[data-test="ctx-sep"]')).toHaveLength(1);
+  });
+
+  it("hides the timestamp sparkle while the assistant is not entitled", async () => {
+    wrapper.unmount();
+    assistantGate.value = "not_entitled";
+    await mountResult();
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    expect(wrapper.find('[data-test="logs-search-result-ai-btn"]').exists()).toBe(false);
   });
 });

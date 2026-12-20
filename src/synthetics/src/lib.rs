@@ -351,13 +351,8 @@ async fn read_job_cluster_claim() -> ClaimRead {
     }
 }
 
-/// Spawns one generation of workers. Every worker takes `stop` and leaves its
-/// loop at the next tick boundary once it is cancelled.
-///
-/// All of them are claim-gated, as they were under the old latch: the status
-/// page task is still one loop (incident engine and snapshot together — the
-/// per-region snapshot split is future work), and the domain verifier writes
-/// shared verification state, so both stay owner-only.
+/// Status snapshots and domain verification write shared state, so all workers stay claim-gated.
+/// Cancellation lets a generation stop after losing the advisory job-cluster claim.
 fn spawn_workers(stop: StopToken) -> Vec<tokio::task::JoinHandle<()>> {
     let verifier_stop = stop.clone();
     vec![

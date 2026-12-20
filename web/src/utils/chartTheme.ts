@@ -35,7 +35,7 @@ const cache = new Map<string, string>();
 const FALLBACKS: Record<string, string> = {
   "--color-text-heading": "#262626",
   "--color-text-body": "#404040",
-  "--color-text-secondary": "#737373",
+  "--color-text-secondary": "#5f5f5f",
   "--color-text-inverse": "#ffffff",
   "--color-border-default": "#d4d4d4",
   "--color-border-strong": "#a3a3a3",
@@ -148,6 +148,8 @@ const FALLBACKS: Record<string, string> = {
   "--color-json-string": "#047857",
   "--color-latency-p95": "#0a4ce8",
   "--color-progress-bar-default": "#3f7994",
+  "--color-drilldown-baseline": "#2563eb",
+  "--color-drilldown-selection": "#14b8a6",
   "--color-progress-bar-neutral": "#a3a3a3",
   "--color-progress-bar-track": "#e5e5e5",
 };

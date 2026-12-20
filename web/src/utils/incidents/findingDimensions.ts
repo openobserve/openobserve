@@ -54,8 +54,14 @@ const FINDING_DIMENSIONS = [
 
 const LABEL_KEY: Record<(typeof FINDING_DIMENSIONS)[number], I18nKey> = {
   autoobserve_finding: "alerts.incidents.findingDimension",
-  stream_type: "alerts.streamType",
-  stream_name: "alerts.stream_name",
+  stream_type: "alerts.incidents.findingStreamType",
+  stream_name: "alerts.incidents.findingStreamName",
+};
+
+const STREAM_TYPE_KEY: Record<string, I18nKey> = {
+  logs: "common.logs",
+  metrics: "common.metrics",
+  traces: "common.traces",
 };
 
 const KIND_KEY: Record<AutoObserveFindingKind, I18nKey> = {
@@ -78,6 +84,13 @@ const kindWord = (t: TranslateFn, kind: string): I18nText =>
       : "alerts.incidents.findingKind.other",
   );
 
+const dimensionValue = (t: TranslateFn, key: string, value: string): I18nText => {
+  if (key === FINDING_KIND_DIMENSION) return kindWord(t, value);
+  if (key === FINDING_STREAM_TYPE_DIMENSION && has(STREAM_TYPE_KEY, value))
+    return t(STREAM_TYPE_KEY[value]);
+  return raw(value);
+};
+
 /** An incident AutoObserve opened: it carries the finding dimension or a finding trigger. */
 export const isFindingIncident = (
   groupValues: GroupValues,
@@ -99,7 +112,7 @@ export const dimensionDisplay = (
   }
   return {
     label: t(LABEL_KEY[key]),
-    value: key === FINDING_KIND_DIMENSION ? kindWord(t, value) : raw(value),
+    value: dimensionValue(t, key, value),
   };
 };
 

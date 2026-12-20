@@ -49,7 +49,7 @@ const router = useRouter();
 const store = useStore();
 const { label, detail, truncatedNote, fixLabel, statusLabel } = useDataHealthText();
 
-// OSS locks GenAI Agent Mapping, so that check offers no fix there.
+// A fix that targets a feature this build does not unlock is dropped.
 const target = computed(() => {
   const to = fixTarget(
     props.check.id,
@@ -132,16 +132,16 @@ function shortTraceId(id: string): string {
       class="text-2xs text-text-secondary flex flex-wrap items-center gap-1.5"
     >
       <span>{{ t("llmDataTrust.health.samples") }}</span>
-      <button
+      <OButton
         v-for="id in samples"
         :key="id"
-        type="button"
-        class="text-text-link hover:text-text-link-hover font-mono underline"
+        variant="link"
+        class="font-mono"
         :data-test="`llm-data-health-sample-${check.id}`"
         @click="emit('view-trace', id)"
       >
         {{ raw(shortTraceId(id)) }}
-      </button>
+      </OButton>
     </div>
     <div v-if="check.status !== 'pass' && target" class="flex flex-wrap items-center gap-2 pt-1">
       <OButton

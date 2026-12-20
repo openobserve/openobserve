@@ -1,6 +1,7 @@
 const logData = require("../../fixtures/log.json");
 const { expect } = require('@playwright/test');
 const testLogger = require('../../playwright-tests/utils/test-logger.js');
+const { clickFieldRowAction } = require('../commonActions.js');
 
 class SchemaPage {
     constructor(page) {
@@ -129,6 +130,8 @@ class SchemaPage {
         // class text-text-body — avoids strict mode violation from nested divs
         // that also contain the → character via descendant text).
         this.schemaTimelineDocTimeRange = this.schemaTimelineChip.locator('div.text-text-body');
+        // Replaces the timezone label and range while the stream has no stats.
+        this.schemaStatsPending = page.locator('[data-test="schema-stats-pending"]');
 
         // Tab selectors within the schema drawer
         this.schemaSettingsTab = page.locator('[data-test="schema-settings-tab"]');
@@ -405,7 +408,7 @@ class SchemaPage {
     async configureUserDefinedFields() {
         testLogger.debug('Configuring user defined fields');
         await this.logsUserDefinedFieldsBtn.click();
-        await this.logSearchIndexAllFieldBtn.last().click({ force: true });
+        await clickFieldRowAction(this.page, '_all', this.schemaLocators.logSearchIndexAllFieldBtn, { last: true });
     }
 
     // Expand all dropdown and search fields
@@ -884,6 +887,27 @@ class SchemaPage {
     async getDocTimeRangeText() {
         const text = await this.schemaTimelineDocTimeRange.textContent();
         return (text || '').trim();
+    }
+
+    // The chip renders a bare "→" until the stream stats load, so a baseline read before then is not a range.
+    async expectDocTimeRangePopulated() {
+        await expect(this.schemaTimelineDocTimeRange).toHaveText(/\d{4}-\d{2}-\d{2}.*→.*\d{4}-\d{2}-\d{2}/, { timeout: 30000 });
+    }
+
+    // Get the whole chip text: the timezone and range, or "No stats yet" before the stream has stats
+    async getTimelineChipText() {
+        const text = await this.schemaTimelineChip.textContent();
+        return (text || '').replace(/\s+/g, ' ').trim();
+    }
+
+    // A stream without stats must say so instead of showing the 1970 epoch.
+    async expectTimelineChipSettled() {
+        await expect(this.schemaTimelineChip).toHaveText(/\d{4}-\d{2}-\d{2}.*→.*\d{4}-\d{2}-\d{2}|No stats yet/, { timeout: 30000 });
+        if (await this.schemaStatsPending.isVisible()) {
+            await expect(this.schemaTimelineDocTimeRange).toHaveCount(0);
+        } else {
+            await expect(this.schemaTimelineDocTimeRange).not.toContainText('1970-01-01');
+        }
     }
 
     // Assert the timezone label is non-empty

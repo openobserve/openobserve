@@ -402,15 +402,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </p>
           </div>
 
-          <div v-else class="mt-4">
+          <div v-else-if="rbacAccess.visible" class="mt-4">
             <div data-test="service-accounts-list-token-next-step" class="flex items-start gap-2">
               <OIcon name="warning" size="sm" class="text-status-warning-text mt-0.5" />
               <span class="text-text-secondary text-xs">{{ tokenNextStepHint }}</span>
             </div>
 
-            <!-- Always rendered — locked (not hidden) when rbac isn't allowed:
-                 inert links, lock icon instead of the arrow, tooltip explains
-                 why. See rbacAccess / onQuickLinkClick. -->
+            <!-- Locked when rbac is offered but not allowed (inert links, lock icon,
+                 tooltip); absent where the build has no RBAC. See onQuickLinkClick. -->
             <div class="mt-3 flex flex-wrap items-center justify-center gap-3">
               <router-link
                 data-test="service-accounts-list-token-add-to-role"
@@ -470,6 +469,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
+import {
+  captureRecentVisitScope,
+  recordResourceVisit,
+} from "@/components/commandPalette/useRecentlyViewed";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useQuery } from "@tanstack/vue-query";
 import { serviceAccountsQuery } from "@/services/service_accounts.queries";
@@ -733,19 +736,6 @@ export default defineComponent({
       // and the post-write reloads below pass `true`.
       await getServiceAccountsUsers();
       loadServiceAccountRoles();
-
-      // Only `action=update&email=…` auto-opens the edit dialog so a shared
-      // edit link still lands directly on the user's form. `action=add` is
-      // intentionally NOT handled here — the dialog only opens via the
-      // "Add Service Account" button click; refreshing on an `action=add`
-      // URL should leave the user on the list view.
-      const query = router.currentRoute.value.query;
-      if (query.action === "update" && query.email) {
-        const match = serviceAccountsState.service_accounts_users.find(
-          (m: any) => m.email === query.email,
-        );
-        if (match) addUser({ row: match }, true);
-      }
     });
 
     const columns: OTableColumnDef[] = [
@@ -770,22 +760,25 @@ export default defineComponent({
         minSize: 160,
         meta: { align: "left", flex: true },
       },
-      // Shown locked (not hidden) in builds/orgs where rbac isn't allowed —
-      // see rbacAccess; the cell itself renders the lock icon + tooltip.
-      {
-        id: "roles",
-        header: t("serviceAccounts.list.col.roles"),
-        accessorKey: "roles",
-        sortable: false,
-        resizable: true,
-        hideable: true,
-        size: 160,
-        minSize: 120,
-        meta: {
-          align: "left",
-          headerTooltip: rbacAccess.value.allowed ? undefined : rbacAccess.value.message,
-        },
-      },
+      // Locked where rbac is offered but not allowed (the cell shows the lock); absent where the build has no RBAC.
+      ...(rbacAccess.value.visible
+        ? [
+            {
+              id: "roles",
+              header: t("serviceAccounts.list.col.roles"),
+              accessorKey: "roles",
+              sortable: false,
+              resizable: true,
+              hideable: true,
+              size: 160,
+              minSize: 120,
+              meta: {
+                align: "left",
+                headerTooltip: rbacAccess.value.allowed ? undefined : rbacAccess.value.message,
+              },
+            } satisfies OTableColumnDef,
+          ]
+        : []),
       {
         id: "token",
         header: t("serviceAccounts.list.col.token"),
@@ -937,11 +930,18 @@ export default defineComponent({
       return true;
     };
     const addUser = (props: any, is_updated: boolean) => {
+      if (showAddUserDialog.value) return;
       isUpdated.value = is_updated;
       selectedUser.value.organization = store.state.selectedOrganization.identifier;
 
       if (props.row != undefined) {
         selectedUser.value = props.row;
+        recordResourceVisit(captureRecentVisitScope(), {
+          type: "service_account",
+          id: props.row.email,
+          name: props.row.first_name || props.row.email,
+          route_ref: { email: props.row.email },
+        });
       } else {
         selectedUser.value = {};
       }
@@ -949,8 +949,11 @@ export default defineComponent({
         showAddUserDialog.value = true;
       }, 100);
     };
+    // Closing the editor leaves `?action=update&email=` behind, so each link opens it once.
+    let openedEditLink = "";
     const addRoutePush = (row: any) => {
       if (row?.email) {
+        openedEditLink = row.email;
         router.push({
           name: "serviceAccounts",
           query: {
@@ -975,6 +978,27 @@ export default defineComponent({
         });
       }
     };
+    watch(
+      () =>
+        [
+          serviceAccountsList.data.value,
+          router.currentRoute.value.query.action,
+          router.currentRoute.value.query.email,
+        ] as const,
+      ([rows, action, email]) => {
+        if (action !== "update" || typeof email !== "string") {
+          openedEditLink = "";
+          return;
+        }
+        if (!rows || email === openedEditLink) return;
+        const row = rows.find((user: { email: string }) => user.email === email);
+        if (!row) return;
+        openedEditLink = email;
+        addUser({ row }, true);
+      },
+      { immediate: true },
+    );
+
     const hideForm = () => {
       showAddUserDialog.value = false;
       router.replace({

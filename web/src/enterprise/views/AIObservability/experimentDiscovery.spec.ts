@@ -206,11 +206,9 @@ describe("experiment discovery", () => {
     const t = ((key: string, named?: { cost?: string }) =>
       named?.cost ? `${key}:${named.cost}` : key) as unknown as TranslateFn;
     expect(experimentCostText(null, false, t)).toBe("—");
-    expect(experimentCostText(0, false, t)).toBe("$0.0000");
-    expect(experimentCostText(0.12, false, t)).toBe("$0.1200");
-    expect(experimentCostText(0.12, true, t)).toBe(
-      "aiObservability.experiments.costAtLeast:$0.1200",
-    );
+    expect(experimentCostText(0, false, t)).toBe("$0.00");
+    expect(experimentCostText(0.12, false, t)).toBe("$0.12");
+    expect(experimentCostText(0.12, true, t)).toBe("aiObservability.experiments.costAtLeast:$0.12");
     expect(experimentCostText(0, true, t)).toBe("aiObservability.experiments.costUnknown");
     expect(experimentCostText(null, true, t)).toBe("aiObservability.experiments.costUnknown");
   });

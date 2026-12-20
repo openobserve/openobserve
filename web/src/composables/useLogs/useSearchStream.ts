@@ -214,6 +214,7 @@ export const useSearchStream = (t: TranslateFn) => {
 
     // Utility methods
     resolveFilterForStreams: queryBuilder.resolveFilterForStreams,
+    resolveWhereForStream: queryBuilder.resolveWhereForStream,
     validateFilterForMultiStream: queryBuilder.validateFilterForMultiStream,
     extractFilterColumns: queryBuilder.extractFilterColumns,
     constructErrorMessage: responseProcessor.constructErrorMessage,

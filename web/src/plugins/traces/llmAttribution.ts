@@ -18,10 +18,11 @@
 import { TRACE_ERRORED_SQL } from "./llmTraceOutcome";
 import {
   agentFallbackUsage,
-  agentParentsJoin,
+  agentUsageSum,
+  LLM_SPAN_FILTER,
   llmCallUsageSum,
   MODEL_SERIES_SQL,
-  topLevelAgentUsage,
+  usageSpanFilter,
 } from "./config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
@@ -42,19 +43,21 @@ export const ATTRIBUTION_ATTRIBUTES: Record<AttributionDim, string> = {
 };
 
 const where = (scope: string) => (scope ? ` WHERE ${scope}` : "");
+const andScope = (scope: string) => (scope ? ` AND (${scope})` : "");
 
-/** LLM-call usage, else top-level agent usage, so agent-only SDKs count and nested usage counts once; needs `agentParentsJoin`. */
+const COST = "gen_ai_usage_cost";
+const TOKENS = "gen_ai_usage_total_tokens";
+/** Only these spans can add to a trace's cost, tokens or unpriced tokens. */
+const USAGE_SPANS = usageSpanFilter([COST, TOKENS]);
+
+/** LLM-call usage, else the usage of every agent span, so agent-only SDKs count. */
 export const traceUsageSum = (column: string) =>
-  `COALESCE(NULLIF(${llmCallUsageSum(column)}, 0), ${topLevelAgentUsage(column)}, 0)`;
+  `COALESCE(NULLIF(${llmCallUsageSum(column)}, 0), ${agentUsageSum(column)}, 0)`;
 
-const traceUsage =
-  `${traceUsageSum("gen_ai_usage_cost")} AS cost, ` +
-  `${traceUsageSum("gen_ai_usage_total_tokens")} AS tokens`;
+const traceUsage = `${traceUsageSum(COST)} AS cost, ${traceUsageSum(TOKENS)} AS tokens`;
 
 /** The stream's optional columns the usage queries depend on. */
 export interface UsageColumns {
-  /** Spans record their parent, so the usage rule can find top-level agents (`agentParentsJoin`). */
-  hasParentSpan: boolean;
   /** Ingest marks unpriced calls (`unpricedTokensSum`). */
   hasCostStatus?: boolean;
 }
@@ -67,64 +70,60 @@ export const unpricedTokensSum = (hasCostStatus: boolean) =>
       )}, 0)`
     : "0";
 
-/** How many attributed values the rows query fetches (the panel shows the top few). */
+/** How many attributed values the query fetches (the panel shows the top few). */
 const TOP_VALUES = 50;
 
-/** `totals` covers the whole window so shares and the "more" row are not limited to fetched rows. */
-export interface AttributionSql {
-  rows: string;
-  totals: string;
+/** The top values, each row also carrying the whole window's sums so shares and the "more" row are not limited to fetched rows. */
+function attributionSql(grouped: string): string {
+  // The search layer ignores ORDER BY on an expression, so the sort key is projected and sorted by alias.
+  return (
+    `SELECT v, cost, tokens, traces, unpriced, CASE WHEN v = '' THEN 0 ELSE 1 END AS unattributed_last, ` +
+    `SUM(cost) OVER () AS total_cost, SUM(tokens) OVER () AS total_tokens, ` +
+    `SUM(traces) OVER () AS total_traces, SUM(unpriced) OVER () AS total_unpriced, ` +
+    `SUM(CASE WHEN v != '' THEN 1 ELSE 0 END) OVER () AS n_values ` +
+    `FROM (${grouped}) ORDER BY unattributed_last, cost DESC LIMIT ${TOP_VALUES + 1}`
+  );
 }
 
-function attributionSql(grouped: string): AttributionSql {
-  return {
-    // The search layer ignores ORDER BY on an expression, so the sort key is projected and sorted by alias.
-    rows:
-      `SELECT v, cost, tokens, traces, unpriced, CASE WHEN v = '' THEN 0 ELSE 1 END AS unattributed_last ` +
-      `FROM (${grouped}) ORDER BY unattributed_last, cost DESC LIMIT ${TOP_VALUES + 1}`,
-    totals:
-      `SELECT COUNT(*) FILTER (WHERE v != '') AS n_values, SUM(cost) AS cost, ` +
-      `SUM(tokens) AS tokens, SUM(traces) AS traces, SUM(unpriced) AS unpriced FROM (${grouped})`,
-  };
-}
-
-/** Cost, tokens and traces per value; spans with no value land in the '' row. */
+/**
+ * Cost, tokens and traces per value; traces with no value land in the '' row.
+ * Reads only spans with usage or the value (it may sit on a non-LLM root span), so a trace with neither is not counted.
+ */
 export function costByDimensionSql(
   stream: string,
   column: string,
   scope: string,
   cols: UsageColumns,
-): AttributionSql {
+): string {
   return attributionSql(
     `SELECT v, SUM(cost) AS cost, SUM(tokens) AS tokens, COUNT(*) AS traces, ` +
       `SUM(unpriced) AS unpriced FROM (` +
       `SELECT trace_id, COALESCE(MAX(${column}), '') AS v, ${traceUsage}, ` +
       `${unpricedTokensSum(!!cols.hasCostStatus)} AS unpriced ` +
-      `FROM ${quoteStream(stream)}${agentParentsJoin(stream, cols.hasParentSpan)}${where(scope)} ` +
+      `FROM ${quoteStream(stream)} ` +
+      `WHERE (${USAGE_SPANS} OR ${column} IS NOT NULL)${andScope(scope)} ` +
       `GROUP BY trace_id) GROUP BY v`,
   );
 }
 
 /** Grouped per (trace, model) since one trace can call several models; agent-only usage lands in the '' row. */
-export function costByModelSql(stream: string, scope: string, cols: UsageColumns): AttributionSql {
-  const scoped = scope ? ` AND (${scope})` : "";
-  const cost = "gen_ai_usage_cost";
-  const tokens = "gen_ai_usage_total_tokens";
+export function costByModelSql(stream: string, scope: string, cols: UsageColumns): string {
   return attributionSql(
     `SELECT v, SUM(cost) AS cost, SUM(tokens) AS tokens, COUNT(DISTINCT trace_id) AS traces, ` +
       `SUM(unpriced) AS unpriced FROM (` +
       `SELECT trace_id, ${MODEL_SERIES_SQL} AS v, ` +
-      `COALESCE(${llmCallUsageSum(cost)}, 0) AS cost, ` +
-      `COALESCE(${llmCallUsageSum(tokens)}, 0) AS tokens, ` +
+      `COALESCE(${llmCallUsageSum(COST)}, 0) AS cost, ` +
+      `COALESCE(${llmCallUsageSum(TOKENS)}, 0) AS tokens, ` +
       `${unpricedTokensSum(!!cols.hasCostStatus)} AS unpriced ` +
-      `FROM ${quoteStream(stream)} WHERE ${MODEL_SERIES_SQL} IS NOT NULL${scoped} ` +
+      `FROM ${quoteStream(stream)} WHERE ${MODEL_SERIES_SQL} IS NOT NULL${andScope(scope)} ` +
       `GROUP BY trace_id, ${MODEL_SERIES_SQL} ` +
       `UNION ALL ` +
-      `SELECT trace_id, '' AS v, ${agentFallbackUsage(cost)} AS cost, ` +
-      `${agentFallbackUsage(tokens)} AS tokens, 0 AS unpriced ` +
-      `FROM ${quoteStream(stream)}${agentParentsJoin(stream, cols.hasParentSpan)}${where(scope)} ` +
+      `SELECT trace_id, '' AS v, ${agentFallbackUsage(COST)} AS cost, ` +
+      `${agentFallbackUsage(TOKENS)} AS tokens, 0 AS unpriced ` +
+      `FROM ${quoteStream(stream)} ` +
+      `WHERE ${USAGE_SPANS}${andScope(scope)} ` +
       `GROUP BY trace_id ` +
-      `HAVING ${agentFallbackUsage(cost)} > 0 OR ${agentFallbackUsage(tokens)} > 0) ` +
+      `HAVING ${agentFallbackUsage(COST)} > 0 OR ${agentFallbackUsage(TOKENS)} > 0) ` +
       `GROUP BY v`,
   );
 }
@@ -139,24 +138,30 @@ export interface AttributionRow {
   share: number;
 }
 
-/** The `totals` query's single row: every value in the window, not just the fetched ones. */
-export interface AttributionTotals {
-  n_values: unknown;
+/** A row of the attribution query; `total_*` and `n_values` are the whole window's sums, the same on every row. */
+export interface AttributionHit {
+  v: unknown;
   cost: unknown;
   tokens: unknown;
   traces: unknown;
   unpriced?: unknown;
+  total_cost?: unknown;
+  total_tokens?: unknown;
+  total_traces?: unknown;
+  total_unpriced?: unknown;
+  n_values?: unknown;
 }
 
 export function toAttributionRows(
-  hits: Array<{ v: unknown; cost: unknown; tokens: unknown; traces: unknown; unpriced?: unknown }>,
-  totals: AttributionTotals | null | undefined,
+  hits: AttributionHit[],
   limit = 5,
 ): {
   rows: AttributionRow[];
   more: AttributionRow | null;
   unattributed: AttributionRow | null;
   total: number;
+  totalTokens: number;
+  totalUnpriced: number;
   attributedShare: number;
 } {
   const all = hits.map((h) => ({
@@ -167,7 +172,11 @@ export function toAttributionRows(
     unpriced: Number(h.unpriced) || 0,
     share: 0,
   }));
-  const total = Number(totals?.cost) || 0;
+  // No rows means nothing in the window, so every total is 0.
+  const totals = hits[0];
+  const total = Number(totals?.total_cost) || 0;
+  const totalTokens = Number(totals?.total_tokens) || 0;
+  const totalUnpriced = Number(totals?.total_unpriced) || 0;
   const withShare = (r: AttributionRow) => ({ ...r, share: total > 0 ? r.cost / total : 0 });
   const attributed = all.filter((r) => r.value);
   const rows = attributed.slice(0, limit).map(withShare);
@@ -180,9 +189,9 @@ export function toAttributionRows(
       ? withShare({
           value: String(moreCount),
           cost: Math.max(0, total - sum("cost")),
-          tokens: Math.max(0, (Number(totals?.tokens) || 0) - sum("tokens")),
-          traces: Math.max(0, (Number(totals?.traces) || 0) - sum("traces")),
-          unpriced: Math.max(0, (Number(totals?.unpriced) || 0) - sum("unpriced")),
+          tokens: Math.max(0, totalTokens - sum("tokens")),
+          traces: Math.max(0, (Number(totals?.total_traces) || 0) - sum("traces")),
+          unpriced: Math.max(0, totalUnpriced - sum("unpriced")),
           share: 0,
         })
       : null;
@@ -191,10 +200,17 @@ export function toAttributionRows(
     more,
     unattributed: unattributedRow ? withShare(unattributedRow) : null,
     total,
+    totalTokens,
+    totalUnpriced,
     attributedShare: total > 0 ? Math.max(0, total - (unattributedRow?.cost ?? 0)) / total : 0,
   };
 }
 
+/** One row when the window holds an LLM span; the scan stops at the first one. */
+export const llmSpanProbeSql = (stream: string) =>
+  `SELECT 1 AS found FROM ${quoteStream(stream)} WHERE ${LLM_SPAN_FILTER} LIMIT 1`;
+
+/** Users of traces that hold an LLM span, so a mixed stream's plain HTTP users stay out. */
 export function usersSql(
   stream: string,
   opts: {
@@ -221,8 +237,8 @@ export function usersSql(
     `MAX(gen_ai_conversation_id) AS session, ${traceUsage}, ` +
     `${unpricedTokensSum(!!opts.hasCostStatus)} AS unpriced, ` +
     `${TRACE_ERRORED_SQL} AS failed, MAX(_timestamp) AS last_ts ` +
-    `FROM ${quoteStream(stream)}${agentParentsJoin(stream, opts.hasParentSpan)}${where(opts.scope)} ` +
-    `GROUP BY trace_id) ` +
+    `FROM ${quoteStream(stream)}${where(opts.scope)} ` +
+    `GROUP BY trace_id HAVING COUNT(*) FILTER (WHERE ${LLM_SPAN_FILTER}) > 0) ` +
     `WHERE ${filters.join(" AND ")} GROUP BY user_id ORDER BY cost DESC LIMIT ${USERS_LIMIT}`
   );
 }

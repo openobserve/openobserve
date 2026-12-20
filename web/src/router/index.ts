@@ -16,8 +16,12 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getDecodedUserInfo, getPath, mergeRoutes } from "@/utils/zincutils";
 import { gt } from "@/types/i18n";
-import { openobserveRum } from "@openobserve/browser-rum";
+import { callRum } from "@/utils/rum/rumSdk";
 import config from "@/aws-exports";
+import { buildDocumentTitle } from "@/utils/orgSwitcherList";
+import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { noteNavigation } from "@/composables/assistant/fullThreadRoute";
 
 import userCloudRoutes from "@/enterprise/composables/router";
 import userRoutes from "@/composables/shared/router";
@@ -77,19 +81,6 @@ export default function (store: any) {
   const router = createRouter(routerMap);
 
   router.beforeEach((to: any, from: any, next: any) => {
-    // Resolve the i18n titleKey per navigation (module-scope route tables would freeze the locale); `gt` works outside setup.
-    const titleKey =
-      to.meta?.titleKeyByTab?.[to.query?.tab] ??
-      to.meta?.titleKeyByFolder?.[to.query?.folder] ??
-      to.meta?.titleKey;
-    const routeTitle = titleKey ? gt(titleKey) : to.meta?.title;
-    if (routeTitle) {
-      // The brand prefix is a product noun, never translated; the page name is.
-      document.title = `OpenObserve - ${routeTitle}`;
-    } else {
-      document.title = "OpenObserve";
-    }
-
     const isAuthenticated = store.state.loggedIn;
 
     // Public routes (unauthenticated viewer plane) opt out of the auth guard
@@ -123,7 +114,9 @@ export default function (store: any) {
         to.path === "/cb" ||
         to.path === "/web/cb" ||
         to.path === "/slack/oauth/callback" ||
-        to.path === "/web/slack/oauth/callback")
+        to.path === "/web/slack/oauth/callback" ||
+        to.path === "/ai/toolsets/oauth/callback" ||
+        to.path === "/web/ai/toolsets/oauth/callback")
     ) {
       next();
     } else if (!isAuthenticated) {
@@ -163,8 +156,39 @@ export default function (store: any) {
   });
 
   // Route names keep RUM view names low-cardinality; paths embed entity ids.
-  router.afterEach((to: any, _from: any, failure: any) => {
-    if (!failure && to.name) openobserveRum.setViewName(String(to.name));
+  router.afterEach((to: any, from: any, failure: any) => {
+    if (!failure && to.name) {
+      // Only the name is captured, so a queued call does not keep the route object alive.
+      const viewName = String(to.name);
+      callRum((rum) => rum.setViewName(viewName));
+    }
+    if (failure) return;
+    noteNavigation(to, from);
+    const organizations = store.state.organizations ?? [];
+    applyDocumentTitle(to, organizations);
+    // Recents come from confirmed landings, so links, reloads and logins count, and declined switches do not.
+    const orgId = to.query?.org_identifier;
+    if (typeof orgId === "string" && orgId && orgId !== from.query?.org_identifier) {
+      noteLanding(
+        orgId,
+        organizations.map((o: { identifier: string }) => o.identifier),
+      );
+    }
   });
   return router;
+}
+
+/** Sets the tab title from the route's page name and the org it is scoped to. */
+export function applyDocumentTitle(
+  to: { meta?: Record<string, any>; query?: Record<string, any> },
+  organizations: readonly { identifier: string; name?: string }[],
+): void {
+  // Resolve the i18n titleKey per navigation (module-scope route tables would freeze the locale); `gt` works outside setup.
+  const titleKey =
+    to.meta?.titleKeyByTab?.[to.query?.tab] ??
+    to.meta?.titleKeyByFolder?.[to.query?.folder] ??
+    to.meta?.titleKey;
+  const routeTitle: string | undefined = titleKey ? gt(titleKey) : to.meta?.title;
+  const orgName = organizations.find((o) => o.identifier === to.query?.org_identifier)?.name;
+  document.title = buildDocumentTitle(orgName || undefined, routeTitle || undefined);
 }

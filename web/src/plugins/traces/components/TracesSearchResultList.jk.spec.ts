@@ -220,6 +220,12 @@ describe("TracesSearchResultList J/K (mounted with the real OTable)", () => {
       await vi.waitFor(() => expect(region()).toBe("Trace 1 of 5, page 2"));
     });
 
+    it("J crosses onto the next page from the page count when the count gave no total", async () => {
+      await mountList({ total: undefined, pageCount: 2 });
+      for (let i = 0; i < 6; i++) await step(1);
+      expect(crossings).toEqual([2]);
+    });
+
     it("K across a page edge selects the last row of the longer page it lands on", async () => {
       await mountList({ total: 30, rowsPerPage: 25, currentPage: 2 });
       await step(1);

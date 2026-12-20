@@ -79,6 +79,19 @@ describe("getFieldFromExpression", () => {
     });
   });
 
+  describe("names with any characters", () => {
+    it.each([
+      [`"k8s-pod"='a'`, "k8s-pod"],
+      [`("k8s-pod"='a' OR "k8s-pod"='b')`, "k8s-pod"],
+      [`k8s-pod='a'`, "k8s-pod"],
+      [`a.b>=10`, "a.b"],
+      [`"s"."k8s-pod"='a'`, "k8s-pod"],
+      [`"s".status='ok'`, "status"],
+    ])("reads the field of %s", (expression, field) => {
+      expect(getFieldFromExpression(expression)).toBe(field);
+    });
+  });
+
   describe("no match cases", () => {
     it("should return null for an empty string", () => {
       expect(getFieldFromExpression("")).toBeNull();
@@ -228,20 +241,141 @@ describe("replaceExistingFieldCondition", () => {
   });
 });
 
+describe("double-quoted field names", () => {
+  it("should read the field from a quoted condition", () => {
+    expect(getFieldFromExpression(`"service_name" = 'b'`)).toBe("service_name");
+  });
+
+  it("should replace a quoted condition with the panel's bare one", () => {
+    expect(
+      replaceExistingFieldCondition(
+        `"service_name" = 'a' and code = 200`,
+        "service_name",
+        "service_name='b'",
+      ),
+    ).toBe("service_name='b' and code = 200");
+  });
+
+  it("should replace a quoted multi-value group", () => {
+    expect(
+      replaceExistingFieldCondition(
+        `("service_name" = 'a' OR "service_name" = 'c') and code = 200`,
+        "service_name",
+        "service_name='b'",
+      ),
+    ).toBe("service_name='b' and code = 200");
+  });
+
+  it("should find no condition for a quoted field that only ends with the name", () => {
+    expect(
+      replaceExistingFieldCondition(`"db_service_name" = 'a'`, "service_name", "service_name='b'"),
+    ).toBeNull();
+  });
+
+  it("should replace instead of adding a second condition that returns no rows", () => {
+    expect(applyFilterTerm("service_name='b'", `"service_name" = 'a'`)).toBe("service_name='b'");
+  });
+
+  it("should replace a bare condition with a quoted term", () => {
+    expect(applyFilterTerm(`"service_name" = 'b'`, "service_name = 'a'")).toBe(
+      `"service_name" = 'b'`,
+    );
+  });
+
+  it("should remove a quoted condition", () => {
+    expect(removeFieldCondition(`"service_name" = 'a' and code = 200`, "service_name")).toBe(
+      "code = 200",
+    );
+  });
+});
+
 // ---------------------------------------------------------------------------
 // applyFilterTerm
 // ---------------------------------------------------------------------------
 
 describe("applyFilterTerm", () => {
-  describe("null value normalisation", () => {
-    it("should convert ='null' to IS NULL before applying", () => {
+  it("appends without replacing the field's condition in append mode", () => {
+    expect(applyFilterTerm("svc != 'b'", "svc != 'a'", "append")).toBe("svc != 'a' and svc != 'b'");
+    expect(applyFilterTerm("svc is null", "svc != 'a'", "append")).toBe(
+      "svc != 'a' and svc is null",
+    );
+  });
+
+  describe("the text null", () => {
+    it("should keep ='null' a quoted text value", () => {
       const result = applyFilterTerm("error_code='null'", "");
-      expect(result).toBe("error_code is null");
+      expect(result).toBe("error_code='null'");
     });
 
-    it("should convert !='null' to IS NOT NULL before applying", () => {
+    it("should keep !='null' a quoted text value", () => {
       const result = applyFilterTerm("error_code!='null'", "");
-      expect(result).toBe("error_code is not null");
+      expect(result).toBe("error_code!='null'");
+    });
+
+    it("should apply an is null term as written", () => {
+      const result = applyFilterTerm("error_code is null", "status='a'");
+      expect(result).toBe("status='a' and error_code is null");
+    });
+  });
+
+  describe("top-level OR in the base value", () => {
+    it("brackets a top-level OR before ANDing the term", () => {
+      expect(
+        applyFilterTerm(
+          "operation_name = 'POST /charge'",
+          "service_name='web-frontend' OR service_name='payment-service'",
+        ),
+      ).toBe(
+        "(service_name='web-frontend' OR service_name='payment-service') and operation_name = 'POST /charge'",
+      );
+    });
+
+    it("brackets an OR that follows an AND", () => {
+      expect(applyFilterTerm("d='4'", "a='1' and b='2' or c='3'")).toBe(
+        "(a='1' and b='2' or c='3') and d='4'",
+      );
+    });
+
+    it("does not replace a condition inside one OR branch", () => {
+      expect(applyFilterTerm("a='9'", "a='1' or b='2'")).toBe("(a='1' or b='2') and a='9'");
+    });
+
+    const twoServices = "service_name='web-frontend' OR service_name='payment-service'";
+    const ticked = "(service_name = 'payment-service' OR service_name = 'cart-service')";
+
+    it("replaces a bare OR made only of the ticked field's conditions", () => {
+      expect(applyFilterTerm(ticked, twoServices)).toBe(ticked);
+      expect(applyFilterTerm("service_name = 'payment-service'", twoServices)).toBe(
+        "service_name = 'payment-service'",
+      );
+      expect(
+        applyFilterTerm(
+          ticked,
+          `(service_name='a' or service_name='b') and service_name!='c' or service_name='d'`,
+        ),
+      ).toBe(ticked);
+    });
+
+    it("still ANDs a field's tick onto an OR that names another field", () => {
+      expect(applyFilterTerm(ticked, `${twoServices} OR k8s_ns='prod'`)).toBe(
+        `(${twoServices} OR k8s_ns='prod') and ${ticked}`,
+      );
+    });
+
+    it("leaves Include and Exclude, which append, ANDing onto the OR as before", () => {
+      expect(applyFilterTerm("service_name = 'cart-service'", twoServices, "append")).toBe(
+        `(${twoServices}) and service_name = 'cart-service'`,
+      );
+      expect(applyFilterTerm("service_name != 'cart-service'", twoServices, "append")).toBe(
+        `(${twoServices}) and service_name != 'cart-service'`,
+      );
+      expect(applyFilterTerm("service_name = 'b'", "service_name = 'a'", "append")).toBe(
+        "service_name = 'a' and service_name = 'b'",
+      );
+    });
+
+    it("leaves a bracketed OR as one condition", () => {
+      expect(applyFilterTerm("c='3'", "(a='1' or b='2')")).toBe("(a='1' or b='2') and c='3'");
     });
   });
 
@@ -320,8 +454,8 @@ describe("applyFilterTerm", () => {
       expect(result).toBe("match_all('a | b') and status='error'");
     });
 
-    it("should normalise a null filter appended after a piped term", () => {
-      const result = applyFilterTerm("error_code='null'", "match_all('a | b')");
+    it("should append a null filter after a piped term", () => {
+      const result = applyFilterTerm("error_code is null", "match_all('a | b')");
       expect(result).toBe("match_all('a | b') and error_code is null");
     });
   });
@@ -709,6 +843,12 @@ describe("Apply & Search merge round trip", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildFilterTerm", () => {
+  it("keeps a quoted field name, which a later term on that field replaces", () => {
+    const term = buildFilterTerm(`"order"`, "o2");
+    expect(term).toBe(`"order" = 'o2'`);
+    expect(applyFilterTerm(buildFilterTerm(`"order"`, "o3"), term)).toBe(`"order" = 'o3'`);
+  });
+
   describe("equality operator (default)", () => {
     it("should build an equality term for a plain string value", () => {
       expect(buildFilterTerm("service_name", "frontend")).toBe("service_name = 'frontend'");
@@ -738,23 +878,17 @@ describe("buildFilterTerm", () => {
   });
 
   describe("null value handling", () => {
-    it("should produce IS NULL when value is the string 'null' and operator is '='", () => {
-      expect(buildFilterTerm("error_code", "null")).toBe("error_code is null");
-    });
-
-    it("should produce IS NOT NULL when value is the string 'null' and operator is '!='", () => {
-      expect(buildFilterTerm("error_code", "null", "!=")).toBe("error_code is not null");
+    it("should quote the string 'null' as ordinary text", () => {
+      expect(buildFilterTerm("error_code", "null")).toBe("error_code = 'null'");
+      expect(buildFilterTerm("error_code", "null", "!=")).toBe("error_code != 'null'");
     });
 
     it("should produce IS NULL when value is actually null and operator is '='", () => {
-      // The function signature accepts string but the implementation handles JS null
-      expect(buildFilterTerm("error_code", null as unknown as string)).toBe("error_code is null");
+      expect(buildFilterTerm("error_code", null)).toBe("error_code is null");
     });
 
     it("should produce IS NOT NULL when value is actually null and operator is '!='", () => {
-      expect(buildFilterTerm("error_code", null as unknown as string, "!=")).toBe(
-        "error_code is not null",
-      );
+      expect(buildFilterTerm("error_code", null, "!=")).toBe("error_code is not null");
     });
   });
 
@@ -988,4 +1122,48 @@ describe("removeRequiredCondition — turning errors-only off", () => {
       expect(off(mergeFilterTerm("span_status = 'ERROR'", original))).toBe(original);
     },
   );
+});
+describe("a field's included and excluded values in one group (U6)", () => {
+  const mixed = "((zebra='a' or zebra='b') and zebra!='c')";
+
+  it("reads the field from the nested group", () => {
+    expect(getFieldFromExpression(mixed)).toBe("zebra");
+  });
+
+  it("replaces the whole group on the next write instead of nesting a second one", () => {
+    const once = applyFilterTerm(mixed, "code=1 and (zebra='a' or zebra='b')");
+    expect(once).toBe(`code=1 and ${mixed}`);
+    expect(applyFilterTerm("zebra='a'", once)).toBe("code=1 and zebra='a'");
+  });
+
+  it("removes the whole group, as the values query does for the field's own condition", () => {
+    expect(removeFieldCondition(`code=1 and ${mixed}`, "zebra")).toBe("code=1");
+  });
+  it("replaces and removes the null-safe form as one group", () => {
+    const safe = "((zebra='a' or zebra is null) and (zebra!='c' or zebra is null))";
+    const withSafe = applyFilterTerm(safe, `code=1 and ${mixed}`);
+    expect(withSafe).toBe(`code=1 and ${safe}`);
+    expect(removeFieldCondition(withSafe, "zebra")).toBe("code=1");
+  });
+});
+
+describe("replaceExistingFieldCondition — where a name stands", () => {
+  it.each([
+    ["my-k8s-pod = 'a'", "k8s-pod"],
+    ["t.level = 'info'", "level"],
+    ["a.level = 'info'", "level"],
+  ])("does not match the field inside %s", (query, field) => {
+    expect(replaceExistingFieldCondition(query, field, `${field}='b'`)).toBeNull();
+  });
+
+  it("still matches a quoted stream-qualified name", () => {
+    expect(replaceExistingFieldCondition(`"s"."k8s-pod" = 'a'`, "k8s-pod", "x")).toBe("x");
+    expect(replaceExistingFieldCondition(`"s".level = 'a' and b = 1`, "level", "x")).toBe(
+      "x and b = 1",
+    );
+  });
+
+  it("matches a negative number", () => {
+    expect(replaceExistingFieldCondition("took = -5", "took", "took = 7")).toBe("took = 7");
+  });
 });

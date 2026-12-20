@@ -30,12 +30,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex flex-col gap-5" data-test="content-template-form-container">
     <div class="o2-input w-full">
-      <OInput
+      <OTemplateInput
         :model-value="spec.title"
         :label="t('alert_templates.contentTitle')"
         :placeholder="t('alert_templates.contentTitlePlaceholder')"
+        delimiter="single"
+        :suggestions="titleSuggestions"
+        :values="variableSamples ?? undefined"
         data-test="content-template-form-title-input"
-        @update:model-value="(v) => updateField('title', String(v ?? ''))"
+        @update:model-value="(v) => updateField('title', v)"
       />
     </div>
 
@@ -80,6 +83,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
           </div>
         </OPopover>
+        <OPopover
+          :open="bodyPickerOpen"
+          side="bottom"
+          align="end"
+          content-class="p-2"
+          @update:open="(open) => (open ? (bodyPickerOpen = true) : closeBodyPicker())"
+        >
+          <template #trigger>
+            <OButton
+              variant="outline"
+              size="sm-action"
+              icon-left="add"
+              class="ms-auto"
+              data-test="content-template-form-insert-variable-btn"
+              >{{ t("alert_templates.insertVariable") }}</OButton
+            >
+          </template>
+          <VariablePicker
+            :groups="pickerGroups"
+            :samples="variableSamples"
+            :kind="previewKind"
+            :samples-by-kind="variableSamplesByKind ?? null"
+            :initial-tab="pickerKind ?? previewKind"
+            data-test="content-template-form-body-variable-picker"
+            @insert="insertFromBodyPicker"
+            @close="closeBodyPicker"
+          />
+        </OPopover>
       </div>
       <!-- `:key` forces a remount on language change — CodeQueryEditor only
            reads `language` at monaco.editor.create() time (see AddTemplate.vue
@@ -90,10 +121,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :key="'markdown'"
         data-test="content-template-form-body-editor"
         editor-id="content-template-body-editor"
-        class="rounded-default border-card-glass-border min-h-77.5 w-full resize-y overflow-auto border"
+        class="rounded-default border-card-glass-border w-full overflow-auto border"
+        :style="{ height: bodyEditorHeight }"
         language="markdown"
         :query="spec.body"
-        @update:query="(v: string) => updateField('body', v ?? '')"
+        @update:query="(v: string) => onBodyInput(v)"
+        @focus="attachBodyEditor"
       />
       <span
         v-if="bodyMarkdownLintHint"
@@ -110,8 +143,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="flex flex-wrap items-center gap-1"
         data-test="content-template-form-variable-chips"
       >
+        <span class="text-text-secondary text-xs">{{ t("alert_templates.commonVariables") }}</span>
         <OButton
-          v-for="variable in visibleVariables"
+          v-for="variable in COMMON_CHIPS"
           :key="variable"
           variant="outline"
           size="chip"
@@ -120,19 +154,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="insertVariable(variable)"
           >{{ variableChipLabel(variable) }}</OButton
         >
-        <OButton
-          v-if="hiddenVariableCount > 0"
-          variant="ghost"
-          size="chip"
-          data-test="content-template-form-variable-chips-more-btn"
-          @click="showAllVariables = true"
-          >{{ t("alert_templates.moreVariables", { count: hiddenVariableCount }) }}</OButton
-        >
       </div>
+      <span class="text-text-secondary text-xs" data-test="content-template-form-variable-hint">{{
+        t("alert_templates.variableSearchHint")
+      }}</span>
     </div>
 
     <OCollapsible
-      :default-open="hasOptionalContentInitially"
+      v-model="optionalOpen"
       :label="t('alert_templates.addToTemplate')"
       :caption="t('alert_templates.addToTemplateCaption')"
       data-test="content-template-form-optional-collapsible"
@@ -374,8 +403,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, defineAsyncComponent, ref } from "vue";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from "vue";
+import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -383,6 +412,20 @@ import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import ContentFieldsEditor from "./ContentFieldsEditor.vue";
+import VariablePicker from "./VariablePicker.vue";
+import OTemplateInput from "@/lib/forms/TemplateInput/OTemplateInput.vue";
+import {
+  COMMON_CHIPS,
+  openBraceBefore,
+  variableCompletions,
+  variableGroupLabel,
+  variableOptions,
+} from "./variableOptions";
+import {
+  kindLabelKey,
+  type NotificationKind,
+  type VariableGroup,
+} from "@/utils/alerts/notificationKinds";
 import {
   hasOptionalContent,
   type ContentField,
@@ -402,8 +445,14 @@ const props = defineProps<{
    * quiet. Existing templates ignore this and open on their real content.
    */
   isSeeded?: boolean;
-  /** The preview's variables for the selected kinds; the alert list is used until they load. */
-  variables?: string[];
+  /** The picker's groups in display order, from the preview response. */
+  variableGroups?: VariableGroup[];
+  /** Each variable's sample for `previewKind`; null hides the sample column. */
+  variableSamples?: Record<string, string> | null;
+  previewKind?: NotificationKind;
+  variableSamplesByKind?: Record<string, Record<string, string>> | null;
+  /** The kind tab the picker opens on: a limited template's first stored kind, else `previewKind`. */
+  pickerKind?: NotificationKind;
 }>();
 
 const emit = defineEmits<{
@@ -417,18 +466,15 @@ const bodyEditorRef = ref<any>(null);
 
 const spec = computed(() => props.modelValue);
 
-// Computed ONCE at mount (not reactively) — OCollapsible's `default-open` only
-// seeds its OWN internal uncontrolled state; re-evaluating this on every spec
-// mutation would just be dead weight the collapsible never reads again. This
-// still satisfies the "auto-open when populated" requirement because the form
-// is freshly mounted (new `key`/parent remount) whenever a different template
-// (or a newly-seeded one) is loaded.
-// The rule the disclosure actually encodes is "would collapsing hide
-// something the USER wrote?" — not "does the spec have optional content".
-// For a freshly seeded template the answer is no: they have written nothing
-// yet, so first run stays quiet and the seeded rows/fields are discoverable
-// behind the disclosure (and visible in the preview regardless).
-const hasOptionalContentInitially = !props.isSeeded && hasOptionalContent(spec.value);
+// Open when collapsing would hide what the user wrote; a fresh seed holds nothing of theirs.
+const optionalOpen = ref(!props.isSeeded && hasOptionalContent(spec.value));
+// A restored draft replaces the seed with the user's content without a remount.
+watch(
+  () => props.isSeeded,
+  (seeded, was) => {
+    if (was && !seeded && hasOptionalContent(spec.value)) optionalOpen.value = true;
+  },
+);
 
 // The channel families the backend's resolve_content() keys `title_overrides`
 // by (resolve.rs) — every one is honored, not just the human-facing three.
@@ -643,38 +689,36 @@ const applyToolbarAction = (name: string) => {
   updateField("body", model.getValue());
 };
 
-// Variable chips: insert `{var}` at the current cursor position via Monaco
-// executeEdits (Datadog's insert-at-cursor pattern, not PagerDuty's
-// copy-to-clipboard step). Falls back to appending at the end of the body
-// when the editor isn't mounted, mirroring applyToolbarAction above.
-const ALERT_VARIABLES = [
-  "alert_name",
-  "alert_agg_value",
-  "alert_operator",
-  "alert_threshold",
-  "alert_trigger_time_str",
-  "stream_name",
-  "org_name",
-  "alert_description",
-  "alert_url",
-  "alert_count",
-  "alert_period",
-  "alert_type",
-  "alert_status",
-  "episode_id",
-];
-const allVariables = computed(() => (props.variables?.length ? props.variables : ALERT_VARIABLES));
-const mostUsedVariables = computed(() => allVariables.value.slice(0, 5));
-const showAllVariables = ref(false);
-
-const visibleVariables = computed(() =>
-  showAllVariables.value ? allVariables.value : mostUsedVariables.value,
-);
-const hiddenVariableCount = computed(() =>
-  showAllVariables.value ? 0 : allVariables.value.length - mostUsedVariables.value.length,
-);
-
 const variableChipLabel = (name: string): string => `{${name}}`;
+const pickerGroups = computed(() => props.variableGroups ?? []);
+const variableSamples = computed(() => props.variableSamples ?? null);
+const previewKind = computed<NotificationKind>(() => props.previewKind ?? "alert");
+
+// 4 to 20 lines at Monaco's line height, then the editor scrolls; a computed size has no utility.
+// Monaco's default line height until the editor reports its own; 1rem is 16px.
+const bodyLineRem = ref(1.1875);
+const onBodyInput = (value: string) => {
+  updateField("body", value ?? "");
+  attachBodyEditor();
+};
+// The lines Monaco shows, wrapped ones included; 0 until the editor first reports its size.
+const shownBodyLines = ref(0);
+const bodyEditorHeight = computed(() => {
+  const breaks = (spec.value.body ?? "").split("\n").length;
+  const lines = Math.min(20, Math.max(4, breaks, shownBodyLines.value));
+  return `${lines * bodyLineRem.value + 0.375}rem`;
+});
+const titleSuggestions = computed(() =>
+  variableOptions(pickerGroups.value).map((option) => {
+    const sample = variableSamples.value?.[option.name]?.trim();
+    const group = String(variableGroupLabel(option.group, t));
+    const value = !variableSamples.value
+      ? ""
+      : sample ||
+        String(t("alert_templates.emptyForKind", { kind: t(kindLabelKey(previewKind.value)) }));
+    return { name: option.name, description: raw(value ? `${group} · ${value}` : group) };
+  }),
+);
 
 // Shared insert-at-cursor primitive behind both the variable chips and the
 // emoji picker — falls back to appending at the end when the editor isn't
@@ -703,6 +747,75 @@ const insertText = (token: string) => {
 };
 
 const insertVariable = (name: string) => insertText(`{${name}}`);
+
+const bodyPickerOpen = ref(false);
+const closeBodyPicker = () => {
+  bodyPickerOpen.value = false;
+  bodyEditorRef.value?.editorObj?.focus();
+};
+const insertFromBodyPicker = (name: string) => {
+  bodyPickerOpen.value = false;
+  insertVariable(name);
+};
+
+// A provider serves every markdown model, so it answers only for this editor's model.
+let completionProvider: { dispose(): void } | null = null;
+let contentSizeListener: { dispose(): void } | null = null;
+let unmounted = false;
+const attachBodyEditor = async () => {
+  const editorObj = bodyEditorRef.value?.editorObj;
+  if (completionProvider || !editorObj) return;
+  const monaco: any = await import("monaco-editor/esm/vs/editor/editor.api");
+  if (completionProvider || unmounted) return;
+  const measure = () => {
+    const lineHeight = editorObj.getOption?.(monaco.editor.EditorOption.lineHeight);
+    if (!lineHeight) return;
+    bodyLineRem.value = lineHeight / 16;
+    shownBodyLines.value = Math.round(editorObj.getContentHeight() / lineHeight);
+  };
+  measure();
+  contentSizeListener = editorObj.onDidContentSizeChange?.(measure) ?? null;
+  completionProvider = monaco.languages.registerCompletionItemProvider("markdown", {
+    triggerCharacters: ["{"],
+    provideCompletionItems: (model: any, position: any) => {
+      if (model !== editorObj.getModel()) return { suggestions: [] };
+      const line = model.getLineContent(position.lineNumber);
+      const brace = openBraceBefore(line, position.column);
+      if (!brace) return { suggestions: [] };
+      // The item replaces the whole token under the caret and writes back its `:N}` or `}`.
+      const rest = /^[A-Za-z0-9_]*/.exec(line.slice(position.column - 1))?.[0] ?? "";
+      const nameEnd = position.column + rest.length;
+      const suffix = /^(:\d+)?\}/.exec(line.slice(nameEnd - 1))?.[0] ?? "}";
+      const end = line.slice(nameEnd - 1).startsWith(suffix) ? nameEnd + suffix.length : nameEnd;
+      return {
+        suggestions: variableCompletions({
+          groups: pickerGroups.value,
+          samples: variableSamples.value,
+          kind: previewKind.value,
+          t,
+          itemKind: monaco.languages.CompletionItemKind.Variable,
+          range: new monaco.Range(position.lineNumber, brace.start, position.lineNumber, end),
+          suffix,
+          query: brace.word,
+        }),
+        incomplete: true,
+      };
+    },
+  });
+};
+// A saved body can wrap past four lines, so the editor measures itself once Monaco is up, not on first focus.
+watch(
+  () => bodyEditorRef.value?.editorReady,
+  (ready) => {
+    if (ready) attachBodyEditor();
+  },
+);
+onBeforeUnmount(() => {
+  unmounted = true;
+  completionProvider?.dispose();
+  contentSizeListener?.dispose();
+  completionProvider = null;
+});
 
 // Curated set (not a full picker — see design discussion) mirroring the
 // status/severity icons alert-notification tools commonly use (Datadog,

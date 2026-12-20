@@ -402,17 +402,11 @@
             </div>
 
             <!-- Chart -->
-            <div v-if="usageDashboardData">
+            <div v-if="chartData">
               <div class="chart-wrapper relative">
-                <div class="usage-chart-container mx-auto w-full overflow-visible p-0">
-                  <RenderDashboardCharts
-                    :key="dashboardRenderKey"
-                    :dashboardData="usageDashboardData"
-                    :currentTimeObj="currentTimeObj"
-                    :viewOnly="true"
-                    :allowAlertCreation="false"
-                    searchType="dashboards"
-                  />
+                <!-- ChartRenderer: the data is already in zoConfig, so there is no query for a panel schema to run. -->
+                <div class="mx-auto h-50 w-full p-0" data-test="license-usage-chart">
+                  <ChartRenderer :data="chartData" />
                 </div>
                 <div
                   v-if="isIngestionUnlimited"
@@ -517,9 +511,10 @@ import {
 } from "@/utils/featureGate";
 import { b64DecodeUnicode } from "@/utils/formatters";
 import { formatLicenseDay } from "@/utils/licenseWaivers";
+import { buildIngestionUsageChart } from "@/utils/ingestionUsageChart";
 
-const RenderDashboardCharts = defineAsyncComponent(
-  () => import("@/views/Dashboards/RenderDashboardCharts.vue"),
+const ChartRenderer = defineAsyncComponent(
+  () => import("@/components/dashboards/panels/ChartRenderer.vue"),
 );
 
 export default defineComponent({
@@ -532,7 +527,7 @@ export default defineComponent({
     LicenseFeatures,
     LicenseKeyCheck,
     OBanner,
-    RenderDashboardCharts,
+    ChartRenderer,
     OButton,
     ODialog,
     OSpinner,
@@ -571,8 +566,6 @@ export default defineComponent({
     const store = useStore();
     const { scheduleReload, refreshLicenseLimits } = useLicenseRefresh();
     const refreshingLimits = ref(false);
-    const usageDashboardData = ref<any>(null);
-    const dashboardRenderKey = ref(0);
 
     const licenseSchema = makeLicenseSchema(t);
     const noLicenseForm = ref(null);
@@ -970,24 +963,6 @@ export default defineComponent({
       return "red";
     };
 
-    // Current time object for dashboard (calendar start date to current date)
-    // Similar to TelemetryCorrelationDashboard, we pass microsecond timestamps to Date constructor
-    const currentTimeObj = computed(() => {
-      const now = new Date();
-      const calendarStartDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-
-      // Convert to microseconds (16 digits) and pass to Date constructor
-      const startTimeMicros = calendarStartDate.getTime() * 1000;
-      const endTimeMicros = now.getTime() * 1000;
-
-      return {
-        __global: {
-          start_time: new Date(startTimeMicros),
-          end_time: new Date(endTimeMicros),
-        },
-      };
-    });
-
     // Get ingestion limit value for threshold
     const ingestionLimitGB = computed(() => {
       if (isIngestionUnlimited.value) {
@@ -1001,205 +976,12 @@ export default defineComponent({
       ingestionLimitGB.value == null ? "" : ingestionLimitGB.value.toLocaleString(locale.value),
     );
 
-    // Generate usage dashboard data
-    const generateUsageDashboard = () => {
-      const ingestionLimit = ingestionLimitGB.value;
-
-      // Build the threshold configuration - using correct format for mark_line
-      const thresholds: any[] = [];
-      if (ingestionLimit !== null && ingestionLimit > 0) {
-        // Add critical threshold at 100% of limit
-        thresholds.push({
-          type: "yAxis",
-          name: t("settings.limitExceeded"),
-          // sum(size) is MB, and the megabytes unit counts 1024 MB to the GB.
-          value: ingestionLimit * 1024,
-          label_formatter: `{b}:${ingestionLimit} GB`,
-          color: "#FF0000", // Red
-          lineStyle: "solid",
-          width: 2,
-        });
-      }
-
-      const query = `SELECT histogram(_timestamp, '1 day') AS x_axis_1, sum(size) AS y_axis_1 FROM "usage" WHERE event = 'Ingestion' GROUP BY x_axis_1 ORDER BY x_axis_1`;
-
-      // Get timestamps in microseconds (16 digits)
-      const now = new Date();
-      const calendarStartDate = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-      const startTimeMicros = calendarStartDate.getTime() * 1000;
-      const endTimeMicros = now.getTime() * 1000;
-
-      const dashboard = {
-        version: 8,
-        dashboardId: "",
-        title: t("about.usage_chart_title"),
-        description: "",
-        role: "",
-        owner: "",
-        created: new Date().toISOString(),
-        tabs: [
-          {
-            tabId: "default",
-            name: "Default",
-            panels: [
-              {
-                id: "Panel_ID_License_Usage",
-                type: "bar",
-                title: t("about.usage_chart_title"),
-                description: "",
-                config: {
-                  show_legends: false,
-                  legends_position: null,
-                  unit: "megabytes",
-                  decimals: 0,
-                  line_thickness: 1.5,
-                  step_value: "0",
-                  top_results_others: false,
-                  axis_border_show: true,
-                  label_option: {
-                    rotate: 0,
-                  },
-                  axis_label_rotate: 0,
-                  show_symbol: false,
-                  line_interpolation: "smooth",
-                  legend_width: {
-                    unit: "px",
-                  },
-                  legend_height: {
-                    unit: "px",
-                  },
-                  base_map: {
-                    type: "osm",
-                  },
-                  map_type: {
-                    type: "world",
-                  },
-                  map_view: {
-                    zoom: 1,
-                    lat: 0,
-                    lng: 0,
-                  },
-                  map_symbol_style: {
-                    size: "by Value",
-                    size_by_value: {
-                      min: 1,
-                      max: 100,
-                    },
-                    size_fixed: 2,
-                  },
-                  drilldown: [],
-                  mark_line: thresholds,
-                  override_config: [],
-                  connect_nulls: false,
-                  no_value_replacement: "",
-                  wrap_table_cells: false,
-                  table_transpose: false,
-                  table_dynamic_columns: false,
-                  mappings: [],
-                  color: {
-                    mode: "palette-classic-by-series",
-                    fixedColor: ["#FF0000"],
-                    seriesBy: "last",
-                    colorBySeries: [],
-                  },
-                  trellis: {
-                    layout: null,
-                    num_of_columns: 1,
-                    group_by_y_axis: false,
-                  },
-                  show_gridlines: true,
-                  aggregation: "last",
-                  lat_label: "latitude",
-                  lon_label: "longitude",
-                  weight_label: "weight",
-                  name_label: "name",
-                  table_aggregations: ["last"],
-                  promql_table_mode: "single",
-                  visible_columns: [],
-                  hidden_columns: [],
-                  sticky_columns: [],
-                },
-                queryType: "sql",
-                queries: [
-                  {
-                    query: query,
-                    vrlFunctionQuery: "",
-                    customQuery: true,
-                    fields: {
-                      stream: "usage",
-                      stream_type: "logs",
-                      x: [
-                        {
-                          label: "",
-                          alias: "x_axis_1",
-                          column: "x_axis_1",
-                          color: null,
-                          isDerived: false,
-                        },
-                      ],
-                      y: [
-                        {
-                          label: "",
-                          alias: "y_axis_1",
-                          column: "y_axis_1",
-                          isDerived: false,
-                        },
-                      ],
-                      z: [],
-                      breakdown: [],
-                      filter: {
-                        filterType: "group",
-                        logicalOperator: "AND",
-                        conditions: [],
-                      },
-                    },
-                    config: {
-                      promql_legend: "",
-                      layer_type: "scatter",
-                      weight_fixed: 1,
-                      limit: 0,
-                      min: 0,
-                      max: 100,
-                      time_shift: [],
-                    },
-                    joins: [],
-                  },
-                ],
-                layout: {
-                  x: 0,
-                  y: 0,
-                  w: 192,
-                  h: 16,
-                  i: 1,
-                },
-                htmlContent: "",
-                markdownContent: "",
-                customChartContent: "",
-              },
-            ],
-          },
-        ],
-        variables: {
-          list: [],
-          showDynamicFilters: false,
-        },
-        defaultDatetimeDuration: {
-          type: "absolute",
-          startTime: startTimeMicros,
-          endTime: endTimeMicros,
-        },
-      };
-
-      usageDashboardData.value = dashboard;
-      dashboardRenderKey.value++;
-    };
-
-    // The first build runs before the license loads, so the line has to follow the loaded limit.
-    watch(ingestionLimitGB, generateUsageDashboard);
+    const chartData = computed(() =>
+      buildIngestionUsageChart(store.state.zoConfig?.ingestion_history, ingestionLimitGB.value, t),
+    );
 
     onMounted(() => {
       loadLicenseData();
-      generateUsageDashboard();
     });
 
     return {
@@ -1245,12 +1027,9 @@ export default defineComponent({
       redirectToGetLicense,
       isLicenseKeyAutoFilled,
       checkAndAutoFillLicenseFromUrl,
-      usageDashboardData,
-      dashboardRenderKey,
-      currentTimeObj,
+      chartData,
       ingestionLimitGB,
       ingestionLimitText,
-      generateUsageDashboard,
       limitBreachAllowedCount,
       pausedOverLimit,
       DOMPurify,
@@ -1258,10 +1037,3 @@ export default defineComponent({
   },
 });
 </script>
-
-<style scoped>
-/* keep(lib-override:gridstack): zero the gridstack item border inside the usage chart */
-.usage-chart-container :deep(.grid-stack-item-content) {
-  border: 0 !important;
-}
-</style>

@@ -51,7 +51,16 @@ describe("contextToDimensions", () => {
       IDENTITY,
     );
     expect(out.dimensions).toEqual({ service: "checkout", "k8s-namespace": "shop" });
-    expect(out.labelByGroupId).toEqual({ service: "service_name", "k8s-namespace": "namespace" });
+    expect(out.sourceDimensions).toEqual({
+      service: "checkout",
+      "k8s-namespace": "shop",
+      "k8s-pod": "web-1",
+    });
+    expect(out.labelByGroupId).toEqual({
+      service: "service_name",
+      "k8s-namespace": "namespace",
+      "k8s-pod": "pod",
+    });
   });
 
   it("drops filters inside an OR group, which hold for only some series", () => {
@@ -62,6 +71,7 @@ describe("contextToDimensions", () => {
       IDENTITY,
     );
     expect(out.dimensions).toEqual({});
+    expect(out.sourceDimensions).toEqual({});
   });
 
   it("drops matchers other than equality", () => {
@@ -72,6 +82,7 @@ describe("contextToDimensions", () => {
       IDENTITY,
     );
     expect(out.dimensions).toEqual({});
+    expect(out.sourceDimensions).toEqual({});
   });
 
   it("never sends __name__, le or quantile", () => {
@@ -85,6 +96,7 @@ describe("contextToDimensions", () => {
       { sets: [], tracked_alias_ids: [] },
     );
     expect(out.dimensions).toEqual({});
+    expect(out.sourceDimensions).toEqual({});
   });
 
   it("leaves service out when the org's identity config makes it optional", () => {
@@ -97,6 +109,25 @@ describe("contextToDimensions", () => {
     expect(out.dimensions).toEqual({ "k8s-namespace": "shop" });
   });
 
+  it("keeps service in the source dimensions that resolve the metric's own service", () => {
+    const out = contextToDimensions(
+      [filter("service_name", "checkout"), filter("namespace", "shop"), filter("pod", "web-1")],
+      [],
+      GROUPS,
+      { ...IDENTITY, service_optional: true },
+    );
+    expect(out.sourceDimensions).toEqual({
+      service: "checkout",
+      "k8s-namespace": "shop",
+      "k8s-pod": "web-1",
+    });
+    expect(out.labelByGroupId).toEqual({
+      service: "service_name",
+      "k8s-namespace": "namespace",
+      "k8s-pod": "pod",
+    });
+  });
+
   it("sends no service with service_optional set even when no identity fields are configured", () => {
     const out = contextToDimensions([filter("service_name", "checkout")], [], GROUPS, {
       sets: [],
@@ -104,6 +135,7 @@ describe("contextToDimensions", () => {
       service_optional: true,
     });
     expect(out.dimensions).toEqual({});
+    expect(out.sourceDimensions).toEqual({ service: "checkout" });
   });
 });
 

@@ -9,8 +9,10 @@ import DashboardPanel from "./dashboardPages/dashboard-panel-edit";
 import DashboardSetting from "./dashboardPages/dashboard-settings";
 import DashboardVariables from "./dashboardPages/dashboard-variables";
 import DashboardVariablesScoped from "./dashboardPages/dashboard-variables-scoped.js";
+import DashboardQueryVariable from "./dashboardPages/dashboard-query-variable.js";
 import DashboardAutoRun from "./dashboardPages/dashboard-auto-run.js";
 import DashboardLivePreview from "./dashboardPages/dashboard-live-preview.js";
+import DashboardPanelDataView from "./dashboardPages/dashboard-panel-data-view.js";
 import ChartTypeSelector from "./dashboardPages/dashboard-chart";
 import DashboardSqlAutocomplete from "./dashboardPages/dashboard-sql-autocomplete";
 import DashboardPromQLEditor from "./dashboardPages/dashboard-promql-editor";
@@ -19,7 +21,12 @@ import DashboardMaxQueryRange from "./dashboardPages/dashboard-max-query-range";
 import DashboardNotices from "./dashboardPages/dashboard-notices.js";
 import DashboardDrilldownPage from "./dashboardPages/dashboard-drilldown";
 import DashboardCellExplorerPage from "./dashboardPages/dashboard-cell-explorer";
+import DashboardPointExplorerPage from "./dashboardPages/dashboard-point-explorer";
+import DashboardQueryCancelPage from "./dashboardPages/dashboard-query-cancel";
+import DashboardPanelValidationPage from "./dashboardPages/dashboard-panel-validation";
+import DashboardListSearchPage from "./dashboardPages/dashboard-list-search";
 import DashboardTreemap from "./dashboardPages/dashboard-treemap.js";
+import DashboardLogsPanel from "./dashboardPages/dashboard-logs-panel.js";
 import DashboardLegendsCopy from "./dashboardPages/dashboard-legends-copy";
 import DashboardFilter from "./dashboardPages/dashboard-filter";
 import DashboardImport from "./dashboardPages/dashboard-import.js";
@@ -31,6 +38,7 @@ import DateTimeHelper from "./dashboardPages/dashboard-time";
 import DashboardPanelTime from "./dashboardPages/dashboard-panel-time";
 import DashboardTimeRange from "./dashboardPages/dashboard-time-range.js";
 import DashboardZoomDrag from "./dashboardPages/dashboard-zoom-drag";
+import DashboardPanelLink from "./dashboardPages/dashboard-panel-link.js";
 import LogsVisualise from "./dashboardPages/visualise";
 import { DashboardPage } from "./dashboardPages/dashboardPage.js";
 import { DashboardSaveConflictPage } from "./dashboardPages/dashboard-save-conflict.js";
@@ -41,10 +49,15 @@ import { AlertLibraryPage } from "./alertsPages/alertLibraryPage.js";
 import { AlertHistoryPage } from "./alertsPages/alertHistoryPage.js";
 import { AlertDetailPage } from "./alertsPages/alertDetailPage.js";
 import { AlertAckPage } from "./alertsPages/alertAckPage.js";
+import { AlertLeasePage } from "./alertsPages/alertLeasePage.js";
 import { AlertSaveQueryModePage } from "./alertsPages/alertSaveQueryModePage.js";
+import { AlertFormRegressionPage } from "./alertsPages/alertFormRegressionPage.js";
+import { AlertListFiltersPage } from "./alertsPages/alertListFiltersPage.js";
 import { AlertNoDestinationPage } from "./alertsPages/alertNoDestinationPage.js";
 import { CompositeAlertsPage } from "./alertsPages/compositeAlertsPage.js";
+import { AlertFormSectionsPage } from "./alertsPages/alertFormSectionsPage.js";
 import { IncidentsPage } from "./alertsPages/incidentsPage.js";
+import { IncidentMapPage } from "./alertsPages/incidentMapPage.js";
 import { AlertCalibrationPage } from "./alertsPages/alertCalibrationPage.js";
 import { SloListPage } from "./sloPages/sloListPage.js";
 import { SloFormPage } from "./sloPages/sloFormPage.js";
@@ -56,6 +69,7 @@ import { OnCallTeamDetailPage } from "./oncallPages/oncallTeamDetailPage.js";
 import { OnCallPagesListPage } from "./oncallPages/oncallPagesListPage.js";
 import { OnCallRoutingPage } from "./oncallPages/oncallRoutingPage.js";
 import { OnCallResponseDetailPage } from "./oncallPages/oncallResponseDetailPage.js";
+import { OnCallOverviewPage } from "./oncallPages/oncallOverviewPage.js";
 import { OnCallCoveragePage } from "./oncallPages/oncallCoveragePage.js";
 import { OnCallPolicyEditorPage } from "./oncallPages/oncallPolicyEditorPage.js";
 import { OnCallMinePage } from "./oncallPages/oncallMinePage.js";
@@ -65,9 +79,11 @@ import { SyntheticsCreatePage } from "./syntheticsPages/syntheticsCreatePage.js"
 import { SyntheticsResultsPage } from "./syntheticsPages/syntheticsResultsPage.js";
 import { SyntheticsSettingsPage } from "./syntheticsPages/syntheticsSettingsPage.js";
 import { SyntheticsRegressionPage } from "./syntheticsPages/syntheticsRegressionPage.js";
+import { StarterPacksPage } from "./starterPacksPages/starterPacksPage.js";
 
 // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
 import { LogsPage } from "./logsPages/logsPage.js";
+import { QueryLimitToastPage } from "./generalPages/queryLimitToastPage.js";
 import { StreamsPage } from "./streamsPages/streamsPage.js";
 import { AlertTemplatesPage } from "./alertsPages/alertTemplatesPage.js";
 import { AlertDestinationsPage } from "./alertsPages/alertDestinationsPage.js";
@@ -94,6 +110,7 @@ import { ServicesCatalogPage } from "./tracesPages/servicesCatalogPage.js";
 import { ServiceVersionsPage } from "./tracesPages/serviceVersionsPage.js";
 import { ProfilesPage } from "./profilesPages/profilesPage.js";
 import { DatabaseMonitoringPage } from "./dbmPages/databaseMonitoringPage.js";
+import { DbmSetupCardPage } from "./dbmPages/dbmSetupCardPage.js";
 import { KubernetesPage } from "./infraPages/kubernetesPage.js";
 import { RumPage } from "./rumPages/rumPage.js";
 import { RumSessionsPage } from "./rumPages/rumSessionsPage.js";
@@ -133,9 +150,12 @@ import { CrossLinkPage } from "./generalPages/crossLinkPage.js";
 import { ModelPricingPage } from "./generalPages/modelPricingPage.js";
 import { BillingPlansPage } from "./generalPages/billingPlansPage.js";
 import { QueueWorkbenchPage } from "./generalPages/queueWorkbenchPage.js";
+import { AiDatasetsPage } from "./onlineEvalsPages/aiDatasetsPage.js";
+import { AiUsersPage } from "./onlineEvalsPages/aiUsersPage.js";
 import { EditionFeaturesPage } from "./generalPages/editionFeaturesPage.js";
 import { OrganizationManagementPage } from "./generalPages/organizationManagementPage.js";
 import { LogoManagementPage } from "./generalPages/logoManagementPage.js";
+import { AnnouncementBannersPage } from "./generalPages/announcementBannersPage.js";
 import { StatusPagesPage } from "./generalPages/statusPagesPage.js";
 import { QueryManagementPage } from "./generalPages/queryManagementPage.js";
 import { BillingGroupPage } from "./generalPages/billingGroupPage.js";
@@ -146,15 +166,12 @@ import { SharedComponentsFormValidationPage } from "./generalPages/sharedCompone
 import { SettingsFormValidationPage } from "./generalPages/settingsFormValidationPage.js";
 import { PasswordPolicyPage } from "./generalPages/passwordPolicyPage.js";
 import { AiToolsetsFormValidationPage } from "./generalPages/aiToolsetsFormValidationPage.js";
-import { AiAssistantCreditsPage } from "./generalPages/aiAssistantCreditsPage.js";
+import { AiToolsetsOAuthPage } from "./generalPages/aiToolsetsOAuthPage.js";
 import { RumFormValidationPage } from "./generalPages/rumFormValidationPage.js";
 import { QuickFilterCardsPage } from "./generalPages/quickFilterCardsPage.js";
 const SchemaPage = require("./generalPages/schemaPage.js");
 const SchemaLoadPage = require("./generalPages/schemaLoadPage.js");
 const APICleanup = require("./apiCleanup.js");
-const WorkflowsPage = require("./workflowsPages/workflowsPage.js");
-const WorkflowFoldersPage = require("./workflowsPages/workflowFoldersPage.js");
-const WorkflowHttpPage = require("./workflowsPages/workflowHttpPage.js");
 const FleetManagerPage = require("./fleetPages/fleetManagerPage.js");
 const FleetFleetsPage = require("./fleetPages/fleetFleetsPage.js");
 const FleetInstallPage = require("./fleetPages/fleetInstallPage.js");
@@ -171,6 +188,8 @@ import { SearchHistoryPage } from "./logsPages/searchHistoryPage.js";
 import { LogsSavedViewsMenuPage } from "./logsPages/logsSavedViewsMenuPage.js";
 import { LogsRecentSearchesPage } from "./logsPages/logsRecentSearchesPage.js";
 import { LogsAutoRefreshPage } from "./logsPages/logsAutoRefreshPage.js";
+import { LogsDrillDownPage } from "./logsPages/logsDrillDownPage.js";
+const { LogsActionsPage } = require("./logsPages/logsActionsPage.js");
 import { AlertPromqlEditorDialogPage } from "./alertsPages/alertPromqlEditorDialogPage.js";
 import { TraceFlameGraphPage } from "./tracesPages/traceFlameGraphPage.js";
 import UnflattenedPage from "./logsPages/unflattened.js";
@@ -191,6 +210,7 @@ const PipelineImportExportPage = require("./pipelinesPages/pipelineImportExportP
 
 // ===== ANOMALY DETECTION PAGE OBJECTS =====
 const { AnomalyDetectionPage } = require("./anomalyPages/anomalyDetectionPage.js");
+const { AnomalyFormRegressionPage } = require("./anomalyPages/anomalyFormRegressionPage.js");
 
 // ===== DOWNTIMES PAGE OBJECTS =====
 import { DowntimesPage } from "./alertsPages/downtimesPage.js";
@@ -212,13 +232,16 @@ class PageManager {
     this.dashboardFavorites = new DashboardFavorites(page);
     this.dashboardPanelActions = new DashboardactionPage(page);
     this.dashboardTreemap = new DashboardTreemap(page);
+    this.dashboardLogsPanel = new DashboardLogsPanel(page);
     this.dashboardPanelConfigs = new DashboardPanelConfigs(page);
     this.dashboardPanelEdit = new DashboardPanel(page);
     this.dashboardSetting = new DashboardSetting(page);
     this.dashboardVariables = new DashboardVariables(page);
     this.dashboardVariablesScoped = new DashboardVariablesScoped(page);
+    this.dashboardQueryVariable = new DashboardQueryVariable(page);
     this.dashboardAutoRun = new DashboardAutoRun(page);
     this.dashboardLivePreview = new DashboardLivePreview(page);
+    this.dashboardPanelDataView = new DashboardPanelDataView(page);
     this.chartTypeSelector = new ChartTypeSelector(page);
     this.dashboardSqlAutocomplete = new DashboardSqlAutocomplete(page);
     this.dashboardPromQLEditor = new DashboardPromQLEditor(page);
@@ -227,6 +250,10 @@ class PageManager {
     this.dashboardNotices = new DashboardNotices(page);
     this.dashboardDrilldown = new DashboardDrilldownPage(page);
     this.dashboardCellExplorer = new DashboardCellExplorerPage(page);
+    this.dashboardPointExplorer = new DashboardPointExplorerPage(page);
+    this.dashboardQueryCancel = new DashboardQueryCancelPage(page);
+    this.dashboardPanelValidation = new DashboardPanelValidationPage(page);
+    this.dashboardListSearch = new DashboardListSearchPage(page);
     this.dashboardLegendsCopy = new DashboardLegendsCopy(page);
     this.dashboardFilter = new DashboardFilter(page);
     this.dashboardImport = new DashboardImport(page);
@@ -238,6 +265,7 @@ class PageManager {
     this.dashboardPanelTime = new DashboardPanelTime(page);
     this.dashboardTimeRange = new DashboardTimeRange(page);
     this.dashboardZoomDrag = new DashboardZoomDrag(page);
+    this.dashboardPanelLink = new DashboardPanelLink(page);
     this.logsVisualise = new LogsVisualise(page);
     this.dashboardPage = new DashboardPage(page);
     this.dashboardSaveConflict = new DashboardSaveConflictPage(page);
@@ -251,10 +279,15 @@ class PageManager {
     this.alertHistoryPage = new AlertHistoryPage(page);
     this.alertDetailPage = new AlertDetailPage(page);
     this.alertAckPage = new AlertAckPage(page);
+    this.alertLeasePage = new AlertLeasePage(page);
     this.alertSaveQueryModePage = new AlertSaveQueryModePage(page);
+    this.alertFormRegressionPage = new AlertFormRegressionPage(page);
+    this.alertListFiltersPage = new AlertListFiltersPage(page);
     this.alertNoDestinationPage = new AlertNoDestinationPage(page);
     this.compositeAlertsPage = new CompositeAlertsPage(page);
+    this.alertFormSections = new AlertFormSectionsPage(page);
     this.incidentsPage = new IncidentsPage(page);
+    this.incidentMapPage = new IncidentMapPage(page);
     this.alertCalibrationPage = new AlertCalibrationPage(page);
 
     // ===== SLO PAGE OBJECTS =====
@@ -270,6 +303,7 @@ class PageManager {
     this.oncallPagesListPage = new OnCallPagesListPage(page);
     this.oncallRoutingPage = new OnCallRoutingPage(page);
     this.oncallResponseDetailPage = new OnCallResponseDetailPage(page);
+    this.oncallOverviewPage = new OnCallOverviewPage(page);
     this.oncallCoveragePage = new OnCallCoveragePage(page);
     this.oncallPolicyEditorPage = new OnCallPolicyEditorPage(page);
     this.oncallMinePage = new OnCallMinePage(page);
@@ -281,14 +315,10 @@ class PageManager {
     this.syntheticsResultsPage = new SyntheticsResultsPage(page);
     this.syntheticsSettingsPage = new SyntheticsSettingsPage(page);
     this.syntheticsRegressionPage = new SyntheticsRegressionPage(page);
+    this.starterPacksPage = new StarterPacksPage(page);
 
     // ===== API CLEANUP =====
     this.apiCleanup = new APICleanup(page);
-
-    // ===== WORKFLOWS (v1) PAGE OBJECT =====
-    this.workflowsPage = new WorkflowsPage(page);
-    this.workflowFoldersPage = new WorkflowFoldersPage(page);
-    this.workflowHttpPage = new WorkflowHttpPage(page);
 
     // ===== FLEET MANAGEMENT PAGE OBJECTS =====
     this.fleetManagerPage = new FleetManagerPage(page);
@@ -304,11 +334,14 @@ class PageManager {
 
     // ===== SANITY SPEC ADDITIONAL PAGE OBJECTS =====
     this.logsPage = new LogsPage(page);
+    this.queryLimitToastPage = new QueryLimitToastPage(page);
     this.logsToolbarPinsPage = new LogsToolbarPinsPage(page);
     this.searchHistoryPage = new SearchHistoryPage(page);
     this.logsSavedViewsMenuPage = new LogsSavedViewsMenuPage(page);
     this.logsRecentSearchesPage = new LogsRecentSearchesPage(page);
     this.logsAutoRefreshPage = new LogsAutoRefreshPage(page);
+    this.logsDrillDownPage = new LogsDrillDownPage(page);
+    this.logsActionsPage = new LogsActionsPage(page);
     this.alertPromqlEditorDialogPage = new AlertPromqlEditorDialogPage(page);
     this.traceFlameGraphPage = new TraceFlameGraphPage(page);
     this.streamsPage = new StreamsPage(page);
@@ -335,6 +368,7 @@ class PageManager {
     this.serviceVersionsPage = new ServiceVersionsPage(page);
     this.profilesPage = new ProfilesPage(page);
     this.databaseMonitoringPage = new DatabaseMonitoringPage(page);
+    this.dbmSetupCardPage = new DbmSetupCardPage(page);
     this.kubernetesPage = new KubernetesPage(page);
     this.rumPage = new RumPage(page);
     this.reportsPage = new ReportsPage(page);
@@ -367,9 +401,12 @@ class PageManager {
     this.modelPricingPage = new ModelPricingPage(page);
     this.billingPlansPage = new BillingPlansPage(page);
     this.queueWorkbenchPage = new QueueWorkbenchPage(page);
+    this.aiDatasetsPage = new AiDatasetsPage(page);
+    this.aiUsersPage = new AiUsersPage(page);
     this.editionFeaturesPage = new EditionFeaturesPage(page);
     this.organizationManagementPage = new OrganizationManagementPage(page);
     this.logoManagementPage = new LogoManagementPage(page);
+    this.announcementBannersPage = new AnnouncementBannersPage(page);
     this.statusPagesPage = new StatusPagesPage(page);
     this.queryManagementPage = new QueryManagementPage(page);
     this.billingGroupPage = new BillingGroupPage(page);
@@ -404,11 +441,12 @@ class PageManager {
 
     // ===== ANOMALY DETECTION PAGE OBJECTS =====
     this.anomalyDetectionPage = new AnomalyDetectionPage(page, this.commonActions);
+    this.anomalyFormRegressionPage = new AnomalyFormRegressionPage(page);
 
     // ===== DOWNTIMES PAGE OBJECTS =====
     this.downtimesPage = new DowntimesPage(page);
     this.aiToolsetsFormValidation = new AiToolsetsFormValidationPage(page);
-    this.aiAssistantCreditsPage = new AiAssistantCreditsPage(page);
+    this.aiToolsetsOAuth = new AiToolsetsOAuthPage(page);
 
     // ===== ONLINE EVALS PAGE OBJECTS =====
     this.llmProvidersPage = new LlmProvidersPage(page);

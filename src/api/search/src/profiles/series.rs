@@ -140,7 +140,7 @@ struct SeriesRow {
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Profiles", "operation": "create"}))
     )
 )]
@@ -197,7 +197,7 @@ pub async fn profiles_series(
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Profiles", "operation": "list"}))
     )
 )]
@@ -540,7 +540,7 @@ fn apply_instance_snapshots(rows: &mut [SeriesRow], ungrouped: &[SeriesRow]) {
 
 /// Value per second of profiled time for one instance; None when it has no covered time.
 fn instance_rate(value: f64, covered_nanos: i64) -> Option<f64> {
-    (covered_nanos > 0).then(|| value / (covered_nanos as f64 / 1e9))
+    (covered_nanos > 0).then_some(value / (covered_nanos as f64 / 1e9))
 }
 
 fn add_rates(a: Option<f64>, b: Option<f64>) -> Option<f64> {

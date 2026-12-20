@@ -19,8 +19,9 @@ import { nextTick } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
+const route = vi.hoisted(() => ({ query: {} as Record<string, unknown> }));
 vi.mock("vue-router", () => ({
-  useRouter: () => ({ currentRoute: { value: { query: {} } }, push: vi.fn() }),
+  useRouter: () => ({ currentRoute: { value: route }, push: vi.fn() }),
   useRoute: () => ({ params: {}, query: {} }),
   onBeforeRouteLeave: vi.fn(),
   onBeforeRouteUpdate: vi.fn(),
@@ -397,7 +398,6 @@ describe("AddTemplate - save payload parity", () => {
         type: "http",
         title: "",
         kind: "custom",
-        applies_to: [],
       },
     });
     expect(templateService.update).not.toHaveBeenCalled();
@@ -423,7 +423,6 @@ describe("AddTemplate - save payload parity", () => {
         type: "email",
         title: "My subject",
         kind: "custom",
-        applies_to: [],
       },
     });
   });
@@ -451,7 +450,6 @@ describe("AddTemplate - save payload parity", () => {
         type: "http",
         title: "",
         kind: "custom",
-        applies_to: [],
       },
     });
     expect(templateService.create).not.toHaveBeenCalled();
@@ -965,192 +963,145 @@ describe("AddTemplate - scrolls the first error into view on failed save", () =>
   });
 });
 
-describe("AddTemplate - applies to", () => {
+describe("AddTemplate - limited templates", () => {
+  const spec = {
+    title: "Check",
+    title_overrides: {},
+    body: "{check_name}",
+    fields: [],
+    rows: { enabled: false, max: 5, columns: null, format: null },
+    links: [],
+    chart: { enabled: false },
+  };
+  // Content mode, because only the content editor renders the preview panel.
+  const limited = {
+    name: "ops-card",
+    body: JSON.stringify(spec),
+    type: "http",
+    title: "",
+    kind: "content",
+    applies_to: ["synthetics", "downtime"],
+  };
+  const note = (w: any) => w.find('[data-test="add-template-limited-note"]');
+  const panel = (w: any) => w.findComponent({ name: "TemplatePreviewPanel" });
+  const widenDialog = (w: any) =>
+    w
+      .findAllComponents({ name: "ConfirmDialog" })
+      .find((c: any) => c.props("title") === i18n.global.t("alert_templates.useForAllKindsTitle"));
+  const sentData = (fn: any) => fn.mock.calls[0][0].data;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    route.query = {};
   });
 
-  const appliesTo = (w: any) =>
-    w.find('[data-test="add-template-applies-to-select"]').findComponent({ name: "OSelect" });
-
-  it("infers the kinds from the body until a chip is chosen, and Reset restores inference", async () => {
-    const w = await mountComp();
-    await selectCustomMode(w);
-    const editor = w.findComponent({ name: "QueryEditor" });
-
-    await editor.vm.$emit("update:query", '{"text":"{anomaly_count} anomalies"}');
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["anomaly"]);
-
-    await editor.vm.$emit("update:query", '{"text":"{check_name} {anomaly_count}"}');
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["anomaly", "synthetics"]);
-
-    // A chip click switches to manual: later body edits no longer change the list.
-    await appliesTo(w).vm.$emit("update:modelValue", ["incident"]);
-    await editor.vm.$emit("update:query", '{"text":"{downtime_name}"}');
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["incident"]);
-
-    await w.find('[data-test="add-template-applies-to-reset"]').trigger("click");
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["downtime"]);
+  afterEach(() => {
+    route.query = {};
   });
 
-  it("sends the chosen list as an explicit array", async () => {
-    const w = await mountComp();
-    await selectCustomMode(w);
-    getForm(w).setFieldValue("name", "ops-card");
-    await w.findComponent({ name: "QueryEditor" }).vm.$emit("update:query", '{"text":"x"}');
-    await appliesTo(w).vm.$emit("update:modelValue", ["on_call", "anomaly"]);
+  it("has no Applies to control in create, edit or clone mode", async () => {
+    for (const props of [{}, { template: limited }, { template: limited, isClone: true }]) {
+      const w = await mountComp(props);
+      expect(w.find('[data-test="add-template-applies-to"]').exists()).toBe(false);
+      expect(w.find('[data-test="add-template-applies-to-select"]').exists()).toBe(false);
+      w.unmount();
+    }
+  });
 
+  it("creates a new template without applies_to", async () => {
+    const w = await mountComp();
+    getForm(w).setFieldValue("name", "new-card");
     await submit(w);
-
-    const sent = (templateService.create as any).mock.calls[0][0];
-    expect(sent.data.applies_to).toEqual(["anomaly", "on_call"]);
+    expect(templateService.create).toHaveBeenCalledTimes(1);
+    expect(sentData(templateService.create)).not.toHaveProperty("applies_to");
   });
 
-  it("lists All kinds first and ticking it clears the chosen kinds in one click", async () => {
-    const w = await mountComp();
-    await selectCustomMode(w);
-    getForm(w).setFieldValue("name", "ops-card");
-    await w.findComponent({ name: "QueryEditor" }).vm.$emit("update:query", '{"text":"x"}');
-    expect((appliesTo(w).props("options") as any[])[0]).toEqual({
-      label: "All kinds",
-      value: "all_kinds",
-    });
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-
-    await appliesTo(w).vm.$emit("update:modelValue", ["anomaly", "incident"]);
-    await appliesTo(w).vm.$emit("update:modelValue", ["anomaly", "incident", "all_kinds"]);
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToManual")),
-    );
-    expect(w.find('[data-test="add-template-applies-to-reset"]').exists()).toBe(true);
-
+  it("saves a clone of a limited template without applies_to and shows no note", async () => {
+    const w = await mountComp({ template: { ...limited, name: "ops-card-copy" }, isClone: true });
+    expect(note(w).exists()).toBe(false);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
     await submit(w);
-    expect((templateService.create as any).mock.calls[0][0].data.applies_to).toEqual([]);
+    expect(templateService.create).toHaveBeenCalledTimes(1);
+    expect(sentData(templateService.create)).not.toHaveProperty("applies_to");
   });
 
-  it("ticking a kind while All kinds is ticked selects that kind alone", async () => {
-    const w = await mountComp();
-    await selectCustomMode(w);
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-
-    await appliesTo(w).vm.$emit("update:modelValue", ["all_kinds", "synthetics"]);
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["synthetics"]);
+  it("updates a limited template without applies_to, so the server keeps its list", async () => {
+    const w = await mountComp({ template: limited });
+    await submit(w);
+    expect(templateService.update).toHaveBeenCalledTimes(1);
+    expect(sentData(templateService.update)).not.toHaveProperty("applies_to");
   });
 
-  it("an existing template starts in manual mode with its stored list", async () => {
-    const w = await mountComp({
-      template: {
-        name: "ops-card",
-        body: '{"text":"{anomaly_count}"}',
-        type: "http",
-        title: "",
-        applies_to: ["incident"],
+  it("notes an edited limited template and names the kinds that skip it", async () => {
+    const w = await mountComp({ template: limited });
+    const text = note(w).text();
+    expect(text).toContain("Limited to Synthetics and Downtime");
+    expect(text).toContain("Incident, Anomaly, and On-call");
+    expect(w.find('[data-test="add-template-use-all-kinds-btn"]').exists()).toBe(true);
+    expect(panel(w).props("limitedKinds")).toEqual(["synthetics", "downtime"]);
+  });
+
+  it.each([
+    ["a prebuilt row", { ...limited, name: "prebuilt_slack", isPrebuilt: true }],
+    ["a template stored as []", { ...limited, applies_to: [] }],
+    [
+      "a template stored with all six kinds",
+      {
+        ...limited,
+        applies_to: ["alert", "incident", "anomaly", "synthetics", "downtime", "on_call"],
       },
-    });
-    expect(appliesTo(w).props("modelValue")).toEqual(["incident"]);
-    expect(w.find('[data-test="add-template-applies-to-reset"]').exists()).toBe(true);
+    ],
+  ])("shows no note for %s", async (_label, template) => {
+    const w = await mountComp({ template });
+    expect(note(w).exists()).toBe(false);
+    expect(w.find('[data-test="add-template-use-all-kinds-btn"]').exists()).toBe(false);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
   });
 
-  it("an existing template stored as all kinds starts in manual mode", async () => {
-    const w = await mountComp({
-      template: { name: "ops-card", body: '{"text":"x"}', type: "http", title: "", applies_to: [] },
-    });
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToManual")),
-    );
-    expect(w.find('[data-test="add-template-applies-to-reset"]').exists()).toBe(true);
-  });
+  it("Use for all kinds, once confirmed, sends applies_to [] on save", async () => {
+    const w = await mountComp({ template: limited });
+    await w.find('[data-test="add-template-use-all-kinds-btn"]').trigger("click");
+    expect(widenDialog(w)!.props("modelValue")).toBe(true);
+    expect(templateService.update).not.toHaveBeenCalled();
 
-  it("an existing all-kinds template stays all kinds on save after the body gains {check_target}", async () => {
-    const w = await mountComp({
-      template: { name: "ops-card", body: '{"text":"x"}', type: "http", title: "", applies_to: [] },
-    });
-    await w
-      .findComponent({ name: "QueryEditor" })
-      .vm.$emit("update:query", '{"text":"{check_target} is down"}');
+    await widenDialog(w)!.vm.$emit("update:ok");
     await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
+    expect(note(w).exists()).toBe(false);
+    expect(w.find('[data-test="add-template-use-all-kinds-pending"]').exists()).toBe(true);
+    expect(panel(w).props("limitedKinds")).toEqual([]);
 
     await submit(w);
-
-    expect((templateService.update as any).mock.calls[0][0].data.applies_to).toEqual([]);
+    expect(sentData(templateService.update).applies_to).toEqual([]);
   });
 
-  it("an existing template with a stored list starts in manual mode", async () => {
-    const w = await mountComp({
-      template: {
-        name: "ops-card",
-        body: '{"text":"x"}',
-        type: "http",
-        title: "",
-        applies_to: ["incident"],
-      },
-    });
-    expect(appliesTo(w).props("modelValue")).toEqual(["incident"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToManual")),
+  it("always shows the webhook sentence in the Use for all kinds dialog", async () => {
+    const w = await mountComp({ template: limited });
+    expect(String(widenDialog(w)!.props("message"))).toContain(
+      String(i18n.global.t("alert_templates.useForAllKindsWebhook")),
     );
   });
 
-  it("shows the narrowing 400 under the control and keeps the editor open", async () => {
-    const message =
-      "template is used for anomaly by: anomaly config 'error rate on web-logs'; remove the binding first";
-    vi.mocked(templateService.update).mockRejectedValueOnce({
-      response: { status: 400, data: { message } },
-    });
-    const w = await mountComp({
-      template: { name: "ops-card", body: '{"text":"x"}', type: "http", title: "", applies_to: [] },
-    });
-    await appliesTo(w).vm.$emit("update:modelValue", ["incident"]);
-
+  it("previews as the ?applies_to= kind and still creates without applies_to", async () => {
+    route.query = { applies_to: "anomaly" };
+    const w = await mountComp();
+    expect(panel(w).props("initialKind")).toBe("anomaly");
+    getForm(w).setFieldValue("name", "anomaly-card");
     await submit(w);
-
-    expect(String(appliesTo(w).props("errorMessage"))).toContain("anomaly config");
-    expect(w.emitted("cancel:hideform")).toBeUndefined();
+    expect(sentData(templateService.create)).not.toHaveProperty("applies_to");
   });
 
-  it("drafts, restores and compares the Applies to list and mode", async () => {
-    const w = await mountComp({
-      template: { name: "ops-card", body: '{"text":"x"}', type: "http", title: "", applies_to: [] },
-    });
-    const opts = draftOptions.last;
-    expect(opts.base()).toMatchObject({ appliesTo: [], appliesToMode: "manual" });
+  it("keeps a limited template's list when opened with ?applies_to=anomaly", async () => {
+    route.query = { applies_to: "anomaly" };
+    const w = await mountComp({ template: limited });
+    expect(panel(w).props("initialKind")).toBe("anomaly");
+    await submit(w);
+    expect(sentData(templateService.update)).not.toHaveProperty("applies_to");
+  });
 
-    await appliesTo(w).vm.$emit("update:modelValue", ["incident", "anomaly"]);
-    const drafted = opts.snapshot();
-    expect(drafted).toMatchObject({ appliesTo: ["incident", "anomaly"], appliesToMode: "manual" });
-
-    await w.find('[data-test="add-template-applies-to-reset"]').trigger("click");
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToInferred")),
-    );
-
-    await opts.apply(drafted, { notKeptPaths: [] });
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["incident", "anomaly"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToManual")),
-    );
-
-    await opts.apply(
-      { ...drafted, appliesTo: [], appliesToMode: "inferred" },
-      { notKeptPaths: [] },
-    );
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-    expect(w.find('[data-test="add-template-applies-to-mode"]').text()).toBe(
-      String(i18n.global.t("alert_templates.appliesToInferred")),
-    );
+  it("previews as Alert for an unknown ?applies_to= value", async () => {
+    route.query = { applies_to: "nonsense" };
+    const w = await mountComp();
+    expect(panel(w).props("initialKind")).toBe("alert");
   });
 
   it("fills the variable guide groups from the preview response", async () => {
@@ -1158,13 +1109,10 @@ describe("AddTemplate - applies to", () => {
     await selectCustomMode(w);
     expect(w.find('[data-test="add-template-variable-group-common"]').exists()).toBe(true);
     expect(w.find('[data-test="add-template-variable-group-anomaly"]').exists()).toBe(true);
-    await appliesTo(w).vm.$emit("update:modelValue", ["incident"]);
-    await flushPromises();
-    expect(w.find('[data-test="add-template-variable-group-anomaly"]').exists()).toBe(false);
   });
 });
 
-describe("AddTemplate - playground Kind drives the variables", () => {
+describe("AddTemplate - variable picker groups and the custom guide", () => {
   const groups = [
     { name: "common", variables: ["alert_name", "status_dot"] },
     { name: "alert", variables: ["alert_level"] },
@@ -1178,7 +1126,11 @@ describe("AddTemplate - playground Kind drives the variables", () => {
     w
       .findAll('[data-test^="add-template-variable-group-"]')
       .map((g: any) => g.attributes("data-test").replace("add-template-variable-group-", ""));
-  const chips = (w: any) => w.findComponent({ name: "ContentTemplateForm" }).props("variables");
+  const form = (w: any) => w.findComponent({ name: "ContentTemplateForm" });
+  const pickerGroups = (w: any) =>
+    form(w)
+      .props("variableGroups")
+      .map((g: any) => g.name);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -1190,19 +1142,29 @@ describe("AddTemplate - playground Kind drives the variables", () => {
     vi.useRealTimers();
   });
 
-  it("shows common plus the previewed kind in the guide and the chips", async () => {
+  const guideSelect = (w: any) =>
+    w
+      .find('[data-test="add-template-variable-guide-kind-select"]')
+      .findComponent({ name: "OSelect" });
+  it("hides the guide in the content editor and gives the picker every kind, whatever Preview as is", async () => {
     const w = await mountComp();
     await panel(w).vm.$emit("variable-groups", groups);
-    (w.vm as any).variableGuideOpen = true;
+    await panel(w).vm.$emit("variable-samples", { alert_name: "Sample CPU alert" });
+    await panel(w).vm.$emit("variable-samples-by-kind", { anomaly: { alert_name: "a" } });
     await flushPromises();
-    expect(shownGroups(w)).toEqual(["common", "alert"]);
-    // The kind's own variables lead the chips so they are not behind "+N more".
-    expect(chips(w)).toEqual(["alert_level", "alert_name", "status_dot"]);
+    expect(w.find('[data-test="add-template-variable-guide-collapsible"]').exists()).toBe(false);
+    expect(form(w).props("variableSamplesByKind")).toEqual({ anomaly: { alert_name: "a" } });
+    expect(form(w).props("pickerKind")).toBe("alert");
+    expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
+    expect(form(w).props("variableSamples")).toEqual({ alert_name: "Sample CPU alert" });
+    expect(form(w).props("previewKind")).toBe("alert");
 
-    await kindSelect(w).vm.$emit("update:modelValue", "downtime");
+    await kindSelect(w).vm.$emit("update:modelValue", "anomaly");
     await flushPromises();
-    expect(shownGroups(w)).toEqual(["common", "downtime"]);
-    expect(chips(w)).toEqual(["downtime_window", "downtime_targets", "alert_name", "status_dot"]);
+    expect(form(w).props("previewKind")).toBe("anomaly");
+    // The picker opens on the Preview as kind.
+    expect(form(w).props("pickerKind")).toBe("anomaly");
+    expect(pickerGroups(w)).toEqual(["common", "alert", "anomaly", "downtime"]);
   });
 
   it("a cloned custom template lists every kind's group and its Kind narrows the guide", async () => {
@@ -1240,7 +1202,7 @@ describe("AddTemplate - playground Kind drives the variables", () => {
     expect(shownGroups(w)).toEqual(["common", "downtime"]);
   });
 
-  it("opens a template limited by Applies to on its first kind and offers only its kinds", async () => {
+  it("opens a limited template on Alert and offers all six kinds", async () => {
     const spec = {
       title: "Anomaly",
       title_overrides: {},
@@ -1261,17 +1223,28 @@ describe("AddTemplate - playground Kind drives the variables", () => {
       },
     });
     await panel(w).vm.$emit("variable-groups", groups);
+    await flushPromises();
+    expect(kindSelect(w).props("modelValue")).toBe("alert");
+    expect((kindSelect(w).props("options") as any[]).map((o) => o.value)).toEqual([
+      "alert",
+      "incident",
+      "anomaly",
+      "synthetics",
+      "downtime",
+      "on_call",
+    ]);
+    // The stored kinds lead, in fixed order, then the other kinds.
+    expect(pickerGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
+    // The picker opens on the first stored kind, whatever Preview as is.
+    expect(form(w).props("pickerKind")).toBe("anomaly");
+
+    await selectCustomMode(w);
     (w.vm as any).variableGuideOpen = true;
     await flushPromises();
-    expect(kindSelect(w).props("modelValue")).toBe("anomaly");
-    expect((kindSelect(w).props("options") as any[]).map((o) => o.value)).toEqual([
-      "anomaly",
-      "downtime",
-    ]);
-    expect(shownGroups(w)).toEqual(["common", "anomaly"]);
+    expect(shownGroups(w)).toEqual(["common", "anomaly", "downtime", "alert"]);
   });
 
-  it("follows Applies to in the custom editor, which has no playground", async () => {
+  it("lists every kind's group in the custom editor, which has no playground", async () => {
     const w = await mountComp();
     await panel(w).vm.$emit("variable-groups", groups);
     await selectCustomMode(w);
@@ -1279,10 +1252,7 @@ describe("AddTemplate - playground Kind drives the variables", () => {
   });
 });
 
-describe("AddTemplate - forms QA (B1, B25, B27, B31)", () => {
-  const appliesTo = (w: any) =>
-    w.find('[data-test="add-template-applies-to-select"]').findComponent({ name: "OSelect" });
-  const mode = (w: any) => w.find('[data-test="add-template-applies-to-mode"]').text();
+describe("AddTemplate - forms QA (B27, B31)", () => {
   const prebuilt = {
     name: "prebuilt_slack",
     body: '{"text":"{alert_name}"}',
@@ -1297,45 +1267,6 @@ describe("AddTemplate - forms QA (B1, B25, B27, B31)", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-  });
-
-  it("B1: marks Applies to in error so the server reason shows", async () => {
-    vi.mocked(templateService.create).mockRejectedValueOnce({
-      response: {
-        status: 400,
-        data: { message: "template is used for anomaly by: anomaly config 'cpu'" },
-      },
-    });
-    const w = await mountComp();
-    await selectCustomMode(w);
-    getForm(w).setFieldValue("name", "ops-card");
-    await w.findComponent({ name: "QueryEditor" }).vm.$emit("update:query", '{"text":"x"}');
-    await submit(w);
-    expect(appliesTo(w).props("error")).toBe(true);
-    expect(String(appliesTo(w).props("errorMessage"))).toContain("anomaly config 'cpu'");
-  });
-
-  it("B25: clicking the ticked All kinds keeps inference on", async () => {
-    const w = await mountComp();
-    await appliesTo(w).vm.$emit("update:modelValue", []);
-    await flushPromises();
-    expect(mode(w)).toBe("Inferred from the variables in the body");
-    expect(w.find('[data-test="add-template-applies-to-all-hint"]').exists()).toBe(false);
-  });
-
-  it("B25: unticking the only kind says the template now applies to all kinds", async () => {
-    const w = await mountComp();
-    await appliesTo(w).vm.$emit("update:modelValue", ["anomaly"]);
-    await appliesTo(w).vm.$emit("update:modelValue", []);
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["all_kinds"]);
-    expect(mode(w)).toBe("Chosen by you");
-    expect(w.find('[data-test="add-template-applies-to-all-hint"]').exists()).toBe(true);
-
-    // Ticking a kind from All kinds still narrows to that kind.
-    await appliesTo(w).vm.$emit("update:modelValue", ["all_kinds", "incident"]);
-    await flushPromises();
-    expect(appliesTo(w).props("modelValue")).toEqual(["incident"]);
   });
 
   it("B27: disables Save on a prebuilt row and the leave-dialog Save does not save it", async () => {
@@ -1355,18 +1286,20 @@ describe("AddTemplate - forms QA (B1, B25, B27, B31)", () => {
     expect(templateService.create).toHaveBeenCalledTimes(1);
   });
 
-  it("B31: drops group.<label> from the chips and keeps the episode_id and rows notes", async () => {
-    // The panel's 300ms debounced mount preview would otherwise overwrite the emitted groups on a slow run.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  it("B31: the custom guide keeps the episode_id and rows notes", async () => {
+    const templateService = (await import("@/services/alert_templates")).default as any;
+    templateService.preview.mockResolvedValue({
+      data: {
+        variable_groups: [
+          { name: "common", variables: ["alert_name", "group.<label>"] },
+          { name: "alert", variables: ["alert_level"] },
+        ],
+      },
+    });
     const w = await mountComp();
-    await w.findComponent({ name: "TemplatePreviewPanel" }).vm.$emit("variable-groups", [
-      { name: "common", variables: ["alert_name", "group.<label>"] },
-      { name: "alert", variables: ["alert_level"] },
-    ]);
+    await selectCustomMode(w);
     (w.vm as any).variableGuideOpen = true;
     await flushPromises();
-    const chips = w.findComponent({ name: "ContentTemplateForm" }).props("variables");
-    expect(chips).toEqual(["alert_level", "alert_name"]);
     expect(w.find('[data-test="add-template-variable-episode-id"]').exists()).toBe(true);
     expect(w.find('[data-test="add-template-variable-rows"]').exists()).toBe(true);
   });

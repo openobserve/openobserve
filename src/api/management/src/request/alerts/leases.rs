@@ -63,7 +63,7 @@ pub struct LeaseListQuery {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List temporary alerts and timed incident-creation changes", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List temporary alerts and timed incident-creation changes", "category": "alerts"}))
     )
 )]
 pub async fn list_org_alert_leases(
@@ -114,7 +114,7 @@ pub async fn list_org_alert_leases(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "List an alert's temporary changes", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List an alert's temporary changes", "category": "alerts"}))
     )
 )]
 pub async fn list_alert_leases(
@@ -135,7 +135,7 @@ pub async fn list_alert_leases(
     tag = "Alerts",
     operation_id = "SetAlertCreatesIncident",
     summary = "Turn incident creation on or off, optionally for a window",
-    description = "Changes only the alert's `creates_incident`. With `until_us` (at most 7 days ahead) and a `reason`, the prior value returns at `until_us`, unless someone edits the alert first, in which case their edit stays. `expected_version` is the alert version the caller saw; any other stored version answers 409 `version_changed`, as does an edit landing during the call.",
+    description = "Changes only the alert's `creates_incident`. With `until_us` (at most 7 days ahead) and a `reason`, the prior value returns at `until_us`, unless someone edits the alert first, in which case their edit stays. `expected_version` is the alert version the caller saw; any other stored version answers 409 `version_changed`, as does an edit landing during the call. Turning incidents on for a per-group alert answers 400, as a save does; turning them off is never refused.",
     security(
         ("Authorization"= [])
     ),
@@ -146,14 +146,14 @@ pub async fn list_alert_leases(
     request_body(content = CreatesIncidentRequest, description = "The value, and the window if timed", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = CreatesIncidentResponse),
-        (status = 400, description = "Invalid window or reason", content_type = "application/json", body = ()),
+        (status = 400, description = "Invalid window or reason, or incidents turned on for a per-group alert", content_type = "application/json", body = ()),
         (status = 404, description = "NotFound", content_type = "application/json", body = ()),
         (status = 409, description = "The alert changed, a timed change is already active or still being applied, or a multi-region deployment", content_type = "application/json", body = LeaseConflict),
         (status = 503, description = "The change could not be finished and will be undone; try again", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Turn an alert's incident creation on or off, optionally for a window", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Turn an alert's incident creation on or off, optionally for a window", "category": "alerts"}))
     )
 )]
 pub async fn set_alert_creates_incident(
@@ -194,7 +194,7 @@ pub async fn set_alert_creates_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "End a temporary alert or a timed incident-creation change now", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "End a temporary alert or a timed incident-creation change now", "category": "alerts"}))
     )
 )]
 pub async fn end_alert_lease(
@@ -236,7 +236,7 @@ pub async fn end_alert_lease(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move the end of a temporary alert or timed incident-creation change", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move the end of a temporary alert or timed incident-creation change", "category": "alerts"}))
     )
 )]
 pub async fn extend_alert_lease(
@@ -278,7 +278,7 @@ pub async fn extend_alert_lease(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Keep a temporary alert as an ordinary alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Keep a temporary alert as an ordinary alert", "category": "alerts"}))
     )
 )]
 pub async fn keep_alert_lease(

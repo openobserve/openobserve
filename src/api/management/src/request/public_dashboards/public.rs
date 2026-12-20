@@ -39,12 +39,15 @@ use infra::table::{
     entity::{public_dashboard_org_settings::Model as OrgSettings, public_dashboards::Model},
     public_dashboards as table,
 };
-use openobserve_core::public_dashboards::{
-    self as core_pd, ENGINE, access,
-    flight::FLIGHTS,
-    formula,
-    materialize::{self, MIN_RETRY_SECS, ReadRequest, Served},
-    store,
+use openobserve_core::{
+    authz::unavailable::AUTHZ_HEADER,
+    public_dashboards::{
+        self as core_pd, ENGINE, access,
+        flight::FLIGHTS,
+        formula,
+        materialize::{self, MIN_RETRY_SECS, ReadRequest, Served},
+        store,
+    },
 };
 use sea_orm::ConnectionTrait;
 use serde::Deserialize;
@@ -346,9 +349,13 @@ fn respond(pd: &Model, served: Served, now: i64) -> Response {
             };
             not_ready(StatusCode::SERVICE_UNAVAILABLE, body, secs.max(1))
         }
-        Served::Unavailable { retry_after } => {
+        Served::Unavailable { retry_after, authz } => {
             let mut resp = unavailable();
             set_header(&mut resp, header::RETRY_AFTER, &retry_after.to_string());
+            if authz {
+                let name = header::HeaderName::from_static(AUTHZ_HEADER);
+                set_header(&mut resp, name, "unavailable");
+            }
             resp
         }
         Served::Gone | Served::NotModified { .. } => unavailable(),
@@ -449,7 +456,7 @@ fn server_error() -> Response {
 /// A closed licence search gate serves the viewer nothing, warm results included; meta passes.
 fn search_refused(org: &str) -> Option<Response> {
     // The gate's own message names the licence id, which an anonymous viewer must not see.
-    search_service::check_org_search_allowed(org)
+    search_service::gate::check_org_search_allowed(org)
         .err()
         .map(|_| too_many_requests(READ_WINDOW))
 }
@@ -929,7 +936,7 @@ mod tests {
     #[test]
     fn gate12_the_slug_limit_counts_bodies_and_never_a_304() {
         let pd = Model {
-            slug: config::ider::uuid(),
+            slug: config::ider::ksuid(),
             ..link()
         };
         let rpm = config::get_config().public_dashboards.slug_rpm as usize;
@@ -959,7 +966,7 @@ mod tests {
     #[test]
     fn not_ready_responses_carry_retry_after() {
         let pd = Model {
-            slug: config::ider::uuid(),
+            slug: config::ider::ksuid(),
             ..link()
         };
         let building = Served::Building(NotReadyResponse::Building {
@@ -977,9 +984,36 @@ mod tests {
         let resp = respond(&pd, cooldown, 0);
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(resp.headers()[header::RETRY_AFTER], "91");
-        let resp = respond(&pd, Served::Unavailable { retry_after: 6 }, 0);
+        let resp = respond(
+            &pd,
+            Served::Unavailable {
+                retry_after: 6,
+                authz: false,
+            },
+            0,
+        );
         assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(resp.headers()[header::RETRY_AFTER], "6");
+        assert!(resp.headers().get(AUTHZ_HEADER).is_none());
+    }
+
+    #[test]
+    fn only_an_authz_outage_at_the_deadline_check_is_labelled() {
+        let pd = Model {
+            slug: config::ider::ksuid(),
+            ..link()
+        };
+        let served = |authz| Served::Unavailable {
+            retry_after: 60,
+            authz,
+        };
+        let resp = respond(&pd, served(true), 0);
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+        assert_eq!(resp.headers()[AUTHZ_HEADER], "unavailable");
+        let resp = respond(&pd, served(false), 0);
+        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+        assert!(resp.headers().get(AUTHZ_HEADER).is_none());
     }
 
     async fn sqlite() -> sea_orm::DatabaseConnection {
@@ -1038,7 +1072,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_trial_check_keeps_the_cached_file_and_an_expired_trial_evicts_it() {
         let live = Model {
-            id: config::ider::uuid(),
+            id: config::ider::ksuid(),
             slug: "Tr8Zt2mR7aB3cD4eF5gH6Q".into(),
             time_ranges: Some(r#"[{"type":"relative","secs":3600}]"#.into()),
             default_range_key: Some("r3600".into()),
@@ -1081,7 +1115,7 @@ mod tests {
     #[test]
     fn gate12_over_budget_a_current_etag_still_gets_304_and_a_stale_one_gets_429() {
         let pd = Model {
-            slug: config::ider::uuid(),
+            slug: config::ider::ksuid(),
             ..link()
         };
         let rpm = config::get_config().public_dashboards.slug_rpm as usize;
@@ -1115,7 +1149,7 @@ mod tests {
             .await;
         let slug = "Rm8Zt2mR7aB3cD4eF5gH6Q";
         let live = Model {
-            id: config::ider::uuid(),
+            id: config::ider::ksuid(),
             slug: slug.into(),
             time_ranges: Some(r#"[{"type":"relative","secs":3600}]"#.into()),
             default_range_key: Some("r3600".into()),
@@ -1153,7 +1187,7 @@ mod tests {
 
         let slug = "Lc8Zt2mR7aB3cD4eF5gH6Q";
         let live = Model {
-            id: config::ider::uuid(),
+            id: config::ider::ksuid(),
             slug: slug.into(),
             time_ranges: Some(r#"[{"type":"relative","secs":3600}]"#.into()),
             default_range_key: Some("r3600".into()),

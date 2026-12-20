@@ -17,6 +17,8 @@ import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 
 import Index from "@/plugins/logs/Index.vue";
+// Index loads Build lazily; importing it here keeps that cold chunk load out of the test's waits.
+import "@/plugins/logs/BuildQueryPage.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 vi.mock("@/stores", async () => {

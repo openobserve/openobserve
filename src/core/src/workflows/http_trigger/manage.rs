@@ -421,7 +421,7 @@ pub fn hook_test_input(trigger_id: &str, data: Vec<serde_json::Value>) -> serde_
             event_type: EVENT_TYPE,
             trigger_source: TRIGGER_SOURCE,
             trigger_id: trigger_id.to_string(),
-            run_id: config::ider::uuid(),
+            run_id: config::ider::ksuid(),
             received_at: now_micros(),
             query: serde_json::Map::new(),
             headers: serde_json::Map::new(),

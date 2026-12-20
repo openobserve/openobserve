@@ -471,6 +471,14 @@ fn stream_name_is_error_restricted(stream: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field, Schema};
+    use datafusion::{
+        config::ConfigOptions,
+        physical_optimizer::PhysicalOptimizerRule,
+        physical_plan::displayable,
+        prelude::{SessionConfig, SessionContext},
+    };
+
     use super::*;
 
     const ALL_COLS: StreamColumns = StreamColumns {
@@ -1226,16 +1234,15 @@ mod tests {
     async fn volume_sql_plans_through_the_topk_rule() {
         use std::sync::Arc;
 
-        use arrow_schema::{DataType, Field, Schema};
         use datafusion::{
-            config::ConfigOptions,
-            physical_optimizer::PhysicalOptimizerRule,
-            physical_plan::displayable,
-            prelude::{SessionConfig, SessionContext},
+            common::tree_node::{Transformed, TreeNode},
+            physical_plan::aggregates::{AggregateExec, AggregateMode},
         };
         use search::datafusion::{
             datasource::empty_table::NewEmptyTable,
-            physical_optimizer::aggregate_topk::AggregateTopkRule,
+            physical_optimizer::{
+                aggregate_topk::AggregateTopkRule, remote_scan::wrap_partial_reduce_for_aggregate,
+            },
         };
 
         let schema = Arc::new(Schema::new(vec![
@@ -1259,6 +1266,16 @@ mod tests {
                 .create_physical_plan()
                 .await
                 .unwrap();
+            // The rule cuts only above the PartialReduce a follower adds.
+            let plan = plan
+                .transform_up(|node| match node.downcast_ref::<AggregateExec>() {
+                    Some(agg) if agg.mode() == &AggregateMode::Partial => Ok(Transformed::yes(
+                        wrap_partial_reduce_for_aggregate(agg, Arc::clone(&node))?,
+                    )),
+                    _ => Ok(Transformed::no(node)),
+                })
+                .unwrap()
+                .data;
             let plan = AggregateTopkRule::new(MAX_SERVICES as i64 * 2)
                 .optimize(plan, &ConfigOptions::default())
                 .unwrap();

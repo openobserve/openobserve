@@ -28,7 +28,7 @@ use super::{super::models::*, *};
 /// — and that inference is why `readable` exists. `_o2_db_stats` is read
 /// ORG-SCOPED, so its rows name every trace stream in the org regardless of the
 /// caller's role. Feeding one straight to the backfill runs raw-span
-/// aggregations against a stream the caller may not read: `run_dbm_search`
+/// aggregations against a stream the caller may not read: `run_trace_search`
 /// carries `user_id` for attribution and range limits but explicitly does not
 /// authorize, and `involved_streams` catches it only afterwards — so the 403
 /// discards the rows while the work has already run and its duration is
@@ -65,7 +65,7 @@ pub(crate) fn fingerprint_pred(fingerprint: &str) -> String {
 
 /// History backfill: flat single-fingerprint aggregate over raw spans for ONE
 /// window — bounded by the fingerprint predicate, by the per-window request
-/// payload range the caller passes to [`rollup::run_dbm_search`], and by the
+/// payload range the caller passes to [`run_trace_search`], and by the
 /// K-window request cap ([`HISTORY_BACKFILL_MAX_WINDOWS`]).
 ///
 /// The window is NOT in this string: each backfill point runs its own search
@@ -73,7 +73,7 @@ pub(crate) fn fingerprint_pred(fingerprint: &str) -> String {
 /// what separates one point from the next.
 pub(crate) fn build_backfill_sql(stream_name: &str, fingerprint: &str) -> String {
     format!(
-        "SELECT\n    COUNT(*) AS calls,\n    COUNT(*) FILTER (WHERE span_status = 'ERROR') AS errors,\n    SUM(end_time - start_time) AS total_time_ns,\n    CAST(approx_median(end_time - start_time) AS BIGINT) AS p50_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    MAX(end_time - start_time) AS max_ns,\n    COUNT(DISTINCT trace_id) AS traces\nFROM \"{}\"\nWHERE o2_db_fingerprint = '{}'",
+        "SELECT\n    COUNT(*) AS calls,\n    COUNT(*) FILTER (WHERE span_status = 'ERROR') AS errors,\n    SUM(end_time - start_time) AS total_time_ns,\n    CAST(approx_median(end_time - start_time) AS BIGINT) AS p50_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    MAX(end_time - start_time) AS max_ns,\n    approx_distinct(trace_id) AS traces\nFROM \"{}\"\nWHERE o2_db_fingerprint = '{}'",
         escape_ident(stream_name),
         escape_sq(fingerprint)
     )
@@ -204,7 +204,7 @@ pub(crate) async fn read_query_history_response(
     //
     // It is caller-supplied and it is what the backfill loop below aggregates
     // over — up to `HISTORY_BACKFILL_MAX_WINDOWS` raw-span queries through
-    // `rollup::run_dbm_search` with `user_id: None`. The `involved_streams` gate
+    // `run_trace_search` with `user_id: None`. The `involved_streams` gate
     // further down catches the same param, but only AFTER that loop has already
     // executed: the 403 discards the aggregates, so nothing leaks, but the work
     // ran on another team's stream and its duration is observable. Same reasoning
@@ -214,16 +214,19 @@ pub(crate) async fn read_query_history_response(
     // The no-param branches stay with `involved_streams`, which FILTERS rather
     // than rejects (a fan-out over whatever streams hold data is not an explicit
     // ask); this early return is only for the explicit one.
-    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty())
-        && !can_read_stream(
+    if let Some(stream) = q.stream.as_deref().filter(|s| !s.is_empty()) {
+        match can_read_stream(
             org_id,
             user_id,
             stream,
             required_stream_for(DbmVantage::Client),
         )
         .await
-    {
-        return unauthorized_response();
+        {
+            Ok(true) => {}
+            Ok(false) => return unauthorized_response(),
+            Err(outage) => return outage,
+        }
     }
     // Carried into every search this handler runs — see `run_stats_search`.
     // The search-layer spelling of the caller: the `run_*_search` helpers
@@ -353,28 +356,13 @@ pub(crate) async fn read_query_history_response(
     let below = below_top_n_windows(&windows_with_data, &fp_windows);
     let (to_backfill, flag_only) = split_backfill_windows(below, HISTORY_BACKFILL_MAX_WINDOWS);
 
-    // Backfill needs ONE raw trace stream: the explicit param, else the unique
-    // trace_stream_name of the window rows. Ambiguous multi-stream scopes skip
-    // backfill (flag-only) rather than guess.
-    //
-    // Resolved BEFORE the backfill runs and intersected with what the caller may
-    // read (see `resolve_backfill_stream`): the inferred name comes from
-    // org-scoped rollup rows, so without this the backfill could aggregate raw
-    // spans from a stream this caller has no access to.
-    let readable_streams: BTreeSet<String> = involved_streams(
-        org_id,
-        user_id,
-        // The explicit param is deliberately NOT passed: it is already gated at
-        // the top of this handler, and `involved_streams` would return `None`
-        // for an unreadable one — collapsing the readable set that the INFERRED
-        // branch needs. Here we only ever want "what may this caller read".
-        None,
-        &[&totals_rows[..]],
-    )
-    .await
-    .unwrap_or_default()
-    .into_iter()
-    .collect();
+    // Org-scoped rollups can name streams the caller cannot read, so filter
+    // inferred candidates before backfill reads raw spans.
+    let readable_streams =
+        match history_readable_streams(org_id, user_id, q.stream.as_ref(), &totals_rows).await {
+            Ok(streams) => streams,
+            Err(resp) => return resp,
+        };
     let backfill_stream: Option<String> =
         resolve_backfill_stream(q.stream.as_ref(), &totals_rows, &readable_streams);
 
@@ -396,7 +384,7 @@ pub(crate) async fn read_query_history_response(
         let mut point = json!({ "timestamp": window_end, "below_top_n": true });
         if let Some(stream) = backfill_stream_ref {
             let sql = build_backfill_sql(stream, fingerprint);
-            match rollup::run_dbm_search(
+            match run_trace_search(
                 org,
                 search_user,
                 sql,
@@ -438,12 +426,12 @@ pub(crate) async fn read_query_history_response(
         // through `involved_streams`, which returns `None` for an unreadable
         // name so the handler can still 403 on it.
         let streams: Vec<String> = match q.stream.as_ref() {
-            Some(_) => {
-                involved_streams(org_id, user_id, q.stream.as_ref(), &[&totals_rows[..]]).await?
-            }
+            Some(_) => involved_streams(org_id, user_id, q.stream.as_ref(), &[&totals_rows[..]])
+                .await?
+                .ok_or_else(unauthorized_response)?,
             None => readable_streams.iter().cloned().collect(),
         };
-        Some(collect_tails(org_id, &streams, start_time, end_time).await)
+        Ok::<_, HttpResponse>(collect_tails(org_id, &streams, start_time, end_time).await)
     };
     // FR-5 calling endpoints, folded into this response when asked for.
     //
@@ -477,7 +465,7 @@ pub(crate) async fn read_query_history_response(
             &filters.span_sql_preds_for("dbspan."),
             endpoints_limit,
         );
-        Some(rollup::run_dbm_search(org, search_user, sql, start_time, end_time, true).await)
+        Some(run_trace_search(org, search_user, sql, start_time, end_time, true).await)
     };
 
     let (backfill_points, collected, endpoints) =
@@ -488,8 +476,9 @@ pub(crate) async fn read_query_history_response(
     }
     series.sort_by_key(|p| get_i64(p, "timestamp"));
 
-    let Some(collected) = collected else {
-        return unauthorized_response();
+    let collected = match collected {
+        Ok(collected) => collected,
+        Err(resp) => return resp,
     };
     let tail_rows: Vec<Value> = collected
         .tails
@@ -567,8 +556,30 @@ pub(crate) async fn read_query_history_response(
     MetaHttpResponse::json(body)
 }
 
+async fn history_readable_streams(
+    org_id: &str,
+    user_id: &str,
+    stream_param: Option<&String>,
+    totals_rows: &[Value],
+) -> Result<BTreeSet<String>, HttpResponse> {
+    if stream_param.is_some() {
+        return Ok(BTreeSet::new());
+    }
+    Ok(involved_streams(org_id, user_id, None, &[totals_rows])
+        .await?
+        .unwrap_or_default()
+        .into_iter()
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    use openobserve_core::authz::{
+        fake_checker,
+        list::{ListMode, UnavailableReason},
+        within_budget,
+    };
     use serde_json::json;
 
     use super::{super::testutil::*, *};
@@ -609,7 +620,7 @@ mod tests {
     /// `trace_stream_name` — and `_o2_db_stats` is read ORG-SCOPED, so those rows
     /// name every trace stream in the org, not the caller's. The inferred name
     /// then feeds up to `HISTORY_BACKFILL_MAX_WINDOWS` raw-span aggregations
-    /// through `rollup::run_dbm_search`, whose `user_id` explicitly does NOT
+    /// through `run_trace_search`, whose `user_id` explicitly does NOT
     /// authorize (see its doc). `involved_streams` catches it only afterwards, so
     /// the work ran against another team's stream and its duration is observable
     /// — the same defect the explicit-param case above already fixed, on the
@@ -670,6 +681,48 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn history_readable_streams_skips_authz_for_explicit_stream() {
+        let fake = fake_checker();
+        let user = format!("dbm_history_explicit_{}", config::ider::uuid());
+        fake.set_list_mode(&user, ListMode::On);
+        fake.fail_every_call(&user, UnavailableReason::Timeout);
+        let stream = "explicit".to_string();
+        let rows = [json!({ "trace_stream_name": "explicit" })];
+
+        let readable = within_budget(
+            0,
+            history_readable_streams("dbm-history", &user, Some(&stream), &rows),
+        )
+        .await
+        .unwrap();
+        assert!(readable.is_empty());
+        assert_eq!(fake.calls(&user).total(), 0);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn history_readable_streams_propagates_authz_timeout_without_stream() {
+        let fake = fake_checker();
+        let user = format!("dbm_history_inferred_{}", config::ider::uuid());
+        fake.set_list_mode(&user, ListMode::On);
+        fake.fail_every_call(&user, UnavailableReason::Timeout);
+        let rows = [json!({ "trace_stream_name": "inferred" })];
+
+        let response = within_budget(
+            1,
+            history_readable_streams("dbm-history", &user, None, &rows),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+    }
+
     /// Asserted on SOURCE ORDER because it cannot be asserted on behaviour here:
     /// `can_read_stream` is unconditionally permissive on OSS (see
     /// `can_read_stream_is_permissive_on_oss`), so no OSS-observable response
@@ -687,7 +740,7 @@ mod tests {
             .find("can_read_stream(")
             .expect("history must gate an explicit stream param on can_read_stream");
         let backfill = handler
-            .find("rollup::run_dbm_search(")
+            .find("run_trace_search(")
             .expect("history must run the backfill aggregation");
         assert!(
             gate < backfill,

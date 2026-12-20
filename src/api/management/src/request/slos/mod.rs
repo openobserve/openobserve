@@ -28,9 +28,9 @@ use axum::{
 };
 use config::meta::slo::{Slo, SloStatusView};
 use openobserve_api_common::extractors::Headers;
-#[cfg(feature = "enterprise")]
-use openobserve_core::auth::{check_folder_write_permissions, check_permissions};
 use openobserve_core::{auth::UserEmail, slo::service as slo_service};
+#[cfg(feature = "enterprise")]
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 #[cfg(feature = "enterprise")]
 use openobserve_core::{
     authz::WriteCheck,
@@ -81,7 +81,7 @@ pub struct SloListResponse {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -116,7 +116,7 @@ pub async fn list_slos(Path(org_id): Path<String>, Query(q): Query<ListQuery>) -
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "get"}))
     )
 )]
@@ -146,7 +146,7 @@ pub async fn get_slo(Path((org_id, slo_id)): Path<(String, String)>) -> Response
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "create"}))
     )
 )]
@@ -169,15 +169,17 @@ pub async fn create_slo(
         slo.folder_id = config::meta::folder::DEFAULT_FOLDER.to_string();
     }
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &slo.org,
-        &user_email.user_id,
-        "alert_folders",
-        &slo.folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &slo.org,
+            &user_email.user_id,
+            "alert_folders",
+            &slo.folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
     if slo.owner.is_none() {
         slo.owner = Some(user_email.user_id.clone());
@@ -202,11 +204,14 @@ pub async fn create_slo(
     #[cfg(not(feature = "enterprise"))]
     let created = slo_service::create(&mut slo).await;
     match created {
-        Ok(()) => MetaHttpResponse::json(
-            MetaHttpResponse::message(StatusCode::OK, "SLO saved")
-                .with_id(slo.id.clone())
-                .with_name(slo.name.clone()),
-        ),
+        Ok(()) => {
+            config::meta::audit::AuditChange::created(config::meta::audit::ObjectType::Slo, &slo.id)
+                .attach(MetaHttpResponse::json(
+                    MetaHttpResponse::message(StatusCode::OK, "SLO saved")
+                        .with_id(slo.id.clone())
+                        .with_name(slo.name.clone()),
+                ))
+        }
         Err(e) => save_error(e),
     }
 }
@@ -231,7 +236,7 @@ pub async fn create_slo(
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"}))
     )
 )]
@@ -255,15 +260,18 @@ pub async fn update_slo(
             .ok()
             .and_then(|mut found| found.pop().map(|(_, folder_id)| folder_id));
         if current.as_deref() != Some(slo.folder_id.as_str())
-            && !check_folder_write_permissions(
-                &slo.org,
-                &user_email.user_id,
-                "alert_folders",
-                &slo.folder_id,
+            && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                openobserve_core::auth::try_check_folder_write_permissions(
+                    &slo.org,
+                    &user_email.user_id,
+                    "alert_folders",
+                    &slo.folder_id,
+                )
+                .await,
+                "Unauthorized Access",
             )
-            .await
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -322,7 +330,7 @@ pub async fn update_slo(
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "delete"}))
     )
 )]
@@ -366,7 +374,7 @@ pub struct MoveSlosRequestBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 #[tracing::instrument(skip_all, fields(org_id = %org_id))]
@@ -392,35 +400,39 @@ pub async fn move_slos(
             Err(e) => return save_error(e),
         };
         for (slo_id, folder_id) in &sources {
-            if !check_permissions(
-                slo_id,
-                &org_id,
-                &user_email.user_id,
-                "alerts",
-                "PUT",
-                Some(folder_id),
-                false,
-                true,
-                false,
-            )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            if let Err(res) = require_permission(
+                try_check_permissions(
+                    slo_id,
+                    &org_id,
+                    &user_email.user_id,
+                    "alerts",
+                    "PUT",
+                    Some(folder_id),
+                    false,
+                    true,
+                    false,
+                )
+                .await,
+                "Unauthorized Access",
+            ) {
+                return res;
             }
         }
     }
 
     // SLOs share the alert folder namespace, so the destination is an alert folder.
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "alert_folders",
-        &req_body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "alert_folders",
+            &req_body.dst_folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     match slo_service::move_to_folder(
@@ -471,7 +483,7 @@ pub struct EnableQuery {
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"}))
     )
 )]
@@ -493,10 +505,15 @@ pub async fn enable_slo(
         return resp;
     }
     match slo_service::set_enabled(&org_id, &slo_id, q.value).await {
-        Ok(true) => MetaHttpResponse::json(MetaHttpResponse::message(
+        Ok(true) => config::meta::audit::AuditChange::toggled(
+            config::meta::audit::ObjectType::Slo,
+            &slo_id,
+            q.value,
+        )
+        .attach(MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
             if q.value { "SLO enabled" } else { "SLO paused" },
-        )),
+        ))),
         Ok(false) => not_found(),
         Err(e) => internal(anyhow::anyhow!(e.to_string())),
     }
@@ -519,7 +536,7 @@ pub async fn enable_slo(
         (status = 200, description = "Success", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -552,7 +569,7 @@ pub async fn get_slo_groups(Path((org_id, slo_id)): Path<(String, String)>) -> R
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -606,7 +623,7 @@ pub struct AlertSliPreviewQuery {
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]

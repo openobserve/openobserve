@@ -278,7 +278,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="border-border-default flex items-center gap-1.5 border-t px-4 py-2"
           :data-test="`oncall-ladder-l0-${l0.mode}`"
         >
-          <OIcon name="auto-awesome" size="sm" class="text-text-secondary" />
+          <OIcon :name="assistantGlyph.assistant" size="sm" class="text-text-secondary" />
           <OText variant="meta">{{ l0Line }}</OText>
         </span>
       </div>
@@ -288,6 +288,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useStore } from "vuex";
 import type { ButtonVariant } from "@/lib/core/Button/OButton.types";
 
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -296,6 +297,7 @@ import OAvatar from "@/lib/core/Avatar/OAvatar.vue";
 import OAvatarGroup from "@/lib/core/Avatar/OAvatarGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OnCallChannelIcons from "./OnCallChannelIcons.vue";
 import OnCallPersonName from "./OnCallPersonName.vue";
 import { useOrgUserNames } from "@/composables/useOrgUserNames";
@@ -313,7 +315,7 @@ import type {
 import type { I18nText } from "@/types/i18n";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { MICROS_PER_MINUTE } from "@/ts/interfaces/oncall";
-import { channelList, rungProblem, speakTarget } from "@/utils/oncall";
+import { channelList, rungProblem, shownChannels, speakTarget } from "@/utils/oncall";
 import { formatMicrosDuration } from "@/utils/formatters";
 
 const props = withDefaults(
@@ -352,6 +354,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 const { nameOf } = useOrgUserNames();
 
 /// The lowest priorities page nobody unless somebody chose otherwise, so their silence is not a finding.
@@ -441,7 +444,10 @@ const selectedGroup = computed(
 /// "Email, SMS · 3 steps · 20m" for one priority; a folded run keeps the channels, which the fold guarantees they share.
 function summaryFor(entry: TeamRungSummary, folded: number): I18nText {
   if (!entry.pages_anyone) return t("oncall.reachPagesNobody");
-  const channels = channelList(entry.channels, t);
+  const channels = channelList(
+    shownChannels(entry.channels, store.state.zoConfig?.oncall_push_on === true),
+    t,
+  );
   const parts = channels ? [channels] : [];
   if (folded > 1) return raw([...parts, String(t("oncall.ladderSameLadder"))].join(" · "));
   const steps = stepCount(entry);

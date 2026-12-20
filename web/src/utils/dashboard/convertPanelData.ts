@@ -21,11 +21,7 @@ import { convertPivotTableData } from "@/utils/dashboard/convertPivotTableData";
 import { convertGeoMapData } from "@/utils/dashboard/convertGeoMapData";
 import { convertMapsData } from "@/utils/dashboard/convertMapsData";
 import { convertSankeyData } from "./convertSankeyData";
-import {
-  prepareCustomChartRun,
-  validateUserCode,
-  type CustomChartContext,
-} from "./convertCustomChartData";
+import type { CustomChartContext } from "./customChartRun";
 import { convertStateTimelineData } from "./convertStateTimelineData";
 import { applyCartesianOptions } from "./cartesianOptions";
 import { applyPanelTypeOptions } from "./panelTypeOptions";
@@ -64,6 +60,8 @@ export const convertPanelData = async (
   // Metric sparkline: per-query histogram hits (SQL metric only).
   sparklineData?: any,
   customChartContext?: CustomChartContext,
+  // Names an unset SQL tooltip time by its bucket; only dashboard panels set it.
+  autoTooltipTimeFormat = false,
 ) => {
   // based on the panel config, using the switch calling the appropriate converter
   // based on panel Data chartType is taken for ignoring unnecessary api calls
@@ -123,6 +121,7 @@ export const convertPanelData = async (
           annotations,
           loading,
           sparkline,
+          autoTooltipTimeFormat,
         );
       };
       try {
@@ -345,10 +344,19 @@ export const convertPanelData = async (
     case "hostmap": {
       return {
         chartType: panelSchema.type,
-        ...convertHostmapData(panelSchema, data, store, metadata, chartPanelRef),
+        ...convertHostmapData(
+          panelSchema,
+          data,
+          store,
+          metadata,
+          chartPanelRef,
+          resultMetaData?.value ?? resultMetaData,
+        ),
       };
     }
     case "custom_chart": {
+      // The JS parser loads only for custom chart panels.
+      const { prepareCustomChartRun, validateUserCode } = await import("./convertCustomChartData");
       const validationError = validateUserCode(panelSchema.customChartContent ?? "");
       if (validationError) {
         throw new Error(gt("dashboard.utils.unsafeCodeDetected", { error: validationError }));

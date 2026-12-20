@@ -20,9 +20,13 @@ import authService from "@/services/auth";
 import store from "@/stores";
 import { getUUID } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
-import { attemptTokenRefresh } from "@/services/http";
+import { attemptTokenRefresh, endSession, notifyAuthzUnavailable } from "@/services/http";
+import { isAuthzOutage } from "@/utils/authzOutage";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import { isNetworkFailure } from "@/utils/networkFailure";
+import { endedByUnauthorized } from "@/utils/supportSession";
+
+const NOT_JSON = Symbol("not-json");
 
 // Create and manage stream workers
 let streamWorker: Worker | null = null;
@@ -46,7 +50,9 @@ const withErrorFields = (error: unknown): unknown =>
 // Type definitions similar to WebSocket but for HTTP/2 streaming
 type StreamHandler = (data: any, traceId: string) => void;
 type ErrorHandler = (error: any, traceId: string) => void;
-type CompleteHandler = (traceId: string) => void;
+// `partial` is true when the body ended without the server's `[[DONE]]`, e.g. a proxy cut it short.
+export type StreamEnd = { type: "end"; traceId: string; partial: boolean };
+type CompleteHandler = (end: StreamEnd) => void;
 type ActivityHandler = () => void;
 
 type TraceRecord = {
@@ -72,7 +78,6 @@ type StreamResponseType =
   | "progress"
   | "error"
   | "end"
-  | "pattern_extraction_result"
   | "promql_response"
   | "promql_metadata";
 
@@ -81,10 +86,7 @@ const useHttpStreaming = () => {
     if (!traceMap.value[traceId]) return;
 
     if (response === "end" || response === "[[DONE]]") {
-      for (const handler of traceMap.value[traceId].complete) {
-        handler(traceId);
-      }
-      cleanUpListeners(traceId);
+      onEnd(traceId, false);
       return;
     }
 
@@ -97,6 +99,16 @@ const useHttpStreaming = () => {
     for (const handler of traceMap.value[traceId].data) {
       handler(wsResponse, traceId);
     }
+  };
+
+  const onEnd = (traceId: string, partial: boolean) => {
+    if (!traceMap.value[traceId]) return;
+
+    const end: StreamEnd = { type: "end", traceId, partial };
+    for (const handler of traceMap.value[traceId].complete) {
+      handler(end);
+    }
+    cleanUpListeners(traceId);
   };
 
   const onError = async (traceId: string, error: any) => {
@@ -128,7 +140,7 @@ const useHttpStreaming = () => {
     handlers: {
       data: (data: any, response: any) => void;
       error: (data: any, response: any) => void;
-      complete: (data: any, response: any) => void;
+      complete: (data: any, response: StreamEnd) => void;
       // Accepted for caller compatibility only: an HTTP stream never resets, so nothing dispatches it.
       reset?: (data: any, response: any) => void;
       // Fires on every raw chunk read, before any parsing, so a caller can time out a silent stream.
@@ -153,7 +165,7 @@ const useHttpStreaming = () => {
     // Register handlers for this trace ID
     traceMap.value[traceId].data.push((res) => handlers.data(data, res));
     traceMap.value[traceId].error.push((err) => handlers.error(data, err));
-    traceMap.value[traceId].complete.push((_) => handlers.complete(data, _));
+    traceMap.value[traceId].complete.push((end) => handlers.complete(data, end));
     if (handlers.onActivity) traceMap.value[traceId].activity.push(handlers.onActivity);
 
     // If the stream connection is already initiated for this trace, exit early
@@ -288,9 +300,11 @@ const useHttpStreaming = () => {
       // Handle 401: attempt SSO token refresh then retry the request once.
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
+        if (endedByUnauthorized(store.state.zoConfig)) return;
         try {
-          await attemptTokenRefresh(url);
+          const outcome = await attemptTokenRefresh(url);
           response = await fetch(url, fetchOptions);
+          if (outcome === "refused" && response.status === 401) await endSession();
         } catch {
           // Refresh failed — logout/reload already handled inside attemptTokenRefresh
           return;
@@ -298,15 +312,16 @@ const useHttpStreaming = () => {
       }
 
       if (!response.ok) {
-        try {
-          onError(traceId, {
-            status: response.status,
-            ...(await response.json()),
-          });
-          return;
-        } catch (e) {
-          throw response;
-        }
+        const body = await response.json().catch(() => NOT_JSON);
+        // A cancel aborts the body read; a dropped trace owes no toast and no error.
+        if (!traceMap.value[traceId]) return;
+        // Native fetch skips the axios interceptor, so the shared outage toast is raised here.
+        if (isAuthzOutage(response.status, response.headers?.get("x-o2-authz"), body))
+          notifyAuthzUnavailable();
+        if (body === NOT_JSON) throw response;
+        // A PromQL body carries its own `status: "error"`, which must not hide the HTTP status.
+        onError(traceId, { ...body, status: response.status });
+        return;
       }
 
       // Set up worker for stream processing
@@ -322,9 +337,6 @@ const useHttpStreaming = () => {
             case "search_response_hits":
               onData(eventTraceId, "search_response_hits", data);
               break;
-            case "pattern_extraction_result":
-              onData(eventTraceId, "pattern_extraction_result", data);
-              break;
             case "promql_response":
               onData(eventTraceId, "promql_response", data);
               break;
@@ -338,7 +350,7 @@ const useHttpStreaming = () => {
               onError(eventTraceId, data);
               break;
             case "end":
-              onData(eventTraceId, "end", "end");
+              onEnd(eventTraceId, data?.partial === true);
               break;
           }
         };
@@ -594,13 +606,6 @@ const useHttpStreaming = () => {
     };
   };
 
-  const convertToPatternResult = (type: string, data: any) => {
-    return {
-      type: "pattern_extraction_result",
-      content: data,
-    };
-  };
-
   const convertToPromQLResponse = (traceId: string, response: any) => {
     // Backend sends: PromqlResponse { data: QueryResult { result_type, result } }
     // We need to extract the QueryResult and return it in a format compatible with the old API
@@ -626,7 +631,6 @@ const useHttpStreaming = () => {
   const wsMapper = {
     search_response_metadata: convertToWsResponse,
     search_response_hits: convertToWsResponse,
-    pattern_extraction_result: convertToPatternResult,
     promql_response: convertToPromQLResponse,
     promql_metadata: convertToPromQLMetadata,
     progress: convertToWsEventProgress,
@@ -641,6 +645,7 @@ const useHttpStreaming = () => {
     closeStream,
     resetAuthToken,
     onData,
+    onEnd,
     abortControllers,
     traceMap,
     activeStreamId,

@@ -959,15 +959,16 @@ pub fn update_channels(channels: &[Channel]) -> Vec<Channel> {
         .collect()
 }
 
-/// The channel set a downgraded firing is notified on: SMS, voice and Slack dropped, order kept.
-/// [pure]
+/// A downgraded firing's channels: SMS, voice, Slack and push dropped, order kept. [pure]
 pub fn quieter_channels(channels: &[Channel]) -> Vec<Channel> {
     channels
         .iter()
         .copied()
         .filter(|c| match c {
             Channel::Email | Channel::Webhook => true,
-            Channel::Sms | Channel::Voice | Channel::Slack => false,
+            Channel::Sms | Channel::Voice | Channel::Slack | Channel::Push | Channel::Unknown => {
+                false
+            }
         })
         .collect()
 }
@@ -1069,7 +1070,13 @@ pub fn verdict_lines(analysis: &AnalysisState, decision: &SeverityDecision) -> V
 /// update — which is why the update is ledger-deduped and the edit is not.
 pub fn updates_in_place(channel: Channel) -> bool {
     match channel {
-        Channel::Email | Channel::Webhook | Channel::Sms | Channel::Voice | Channel::Slack => false,
+        Channel::Email
+        | Channel::Webhook
+        | Channel::Sms
+        | Channel::Voice
+        | Channel::Slack
+        | Channel::Push
+        | Channel::Unknown => false,
     }
 }
 
@@ -2796,6 +2803,7 @@ mod tests {
             "t",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         for (priority, factor) in [(P2, 3), (P3, 10)] {
             let first_escalation = policy
@@ -3181,6 +3189,7 @@ mod tests {
             (vec![Channel::Sms], vec![]),
             (vec![Channel::Voice], vec![]),
             (vec![Channel::Slack], vec![]),
+            (vec![Channel::Push], vec![]),
             (vec![Channel::Webhook], vec![Channel::Webhook]),
             (
                 vec![
@@ -3540,7 +3549,9 @@ mod tests {
         let unchanged = SeverityDecision::Unchanged { current: P3 };
         let lines = verdict_lines(&state, &unchanged);
         assert!(
-            lines.contains(&"· [1] PromQL · prom_checkout · orders pool at 100/100".to_string()),
+            lines
+                .iter()
+                .any(|i| i == "· [1] PromQL · prom_checkout · orders pool at 100/100"),
             "{lines:?}"
         );
         assert!(lines.iter().all(|l| !l.contains("http")), "{lines:?}");

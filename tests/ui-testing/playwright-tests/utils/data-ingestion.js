@@ -2,6 +2,7 @@ const testLogger = require('./test-logger.js');
 const logsdata = require("../../../test-data/logs_data.json");
 const { getAuthHeaders, getOrgIdentifier } = require('./cloud-auth.js');
 const { ingestBase } = require('./ingest-url.js');
+const { ingestWithRetry } = require('./ingest-retry.js');
 
 // Rows are stamped at ingest, so a 5-min refresh keeps them inside every 15-min test window.
 const SHARED_STREAM = 'e2e_automate';
@@ -109,10 +110,10 @@ async function ingestCustomData(page, streamName, data) {
 
   try {
     // Use Playwright's request API to keep credentials in Node.js context
-    const response = await page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
+    const response = await ingestWithRetry(() => page.request.post(`${ingestBase(baseUrl)}/api/${orgId}/${streamName}/_json`, {
       headers: headers,
       data: data
-    });
+    }), { label: `custom ingest ${streamName}` });
 
     let responseData = null;
     try {
@@ -193,19 +194,15 @@ async function enableLogPatternsExtraction(page, streamName) {
 async function waitForStreamData(page, streamName, expectedMinCount = 1, maxWaitMs = 30000, pollIntervalMs = 2000) {
   const orgId = getOrgIdentifier();
   const headers = getHeaders();
-  const baseUrl = process.env.INGESTION_URL.endsWith('/')
-    ? process.env.INGESTION_URL.slice(0, -1)
-    : process.env.INGESTION_URL;
+  const baseUrl = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, '');
 
   const startTime = Date.now();
-  const endTime = Date.now() * 1000; // microseconds
   const startTimeUs = (Date.now() - 3600000) * 1000; // 1 hour ago in microseconds
 
   const searchPayload = {
     query: {
       sql: `SELECT COUNT(*) as count FROM "${streamName}"`,
       start_time: startTimeUs,
-      end_time: endTime,
       from: 0,
       size: 1
     }
@@ -215,12 +212,14 @@ async function waitForStreamData(page, streamName, expectedMinCount = 1, maxWait
     try {
       const response = await page.request.post(`${baseUrl}/api/${orgId}/_search?type=logs`, {
         headers: headers,
-        data: searchPayload
+        // The window must reach now on each poll, or rows stamped after the first poll never count.
+        data: { query: { ...searchPayload.query, end_time: Date.now() * 1000 } }
       });
 
       if (response.status() === 200) {
         const data = await response.json().catch(() => null);
-        const count = data?.hits?.[0]?.count || data?.total || 0;
+        // total is the number of hits, so a zero count would read as one row.
+        const count = data?.hits?.[0]?.count ?? 0;
 
         if (count >= expectedMinCount) {
           testLogger.debug('Stream data indexed', { streamName, count, waitedMs: Date.now() - startTime });

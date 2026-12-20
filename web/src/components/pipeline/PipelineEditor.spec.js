@@ -127,6 +127,7 @@ const ODrawerStub = {
       :data-show-close="String(!!showClose)"
     >
       <slot name="header" />
+      <slot name="header-right" />
       <slot />
       <slot name="footer" />
       <button
@@ -282,19 +283,19 @@ describe("PipelineEditor", () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────────────
-  describe("Enterprise gating — locked, not hidden", () => {
+  describe("Enterprise gating — hidden on Open Source", () => {
     // Test env is OSS (isEnterprise=false, isCloud=false, see web/.env) —
-    // neither entitlement applies, so both surfaces below should be locked.
-    it("shows the JSON-editor AI button locked instead of hiding it", () => {
+    // neither entitlement applies, so both surfaces below are omitted.
+    it("renders neither the locked AI button nor the assistant door in the JSON editor", async () => {
       expect(wrapper.vm.aiAccess.allowed).toBe(false);
-      expect(wrapper.vm.jsonEditorAiButtonVisible).toBe(true);
+      expect(wrapper.vm.aiAccess.visible).toBe(false);
+      expect(document.querySelector('[data-test="menu-link-ai-item"]')).toBeNull();
+      expect(document.querySelector('[data-test="ai-entry-json-editor-ask"]')).toBeNull();
     });
 
-    it("adds the Remote Destination node to the palette locked instead of omitting it", () => {
+    it("omits the Remote Destination node from the palette", () => {
       const remoteNode = mockPipelineObj.nodeTypes.find((n) => n.subtype === "remote_stream");
-      expect(remoteNode).toBeTruthy();
-      expect(remoteNode.locked).toBe(true);
-      expect(remoteNode.lockedMessage).toBeTruthy();
+      expect(remoteNode).toBeUndefined();
     });
   });
 

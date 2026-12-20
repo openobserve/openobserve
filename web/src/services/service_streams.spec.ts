@@ -19,11 +19,14 @@ import serviceStreams, {
   correlate,
   getDimensionAnalytics,
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
+  groupsForChips,
   type CorrelationResponse,
   type FieldAlias,
 } from "@/services/service_streams";
 import http from "@/services/http";
 import store from "@/stores";
+import { correlatedByLabel } from "@/plugins/correlation/correlationHeader";
 
 vi.mock("@/services/http", () => ({
   default: vi.fn(() => ({
@@ -163,12 +166,14 @@ describe("service_streams service", () => {
       available_dimensions: { cluster: "prod", namespace: "default" },
     };
 
-    it("calls POST /api/{org}/service_streams/_correlate", () => {
-      correlate(ORG, request);
+    it("calls POST /api/{org}/service_streams/_correlate with the caller's signal", () => {
+      const { signal } = new AbortController();
+      correlate(ORG, request, signal);
 
       expect(mockHttpInstance.post).toHaveBeenCalledWith(
         `/api/${ORG}/service_streams/_correlate`,
         request,
+        { signal },
       );
     });
 
@@ -189,6 +194,7 @@ describe("service_streams service", () => {
       expect(mockHttpInstance.post).toHaveBeenCalledWith(
         `/api/${ORG}/service_streams/_correlate`,
         body,
+        { signal: undefined },
       );
     });
 
@@ -213,6 +219,7 @@ describe("service_streams service", () => {
       expect(mockHttpInstance.post).toHaveBeenCalledWith(
         `/api/${ORG}/service_streams/_correlate`,
         request,
+        { signal: undefined },
       );
     });
   });
@@ -275,6 +282,7 @@ describe("service_streams service", () => {
       expect(mockHttpInstance.post).toHaveBeenCalledWith(
         "/api/acme-corp/service_streams/_correlate",
         req,
+        { signal: undefined },
       );
     });
 
@@ -320,6 +328,131 @@ describe("service_streams service", () => {
       const chips = buildChipDimensionsFromFilters(response, groups);
 
       expect(chips).toEqual({ z_namespace: "prod" });
+    });
+
+    const namespaceGroup = {
+      id: "k8s-namespace",
+      display: "K8s Namespace",
+      fields: ["namespace", "k8s_namespace_name"],
+    };
+    const clusterGroup = {
+      id: "k8s-cluster",
+      display: "K8s Cluster",
+      fields: ["k8s_cluster", "cluster"],
+    };
+    const sharedGroups = [
+      { id: "service-namespace", display: "Service Namespace", fields: ["namespace"] },
+      namespaceGroup,
+      clusterGroup,
+    ] as FieldAlias[];
+    // An earlier custom group lists a raw field spelled like the later group's id.
+    const collidingGroups = [
+      { id: "team", display: "Team", fields: ["namespace", "k8s-namespace"] },
+      namespaceGroup,
+      clusterGroup,
+    ] as FieldAlias[];
+    // An earlier group's id is spelled like a raw field a later group owns.
+    const shadowedGroups = [
+      { id: "team", display: "Team", fields: ["owner_team"] },
+      namespaceGroup,
+      clusterGroup,
+      { id: "org-unit", display: "Org Unit", fields: ["team"] },
+    ] as FieldAlias[];
+    const logFilters = { namespace: "test", cluster: "dev" };
+    const metricStream = {
+      stream_name: "m",
+      stream_type: "metrics",
+      filters: { k8s_namespace_name: "test", k8s_cluster: "dev" },
+    };
+
+    it.each([
+      {
+        name: "a shared field goes to the group the server matched with that value",
+        groups: sharedGroups,
+        matched: { "k8s-namespace": "test" },
+        extra: {},
+        logsFirst: true,
+        expected: { namespace: "K8s Namespace test", k8s_cluster: "K8s Cluster dev" },
+      },
+      {
+        name: "the matched group wins whatever the response order",
+        groups: sharedGroups,
+        matched: { "k8s-namespace": "test" },
+        extra: {},
+        logsFirst: false,
+        expected: { namespace: "K8s Namespace test", k8s_cluster: "K8s Cluster dev" },
+      },
+      {
+        name: "with no matching value a shared field stays with the first group listing it",
+        groups: sharedGroups,
+        matched: { "k8s-namespace": "other" },
+        extra: {},
+        logsFirst: true,
+        expected: {
+          namespace: "Service Namespace test",
+          k8s_namespace_name: "K8s Namespace test",
+          k8s_cluster: "K8s Cluster dev",
+        },
+      },
+      {
+        name: "a group id spelled like another group's field neither relabels nor overwrites a chip",
+        groups: collidingGroups,
+        matched: { "k8s-namespace": "test" },
+        extra: { "k8s-namespace": "eng" },
+        logsFirst: true,
+        expected: {
+          namespace: "K8s Namespace test",
+          "k8s-namespace": "Team eng",
+          k8s_cluster: "K8s Cluster dev",
+        },
+      },
+      {
+        name: "a raw field spelled like an earlier group's id goes by the group that owns it",
+        groups: shadowedGroups,
+        matched: { "k8s-namespace": "test" },
+        extra: { team: "eng" },
+        logsFirst: true,
+        expected: {
+          namespace: "K8s Namespace test",
+          team: "Org Unit eng",
+          k8s_cluster: "K8s Cluster dev",
+        },
+      },
+      {
+        name: "an alert stream's own scope stays out of the chips",
+        groups: [...sharedGroups, { id: "state", display: "State", fields: ["state"] }],
+        matched: { "k8s-namespace": "test" },
+        extra: {},
+        logsFirst: true,
+        alerted: { state: "idle", k8s_cluster: "dev" },
+        expected: { namespace: "K8s Namespace test", k8s_cluster: "K8s Cluster dev" },
+      },
+    ])("$name", ({ groups, matched, extra, logsFirst, alerted, expected }) => {
+      const metrics = [{ ...metricStream }] as any[];
+      if (alerted)
+        metrics.unshift({
+          stream_name: "cpu",
+          stream_type: "metrics",
+          filters: alerted,
+          alerts: [{ id: "a", name: "cpu", query_type: "promql" }],
+        });
+      const logs = [
+        { stream_name: "l", stream_type: "logs", filters: { ...logFilters, ...extra } },
+      ] as any[];
+      const response = {
+        service_name: "svc",
+        matched_dimensions: matched,
+        additional_dimensions: {},
+        related_streams: logsFirst
+          ? { logs, traces: [], metrics, profiles: [] }
+          : { logs: [], traces: [], metrics: [...metrics, ...logs], profiles: [] },
+      } as CorrelationResponse;
+
+      const readers = groupsForChips(groups, chipDimensionGroups(response, groups));
+      const chips = Object.entries(buildChipDimensionsFromFilters(response, groups)).map(
+        ([key, value]) => [key, `${correlatedByLabel(key, readers)} ${value}`],
+      );
+      expect(Object.fromEntries(chips)).toEqual(expected);
     });
   });
 });

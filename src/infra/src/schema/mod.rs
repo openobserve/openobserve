@@ -36,7 +36,7 @@ use config::{
         time::{BASE_TIME, now_micros},
     },
 };
-use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Schema, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, Field, FieldRef, Metadata, Schema, SchemaRef};
 use serde::Serialize;
 
 use crate::{
@@ -70,6 +70,14 @@ pub const SCHEMA_KEY: &str = "/schema/";
 /// Every metric the service-graph writer derives from trace spans starts with this.
 pub const SERVICE_GRAPH_METRICS_PREFIX: &str = "traces_service_graph_";
 
+/// What a merge did to the stored schema; every ingester merges, so only a change is news.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeChange {
+    Unchanged,
+    Created,
+    Updated,
+}
+
 pub async fn init() -> Result<()> {
     history::init().await?;
     Ok(())
@@ -80,6 +88,18 @@ pub async fn init() -> Result<()> {
 /// exact "is this stream cached" check.
 pub fn get_stream_settings_atomic(key: &str) -> Option<Arc<StreamSettings>> {
     STREAM_SETTINGS_ATOMIC.load().get(key).cloned()
+}
+
+/// Lock-free list of one org's `org/type/name` keys in the settings cache snapshot, every
+/// stream type included.
+pub fn list_stream_settings_keys(org_id: &str) -> Vec<String> {
+    let prefix = format!("{org_id}/");
+    STREAM_SETTINGS_ATOMIC
+        .load()
+        .keys()
+        .filter(|key| key.starts_with(&prefix))
+        .cloned()
+        .collect()
 }
 
 /// Republish the atomic snapshot from the locked map. Called with the write
@@ -489,10 +509,9 @@ pub fn get_stream_setting_fts_fields<T: std::borrow::Borrow<StreamSettings>>(
         Some(settings) => {
             let settings = settings.borrow();
             let mut fields = settings.full_text_search_keys.clone();
+            // older settings may still list them; validation now rejects both
+            fields.retain(|field| field != ORIGINAL_DATA_COL_NAME && field != ALL_VALUES_COL_NAME);
             fields.extend(default_fields);
-            if settings.index_original_data {
-                fields.push(ORIGINAL_DATA_COL_NAME.to_string());
-            }
             if settings.index_all_values {
                 fields.push(ALL_VALUES_COL_NAME.to_string());
             }
@@ -632,6 +651,18 @@ pub async fn merge(
     schema: &Schema,
     min_ts: Option<i64>,
 ) -> Result<Option<(Schema, Vec<Field>)>> {
+    let merged = merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    Ok(merged.map(|(schema, delta, _)| (schema, delta)))
+}
+
+/// [merge], also saying whether it created or changed the stored schema.
+pub async fn merge_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<Option<(Schema, Vec<Field>, MergeChange)>> {
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
         return Ok(None);
@@ -678,7 +709,12 @@ pub async fn merge(
                                 }
                                 inferred_schema.with_metadata(schema_metadata)
                             };
-                            tx.send(Some((inferred_schema.clone(), vec![]))).unwrap();
+                            tx.send(Some((
+                                inferred_schema.clone(),
+                                vec![],
+                                MergeChange::Created,
+                            )))
+                            .unwrap();
                             inferred_schema
                         }])
                         .unwrap()
@@ -703,8 +739,12 @@ pub async fn merge(
                         get_merge_schema_changes(latest_schema, &inferred_schema);
 
                     if !is_schema_changed {
-                        tx.send(Some((latest_schema.clone(), field_datatype_delta)))
-                            .unwrap();
+                        tx.send(Some((
+                            latest_schema.clone(),
+                            field_datatype_delta,
+                            MergeChange::Unchanged,
+                        )))
+                        .unwrap();
                         return Ok(None); // no change, return
                     }
                     let metadata = latest_schema.metadata().clone();
@@ -721,14 +761,29 @@ pub async fn merge(
                     if need_new_version
                         && let Some(start_dt) = start_dt.filter(|start_dt| *start_dt > 0)
                     {
+                        // Latest is the version with the greatest start, so a back-filled change
+                        // must start after the current latest or readers keep the narrower type.
+                        let latest_start =
+                            unwrap_stream_start_dt(latest_schema).unwrap_or_default();
+                        let start_dt = if start_dt > latest_start {
+                            start_dt
+                        } else {
+                            now_micros().max(latest_start.saturating_add(1))
+                        };
                         // update old version end_dt
                         let mut metadata = latest_schema.metadata().clone();
                         metadata.insert("end_dt".to_string(), start_dt.to_string());
                         let prev_schema = vec![latest_schema.clone().with_metadata(metadata)];
                         let mut new_metadata = latest_schema.metadata().clone();
                         new_metadata.insert("start_dt".to_string(), start_dt.to_string());
-                        let new_schema = vec![final_schema.clone().with_metadata(new_metadata)];
-                        tx.send(Some((final_schema, field_datatype_delta))).unwrap();
+                        let final_schema = final_schema.with_metadata(new_metadata);
+                        let new_schema = vec![final_schema.clone()];
+                        tx.send(Some((
+                            final_schema,
+                            field_datatype_delta,
+                            MergeChange::Updated,
+                        )))
+                        .unwrap();
                         Ok(Some((
                             Some(json::to_vec(&prev_schema).unwrap().into()),
                             Some((
@@ -739,8 +794,12 @@ pub async fn merge(
                         )))
                     } else {
                         // just update the latest schema
-                        tx.send(Some((final_schema.clone(), field_datatype_delta)))
-                            .unwrap();
+                        tx.send(Some((
+                            final_schema.clone(),
+                            field_datatype_delta,
+                            MergeChange::Updated,
+                        )))
+                        .unwrap();
                         Ok(Some((
                             Some(json::to_vec(&vec![final_schema]).unwrap().into()),
                             None,
@@ -758,13 +817,26 @@ pub async fn update_setting(
     org_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-    metadata: std::collections::HashMap<String, String>,
+    metadata: impl Into<Metadata>,
 ) -> Result<()> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool> {
+    let metadata = metadata.into();
     let stream_name = stream_name.trim();
     if stream_name.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let key = mk_key(org_id, stream_type, stream_name);
+    let (tx, rx) = tokio::sync::oneshot::channel();
     let db = infra_db::get_db().await;
     db.get_for_update(
         &key.clone(),
@@ -798,6 +870,7 @@ pub async fn update_setting(
                 schema_metadata.insert("start_dt".to_string(), start_dt.to_string());
             }
             let new_schema = vec![latest_schema.with_metadata(schema_metadata)];
+            tx.send(not_exists).ok();
             if not_exists {
                 Ok(Some((
                     None,
@@ -816,8 +889,7 @@ pub async fn update_setting(
         }),
     )
     .await?;
-
-    Ok(())
+    rx.await.map_err(|e| Error::Message(e.to_string()))
 }
 
 pub async fn delete_fields(
@@ -1257,6 +1329,37 @@ mod tests {
         assert!(get_stream_settings_atomic(&key2).is_none());
     }
 
+    #[tokio::test]
+    async fn list_stream_settings_keys_holds_only_one_orgs_keys() {
+        let keys = [
+            "settings_keys_org/logs/a",
+            "settings_keys_org/metrics/b",
+            "settings_keys_org2/logs/c",
+            "settings_keys_orgx/logs/d",
+        ];
+        put_stream_settings_batch(
+            keys.iter()
+                .map(|key| (key.to_string(), Arc::default()))
+                .collect(),
+        )
+        .await;
+        let mut listed = list_stream_settings_keys("settings_keys_org");
+        listed.sort();
+        assert_eq!(
+            listed,
+            ["settings_keys_org/logs/a", "settings_keys_org/metrics/b"]
+        );
+        remove_stream_settings(keys[0]).await;
+        assert_eq!(
+            list_stream_settings_keys("settings_keys_org"),
+            ["settings_keys_org/metrics/b"]
+        );
+        for key in &keys[1..] {
+            remove_stream_settings(key).await;
+        }
+        assert!(list_stream_settings_keys("settings_keys_org").is_empty());
+    }
+
     #[test]
     fn test_get_stream_setting_fts_fields() {
         let schema = Schema::new(vec![Field::new("f.c", DataType::Int32, false)]);
@@ -1410,24 +1513,27 @@ mod tests {
         };
         let fields = get_stream_setting_defined_schema_fields(&Some(settings));
         assert_eq!(fields.len(), 2);
-        assert!(fields.contains(&"field1".to_string()));
-        assert!(fields.contains(&"field2".to_string()));
+        assert!(fields.iter().any(|i| i == "field1"));
+        assert!(fields.iter().any(|i| i == "field2"));
     }
 
     #[test]
     fn test_get_stream_setting_fts_fields_with_settings() {
         // Test with custom FTS fields
         let settings = StreamSettings {
-            full_text_search_keys: vec!["custom_field".to_string()],
-            index_original_data: true,
+            full_text_search_keys: vec![
+                "custom_field".to_string(),
+                ORIGINAL_DATA_COL_NAME.to_string(),
+            ],
+            store_original_data: true,
             index_all_values: true,
             ..Default::default()
         };
 
         let fields = get_stream_setting_fts_fields(&Some(settings));
-        assert!(fields.contains(&"custom_field".to_string()));
-        assert!(fields.contains(&ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(fields.contains(&ALL_VALUES_COL_NAME.to_string()));
+        assert!(fields.iter().any(|i| i == "custom_field"));
+        assert!(!fields.iter().any(|i| i == ORIGINAL_DATA_COL_NAME));
+        assert!(fields.iter().any(|i| i == ALL_VALUES_COL_NAME));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1446,8 +1552,8 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Logs);
-        assert!(fields.contains(&"index_field1".to_string()));
-        assert!(fields.contains(&"index_field2".to_string()));
+        assert!(fields.iter().any(|i| i == "index_field1"));
+        assert!(fields.iter().any(|i| i == "index_field2"));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1466,8 +1572,8 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Metrics);
-        assert!(fields.contains(&"service_name".to_string()));
-        assert!(fields.contains(&"trace_id".to_string()));
+        assert!(fields.iter().any(|i| i == "service_name"));
+        assert!(fields.iter().any(|i| i == "trace_id"));
     }
 
     #[test]
@@ -1483,7 +1589,7 @@ mod tests {
             ..Default::default()
         };
         let fields = get_stream_setting_bloom_filter_fields(&Some(settings));
-        assert!(fields.contains(&"bloom_field".to_string()));
+        assert!(fields.iter().any(|i| i == "bloom_field"));
 
         // Verify no duplicates
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
@@ -1515,11 +1621,11 @@ mod tests {
         };
 
         let fields = get_stream_setting_index_fields(&Some(settings.clone()), StreamType::Logs);
-        assert!(fields.contains(&"index_field".to_string()));
-        assert!(fields.contains(&"svc".to_string()));
-        assert!(!fields.contains(&"fts".to_string()));
-        assert!(!fields.contains(&"pk".to_string()));
-        assert!(!fields.contains(&TIMESTAMP_COL_NAME.to_string()));
+        assert!(fields.iter().any(|i| i == "index_field"));
+        assert!(fields.iter().any(|i| i == "svc"));
+        assert!(!fields.iter().any(|i| i == "fts"));
+        assert!(!fields.iter().any(|i| i == "pk"));
+        assert!(!fields.iter().any(|i| i == TIMESTAMP_COL_NAME));
         let unique_count = fields.iter().collect::<hashbrown::HashSet<_>>().len();
         assert_eq!(unique_count, fields.len());
 
@@ -1529,8 +1635,8 @@ mod tests {
             ..settings
         };
         let fields = get_stream_setting_index_fields(&Some(settings), StreamType::Logs);
-        assert!(fields.contains(&"index_field".to_string()));
-        assert!(!fields.contains(&"svc".to_string()));
+        assert!(fields.iter().any(|i| i == "index_field"));
+        assert!(!fields.iter().any(|i| i == "svc"));
     }
 
     #[test]

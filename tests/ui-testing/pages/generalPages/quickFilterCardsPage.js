@@ -47,6 +47,17 @@ export class QuickFilterCardsPage {
     await expect(this.card('alerts', 'firing')).toBeVisible({ timeout: 30000 });
   }
 
+  /** Open the legacy `/alerts/firing` bookmark, which must redirect into the list. */
+  async gotoLegacyFiringBookmark() {
+    await this.page.goto(`/web/alerts/firing?org_identifier=${ORG()}`);
+    await expect(this.card('alerts', 'firing')).toBeVisible({ timeout: 30000 });
+  }
+
+  /** Narrow the alert list to names containing `text`, in whichever folder scope the list is in. */
+  async searchAlerts(text) {
+    await this.page.locator('[data-test="alert-list-search-input-field"]').fill(text);
+  }
+
   async expectAlertsNoFiringEmptyState() {
     await expect(this.page.locator('[data-test="alert-list-empty-no-firing"]')).toBeVisible({ timeout: 30000 });
   }

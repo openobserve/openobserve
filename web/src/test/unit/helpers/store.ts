@@ -49,7 +49,6 @@ const organizationObj = {
 const store = createStore({
   state: {
     API_ENDPOINT: "http://localhost:5080",
-    isAiChatEnabled: false,
 
     theme: "dark",
     timezone: "UTC",
@@ -63,8 +62,6 @@ const store = createStore({
     savedViewFlag: false,
     savedFunctionDialog: false,
     hiddenMenus: [] as unknown[],
-    allApiLimitsByOrgId: {} as Record<string, unknown>,
-    allRoleLimitsByOrgIdByRole: {} as Record<string, unknown>,
     modulesToDisplay: {} as Record<string, unknown>,
     currentChatTimestamp: null as number | null,
     chatUpdated: false,
@@ -366,17 +363,8 @@ const store = createStore({
     setHiddenMenus(state, payload) {
       state.hiddenMenus = payload;
     },
-    setApiLimitsByOrgId(state, payload) {
-      state.allApiLimitsByOrgId = payload;
-    },
-    setRoleLimitsByOrgIdByRole(state, payload) {
-      state.allRoleLimitsByOrgIdByRole = payload;
-    },
     setModulesToDisplay(state, payload) {
       state.modulesToDisplay = payload;
-    },
-    setIsAiChatEnabled(state, payload) {
-      state.isAiChatEnabled = payload;
     },
     setCurrentChatTimestamp(state, payload) {
       state.currentChatTimestamp = payload;
@@ -618,17 +606,8 @@ const store = createStore({
     setHiddenMenus(context, payload) {
       context.commit("setHiddenMenus", payload);
     },
-    setApiLimitsByOrgId(context, payload) {
-      context.commit("setApiLimitsByOrgId", payload);
-    },
-    setRoleLimitsByOrgIdByRole(context, payload) {
-      context.commit("setRoleLimitsByOrgIdByRole", payload);
-    },
     setModulesToDisplay(context, payload) {
       context.commit("setModulesToDisplay", payload);
-    },
-    setIsAiChatEnabled(context, payload) {
-      context.commit("setIsAiChatEnabled", payload);
     },
     setCurrentChatTimestamp(context, payload) {
       context.commit("setCurrentChatTimestamp", payload);

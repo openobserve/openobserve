@@ -189,7 +189,7 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
   // destructive (delete/danger). No dedicated hover/active token yet, so
   // states are opacity-derived from the one cancel-query-bg color.
   "cancel-query": [
-    "bg-cancel-query-bg text-button-primary-foreground",
+    "bg-cancel-query-bg text-cancel-query-foreground",
     "enabled:hover:opacity-90",
     "enabled:active:opacity-80",
     "focus-visible:ring-3 focus-visible:ring-cancel-query-bg",
@@ -229,6 +229,16 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "enabled:active:opacity-90",
     "focus-visible:ring-3 focus-visible:ring-ai-accent",
     "disabled:opacity-40",
+  ].join(" "),
+  // The v1.2 AI icon button: a soft AI tint at rest, the full AI gradient with a white spark on hover.
+  "ai-subtle": [
+    "group bg-gradient-ai-subtle text-ai-accent border-0",
+    "transition-[background,box-shadow,color] duration-300 ease-in-out",
+    "enabled:hover:bg-gradient-ai enabled:hover:text-white enabled:hover:shadow-md enabled:hover:shadow-ai-accent/35",
+    "dark:text-white dark:shadow-md dark:shadow-ai-accent/20 dark:enabled:hover:shadow-ai-accent/35",
+    "focus-visible:ring-3 focus-visible:ring-ai-accent",
+    "[&_[data-test=assistant-spark]]:transition-[filter] enabled:hover:[&_[data-test=assistant-spark]]:brightness-0 enabled:hover:[&_[data-test=assistant-spark]]:invert",
+    "disabled:opacity-50",
   ].join(" "),
   // On-dark primary — white background with primary color text, for use on dark gradient panels
   "on-dark-primary": [
@@ -303,6 +313,13 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "enabled:hover:opacity-80",
     "focus-visible:ring-3 focus-visible:ring-button-outline-hover-border",
   ].join(" "),
+  // phrase: words in a sentence that open what they describe; the hover fill is the only affordance.
+  phrase: [
+    "bg-transparent border-0 text-inherit font-normal text-start rounded-default",
+    "inline! h-auto! px-0.5! py-0! -mx-0.5! align-baseline whitespace-normal!",
+    "enabled:hover:bg-button-ghost-hover-bg",
+    "focus-visible:ring-3 focus-visible:ring-button-ghost-focus-ring",
+  ].join(" "),
   // outline-primary: Subtle primary bg + primary text + primary border — always visually highlighted.
   // Use for edition/tier badges that must stand out without being a heavy CTA.
   "outline-primary": [
@@ -310,6 +327,13 @@ const variantClasses: Record<NonNullable<ButtonProps["variant"]>, string> = {
     "enabled:hover:bg-button-ghost-primary-active-bg enabled:hover:border-button-outline-hover-border",
     "enabled:active:bg-button-ghost-primary-active-bg",
     "focus-visible:ring-3 focus-visible:ring-button-ghost-primary-focus-ring",
+    "disabled:opacity-50",
+  ].join(" "),
+  // field: a button that opens a search or picker.
+  field: [
+    "bg-input-bg text-text-secondary border border-border-default",
+    "enabled:hover:border-input-border",
+    "focus-visible:border-input-border-focus focus-visible:ring-[0.0625rem] focus-visible:ring-focus-ring-accent",
     "disabled:opacity-50",
   ].join(" "),
   // dashed: "add tile" — transparent bg, dashed muted border + muted icon/text.
@@ -417,6 +441,7 @@ const disabledVariantClasses: Record<NonNullable<ButtonProps["variant"]>, string
   "sidebar-button": "bg-button-primary-disabled text-button-primary-foreground",
   "sidebar-toggle": "opacity-50",
   "ai-gradient": "opacity-40",
+  "ai-subtle": "opacity-50",
   "on-dark-primary": "opacity-50",
   "on-dark-ghost": "opacity-50",
   "preview-slack": "opacity-60",
@@ -427,7 +452,9 @@ const disabledVariantClasses: Record<NonNullable<ButtonProps["variant"]>, string
   "webinar-dismiss": "opacity-60",
   "banner-dismiss": "opacity-60",
   link: "opacity-60",
+  phrase: "opacity-60",
   "outline-primary": "opacity-50",
+  field: "opacity-50",
   dashed: "opacity-50",
   "pricing-chip": "opacity-60",
   "tint-teal": "opacity-60",

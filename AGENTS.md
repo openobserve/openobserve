@@ -20,6 +20,16 @@
     regions that start together can both claim it, so do not use it as a lock.
   - A job gated only on `LOCAL_NODE.is_scheduler()` runs in every region. If it must run in one
     region, it must read the election claim.
+- A querier always leads a search. Code already on a querier calls the local
+  `SearchService::search*`; code on any other node (scheduler jobs included) searches through
+  `grpc_search` / `grpc_search_multi` in `src/search_service/src/grpc_search.rs`, which always pick
+  a Background querier.
+  - An HTTP handler that runs a search needs its route in `QUERIER_ROUTES`
+    (`src/config/src/router.rs`); the router sends any other route to an ingester. Add the route
+    instead of calling `grpc_search` from the handler.
+  - A job or `AgentSearchMode::Partition` request runs by partitions.
+- Search plans on leaders and followers never run with `target_partitions = 1` (the floor is 2),
+  so do not design for it or flag it in review.
 
 ## Build & workflow
 
@@ -77,6 +87,8 @@ Item order inside a file/module, top to bottom (clippy's default grouping):
   lint with the `source-item-ordering = ["module"]` config in clippy.toml. The
   lint is opt-in (too much pre-existing debt to enable repo-wide); hold the code
   you add to this order even though nothing enforces it yet.
+- Authorize multiple streams or objects through `openobserve_core::authz::list` (`authorize_objects`, `readable_streams`).
+  Never loop per-object permission checks over a collection that grows with the org.
 
 ## Comments
 
@@ -116,6 +128,23 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
   everywhere else.
 - Existing columns that break these rules are legacy; do not add new ones next
   to them, and do not migrate them as part of an unrelated change.
+
+## Memory budget
+
+- Node memory is split once at startup by `src/config/src/config/memory/`: a
+  `ZO_MEMORY_BUDGET_PERCENT` budget divided between `MemoryConsumer`s by their
+  `ZO_MEMORY_RATIO_*` values.
+- A new in-memory cache or buffer must register a `MemoryConsumer`, be configured
+  only by a ratio (no byte, MB or entry-count env), and hold its bytes under
+  `memory_budget().quota(..)`. Reject it in review otherwise.
+- Never size memory from `cfg.limit.mem_total` or `sysinfo::get_memory_limit`.
+  clippy `disallowed-methods` blocks `get_memory_limit`; review blocks `mem_total` readers.
+
+## Generated SQL
+
+- Use `approx_distinct(x)`, not `count(DISTINCT x)`, which keeps a hash set per group
+  and can OOM a high-cardinality `GROUP BY` (#17803). Use `count(*)` when rows are
+  already distinct; keep `count(DISTINCT)` only where an exact number is required.
 
 ## Feature-owned internal streams
 
@@ -159,6 +188,8 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
 - PR titles starting with `feat:` require `Design at: #xxx` as the FIRST line
   of the description (enforced by `.github/workflows/feat-design-checker.yml`);
   `fix:`/`chore:`/`test:` PRs skip the check.
+- `.github/workflows/sister-oss-gate-auto-rerun.yml` lists by name the workflows behind
+  main's required checks. When you rename, add or split such a workflow, update that list.
 
 ## Enterprise-gated code
 

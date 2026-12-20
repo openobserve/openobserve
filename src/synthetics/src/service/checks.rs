@@ -262,8 +262,8 @@ pub async fn update_synthetic(
             .unwrap_or_else(|| new_pk.clone());
         let syntype = get_ofga_type("synthetics");
         let foltype = get_ofga_type("synthetic_folder");
-        set_parent_relation(id, &syntype, &new_slug, &foltype).await;
-        remove_parent_relation(id, &syntype, &old_slug, &foltype).await;
+        set_parent_relation(org_id, id, &syntype, &new_slug, &foltype).await;
+        remove_parent_relation(org_id, id, &syntype, &old_slug, &foltype).await;
     }
 
     // Translate stored KSUID PK back to public slug for the API response.
@@ -476,20 +476,22 @@ pub async fn set_synthetic_enabled(org_id: &str, id: &str, enabled: bool) -> any
     Ok(changed)
 }
 
-/// Bulk-deletes a set of synthetics. Drains pending jobs for each check before
-/// removing it, matching the single-delete behaviour.
+/// Bulk-deletes a set of synthetics, draining each check's pending jobs first as the single
+/// delete does; `deleted` gets the removed ids, even when it fails part-way.
 pub async fn delete_synthetics_bulk(
     org_id: &str,
     ids: &[String],
     _folder_id: Option<&str>,
+    deleted: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     let conn = get_orm_client_rw().await;
     let locked = holds_browser_check(conn, org_id, ids).await?;
     let (org, batch) = (org_id.to_owned(), ids.to_vec());
-    let (deleted, outcome) = run_composition_mutation(org_id, locked, async move {
+    let (removed, outcome) = run_composition_mutation(org_id, locked, async move {
         Ok(delete_synthetics_bulk_under_lock(conn, &org, &batch).await)
     })
     .await?;
+    deleted.extend(removed);
 
     // Hoisted so the loop does not re-read the config per id.
     #[cfg(feature = "enterprise")]
@@ -497,7 +499,7 @@ pub async fn delete_synthetics_bulk(
         .super_cluster
         .enabled;
     let ofga = ofga_enabled();
-    for id in &deleted {
+    for id in deleted.iter() {
         #[cfg(feature = "enterprise")]
         if replicate {
             o2_enterprise::enterprise::super_cluster::queue::synthetics_check_delete(org_id, id)
@@ -604,8 +606,8 @@ pub async fn move_synthetics(
                     .await
                     .unwrap_or(None)
                     .unwrap_or_else(|| old_pk.clone());
-                set_parent_relation(id, &syntype, &dst_slug, &foltype).await;
-                remove_parent_relation(id, &syntype, old_slug.as_str(), &foltype).await;
+                set_parent_relation(org_id, id, &syntype, &dst_slug, &foltype).await;
+                remove_parent_relation(org_id, id, &syntype, old_slug.as_str(), &foltype).await;
             }
         }
     }
@@ -1231,12 +1233,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_parent_save_racing_a_child_delete_cannot_commit_a_dangling_reference() {
+        // The save reads the write-only marker from `kv_store` through the global connection.
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
         race_parent_save_against_child_delete("org-t1-save-first", true).await;
         race_parent_save_against_child_delete("org-t1-delete-first", false).await;
     }
 
     async fn race_parent_save_against_child_delete(org: &str, save_polled_first: bool) {
+        use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_jobs().await;
+        // Another test can latch the shared global DB; the write-only save then reads `db` too.
+        let backend = db.get_database_backend();
+        db.execute(backend.build(
+            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
+        ))
+        .await
+        .unwrap();
         let nav = serde_json::json!({ "id": "s0", "action": "navigate", "url": "https://x" });
         synthetics_checks::create(
             &db,

@@ -22,11 +22,17 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use config::meta::alerts::ack::{
-    AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
-    ProblemAckRequest, UnackRequest, UnackResponse,
+use config::meta::{
+    alerts::ack::{
+        AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
+        ProblemAckRequest, UnackRequest, UnackResponse,
+    },
+    audit::{AuditChange, ChangeAction, ObjectType},
 };
-use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
+use openobserve_api_common::{
+    auth::{delegation::DelegatedCaller, mobile::MobileCaller},
+    extractors::Headers,
+};
 use openobserve_core::{
     alerts::ack::{self, AckError, Act, Groups, Problem, Verb},
     auth::UserEmail,
@@ -60,7 +66,7 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, request::secur
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Acknowledge an alert's current firing", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Acknowledge an alert's current firing", "category": "alerts"}))
     )
 )]
 pub async fn ack_alert(
@@ -75,7 +81,7 @@ pub async fn ack_alert(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     let groups = if req.all_groups {
         Groups::All
     } else {
@@ -121,7 +127,7 @@ pub async fn ack_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Remove the acknowledgement of an alert's firing", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Remove the acknowledgement of an alert's firing", "category": "alerts"}))
     )
 )]
 pub async fn unack_alert(
@@ -136,7 +142,7 @@ pub async fn unack_alert(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     let groups = Groups::One {
         group_key: req.group_key,
         firing_started_at: req.firing_started_at,
@@ -172,7 +178,7 @@ pub async fn unack_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn ack_incident(
@@ -192,7 +198,7 @@ pub async fn ack_incident(
         Ok(false) => Verb::Acknowledge,
         Err(resp) => return resp,
     };
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     incident_verb(org_id, incident_id, &user_email.user_id, verb, source).await
 }
 
@@ -219,7 +225,7 @@ pub async fn ack_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn unack_incident(
@@ -233,7 +239,7 @@ pub async fn unack_incident(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     incident_verb(
         org_id,
         incident_id,
@@ -267,7 +273,7 @@ pub async fn unack_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "List an alert's acknowledgements in force", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List an alert's acknowledgements in force", "category": "alerts"}))
     )
 )]
 pub async fn list_alert_acks(
@@ -290,8 +296,15 @@ pub async fn list_alert_acks(
     }
 }
 
-/// `slack` for a `slack_action` token, `ui` for the web's session cookie, `api` otherwise.
-pub(crate) fn ack_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> AckSource {
+/// `mobile` for the app, `slack` for a `slack_action` token, `ui` for the web's cookie, else `api`.
+pub(crate) fn ack_source(
+    delegated: Option<&DelegatedCaller>,
+    app: Option<&MobileCaller>,
+    headers: &HeaderMap,
+) -> AckSource {
+    if app.is_some() {
+        return AckSource::Mobile;
+    }
     if let Some(caller) = delegated {
         // An assistant token is an agent turn, not a Slack button press.
         return if caller.is_slack_action() {
@@ -326,8 +339,34 @@ pub(crate) async fn act_on(
         return error_response(e);
     }
     match act(problem, actor, verb, source).await {
-        Ok(body) => MetaHttpResponse::json(body),
+        Ok(body) => {
+            let changed = body.get("changed").and_then(serde_json::Value::as_bool);
+            let change = ack_change(problem, verb).if_changed(changed.unwrap_or(true));
+            change.attach(MetaHttpResponse::json(body))
+        }
         Err(e) => error_response(e),
+    }
+}
+
+/// The change an ack verb makes, on the incident when the problem is one, else on the alert.
+pub(crate) fn ack_change(problem: &Problem, verb: Verb) -> AuditChange {
+    let action = match verb {
+        Verb::Acknowledge | Verb::TakeOver => ChangeAction::Ack,
+        Verb::Unack | Verb::HandOff => ChangeAction::Update,
+        Verb::Resolve => ChangeAction::Resolve,
+    };
+    let (object_type, object_id) = problem_object(problem);
+    AuditChange::acted(object_type, object_id, action)
+}
+
+/// The audit object a problem's change rows name: its incident, alert or composite alert.
+pub(crate) fn problem_object(problem: &Problem) -> (ObjectType, &str) {
+    match problem {
+        Problem::Incident { incident_id, .. } => (ObjectType::Incident, incident_id),
+        Problem::Firing { target, .. } if target.composite => {
+            (ObjectType::CompositeAlert, &target.alert_id)
+        }
+        Problem::Firing { target, .. } => (ObjectType::Alert, &target.alert_id),
     }
 }
 
@@ -398,6 +437,10 @@ pub(crate) fn error_response(e: AckError) -> Response {
         AckError::Refused(refusal) => (StatusCode::FORBIDDEN, Json(refusal)).into_response(),
         AckError::Conflict(conflict) => (StatusCode::CONFLICT, Json(conflict)).into_response(),
         AckError::Internal(message) => MetaHttpResponse::internal_error(message),
+        AckError::Unavailable(e) => openobserve_core::authz::unavailable::unavailable_response(
+            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+            e,
+        ),
     }
 }
 
@@ -430,26 +473,43 @@ mod tests {
     #[test]
     fn the_source_is_slack_for_a_slack_action_caller_ui_for_a_session_and_api_otherwise() {
         let headers = session();
-        assert_eq!(ack_source(None, &HeaderMap::new()), AckSource::Api);
-        assert_eq!(ack_source(None, &headers), AckSource::Ui);
+        assert_eq!(ack_source(None, None, &HeaderMap::new()), AckSource::Api);
+        assert_eq!(ack_source(None, None, &headers), AckSource::Ui);
         let slack = caller(SCOPE_SLACK_ACTION);
-        assert_eq!(ack_source(Some(&slack), &headers), AckSource::Slack);
+        assert_eq!(ack_source(Some(&slack), None, &headers), AckSource::Slack);
         let mut other = HeaderMap::new();
         other.insert(
             header::COOKIE,
             HeaderValue::from_static("not_auth_tokens=1"),
         );
-        assert_eq!(ack_source(None, &other), AckSource::Api);
+        assert_eq!(ack_source(None, None, &other), AckSource::Api);
+    }
+
+    /// A4-R13: the app's `o2m.` caller is `mobile`, whatever else the request carries.
+    #[test]
+    fn the_source_is_mobile_for_the_app() {
+        let app = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        assert_eq!(
+            ack_source(None, Some(&app), &HeaderMap::new()),
+            AckSource::Mobile
+        );
+        assert_eq!(ack_source(None, Some(&app), &session()), AckSource::Mobile);
     }
 
     #[test]
     fn an_assistant_delegated_caller_is_api_not_slack() {
         let assistant = caller(SCOPE_ASSISTANT);
         assert_eq!(
-            ack_source(Some(&assistant), &HeaderMap::new()),
+            ack_source(Some(&assistant), None, &HeaderMap::new()),
             AckSource::Api
         );
-        assert_eq!(ack_source(Some(&assistant), &session()), AckSource::Api);
+        assert_eq!(
+            ack_source(Some(&assistant), None, &session()),
+            AckSource::Api
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -461,18 +521,47 @@ mod tests {
         let none = HeaderMap::new();
         let slack = caller(SCOPE_SLACK_ACTION);
         assert_eq!(
-            source_of(ack_source(Some(&slack), &none)),
+            source_of(ack_source(Some(&slack), None, &none)),
             MuteSource::Slack
         );
         let assistant = caller(SCOPE_ASSISTANT);
         assert_eq!(
-            source_of(ack_source(Some(&assistant), &none)),
+            source_of(ack_source(Some(&assistant), None, &none)),
             MuteSource::Api
         );
         assert_eq!(
-            source_of(ack_source(None, &session())),
+            source_of(ack_source(None, None, &session())),
             MuteSource::Openobserve
         );
+    }
+
+    #[test]
+    fn a_problem_names_its_incident_alert_or_composite_alert() {
+        let firing = |composite| Problem::Firing {
+            target: ack::AckTarget {
+                org_id: "acme".to_string(),
+                alert_id: "a1".to_string(),
+                name: "cpu".to_string(),
+                folder_id: "default".to_string(),
+                multi_alert: false,
+                composite,
+                silence_micros: 0,
+                evaluates_through_silence: false,
+            },
+            groups: Groups::All,
+        };
+        let incident = Problem::Incident {
+            org_id: "acme".to_string(),
+            incident_id: "i1".to_string(),
+        };
+        let cases = [
+            (firing(false), (ObjectType::Alert, "a1")),
+            (firing(true), (ObjectType::CompositeAlert, "a1")),
+            (incident, (ObjectType::Incident, "i1")),
+        ];
+        for (problem, want) in cases {
+            assert_eq!(problem_object(&problem), want);
+        }
     }
 
     #[test]
@@ -497,7 +586,7 @@ mod tests {
         use config::meta::{alerts::alert::Alert, folder::Folder};
         use svix_ksuid::{Ksuid, KsuidLike};
 
-        let org = format!("acks_{}", config::ider::uuid());
+        let org = format!("acks_{}", config::ider::ksuid());
         let id = Ksuid::new(None, None);
         let mut alert = Alert::default();
         alert.id = Some(id);
@@ -509,10 +598,10 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &id.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         let stranger = Headers(UserEmail {
-            user_id: format!("{}@example.com", config::ider::uuid()),
+            user_id: format!("{}@example.com", config::ider::ksuid()),
         });
         let resp = list_alert_acks(Path((org, id.to_string())), stranger).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);

@@ -68,8 +68,8 @@ export class SearchHistoryPage {
   }
 
   /** Expands the row for the given query and re-applies it on the logs page. */
-  async reApplyQuery(sqlFragment) {
-    const row = await this.waitForQueryRow(sqlFragment);
+  async reApplyQuery(sqlFragment, waitOptions = {}) {
+    const row = await this.waitForQueryRow(sqlFragment, waitOptions);
 
     // The table expands on row click (expand-on-row-click), which reveals Go to Logs.
     await row.click();

@@ -160,7 +160,8 @@ export function rcaHypothesisGroupTitle(id: RcaHypothesisGroupId, live: boolean)
 }
 
 const STATUS_LABEL: Record<RcaHypothesisStatus, I18nKey> = {
-  root_cause: "alerts.incidents.rcaSummary.status.rootCause",
+  // "Root cause" is the callout's own words; a hypothesis tag says it was confirmed.
+  root_cause: "alerts.incidents.rcaSummary.marker.confirmed",
   contributing: "alerts.incidents.rcaSummary.status.contributing",
   symptom: "alerts.incidents.rcaSummary.status.symptom",
   ruled_out: "alerts.incidents.rcaSummary.status.ruledOut",
@@ -182,14 +183,15 @@ export function rcaHypothesisStatusLabel(
 ): I18nText {
   const confirmed = outcome === "root_cause_identified" || outcome === "multiple_root_causes";
   if (status === "root_cause" && !confirmed) {
-    return gt("alerts.incidents.rcaSummary.status.rootCauseNotConfirmed");
+    return gt("alerts.incidents.rcaSummary.status.likely");
   }
   return rcaHypothesisStatusWord(status);
 }
 
 /** Pill tone of a hypothesis status (redesign `HT`). */
 export const RCA_HYPOTHESIS_TONE: Record<RcaHypothesisStatus, RcaPillTone> = {
-  root_cause: "strong",
+  // A confirmed cause reads as a green tag; the accent fill stays for decisive evidence.
+  root_cause: "ok",
   contributing: "warn",
   likely: "warn",
   symptom: "neutral",
@@ -283,12 +285,22 @@ export function rcaUtcRange(startUs?: number, endUs?: number): I18nText {
   });
 }
 
-/** "Logs · checkout_api": the one-line title of an evidence entry. */
+const rcaObservation = (entry: RcaEvidenceEntry): string | undefined =>
+  entry.citations.find((citation) => citation.observation)?.observation;
+
 /** The claim an entry supports, else its source and result. */
 export const rcaEvidenceClaim = (entry: RcaEvidenceEntry): string =>
-  entry.citations.find((citation) => citation.observation)?.observation ??
-  `${rcaEvidenceTitle(entry)} · ${entry.result_summary}`;
+  rcaObservation(entry) ?? `${rcaEvidenceTitle(entry)} · ${entry.result_summary}`;
 
+/** A trail step leads with what was found and names its source below; with no claim, the source leads its result. */
+export const rcaEvidenceStep = (entry: RcaEvidenceEntry): { title: I18nText; detail: I18nText } => {
+  const observation = rcaObservation(entry);
+  return observation
+    ? { title: raw(observation), detail: rcaEvidenceTitle(entry) }
+    : { title: rcaEvidenceTitle(entry), detail: raw(entry.result_summary) };
+};
+
+/** "Logs · checkout_api": the one-line title of an evidence entry. */
 export function rcaEvidenceTitle(entry: RcaEvidenceEntry): I18nText {
   const target = rcaSignalLabel(entry.target);
   return entry.link.streams.length > 0

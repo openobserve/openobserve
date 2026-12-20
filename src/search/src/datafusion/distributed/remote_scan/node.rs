@@ -15,13 +15,12 @@
 
 use std::sync::Arc;
 
-use config::{
-    datafusion::request::{FlightSearchRequest, Request},
-    meta::{cluster::NodeInfo, sql::TableReferenceExt},
-};
+use config::meta::{cluster::NodeInfo, sql::TableReferenceExt};
 use datafusion::common::TableReference;
 use hashbrown::HashMap;
 use proto::cluster_rpc::{IndexInfo, KvItem, QueryIdentifier, SearchInfo, SuperClusterInfo};
+
+use crate::datafusion::request::{FlightSearchRequest, Request};
 
 #[derive(Debug, Clone)]
 pub struct RemoteScanNodes {
@@ -31,11 +30,9 @@ pub struct RemoteScanNodes {
     pub equal_keys: HashMap<TableReference, Vec<KvItem>>,
     pub is_leader: bool, // for super cluster
     pub opentelemetry_context: opentelemetry::Context,
-    pub sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
 }
 
 impl RemoteScanNodes {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         req: Request,
         nodes: Vec<Arc<dyn NodeInfo>>,
@@ -43,7 +40,6 @@ impl RemoteScanNodes {
         equal_keys: HashMap<TableReference, Vec<KvItem>>,
         is_leader: bool,
         opentelemetry_context: opentelemetry::Context,
-        sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
     ) -> Self {
         Self {
             req,
@@ -52,7 +48,6 @@ impl RemoteScanNodes {
             equal_keys,
             is_leader,
             opentelemetry_context,
-            sampling_config,
         }
     }
 
@@ -81,7 +76,6 @@ impl RemoteScanNodes {
             use_cache: self.req.use_cache,
             histogram_interval: self.req.histogram_interval,
             is_analyze: false, // set in distribute Analyze
-            sampling_config: self.sampling_config.clone(),
             clear_cache: self.req.overwrite_cache,
         };
 
@@ -106,6 +100,7 @@ impl RemoteScanNodes {
             search_infos,
             index_info,
             super_cluster_info,
+            raw_streams: self.req.raw_streams.to_vec(),
         }
     }
 }
@@ -118,6 +113,7 @@ pub struct RemoteScanNode {
     pub search_infos: SearchInfos,
     pub index_info: IndexInfo,
     pub super_cluster_info: SuperClusterInfo,
+    pub raw_streams: Vec<String>,
 }
 
 impl RemoteScanNode {
@@ -127,6 +123,7 @@ impl RemoteScanNode {
             search_info: self.search_infos.get_search_info(partition), // add is_querier
             index_info: self.index_info.clone(),
             super_cluster_info: self.super_cluster_info.clone(),
+            raw_streams: self.raw_streams.clone(),
         }
     }
 
@@ -167,6 +164,7 @@ impl RemoteScanNode {
             search_infos,
             index_info: request.index_info.clone(),
             super_cluster_info: request.super_cluster_info.clone(),
+            raw_streams: request.raw_streams.clone(),
         }
     }
 }
@@ -181,7 +179,6 @@ pub struct SearchInfos {
     pub use_cache: bool,
     pub histogram_interval: i64,
     pub is_analyze: bool,
-    pub sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
     pub clear_cache: bool,
 }
 
@@ -201,7 +198,6 @@ impl SearchInfos {
             use_cache: self.use_cache,
             histogram_interval: self.histogram_interval,
             is_analyze: self.is_analyze,
-            sampling_config: self.sampling_config.clone(),
             clear_cache: self.clear_cache,
         }
     }
@@ -248,7 +244,6 @@ mod tests {
             HashMap::new(),
             false,
             opentelemetry::Context::new(),
-            None,
         );
         let info = nodes.get_remote_node(&TableReference::from("logs"));
         assert_eq!(info.search_infos.start_time, 1_700_000_017_000_000);
@@ -269,7 +264,6 @@ mod tests {
                 HashMap::new(),
                 false,
                 opentelemetry::Context::new(),
-                None,
             );
             let info = nodes.get_remote_node(&TableReference::from("logs"));
             assert_eq!(info.index_info.use_index, use_index);
@@ -341,5 +335,43 @@ mod tests {
         assert_eq!(info.timeout, 30);
         assert!(info.use_cache);
         assert_eq!(info.histogram_interval, 60);
+    }
+
+    #[test]
+    fn raw_streams_reach_every_follower_request() {
+        let mut req = Request::default();
+        req.raw_streams
+            .insert(config::meta::stream::StreamType::Logs, "app");
+        let nodes = RemoteScanNodes::new(
+            req,
+            vec![],
+            HashMap::new(),
+            HashMap::new(),
+            false,
+            opentelemetry::Context::new(),
+        );
+        let node = nodes.get_remote_node(&TableReference::from("app"));
+        assert_eq!(node.get_flight_search_request(0).raw_streams, ["logs/app"]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_follower_region_leader_passes_raw_streams_on_unchanged() {
+        let mut node = RemoteScanNode {
+            raw_streams: vec!["logs/app".to_string()],
+            ..Default::default()
+        };
+        node.search_infos.file_id_list = vec![vec![]];
+        let request = node.get_flight_search_request(0);
+        let region = RemoteScanNode::from_flight_search_request(
+            &request,
+            SearchInfos::default(),
+            vec![],
+            opentelemetry::Context::new(),
+        );
+        assert_eq!(
+            region.get_flight_search_request(0).raw_streams,
+            ["logs/app"]
+        );
     }
 }

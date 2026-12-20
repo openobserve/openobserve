@@ -15,17 +15,20 @@
 
 import { ref, computed, watch, nextTick, onBeforeMount, onUnmounted } from "vue";
 import { toZonedTime } from "date-fns-tz";
-import type { I18nText, TranslateFn } from "@/types/i18n";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import { streamTypeFeature } from "@/utils/featureGate";
 import { getAllDashboardsByFolderId, getDashboard, getFoldersList } from "@/utils/commons";
-import { b64EncodeUnicode, escapeSingleQuotes } from "@/utils/zincutils";
+import { b64EncodeUnicode } from "@/utils/zincutils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUtils";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
 import {
   formatDateVariable,
   normalizeVariableSyntax,
+  replaceSqlVariablePlaceholders,
   replaceVariablePlaceholders,
+  type VariablePlaceholder,
 } from "@/utils/dashboard/variables/variablesUtils";
 import searchService from "@/services/search";
 import { isCrossLinkingEnabledForStream, supportsResultSchema } from "@/utils/crossLinking";
@@ -37,17 +40,55 @@ import {
   maxParenDepth,
   SQL_PARSE_MAX_DEPTH,
   stripWherePredicate,
+  topLevelWherePredicate,
 } from "@/utils/query/sqlComplexity";
 import { isExemplarSeriesId } from "@/utils/dashboard/exemplars/applyExemplarSeries";
 import {
-  stateTimelineBreakdownColumn,
   stateTimelineDrilldownSeries,
   stateTimelineSourceRecord,
 } from "@/utils/dashboard/convertStateTimelineData";
 import { isFlowChart, isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
+import {
+  NULL_BREAKDOWN_VALUE,
+  OTHERS_BREAKDOWN_VALUE,
+  categoryAxisLabel,
+} from "@/utils/dashboard/sqlProcessData";
 import { boxplotDrilldownSeries, boxplotDrilldownTime } from "@/utils/dashboard/convertBoxplotData";
 import { barGaugeDrilldownSeries } from "@/utils/dashboard/convertBarGaugeData";
 import { hostmapDrilldownSeries, hostmapEntityColumn } from "@/utils/dashboard/convertHostmapData";
+import {
+  filtersSummary,
+  filtersWhere,
+  correlationConfigured,
+  isHorizontalBarChart,
+  funnelStageQuery,
+  isPathChart,
+  isTimeXField,
+  logsAvailability,
+  metricsAvailability,
+  pointFamily,
+  pointGroupScope,
+  promqlMetricName,
+  promqlPointWindow,
+  sliceBounds,
+  tracesAvailability,
+  treeOpensPointMenu,
+  type FieldFilter,
+  type PointClick,
+  type PointExplore,
+  type PointExploreItem,
+  type PointFamily,
+  type PointTarget,
+} from "@/utils/dashboard/chartPointExplore";
+import type {
+  CorrelationResult,
+  TelemetryContext,
+  TelemetryType,
+} from "@/utils/telemetryCorrelation";
+import type { RelatedTelemetryOptions } from "@/composables/useServiceCorrelation";
+import type { CorrelationResponse, FieldAlias } from "@/services/service_streams";
+import { placeNoteText, placeScope } from "@/plugins/correlation/correlationHeader";
+import config from "@/aws-exports";
 
 // A click on these lands on a named item (slice, bar, tile), not on a named series.
 const NAMED_ITEM_TYPES = ["pie", "donut", "bar-gauge", "treemap", "sunburst", "funnel"];
@@ -55,6 +96,33 @@ const NAMED_ITEM_TYPES = ["pie", "donut", "bar-gauge", "treemap", "sunburst", "f
 interface NamedItemParams {
   name?: string;
   data?: { rawName?: string | null; path?: string[]; rawPath?: (string | null)[] };
+}
+
+interface QuerySource {
+  run: number;
+  panelQuery: number;
+}
+
+interface SeriesQueryRef {
+  originalSeriesName?: string;
+  _queryIndex?: number;
+  _panelQueryIndex?: number;
+}
+
+interface BreakdownField {
+  alias?: string;
+  isDerived?: boolean;
+}
+
+interface SqlColumnRef {
+  type?: string;
+  table?: string | null;
+  column?: string | { expr?: { value?: string } };
+}
+
+interface SqlSelectColumn {
+  as?: string | null;
+  expr?: SqlColumnRef;
 }
 
 export function usePanelDrilldown({
@@ -82,6 +150,10 @@ export function usePanelDrilldown({
   t,
   onExemplarClick,
   hideChartTooltip,
+  findRelatedTelemetry,
+  semanticGroups,
+  allowPointExplore,
+  sqlResultIndex,
 }: {
   panelSchema: any;
   variablesData: any;
@@ -108,6 +180,19 @@ export function usePanelDrilldown({
   t: TranslateFn;
   onExemplarClick?: (params: any) => void | Promise<void>;
   hideChartTooltip?: () => void;
+  findRelatedTelemetry?: (
+    context: TelemetryContext,
+    sourceType: TelemetryType,
+    timeWindowMinutes: number,
+    currentStream: string,
+    window?: { start: number; end: number },
+    options?: RelatedTelemetryOptions,
+  ) => Promise<CorrelationResult | null>;
+  /** Names the kind of place in the note of an answer that fits several. */
+  semanticGroups?: { value: FieldAlias[] };
+  allowPointExplore?: { value: boolean };
+  /** Maps a SQL series' drawn position to its executed result, which hidden queries still occupy. */
+  sqlResultIndex?: (position: number) => number | undefined;
 }) {
   // Cross-linking: store cross-links from result_schema response
   const { getStream } = useStreams(t);
@@ -219,7 +304,7 @@ export function usePanelDrilldown({
         let value = obj[key];
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       }
     }
 
@@ -241,7 +326,7 @@ export function usePanelDrilldown({
         }
 
         // Ensure string values are wrapped in quotes
-        return typeof value === "string" ? `'${escapeSingleQuotes(value)}'` : value;
+        return typeof value === "string" ? `'${escapeSqlLiteral(value)}'` : value;
       },
     );
   };
@@ -273,6 +358,13 @@ export function usePanelDrilldown({
     };
   };
 
+  // A query-numbered series answers to the name its drilldowns were saved against.
+  const clickedMatchName = (params: any) => {
+    const index = params?.seriesIndex;
+    const series = index !== undefined ? panelData.value?.options?.series?.[index] : undefined;
+    return series?._matchName ?? params?.seriesName;
+  };
+
   const seriesDrilldownVariables = (params: any) => {
     const value = Array.isArray(params?.value)
       ? params.value[params.value.length - 1]
@@ -288,7 +380,7 @@ export function usePanelDrilldown({
     return {
       __name: NAMED_ITEM_TYPES.includes(panelSchema.value.type)
         ? drilldownItemName(params)
-        : params?.seriesName,
+        : clickedMatchName(params),
       __value: value,
       __axisValue: params?.value?.[0] ?? drilldownItemName(params),
       // Tiles of the same name sit under different parents, so the path tells them apart.
@@ -332,15 +424,28 @@ export function usePanelDrilldown({
     return offSetValues;
   };
 
-  const getOriginalQueryAndStream = (queryDetails: any, metadata: any) => {
-    const originalQuery = metadata?.value?.queries[0]?.query;
-    const streamName = queryDetails?.queries[0]?.fields?.stream;
+  const getOriginalQueryAndStream = (
+    queryDetails: any,
+    metadata: any,
+    source: QuerySource = { run: 0, panelQuery: 0 },
+  ) => {
+    const originalQuery = metadata?.value?.queries[source.run]?.query;
+    const streamName = queryDetails?.queries[source.panelQuery]?.fields?.stream;
+    const streamType = queryDetails?.queries[source.panelQuery]?.fields?.stream_type;
 
     if (!originalQuery || !streamName) {
       return null;
     }
 
-    return { originalQuery, streamName };
+    return { originalQuery, streamName, streamType };
+  };
+
+  // A merged multi-query series names its run and panel query; trust them only when they agree.
+  const seriesQuerySource = (series: SeriesQueryRef | undefined): QuerySource | null => {
+    const run = series?._queryIndex ?? 0;
+    const panelQuery = series?._panelQueryIndex ?? 0;
+    const runPanelQuery = metadata?.value?.queries?.[run]?.panelQueryIndex ?? run;
+    return runPanelQuery === panelQuery ? { run, panelQuery } : null;
   };
 
   const calculateTimeRange = async (
@@ -363,6 +468,36 @@ export function usePanelDrilldown({
     };
   };
 
+  // The span a click covers: its segment, heatmap column or histogram bucket, else the panel range.
+  const clickedTimeRange = async (params: any) => {
+    const type = panelSchema.value.type;
+    if (isRowTimeline(type)) {
+      const segment = stateTimelineDrilldownSeries(params);
+      return { startTime: segment.__start * 1000, endTime: segment.__end * 1000 };
+    }
+    const columnRange = type === "heatmap" ? heatmapColumnRange(params) : null;
+    if (columnRange) return columnRange;
+    // A host map cell spans the whole panel range; its value[0] is a cell index, not a time.
+    const hoveredTime =
+      type === "heatmap" || type === "hostmap"
+        ? null
+        : type === "boxplot"
+          ? boxplotDrilldownTime(panelSchema.value, panelData?.value?.options, params)
+          : params?.value?.[0];
+    const hoveredTimestamp = hoveredTime
+      ? getUTCTimestampFromZonedTimestamp(hoveredTime, store.state.timezone)
+      : null;
+    return calculateTimeRange(hoveredTimestamp, intervalMicro.value);
+  };
+
+  // A breakdown series keeps its raw breakdown value apart from the name it is drawn with.
+  const clickedSeriesName = (params: any) => {
+    const seriesIndex = params?.seriesIndex;
+    const series =
+      seriesIndex !== undefined ? panelData.value?.options?.series?.[seriesIndex] : undefined;
+    return series ? series.originalSeriesName : params?.seriesName;
+  };
+
   const parseQuery = async (originalQuery: string, parser: any) => {
     try {
       return parser.astify(originalQuery);
@@ -371,17 +506,38 @@ export function usePanelDrilldown({
     }
   };
 
-  const buildWhereClause = (
-    ast: any,
-    breakdownColumn?: string,
-    breakdownValue?: string,
-  ): string => {
+  // Charts that fold NULL into the blank group draw it from both kinds of rows.
+  const breakdownFilter = (column: string, value: string, nullIsBlank: boolean): string => {
+    if (value === NULL_BREAKDOWN_VALUE) return `${column} IS NULL`;
+    if (value === "")
+      return nullIsBlank ? `(${column} = '' OR ${column} IS NULL)` : `${column} = ''`;
+    return `${column} = '${escapeSqlLiteral(String(value))}'`;
+  };
+
+  const columnRefName = (ref: SqlColumnRef | undefined): string | undefined =>
+    typeof ref?.column === "string" ? ref.column : ref?.column?.expr?.value;
+
+  // The breakdown alias names a query output; only one that is a bare stream column can be filtered.
+  const breakdownSourceColumn = (
+    columns: SqlSelectColumn[] | undefined,
+    field: BreakdownField | undefined,
+  ): string | undefined => {
+    if (!field?.alias || field.isDerived) return undefined;
+    const selected = (columns ?? []).find(
+      (column) => (column?.as ?? columnRefName(column?.expr)) === field.alias,
+    );
+    if (selected?.expr?.type !== "column_ref") return undefined;
+    const name = columnRefName(selected.expr);
+    if (!name) return undefined;
+    return selected.expr.table ? `${selected.expr.table}.${name}` : name;
+  };
+
+  const buildWhereClause = (ast: any, breakdownCondition?: string): string => {
     let whereClause = ast?.where
       ? parser.sqlify({ type: "select", where: ast.where }).slice("SELECT".length)
       : "";
 
-    if (breakdownColumn && breakdownValue) {
-      const breakdownCondition = `${breakdownColumn} = '${escapeSingleQuotes(String(breakdownValue))}'`;
+    if (breakdownCondition) {
       whereClause += whereClause ? ` AND ${breakdownCondition}` : ` WHERE ${breakdownCondition}`;
     }
 
@@ -402,6 +558,20 @@ export function usePanelDrilldown({
   const isSelectStar = (ast: any): boolean =>
     Array.isArray(ast?.columns) &&
     ast.columns.some((col: any) => col?.expr?.column === "*" || col?.expr?.type === "star");
+
+  // The SELECT of an executed query, or null when it is not one; its WHERE is never read.
+  const parseSelectColumns = (executedQuery: string): any => {
+    // astify() is exponential in WHERE nesting; only SELECT/FROM are read.
+    const parseTarget = stripWherePredicate(executedQuery);
+    if (maxParenDepth(parseTarget) > SQL_PARSE_MAX_DEPTH) return null;
+    try {
+      const parsed = parser.astify(parseTarget);
+      const ast = Array.isArray(parsed) ? parsed[0] : parsed;
+      return ast?.type === "select" ? ast : null;
+    } catch {
+      return null;
+    }
+  };
 
   const computeCellDrilldownFields = async () => {
     const map = new Map<string, any>();
@@ -425,18 +595,8 @@ export function usePanelDrilldown({
       const streamType = query?.fields?.stream_type;
       if (!executedQuery || !streamName) return;
 
-      // astify() is exponential in WHERE nesting; only SELECT/FROM are read below.
-      const parseTarget = stripWherePredicate(executedQuery);
-      if (maxParenDepth(parseTarget) > SQL_PARSE_MAX_DEPTH) return;
-
-      let parsed: any;
-      try {
-        parsed = parser.astify(parseTarget);
-      } catch {
-        return;
-      }
-      const ast = Array.isArray(parsed) ? parsed[0] : parsed;
-      if (!ast || ast.type !== "select") return;
+      const ast = parseSelectColumns(executedQuery);
+      if (!ast) return;
 
       const isJoin = (ast.from?.length ?? 0) > 1;
 
@@ -506,20 +666,21 @@ export function usePanelDrilldown({
       if (!variablesByName.has(variable.name)) variablesByName.set(variable.name, variable);
     });
 
-    return replaceVariablePlaceholders(query, variablesByName.keys(), ({ name, format }) => {
+    const resolve = ({ name, format, sides }: VariablePlaceholder) => {
       const variable = variablesByName.get(name);
-      const escape = (value: any) => escapeSingleQuotes(String(value));
 
       if (!Array.isArray(variable.value)) {
         const dateText = formatDateVariable(variable, format);
         return dateText !== undefined
-          ? escape(dateText)
+          ? escapeSqlLiteral(String(dateText), sides)
           : variable.value === null
             ? ""
-            : `${escape(variable.value)}`;
+            : escapeSqlLiteral(String(variable.value), sides);
       }
 
-      const singleQuoted = variable.value.map((value: any) => `'${escape(value)}'`).join(",");
+      const singleQuoted = variable.value
+        .map((value: any) => `'${escapeSqlLiteral(String(value))}'`)
+        .join(",");
       switch (format) {
         case "csv":
           return variable.value.join(",");
@@ -532,18 +693,21 @@ export function usePanelDrilldown({
         default:
           return queryType === "sql" ? singleQuoted : variable.value.join("|");
       }
-    });
+    };
+    return queryType === "promql"
+      ? replaceVariablePlaceholders(query, variablesByName.keys(), resolve)
+      : replaceSqlVariablePlaceholders(query, variablesByName.keys(), resolve);
   };
 
   const constructLogsUrl = (
     streamName: string,
     calculatedTimeRange: { startTime: number; endTime: number },
     encodedQuery: string,
-    queryDetails: any,
+    streamType: string,
     currentUrl: string,
   ) => {
     const logsUrl = new URL(currentUrl + "/logs");
-    logsUrl.searchParams.set("stream_type", queryDetails.queries[0]?.fields?.stream_type);
+    logsUrl.searchParams.set("stream_type", streamType);
     logsUrl.searchParams.set("stream", streamName);
     logsUrl.searchParams.set("from", calculatedTimeRange.startTime.toString());
     logsUrl.searchParams.set("to", calculatedTimeRange.endTime.toString());
@@ -647,6 +811,620 @@ export function usePanelDrilldown({
     if (panelSchema.value.type !== "metric" || params?.seriesIndex === undefined) return {};
     const cell = panelData.value?.options?.series?.[params.seriesIndex];
     return cell ? { __name: cell._metricName ?? "", __value: cell._metricRaw ?? "" } : {};
+  };
+
+  // The point menu's View logs / View traces section; null while the menu shows none.
+  const pointExplore = ref<PointExplore | null>(null);
+  // Each click supersedes the correlation lookup of the one before.
+  let pointRequest = 0;
+
+  const pointSeries = (params: any) =>
+    params?.seriesIndex !== undefined
+      ? panelData.value?.options?.series?.[params.seriesIndex]
+      : undefined;
+
+  // A PromQL pie slice or plain h-bar is one series of its own, so its tags sit on the data item.
+  const pointTag = (
+    params: any,
+    key: "_labels" | "_panelQueryIndex" | "_resultIndex" | "_queryIndex",
+  ) => {
+    const item = params?.data;
+    // A PromQL heatmap cell is [column, row, value]; its row names the series it came from.
+    const rows = pointSeries(params)?._rows;
+    if (Array.isArray(rows) && Array.isArray(item)) return rows[item[1]]?.[key];
+    const own = item && typeof item === "object" && !Array.isArray(item) ? item[key] : undefined;
+    return own ?? pointSeries(params)?.[key];
+  };
+
+  // A SQL series' _queryIndex counts drawn results; hidden queries still run, so the host maps it.
+  // A bar gauge draws every query's bars in one series, so each bar carries its own.
+  const sqlSeriesOrigin = (
+    params: any,
+  ): { resultIndex: number; panelQueryIndex: number } | null => {
+    const position = pointTag(params, "_queryIndex");
+    if (panelSchema.value?.queryType === "promql" || typeof position !== "number") return null;
+    const resultIndex = sqlResultIndex ? sqlResultIndex(position) : position;
+    if (resultIndex === undefined) return null;
+    const panelQueryIndex = metadata?.value?.queries?.[resultIndex]?.panelQueryIndex;
+    return { resultIndex, panelQueryIndex: panelQueryIndex ?? resultIndex };
+  };
+
+  // A funnel stage shown as "(empty)" or "(null)" keeps its own value as rawName.
+  const funnelStage = (params: any): string | null =>
+    params?.data && typeof params.data === "object" && "rawName" in params.data
+      ? params.data.rawName
+      : String(params?.name ?? "");
+
+  // A dial drawn as "(null)" or "(empty)" keeps rawName "" for its blank label, a whitespace one its own.
+  const dialLabel = (params: any): unknown => {
+    const rawName = params?.data?.rawName;
+    if (typeof rawName !== "string") return params?.name;
+    if (rawName !== "") return rawName;
+    return params?.name === categoryAxisLabel(null) ? null : "";
+  };
+
+  const clickedLabel = (params: any): unknown => {
+    const type = panelSchema.value?.type;
+    if (type === "funnel") return funnelStage(params);
+    return type === "gauge" || type === "bar-gauge" ? dialLabel(params) : params?.name;
+  };
+
+  const pointQueryIndex = (params: any): number | null => {
+    const queries = panelSchema.value?.queries ?? [];
+    if (panelSchema.value?.type === "funnel") {
+      return funnelStageQuery(panelSchema.value, data.value ?? [], funnelStage(params));
+    }
+    const firstVisible = Math.max(
+      0,
+      queries.findIndex((q: any) => !q?.config?.hide),
+    );
+    // A tile carries no query of its own; treeOpensPointMenu admits only one visible query.
+    if (isPathChart(panelSchema.value?.type)) return firstVisible;
+    const index = sqlSeriesOrigin(params)?.panelQueryIndex ?? pointTag(params, "_panelQueryIndex");
+    // An untagged series is never a hidden query's: those are not drawn.
+    return typeof index === "number" && queries[index] ? index : firstVisible;
+  };
+
+  // A multi-field category chart draws one axis per x and breakdown field, row-aligned by dataIndex.
+  const axisFieldValues = (params: any, query: any): Map<string, unknown> | undefined => {
+    const fields = [...(query?.fields?.x ?? []), ...(query?.fields?.breakdown ?? [])];
+    const options = panelData.value?.options;
+    const axes = isHorizontalBarChart(panelSchema.value?.type) ? options?.yAxis : options?.xAxis;
+    const index = params?.dataIndex;
+    if (fields.length < 2 || !Array.isArray(axes) || axes.length !== fields.length)
+      return undefined;
+    if (typeof index !== "number") return undefined;
+    const values: [string, unknown][] = fields.map((field: any, i: number) => [
+      field.alias,
+      axes[i]?.data?.[index],
+    ]);
+    // Only trust the axes when they agree with what the click itself names.
+    const seriesValue = clickedSeriesName(params);
+    const breakdownAt = query?.fields?.x?.length ?? 0;
+    const agrees =
+      String(values[0][1]) === String(params?.name) &&
+      (seriesValue === undefined ||
+        !query?.fields?.breakdown?.length ||
+        String(values[breakdownAt]?.[1]) === String(seriesValue));
+    return agrees ? new Map(values) : undefined;
+  };
+
+  // An h-bar draws time on a category axis, so only its x field tells whether it is a time chart.
+  const pointTimeAxis = (): boolean => {
+    const schema = panelSchema.value;
+    if (schema?.queryType === "promql") return true;
+    if (isHorizontalBarChart(schema?.type)) {
+      const timestamp = store.state.zoConfig?.timestamp_column ?? "_timestamp";
+      return (schema.queries?.[0]?.fields?.x ?? []).some((f: any) => isTimeXField(f, timestamp));
+    }
+    return panelData.value?.extras?.isTimeSeries === true;
+  };
+
+  const pointClick = (params: any, family: PointFamily, query: any): PointClick => {
+    if (family !== "heatmap") {
+      return {
+        name: clickedLabel(params),
+        seriesValue: clickedSeriesName(params),
+        // A tile keeps its raw path when a level stands in for NULL or "".
+        path: params?.data?.rawPath ?? params?.data?.path,
+        fieldValues: family === "category" ? axisFieldValues(params, query) : undefined,
+      };
+    }
+    const { column, row } = heatmapCellValues(params);
+    return { heatmapRow: row, heatmapColumn: heatmapColumnRange(params) ? undefined : column };
+  };
+
+  // Keyed by the executed SQL, so a repeat click on an unchanged query skips the costly astify.
+  const customColumnsCache = new Map<string, Map<string, string>>();
+
+  // A custom SQL field is named by its result alias; only the query says which column it reads.
+  const customQueryColumns = async (
+    queryIndex: number,
+    resultIndex: number,
+  ): Promise<Map<string, string>> => {
+    const sql = executedQuery(queryIndex, resultIndex);
+    if (!sql) return new Map();
+    const cached = customColumnsCache.get(sql);
+    if (cached) return cached;
+    if (!parser) await importSqlParser();
+    const columns = new Map<string, string>();
+    const ast = parseSelectColumns(sql);
+    if (ast) {
+      extractFields(ast, "_timestamp", parser).forEach((field: any) => {
+        if (!field.aggregationFunction && field.column) columns.set(field.alias, field.column);
+      });
+    }
+    customColumnsCache.set(sql, columns);
+    return columns;
+  };
+
+  // The tables a custom query reads; a builder query reads its stream and its joins, so it never parses.
+  const customQueryFrom = async (sql: string): Promise<unknown> => {
+    if (!sql) return null;
+    if (!parser) await importSqlParser();
+    return parseSelectColumns(sql)?.from;
+  };
+
+  // A builder join or a custom SQL JOIN; either way the executed SQL reads more than one table.
+  const queryJoinsStreams = async (queryIndex: number, resultIndex: number): Promise<boolean> => {
+    const query = panelSchema.value?.queries?.[queryIndex];
+    if (query?.joins?.length) return true;
+    if (!query?.customQuery) return false;
+    const from = await customQueryFrom(executedQuery(queryIndex, resultIndex));
+    return Array.isArray(from) && from.length > 1;
+  };
+
+  // result_schema gives no WHERE for a CTE, subquery or set operation; only a plain SELECT's is kept.
+  const selectShape = async (sql: string): Promise<"plain" | "nested" | "unparsed"> => {
+    if (!parser) await importSqlParser();
+    const ast = parseSelectColumns(sql);
+    if (!ast) return "unparsed";
+    const from = ast.from;
+    const plain =
+      !ast.with &&
+      !ast._next &&
+      !ast.set_op &&
+      Array.isArray(from) &&
+      from.length === 1 &&
+      !from[0]?.expr;
+    return plain ? "plain" : "nested";
+  };
+
+  // A logs panel's WHERE comes from result_schema, which a failed lookup, a non-plain query or an unparsed SELECT leaves incomplete.
+  const logsPanelFilterDropped = async (queryIndex: number, resultIndex: number) => {
+    const sql = executedQuery(queryIndex, resultIndex);
+    if (!HAS_WHERE.test(sql)) return false;
+    await ensureDrilldownSchema(queryIndex, true, resultIndex);
+    if (schemaFailed) return true;
+    if (!panelSchema.value?.queries?.[queryIndex]?.customQuery) return false;
+    const shape = await selectShape(sql);
+    if (shape === "nested") return true;
+    // Without a parse the server's WHERE is trusted, as before the note existed.
+    if (shape === "unparsed") return !panelBaseWhere.value;
+    return topLevelWherePredicate(sql).count > 0 && !panelBaseWhere.value;
+  };
+
+  // result_schema gives a panel WHERE for logs streams only; a metrics or traces panel's comes from its
+  // own SQL, and only from one plain SELECT on one stream, where it names that stream's columns.
+  const panelSqlWhere = async (
+    queryIndex: number,
+    resultIndex: number,
+  ): Promise<{ where: string; applied: boolean }> => {
+    const sql = executedQuery(queryIndex, resultIndex);
+    const { predicate, count } = topLevelWherePredicate(sql);
+    if (!count) return { where: "", applied: true };
+    const query = panelSchema.value?.queries?.[queryIndex];
+    const from = query?.customQuery ? await customQueryFrom(sql) : null;
+    const oneStream = query?.customQuery
+      ? Array.isArray(from) && from.length === 1 && !!from[0]?.table && !from[0]?.expr
+      : !query?.joins?.length;
+    return predicate && oneStream
+      ? { where: predicate, applied: true }
+      : { where: "", applied: false };
+  };
+
+  // An h-bar time label is the raw histogram key in UTC, without a zone suffix.
+  const labelTimestamp = (label: unknown): number | null => {
+    if (typeof label === "number") return label > 1e14 ? label : label * 1000;
+    const text = String(label ?? "");
+    const ms = Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(text) ? text : `${text}Z`);
+    return Number.isFinite(ms) ? ms * 1000 : null;
+  };
+
+  // The range the clicked series' own query ran over; a time-shifted query ran over an earlier one.
+  const pointQueryRange = (resultIndex: number) => {
+    const meta = metadata?.value?.queries?.[resultIndex];
+    const startTime = Number(meta?.startTime ?? 0);
+    const endTime = Number(meta?.endTime ?? 0);
+    return {
+      range: startTime && endTime ? { startTime, endTime } : null,
+      // timeRangeGap.seconds holds milliseconds.
+      shiftUs: Number(meta?.timeRangeGap?.seconds ?? 0) * 1000,
+    };
+  };
+
+  // A stacked bar's value is a bare number, so its bucket's time comes from the series (seconds).
+  const promqlPointUs = (params: any): number | null => {
+    const series = pointSeries(params);
+    const times = series?._timestamps;
+    if (Array.isArray(times)) {
+      // A heatmap's data index runs over every cell; its column is the cell's first value.
+      const column = Array.isArray(series?._rows) ? params?.data?.[0] : params?.dataIndex;
+      const seconds = Number(times[column ?? -1]);
+      return Number.isFinite(seconds) ? seconds * 1_000_000 : null;
+    }
+    return getUTCTimestampFromZonedTimestamp(params?.value?.[0], store.state.timezone);
+  };
+
+  const pointTimeRange = async (
+    params: any,
+    family: PointFamily,
+    queryIndex: number,
+    resultIndex: number,
+  ): Promise<{
+    startTime: number;
+    endTime: number;
+    lookBack?: boolean;
+  }> => {
+    const { range, shiftUs } = pointQueryRange(resultIndex);
+    if (family === "category") return range ?? calculateTimeRange(null, intervalMicro.value);
+    // A shifted series is drawn moved forward by its shift, so the clicked bucket moves back.
+    const unshift = (r: { startTime: number; endTime: number }) => ({
+      startTime: r.startTime - shiftUs,
+      endTime: r.endTime - shiftUs,
+    });
+    // A PromQL stacked bar names its bucket by the time it carries; see promqlPointUs below.
+    const stackedPromqlTime =
+      panelSchema.value?.queryType === "promql" && Array.isArray(pointSeries(params)?._timestamps);
+    // An h-bar label is the primary query's histogram key; a shifted twin's bar sits on it by position.
+    if (isHorizontalBarChart(panelSchema.value.type) && !stackedPromqlTime) {
+      return unshift(await calculateTimeRange(labelTimestamp(params?.name), intervalMicro.value));
+    }
+    // A PromQL point is computed from the samples in the look-back before it, not a bucket after it.
+    const pointUs =
+      (family === "time" || family === "heatmap") && panelSchema.value?.queryType === "promql"
+        ? promqlPointUs(params)
+        : null;
+    if (pointUs !== null) {
+      const expression = executedQuery(queryIndex, resultIndex);
+      // Each selector's own offset moves the samples it reads back (or forward, when negative).
+      return { ...promqlPointWindow(pointUs - shiftUs, expression), lookBack: true };
+    }
+    const clicked = await clickedTimeRange(params);
+    return family === "time" ? unshift(clicked) : clicked;
+  };
+
+  const sliceText = (target: PointTarget): I18nText => {
+    const bounds = sliceBounds(target.startTime, target.endTime, store.state.timezone);
+    return target.timeSlice === "panelRange"
+      ? t("panel.pointExplore.wholeRange", bounds)
+      : t("panel.pointExplore.slice", bounds);
+  };
+
+  const pointDetail = (target: PointTarget, extra: I18nText[] = []): I18nText =>
+    [...(target.notes ?? []), ...extra].reduce<I18nText>(
+      (detail, note) => t("panel.pointExplore.withNote", { detail, note }),
+      target.filters.length
+        ? t("panel.pointExplore.detail", {
+            slice: sliceText(target),
+            filters: filtersSummary(target.filters),
+          })
+        : sliceText(target),
+    );
+
+  const hiddenItem: PointExploreItem = { state: "hidden" };
+
+  const lockedItem = (feature: string): PointExploreItem => ({
+    state: "locked",
+    detail: licenseLocks.lockedReason(feature),
+  });
+
+  const logsItem = (
+    target: PointTarget,
+    joinsStreams: boolean,
+    filterDropped: boolean,
+  ): PointExploreItem => {
+    const availability = logsAvailability({
+      queryType: panelSchema.value?.queryType,
+      streamType: target.streamType,
+      stream: target.stream,
+      filters: target.filters,
+      joinsStreams,
+      isLocked: licenseLocks.isLocked,
+    });
+    if (availability.kind === "locked") return lockedItem(availability.feature);
+    if (availability.kind === "joinsStreams") {
+      return { state: "unavailable", detail: t("panel.pointExplore.joinedStreams") };
+    }
+    if (availability.kind === "blocked") return hiddenItem;
+    const extra = filterDropped ? [t("panel.pointExplore.panelFilterNotApplied")] : [];
+    return { state: "enabled", detail: pointDetail(target, extra) };
+  };
+
+  const correlationEnabled = () =>
+    !!findRelatedTelemetry && correlationConfigured(config.isEnterprise, store.state.zoConfig);
+
+  const correlationItem = (
+    availability: { kind: string; feature?: string },
+    target: PointTarget,
+  ): PointExploreItem => {
+    if (availability.kind === "locked") return lockedItem(availability.feature ?? "");
+    if (availability.kind === "blocked") return hiddenItem;
+    if (availability.kind === "correlate") {
+      return { state: "pending", detail: t("panel.pointExplore.findingService") };
+    }
+    const skipped = target.panelWhere?.applied === false;
+    return {
+      state: "enabled",
+      detail: pointDetail(target, skipped ? [t("panel.pointExplore.panelFilterNotApplied")] : []),
+    };
+  };
+
+  const availabilityInput = (target: PointTarget) => ({
+    queryType: panelSchema.value?.queryType,
+    streamType: target.streamType,
+    hasGroupValues: target.filters.length > 0,
+    correlationEnabled: correlationEnabled(),
+    isLocked: licenseLocks.isLocked,
+  });
+
+  const tracesItem = (target: PointTarget): PointExploreItem =>
+    correlationItem(tracesAvailability(availabilityInput(target)), target);
+
+  const metricsItem = (target: PointTarget): PointExploreItem =>
+    correlationItem(metricsAvailability(availabilityInput(target)), target);
+
+  // Empty when neither the stream nor a single service scopes it, so nothing opens unfiltered.
+  const streamFilters = (
+    stream: { filters?: Record<string, string> },
+    serviceName: string,
+  ): FieldFilter[] => {
+    const filters = Object.entries(stream.filters ?? {}).map(([field, value]) => ({
+      field,
+      value,
+    }));
+    if (filters.length || !serviceName) return filters;
+    return [{ field: "service_name", value: serviceName }];
+  };
+
+  // An answer that names no service, or fits it in several places, reads as it does elsewhere.
+  const correlatedDetail = (
+    key: "panel.pointExplore.tracesForService" | "panel.pointExplore.metricsForService",
+    data: CorrelationResponse,
+    target: PointTarget,
+    byName = false,
+  ): I18nText => {
+    const slice = sliceText(target);
+    const service = data.service_name;
+    const detail = service ? t(key, { service, slice }) : slice;
+    const scope = placeScope(data, { byName }, () => undefined);
+    if (!scope) return detail;
+    const note = placeNoteText(t, scope, semanticGroups?.value ?? []);
+    return t("panel.pointExplore.withNote", { detail, note });
+  };
+
+  const correlationSource = (streamType: string): TelemetryType =>
+    streamType === "metrics" ? "metrics" : streamType === "traces" ? "traces" : "logs";
+
+  // One lookup settles both the traces and the metrics row, after the menu has opened.
+  const correlatePoint = async (request: number, target: PointTarget) => {
+    const fields = Object.fromEntries(target.filters.map((f) => [f.field, f.value ?? ""]));
+    let result: CorrelationResult | null = null;
+    try {
+      result = await findRelatedTelemetry!(
+        { timestamp: target.startTime, fields },
+        correlationSource(target.streamType),
+        5,
+        target.stream,
+        { start: target.startTime, end: target.endTime },
+        { orByName: true },
+      );
+    } catch {
+      result = null;
+    }
+    const explore = pointExplore.value;
+    if (request !== pointRequest || !explore) return;
+    const data = result?.correlationData;
+    const next: PointExplore = { ...explore };
+    if (explore.traces.state === "pending") {
+      const traceStream = data?.related_streams?.traces?.[0];
+      const filters = traceStream ? streamFilters(traceStream, data?.service_name ?? "") : [];
+      next.traces = hiddenItem;
+      if (data && traceStream?.stream_name && filters.length) {
+        next.tracesTarget = {
+          stream: traceStream.stream_name,
+          filter: filtersWhere("", filters),
+          filters,
+        };
+        next.traces = {
+          state: "enabled",
+          detail: correlatedDetail(
+            "panel.pointExplore.tracesForService",
+            data,
+            target,
+            result?.byName,
+          ),
+        };
+      }
+    }
+    if (explore.metrics.state === "pending") {
+      const metricStreams = (data?.related_streams?.metrics ?? []).filter((s) => s.stream_name);
+      const filters = metricStreams[0]
+        ? streamFilters(metricStreams[0], data?.service_name ?? "")
+        : [];
+      next.metrics = hiddenItem;
+      if (data && metricStreams.length && filters.length) {
+        // The drawer reads the first related metric; Open in Metrics reaches the others.
+        next.metricsTarget = { stream: metricStreams[0].stream_name, filters };
+        next.metrics = {
+          state: "enabled",
+          detail: correlatedDetail(
+            "panel.pointExplore.metricsForService",
+            data,
+            target,
+            result?.byName,
+          ),
+        };
+      }
+    }
+    if ([next.logs, next.traces, next.metrics].every((item) => item.state === "hidden")) {
+      // Nothing is left in the point section; the right-click menu closes if it has nothing else.
+      pointExplore.value = null;
+      return;
+    }
+    pointExplore.value = next;
+  };
+
+  // The executed query has the dashboard variables resolved; the panel query is the fallback.
+  const executedQuery = (queryIndex: number, resultIndex: number): string =>
+    String(
+      metadata?.value?.queries?.[resultIndex]?.query ??
+        panelSchema.value?.queries?.[queryIndex]?.query ??
+        "",
+    );
+
+  const visibleQueries = (schema: { queries?: Array<{ config?: { hide?: boolean } }> }) =>
+    (schema?.queries ?? []).filter((query) => !query?.config?.hide).length;
+
+  // A query's own label with its series placeholders taken out, else its number.
+  const queryName = (queryIndex: number): I18nText => {
+    const config = panelSchema.value?.queries?.[queryIndex]?.config ?? {};
+    const label = String(config.query_label ?? config.promql_legend ?? "")
+      .replace(/\{[^}]*\}/g, "")
+      .trim();
+    return label ? raw(label) : t("common.queryNumber", { index: queryIndex + 1 });
+  };
+
+  // Fills the point section for a click; false when the click has none or a newer click took over.
+  const preparePointExplore = async (params: any): Promise<boolean> => {
+    pointRequest += 1;
+    const request = pointRequest;
+    const schema = panelSchema.value;
+    // A treemap or sunburst tile offers the point menu only where it can open something.
+    const treeBlocked =
+      isPathChart(schema?.type) &&
+      !treeOpensPointMenu(schema, {
+        correlationEnabled: correlationEnabled(),
+        isLocked: licenseLocks.isLocked,
+      });
+    const family =
+      allowPointExplore?.value && !treeBlocked
+        ? pointFamily(schema?.type, pointTimeAxis(), schema?.queryType)
+        : null;
+    if (!family) {
+      pointExplore.value = null;
+      return false;
+    }
+    const queryIndex = pointQueryIndex(params);
+    // A funnel stage that several queries share has no single query to open.
+    if (queryIndex === null) {
+      pointExplore.value = null;
+      return false;
+    }
+    // A funnel's results are indexed by panel query; other charts' series carry their own result index
+    // (a PromQL time shift runs as a result of its own, which _queryIndex leaves out).
+    const resultIndex =
+      schema.type === "funnel"
+        ? queryIndex
+        : (sqlSeriesOrigin(params)?.resultIndex ??
+          pointTag(params, "_resultIndex") ??
+          pointSeries(params)?._queryIndex ??
+          0);
+    const query = schema.queries?.[queryIndex];
+    const isPromql = schema.queryType === "promql";
+    // A PromQL heatmap cell that names no series would open another query's metric unfiltered.
+    if (isPromql && family === "heatmap" && pointTag(params, "_resultIndex") === undefined) {
+      pointExplore.value = null;
+      return false;
+    }
+    const customColumns =
+      !isPromql && query?.customQuery
+        ? await customQueryColumns(queryIndex, resultIndex)
+        : undefined;
+    const rows = data.value?.[resultIndex];
+    const seriesLabels: Record<string, string> | undefined = isPromql
+      ? (pointTag(params, "_labels") ?? {})
+      : undefined;
+    const { filters, unfiltered } = pointGroupScope(
+      query,
+      schema,
+      family,
+      isPromql ? { seriesLabels } : pointClick(params, family, query),
+      Array.isArray(rows) ? rows : undefined,
+      customColumns,
+    );
+    const range = await pointTimeRange(params, family, queryIndex, resultIndex);
+    const sameAs = (other: { startTime?: number; endTime?: number } | null) =>
+      !!other && range.startTime === other.startTime && range.endTime === other.endTime;
+    const wholeRange =
+      sameAs(pointQueryRange(resultIndex).range) ||
+      sameAs({
+        startTime: selectedTimeObj.value?.start_time?.getTime?.(),
+        endTime: selectedTimeObj.value?.end_time?.getTime?.(),
+      });
+    const promql = isPromql ? executedQuery(queryIndex, resultIndex) : undefined;
+    const target: PointTarget = {
+      queryIndex,
+      resultIndex,
+      stream: isPromql
+        ? promqlMetricName(promql, seriesLabels) || (query?.fields?.stream ?? "")
+        : (query?.fields?.stream ?? ""),
+      streamType: isPromql ? "metrics" : query?.fields?.stream_type || "logs",
+      startTime: range.startTime,
+      endTime: range.endTime,
+      timeSlice: range.lookBack
+        ? "lookBack"
+        : family === "category" || wholeRange
+          ? "panelRange"
+          : "bucket",
+      filters,
+    };
+    const notes = [
+      ...(visibleQueries(schema) > 1 ? [queryName(queryIndex)] : []),
+      ...(unfiltered ? [t("panel.pointExplore.seriesNotFiltered")] : []),
+    ];
+    if (notes.length) target.notes = notes;
+    // View logs reads its panel WHERE from result_schema; a metrics or traces panel carries its own.
+    if (!isPromql && target.streamType !== "logs") {
+      target.panelWhere = await panelSqlWhere(queryIndex, resultIndex);
+    }
+    const joinsStreams = !isPromql && (await queryJoinsStreams(queryIndex, resultIndex));
+    if (request !== pointRequest) return false;
+    const logs = logsItem(target, joinsStreams, false);
+    const traces = tracesItem(target);
+    // A metrics chart whose metric cannot be named has no stream to open.
+    const metrics =
+      target.streamType === "metrics" && !target.stream ? hiddenItem : metricsItem(target);
+    if ([logs, traces, metrics].every((item) => item.state === "hidden")) {
+      pointExplore.value = null;
+      return false;
+    }
+    const baseWhere = target.panelWhere?.where ?? "";
+    const direct = { filters, ...(baseWhere ? { baseWhere } : {}) };
+    pointExplore.value = {
+      target,
+      logs,
+      traces,
+      metrics,
+      tracesTarget:
+        traces.state === "enabled"
+          ? { stream: target.stream, filter: filtersWhere(baseWhere, filters), ...direct }
+          : null,
+      metricsTarget: metrics.state === "enabled" ? { stream: target.stream, ...direct } : null,
+    };
+    if (traces.state === "pending" || metrics.state === "pending") correlatePoint(request, target);
+    if (logs.state === "enabled" && !isPromql && !joinsStreams && target.streamType === "logs") {
+      noteDroppedFilter(request, target).catch(() => undefined);
+    }
+    return true;
+  };
+
+  // The result_schema lookup runs after the menu has opened, so it never delays it.
+  const noteDroppedFilter = async (request: number, target: PointTarget) => {
+    const dropped = await logsPanelFilterDropped(target.queryIndex, target.resultIndex);
+    const explore = pointExplore.value;
+    if (!dropped || request !== pointRequest || !explore) return;
+    pointExplore.value = { ...explore, logs: logsItem(target, false, true) };
   };
 
   const onChartClick = async (params: any, ...args: any) => {
@@ -839,7 +1617,7 @@ export function usePanelDrilldown({
           }
           const seriesName = isPieOrDonut
             ? drilldownParams[0]?.name
-            : drilldownParams[0]?.seriesName;
+            : clickedMatchName(drilldownParams[0]);
 
           if (isRowTimeline(chartType)) {
             Object.assign(
@@ -936,31 +1714,21 @@ export function usePanelDrilldown({
           return;
         }
 
-        const { originalQuery, streamName } =
-          getOriginalQueryAndStream(queryDetails, metadata) || {};
+        const seriesIndex = drilldownParams[0]?.seriesIndex;
+        const clickedSeries: SeriesQueryRef | undefined =
+          seriesIndex !== undefined ? panelData.value?.options?.series?.[seriesIndex] : undefined;
+        const querySource = seriesQuerySource(clickedSeries);
+        const { originalQuery, streamName, streamType } =
+          getOriginalQueryAndStream(queryDetails, metadata, querySource ?? undefined) || {};
         if (!originalQuery || !streamName) return;
 
-        const isHeatmap = panelSchema.value.type === "heatmap";
-        // A host map cell spans the whole panel range; its value[0] is a cell index, not a time.
-        const hoveredTime =
-          isHeatmap || queryDetails.type === "hostmap"
-            ? null
-            : queryDetails.type === "boxplot"
-              ? boxplotDrilldownTime(queryDetails, panelData?.value?.options, drilldownParams[0])
-              : drilldownParams[0]?.value?.[0];
-        const hoveredTimestamp = hoveredTime
-          ? getUTCTimestampFromZonedTimestamp(hoveredTime, store.state.timezone)
-          : null;
         const breakdown = queryDetails.queries[0].fields?.breakdown || [];
 
         const isStateTimeline = isRowTimeline(queryDetails.type);
         const cell =
           queryDetails.type === "hostmap" ? hostmapDrilldownSeries(drilldownParams[0]) : null;
         const segment = isStateTimeline ? stateTimelineDrilldownSeries(drilldownParams[0]) : null;
-        const calculatedTimeRange = segment
-          ? { startTime: segment.__start * 1000, endTime: segment.__end * 1000 }
-          : ((isHeatmap ? heatmapColumnRange(drilldownParams[0]) : null) ??
-            (await calculateTimeRange(hoveredTimestamp, intervalMicro.value)));
+        const calculatedTimeRange = await clickedTimeRange(drilldownParams[0]);
 
         let modifiedQuery = originalQuery;
 
@@ -981,26 +1749,30 @@ export function usePanelDrilldown({
 
           const aliasClause = tableAliases?.length ? ` AS ${tableAliases.join(", ")}` : "";
 
+          // A series is filtered by its own query's breakdown, which it may lack.
+          const seriesBreakdown = querySource
+            ? (queryDetails.queries[querySource.panelQuery]?.fields?.breakdown ?? [])
+            : [];
           // A host map cell is one entity, so the logs are filtered to it by its entity column.
           const breakdownColumn = cell
             ? hostmapEntityColumn(queryDetails)
-            : segment && breakdown[0]
-              ? stateTimelineBreakdownColumn(breakdown[0])
-              : breakdown[0]?.column;
-
-          const seriesIndex = drilldownParams[0]?.seriesIndex;
-          const breakdownSeriesName =
-            seriesIndex !== undefined ? panelData.value.options.series[seriesIndex] : undefined;
+            : breakdownSourceColumn(ast.columns, segment ? breakdown[0] : seriesBreakdown[0]);
           const uniqueSeriesName = cell
             ? cell.__name
             : segment
               ? segment.__name
-              : breakdownSeriesName
-                ? breakdownSeriesName.originalSeriesName
-                : drilldownParams[0]?.seriesName;
+              : clickedSeries
+                ? clickedSeries.originalSeriesName
+                : clickedMatchName(drilldownParams[0]);
           const breakdownValue = uniqueSeriesName;
+          const isOthersBucket = breakdownValue === OTHERS_BREAKDOWN_VALUE;
 
-          const whereClause = buildWhereClause(ast, breakdownColumn, breakdownValue);
+          const whereClause = buildWhereClause(
+            ast,
+            breakdownColumn && breakdownValue !== undefined && !isOthersBucket
+              ? breakdownFilter(breakdownColumn, breakdownValue, !!(segment || cell))
+              : undefined,
+          );
 
           modifiedQuery = `SELECT * FROM "${streamName}"${aliasClause} ${whereClause}`;
         } else if (drilldownData.data.logsMode === "auto" && isPromQLQuery) {
@@ -1097,7 +1869,7 @@ export function usePanelDrilldown({
           streamName,
           calculatedTimeRange,
           encodedQuery,
-          queryDetails,
+          streamType,
           currentUrl,
         );
 
@@ -1252,6 +2024,9 @@ export function usePanelDrilldown({
           dashboardData.tabs.find((tab: any) => tab.name == drilldownData.data.tab)?.tabId ??
           dashboardData.tabs[0].tabId;
 
+        // A view URL's panelId opens View Panel, so the source panel's id is never passed on.
+        const { panelId: _sourcePanel, ...passedQuery } = route.query as Record<string, any>;
+
         // if targetBlank is true then create new url
         // else made changes in current router only
         if (drilldownData.targetBlank) {
@@ -1269,7 +2044,7 @@ export function usePanelDrilldown({
 
           // if pass all variables in url
           currentUrl += drilldownData.data.passAllVariables
-            ? new URLSearchParams(route.query as any).toString()
+            ? new URLSearchParams(passedQuery).toString()
             : "";
 
           const url = new URL(currentUrl);
@@ -1294,8 +2069,7 @@ export function usePanelDrilldown({
           let oldParams: any = {};
           // if pass all variables is true
           if (drilldownData.data.passAllVariables) {
-            // get current query params — spread to avoid mutating Vue Router's reactive object
-            oldParams = { ...route.query };
+            oldParams = { ...passedQuery };
           }
 
           drilldownData.data.variables.forEach((variable: any) => {
@@ -1342,9 +2116,11 @@ export function usePanelDrilldown({
   // Keyed by executed query string (not index) so identical queries share one fetch.
   const schemaCache = new Map<string, DrilldownSchema>();
   const schemaInFlight = new Map<string, Promise<void>>();
+  let schemaFailed = false;
 
   // Reflect a resolved schema onto the shared refs the consumers read.
-  const applyDrilldownSchema = (s: DrilldownSchema) => {
+  const applyDrilldownSchema = (s: DrilldownSchema, failed = false) => {
+    schemaFailed = failed;
     crossLinksData.value = s.crossLinks;
     panelBaseWhere.value = s.baseWhere;
     panelWhereByStream.value = s.whereByStream;
@@ -1353,6 +2129,7 @@ export function usePanelDrilldown({
   const resetDrilldownSchema = () => {
     schemaCache.clear();
     schemaInFlight.clear();
+    customColumnsCache.clear();
     applyDrilldownSchema(EMPTY_SCHEMA);
   };
 
@@ -1360,9 +2137,13 @@ export function usePanelDrilldown({
   // shared refs. Concurrent callers of the same query share the in-flight promise; a repeat
   // click on a query already fetched hits the cache. `queryIndex` selects the multi-query cell.
   // `needWhere` fetches the panel WHERE even with cross-linking off; chart clicks need only links.
-  const ensureDrilldownSchema = async (queryIndex = 0, needWhere = false): Promise<void> => {
+  const ensureDrilldownSchema = async (
+    queryIndex = 0,
+    needWhere = false,
+    resultIndex = queryIndex,
+  ): Promise<void> => {
     const query =
-      metadata.value?.queries?.[queryIndex]?.query ||
+      metadata.value?.queries?.[resultIndex]?.query ||
       panelSchema.value?.queries?.[queryIndex]?.query ||
       "";
     // result_schema errors for non-logs streams (metrics, traces, enrichment_tables).
@@ -1420,7 +2201,7 @@ export function usePanelDrilldown({
         schemaCache.set(cacheKey, schema);
         applyDrilldownSchema(schema);
       } catch {
-        applyDrilldownSchema(EMPTY_SCHEMA);
+        applyDrilldownSchema(EMPTY_SCHEMA, true);
       } finally {
         schemaInFlight.delete(cacheKey);
       }
@@ -1439,9 +2220,57 @@ export function usePanelDrilldown({
     { deep: true },
   );
 
+  /** Empties the point rows, and drops a lookup still running for an earlier point. */
+  const clearPointExplore = () => {
+    pointRequest += 1;
+    pointExplore.value = null;
+  };
+
+  /** Fills the right-click menu's point rows; true when one shows, though a fast correlation miss
+   * can still clear it afterwards. */
+  const explorePoint = async (params: any): Promise<boolean> => {
+    // Only a series item is a data point; an annotation marker or empty space has none.
+    if (!params || (params.componentType ?? "series") !== "series") {
+      clearPointExplore();
+      return false;
+    }
+    return (await preparePointExplore(params)) && !!pointExplore.value;
+  };
+
+  /** Whether a right-click on a metric value can list any point row. A value has no group-by, so this
+   * is known before any lookup, and the browser keeps its own menu where ours would be empty. */
+  const metricPointHasRows = (params: any): boolean => {
+    const schema = panelSchema.value;
+    if (
+      !allowPointExplore?.value ||
+      !pointFamily(schema?.type, pointTimeAxis(), schema?.queryType)
+    ) {
+      return false;
+    }
+    const fields = schema?.queries?.[pointQueryIndex(params) ?? 0]?.fields;
+    const input = {
+      queryType: schema?.queryType,
+      streamType: fields?.stream_type || "logs",
+      stream: fields?.stream ?? "",
+      filters: [],
+      hasGroupValues: false,
+      correlationEnabled: correlationEnabled(),
+      isLocked: licenseLocks.isLocked,
+    };
+    return (
+      logsAvailability(input).kind !== "blocked" ||
+      tracesAvailability(input).kind !== "blocked" ||
+      metricsAvailability(input).kind !== "blocked"
+    );
+  };
+
   return {
     drilldownArray,
     crossLinksData,
+    pointExplore,
+    explorePoint,
+    metricPointHasRows,
+    clearPointExplore,
     onChartClick,
     openDrilldown,
     drilldownLockedReason,
@@ -1460,6 +2289,8 @@ export function usePanelDrilldown({
     ensureDrilldownSchema,
   };
 }
+
+const HAS_WHERE = /\bwhere\b/i;
 
 const SIGNAL_PAGES = new Set(["logs", "metrics", "traces"]);
 

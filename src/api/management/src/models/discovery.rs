@@ -14,9 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::self_reporting::llm_scores::LlmScoreTargetScope;
-use openobserve_core::llm_evaluations::discovery::{
-    DiscoveryItem, DiscoveryPage, DiscoveryQueueMembership, DiscoveryQueueStatusFilter,
-    DiscoveryScopeTotals, ListDiscoveryItems,
+use openobserve_core::llm_evaluations::{
+    discovery::{
+        DiscoveryHealthyRule, DiscoveryIssue, DiscoveryItem, DiscoveryPage,
+        DiscoveryQueueMembership, DiscoveryQueueStatusFilter, DiscoveryScopeTotals,
+        ListDiscoveryItems,
+    },
+    score_policy::NumericDirection,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -74,10 +78,46 @@ pub struct DiscoveryItemResponseBody {
     /// two or more unhealthy dimensions.
     pub quality: String,
     pub issue_count: usize,
+    pub issues: Vec<DiscoveryIssueResponseBody>,
     /// Scope-specific display fields hydrated from the target trace stream.
     pub context: Option<serde_json::Value>,
     /// Visible Annotation Queue memberships for this target.
     pub queues: Vec<DiscoveryQueueMembershipResponseBody>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveryIssueResponseBody {
+    pub score_config_id: String,
+    pub score_config_name: String,
+    pub score_config_version: Option<String>,
+    pub value: serde_json::Value,
+    pub healthy: DiscoveryHealthyRuleResponseBody,
+    pub source_type: String,
+    pub evaluator_trace_id: Option<String>,
+    pub timestamp: i64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiscoveryHealthyRuleResponseBody {
+    Numeric {
+        direction: DiscoveryNumericDirectionResponseBody,
+        value: f64,
+    },
+    Categorical {
+        categories: Vec<String>,
+    },
+    Boolean {
+        value: bool,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum DiscoveryNumericDirectionResponseBody {
+    Gte,
+    Lte,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -119,12 +159,44 @@ impl From<DiscoveryItem> for DiscoveryItemResponseBody {
             source_stream: value.source_stream,
             quality: value.quality.as_str().to_string(),
             issue_count: value.issue_count,
+            issues: value.issues.into_iter().map(Into::into).collect(),
             context: value.context,
             queues: value
                 .queues
                 .into_iter()
                 .map(DiscoveryQueueMembershipResponseBody::from)
                 .collect(),
+        }
+    }
+}
+
+impl From<DiscoveryIssue> for DiscoveryIssueResponseBody {
+    fn from(value: DiscoveryIssue) -> Self {
+        Self {
+            score_config_id: value.score_config_id,
+            score_config_name: value.score_config_name,
+            score_config_version: value.score_config_version,
+            value: value.value,
+            healthy: value.healthy.into(),
+            source_type: value.source_type,
+            evaluator_trace_id: value.evaluator_trace_id,
+            timestamp: value.timestamp,
+        }
+    }
+}
+
+impl From<DiscoveryHealthyRule> for DiscoveryHealthyRuleResponseBody {
+    fn from(rule: DiscoveryHealthyRule) -> Self {
+        match rule {
+            DiscoveryHealthyRule::Numeric { direction, value } => Self::Numeric {
+                direction: match direction {
+                    NumericDirection::Gte => DiscoveryNumericDirectionResponseBody::Gte,
+                    NumericDirection::Lte => DiscoveryNumericDirectionResponseBody::Lte,
+                },
+                value,
+            },
+            DiscoveryHealthyRule::Categorical { categories } => Self::Categorical { categories },
+            DiscoveryHealthyRule::Boolean { value } => Self::Boolean { value },
         }
     }
 }
@@ -209,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn response_serializes_context_and_all_scope_totals() {
+    fn response_serializes_issues_context_and_all_scope_totals() {
         let response = ListDiscoveryItemsResponseBody::from(DiscoveryPage {
             items: vec![DiscoveryItem {
                 scope: LlmScoreTargetScope::Trace,
@@ -220,6 +292,19 @@ mod tests {
                 source_stream: "traces".to_string(),
                 quality: DiscoveryQuality::Issue,
                 issue_count: 1,
+                issues: vec![DiscoveryIssue {
+                    score_config_id: "relevance".to_string(),
+                    score_config_name: "Relevance".to_string(),
+                    score_config_version: Some("3".to_string()),
+                    value: serde_json::json!(0.2),
+                    healthy: DiscoveryHealthyRule::Numeric {
+                        direction: NumericDirection::Gte,
+                        value: 0.7,
+                    },
+                    source_type: "llm_judge".to_string(),
+                    evaluator_trace_id: Some("judge-trace-1".to_string()),
+                    timestamp: 456,
+                }],
                 context: Some(serde_json::json!({
                     "input": "question",
                     "serviceName": "api",
@@ -254,6 +339,19 @@ mod tests {
         assert_eq!(value["scopeTotals"]["span"], 216);
         assert_eq!(value["scopeTotals"]["trace"], 42);
         assert_eq!(value["scopeTotals"]["session"], 11);
+        assert_eq!(
+            value["list"][0]["issues"],
+            serde_json::json!([{
+                "scoreConfigId": "relevance",
+                "scoreConfigName": "Relevance",
+                "scoreConfigVersion": "3",
+                "value": 0.2,
+                "healthy": {"kind": "numeric", "direction": "gte", "value": 0.7},
+                "sourceType": "llm_judge",
+                "evaluatorTraceId": "judge-trace-1",
+                "timestamp": 456
+            }])
+        );
         assert_eq!(value["list"][0]["context"]["input"], "question");
         assert_eq!(value["list"][0]["queues"][0]["queueId"], "queue-1");
         assert_eq!(value["list"][0]["queues"][0]["queueName"], "Safety review");

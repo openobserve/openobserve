@@ -23,6 +23,10 @@ import {
 import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
+import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
+import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
+import type { HostmapNotice } from "@/utils/dashboard/convertHostmapData";
 
 /**
  * The notice state a PanelSchemaRenderer host keeps for PanelErrorButtons: server diagnostics,
@@ -35,6 +39,10 @@ export const usePanelNotices = (timezone: () => string) => {
   const regionJoin = shallowRef<RegionJoinInfo | null>(null);
   const sankeyNotice = shallowRef<SankeyNotice | null>(null);
   const treemapNotice = shallowRef<TreemapNotice | null>(null);
+  const funnelNotice = shallowRef<FunnelNotice | null>(null);
+  const flameGraphNotice = shallowRef<FlameGraphNotice | null>(null);
+  const boxplotNotice = shallowRef<BoxplotNotice | null>(null);
+  const hostmapNotice = shallowRef<HostmapNotice | null>(null);
   // Writable, so a host can still clear it with its other warnings.
   const maxQueryRangeWarning = ref("");
 
@@ -74,6 +82,22 @@ export const usePanelNotices = (timezone: () => string) => {
     treemapNotice.value = notice;
   };
 
+  const handleFunnelNoticeUpdate = (notice: FunnelNotice | null) => {
+    funnelNotice.value = notice;
+  };
+
+  const handleFlameGraphNoticeUpdate = (notice: FlameGraphNotice | null) => {
+    flameGraphNotice.value = notice;
+  };
+
+  const handleBoxplotNoticeUpdate = (notice: BoxplotNotice | null) => {
+    boxplotNotice.value = notice;
+  };
+
+  const handleHostmapNoticeUpdate = (notice: HostmapNotice | null) => {
+    hostmapNotice.value = notice;
+  };
+
   const resetNotices = () => {
     resultMetadata.value = null;
     panelDiagnostics.value = null;
@@ -81,6 +105,10 @@ export const usePanelNotices = (timezone: () => string) => {
     regionJoin.value = null;
     sankeyNotice.value = null;
     treemapNotice.value = null;
+    funnelNotice.value = null;
+    flameGraphNotice.value = null;
+    boxplotNotice.value = null;
+    hostmapNotice.value = null;
     maxQueryRangeWarning.value = "";
   };
 
@@ -90,6 +118,10 @@ export const usePanelNotices = (timezone: () => string) => {
     regionJoin: regionJoin.value,
     sankeyNotice: sankeyNotice.value,
     treemapNotice: treemapNotice.value,
+    funnelNotice: funnelNotice.value,
+    flameGraphNotice: flameGraphNotice.value,
+    boxplotNotice: boxplotNotice.value,
+    hostmapNotice: hostmapNotice.value,
     serverPartial: panelDiagnostics.value?.serverPartial ?? false,
     rowsCapped: panelDiagnostics.value?.rowsCapped ?? false,
     serverPartialReasons: panelDiagnostics.value?.partialReasons ?? [],
@@ -101,6 +133,10 @@ export const usePanelNotices = (timezone: () => string) => {
     seriesLimit,
     sankeyNotice,
     treemapNotice,
+    funnelNotice,
+    flameGraphNotice,
+    boxplotNotice,
+    hostmapNotice,
     maxQueryRangeWarning,
     noticeProps,
     handleResultMetadataUpdate,
@@ -109,6 +145,10 @@ export const usePanelNotices = (timezone: () => string) => {
     handleRegionJoinUpdate,
     handleSankeyNoticeUpdate,
     handleTreemapNoticeUpdate,
+    handleFunnelNoticeUpdate,
+    handleFlameGraphNoticeUpdate,
+    handleBoxplotNoticeUpdate,
+    handleHostmapNoticeUpdate,
     resetNotices,
   };
 };

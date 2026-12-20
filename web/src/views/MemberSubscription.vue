@@ -30,6 +30,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="mx-auto w-[70%] text-left text-base leading-7.5"
     />
 
+    <SsoCodeDialog
+      v-else-if="status == 'code' && codeAsk"
+      :org="codeAsk.org"
+      :email="codeAsk.email"
+      @close="leave"
+      @joined="joinedByCode"
+    />
+
     <div v-else>{{ t("billing.memberSubscription.thankYou") }}</div>
 
     <!-- <div
@@ -50,6 +58,7 @@ import { useLocalOrganization, getPath } from "../utils/zincutils";
 
 import organizationsService from "../services/organizations";
 import SanitizedHtmlRenderer from "@/components/SanitizedHtmlRenderer.vue";
+import SsoCodeDialog from "@/components/login/SsoCodeDialog.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -57,6 +66,7 @@ export default defineComponent({
   name: "PageUser",
   components: {
     SanitizedHtmlRenderer,
+    SsoCodeDialog,
   },
   data() {
     return {
@@ -64,15 +74,31 @@ export default defineComponent({
       message: this.t("billing.pleaseWaitProcessingRequest"),
       error: "",
       queryString: this.$route.hash.split("=")[1],
+      subKey: "",
+      codeAsk: null as { org: string; email: string } | null,
     };
   },
   created() {
     const propArr = this.$route.hash.substring(1);
     const params = new URLSearchParams(propArr);
     const sub_key = params.get("sub_key");
+    this.subKey = sub_key ?? "";
     this.ProcessSubscription(sub_key, "confirm");
   },
   methods: {
+    joinedByCode() {
+      const org = this.codeAsk?.org ?? "";
+      this.status = "completed";
+      toast({ variant: "success", message: this.t("login.ssoCode.joined", { org }) });
+      const invited = new URLSearchParams(this.$route.hash.substring(1)).get("org_id") ?? "";
+      window.location.href = this.organizationsPath() + "?org_identifier=" + invited;
+    },
+    leave() {
+      window.location.href = this.organizationsPath();
+    },
+    organizationsPath(): string {
+      return this.$router.resolve({ name: "organizations" }).href || getPath();
+    },
     async ProcessSubscription(s: any, action: string) {
       const baseURL = getPath();
       const route = this.$router.resolve({ name: "organizations" });
@@ -80,9 +106,16 @@ export default defineComponent({
       const hash = this.$route.hash.substring(1);
       const params = new URLSearchParams(hash);
       const invited_org_id = params.get("org_id");
+      this.status = "processing";
       await organizationsService
         .process_subscription(s, action, invited_org_id ?? "")
         .then((res) => {
+          // 202 with `proof: code`: the server emailed a code that proves the address first.
+          if (res.status === 202 && res.data?.proof === "code") {
+            this.codeAsk = { org: res.data.org ?? "", email: res.data.email ?? "" };
+            this.status = "code";
+            return res;
+          }
           this.status = "completed";
           toast({
             variant: "success",

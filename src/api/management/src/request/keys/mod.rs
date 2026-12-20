@@ -20,13 +20,19 @@ use {
     crate::request::{BulkDeleteRequest, BulkDeleteResponse},
     axum::{Json, http::StatusCode, response::IntoResponse},
     common::meta::authz::Authz,
-    config::utils::time::now_micros,
+    config::{
+        meta::audit::{ChangeAction, ObjectType},
+        utils::time::now_micros,
+    },
     db::authz::{remove_ownership, set_ownership},
     infra::table::cipher::CipherEntry,
     o2_enterprise::enterprise::cipher::{Cipher, CipherData, http_repr::merge_updates},
-    openobserve_api_common::extractors::Headers,
+    openobserve_api_common::{extractors::Headers, request::bulk_change},
     openobserve_cipher::enterprise::{KeyAddRequest, KeyGetResponse, KeyInfo, KeyListResponse},
-    openobserve_core::auth::{UserEmail, check_permissions},
+    openobserve_core::{
+        auth::{UserEmail, try_check_permissions},
+        authz::unavailable::require_permission,
+    },
 };
 
 #[cfg(feature = "enterprise")]
@@ -66,12 +72,18 @@ pub async fn save(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let req = body;
 
     let user_id = user_email.user_id;
 
     if req.name.contains(":") {
         return MetaHttpResponse::bad_request("Key name cannot have ':' in it");
+    }
+    if is_reserved_key_name(&req.name) {
+        return MetaHttpResponse::bad_request("Key names starting with '__' are reserved");
     }
 
     let cd: CipherData = match req.key.try_into() {
@@ -81,7 +93,7 @@ pub async fn save(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -175,6 +187,9 @@ pub async fn save(Path(_org_id): Path<String>) -> Response {
 pub async fn get(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
 
         let kdata = match infra::table::cipher::get_data(
@@ -242,6 +257,9 @@ pub async fn get(Path(path): Path<(String, String)>) -> Response {
 pub async fn list(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         if org_id.is_empty() {
             return MetaHttpResponse::not_found("Organization not found");
         }
@@ -313,6 +331,9 @@ pub async fn list(Path(org_id): Path<String>) -> Response {
 pub async fn delete(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
         match db::keys::remove(
             &org_id,
@@ -372,10 +393,13 @@ pub async fn delete_bulk(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<BulkDeleteRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let org_id = path;
     let user_id = &user_email.user_id;
     for key in &body.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             key,
             &org_id,
             user_id,
@@ -386,9 +410,9 @@ pub async fn delete_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
     let mut successful = Vec::with_capacity(body.ids.len());
@@ -413,11 +437,14 @@ pub async fn delete_bulk(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::CipherKey, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 #[cfg(feature = "enterprise")]
@@ -462,6 +489,9 @@ pub async fn update(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let (org_id, key_name) = path;
 
     if key_name != req.name {
@@ -500,11 +530,14 @@ pub async fn update(
         }
     };
 
-    let cd = merge_updates(existing, incoming);
+    let cd = match merge_updates(existing, incoming) {
+        Ok(v) => v,
+        Err(e) => return MetaHttpResponse::bad_request(e),
+    };
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -561,4 +594,44 @@ pub async fn update(
 )]
 pub async fn update(Path(_path): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("not supported")
+}
+
+/// Cipher key management answers 403 unless `O2_CIPHER_KEYS_ENABLED` turns it on.
+#[cfg(feature = "enterprise")]
+fn disabled() -> Option<Response> {
+    let enabled = o2_enterprise::enterprise::common::config::get_config()
+        .common
+        .cipher_keys_enabled;
+    (!enabled).then(|| MetaHttpResponse::forbidden("Cipher keys are not enabled"))
+}
+
+// Names starting with `__` belong to system rows such as the org DEK; updates still accept them.
+#[cfg(any(feature = "enterprise", test))]
+fn is_reserved_key_name(name: &str) -> bool {
+    name.starts_with("__")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_double_underscore_names_are_reserved() {
+        assert!(super::is_reserved_key_name("__default__"));
+        assert!(super::is_reserved_key_name("__payments"));
+        assert!(!super::is_reserved_key_name("_single"));
+        assert!(!super::is_reserved_key_name("payments__"));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn management_is_forbidden_while_cipher_keys_are_off() {
+        // CI workflows that run the cipher suites pin the flag on.
+        if o2_enterprise::enterprise::common::config::get_config()
+            .common
+            .cipher_keys_enabled
+        {
+            return;
+        }
+        let resp = super::list(axum::extract::Path("default".to_string())).await;
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    }
 }

@@ -185,6 +185,7 @@ const FRIENDLY_NAME_KEYS: Record<string, I18nKey> = {
   service_accounts: "accessBoundary.resources.serviceAccounts",
   cipher_keys: "accessBoundary.resources.cipherKeys",
   re_patterns: "accessBoundary.resources.regexPatterns",
+  kv: "accessBoundary.resources.keyValues",
 };
 
 // Resources no path word names on its own; only a route override or a nested-path alias reaches them.
@@ -256,7 +257,7 @@ const STREAM_ROUTES: { operation: RegExp; methods: string[] }[] = [
     operation: /^traces\/(?:latest|latest_stream|session|user|time_range|[^/]+\/(?:details|dag))$/,
     methods: ["GET"],
   },
-  { operation: /^(?:_values|_around_multi)$/, methods: ["GET"] },
+  { operation: /^_values$/, methods: ["GET"] },
   { operation: /^_around$/, methods: ["GET", "POST"] },
 ];
 
@@ -1202,8 +1203,13 @@ function anchorCandidates(): Element[] {
     .reverse();
 }
 
+// A hover-only row control is still in the page once its menu closes, but a card on it never shows.
 function isAnchorable(el: Element): boolean {
-  return el.isConnected && !el.closest(CLOSING_OVERLAY);
+  return (
+    el.isConnected &&
+    !el.closest(CLOSING_OVERLAY) &&
+    (typeof el.checkVisibility !== "function" || el.checkVisibility())
+  );
 }
 
 // Requests from one action share its control: they join the open card; a card for another control sends the open one to the section notice.

@@ -32,7 +32,6 @@ const {
   listTeams,
   getTeamSchedule,
   setTeamSchedule,
-  addTeamMembers,
   listTeamMembers,
   whoIsOnCall,
   rotation,
@@ -41,9 +40,6 @@ const {
   seedNotificationDestination,
   createPagingAlert,
   waitForPages,
-  listResponses,
-  getDeliveries,
-  getEscalationProgress,
   orgId,
   uniqueName,
   deleteOnCallFixturesByPrefix,
@@ -51,15 +47,13 @@ const {
 const {
   createOrgUsers,
   getResponseRecord,
-  getResponseHistory,
-  eventsOfKind,
   resolveResponse,
-  shortenPolicyForSpeed,
   deleteTeamExpectingStatus,
   deleteAlertById,
 } = require('../utils/oncall-seed-ext.js');
 
 const PREFIX = 'e2e_oncall_teams';
+const ROOT_EMAIL = process.env.ZO_ROOT_USER_EMAIL;
 
 /** Names are scoped to the WORKER, not just the spec — see the docblock. */
 const workerPrefix = (testInfo) => `${PREFIX}_w${testInfo.workerIndex}`;
@@ -303,15 +297,12 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
    * TS-03.03 — auto-staffing is an offer, not a default.
    *
    * The create drawer offers to put everybody in the org on the new team and
-   * give it a first shift. Declining must produce a team that is HONESTLY
-   * empty — not one quietly staffed with whoever happened to be in the org,
-   * because a team you did not staff paging people you did not choose is worse
-   * than a team that pages nobody and says so.
-   *
-   * So the assertion is both halves: nobody was added, AND the list flags the
-   * unstaffed team rather than rendering it as if it were ready.
+   * give it a first shift. A team needs at least one member, so Create waits
+   * for a pick; declining the offer must then staff exactly the people picked,
+   * not whoever happened to be in the org, because a team you did not staff
+   * paging people you did not choose is worse than one that pages a few.
    */
-  test('TS-03.03 declining auto-staffing leaves the team honestly empty, and the list says so', {
+  test('TS-03.03 declining auto-staffing staffs only the people picked, and Create waits for one', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
     const name = uniqueName(workerPrefix(testInfo));
@@ -323,8 +314,11 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
       'the drawer must actually be offering to staff the team, or this case tests nothing',
     ).toBeVisible();
 
-    // Fill in the name and nothing else — the offer is declined by not taking it.
+    // The offer is declined by not taking it; with nobody picked, Create says why it is disabled.
     await pm.oncallTeamsPage.fillTeamName(name);
+    await expect(pm.oncallTeamsPage.getDrawerSave(), 'a team with nobody on it cannot be created').toBeDisabled();
+    await expect(pm.oncallTeamsPage.getFormMembers()).toContainText('Add at least one person');
+    await pm.oncallTeamsPage.pickFormMembers([ROOT_EMAIL]);
     await pm.oncallTeamsPage.saveDrawer();
     await expect(pm.oncallTeamsPage.getFormDrawer()).toBeHidden({ timeout: 30000 });
     await expect(page, 'create must open the new team')
@@ -346,14 +340,13 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
     const members = await listTeamMembers(page, teamId);
     expect(Array.isArray(members), 'the members endpoint must have answered with a list')
       .toBe(true);
-    expect(members, 'declining the offer must add nobody at all').toHaveLength(0);
+    expect(members.map((m) => m.user_email), 'declining the offer must add nobody but the person picked')
+      .toEqual([ROOT_EMAIL]);
 
     const slots = await whoIsOnCall(page, teamId);
     expect(Array.isArray(slots), 'the on-call endpoint must have answered with a list').toBe(true);
-    expect(slots, 'and an unstaffed team must put nobody on call rather than guess')
-      .toHaveLength(0);
-
-    await pm.oncallTeamsPage.expectPrimaryGap(teamId, { name });
+    expect(slots.map((s) => s.user_email), 'and only the person picked is put on call')
+      .toEqual([ROOT_EMAIL]);
   });
 
   /**
@@ -409,10 +402,9 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
   }, async ({ page }, testInfo) => {
     const name = uniqueName(`${workerPrefix(testInfo)}_tz`);
     const [member] = await createOrgUsers(page, name, 1);
-    const team = await createTeam(page, { name, timezone: 'UTC' });
+    const team = await createTeam(page, { name, timezone: 'UTC', members: [member] });
     // Weekdays and weekends alike, so the instants below need no day-of-week arithmetic.
     const officeHours = { days: [0, 1, 2, 3, 4, 5, 6], start_minute: 9 * 60, end_minute: 17 * 60 };
-    await addTeamMembers(page, team.id, [member]);
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: [member], restrictions: [officeHours] })],
@@ -445,20 +437,17 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
       .not.toContain(member);
   });
 
-  test('TS-03.05 deleting a team with a live page stops its ladder and leaves the page open for a new owner', {
+  test('TS-03.05 deleting a team with a live page is refused until the page is closed', {
     tag: ['@P1'],
   }, async ({ page }, testInfo) => {
-    test.setTimeout(600_000);
+    test.setTimeout(300_000);
     const name = uniqueName(`${workerPrefix(testInfo)}_live`);
     const users = await createOrgUsers(page, name, 2);
-    const team = await createTeam(page, { name, timezone: 'UTC' });
-    await addTeamMembers(page, team.id, users);
+    const team = await createTeam(page, { name, timezone: 'UTC', members: users });
     await setTeamSchedule(page, team.id, {
       timezone: 'UTC',
       rotations: [rotation({ id: 'Primary', members: users })],
     });
-    // Past the 60s first-delivery poll, so it is still pending at the delete but due inside the wait below.
-    await shortenPolicyForSpeed(page, team.id, 2, [0, 90]);
 
     const stream = `${name}_stream`;
     await seedOnCallStream(page, stream);
@@ -470,51 +459,21 @@ test.describe('On-call teams CRUD', { tag: ['@oncall', '@oncallTeams', '@enterpr
     });
     const [openRecord] = await waitForPages(page, { alertId: alert.id, expected: 1, expectTeamId: team.id });
 
-    await expect.poll(async () => (await getDeliveries(page, openRecord.id))?.total ?? 0, {
-      timeout: 60000, intervals: [1000], message: 'the first rung must have paged before the team goes',
-    }).toBeGreaterThan(0);
-    const ledgerAtDelete = await getDeliveries(page, openRecord.id);
-    expect(ledgerAtDelete.deliveries.map((row) => row.rung_micros),
-      'the second rung must still be pending when the team is deleted').toEqual(
-      ledgerAtDelete.deliveries.map(() => 0),
-    );
-
-    const refused = await deleteTeamExpectingStatus(page, team.id);
-    expect(refused.status, `an alert still names the team: ${refused.text}`).toBe(409);
-    expect(refused.text).toContain(alert.name);
+    const named = await deleteTeamExpectingStatus(page, team.id);
+    expect(named.status, `an alert still names the team: ${named.text}`).toBe(409);
+    expect(named.text).toContain(alert.name);
     await deleteAlertById(page, alert.id);
 
-    const deletedAtMicros = Date.now() * 1000;
-    const deleted = await deleteTeamExpectingStatus(page, team.id);
-    expect(deleted.status, `deleting a non-default team is allowed: ${deleted.text}`).toBe(200);
+    const refused = await deleteTeamExpectingStatus(page, team.id);
+    expect(refused.status, `an open page still belongs to the team: ${refused.text}`).toBe(409);
+    expect(refused.text, 'the refusal names the open page').toContain(openRecord.id);
+    expect(refused.text, 'in plain words').not.toContain('`');
+    expect((await getResponseRecord(page, openRecord.id)).state, 'the page is untouched').toBe('triggered');
 
-    const record = await getResponseRecord(page, openRecord.id);
-    testLogger.info('TS-03.05 record after the team delete', record);
-    expect(record.state, 'the page stays open: somebody still has to own it').toBe('triggered');
-    expect(record.exhausted_at, 'the ladder is stopped, and the record says when').toBeTruthy();
-    expect(record.team_id, 'the record keeps naming the team it was lost from').toBe(team.id);
-
-    const exhausted = eventsOfKind(await getResponseHistory(page, openRecord.id), 'exhausted');
-    expect(exhausted.length, 'the timeline must say once why the ladder stopped').toBe(1);
-    expect(exhausted[0].actor, 'the engine stopped it, not a person').toBe('o2-engine');
-    expect(exhausted[0].body, 'and say it was the team delete').toMatch(/owning team was deleted/);
-
-    const progress = await getEscalationProgress(page, openRecord.id);
-    expect(progress.stopped_because, 'the escalation view names the same reason')
-      .toMatch(/owning team was deleted/);
-    expect(progress.next_at ?? null, 'and schedules nothing further').toBeNull();
-
-    await page.waitForTimeout(100_000);
-    const ledgerAfter = await getDeliveries(page, openRecord.id);
-    expect(ledgerAfter.deliveries.filter((row) => row.at > deletedAtMicros),
-      'the pending rung must not fire once its team is gone').toEqual([]);
-
-    const open = await listResponses(page, { subjectType: 'alert', sourceId: alert.id });
-    expect(open.map((r) => r.id), 'the page stays on the open list until somebody closes it')
-      .toContain(openRecord.id);
     const resolved = await resolveResponse(page, openRecord.id, { cause: 'noisy_threshold' });
-    expect(resolved.status, `a page whose team is gone can still be closed: ${resolved.text}`).toBe(200);
-    expect((await getResponseRecord(page, openRecord.id)).state).toBe('resolved');
+    expect(resolved.status, resolved.text).toBe(200);
+    const deleted = await deleteTeamExpectingStatus(page, team.id);
+    expect(deleted.status, `nothing is open any more: ${deleted.text}`).toBe(200);
   });
 
 });

@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 use config::get_config;
 use tokio::runtime::Runtime;
 
-const THREAD_STACK_SIZE: usize = 16 * 1024 * 1024;
+pub const THREAD_STACK_SIZE: usize = 16 * 1024 * 1024;
 
 pub fn create_main_runtime() -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()
@@ -93,7 +93,7 @@ pub static WAL_RUNTIME: Lazy<Option<Arc<Runtime>>> = Lazy::new(|| {
     let thread_num = if cfg.limit.wal_runtime_worker_num > 0 {
         cfg.limit.wal_runtime_worker_num
     } else {
-        cfg.limit.mem_table_bucket_num
+        cfg.memory.memtable.bucket_num
     };
     // Ensure the number of worker threads less than the total number of CPU cores
     let thread_num = thread_num.min(total_cpus);

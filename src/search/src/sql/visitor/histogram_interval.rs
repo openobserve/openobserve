@@ -16,7 +16,7 @@
 use std::ops::ControlFlow;
 
 use infra::errors::{Error, ErrorCodes};
-use sqlparser::ast::{Expr, FunctionArguments, VisitorMut};
+use sqlparser::ast::{Expr, FunctionArg, FunctionArgExpr, FunctionArguments, VisitorMut};
 
 #[derive(Debug)]
 pub struct HistogramIntervalVisitor {
@@ -51,10 +51,7 @@ impl VisitorMut for HistogramIntervalVisitor {
                 let _ = args.next();
                 // second is interval
                 let interval = if let Some(interval) = args.next() {
-                    let v = interval
-                        .to_string()
-                        .trim_matches(|v| v == '\'' || v == '"')
-                        .to_string();
+                    let v = interval_arg_text(interval);
                     if v.parse::<i64>().is_ok() {
                         self.error = Some(format!("Invalid histogram interval: {v}"));
                         return ControlFlow::Break(());
@@ -220,10 +217,31 @@ pub fn validate_and_adjust_histogram_interval(
     *valid_intervals.last().unwrap()
 }
 
+fn interval_arg_text(arg: &FunctionArg) -> String {
+    let FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Interval(interval))) = arg else {
+        return arg
+            .to_string()
+            .trim_matches(|v| v == '\'' || v == '"')
+            .to_string();
+    };
+    let value = match interval.value.as_ref() {
+        Expr::Value(literal) => literal
+            .value
+            .clone()
+            .into_string()
+            .unwrap_or_else(|| literal.value.to_string()),
+        other => other.to_string(),
+    };
+    match &interval.leading_field {
+        Some(field) => format!("{value} {field}"),
+        None => value,
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
-    use sqlparser::{ast::VisitMut, dialect::GenericDialect};
+    use sqlparser::{ast::VisitMut, dialect::GenericDialect, parser::Parser};
 
     use super::*;
 
@@ -459,7 +477,7 @@ mod tests {
     fn test_histogram_interval_visitor() {
         // Test with time range and histogram function
         let sql = "SELECT histogram(_timestamp, '10 second') FROM logs";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -473,10 +491,28 @@ mod tests {
     }
 
     #[test]
+    fn test_histogram_interval_visitor_interval_literal() {
+        let time_range = (1640995200000000, 1641081600000000);
+        for sql in [
+            "SELECT histogram(_timestamp, interval '1 minute') FROM logs",
+            "SELECT histogram(_timestamp, INTERVAL '1' MINUTE) FROM logs",
+        ] {
+            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let mut visitor = HistogramIntervalVisitor::new(time_range);
+            let _ = statement.visit(&mut visitor);
+            assert_eq!(visitor.error, None, "{sql}");
+            assert_eq!(visitor.interval, Some(60), "{sql}");
+        }
+    }
+
+    #[test]
     fn test_histogram_interval_visitor_with_zero_time_range() {
         // Test with zero time range
         let sql = "SELECT histogram(_timestamp) FROM logs";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -493,7 +529,7 @@ mod tests {
     fn test_histogram_interval_visitor_numeric_interval_sets_error() {
         // Numeric interval (like 123) is invalid — visitor must set an error
         let sql = "SELECT histogram(_timestamp, 123) FROM logs";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -569,7 +605,7 @@ mod tests {
         let sql = "SELECT histogram(_timestamp) FROM logs";
 
         let parse = |sql: &str| {
-            sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            Parser::parse_sql(&GenericDialect {}, sql)
                 .unwrap()
                 .pop()
                 .unwrap()
@@ -632,7 +668,7 @@ mod tests {
         let sql = "SELECT histogram(_timestamp) FROM logs";
 
         let parse = |sql: &str| {
-            sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+            Parser::parse_sql(&GenericDialect {}, sql)
                 .unwrap()
                 .pop()
                 .unwrap()

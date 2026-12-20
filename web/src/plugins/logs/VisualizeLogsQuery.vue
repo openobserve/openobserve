@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @addToDashboard="addToDashboard"
       @chartApiError="handleChartApiError"
       @searchRequestTraceIdsUpdated="handleSearchRequestTraceIdsUpdated"
+      @loadEndedWithoutFetch="$emit('loadEndedWithoutFetch', $event)"
     />
 
     <!-- Add to Dashboard Dialog -->
@@ -109,7 +110,7 @@ export default defineComponent({
     AddToDashboard,
     PanelEditor,
   },
-  emits: ["handleChartApiError", "searchRequestTraceIdsUpdated"],
+  emits: ["handleChartApiError", "searchRequestTraceIdsUpdated", "loadEndedWithoutFetch"],
   setup(props, { emit }) {
     const dashboardPanelDataPageKey = inject("dashboardPanelDataPageKey", "logs");
     const { t } = useI18nTyped();
@@ -237,38 +238,33 @@ export default defineComponent({
       autoRun.persistReason("visualize", "add-to-dashboard"),
     );
 
+    // Chart result metadata is indexed [query][partition]; older responses keep the entry at [query].
+    const chartHistogramQuery = (): string | undefined => {
+      const resultMetaData: unknown = panelEditorRef.value?.resultMetaData;
+      const first: unknown = Array.isArray(resultMetaData) ? resultMetaData[0] : undefined;
+      const entry: unknown = Array.isArray(first) ? first[0] : first;
+      const query = (entry as { converted_histogram_query?: unknown } | null | undefined)
+        ?.converted_histogram_query;
+      return typeof query === "string" && query !== "" ? query : undefined;
+    };
+
     const addToDashboard = () => {
       if (addToDashboardReason.value) {
         showErrorNotification(addToDashboardReason.value);
         return;
       }
-      // Get result metadata from PanelEditor if available
-      const panelResultMetaData = panelEditorRef.value?.metaData?.value;
-
-      // Check for histogram query - prioritize sources in order of reliability
       if (is_ui_histogram.value === true) {
-        // First priority: use the stored histogram query prop (most reliable - persists across state changes)
-        if (props.histogramQuery) {
-          dashboardPanelData.data.queries[0].query = props.histogramQuery;
-        } else if (searchObj.data.queryResults?.converted_histogram_query) {
-          // Fallback: check searchObj.data.queryResults
-          dashboardPanelData.data.queries[0].query =
-            searchObj.data.queryResults.converted_histogram_query;
-        } else if (props.searchResponse?.converted_histogram_query) {
-          // Fallback: check searchResponse (from logs search API)
-          dashboardPanelData.data.queries[0].query = props.searchResponse.converted_histogram_query;
-        } else if (panelResultMetaData?.[0]?.[0]?.converted_histogram_query) {
-          // Fallback: check panelResultMetaData (new format)
-          dashboardPanelData.data.queries[0].query =
-            panelResultMetaData?.[0]?.[0]?.converted_histogram_query;
-        } else if (
-          // Fallback: check panelResultMetaData (old format)
-          panelResultMetaData?.[0]?.converted_histogram_query &&
-          !Array.isArray(panelResultMetaData?.[0])
-        ) {
-          dashboardPanelData.data.queries[0].query =
-            panelResultMetaData?.[0]?.converted_histogram_query;
+        const histogramQuery =
+          props.histogramQuery ||
+          searchObj.data.queryResults?.converted_histogram_query ||
+          props.searchResponse?.converted_histogram_query ||
+          chartHistogramQuery();
+        // Without the server's histogram rewrite the panel would save the raw logs query and show no data.
+        if (!histogramQuery) {
+          showErrorNotification(t("logs.visualizeLogsQuery.histogramQueryUnavailable"));
+          return;
         }
+        dashboardPanelData.data.queries[0].query = histogramQuery;
       }
 
       const errors: any = [];

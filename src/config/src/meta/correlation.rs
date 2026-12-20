@@ -69,6 +69,11 @@ pub struct FieldAlias {
     /// identity set discriminators.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_workload_type: bool,
+
+    /// When true, the alias says where a workload runs rather than which workload it is, so
+    /// correlation narrows a stream by it beside the service.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_location: bool,
 }
 
 impl FieldAlias {
@@ -81,6 +86,7 @@ impl FieldAlias {
             group: None,
             fields,
             is_workload_type: false,
+            is_location: false,
         }
     }
 
@@ -98,6 +104,7 @@ impl FieldAlias {
             group: Some(group.into()),
             fields,
             is_workload_type: false,
+            is_location: false,
         }
     }
 

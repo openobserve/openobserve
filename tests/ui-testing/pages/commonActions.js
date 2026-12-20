@@ -5,6 +5,7 @@ import { expect } from '@playwright/test';
 import { getAuthHeaders, getOrgIdentifier } from '../playwright-tests/utils/cloud-auth.js';
 import testLogger from '../playwright-tests/utils/test-logger.js';
 import { ingestBase } from '../playwright-tests/utils/ingest-url.js';
+import { ingestWithRetry } from '../playwright-tests/utils/ingest-retry.js';
 import { gotoWithAlpha1Reauth } from '../playwright-tests/utils/reauth-alpha1.js';
 
 // Left-nav group flyouts.
@@ -40,6 +41,7 @@ export const NAV_FLYOUT_CHILD = {
     // the way you reach them is.
     destinations: { group: 'reliability', name: 'alertDestinations' },
     templates: { group: 'reliability', name: 'alertTemplates' },
+    incidents: { group: 'reliability', name: 'incidentList' },
     // Synthetics is feature-gated, so the Experience tile itself lands on RUM.
     synthetics: { group: 'experience', name: 'synthetics' },
     // IAM has no rail tile of its own; it is the second row of the Settings flyout.
@@ -52,6 +54,17 @@ export const NAV_FLYOUT_CHILD = {
  * @param {keyof typeof NAV_FLYOUT_CHILD} child - logical child key (e.g. 'pipeline')
  */
 export async function openNavFlyoutChild(page, child) {
+    const item = await revealNavFlyoutChild(page, child);
+    // Force-click: a normal click's stability wait lets the flyout's mouseleave timer detach the item mid-click.
+    await item.click({ force: true });
+}
+
+/**
+ * Hover a left-nav group tile until one of its flyout children is visible, and return that child.
+ * @param {import('@playwright/test').Page} page
+ * @param {keyof typeof NAV_FLYOUT_CHILD} child - logical child key (e.g. 'pipeline')
+ */
+export async function revealNavFlyoutChild(page, child) {
     const entry = NAV_FLYOUT_CHILD[child];
     if (!entry) throw new Error(`Unknown nav flyout child: ${child}`);
     const tile = page.locator(NAV_GROUP_TILE[entry.group]);
@@ -68,12 +81,7 @@ export async function openNavFlyoutChild(page, child) {
         await tile.hover();
         await expect(item).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 30000 });
-    // The pointer is still over the tile (last hover above), so the flyout stays
-    // open. Force-click the child: a normal click's stability wait gives the
-    // mouseleave close-timer / slide-in animation a window to detach the element
-    // mid-click; force skips that wait and clicks the (already-visible) item
-    // immediately on arrival, before the close timer can fire.
-    await item.click({ force: true });
+    return item;
 }
 
 /**
@@ -99,7 +107,7 @@ export async function gotoStreamsViaNav(page) {
 }
 
 /**
- * Select the alerts list's Total tile; the list opens on Firing, and flows that look for an alert they made need every row.
+ * Select the alerts list's Total tile, which clears any state tile a `?state=` link picked, so every row lists.
  * @param {import('@playwright/test').Page} page
  */
 export async function showAllAlertStates(page) {
@@ -143,6 +151,22 @@ export async function selectLogsViewMode(page, mode, timeout = 20000, { force = 
     }
     await dropdownBtn.click();
     await page.locator(`[data-test="logs-view-mode-${mode}-item"]`).click({ force });
+}
+
+// A field row's actions stay hidden and unclickable until the row is hovered, so reveal them the way a user does.
+export async function revealFieldRowAction(page, field, buttonSelector, { scope = '', last = false, timeout = 10000 } = {}) {
+    const rows = page.locator(`${scope} [data-test="o-field-list-row-${field}"]`.trim());
+    const row = last ? rows.last() : rows.first();
+    await row.scrollIntoViewIfNeeded({ timeout });
+    await row.hover({ timeout });
+    const button = row.locator(buttonSelector).first();
+    await button.waitFor({ state: 'visible', timeout });
+    return button;
+}
+
+export async function clickFieldRowAction(page, field, buttonSelector, options = {}) {
+    const button = await revealFieldRowAction(page, field, buttonSelector, options);
+    await button.click({ timeout: options.timeout ?? 10000 });
 }
 
 /** Opens the Metrics Explorer in Visualize mode, where the panel editor lives. */
@@ -464,10 +488,10 @@ export class CommonActions {
 
         testLogger.info(`Initializing alert test stream: ${streamName}`);
 
-        const response = await this.page.request.post(`${ingestBase(baseUrl)}/api/${orgName}/${streamName}/_json`, {
+        const response = await ingestWithRetry(() => this.page.request.post(`${ingestBase(baseUrl)}/api/${orgName}/${streamName}/_json`, {
             headers,
             data: initialData
-        });
+        }), { label: `stream init ${streamName}` });
         const responseData = await response.json().catch(() => ({ error: 'Failed to parse JSON' }));
         testLogger.debug('Stream initialization response', { response: responseData });
         if (!response.ok()) {

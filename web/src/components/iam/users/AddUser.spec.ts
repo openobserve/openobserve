@@ -27,6 +27,10 @@ import AddUser from "@/components/iam/users/AddUser.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
+// No answer is running, so the assistant lets the sign-out through without building its runtime.
+vi.mock("@/composables/assistant", () => ({
+  assistantLifecycle: { onSignOut: async () => "proceed" },
+}));
 vi.mock("@/aws-exports", () => ({
   default: {
     isCloud: "false",
@@ -307,10 +311,18 @@ describe("AddUser", () => {
       await flushPromises();
       expect(wrapper.find('[data-test="user-password-field"]').exists()).toBe(true);
 
+      // The first step's Save does not count for the second, so the untouched password stays quiet.
+      const passwordText = () => wrapper.find('[data-test="user-password-field"]').text();
+      setField(wrapper, "first_name", "Priya");
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(passwordText()).not.toContain(i18n.global.t("user.passwordRequired"));
+
       // An empty / weak password is now blocked by the schema (restored policy).
       await submitForm(wrapper);
       expect(getForm(wrapper).vm.form.state.isValid).toBe(false);
       expect(userServiece.create).not.toHaveBeenCalled();
+      expect(passwordText()).toContain(i18n.global.t("user.passwordRequired"));
     });
   });
 
@@ -338,6 +350,33 @@ describe("AddUser", () => {
       await submitForm(wrapper);
       expect(getForm(wrapper).vm.form.state.isValid).toBe(true);
       expect(userServiece.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers SSO only when SSO is set up, and saves an SSO account with no password", async () => {
+      const saved = store.state.zoConfig;
+      vi.mocked(userServiece.create).mockResolvedValue({ data: {} } as any);
+      try {
+        store.state.zoConfig = { ...saved, sso_enabled: false };
+        wrapper = mountAddNew();
+        await flushPromises();
+        expect(wrapper.find('[data-test="user-auth-field"]').exists(), "SSO off").toBe(false);
+        wrapper.unmount();
+
+        store.state.zoConfig = { ...saved, sso_enabled: true };
+        wrapper = mountAddNew();
+        await flushPromises();
+        expect(getForm(wrapper).vm.form.state.values.auth, "Native is preselected").toBe("native");
+        setField(wrapper, "email", "priya@example.com");
+        setField(wrapper, "auth", "sso");
+        await submitForm(wrapper);
+        expect(userServiece.create).toHaveBeenCalledWith(
+          expect.objectContaining({ password: "", signs_in_with_sso: true }),
+          expect.anything(),
+        );
+        expect(vi.mocked(userServiece.create).mock.calls[0][0]).not.toHaveProperty("auth");
+      } finally {
+        store.state.zoConfig = saved;
+      }
     });
   });
 
@@ -554,6 +593,15 @@ describe("AddUser", () => {
       setField(wrapper, "new_password", "Str0ng!Pass");
       await submitForm(wrapper);
       expect(getForm(wrapper).vm.form.state.isValid).toBe(true);
+    });
+
+    it("offers no password change for an SSO-only account", async () => {
+      wrapper = mountComp({
+        modelValue: { email: "sso@example.com", org_member_id: "2", is_external: true },
+      });
+      await flushPromises();
+      expect(wrapper.vm.beingUpdated).toBe(true);
+      expect(wrapper.find('[data-test="user-change-password-field"]').exists()).toBe(false);
     });
 
     it("submits a plain role update (no password change) without password rules", async () => {

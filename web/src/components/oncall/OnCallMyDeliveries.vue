@@ -175,6 +175,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <span
               v-if="row.unread"
               class="bg-accent block size-2 rounded-full"
+              role="img"
               :aria-label="t('oncall.myDeliveriesNew')"
               :data-test="`oncall-my-delivery-unread-${row.latest.event_id}`"
             />
@@ -353,10 +354,12 @@ const FIXED_EMPTY = "flex h-104 items-center justify-center";
 
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "chat",
   sms: "smartphone",
   voice: "call",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 /** One alert's pages to the reader, newest first. */

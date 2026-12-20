@@ -23,10 +23,12 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import usersService from "@/services/users";
 import organizationsService from "@/services/organizations";
+import oncallService from "@/services/oncall";
 import { getRoles } from "@/services/iam";
 import analytics from "@/services/product_analytics";
 import { queryClient } from "@/composables/query/queryClient";
 import { userKeys } from "@/services/users.querykeys";
+import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 
 // Create i18n instance with comprehensive translations for CI/CD compatibility
 const i18n = createI18n({
@@ -58,6 +60,13 @@ vi.mock("@/services/iam", async (importOriginal) => {
   return automockService(await importOriginal());
 });
 vi.mock("@/services/product_analytics");
+vi.mock("@/services/oncall", async (importOriginal) => {
+  const { automockService } = await import("@/test/unit/helpers/mockService");
+  return automockService(await importOriginal());
+});
+// The router lazy-loads these on its first navigation; a cold import took 3-5s in CI and timed tests out.
+vi.mock("@/layouts/MainLayout.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("@/views/HomeView.vue", () => ({ default: { template: "<div />" } }));
 
 // Mock aws-exports config
 vi.mock("@/aws-exports", () => ({
@@ -405,6 +414,74 @@ describe("User Component", () => {
         "tok-123",
       );
       expect(wrapper.vm.confirmRevoke).toBe(false);
+    });
+  });
+
+  describe("on-call teams the removal touches", () => {
+    const savedZoConfig = store.state.zoConfig;
+    // Payments loses its last member only when ana and bo leave together.
+    const impactOf = (emails: string[]) => ({
+      deleted_teams:
+        emails.includes("ana@example.com") && emails.includes("bo@example.com") ? ["Payments"] : [],
+      left_empty: emails.includes("bo@example.com")
+        ? [{ team: "Core", reason: "it is the org's default team" }]
+        : [],
+    });
+
+    beforeEach(() => {
+      store.state.zoConfig = { ...savedZoConfig, oncall_enabled: true };
+      vi.mocked(oncallService.leaveImpact).mockImplementation(
+        async ({ user_emails }) => ({ data: impactOf(user_emails) }) as any,
+      );
+    });
+    afterEach(() => {
+      store.state.zoConfig = savedZoConfig;
+    });
+
+    const note = () => wrapper.find('[data-test="oncall-leave-impact"]');
+
+    // R7: the confirm names the teams that go and the teams left empty, with why.
+    it("lists them in the remove confirm, read before it opens", async () => {
+      await wrapper.vm.confirmDeleteAction({ email: "bo@example.com" });
+      await flushPromises();
+
+      expect(wrapper.vm.confirmDelete).toBe(true);
+      expect(note().text()).toContain("Core");
+      expect(note().text()).toContain("it is the org's default team");
+    });
+
+    // R7: a bulk removal asks once for everyone selected, so a team they all share is named.
+    it("asks once for everyone in a bulk removal", async () => {
+      wrapper.vm.selectedUsers = [{ email: "ana@example.com" }, { email: "bo@example.com" }];
+      await wrapper.vm.openBulkDeleteDialog();
+      await flushPromises();
+
+      expect(oncallService.leaveImpact).toHaveBeenCalledOnce();
+      expect(oncallService.leaveImpact).toHaveBeenCalledWith(
+        expect.objectContaining({ user_emails: ["ana@example.com", "bo@example.com"] }),
+      );
+      expect(note().find('[data-test="oncall-leave-impact-deleted"]').text()).toContain("Payments");
+      expect(note().find('[data-test="oncall-leave-impact-empty"]').text()).toContain("Core");
+    });
+
+    // R7: nothing to say, or no answer, leaves the confirm as it was; the removal is never blocked.
+    it.each([
+      ["nothing is touched", () => undefined],
+      [
+        "the read fails",
+        () => vi.mocked(oncallService.leaveImpact).mockRejectedValue(new Error("boom")),
+      ],
+      [
+        "on-call is off",
+        () => (store.state.zoConfig = { ...savedZoConfig, oncall_enabled: false }),
+      ],
+    ])("shows the plain confirm when %s", async (_, arrange) => {
+      arrange();
+      await wrapper.vm.confirmDeleteAction({ email: "cy@example.com" });
+      await flushPromises();
+
+      expect(wrapper.vm.confirmDelete).toBe(true);
+      expect(note().exists()).toBe(false);
     });
   });
 
@@ -844,6 +921,22 @@ describe("User Component", () => {
         },
       });
     });
+
+    it("opens a row's editor once when its own edit link lands", async () => {
+      sharedUsersState.users = [{ email: "test@example.com", role: "admin" }];
+      // The first visit loads the lazy route; a warm one lands well inside the open timer.
+      await router.push({ name: "users", query: {} });
+      const pushSpy = vi.spyOn(router, "push").mockImplementation(() => Promise.resolve());
+      mockAnalytics.track.mockClear();
+      wrapper.vm.addRoutePush({ email: "test@example.com", role: "admin" });
+      pushSpy.mockRestore();
+      // The link addRoutePush wrote lands before the 100 ms open timer fires.
+      await router.push({ name: "users", query: { action: "update", email: "test@example.com" } });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(wrapper.vm.showAddUserDialog).toBe(true);
+      expect(mockAnalytics.track).toHaveBeenCalledTimes(1);
+      await router.replace({ query: {} });
+    });
   });
 
   describe("Invite flow", () => {
@@ -1127,19 +1220,32 @@ describe("User Component", () => {
   });
 
   describe("addMember", () => {
-    it("should handle successful user creation", async () => {
+    const added = { email: "new@example.com", organization: "test" };
+    it.each([
+      [{ code: 200 }, added, "User added successfully.", "success"],
+      [
+        { code: 200, existing_sso_account: true },
+        added,
+        enLocale.iam.user.userAddedExistingSso,
+        "warning",
+      ],
+      [
+        { code: 200 },
+        { ...added, first_name: "Priya", signs_in_with_sso: true },
+        enLocale.iam.user.userAddedSso.replace("{name}", "Priya"),
+        "success",
+      ],
+    ])("should handle successful user creation %o %o", async (res, data, message, variant) => {
       const pushSpy = vi.spyOn(router, "push").mockImplementation(() => Promise.resolve());
       const replaceSpy = vi.spyOn(router, "replace").mockImplementation(() => Promise.resolve());
+      dismissAll();
 
-      await wrapper.vm.addMember(
-        { code: 200 },
-        { email: "new@example.com", organization: "test" },
-        "created",
-      );
+      await wrapper.vm.addMember(res, data, "created");
 
       expect(wrapper.vm.showAddUserDialog).toBe(false);
       expect(pushSpy).toHaveBeenCalled();
       expect(replaceSpy).toHaveBeenCalled();
+      expect(toastRecords.map((r) => [r.message, r.variant])).toContainEqual([message, variant]);
     });
 
     it("should handle successful user update", async () => {
@@ -1374,6 +1480,40 @@ describe("User Component", () => {
       });
 
       expect(mockOrganizationsService.update_member_role).toHaveBeenCalled();
+    });
+  });
+
+  describe("Sign-in methods row action", () => {
+    const saved = {
+      zoConfig: store.state.zoConfig,
+      organizations: store.state.organizations,
+      selectedOrganization: store.state.selectedOrganization,
+    };
+    const savedZoConfig = saved.zoConfig;
+    afterEach(() => {
+      Object.assign(store.state, saved);
+    });
+
+    it("lets self-hosted root open a Native user's failed sign-ins in _meta, never on root's row", async () => {
+      store.state.zoConfig = { ...savedZoConfig, sso_enabled: true, meta_org: "_meta" };
+      store.state.organizations = [{ id: 1, identifier: "_meta", name: "_meta" }];
+      wrapper.vm.currentUserRole = "root";
+      const action = wrapper.vm.rowActions.find((a: any) => a.id === "signInMethods");
+      const lena = { email: "lena@acme.io", rawEmail: "lena@acme.io", role: "Admin" };
+      expect(action.visible(lena)).toBe(true);
+      expect(action.visible({ ...lena, role: "Root" })).toBe(false);
+      expect(action.visible({ ...lena, status: "pending" })).toBe(false);
+      const pushSpy = vi.spyOn(router, "push").mockImplementation(() => Promise.resolve());
+      action.onSelect(lena);
+      expect(pushSpy).toHaveBeenCalledWith({
+        name: "domainManagement",
+        query: { view: "refused", q: "lena@acme.io", org_identifier: "_meta" },
+      });
+      expect(store.state.selectedOrganization.identifier, "the page needs _meta selected").toBe(
+        "_meta",
+      );
+      wrapper.vm.currentUserRole = "admin";
+      expect(action.visible(lena), "only root speaks for every domain").toBe(false);
     });
   });
 

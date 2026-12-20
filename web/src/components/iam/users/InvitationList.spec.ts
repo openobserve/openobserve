@@ -59,6 +59,7 @@ vi.mock("@/services/organizations", async (importOriginal) => {
 });
 
 import InvitationList from "@/components/iam/users/InvitationList.vue";
+import SsoCodeDialog from "@/components/login/SsoCodeDialog.vue";
 import usersService from "@/services/users";
 import organizationsService from "@/services/organizations";
 import analytics from "@/services/product_analytics";
@@ -360,6 +361,36 @@ describe("InvitationList - confirmAcceptInvitation", () => {
     const emitted = wrapper.emitted("invitations-processed");
     expect(emitted).toBeTruthy();
     expect(emitted![0][0]).toMatchObject({ accepted: true });
+  });
+
+  it("asks for the emailed code on a 202 and joins once the code matches", async () => {
+    vi.mocked(organizationsService.process_subscription).mockResolvedValueOnce({
+      status: 202,
+      data: { proof: "code", email: "c•••l@x.io" },
+    } as any);
+    const wrapper = await mountInvitationList();
+    const { toast } = await import("@/lib/feedback/Toast/useToast");
+    vi.mocked(toast).mockClear();
+    vi.mocked(organizationsService.list).mockClear();
+    (wrapper.vm as any).selectedInvitation = {
+      token: "tok-1",
+      org_name: "Org One",
+      org_id: "org-1",
+    };
+    await (wrapper.vm as any).confirmAcceptInvitation();
+    await flushPromises();
+    const dialog = wrapper.findComponent(SsoCodeDialog);
+    expect(dialog.props()).toEqual({ org: "Org One", email: "c•••l@x.io" });
+    expect(organizationsService.list).not.toHaveBeenCalled();
+    expect(wrapper.emitted("invitations-processed")).toBeFalsy();
+
+    dialog.vm.$emit("joined", undefined);
+    await flushPromises();
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "success", message: "You joined Org One" }),
+    );
+    expect(wrapper.emitted("invitations-processed")![0][0]).toMatchObject({ accepted: true });
+    expect(wrapper.findComponent(SsoCodeDialog).exists()).toBe(false);
   });
 
   it("shows a negative notification when process_subscription fails", async () => {

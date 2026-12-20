@@ -15,10 +15,15 @@
 
 use std::str::FromStr;
 
+use arrow::error::ArrowError;
 use async_nats::{error::Error as NatsError, jetstream};
 use config::{meta::feature::Feature, utils::json};
+use parquet::errors::ParquetError;
 use thiserror::Error as ThisError;
 pub mod grpc;
+
+/// The `error_code` every answer to a permission-service outage carries.
+pub const AUTHZ_UNAVAILABLE: &str = "authz_unavailable";
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -36,9 +41,9 @@ pub enum Error {
     #[error("SerdeJsonError# {0}")]
     SerdeJsonError(#[from] json::Error),
     #[error("ArrowError# {0}")]
-    ArrowError(#[from] arrow::error::ArrowError),
+    ArrowError(#[from] ArrowError),
     #[error("ParquetError# {0}")]
-    ParquetError(#[from] parquet::errors::ParquetError),
+    ParquetError(#[from] ParquetError),
     #[error("ObjectStoreError# {0}")]
     ObjectStoreError(#[from] object_store::Error),
     #[error("WatchError# watcher is exists {0}")]
@@ -142,8 +147,24 @@ pub enum QueueError {
 /// Admission refusals that callers map to a status of their own instead of a generic 4xx/5xx.
 #[derive(ThisError, Debug)]
 pub enum IngestionError {
-    #[error("Organization [{0}] is deleted")]
-    OrgBlocked(String),
+    #[error("Organization [{0}] is {1}")]
+    OrgBlocked(String, OrgBlockKind),
+}
+
+/// Why every gate refuses the org; callers map both kinds alike, only the text differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgBlockKind {
+    Blocked,
+    Deleted,
+}
+
+impl std::fmt::Display for OrgBlockKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Blocked => "blocked",
+            Self::Deleted => "deleted",
+        })
+    }
 }
 
 #[derive(ThisError, Debug)]
@@ -202,6 +223,10 @@ pub enum PutDashboardError {
     MissingOwner,
     #[error("error putting dashboard with missing inner data for version {0}")]
     MissingInnerData(i32),
+    #[error("error updating dashboard that does not exist in the folder")]
+    NotFound,
+    #[error("error putting dashboard changed by a concurrent write")]
+    Conflict,
 }
 
 #[derive(ThisError, Debug)]
@@ -245,6 +270,8 @@ pub enum ErrorCodes {
     ServerInternalError(String),
     /// A transient server-side refusal, such as an overloaded node; carries the reason.
     ServiceUnavailable(String),
+    /// The permission service could not answer; carries the outage reason label.
+    AuthzUnavailable(String),
     SearchSQLNotValid(String),
     SearchStreamNotFound(String),
     FullTextSearchFieldNotFound,
@@ -340,7 +367,7 @@ impl Error {
         match self {
             Error::ErrorCode(code) => code.http_status(),
             Error::ResourceError(_) => 503,
-            Error::Ingestion(IngestionError::OrgBlocked(_)) => 403,
+            Error::Ingestion(IngestionError::OrgBlocked(..)) => 403,
             // A JSON deserialization failure means the client sent a malformed
             // request body, so surface it as 400 rather than a 500 server error.
             _ => 400,
@@ -357,7 +384,7 @@ impl ErrorCodes {
             ErrorCodes::AiSessionOwnerUnavailable(_) | ErrorCodes::AiChatSessionBusy(_) => 409,
             ErrorCodes::LicenseFeatureNotEntitled(_) | ErrorCodes::SearchStreamProtected(_) => 403,
             ErrorCodes::ServerInternalError(_) | ErrorCodes::SearchParquetFileNotFound => 500,
-            ErrorCodes::ServiceUnavailable(_) => 503,
+            ErrorCodes::ServiceUnavailable(_) | ErrorCodes::AuthzUnavailable(_) => 503,
             ErrorCodes::InvalidParams(_)
             | ErrorCodes::SearchSQLExecuteError(_)
             | ErrorCodes::SearchFieldHasNoCompatibleDataType(_)
@@ -374,6 +401,7 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(_) => 10001,
             ErrorCodes::ServiceUnavailable(_) => 10002,
+            ErrorCodes::AuthzUnavailable(_) => 10003,
             ErrorCodes::SearchSQLNotValid(_) => 20001,
             ErrorCodes::SearchStreamNotFound(_) => 20002,
             ErrorCodes::FullTextSearchFieldNotFound => 20003,
@@ -398,6 +426,9 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(_) => "Server Internal Error".to_string(),
             ErrorCodes::ServiceUnavailable(_) => "Service unavailable".to_string(),
+            ErrorCodes::AuthzUnavailable(_) => {
+                "Permission service unavailable, try again".to_string()
+            }
             ErrorCodes::SearchSQLNotValid(_) => "Search SQL not valid".to_string(),
             ErrorCodes::SearchStreamNotFound(stream) => {
                 format!("Search stream not found: {stream}")
@@ -447,6 +478,7 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(msg) => msg.to_owned(),
             ErrorCodes::ServiceUnavailable(reason) => reason.to_owned(),
+            ErrorCodes::AuthzUnavailable(reason) => reason.to_owned(),
             ErrorCodes::SearchSQLNotValid(sql) => sql.to_owned(),
             ErrorCodes::SearchStreamNotFound(stream) => stream.to_owned(),
             ErrorCodes::FullTextSearchFieldNotFound => "".to_string(),
@@ -471,6 +503,8 @@ impl ErrorCodes {
         match self {
             ErrorCodes::ServerInternalError(msg) => msg.to_owned(),
             ErrorCodes::ServiceUnavailable(reason) => reason.to_owned(),
+            // A stream `error` event has no error-code field, so the detail names the outage.
+            ErrorCodes::AuthzUnavailable(_) => AUTHZ_UNAVAILABLE.to_string(),
             ErrorCodes::SearchSQLNotValid(sql) => sql.to_owned(),
             ErrorCodes::SearchStreamNotFound(_) => "".to_string(),
             ErrorCodes::FullTextSearchFieldNotFound => "".to_string(),
@@ -528,6 +562,7 @@ impl ErrorCodes {
         match code {
             10001 => Ok(ErrorCodes::ServerInternalError(message)),
             10002 => Ok(ErrorCodes::ServiceUnavailable(message)),
+            10003 => Ok(ErrorCodes::AuthzUnavailable(message)),
             20001 => Ok(ErrorCodes::SearchSQLNotValid(message)),
             20002 => Ok(ErrorCodes::SearchStreamNotFound(message)),
             20003 => Ok(ErrorCodes::FullTextSearchFieldNotFound),
@@ -658,6 +693,22 @@ mod tests {
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
             ErrorCodes::SearchStreamProtected(stream) => assert_eq!(stream, "s"),
+            other => panic!("round trip lost the variant: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_authz_outage_is_a_503_that_keeps_its_reason_and_names_itself() {
+        let err = ErrorCodes::AuthzUnavailable("server:502".into());
+        assert_eq!(err.http_status(), 503);
+        assert_eq!(err.get_code(), 10003);
+        assert_eq!(
+            err.get_message(),
+            "Permission service unavailable, try again"
+        );
+        assert_eq!(err.get_error_detail(), AUTHZ_UNAVAILABLE);
+        match ErrorCodes::from_json(&err.to_json()).unwrap() {
+            ErrorCodes::AuthzUnavailable(reason) => assert_eq!(reason, "server:502"),
             other => panic!("round trip lost the variant: {other:?}"),
         }
     }
@@ -840,10 +891,15 @@ mod tests {
     }
 
     #[test]
-    fn test_org_blocked_is_forbidden() {
-        let e = Error::from(IngestionError::OrgBlocked("t1".into()));
-        assert_eq!(e.http_status(), 403);
-        assert_eq!(e.to_string(), "Organization [t1] is deleted");
+    fn test_a_blocked_or_deleted_org_is_forbidden_and_named_by_its_kind() {
+        for (kind, text) in [
+            (OrgBlockKind::Blocked, "Organization [t1] is blocked"),
+            (OrgBlockKind::Deleted, "Organization [t1] is deleted"),
+        ] {
+            let e = Error::from(IngestionError::OrgBlocked("t1".into(), kind));
+            assert_eq!(e.http_status(), 403, "{kind}");
+            assert_eq!(e.to_string(), text);
+        }
     }
 
     #[derive(Debug)]

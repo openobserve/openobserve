@@ -32,6 +32,7 @@ import { type I18nKey } from "@/types/i18n";
 import type { AiAlertKind } from "@/utils/alerts/prefill/fromAi";
 import { LLM_ERRORS_COLOR, LLM_TRACES_COLOR } from "@/utils/dashboard/colorPalette";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
+import { TRACE_ERRORED_SQL } from "@/plugins/traces/llmTraceOutcome";
 
 export type LLMPanelType =
   | "stacked-area"
@@ -43,7 +44,7 @@ export type LLMPanelType =
   /** The failing-tools ranking (LLMFailingToolsTable). */
   | "tool-table";
 
-export type LLMValueFormat = "cost" | "latency-ms";
+export type LLMValueFormat = "cost" | "latency-ms" | "count";
 
 export interface LLMPanelQuery {
   /** SQL with {{stream}}, {{startTime}}, {{endTime}}, {{interval}} placeholders */
@@ -54,13 +55,14 @@ export interface LLMPanelQuery {
   seriesField?: string;
   /** Hit field used for the y-value (or bar length). */
   valueField?: string;
-  /** i18n key for the legend label when seriesField is unset, resolved per locale. */
+  /** i18n key for the value axis title, and the legend label when seriesField is unset; resolved per locale. */
   seriesLabelKey?: I18nKey;
   /** Series drawn one per value column; `errored` picks errored (true) or error-free (false) traces on click. */
   measures?: Array<{ field: string; labelKey: I18nKey; color?: string; errored?: boolean }>;
   /**
    * Hint to the renderer for axis / tooltip formatting.
    * - "cost": prefix with `$` and use 2-decimal precision in tooltips.
+   * - "count": exact whole numbers, unscaled.
    */
   valueFormat?: LLMValueFormat;
   /** Keep the top `n` series; `others` folds the rest only for additive values (percentiles don't add up). */
@@ -76,8 +78,6 @@ export interface LLMPanelDef {
   id: string;
   /** i18n KEY for the panel heading, resolved by the panel component. */
   titleKey: I18nKey;
-  /** i18n KEY for the panel sub-heading. */
-  subtitleKey?: I18nKey;
   type: LLMPanelType;
   layout: LLMPanelLayout;
   query: LLMPanelQuery;
@@ -85,8 +85,11 @@ export interface LLMPanelDef {
   color?: string;
   /** Optional row cap for horizontal-bar panels (top N). */
   limit?: number;
-  /** A trace matches when any span has the `seriesSql` value; `errored` selects errored traces. */
-  drill?: { seriesSql?: string; errored?: true };
+  /**
+   * A trace matches when any span has the `seriesSql` value; `errored` selects errored traces; `byTraceStart` lists the traces that start in the clicked bucket.
+   * `llmSpans`: the panel reads LLM spans only, so the list matches, dates and fails a trace by its LLM spans.
+   */
+  drill?: { seriesSql?: string; errored?: true; byTraceStart?: true; llmSpans?: true };
   /** "Create alert" from this panel: the pack template it maps to. */
   alert?: AiAlertKind;
 }
@@ -104,7 +107,7 @@ export const ERROR_MESSAGE_SQL = "COALESCE(status_message, '')";
 // fields. DataFusion validates column references at parse time, so referencing
 // a legacy column that doesn't exist on a given stream's schema would fail
 // the entire query — staying on the standard fields keeps panels portable.
-const baseFilter = `gen_ai_operation_name IS NOT NULL`;
+export const LLM_SPAN_FILTER = `gen_ai_operation_name IS NOT NULL`;
 
 // Centralised column names so a future rename only touches this file.
 const COST_FIELD = `gen_ai_usage_cost`;
@@ -114,14 +117,9 @@ const TOTAL_TOKENS_FIELD = `gen_ai_usage_total_tokens`;
 const MODEL_FIELD = `gen_ai_response_model`;
 const OBSERVATION_TYPE_FIELD = `gen_ai_operation_name`;
 
-// Scope for every panel that groups by model. `baseFilter` alone admits ALL
-// gen_ai spans — including `execute_tool` children and evaluator spans, which
-// legitimately carry no model (the OTEL gen_ai conventions only put a model on
-// generation/embedding operations). Bucketing those under a synthetic
-// "unknown" model made them dominate the per-model panels: an agent emits one
-// generation span per turn but a tool span per tool call, so "unknown" read as
-// ~9x the real model and its token bar was always a flat zero.
-const modelScopedFilter = `${baseFilter} AND ${MODEL_FIELD} IS NOT NULL`;
+// Tool and evaluator spans carry no model; bucketing them as "unknown" swamped
+// the per-model panels, so model panels also require a model.
+const modelScopedFilter = `${LLM_SPAN_FILTER} AND ${MODEL_FIELD} IS NOT NULL`;
 
 // Operations that are LLM calls (mirrors GENERATION_GEN_AI_OPERATIONS in
 // src/config/src/meta/traces.rs). Agent/workflow spans repeat their children's
@@ -148,58 +146,63 @@ export function llmCallUsageSum(column: string): string {
 
 const AGENT_SPAN = `${OBSERVATION_TYPE_FIELD} = 'invoke_agent'`;
 
-/** Stored column holding a span's parent span id; a stream whose spans never had a parent lacks it. */
-export const PARENT_SPAN_FIELD = "reference_parent_span_id";
+/** Usage of every agent span; stands in when a trace's LLM calls report none. */
+export const agentUsageSum = (column: string) => `SUM(CASE WHEN ${AGENT_SPAN} THEN ${column} END)`;
 
-/** Joins each span to its `invoke_agent` parent; without the parent column every agent span is top-level. Mirrors `agent_parents_join` in session.rs. */
-export function agentParentsJoin(stream: string, hasParentSpan: boolean): string {
-  const agents = `SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS agent_parent_span FROM ${quoteStream(stream)}`;
-  return hasParentSpan
-    ? ` LEFT JOIN (${agents} WHERE ${AGENT_SPAN}) AS agent_parents ` +
-        `ON trace_id = agent_parent_trace AND ${PARENT_SPAN_FIELD} = agent_parent_span`
-    : ` LEFT JOIN (${agents} WHERE false) AS agent_parents ON trace_id = agent_parent_trace`;
-}
-
-/** Nested agents are skipped because their parent's usage already includes theirs; needs `agentParentsJoin` in FROM. */
-export const topLevelAgentUsage = (column: string) =>
-  `SUM(CASE WHEN ${AGENT_SPAN} AND agent_parent_span IS NULL THEN ${column} END)`;
-
-/** Top-level agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
+/** Agent usage when no LLM call in the trace carries any; per-model views show it as unattributed. */
 export const agentFallbackUsage = (column: string) =>
   `CASE WHEN COALESCE(${llmCallUsageSum(column)}, 0) = 0 ` +
-  `THEN COALESCE(${topLevelAgentUsage(column)}, 0) ELSE 0 END`;
+  `THEN COALESCE(${agentUsageSum(column)}, 0) ELSE 0 END`;
 
-/** Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased. */
-function agentOnlyTracesSql(columns: Array<[string, string]>, havingColumn: string): string {
+/** Spans that can add to a usage sum: one with none of `columns` set adds nothing to `llmCallUsageSum` or `agentUsageSum`. */
+export const usageSpanFilter = (columns: string[]): string =>
+  `(${columns.map((c) => `${c} IS NOT NULL`).join(" OR ")})`;
+
+/**
+ * Agent-only traces judged whole (not per bucket) so they never count twice; `first_ts` because `_timestamp` cannot be aliased.
+ * Only usage-carrying spans are read, so `first_ts` is the trace's first usage span, not its first span.
+ */
+export function agentOnlyTracesSql(
+  columns: Array<[string, string]>,
+  havingColumns: string[],
+  stream = "{{stream}}",
+  scope = "{{scope}}",
+): string {
   const projected = columns.map(([col, alias]) => `${agentFallbackUsage(col)} as ${alias}`);
+  const usageColumns = [...new Set([...columns.map(([col]) => col), ...havingColumns])];
   return `
     SELECT trace_id, MIN(_timestamp) as first_ts, ${projected.join(", ")}
-    FROM {{stream}}{{agentParents}}
-    WHERE trace_id IS NOT NULL{{scope}}
+    FROM ${stream}
+    WHERE trace_id IS NOT NULL AND ${usageSpanFilter(usageColumns)}${scope}
     GROUP BY trace_id
-    HAVING ${agentFallbackUsage(havingColumn)} > 0`;
+    HAVING ${havingColumns.map((col) => `${agentFallbackUsage(col)} > 0`).join(" OR ")}`;
 }
 
 export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
-    // Counted like the KPI strip (approx_distinct trace_id) so the bars add up to the Traces tile.
+    // Each LLM trace counts once, in the bucket of its first LLM span, and is errored if one of its LLM spans is,
+    // which is how the Traces and Error rate tiles count it.
     id: "traces-over-time",
     titleKey: "aiObservability.panels.tracesOverTime.title",
-    subtitleKey: "aiObservability.panels.tracesOverTime.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
-    // A click lists the bucket's traces of the clicked series (`measures[].errored`).
-    drill: {},
+    // A click lists the traces of the clicked series (`measures[].errored`) that start in the bucket.
+    drill: { byTraceStart: true, llmSpans: true },
     alert: "failure_rate",
     query: {
-      // No baseFilter: failures land on deep child spans without gen_ai_operation_name.
+      // Agent attributes sit on every span of an agent trace (the integration contract, as Sessions assumes),
+      // so an errored child span is itself an LLM span and the per-trace read needs only LLM spans.
       sql: `
         SELECT
-          histogram(_timestamp, '{{interval}}') as ts,
-          approx_distinct(trace_id) - approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as ok,
-          approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as errored
-        FROM {{stream}}
-        WHERE trace_id IS NOT NULL
+          histogram(first_ts, '{{interval}}') as ts,
+          COUNT(*) - SUM(errored) as ok,
+          SUM(errored) as errored
+        FROM (
+          SELECT trace_id, MIN(_timestamp) as first_ts, ${TRACE_ERRORED_SQL} as errored
+          FROM {{stream}}
+          WHERE ${LLM_SPAN_FILTER}{{scope}}
+          GROUP BY trace_id
+        )
         GROUP BY ts
         ORDER BY ts
       `,
@@ -218,12 +221,12 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           errored: true,
         },
       ],
+      valueFormat: "count",
     },
   },
   {
     id: "latency-trend",
     titleKey: "aiObservability.panels.latencyByModel.title",
-    subtitleKey: "aiObservability.panels.latencyByModel.subtitle",
     // Not stacked: percentiles of two models do not add up.
     type: "line",
     layout: { colSpan: 1 },
@@ -242,8 +245,9 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
       `,
       timeField: "ts",
       seriesField: "model",
-      // The alias is the axis label; the unit formatter adds ms / s.
+      // The unit formatter adds ms / s.
       valueField: "p95",
+      seriesLabelKey: "aiObservability.panels.latencyByModel.axis",
       valueFormat: "latency-ms",
       topSeries: { n: 10, others: false },
     },
@@ -252,12 +256,12 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     // `operation` uses MIN so it is stable across reloads.
     id: "top-errors",
     titleKey: "aiObservability.panels.topErrors.title",
-    subtitleKey: "aiObservability.panels.topErrors.subtitle",
     type: "error-table",
     layout: { colSpan: 1 },
-    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true },
+    drill: { seriesSql: ERROR_MESSAGE_SQL, errored: true, llmSpans: true },
     query: {
-      // No baseFilter, for the same reason as traces-over-time.
+      // An errored child span of an agent trace carries the agent attributes, so it is an LLM span.
+      // Ties break on recency, then message, so equal counts keep their order between loads.
       sql: `
         SELECT
           ${ERROR_MESSAGE_SQL} as message,
@@ -266,9 +270,9 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           approx_distinct(trace_id) as traces,
           MAX(_timestamp) as last_seen
         FROM {{stream}}
-        WHERE span_status = 'ERROR'
+        WHERE span_status = 'ERROR' AND ${LLM_SPAN_FILTER}
         GROUP BY ${ERROR_MESSAGE_SQL}
-        ORDER BY traces DESC
+        ORDER BY traces DESC, last_seen DESC, message
         LIMIT 10
       `,
     },
@@ -277,7 +281,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
     // Every span carries the agent's canonical name, so the agent filter needs no parent climb.
     id: "failing-tools",
     titleKey: "aiObservability.panels.failingTools.title",
-    subtitleKey: "aiObservability.panels.failingTools.subtitle",
     type: "tool-table",
     layout: { colSpan: 1 },
     drill: { seriesSql: TOOL_SERIES_SQL, errored: true },
@@ -301,7 +304,6 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
     id: "cost-trend",
     titleKey: "aiObservability.panels.costTrend.title",
-    subtitleKey: "aiObservability.panels.costTrend.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
     drill: { seriesSql: MODEL_SERIES_SQL },
@@ -320,7 +322,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
           GROUP BY ts, ${MODEL_FIELD}
           UNION ALL
           SELECT histogram(first_ts, '{{interval}}') as ts, {{unattributed}} as model, cost
-          FROM (${agentOnlyTracesSql([[COST_FIELD, "cost"]], COST_FIELD)})
+          FROM (${agentOnlyTracesSql([[COST_FIELD, "cost"]], [COST_FIELD])})
         )
         GROUP BY ts, model
         ORDER BY ts
@@ -328,6 +330,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
       timeField: "ts",
       seriesField: "model",
       valueField: "cost",
+      seriesLabelKey: "aiObservability.panels.costTrend.axis",
       valueFormat: "cost",
       topSeries: { n: 10, others: true },
     },
@@ -335,11 +338,10 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
   {
     id: "token-trend",
     titleKey: "aiObservability.panels.tokenTrend.title",
-    subtitleKey: "aiObservability.panels.tokenTrend.subtitle",
     type: "stacked-bar",
     layout: { colSpan: 1 },
-    // A click lists the bucket's traces; input and output are measures, not a filter.
-    drill: {},
+    // A click lists the bucket's LLM traces; input and output are measures, not a filter.
+    drill: { llmSpans: true },
     query: {
       // Includes agent-span-only tokens, as the Total Tokens tile does.
       sql: `
@@ -350,7 +352,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
             COALESCE(${llmCallUsageSum(INPUT_TOKENS_FIELD)}, 0) as input_tokens,
             COALESCE(${llmCallUsageSum(OUTPUT_TOKENS_FIELD)}, 0) as output_tokens
           FROM {{stream}}
-          WHERE ${baseFilter}{{scope}}
+          WHERE ${LLM_SPAN_FILTER}{{scope}}
           GROUP BY ts
           UNION ALL
           SELECT histogram(first_ts, '{{interval}}') as ts, input_tokens, output_tokens
@@ -359,7 +361,7 @@ export const LLM_INSIGHTS_PANELS: LLMPanelDef[] = [
               [INPUT_TOKENS_FIELD, "input_tokens"],
               [OUTPUT_TOKENS_FIELD, "output_tokens"],
             ],
-            TOTAL_TOKENS_FIELD,
+            [TOTAL_TOKENS_FIELD],
           )})
         )
         GROUP BY ts
@@ -387,8 +389,6 @@ export function renderPanelSql(
     agentFilter?: string;
     /** Translated name of the series for usage with no model ({{unattributed}}). */
     unattributedLabel?: string;
-    /** The stream stores span parents ({{agentParents}}); false or absent when it has none. */
-    hasParentSpan?: boolean;
   },
 ): string {
   const marked = sql.includes("{{scope}}");
@@ -402,8 +402,7 @@ export function renderPanelSql(
     .replace(
       /\{\{unattributed\}\}/g,
       () => `'${(ctx.unattributedLabel ?? "Unattributed").replace(/'/g, "''")}'`,
-    )
-    .replace(/\{\{agentParents\}\}/g, () => agentParentsJoin(ctx.stream, !!ctx.hasParentSpan));
+    );
 
   if (!ctx.agentFilter || marked) return compactSql(rendered);
 

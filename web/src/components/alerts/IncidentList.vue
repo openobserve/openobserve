@@ -156,6 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :tooltip="mutedTooltip(row.muted_by_downtime_id)"
               :to="mutedRoute(row.muted_by_downtime_id)"
             />
+            <LinkedRecordTag v-if="row.linked_ids?.length" kind="case" :ids="row.linked_ids" />
           </div>
         </template>
         <template #cell-dimensions="{ row }">
@@ -354,8 +355,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OEmptyState
               size="hero"
               preset="no-incidents"
-              :filtered="!!searchQuery || statusFilter !== 'all'"
-              :hide-action="!searchQuery && statusFilter === 'all'"
+              :filtered="userFiltered"
+              :hide-action="!userFiltered"
+              :description="noActiveText"
               @action="(id) => (id === 'clear-filters' ? clearFilters() : null)"
             />
           </div>
@@ -391,6 +393,7 @@ import IncidentAiAnalysisCell from "@/components/alerts/IncidentAiAnalysisCell.v
 import { isLiveRca } from "@/utils/incidents/rcaCell";
 import { useListViewState } from "@/composables/useListViewState";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import { formatCount } from "@/utils/formatters";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -404,6 +407,7 @@ import { forbiddenState } from "@/utils/featureGate";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
+import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import { chipDimensionKeys, dimensionDisplay } from "@/utils/incidents/findingDimensions";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
@@ -431,6 +435,7 @@ export default defineComponent({
   name: "IncidentList",
   components: {
     IncidentMutedTag,
+    LinkedRecordTag,
     OPageLayout,
     OEmptyState,
     OButton,
@@ -602,7 +607,8 @@ export default defineComponent({
         header: t("alerts.incidents.aiAnalysis.column"),
         resizable: true,
         hideable: true,
-        size: 220,
+        // The cell holds state, detail and the follow door on one line.
+        size: 320,
         meta: { align: "left" },
       },
       {
@@ -895,6 +901,23 @@ export default defineComponent({
       savePageState();
     };
 
+    // The default "active" view is no filter of the user's, so an org with none reads as none yet.
+    const userFiltered = computed(
+      () =>
+        !!searchQuery.value ||
+        severityFilters.value.length > 0 ||
+        !["active", "all"].includes(statusFilter.value),
+    );
+
+    // An empty default view over an org with incidents means the loaded ones are resolved, not none yet.
+    const noActiveText = computed(() => {
+      const count = allIncidents.value.length;
+      if (userFiltered.value || statusFilter.value !== "active" || !count) return undefined;
+      return (incidentsList.data.value?.total ?? 0) > count
+        ? t("alerts.incidents.noActiveLoadedDescription", { count: formatCount(count) })
+        : t("alerts.incidents.noActiveDescription");
+    });
+
     const clearFilters = () => {
       searchQuery.value = "";
       severityFilters.value = [];
@@ -1185,6 +1208,8 @@ export default defineComponent({
       statusFilter,
       filterByStatus,
       clearFilters,
+      userFiltered,
+      noActiveText,
       columns,
       pageSize,
       sortBy,

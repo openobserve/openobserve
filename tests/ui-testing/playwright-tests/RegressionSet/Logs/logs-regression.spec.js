@@ -48,10 +48,9 @@ test.describe("Logs Regression Bugs", () => {
     await pm.logsPage.expectStartTimeVisible();
     await pm.logsPage.expectEndTimeVisible();
 
-    // Post-UX-revamp: native <input type="time"> prevents invalid time entry.
-    // The OTime component does not render a per-input error icon in this context.
-    // Instead, verify that the absolute time tab UI is functional:
-    // the start/end time inputs are visible and a query can be executed.
+    // A time the field cannot read stays as typed, with the field's own message.
+    await pm.logsPage.fillTimeCellWithInvalidValue('25:00');
+    await pm.logsPage.expectStartTimeErrorVisible();
     await pm.logsPage.clickRefreshButton();
 
     testLogger.info('Absolute time tab verification completed');

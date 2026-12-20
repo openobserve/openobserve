@@ -18,13 +18,39 @@
 //! and the server-vantage prologue every feature module builds on.
 
 use config::utils::time::validate_time_range;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::{
+    StreamAccessChecker,
+    list::{
+        AuthzUnavailable, LegacyChecks, ObjectRef, ObjectsQuery, OrgWideCheck, Scope, StreamSet,
+        TodayChecks, authz_unavailable_response, db_monitoring_query, legacy_readable_streams,
+        objects_in_mode,
+    },
+};
+#[cfg(feature = "enterprise")]
+pub(crate) use openobserve_core::db_monitoring::views::{
+    build_earliest_canonical_sql, queryable_columns,
+};
+pub(crate) use openobserve_core::db_monitoring::views::{
+    escape_ident, escape_sq, present_dbm_columns,
+};
 use openobserve_core::http::map_error_to_http_response;
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 
 // The models these pull in are named only from enterprise-gated bodies, so the
 // glob is genuinely unused on OSS. Keep the import (enterprise needs it) and
 // silence the OSS-only lint rather than splitting it behind a cfg.
 #[cfg_attr(not(feature = "enterprise"), allow(unused_imports))]
 use super::{super::models::*, *};
+
+#[cfg(feature = "enterprise")]
+const DBM_MODULE_READ_CHECK: OrgWideCheck<'static> = OrgWideCheck {
+    resource: "db_monitoring",
+    permission: "GET",
+    use_all_org: true,
+    use_self_context: false,
+    use_self_parent: false,
+};
 
 /// Runs before any auth or read: the module grant would cover whatever stream name it is given.
 pub(super) fn validate_server_stream(
@@ -64,7 +90,7 @@ pub(super) const fn stream_read_decision(module_grant: bool, stream_grant: bool)
 /// a caller-supplied `stream` parameter, so without this check any org member
 /// could read any trace or logs stream in the org through DBM.
 ///
-/// Delegates to [`openobserve_core::auth::check_permissions`], which resolves the caller's
+/// Delegates to [`openobserve_core::auth::try_check_permissions`], which resolves the caller's
 /// role from the DB, maps the stream type through `OFGA_MODELS`, and returns
 /// `true` for root users.
 ///
@@ -85,14 +111,14 @@ pub(super) async fn can_read_stream(
     user_id: &str,
     stream_name: &str,
     stream_type: StreamType,
-) -> bool {
+) -> Result<bool, HttpResponse> {
     #[cfg(feature = "enterprise")]
     {
         // With OFGA off there is no authorization model to consult, so the
         // org-level posture stands: the deployment has expressed no per-stream
         // policy for this check to enforce.
         if !get_openfga_config().enabled {
-            return true;
+            return Ok(true);
         }
 
         // The module grant first. `db_monitoring` is an org-level resource with
@@ -114,42 +140,24 @@ pub(super) async fn can_read_stream(
         // dead". It projects only `_timestamp` and the kind column and reduces
         // them to counts, so no field value reaches the wire, and
         // `validate_server_stream` pins `?stream=` to the DBM streams first.
-        if check_permissions(
-            org_id,
-            org_id,
-            user_id,
-            "db_monitoring",
-            "GET",
-            None,
-            true,
-            false,
-            false,
-        )
-        .await
-        {
-            return stream_read_decision(true, false);
+        let outage = |e| authz_unavailable_response(e);
+        if module_grant(org_id, user_id).await.map_err(outage)? {
+            return Ok(stream_read_decision(true, false));
         }
 
-        return stream_read_decision(
+        let wanted = vec![stream_name.to_string()];
+        return Ok(stream_read_decision(
             false,
-            check_permissions(
-                &config::utils::str::into_ofga_supported_format(stream_name),
-                org_id,
-                user_id,
-                stream_type.as_str(),
-                "GET",
-                None,
-                false,
-                true,
-                false,
-            )
-            .await,
-        );
+            !stream_grants(org_id, user_id, wanted, stream_type)
+                .await
+                .map_err(outage)?
+                .is_empty(),
+        ));
     }
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id, stream_name, stream_type);
-        true
+        Ok(true)
     }
 }
 
@@ -220,18 +228,6 @@ const MERGE_ADDITIVE: [&str; 7] = [
 ];
 
 const PERCENTILE_COLS: [&str; 3] = ["p50_ns", "p95_ns", "p99_ns"];
-
-// ─── Escaping (injection safety — every user input passes through these) ─────
-
-/// Escape a value for inclusion in a single-quoted SQL string literal.
-pub(crate) fn escape_sq(s: &str) -> String {
-    s.replace('\'', "''")
-}
-
-/// Escape a stream name for inclusion in a double-quoted SQL identifier.
-pub(crate) fn escape_ident(s: &str) -> String {
-    s.replace('"', "\"\"")
-}
 
 // ─── Scope filters ───────────────────────────────────────────────────────────
 
@@ -391,49 +387,6 @@ pub(crate) fn build_stats_sql_projected(
 /// Row `E` covers `[E - w, E)`, so it lies in `[start, end)` iff `E ∈ (start, end]`.
 pub(crate) fn stats_read_range(start_time: i64, end_time: i64) -> (i64, i64) {
     (start_time.saturating_add(1), end_time.saturating_add(1))
-}
-
-/// How a stats read may use the result cache, which never re-reads below a cached end.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum StatsCachePlan {
-    Uncached,
-    Cached,
-    /// `(start, cut]` is final and cached; `(cut, end]` may still gain rows.
-    Split(i64),
-}
-
-pub(crate) fn plan_stats_cache(
-    start_time: i64,
-    end_time: i64,
-    settled: Option<i64>,
-) -> StatsCachePlan {
-    match settled {
-        Some(cut) if cut >= end_time => StatsCachePlan::Cached,
-        Some(cut) if cut > start_time => StatsCachePlan::Split(cut),
-        _ => StatsCachePlan::Uncached,
-    }
-}
-
-/// The offset every live stream has rolled up through; a deleted stream's key is never removed.
-pub(crate) fn stats_settled(
-    offsets: &std::collections::HashMap<String, (i64, String)>,
-    live_streams: &[String],
-    unclaimed_eligible: bool,
-) -> Option<i64> {
-    if unclaimed_eligible {
-        return None;
-    }
-    live_streams
-        .iter()
-        .filter_map(|s| offsets.get(s).map(|o| o.0))
-        .min()
-}
-
-/// Two halves each carry the LIMIT, so re-apply it to keep the single read's cap.
-pub(crate) fn merge_stats_rows(mut cached: Vec<Value>, fresh: Vec<Value>) -> Vec<Value> {
-    cached.extend(fresh);
-    cached.truncate(STATS_READ_SIZE);
-    cached
 }
 
 /// The subset of `wanted` columns actually present on the `_o2_db_stats`
@@ -882,8 +835,8 @@ async fn compute_tail(
     // them concurrently rather than back to back.
     // Uncached: the SQL omits `tail_start`, so a cached tail re-adds windows rolled up since.
     let (rank_rows, totals_rows) = tokio::join!(
-        rollup::run_dbm_search(org_id, None, rank_sql, tail_start, tail_end, false),
-        rollup::run_dbm_search(org_id, None, totals_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, rank_sql, tail_start, tail_end, false),
+        run_trace_search(org_id, None, totals_sql, tail_start, tail_end, false),
     );
     match (rank_rows, totals_rows) {
         (Ok(rank), Ok(totals)) => {
@@ -942,45 +895,25 @@ pub(super) async fn run_stats_search(
     if !infra::schema::exists(org_id, StreamType::Logs, O2_DB_STATS_STREAM).await {
         return Ok(Vec::new());
     }
-    let settled = stats_settled_offset(org_id).await;
-    match plan_stats_cache(start_time, end_time, settled) {
-        StatsCachePlan::Uncached => {
-            stats_search_once(org_id, user_id, sql, start_time, end_time, false).await
-        }
-        StatsCachePlan::Cached => {
-            stats_search_once(org_id, user_id, sql, start_time, end_time, true).await
-        }
-        StatsCachePlan::Split(cut) => {
-            let (cached, fresh) = tokio::join!(
-                stats_search_once(org_id, user_id, sql.clone(), start_time, cut, true),
-                stats_search_once(org_id, user_id, sql, cut, end_time, false)
-            );
-            Ok(merge_stats_rows(cached?, fresh?))
-        }
-    }
+
+    let (lo, hi) = stats_read_range(start_time, end_time);
+    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30);
+
+    // The caller's identity carries the role-derived query-range limit and the attribution of
+    // every search task and audit record; it does NOT authorize (see `can_read_stream`).
+    let trace_id = config::ider::generate();
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
+    .await?;
+    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
 }
 
-/// `None` (nothing cacheable) on a meta read error or while an eligible stream has no offset yet.
-async fn stats_settled_offset(org_id: &str) -> Option<i64> {
-    let offsets = db::db_monitoring::list_offsets(org_id).await.ok()?;
-    let live = db::schema::list_streams_from_cache(org_id, StreamType::Traces).await;
-    let mut unclaimed_eligible = false;
-    for stream in live.iter().filter(|s| !offsets.contains_key(*s)) {
-        unclaimed_eligible =
-            match infra::schema::get_cache(org_id, stream, StreamType::Traces).await {
-                Ok(schema) => {
-                    openobserve_core::db_monitoring::stream_supports_db_monitoring(schema.schema())
-                }
-                Err(_) => true,
-            };
-        if unclaimed_eligible {
-            break;
-        }
-    }
-    stats_settled(&offsets, &live, unclaimed_eligible)
-}
-
-async fn stats_search_once(
+/// Run a read over a trace stream, as the live tail and the per-query reads do.
+pub(super) async fn run_trace_search(
     org_id: &str,
     user_id: Option<&str>,
     sql: String,
@@ -988,37 +921,19 @@ async fn stats_search_once(
     end_time: i64,
     use_cache: bool,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    // The window is carried ENTIRELY by the payload — no stats SQL string spells
-    // a `_timestamp` bound — and it is shifted to `(start, end]` here, at the one
-    // chokepoint every stats read passes through, so no call site can forget.
-    let (lo, hi) = stats_read_range(start_time, end_time);
-    let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30, use_cache);
-    // The caller's identity is carried into the search, not dropped. It does NOT
-    // authorize the read — `search_service` performs no permission check; that is
-    // the handler's job (see `can_read_stream`). What it does carry is the
-    // role-derived query-range limit (`get_settings_max_query_range`) and the
-    // attribution every search task, cancellation and audit record is keyed on.
-    // `None` is reserved for the background rollup writer, which has no user.
+    let req =
+        rollup::dbm_search_request(sql, start_time, end_time, rollup::SEARCH_SIZE as i64, 300);
+
+    // Identity carries range limits and attribution, not authorization; see `run_stats_search`.
     let trace_id = config::ider::generate();
-    // Through the CACHE wrapper, not the bare planner: `search_service::search`
-    // only stores `use_cache` on the request and never consults the cache —
-    // the caching lives in `search_service::cache::search`
-    // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
-    // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_cache(CacheMode::from_flags(use_cache, false))
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
-    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
-    openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
+    openobserve_core::db_monitoring::hits_or_partial_error(resp, "db_monitoring trace read")
 }
 
 // ─── Shared handler plumbing ─────────────────────────────────────────────────
@@ -1068,13 +983,14 @@ pub(super) async fn involved_streams(
     user_id: &str,
     stream_param: Option<&String>,
     rollup_rows: &[&[Value]],
-) -> Option<Vec<String>> {
+) -> Result<Option<Vec<String>>, HttpResponse> {
     if let Some(s) = stream_param {
-        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client)).await
+        return if can_read_stream(org_id, user_id, s, required_stream_for(DbmVantage::Client))
+            .await?
         {
-            Some(vec![s.clone()])
+            Ok(Some(vec![s.clone()]))
         } else {
-            None
+            Ok(None)
         };
     }
     let mut set: BTreeSet<String> = BTreeSet::new();
@@ -1096,25 +1012,64 @@ pub(super) async fn involved_streams(
         }
     }
 
-    // One RBAC check per stream, CONCURRENTLY — on enterprise each is a
-    // network OFGA round trip, and the serial form summed them.
     let streams: Vec<String> = set.into_iter().collect();
-    let verdicts = join_all(streams.iter().map(|stream| {
-        can_read_stream(
-            org_id,
-            user_id,
-            stream,
-            required_stream_for(DbmVantage::Client),
+    #[cfg(feature = "enterprise")]
+    {
+        let checker = openobserve_core::authz::active_checker();
+        let stream_types = [required_stream_for(DbmVantage::Client)];
+        involved_readable(
+            checker.as_ref(),
+            &TodayChecks,
+            &db_monitoring_query(org_id, user_id, &stream_types),
+            streams,
+            get_openfga_config().enabled,
         )
-    }))
-    .await;
-    Some(
-        streams
-            .into_iter()
-            .zip(verdicts)
-            .filter_map(|(stream, ok)| ok.then_some(stream))
-            .collect(),
+        .await
+        .map(Some)
+        .map_err(authz_unavailable_response)
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        Ok(Some(streams))
+    }
+}
+
+/// The `streams` a stream grant lets the user read, by the same Check a search of them uses.
+/// An OpenFGA outage is `Err`, never a narrower list.
+#[cfg(feature = "enterprise")]
+async fn stream_grants(
+    org_id: &str,
+    user_id: &str,
+    streams: Vec<String>,
+    stream_type: StreamType,
+) -> Result<Vec<String>, AuthzUnavailable> {
+    let wanted = streams.iter().map(|s| (stream_type, s.clone())).collect();
+    let Some(readable) =
+        openobserve_core::authz::try_readable_org_streams(user_id, org_id, wanted).await?
+    else {
+        return Ok(streams);
+    };
+    Ok(streams
+        .into_iter()
+        .filter(|s| readable.contains(&(stream_type, s.clone())))
+        .collect())
+}
+
+/// `db_monitoring:_all_{org}`, the module toggle of the role editor.
+#[cfg(feature = "enterprise")]
+async fn module_grant(org_id: &str, user_id: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "db_monitoring",
+        "GET",
+        None,
+        true,
+        false,
+        false,
     )
+    .await
 }
 
 /// Freshness block carried by every rollup-backed response (D4).
@@ -1423,48 +1378,6 @@ pub(super) fn dbm_event_preds(
     out
 }
 
-/// Which canonical DBM columns this stream actually has.
-///
-/// `ALL_DBM_FIELDS` is what the ingest side may WRITE, not what any given
-/// stream contains: a deployment running only the filelog recipes never emits
-/// the blocking-only columns, so they are absent from its schema. Naming an
-/// absent column in a projection fails the whole query with a schema error
-/// (not a null column), so the projection is intersected with this.
-///
-/// An unreadable schema is an ERROR, never an empty set.
-///
-/// This returned `.unwrap_or_default()` and that was a false-verdict generator:
-/// an `Err` from `infra::schema::get` (a DB/etcd blip) became the same empty
-/// `HashSet` as "this stream genuinely has no DBM columns", and both callers then
-/// stated a confident, wrong conclusion from it.
-///
-///  - Blocking degrades to the `_timestamp`-only projection while the `o2_dbm_kind = 'blocking'`
-///    filter still matches rows, so `BlockingSample::from_record` — which requires both pids —
-///    drops EVERY row, `hits` is empty, the probe runs and the page reports `not_collecting: true`.
-///    That is the operator being told their collector is broken because a schema read blipped, i.e.
-///    exactly the false alarm the design note above [`LIVENESS_PROBE_MICROS`] says must never be
-///    raised.
-///  - Deadlocks has no such guard, so it emits N events with `engine: None`, zero participants and
-///    no victim. `hits` is non-empty, so the probe is SKIPPED and the tab renders content-free rows
-///    with no diagnostic at all.
-///
-/// A stream that does not exist is not this case — `infra::schema::get` answers
-/// `Ok` with an empty schema for it (`schema/mod.rs:167`), which is the honest
-/// empty set and still yields the degraded projection. So propagating the `Err`
-/// costs the not-yet-shipped-recipe deployment nothing and buys "we could not
-/// read the schema" (a 500) in place of an invented verdict.
-pub(super) async fn present_dbm_columns(
-    org_id: &str,
-    stream_name: &str,
-) -> Result<HashSet<String>, anyhow::Error> {
-    let schema = infra::schema::get(org_id, stream_name, StreamType::Logs).await?;
-    Ok(server_vantage::ALL_DBM_FIELDS
-        .into_iter()
-        .filter(|f| schema.field_with_name(f).is_ok())
-        .map(str::to_string)
-        .collect())
-}
-
 // ─── A1 · the RAW presence gate ──────────────────────────────────────────────
 //
 // The A1 read-time fallback projects RAW vendor columns beside the canonical
@@ -1478,50 +1391,6 @@ pub(super) async fn present_dbm_columns(
 // So the raw side needs its own gate. It needs one MORE thing than the canonical
 // side does, and that is the reason this is a separate function rather than a
 // second call to `present_dbm_columns` with a different array.
-
-/// Which of `candidates` this stream can actually be QUERIED for.
-///
-/// Two independent 400s are being avoided here, and a check that catches only
-/// the first still ships a broken page:
-///
-/// 1. **Absent from the schema.** `unknown field 'x'` — the failure [`present_dbm_columns`]
-///    documents.
-/// 2. **Present in the schema but truncated out of an enabled User-Defined Schema.** *"Field exists
-///    in the stream but not in its User-Defined Schema (UDS)"*
-///    (`src/api/search/src/search/utils.rs`). Past `ZO_SCHEMA_MAX_FIELDS_TO_ENABLE_UDS` (default
-///    1000) fields, UDS auto-enables and truncates which fields stay queryable — while
-///    `infra::schema::get` keeps returning the FULL merged schema. A gate that consults only the
-///    stored schema therefore passes and then 400s at query time.
-///
-/// Variant 2 is not hypothetical for this design: the DBM stream is a shared
-/// logs stream carrying ordinary log lines (195-283 columns measured on real
-/// deployments), so crossing 1000 is realistic, and the raw vendor columns —
-/// old, and neither FTS nor index fields — are exactly the low-priority names
-/// the auto-enable truncates.
-///
-/// **An empty `uds_fields` means UDS is DISABLED, not "everything truncated".**
-/// The two are the same empty vector on the wire, and conflating them would
-/// degrade every deployment that never enabled UDS — almost all of them — to a
-/// `_timestamp`-only projection that silently shows zero deadlocks. Same
-/// false-verdict shape `present_dbm_columns` refuses for a failed schema read.
-///
-/// Pure, and takes the schema and UDS list rather than reading them, so both
-/// halves are testable without a meta store — the reason
-/// `test_present_dbm_columns_reports_errors_instead_of_empty` had to be
-/// `#[ignore]`d.
-#[cfg(feature = "enterprise")]
-pub(super) fn queryable_columns(
-    candidates: &[&str],
-    schema: &arrow_schema::Schema,
-    uds_fields: &[String],
-) -> HashSet<String> {
-    candidates
-        .iter()
-        .filter(|f| schema.field_with_name(f).is_ok())
-        .filter(|f| uds_fields.is_empty() || uds_fields.iter().any(|u| u == **f))
-        .map(|f| f.to_string())
-        .collect()
-}
 
 /// A string column, or JSON null when absent/empty.
 pub(super) fn str_or_null(row: &Value, key: &str) -> Value {
@@ -1620,28 +1489,6 @@ impl BoundaryProbe {
     pub(super) fn fallback_needed(&self, _start_time: i64) -> bool {
         self.has_raw_row
     }
-}
-
-/// SQL for the EARLIEST canonical row of one kind inside the window.
-///
-/// Ordered ASCENDING — deliberately the mirror of [`build_last_seen_sql`], which
-/// is DESC because it wants the latest. Getting this backwards returns the
-/// newest canonical row, which is inside the window by construction, so it would
-/// answer "yes, covered" for every window that has ever seen a canonical row and
-/// silently disable the fallback on the deployments that need it.
-///
-/// Bounded to the REQUESTED window rather than `MIN(_timestamp)` over all
-/// history: the unbounded form is a full scan and would cost more than the
-/// widening it saves. `LIMIT 1` over the same range the main read is about to
-/// scan is the cheapest question that answers the boundary.
-#[cfg(feature = "enterprise")]
-pub(crate) fn build_earliest_canonical_sql(stream_name: &str, kind: &str) -> String {
-    format!(
-        "SELECT _timestamp FROM \"{}\"\nWHERE {} = '{}'\nORDER BY _timestamp ASC\nLIMIT 1",
-        escape_ident(stream_name),
-        server_vantage::O2_DBM_KIND,
-        escape_sq(kind),
-    )
 }
 
 /// Everything the builder may project, gated on what the stream actually has.
@@ -1804,30 +1651,17 @@ pub(super) async fn run_events_search(
     if !infra::schema::exists(org_id, StreamType::Logs, stream).await {
         return Ok(Vec::new());
     }
-    // Cached, for the same reason as `run_stats_search`: the window is the
-    // caller's, so repeated views of one window share one answer.
-    let req =
-        rollup::dbm_search_request(sql, start_time, end_time, STATS_READ_SIZE as i64, 30, true);
+    let req = rollup::dbm_search_request(sql, start_time, end_time, STATS_READ_SIZE as i64, 30);
     // The caller's identity is carried into the search — see `run_stats_search`
     // for why (query-range limits and attribution, NOT authorization). This
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    // Through the CACHE wrapper, not the bare planner: `search_service::search`
-    // only stores `use_cache` on the request and never consults the cache —
-    // the caching lives in `search_service::cache::search`
-    // (`prepare_cache_response`/`check_cache`). Same entrypoint every sibling
-    // traces read uses.
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        user_id.map(str::to_string),
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_cache(CacheMode::Use)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
@@ -2171,6 +2005,13 @@ pub(super) fn is_forbidden(resp: &HttpResponse) -> bool {
     resp.status() == axum::http::StatusCode::FORBIDDEN
 }
 
+#[cfg(feature = "enterprise")]
+pub(super) fn is_authz_unavailable(resp: &HttpResponse) -> bool {
+    resp.headers()
+        .get("x-o2-authz")
+        .is_some_and(|value| value == "unavailable")
+}
+
 /// The `(stream, schema)` prologue the deadlocks / blocking / activity bodies
 /// each compute for the shared server-vantage stream: read permission plus the
 /// present-column set. Under the badges fan-in all three ask about the SAME
@@ -2188,14 +2029,17 @@ pub(crate) struct DbmServerPrologue {
 /// [`present_dbm_columns`] on why a flattened schema error lies): it only
 /// declines to share, never absorbs.
 pub(super) async fn server_prologue(org_id: &str, user_id: &str) -> Option<DbmServerPrologue> {
-    if !can_read_stream(
-        org_id,
-        user_id,
-        DBM_SERVER_STREAM,
-        required_stream_for(DbmVantage::Server),
-    )
-    .await
-    {
+    // An outage declines to share too; each slice's own gate then answers the 503.
+    if !matches!(
+        can_read_stream(
+            org_id,
+            user_id,
+            DBM_SERVER_STREAM,
+            required_stream_for(DbmVantage::Server),
+        )
+        .await,
+        Ok(true)
+    ) {
         return None;
     }
     match present_dbm_columns(org_id, DBM_SERVER_STREAM).await {
@@ -2205,6 +2049,58 @@ pub(super) async fn server_prologue(org_id: &str, user_id: &str) -> Option<DbmSe
         }),
         Err(_) => None,
     }
+}
+
+#[cfg(feature = "enterprise")]
+pub(crate) async fn involved_readable(
+    checker: &dyn StreamAccessChecker,
+    checks: &dyn LegacyChecks,
+    query: &ObjectsQuery<'_>,
+    streams: Vec<String>,
+    openfga_enabled: bool,
+) -> Result<Vec<String>, AuthzUnavailable> {
+    if streams.is_empty() {
+        return Ok(streams);
+    }
+    let stream_type = required_stream_for(DbmVantage::Client);
+    let objects: Vec<_> = streams
+        .iter()
+        .map(|name| ObjectRef::stream(stream_type, name))
+        .collect();
+    let readable = objects_in_mode(checker, query, &objects, &Scope::every(), |objects| {
+        legacy_involved_readable(checker, checks, query, objects, openfga_enabled)
+    })
+    .await?;
+    Ok(streams
+        .into_iter()
+        .filter(|name| {
+            readable
+                .as_ref()
+                .is_none_or(|set| set.contains(&(stream_type, name.clone())))
+        })
+        .collect())
+}
+
+#[cfg(feature = "enterprise")]
+async fn legacy_involved_readable(
+    checker: &dyn StreamAccessChecker,
+    checks: &dyn LegacyChecks,
+    query: &ObjectsQuery<'_>,
+    objects: Vec<ObjectRef<'_>>,
+    openfga_enabled: bool,
+) -> Option<StreamSet> {
+    if !openfga_enabled
+        || checks
+            .org_wide(query.org_id, query.user_id, &DBM_MODULE_READ_CHECK)
+            .await
+    {
+        return None;
+    }
+    let wanted = objects
+        .into_iter()
+        .map(|object| (object.stream_type, object.id.to_string()))
+        .collect();
+    legacy_readable_streams(checker, query.user_id, query.org_id, wanted).await
 }
 
 // ─── Badges (`/badges`) — the tab strip's one fan-in ─────────────────────────
@@ -2228,6 +2124,349 @@ pub(super) async fn server_prologue(org_id: &str, user_id: &str) -> Option<DbmSe
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "enterprise")]
+    mod involved_streams_authz {
+        use openobserve_core::authz::{
+            FakeStreamChecker, TypedStream, fake_checker,
+            list::{
+                Bypass, CheckerChecks, Identity, ListMode, SITE_DB_MONITORING, UnavailableReason,
+            },
+            within_budget,
+        };
+
+        use super::*;
+        use crate::request::service_streams::tests::{
+            SHADOW_TESTS, assert_authz_unavailable, shadow_list_counts,
+        };
+
+        const ORG: &str = "dbm-list-org";
+        const TYPES: [StreamType; 1] = [required_stream_for(DbmVantage::Client)];
+        const DBM_PRELUDE_CALLS: u32 = 1;
+        const SHARED_C_PROBE: u32 = 1;
+        const B_PROBES_AND_LIST: u32 = 2 + 1;
+        const LIST_CALL_CAP: u32 = DBM_PRELUDE_CALLS + SHARED_C_PROBE + B_PROBES_AND_LIST;
+
+        fn streams() -> Vec<String> {
+            ["allowed", "denied"].map(String::from).to_vec()
+        }
+
+        fn grant(fake: &FakeStreamChecker, user: &str) {
+            fake.grant_read(
+                user,
+                &TypedStream {
+                    org_id: ORG.to_string(),
+                    stream_type: StreamType::Traces,
+                    name: "allowed".to_string(),
+                },
+            );
+        }
+
+        async fn readable(
+            fake: &FakeStreamChecker,
+            user: &str,
+            streams: Vec<String>,
+        ) -> Result<Vec<String>, AuthzUnavailable> {
+            involved_readable(
+                fake,
+                &CheckerChecks(fake),
+                &db_monitoring_query(ORG, user, &TYPES),
+                streams,
+                true,
+            )
+            .await
+        }
+
+        #[test]
+        fn involved_query_matches_the_live_stream_check() {
+            let query = db_monitoring_query(ORG, "user", &TYPES);
+            assert_eq!(query.permission, "GET");
+            assert_eq!(query.identity, Identity::StoredEmail);
+            assert_eq!(query.bypass, Bypass::RbacOffRootOrOrgAdmin);
+            assert!(query.use_self_parent);
+            assert!(!query.use_self_context);
+            assert!(!query.use_all_org);
+            assert!(query.parent_id.is_empty());
+        }
+
+        #[tokio::test]
+        async fn empty_stream_set_sends_no_call_in_any_mode() {
+            let _slot = SHADOW_TESTS.lock().await;
+            for (user, mode) in [
+                ("dbm-empty-off", ListMode::Off),
+                ("dbm-empty-shadow", ListMode::Shadow),
+                ("dbm-empty-on", ListMode::On),
+            ] {
+                let fake = FakeStreamChecker::default();
+                fake.set_list_mode(user, mode);
+                if mode == ListMode::Shadow {
+                    fake.set_shadow_sample(user, 1.0);
+                }
+                fake.fail_org_wide_check_once(user, UnavailableReason::Timeout);
+                assert_eq!(
+                    within_budget(0, readable(&fake, user, vec![])).await,
+                    Ok(vec![])
+                );
+                assert_eq!(fake.calls(user).total(), 0);
+                assert!(fake.calls(user).org_wide.is_empty());
+                assert_eq!(fake.calls(user).streams, 0);
+            }
+        }
+
+        #[tokio::test]
+        async fn on_matches_off_for_each_role() {
+            for (user, role, expected) in [
+                ("dbm-user", "user", vec!["allowed"]),
+                ("dbm-custom", "custom", vec!["allowed"]),
+                ("dbm-editor", "editor", vec!["allowed", "denied"]),
+                (ORG, "admin", vec!["allowed", "denied"]),
+            ] {
+                let fake = FakeStreamChecker::default();
+                fake.set_role(ORG, user, role);
+                if role == "admin" {
+                    fake.grant_admin(ORG, user);
+                }
+                grant(&fake, user);
+                let off = within_budget(4, readable(&fake, user, streams())).await;
+                fake.set_list_mode(user, ListMode::On);
+                let on = within_budget(5, readable(&fake, user, streams())).await;
+                assert_eq!(on, off, "{role}");
+                assert_eq!(on.unwrap(), expected, "{role}");
+            }
+        }
+
+        #[tokio::test]
+        async fn off_keeps_stream_denials_and_answers_check_errors_as_an_outage() {
+            for failed in [false, true] {
+                let fake = FakeStreamChecker::default();
+                let user = "dbm-off";
+                grant(&fake, user);
+                fake.set_list_mode(user, ListMode::Off);
+                if failed {
+                    fake.fail_stream_read_once(user, "allowed");
+                }
+                let actual = within_budget(4, readable(&fake, user, streams())).await;
+                if failed {
+                    assert_eq!(actual, Err(UnavailableReason::Timeout.into()));
+                } else {
+                    assert_eq!(actual, Ok(vec!["allowed".to_string()]));
+                }
+                let calls = fake.calls(user);
+                assert_eq!(calls.org_wide_checks, 1);
+                assert_eq!(calls.org_wide, vec![vec![StreamType::Traces]]);
+                assert_eq!(calls.streams, 2);
+                assert_eq!(
+                    (calls.types_access, calls.lists, calls.object_checks),
+                    (0, 0, 0)
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn shadow_keeps_legacy_when_new_path_disagrees_or_fails() {
+            let _slot = SHADOW_TESTS.lock().await;
+            for failed in [false, true] {
+                let (compared, mismatches) =
+                    shadow_list_counts(SITE_DB_MONITORING, StreamType::Traces);
+                let fake = FakeStreamChecker::default();
+                let user = "dbm-shadow";
+                grant(&fake, user);
+                fake.set_list_mode(user, ListMode::Shadow);
+                fake.set_shadow_sample(user, 1.0);
+                if failed {
+                    fake.fail_list_once(user, UnavailableReason::Timeout);
+                } else {
+                    fake.list_extra_once(user, StreamType::Traces, "denied");
+                }
+                let actual = within_budget(9, readable(&fake, user, streams()))
+                    .await
+                    .unwrap();
+                assert_eq!(actual, vec!["allowed"]);
+                let expected_delta = u64::from(!failed);
+                assert_eq!(
+                    shadow_list_counts(SITE_DB_MONITORING, StreamType::Traces),
+                    (compared + expected_delta, mismatches + expected_delta),
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn legacy_openfga_disabled_keeps_every_stream_without_checks() {
+            let fake = FakeStreamChecker::default();
+            let user = "dbm-disabled";
+            let names = streams();
+            let actual = within_budget(
+                0,
+                involved_readable(
+                    &fake,
+                    &CheckerChecks(&fake),
+                    &db_monitoring_query(ORG, user, &TYPES),
+                    names.clone(),
+                    false,
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(actual, names);
+            assert_eq!(fake.calls(user).total(), 0);
+        }
+
+        #[tokio::test]
+        async fn traces_all_without_module_grant_keeps_every_requested_stream() {
+            let fake = FakeStreamChecker::default();
+            let user = "dbm-traces-all";
+            fake.set_role(ORG, user, "custom");
+            fake.grant_read_all(user, ORG, StreamType::Traces);
+            let names = streams();
+            let off = within_budget(2, readable(&fake, user, names.clone()))
+                .await
+                .unwrap();
+            assert_eq!(off, names);
+            assert_eq!(fake.calls(user).streams, 0);
+            fake.set_list_mode(user, ListMode::On);
+            let on = within_budget(4, readable(&fake, user, names))
+                .await
+                .unwrap();
+            assert_eq!(on, off);
+            assert_eq!(fake.calls(user).lists, 0);
+        }
+
+        #[tokio::test]
+        async fn module_grant_keeps_every_stream_with_one_check() {
+            for mode in [ListMode::Off, ListMode::On] {
+                let fake = FakeStreamChecker::default();
+                let user = "dbm-module";
+                fake.set_role(ORG, user, "custom");
+                fake.set_list_mode(user, mode);
+                fake.grant_org_wide_check(user, ORG, "db_monitoring");
+                let names = vec!["allowed".to_string(), "x".repeat(300)];
+                let actual = within_budget(1, readable(&fake, user, names.clone()))
+                    .await
+                    .unwrap();
+                assert_eq!(actual, names);
+                let calls = fake.calls(user);
+                assert_eq!((calls.org_wide_checks, calls.total()), (1, 1));
+                assert!(calls.org_wide.is_empty());
+                assert_eq!(calls.streams, 0);
+            }
+        }
+
+        #[tokio::test]
+        async fn on_uses_at_most_five_calls_for_many_streams() {
+            let fake = FakeStreamChecker::default();
+            let user = "dbm-budget";
+            fake.set_role(ORG, user, "custom");
+            fake.set_list_mode(user, ListMode::On);
+            grant(&fake, user);
+            let mut names = vec!["allowed".to_string()];
+            names.extend((0..2000).map(|i| format!("denied_{i}")));
+            let actual = within_budget(LIST_CALL_CAP, readable(&fake, user, names))
+                .await
+                .unwrap();
+            assert_eq!(actual, vec!["allowed"]);
+            let calls = fake.calls(user);
+            assert_eq!(
+                (
+                    calls.org_wide_checks,
+                    calls.probe_c,
+                    calls.probe_b,
+                    calls.lists
+                ),
+                (1, 1, 2, 1)
+            );
+            assert_eq!(calls.object_checks, 0);
+            assert_eq!(calls.stored_email_types, 1);
+        }
+
+        #[tokio::test]
+        async fn on_failure_returns_unavailable_instead_of_a_partial_list() {
+            for failure in ["prelude", "probe", "list", "object"] {
+                let fake = FakeStreamChecker::default();
+                let user = "dbm-unavailable";
+                fake.set_list_mode(user, ListMode::On);
+                grant(&fake, user);
+                let reason = UnavailableReason::Timeout;
+                let mut names = streams();
+                let budget = match failure {
+                    "prelude" => {
+                        fake.fail_org_wide_check_once(user, reason);
+                        1
+                    }
+                    "probe" => {
+                        fake.fail_types_access_once(user, reason);
+                        2
+                    }
+                    "list" => {
+                        fake.fail_list_once(user, reason);
+                        LIST_CALL_CAP
+                    }
+                    "object" => {
+                        fake.fail_object_check_once(user, reason);
+                        names.push("x".repeat(300));
+                        LIST_CALL_CAP + 1
+                    }
+                    _ => unreachable!(),
+                };
+                let err = within_budget(budget, readable(&fake, user, names))
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.reason, reason, "{failure}");
+            }
+        }
+
+        #[tokio::test]
+        async fn databases_handler_returns_typed_503_on_inferred_stream_list_failure() {
+            use axum::extract::{Path, Query};
+            use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache, insert_latest, remove_latest};
+            use openobserve_api_common::extractors::Headers;
+            use openobserve_core::auth::UserEmail;
+
+            use crate::request::{
+                db_monitoring::handler::get_dbm_databases, security::tests::meta_store,
+            };
+
+            meta_store().await;
+            let org = format!("dbm-outage-{}", config::ider::uuid());
+            let user = format!("{org}@example.com");
+            let schema_key = format!("{org}/traces/inferred");
+            {
+                let mut w = STREAM_SCHEMAS_LATEST.write().await;
+                insert_latest(
+                    &mut w,
+                    schema_key.clone(),
+                    SchemaCache::new(arrow_schema::Schema::empty()),
+                );
+            }
+
+            let fake = fake_checker();
+            fake.set_list_mode(&user, ListMode::On);
+            fake.fail_list_once(&user, UnavailableReason::Timeout);
+            let response = get_dbm_databases(
+                Path(org),
+                Headers(UserEmail {
+                    user_id: user.clone(),
+                }),
+                Query(DatabasesQuery {
+                    start_time: None,
+                    end_time: None,
+                    stream: None,
+                    system: None,
+                    service: None,
+                    baseline_start_time: None,
+                    baseline_end_time: None,
+                    include_breakdown: None,
+                }),
+            )
+            .await;
+
+            {
+                let mut w = STREAM_SCHEMAS_LATEST.write().await;
+                remove_latest(&mut w, &schema_key);
+            }
+            assert_eq!(fake.calls(&user).lists, 1);
+            assert_authz_unavailable(response).await;
+        }
+    }
+
     use serde_json::json;
 
     use super::{super::testutil::*, *};
@@ -2386,172 +2625,13 @@ mod tests {
         assert_stream_rejected(blocking.expect_err("blocking must 400 on a non-DBM stream")).await;
     }
 
-    // A cached tail overlapping a since-rolled-up window would count that window twice.
-    #[test]
-    fn live_tail_searches_bypass_the_result_cache() {
-        let src = dbm_prod_source();
-        let start = src.find("async fn compute_tail(").expect("compute_tail");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        let calls: Vec<&str> = body
-            .match_indices("rollup::run_dbm_search(")
-            .map(|(i, _)| {
-                let call = &body[i..];
-                &call[..call
-                    .find("),")
-                    .or_else(|| call.find(");"))
-                    .expect("call end")]
-            })
-            .collect();
-        assert_eq!(calls.len(), 2, "rank + totals tail searches");
-        for call in calls {
-            assert!(
-                call.trim_end()
-                    .trim_end_matches(',')
-                    .rsplit(',')
-                    .next()
-                    .map(str::trim)
-                    == Some("false"),
-                "the live tail must not use the result cache: {call}"
-            );
-        }
-    }
-
-    // The cacher resumes after a cached end, so a row landing below it is never read.
-    #[test]
-    fn a_stats_range_cached_before_its_window_landed_never_rereads_it() {
-        let (w, delay) = (900_000_000_i64, 300_000_000_i64);
-        let e = 1_700_000_900_000_000_i64;
-        let (lo, t1) = (e - 4 * w, e + delay + 100_000_000);
-        let meta = infra::cache::meta::ResultCacheMeta {
-            start_time: lo,
-            end_time: t1 - delay,
-            is_aggregate: false,
-            is_descending: false,
-        };
-        let t2 = e + delay + w;
-        let mut deltas = Vec::new();
-        search_service::cache::cacher::calculate_deltas(&meta, lo, t2 + 1, 0, &mut deltas);
-        assert!(meta.end_time >= e, "row E falls inside the cached segment");
-        assert!(
-            deltas.iter().all(|d| d.delta_start_time > e),
-            "no delta re-reads row E: {deltas:?}"
-        );
-    }
-
-    #[test]
-    fn stats_cache_plan_caches_only_below_the_settled_offset() {
-        let (w, e) = (900_000_000_i64, 1_700_000_900_000_000_i64);
-        let start = e - 4 * w;
-        assert_eq!(plan_stats_cache(start, e, None), StatsCachePlan::Uncached);
-        assert_eq!(
-            plan_stats_cache(start, e, Some(start)),
-            StatsCachePlan::Uncached
-        );
-        assert_eq!(plan_stats_cache(start, e, Some(e)), StatsCachePlan::Cached);
-        assert_eq!(
-            plan_stats_cache(start, e, Some(e + w)),
-            StatsCachePlan::Cached
-        );
-        assert_eq!(
-            plan_stats_cache(start, e, Some(e - w)),
-            StatsCachePlan::Split(e - w)
-        );
-        // A row stamped exactly at the cut is read by exactly one half.
-        let cut = e - w;
-        let (_, cached_hi) = stats_read_range(start, cut);
-        let (fresh_lo, _) = stats_read_range(cut, e);
-        assert_eq!(cached_hi, fresh_lo, "halves are contiguous and disjoint");
-        assert!(cut < cached_hi, "row at the cut is in the cached half");
-    }
-
-    #[test]
-    fn stats_settled_counts_only_live_streams() {
-        let (w, e) = (900_000_000_i64, 1_700_000_900_000_000_i64);
-        let offsets: std::collections::HashMap<String, (i64, String)> = [
-            ("a".to_string(), (e, String::new())),
-            ("b".to_string(), (e + w, "n".to_string())),
-            ("gone".to_string(), (e - 100 * w, String::new())),
-        ]
-        .into();
-        let live = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b"]), false),
-            Some(e),
-            "a deleted stream's frozen offset must not pin the cut"
-        );
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b", "gone"]), false),
-            Some(e - 100 * w)
-        );
-        assert_eq!(
-            stats_settled(&offsets, &live(&["a", "b"]), true),
-            None,
-            "an eligible stream not yet claimed may land its first window anywhere"
-        );
-        assert_eq!(stats_settled(&offsets, &live(&[]), false), None);
-        let claimed: std::collections::HashMap<String, (i64, String)> =
-            [("a".to_string(), (0, "n".to_string()))].into();
-        assert_eq!(
-            plan_stats_cache(e - w, e, stats_settled(&claimed, &live(&["a"]), false)),
-            StatsCachePlan::Uncached,
-            "claimed but not yet advanced"
-        );
-    }
-
-    #[test]
-    fn merged_stats_halves_keep_the_single_read_cap() {
-        let rows = |n: usize| vec![json!({}); n];
-        assert_eq!(merge_stats_rows(rows(3), rows(2)).len(), 5);
-        assert_eq!(
-            merge_stats_rows(rows(STATS_READ_SIZE), rows(7)).len(),
-            STATS_READ_SIZE
-        );
-    }
-
-    #[test]
-    fn stats_reads_cache_only_rolled_up_ranges() {
-        let src = dbm_prod_source();
-        let start = src
-            .find("async fn run_stats_search(")
-            .expect("run_stats_search");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        for needle in [
-            "stats_settled_offset(",
-            "plan_stats_cache(",
-            "merge_stats_rows(",
-        ] {
-            assert!(
-                body.contains(needle),
-                "the stats read must split the cache at the rollup offset: {needle}"
-            );
-        }
-        assert!(
-            !body.contains("STATS_READ_SIZE as i64, 30, true)"),
-            "an unconditional cached stats read undercounts windows written after caching"
-        );
-    }
-
-    #[test]
-    fn stats_settled_offset_reads_the_cached_schema_without_cloning_it() {
-        let src = dbm_prod_source();
-        let start = src
-            .find("async fn stats_settled_offset(")
-            .expect("stats_settled_offset");
-        let body = src[start..].split("\n}\n").next().expect("body");
-        assert!(body.contains("infra::schema::get_cache("));
-        assert!(
-            !body.contains("infra::schema::get("),
-            "every stats read would deep-clone each unclaimed stream's schema"
-        );
-    }
-
     /// A role granting the `db_monitoring` MODULE
     /// (`{"object":"db_monitoring:_all_default","permission":"AllowAll"}`) and
     /// nothing else must reach all ten DBM endpoints.
     ///
     /// Six of them — `instances`, `activity`, `server_queries`, `deadlocks`,
     /// `blocking`, `table_health` — route through `involved_streams`, which
-    /// filters every candidate through `can_read_stream`. If `can_read_stream`
+    /// filters every candidate by `can_read_stream`'s rule. If that rule
     /// consults only the `traces`/`logs`/`metrics` stream objects, the module
     /// grant is never consulted, every candidate filters out, and each handler
     /// maps the empty result to `unauthorized_response()`. The other four
@@ -2630,28 +2710,97 @@ mod tests {
             .expect("can_read_stream must keep its non-enterprise arm");
         let body = &src[start..end];
 
-        // The FIRST check_permissions call is the module check — it has to be,
-        // or the per-stream check would run first and the grant would be
-        // consulted only after a denial. The next call opens the fallback.
-        let call = body
-            .find("check_permissions(")
-            .expect("can_read_stream must consult check_permissions");
-        let args = match body[call + 1..].find("check_permissions(") {
-            Some(next) => &body[call..call + 1 + next],
-            None => &body[call..],
-        };
+        let module = body.find("module_grant(").expect("gate asks the module");
+        let stream = body
+            .find("stream_grants(")
+            .expect("gate falls back to streams");
+        assert!(
+            module < stream,
+            "the single-stream gate must ask the module grant first"
+        );
 
+        let at = src
+            .find("async fn module_grant(")
+            .expect("module_grant must exist");
+        let end = src[at..].find("\n}\n").map(|o| at + o).expect("fn end");
+        let args = &src[at..end];
+        assert!(args.contains("try_check_permissions("));
         assert!(
             args.contains("\"db_monitoring\""),
-            "can_read_stream must ask OFGA about the `db_monitoring` module \
+            "module_grant must ask OFGA about the `db_monitoring` module \
              object; asking only about the stream type is the defect"
         );
         // Object id is the org, not the stream: `db_monitoring` has no
         // per-object entities, so a stream-named object can never match.
         assert!(
-            !args.contains("into_ofga_supported_format(stream_name)"),
+            !args.contains("into_ofga_supported_format("),
             "the module check must not pass the stream name as the object id"
         );
+    }
+
+    // o2-enterprise#3642: the list and `?stream=` share one rule; a lone stream costs one Check.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn stream_grants_matches_the_list_and_single_stream_paths() {
+        use openobserve_core::authz::{TypedStream, fake_checker};
+
+        let checker = fake_checker();
+        let org = format!("dbm_{}", config::ider::ksuid());
+        let single = format!("single_{}", config::ider::ksuid());
+        checker.grant_read(
+            &single,
+            &TypedStream {
+                org_id: org.clone(),
+                stream_type: StreamType::Traces,
+                name: "s1".to_string(),
+            },
+        );
+        let all: Vec<String> = ["s0", "s1", "s2"].map(str::to_string).to_vec();
+        let got = stream_grants(&org, &single, all.clone(), StreamType::Traces)
+            .await
+            .unwrap();
+        assert_eq!(got, vec!["s1".to_string()]);
+        let one = stream_grants(&org, &single, vec!["s1".into()], StreamType::Traces)
+            .await
+            .unwrap();
+        assert_eq!(one, vec!["s1".to_string()]);
+        let calls = checker.calls(&single);
+        assert_eq!(calls.streams, 4);
+        assert_eq!(
+            calls.org_wide.len(),
+            1,
+            "only the list asks the org-wide question"
+        );
+
+        let wide = format!("wide_{}", config::ider::ksuid());
+        checker.grant_read_all(&wide, &org, StreamType::Traces);
+        assert_eq!(
+            stream_grants(&org, &wide, all.clone(), StreamType::Traces)
+                .await
+                .unwrap(),
+            all
+        );
+        let one = stream_grants(&org, &wide, vec!["s2".into()], StreamType::Traces)
+            .await
+            .unwrap();
+        assert_eq!(
+            one,
+            vec!["s2".to_string()],
+            "a type-wide grant opens a lone stream"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn stream_grants_answers_an_outage_instead_of_an_empty_list() {
+        use openobserve_core::authz::fake_checker;
+
+        let checker = fake_checker();
+        let org = format!("dbm_{}", config::ider::ksuid());
+        let user = format!("down_{}", config::ider::ksuid());
+        checker.fail_stream_read_once(&user, "s1");
+        let got = stream_grants(&org, &user, vec!["s1".into()], StreamType::Traces).await;
+        assert!(got.is_err(), "{got:?}");
     }
 
     /// On OSS there is no OFGA to consult, so `can_read_stream` must pass
@@ -2667,17 +2816,23 @@ mod tests {
     #[tokio::test]
     async fn can_read_stream_is_permissive_on_oss() {
         assert!(
-            can_read_stream(
-                "org",
-                "someone@example.com",
-                "any_stream",
-                StreamType::Traces
-            )
-            .await,
+            matches!(
+                can_read_stream(
+                    "org",
+                    "someone@example.com",
+                    "any_stream",
+                    StreamType::Traces
+                )
+                .await,
+                Ok(true)
+            ),
             "OSS builds must not deny DBM reads"
         );
         assert!(
-            can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+            matches!(
+                can_read_stream("org", "", "any_stream", StreamType::Logs).await,
+                Ok(true)
+            ),
             "even an empty user resolves permissively on OSS"
         );
     }
@@ -3981,15 +4136,15 @@ mod tests {
         );
     }
 
-    /// Every `crate::search::search` in this module hands its response to the
+    /// Every `search_service::search` in this module hands its response to the
     /// guard. Discovered, not listed: a NEW read added with a bare `Ok(resp.hits)`
     /// is exactly the drift this must catch.
     #[test]
     fn test_every_dbm_search_routes_through_the_partial_guard() {
-        // EVERY read module, not just this one. `rollup::run_dbm_search` is a
-        // third read harness — it feeds the live tail, the sparklines, the
-        // endpoints endpoint AND the rollup WRITER, where a partial read does
-        // not merely render a wrong page but persists wrong aggregates.
+        // EVERY read module, not just this one. `run_trace_search` is a
+        // third read harness — it feeds the live tail, the sparklines and the
+        // endpoints endpoint; the rollup WRITER's `run_rollup_search`, where a
+        // partial read persists wrong aggregates, is in the core corpus.
         // The DBM read layer enters as its PRODUCTION corpus (all three of
         // models/service/handler, test tails already stripped per layer); the
         // two core modules are still whole files, so each is stripped here.
@@ -4008,13 +4163,9 @@ mod tests {
                 )),
             ),
         ];
-        // BOTH entrypoints count. A DBM read reaches the search layer either
-        // through the bare planner (`crate::search::search`) or through the
-        // result-cache wrapper (`search_service::cache::search`) — the latter is
-        // what a cached read must use, because the planner never consults the
-        // cache. A partial response is equally possible through either, so
-        // discovering only one would let a whole family of reads skip this guard.
-        let entrypoints = ["crate::search::search(", "search_service::cache::search("];
+        // A DBM read reaches the search layer through any of these, and each can return a
+        // partial response.
+        let entrypoints = ["search_service::search(", "grpc_search("];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;
@@ -4037,16 +4188,13 @@ mod tests {
                 );
             }
         }
-        // FIVE: the stats harness, the events harness, the METRICS harness
-        // (`run_metrics_search`, the instance-health sweep), and the rollup
-        // harness — the last spelling the call TWICE, once through the cache
-        // wrapper (reads) and once through the bare planner (the rollup writer,
-        // which must not cache). Every branch consumes a response; all guarded.
+        // FIVE: the stats, events, metrics and trace read harnesses, and the rollup
+        // writer's gRPC search. Every one consumes a response; all guarded.
         assert_eq!(
             total, 5,
-            "expected the stats, events and metrics harnesses plus the rollup \
-             harness's cached/uncached pair; found {total} — a new search was \
-             added, and it must decide what it does with a partial response"
+            "expected the stats, events, metrics and trace harnesses plus the rollup \
+             writer's search; found {total} — a new search was added, and it must \
+             decide what it does with a partial response"
         );
     }
 

@@ -20,14 +20,25 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::{ider, meta::pipeline::Pipeline};
-use openobserve_api_common::extractors::Headers;
+use config::{
+    ider,
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        pipeline::Pipeline,
+    },
+};
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
-#[cfg(feature = "enterprise")]
 use openobserve_core::background_access::StreamReadCheck;
+#[cfg(feature = "enterprise")]
+use openobserve_core::{
+    auth::try_check_permissions,
+    authz::unavailable::{list_error_response, require_permission},
+};
 
+#[cfg(feature = "enterprise")]
+use crate::request::{Target, allowed};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     models::pipelines::{PipelineBulkEnableRequest, PipelineBulkEnableResponse, PipelineList},
@@ -60,6 +71,8 @@ use crate::{
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "create"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": r#"Create a data pipeline for processing and transforming data streams.
 
 PIPELINE STRUCTURE:
@@ -129,6 +142,26 @@ pub async fn save_pipeline(
     }
     let pipeline_id = pipeline.id.to_string();
     let pipeline_name = pipeline.name.clone();
+    // The route checks create only, so overwriting a stored pipeline also needs its edit right.
+    #[cfg(feature = "enterprise")]
+    if overwrite
+        && pipeline::get_user_pipeline(&pipeline.org, &pipeline_id)
+            .await
+            .is_ok()
+        && let Err(res) = require_permission(
+            allowed(
+                &pipeline.org,
+                &user_email.user_id,
+                "pipelines",
+                Target::One(&pipeline_id),
+                "PUT",
+            )
+            .await,
+            "Unauthorized Access",
+        )
+    {
+        return res;
+    }
     #[cfg(feature = "enterprise")]
     let saved = {
         let org_id = pipeline.org.clone();
@@ -141,11 +174,15 @@ pub async fn save_pipeline(
     #[cfg(not(feature = "enterprise"))]
     let saved = pipeline::save_user_pipeline(pipeline).await;
     match saved {
-        Ok(()) => MetaHttpResponse::json(
+        Ok(()) => config::meta::audit::AuditChange::created(
+            config::meta::audit::ObjectType::Pipeline,
+            &pipeline_id,
+        )
+        .attach(MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Pipeline created successfully")
                 .with_id(pipeline_id)
                 .with_name(pipeline_name),
-        ),
+        )),
         Err(e) => e.into(),
     }
 }
@@ -172,6 +209,8 @@ pub async fn save_pipeline(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all pipelines",
             "category": "pipelines",
             "summary_fields": ["pipeline_id", "name", "description", "enabled"]
@@ -203,7 +242,7 @@ pub async fn list_pipelines(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -270,7 +309,7 @@ pub async fn list_pipelines(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get pipeline details by ID", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get pipeline details by ID", "category": "pipelines"}))
     )
 )]
 pub async fn get_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -> Response {
@@ -335,7 +374,7 @@ pub async fn get_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List streams using pipelines", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List streams using pipelines", "category": "pipelines"}))
     )
 )]
 pub async fn list_streams_with_pipeline(Path(org_id): Path<String>) -> Response {
@@ -368,7 +407,7 @@ pub async fn list_streams_with_pipeline(Path(org_id): Path<String>) -> Response 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a pipeline", "category": "pipelines", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a pipeline", "category": "pipelines", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -> Response {
@@ -415,7 +454,7 @@ pub async fn delete_pipeline_bulk(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -426,9 +465,9 @@ pub async fn delete_pipeline_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
 
@@ -449,11 +488,14 @@ pub async fn delete_pipeline_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Pipeline, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// UpdatePipeline
@@ -481,6 +523,8 @@ pub async fn delete_pipeline_bulk(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": "Update an existing pipeline. Uses the same schema as createPipeline - include pipeline_id and version from the existing pipeline. See createPipeline for full node/edge structure documentation.",
             "category": "pipelines"
         }))
@@ -493,6 +537,27 @@ pub async fn update_pipeline(
 ) -> Response {
     pipeline.org = org_id;
     let org_id = pipeline.org.clone();
+    // The route is bypassed, so a per-pipeline edit grant is honoured here.
+    #[cfg(feature = "enterprise")]
+    if let Err(res) = require_permission(
+        allowed(
+            &org_id,
+            &user_email.user_id,
+            "pipelines",
+            Target::One(&pipeline.id),
+            "PUT",
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
+    }
+    // The route has no id; the body names the pipeline.
+    let change = config::meta::audit::AuditChange {
+        object_type: Some(ObjectType::Pipeline),
+        object_id: Some(pipeline.id.clone()),
+        ..Default::default()
+    };
     #[cfg(feature = "enterprise")]
     let check = StreamReadCheck {
         org_id: &org_id,
@@ -503,10 +568,10 @@ pub async fn update_pipeline(
     #[cfg(not(feature = "enterprise"))]
     let updated = pipeline::update_user_pipeline(&org_id, pipeline).await;
     match updated {
-        Ok(()) => MetaHttpResponse::json(MetaHttpResponse::message(
+        Ok(()) => change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
             StatusCode::OK,
             "Pipeline updated successfully",
-        )),
+        ))),
         Err(e) => e.into(),
     }
 }
@@ -536,7 +601,7 @@ pub async fn update_pipeline(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Enable or disable a pipeline", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Enable or disable a pipeline", "category": "pipelines"}))
     )
 )]
 pub async fn enable_pipeline(
@@ -571,7 +636,15 @@ pub async fn enable_pipeline(
                 "Pipeline successfully {}",
                 if enable { "enabled" } else { "disabled" }
             );
-            MetaHttpResponse::json(MetaHttpResponse::message(StatusCode::OK, resp_msg))
+            let change = config::meta::audit::AuditChange::toggled(
+                config::meta::audit::ObjectType::Pipeline,
+                &pipeline_id,
+                enable,
+            );
+            change.attach(MetaHttpResponse::json(MetaHttpResponse::message(
+                StatusCode::OK,
+                resp_msg,
+            )))
         }
         Err(e) => e.into(),
     }
@@ -624,7 +697,7 @@ pub async fn enable_pipeline_bulk(
         let user_id = &_user_email.user_id;
 
         for id in &req.ids {
-            if !check_permissions(
+            let answer = try_check_permissions(
                 id,
                 &org_id,
                 user_id,
@@ -635,9 +708,30 @@ pub async fn enable_pipeline_bulk(
                 false,
                 true,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = require_permission(answer, "Unauthorized Access") {
+                return res;
+            }
+        }
+    }
+
+    // Every denial is asked before any pipeline changes, so an outage leaves none half-enabled.
+    #[cfg(feature = "enterprise")]
+    let mut denials = std::collections::HashMap::new();
+    #[cfg(feature = "enterprise")]
+    if enable {
+        for id in &req.ids {
+            match enable_denial(&org_id, &_user_email.user_id, id).await {
+                Ok(Some(message)) => {
+                    denials.insert(id.clone(), message);
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_STREAM_CHECK,
+                        e,
+                    );
+                }
             }
         }
     }
@@ -648,7 +742,7 @@ pub async fn enable_pipeline_bulk(
 
     for id in req.ids {
         #[cfg(feature = "enterprise")]
-        if enable && let Some(message) = enable_denial(&org_id, &_user_email.user_id, &id).await {
+        if let Some(message) = denials.get(&id).cloned() {
             err = Some(message);
             unsuccessful.push(id);
             continue;
@@ -664,16 +758,23 @@ pub async fn enable_pipeline_bulk(
             }
         }
     }
-    MetaHttpResponse::json(PipelineBulkEnableResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let toggled = successful.iter().map(|id| (ObjectType::Pipeline, id));
+    bulk_change(&org_id, ChangeAction::toggle(enable), toggled).attach(MetaHttpResponse::json(
+        PipelineBulkEnableResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 #[cfg(feature = "enterprise")]
-async fn enable_denial(org_id: &str, user_id: &str, id: &str) -> Option<String> {
-    openobserve_core::background_access::loaded_denial_message(
+async fn enable_denial(
+    org_id: &str,
+    user_id: &str,
+    id: &str,
+) -> Result<Option<String>, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    openobserve_core::background_access::try_loaded_denial_message(
         org_id,
         user_id,
         stored_pipeline_sources(org_id, id),
@@ -803,7 +904,7 @@ mod tests {
         }
 
         fn user() -> String {
-            format!("{}@example.com", config::ider::uuid())
+            format!("{}@example.com", config::ider::ksuid())
         }
 
         fn node(id: &str, org: &str, stream: &str, io_type: &str) -> serde_json::Value {
@@ -902,9 +1003,11 @@ mod tests {
                     .unwrap_err(),
             )
             .status();
+            let caller = user();
+            crate::request::tests::grant(&caller, &[("pipelines", Target::One("p1_id"), "PUT")]);
             let resp = update_pipeline(
                 Path("sp_org1".to_string()),
-                Headers(UserEmail { user_id: user() }),
+                Headers(UserEmail { user_id: caller }),
                 Json(body),
             )
             .await;
@@ -996,6 +1099,157 @@ mod tests {
                 message(resp).await,
                 "Unauthorized Access: no read permission on logs/fp_secret"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod edit_rights {
+        use axum::{Json, extract::Query, http::StatusCode};
+        use config::meta::{pipeline::Pipeline, stream::StreamType};
+        use openobserve_api_common::extractors::Headers;
+        use openobserve_core::{
+            auth::UserEmail,
+            authz::{TypedStream, fake_checker},
+        };
+        use serde_json::json;
+
+        use super::super::*;
+        use crate::request::tests::grant;
+
+        /// The meta store CI configures through `ZO_META_STORE`, migrated once per binary.
+        async fn meta_store() -> bool {
+            static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+            if std::env::var("ZO_META_STORE").is_err() {
+                eprintln!("skipped: needs ZO_META_STORE");
+                return false;
+            }
+            ONCE.get_or_init(|| async {
+                infra::db_init().await.unwrap();
+                infra::table::migrate().await.unwrap();
+            })
+            .await;
+            true
+        }
+
+        /// A caller who may read both streams of [`stream_pipeline`].
+        fn reader(org: &str, id: &str) -> String {
+            let caller = format!("{}@example.com", config::ider::ksuid());
+            for name in [format!("{id}_in"), format!("{id}_out")] {
+                fake_checker().grant_read(
+                    &caller,
+                    &TypedStream {
+                        org_id: org.to_string(),
+                        stream_type: StreamType::Logs,
+                        name,
+                    },
+                );
+            }
+            caller
+        }
+
+        fn stream_pipeline(org: &str, id: &str) -> Pipeline {
+            let node = |node_id: &str, stream: String, io_type: &str| {
+                json!({
+                    "id": node_id,
+                    "data": {"node_type": "stream", "org_id": org, "stream_name": stream, "stream_type": "logs"},
+                    "position": {"x": 0.0, "y": 0.0},
+                    "io_type": io_type
+                })
+            };
+            let mut pipeline: Pipeline = serde_json::from_value(json!({
+                "pipeline_id": id,
+                "name": id,
+                "nodes": [node("n1", format!("{id}_in"), "input"), node("n2", format!("{id}_out"), "output")],
+                "edges": [{"id": "e1", "source": "n1", "target": "n2"}]
+            }))
+            .unwrap();
+            pipeline.org = org.to_string();
+            pipeline
+        }
+
+        async fn post(caller: &str, body: Pipeline, overwrite: bool) -> StatusCode {
+            let query = [("overwrite".to_string(), overwrite.to_string())];
+            save_pipeline(
+                Path(body.org.clone()),
+                Query(query.into_iter().collect()),
+                Headers(UserEmail {
+                    user_id: caller.to_string(),
+                }),
+                Json(body),
+            )
+            .await
+            .status()
+        }
+
+        #[tokio::test]
+        async fn update_needs_the_edit_right_on_that_pipeline() {
+            let body = stream_pipeline("er_org1", "er_update");
+            let denied = reader("er_org1", "er_update");
+            grant(&denied, &[("pipelines", Target::All, "POST")]);
+            let resp = update_pipeline(
+                Path("er_org1".to_string()),
+                Headers(UserEmail { user_id: denied }),
+                Json(body.clone()),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+            let editor = reader("er_org1", "er_update");
+            grant(&editor, &[("pipelines", Target::One("er_update"), "PUT")]);
+            let resp = update_pipeline(
+                Path("er_org1".to_string()),
+                Headers(UserEmail { user_id: editor }),
+                Json(body),
+            )
+            .await;
+            assert_ne!(resp.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn overwriting_a_stored_pipeline_needs_its_edit_right() {
+            if !meta_store().await {
+                return;
+            }
+            let id = format!("er_{}", config::ider::generate().to_lowercase());
+            let stored = stream_pipeline("er_org2", &id);
+            openobserve_core::pipeline::db::set(&stored).await.unwrap();
+            assert!(
+                pipeline::get_user_pipeline("er_org2", &id).await.is_ok(),
+                "the stored pipeline must read back before the overwrite"
+            );
+
+            let creator = reader("er_org2", &id);
+            grant(&creator, &[("pipelines", Target::All, "POST")]);
+            assert_eq!(
+                post(&creator, stored.clone(), true).await,
+                StatusCode::FORBIDDEN
+            );
+
+            let editor = reader("er_org2", &id);
+            grant(&editor, &[("pipelines", Target::One(&id), "PUT")]);
+            assert_eq!(post(&editor, stored, true).await, StatusCode::OK);
+            openobserve_core::pipeline::delete_pipeline(&id)
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn an_overwrite_import_of_a_new_id_needs_no_edit_right() {
+            if !meta_store().await {
+                return;
+            }
+            let id = format!("er_{}", config::ider::generate().to_lowercase());
+            let creator = reader("er_org3", &id);
+            grant(&creator, &[("pipelines", Target::All, "POST")]);
+            assert_eq!(
+                post(&creator, stream_pipeline("er_org3", &id), true).await,
+                StatusCode::OK
+            );
+            let saved = pipeline::get_user_pipeline("er_org3", &id).await.unwrap();
+            assert_eq!(saved.id, id);
+            openobserve_core::pipeline::delete_pipeline(&id)
+                .await
+                .unwrap();
         }
     }
 }

@@ -21,12 +21,26 @@ use sqlparser::{
         Visitor,
     },
     dialect::GenericDialect,
-    parser::Parser,
+    parser::{Parser, ParserError},
 };
 
 use crate::meta::stream::StreamType;
 
-/// Finds a nested query or a window function anywhere in a statement.
+/// Builtins bound at each run, so slices and cached partials disagree; the one list for SQL and
+/// DataFusion checks.
+pub const PER_RUN_FUNCTIONS: [&str; 9] = [
+    "now",
+    "current_timestamp",
+    "current_date",
+    "current_time",
+    "today",
+    "localtime",
+    "localtimestamp",
+    "random",
+    "uuid",
+];
+
+/// Finds a nested query, a window function or a per-run function anywhere in a statement.
 #[derive(Default)]
 struct CrossSliceVisitor {
     queries: usize,
@@ -46,14 +60,16 @@ impl Visitor for CrossSliceVisitor {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Function(func) if func.over.is_some() => ControlFlow::Break(()),
+            Expr::Function(func) if func.over.is_some() || is_per_run(&func.name) => {
+                ControlFlow::Break(())
+            }
             _ => ControlFlow::Continue(()),
         }
     }
 }
 
 /// True when every output row depends only on input rows of its own time slice.
-pub fn is_time_splittable(query: &str) -> Result<bool, sqlparser::parser::ParserError> {
+pub fn is_time_splittable(query: &str) -> Result<bool, ParserError> {
     let ast = Parser::parse_sql(&GenericDialect {}, query)?;
     Ok(match ast.as_slice() {
         [Statement::Query(query)] => {
@@ -64,6 +80,18 @@ pub fn is_time_splittable(query: &str) -> Result<bool, sqlparser::parser::Parser
         }
         _ => false,
     })
+}
+
+/// True when the top-level query carries its own LIMIT, whose row count only holds if run once.
+pub fn has_limit_clause(query: &str) -> bool {
+    match Parser::parse_sql(&GenericDialect {}, query).ok().as_deref() {
+        Some([Statement::Query(query)]) => matches!(
+            &query.limit_clause,
+            Some(LimitClause::LimitOffset { limit: Some(_), .. })
+                | Some(LimitClause::OffsetCommaLimit { .. })
+        ),
+        _ => false,
+    }
 }
 
 fn is_splittable_body(body: &SetExpr) -> bool {
@@ -90,6 +118,13 @@ fn is_splittable_body(body: &SetExpr) -> bool {
     }
 }
 
+fn is_per_run(name: &ObjectName) -> bool {
+    name.0
+        .last()
+        .and_then(|part| part.as_ident())
+        .is_some_and(|ident| PER_RUN_FUNCTIONS.contains(&ident.value.to_ascii_lowercase().as_str()))
+}
+
 fn is_enrichment_table(name: &ObjectName) -> bool {
     match name.0.as_slice() {
         [.., schema, _] => schema.as_ident().is_some_and(|ident| {
@@ -114,6 +149,17 @@ fn has_offset(query: &Query) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limit_clause_detection() {
+        assert!(has_limit_clause("SELECT * FROM t LIMIT 10"));
+        assert!(has_limit_clause(
+            "SELECT * FROM t ORDER BY a LIMIT 10 OFFSET 5"
+        ));
+        assert!(!has_limit_clause("SELECT * FROM t WHERE a = 1"));
+        assert!(!has_limit_clause("SELECT * FROM t ORDER BY a"));
+        assert!(!has_limit_clause("not sql"));
+    }
 
     #[test]
     fn splittable_queries() {
@@ -154,6 +200,10 @@ mod tests {
             "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 10 OFFSET 5",
             "SELECT * FROM t ORDER BY _timestamp DESC LIMIT 5, 10",
             "SELECT * FROM t; SELECT * FROM t2",
+            "SELECT histogram(_timestamp) AS ts, count(*) FILTER (WHERE _timestamp > now() - INTERVAL '1 hour') AS c FROM t GROUP BY ts",
+            "SELECT histogram(_timestamp) AS ts, count(*) * extract(epoch from NOW()) AS c FROM t GROUP BY ts",
+            "SELECT _timestamp, k FROM t WHERE _timestamp > CURRENT_TIMESTAMP - INTERVAL '5 minutes' ORDER BY _timestamp",
+            "SELECT _timestamp, random() AS r FROM t ORDER BY _timestamp",
         ] {
             assert_eq!(is_time_splittable(sql), Ok(false), "{sql}");
         }

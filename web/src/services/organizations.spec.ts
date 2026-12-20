@@ -162,8 +162,28 @@ describe("Organizations Service", () => {
       expect(mockHttp().put).toHaveBeenCalledWith(
         `api/${mockOrgId}/member_subscription/${subscriptionId}?action=${action}`,
         {},
+        { skipAccessToast: true },
       );
       expect(result).toEqual(mockResponse);
+    });
+  });
+
+  describe("process_subscription with the invitation email's proof", () => {
+    it("sends the proof until an Accept succeeds", async () => {
+      const proof = "a".repeat(43);
+      const held = JSON.stringify({ proof, invite: "tok" });
+      window.sessionStorage.setItem("o2_invite_accept_proof", held);
+      const put = vi.fn().mockResolvedValue({ status: 202 });
+      mockHttp.mockReturnValue({ put } as any);
+      await organizations.process_subscription("tok", "confirm", mockOrgId);
+      put.mockResolvedValue({ status: 200 });
+      await organizations.process_subscription("tok", "confirm", mockOrgId);
+      await organizations.process_subscription("tok", "confirm", mockOrgId);
+      expect(put.mock.calls.map((call) => call[1])).toEqual([
+        { accept_proof: proof },
+        { accept_proof: proof },
+        {},
+      ]);
     });
   });
 
@@ -342,6 +362,16 @@ describe("Organizations Service", () => {
   });
 
   describe("get_admin_org", () => {
+    it("requests just names and IDs for admin directory queries", async () => {
+      mockHttp.mockReturnValue({ get: vi.fn().mockResolvedValue({ data: { data: [] } }) } as any);
+      const { adminOrgsQuery } = await import("./organizations.queries");
+      const { queryClient } = await import("@/composables/query/queryClient");
+      await queryClient.fetchQuery(adminOrgsQuery("_meta"));
+      expect(mockHttp().get).toHaveBeenCalledWith(
+        "/api/_meta/organizations?page_size=1000000&simple=true",
+      );
+    });
+
     it("should fetch admin organizations with large page size", async () => {
       const mockAdminOrgs = {
         data: {

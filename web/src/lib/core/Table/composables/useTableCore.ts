@@ -306,6 +306,9 @@ export function useTableCore<TData>(
         maxSize: rigid ? size : (col.maxSize ?? 800),
         enableSorting: (props.sorting === "client" && col.sortable) ?? false,
         sortUndefined: col.sortUndefined,
+        ...(col.sortingFn
+          ? { sortingFn: (a: Row<TData>, b: Row<TData>) => col.sortingFn!(a.original, b.original) }
+          : {}),
         enableColumnFilter: col.filterable ?? false,
         filterFn: col.filterable ? valueInSet : undefined,
         // Rigid (actions / #), permanent-elastic (autoWidth), and the invisible

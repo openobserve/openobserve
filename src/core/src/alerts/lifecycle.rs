@@ -167,6 +167,10 @@ pub async fn on_alert_enabled_changed(org_id: &str, alert_id: &str, by: &str, en
     }
     #[cfg(not(test))]
     mark_live_firings(alert_id, None).await;
+    #[cfg(feature = "enterprise")]
+    if !enabled {
+        crate::autoresolve::analysis_wait::on_alert_stopped(org_id, alert_id, false);
+    }
 }
 
 /// The firing cycles one persisted group plan ended: set → null rows, then evicted firing groups.

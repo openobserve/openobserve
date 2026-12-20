@@ -21,8 +21,15 @@ use db::authz::{remove_ownership, set_ownership};
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{
-    ReadCheck, UserEmail, UserReads, check_permissions, first_unreadable, is_ofga_object_visible,
+use openobserve_core::{
+    auth::{
+        ReadCheck, UserEmail, UserReads, is_ofga_object_visible, try_check_permissions,
+        try_first_unreadable,
+    },
+    authz::unavailable::{
+        AuthzUnavailable, SITE_PERMISSION_CHECK, list_error_response, unavailable_response,
+        writable_ids,
+    },
 };
 
 use crate::{
@@ -42,8 +49,29 @@ use crate::{
 /// Most scorers one request may name; each costs a permission check before anything runs.
 pub(crate) const MAX_SCORERS_PER_REQUEST: usize = 50;
 
-/// Per-scorer PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
+/// A provider read refused by the scorer rules, or unanswered because OpenFGA is unavailable.
+#[cfg(feature = "enterprise")]
+enum ProviderReadError {
+    Scorer(ScorerError),
+    Unavailable(AuthzUnavailable),
+}
+
+#[cfg(feature = "enterprise")]
+impl ProviderReadError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Scorer(err) => scorer_error_response(err),
+            Self::Unavailable(err) => unavailable_response(SITE_PERMISSION_CHECK, err),
+        }
+    }
+}
+
+#[cfg(feature = "enterprise")]
+impl From<ScorerError> for ProviderReadError {
+    fn from(err: ScorerError) -> Self {
+        Self::Scorer(err)
+    }
+}
 
 fn scorer_error_response(value: ScorerError) -> Response {
     match value {
@@ -68,42 +96,36 @@ fn scorer_error_response(value: ScorerError) -> Response {
 }
 
 /// Remote scorer credentials stay with those who may change the scorer.
-async fn redact_unwritable(org_id: &str, user_id: &str, scorers: &mut [ScorerResponseBody]) {
-    use futures::StreamExt;
-
-    let mut ids: Vec<String> = scorers
+async fn redact_unwritable(
+    org_id: &str,
+    user_id: &str,
+    scorers: &mut [ScorerResponseBody],
+) -> Result<(), AuthzUnavailable> {
+    let ids: Vec<String> = scorers
         .iter()
         .filter(|s| s.has_credentials())
         .map(|s| s.entity_id.clone())
         .collect();
-    if ids.is_empty()
-        || check_permissions(
-            org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    let every = try_check_permissions(
+        org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    );
+    let writable = writable_ids(ids, every, |id| async move {
+        try_check_permissions(
+            &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
         )
         .await
-    {
-        return;
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    let writable: std::collections::HashSet<String> = futures::stream::iter(ids)
-        .map(|id| async move {
-            check_permissions(
-                &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
-            )
-            .await
-            .then_some(id)
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .filter_map(|id| async move { id })
-        .collect()
-        .await;
+    })
+    .await?;
+    let Some(writable) = writable else {
+        return Ok(());
+    };
     for scorer in scorers
         .iter_mut()
         .filter(|s| s.has_credentials() && !writable.contains(&s.entity_id))
     {
         scorer.redact_credentials();
     }
+    Ok(())
 }
 
 /// ListScorers
@@ -123,7 +145,7 @@ async fn redact_unwritable(org_id: &str, user_id: &str, scorers: &mut [ScorerRes
     responses(
         (status = 200, body = inline(ListScorersResponseBody)),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "list"})),
     ),
 )]
@@ -143,7 +165,7 @@ pub async fn list_scorers(
         .await
         {
             Ok(list) => list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return list_error_response(&e),
         }
     };
     match scorers::list_scorers(&org_id, query.scorer_type.as_ref()).await {
@@ -160,7 +182,10 @@ pub async fn list_scorers(
                 })
                 .collect();
             let mut body: ListScorersResponseBody = list.into();
-            redact_unwritable(&org_id, &user_email.user_id, &mut body.list).await;
+            if let Err(err) = redact_unwritable(&org_id, &user_email.user_id, &mut body.list).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(body)
         }
         Err(err) => scorer_error_response(err),
@@ -186,7 +211,7 @@ pub async fn list_scorers(
         (status = 404, description = "Provider not found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
@@ -198,7 +223,7 @@ pub async fn create_scorer(
     let scorer: infra::table::scorers::Scorer = body.into();
     #[cfg(feature = "enterprise")]
     if let Err(err) = require_provider_read(&org_id, &user_email.user_id, &scorer).await {
-        return scorer_error_response(err);
+        return err.into_response();
     }
     match scorers::save_scorer(&org_id, scorer).await {
         Ok(s) => {
@@ -228,7 +253,7 @@ pub async fn create_scorer(
         (status = 200, body = inline(ScorerResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "get"})),
     ),
 )]
@@ -239,12 +264,15 @@ pub async fn get_scorer(
     match scorers::get_scorer(&org_id, &entity_id).await {
         Ok(s) => {
             let mut resp: ScorerResponseBody = s.into();
-            redact_unwritable(
+            if let Err(err) = redact_unwritable(
                 &org_id,
                 &user_email.user_id,
                 std::slice::from_mut(&mut resp),
             )
-            .await;
+            .await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(resp)
         }
         Err(err) => scorer_error_response(err),
@@ -268,7 +296,7 @@ pub async fn get_scorer(
     responses(
         (status = 200, body = inline(ListScorerVersionsResponseBody)),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "list"})),
     ),
 )]
@@ -279,7 +307,11 @@ pub async fn list_scorer_versions(
     match scorers::get_scorer_versions(&org_id, &entity_id).await {
         Ok(versions) => {
             let mut body: ListScorerVersionsResponseBody = versions.into();
-            redact_unwritable(&org_id, &user_email.user_id, &mut body.versions).await;
+            if let Err(err) =
+                redact_unwritable(&org_id, &user_email.user_id, &mut body.versions).await
+            {
+                return unavailable_response(SITE_PERMISSION_CHECK, err);
+            }
             MetaHttpResponse::json(body)
         }
         Err(err) => scorer_error_response(err),
@@ -306,7 +338,7 @@ pub async fn list_scorer_versions(
         (status = 403, description = "Provider not accessible", body = ()),
         (status = 404, description = "Scorer or provider not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "update"})),
     ),
 )]
@@ -320,7 +352,7 @@ pub async fn update_scorer(
     if let Err(err) =
         require_changed_provider_read(&org_id, &user_email.user_id, &entity_id, &scorer).await
     {
-        return scorer_error_response(err);
+        return err.into_response();
     }
     match scorers::update_scorer(&org_id, &entity_id, scorer).await {
         Ok(s) => {
@@ -350,7 +382,7 @@ pub async fn update_scorer(
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "delete"})),
     ),
 )]
@@ -382,7 +414,7 @@ pub async fn delete_scorer(Path((org_id, entity_id)): Path<(String, String)>) ->
         (status = 403, description = "Provider not accessible", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
@@ -393,7 +425,7 @@ pub async fn test_scorer(
 ) -> Response {
     match run_scorer_test(&org_id, &user_email.user_id, &body).await {
         Ok(resp) => MetaHttpResponse::json(resp),
-        Err(err) => scorer_error_response(err),
+        Err(err) => err.into_response(),
     }
 }
 
@@ -413,7 +445,7 @@ pub async fn test_scorer(
         (status = 200, body = inline(LlmJudgeOutputSchemaResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "Scorers", "operation": "create"})),
     ),
 )]
@@ -445,17 +477,26 @@ pub(crate) fn judge_provider_ids(
 #[cfg(feature = "enterprise")]
 pub(crate) async fn authorize_references(
     objects: &[(&'static str, &str)],
-    reads: &impl ReadCheck,
+    reads: &(impl ReadCheck + Sync),
     scorer_definitions: impl Future<Output = Result<Vec<infra::table::scorers::Scorer>, Response>>,
 ) -> Result<(), Response> {
-    if first_unreadable(objects, reads).await.is_some() {
+    let outage = |err| unavailable_response(SITE_PERMISSION_CHECK, err);
+    if try_first_unreadable(objects, reads)
+        .await
+        .map_err(outage)?
+        .is_some()
+    {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
     let definitions = scorer_definitions.await?;
     let providers: Vec<_> = judge_provider_ids(&definitions)
         .map(|id| ("providers", id))
         .collect();
-    if first_unreadable(&providers, reads).await.is_some() {
+    if try_first_unreadable(&providers, reads)
+        .await
+        .map_err(outage)?
+        .is_some()
+    {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
     Ok(())
@@ -466,13 +507,14 @@ async fn require_provider_read(
     org_id: &str,
     user_id: &str,
     scorer: &infra::table::scorers::Scorer,
-) -> Result<(), ScorerError> {
+) -> Result<(), ProviderReadError> {
     let providers: Vec<_> = judge_provider_ids(std::slice::from_ref(scorer))
         .map(|id| ("providers", id))
         .collect();
-    match first_unreadable(&providers, &UserReads { org_id, user_id }).await {
-        Some((_, id)) => Err(ScorerError::ProviderNotReadable(id.to_string())),
-        None => Ok(()),
+    match try_first_unreadable(&providers, &UserReads { org_id, user_id }).await {
+        Ok(Some((_, id))) => Err(ScorerError::ProviderNotReadable(id.to_string()).into()),
+        Ok(None) => Ok(()),
+        Err(e) => Err(ProviderReadError::Unavailable(e)),
     }
 }
 
@@ -483,11 +525,11 @@ async fn require_changed_provider_read(
     user_id: &str,
     entity_id: &str,
     incoming: &infra::table::scorers::Scorer,
-) -> Result<(), ScorerError> {
+) -> Result<(), ProviderReadError> {
     let existing = match scorers::get_scorer(org_id, entity_id).await {
         Ok(existing) => Some(existing),
         Err(ScorerError::NotFound) => None,
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     };
     let unchanged = existing.as_ref().is_some_and(|existing| {
         judge_provider_ids(std::slice::from_ref(existing))
@@ -595,7 +637,7 @@ async fn run_scorer_test(
     org_id: &str,
     user_id: &str,
     body: &ScorerTestRequestBody,
-) -> Result<ScorerTestResponseBody, ScorerError> {
+) -> Result<ScorerTestResponseBody, ProviderReadError> {
     use std::collections::HashMap;
 
     let mut scorer = scorer_for_test(org_id, body)?;
@@ -647,10 +689,11 @@ async fn run_scorer_test(
                 }
                 Err(e) => {
                     let latency = start.elapsed();
+                    log::warn!("[Scorer] org {org_id}: LLM judge test failed: {e}");
                     Ok(ScorerTestResponseBody {
                         success: false,
                         latency_ms: latency.as_millis() as i64,
-                        error: Some(format!("{e}")),
+                        error: Some(judge_test_error(&e)),
                         ..Default::default()
                     })
                 }
@@ -705,7 +748,7 @@ async fn run_scorer_test(
                         value_categorical: output.value.as_str().map(|s| s.to_string()),
                         value_boolean: output.value.as_bool(),
                         reasoning: output.reasoning,
-                        raw_response: Some(output.raw_response),
+                        raw_response: None,
                         model_used: None,
                         latency_ms: latency.as_millis() as i64,
                         prompt_tokens: None,
@@ -717,10 +760,11 @@ async fn run_scorer_test(
                 }
                 Err(e) => {
                     let latency = start.elapsed();
+                    log::warn!("[Scorer] org {org_id}: remote scorer test failed: {e}");
                     Ok(ScorerTestResponseBody {
                         success: false,
                         latency_ms: latency.as_millis() as i64,
-                        error: Some(format!("{e}")),
+                        error: Some(remote_scorer_test_error(&e)),
                         ..Default::default()
                     })
                 }
@@ -729,9 +773,114 @@ async fn run_scorer_test(
     }
 }
 
+/// A failed LLM judge test's error by failure class, as the provider's own text can echo its body.
+fn judge_test_error(error: &anyhow::Error) -> String {
+    use o2_enterprise::enterprise::llm_evaluations::error_kind::EvalErrorKind;
+    let kind = EvalErrorKind::classify(error);
+    if let Some(message) = failure_class_error(kind, "provider") {
+        return message;
+    }
+    match kind {
+        EvalErrorKind::ParseError => "The provider's answer could not be read as a score",
+        _ => "Scoring failed. Check the provider settings.",
+    }
+    .to_string()
+}
+
+/// A failed remote scorer test's error by error type and kind, never the endpoint's text.
+fn remote_scorer_test_error(error: &anyhow::Error) -> String {
+    use infra::outbound_http::OutboundError;
+    use o2_enterprise::enterprise::llm_evaluations::error_kind::EvalErrorKind;
+    let outbound = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<OutboundError>());
+    let unreached = match outbound {
+        // Our own URL and header rule text, never the endpoint's answer.
+        Some(OutboundError::Policy(message)) => return message.clone(),
+        Some(OutboundError::ResponseTooLarge(_) | OutboundError::InvalidResponse(_)) => {
+            return "The scorer endpoint did not return a valid result".to_string();
+        }
+        Some(OutboundError::Connect(_) | OutboundError::Transport(_)) => true,
+        Some(OutboundError::Timeout) => false,
+        None => error.chain().any(|cause| cause.is::<reqwest::Error>()),
+    };
+    let kind = EvalErrorKind::classify(error);
+    if let Some(message) = failure_class_error(kind, "scorer endpoint") {
+        return message;
+    }
+    match kind {
+        EvalErrorKind::ParseError => "The scorer endpoint did not return a valid result",
+        EvalErrorKind::MappingError => "The scorer request template is invalid",
+        _ if unreached => "Couldn't reach the scorer endpoint",
+        _ => "Scoring failed. Check the scorer settings.",
+    }
+    .to_string()
+}
+
+/// The wording the judge and remote scorer tests share for a failure class of the called service.
+fn failure_class_error(
+    kind: o2_enterprise::enterprise::llm_evaluations::error_kind::EvalErrorKind,
+    service: &str,
+) -> Option<String> {
+    use o2_enterprise::enterprise::llm_evaluations::error_kind::EvalErrorKind;
+    match kind {
+        EvalErrorKind::ProviderAuth => Some(format!("The {service} rejected the credentials")),
+        EvalErrorKind::RateLimited => Some(format!(
+            "The {service} is rate limiting requests; try again later"
+        )),
+        EvalErrorKind::Timeout => Some(format!("The {service} did not respond in time")),
+        EvalErrorKind::Provider5xx => Some(format!("The {service} failed to answer")),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_judge_test_names_the_failure_class_only() {
+        use infra::outbound_http::OutboundError;
+        use o2_enterprise::enterprise::llm_evaluations::error_kind::{
+            ClassifiedError, EvalErrorKind,
+        };
+        let status = |code| anyhow::Error::new(ClassifiedError::http_status(code, "remote-body"));
+        let kind = |kind| anyhow::Error::new(ClassifiedError::new(kind, "remote-body"));
+        let judge: Vec<String> = [
+            status(401),
+            status(429),
+            status(408),
+            status(503),
+            status(400),
+            kind(EvalErrorKind::ParseError),
+        ]
+        .iter()
+        .map(judge_test_error)
+        .collect();
+        let remote: Vec<String> = [
+            status(401),
+            status(429),
+            status(503),
+            kind(EvalErrorKind::ParseError),
+            kind(EvalErrorKind::MappingError),
+            anyhow::Error::new(OutboundError::Timeout),
+            anyhow::Error::new(OutboundError::Connect("remote-body".to_string())),
+            anyhow::anyhow!("Remote scorer returned code 'BAD': remote-body"),
+        ]
+        .iter()
+        .map(remote_scorer_test_error)
+        .collect();
+        for messages in [&judge, &remote] {
+            let distinct: std::collections::HashSet<_> = messages.iter().collect();
+            assert_eq!(distinct.len(), messages.len(), "{messages:?}");
+            assert!(
+                !messages.iter().any(|m| m.contains("remote-body")),
+                "{messages:?}"
+            );
+        }
+        let policy = anyhow::Error::new(OutboundError::Policy("policy-text".to_string()));
+        assert_eq!(remote_scorer_test_error(&policy), "policy-text");
+    }
 
     #[test]
     fn test_scorer_error_conversion() {
@@ -816,7 +965,7 @@ mod tests {
 
     fn denied_user() -> Headers<UserEmail> {
         Headers(UserEmail {
-            user_id: format!("{}@example.com", config::ider::uuid()),
+            user_id: format!("{}@example.com", config::ider::ksuid()),
         })
     }
 
@@ -872,14 +1021,14 @@ mod tests {
     #[tokio::test]
     async fn rebinding_a_judge_needs_read_on_the_new_provider_but_keeping_it_does_not() {
         infra::table::scorers::create_table().await.unwrap();
-        let org_id = format!("rebind_{}", config::ider::uuid());
+        let org_id = format!("rebind_{}", config::ider::ksuid());
         let body: ScorerRequestBody = serde_json::from_value(
             serde_json::json!({"name": "judge", "scorer": judge("provider-a")}),
         )
         .unwrap();
         let mut existing: infra::table::scorers::Scorer = body.into();
-        existing.id = config::ider::uuid();
-        existing.entity_id = config::ider::uuid();
+        existing.id = config::ider::ksuid();
+        existing.entity_id = config::ider::ksuid();
         existing.org_id = org_id.clone();
         existing.version = 1;
         existing.is_active = true;

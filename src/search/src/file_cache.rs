@@ -20,9 +20,10 @@ use infra::cache::{file_data, file_downloader};
 
 /// Linear interpolation: cached_ratio=0 -> query_thread_num, cached_ratio=1 -> cpu_num.
 pub fn calc_target_partitions(cpu_num: usize, query_thread_num: usize, cached_ratio: f64) -> usize {
+    // Leader and follower plans both assume at least two partitions.
     (cpu_num as i64
         + ((query_thread_num as i64 - cpu_num as i64) as f64 * (1.0 - cached_ratio)) as i64)
-        as usize
+        .max(2) as usize
 }
 
 #[tracing::instrument(name = "service:search:grpc:storage:cache_files", skip_all)]
@@ -41,8 +42,8 @@ pub async fn cache_files(
     }
 
     let cfg = get_config();
-    let cache_type = if cfg.memory_cache.enabled
-        && scan_stats.compressed_size < cfg.memory_cache.skip_size as i64
+    let cache_type = if cfg.memory.file_cache.enabled
+        && scan_stats.compressed_size < cfg.memory.file_cache.skip_size as i64
     {
         file_data::CacheType::Memory
     } else if !is_local_disk_storage()
@@ -245,6 +246,12 @@ mod tests {
     }
 
     #[test]
+    fn target_partitions_is_at_least_two() {
+        assert_eq!(calc_target_partitions(1, 1, 0.0), 2);
+        assert_eq!(calc_target_partitions(4, 0, 0.0), 2);
+    }
+
+    #[test]
     fn inspection_reports_membership_without_reads_or_queues() {
         isolated(
             "inspection_reports_membership_without_reads_or_queues",
@@ -442,7 +449,11 @@ mod tests {
                 );
                 let mut cfg = config::config::init();
                 cfg.common.is_local_storage = false;
-                let skip = cfg.memory_cache.skip_size.max(cfg.disk_cache.skip_size);
+                let skip = cfg
+                    .memory
+                    .file_cache
+                    .skip_size
+                    .max(cfg.disk_cache.skip_size);
                 config::CONFIG.store(Arc::new(cfg));
                 let mut stats = ScanStats {
                     compressed_size: skip as i64,
@@ -516,7 +527,7 @@ mod tests {
         let reads = Arc::clone(&store.reads);
         infra::storage::add_account("cache-inspection", Box::new(store)).await;
         let mut cfg = config::config::init();
-        cfg.memory_cache.enabled = memory;
+        cfg.memory.file_cache.enabled = memory;
         cfg.disk_cache.enabled = disk;
         cfg.common.is_local_storage = !remote;
         cfg.limit.file_download_enable_priority_queue = priority;
@@ -574,7 +585,6 @@ mod tests {
             .env("ZO_RESULT_CACHE_ENABLED", "true")
             .env("ZO_MEMORY_CACHE_ENABLED", "true")
             .env("ZO_MEMORY_CACHE_BUCKET_NUM", "1")
-            .env("ZO_MEMORY_CACHE_MAX_SIZE", "16")
             .env("ZO_MEMORY_CACHE_SKIP_SIZE", "8")
             .env("ZO_DISK_CACHE_ENABLED", "true")
             .env("ZO_DISK_CACHE_BUCKET_NUM", "1")

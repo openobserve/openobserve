@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
 
 export type SessionSortField =
   | "end_time"
@@ -148,11 +149,11 @@ const sessions = {
     page = 0,
     pageSize = 25,
     filter = "",
-    keyword,
-    userId,
     timeout,
     sortBy = "end_time",
     sortOrder = "desc",
+    signal,
+    traceparent,
   }: {
     orgId: string;
     streamName: string;
@@ -161,19 +162,11 @@ const sessions = {
     page?: number;
     pageSize?: number;
     filter?: string;
-    /**
-     * Case-insensitive substring match on the session's user id OR its
-     * conversation text (input/output messages) — a session is selected when
-     * ANY of its spans matches either. The backend resolves the columns and
-     * escapes the term; the frontend never builds SQL for search. Streams
-     * with no message column at all just fall back to matching the user id.
-     */
-    keyword?: string;
-    /** Exact match on the session's user id: only that user's sessions. */
-    userId?: string;
     sortBy?: SessionSortField;
     sortOrder?: SessionSortOrder;
     timeout?: number;
+    signal?: AbortSignal;
+    traceparent?: string;
   }) => {
     const params = new URLSearchParams({
       from: String(page * pageSize),
@@ -182,15 +175,16 @@ const sessions = {
       end_time: String(endTime),
     });
     if (filter) params.set("filter", filter);
-    if (keyword) params.set("keyword", keyword);
-    if (userId) params.set("user_id", userId);
     params.set("sort_by", sortBy);
     params.set("sort_order", sortOrder);
     if (timeout) params.set("timeout", String(timeout));
     const url = `/api/${orgId}/${encodeURIComponent(
       streamName,
     )}/traces/session?${params.toString()}`;
-    return http().get<SessionApiResponse>(url);
+    return http({ headers: traceparent ? { traceparent } : {} }).get<SessionApiResponse>(url, {
+      signal,
+      ...ownTraceparentConfig(traceparent),
+    });
   },
 
   /**
@@ -207,6 +201,8 @@ const sessions = {
     from = 0,
     size = 1000,
     timeout,
+    signal,
+    traceparent,
   }: {
     orgId: string;
     streamName: string;
@@ -216,6 +212,8 @@ const sessions = {
     from?: number;
     size?: number;
     timeout?: number;
+    signal?: AbortSignal;
+    traceparent?: string;
   }) => {
     const params = new URLSearchParams({
       session_id: sessionId,
@@ -228,7 +226,10 @@ const sessions = {
     const url = `/api/${orgId}/${encodeURIComponent(
       streamName,
     )}/traces/session/details?${params.toString()}`;
-    return http().get<SessionDetailsApiResponse>(url);
+    return http({ headers: traceparent ? { traceparent } : {} }).get<SessionDetailsApiResponse>(
+      url,
+      { signal, ...ownTraceparentConfig(traceparent) },
+    );
   },
 };
 

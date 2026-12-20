@@ -78,6 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OSearchInput
             v-model="filterText"
             :placeholder="t('traces.servicesCatalog.filterPlaceholder')"
+            @update:model-value="onFilterEdited"
             clearable
             :debounce="300"
             class="w-full!"
@@ -178,7 +179,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ t("traces.servicesCatalog.status.healthy") }}</span
             >
             <span
-              class="text-3xs opacity-55 text-text-label"
+              class="text-3xs text-text-label"
               >&lt;&nbsp;1%</span
             >
           </div>
@@ -192,7 +193,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ t("traces.servicesCatalog.status.degraded") }}</span
             >
             <span
-              class="text-3xs opacity-55 text-text-label"
+              class="text-3xs text-text-label"
               >1&nbsp;–&nbsp;5%</span
             >
           </div>
@@ -206,7 +207,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ t("traces.servicesCatalog.status.warning") }}</span
             >
             <span
-              class="text-3xs opacity-55 text-text-label"
+              class="text-3xs text-text-label"
               >5&nbsp;–&nbsp;10%</span
             >
           </div>
@@ -220,7 +221,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >{{ t("traces.servicesCatalog.status.critical") }}</span
             >
             <span
-              class="text-3xs opacity-55 text-text-label"
+              class="text-3xs text-text-label"
               >&gt;&nbsp;10%</span
             >
           </div>
@@ -310,27 +311,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OPopover>
         </span>
       </div>
-      <!-- Column-visibility toggle + refresh — pinned to the right end of the
-           filter bar so the catalog matches the other list pages (column
-           toggle, then refresh). Wrapped in a real element with ms-2 because
-           OTableColumnToggle's root is a reka-ui DropdownMenuRoot that renders
-           no DOM node, so a fallthrough class on it would be dropped. -->
+      <!-- A real wrapper carries ms-2: OTableColumnToggle's root is a reka-ui
+           DropdownMenuRoot that renders no DOM node, so a class on it is dropped. -->
       <div class="ms-2 flex shrink-0 items-center gap-2">
         <OTableColumnToggle
           :columns="tableColumns"
           :column-visibility="columnVisibility"
           @update:column-visibility="setColumnVisibility"
         />
-        <OButton
-          variant="outline"
-          size="icon-sm"
-          icon-left="refresh"
-          :loading="isLoading || isSearching"
-          data-test="services-catalog-refresh-btn"
-          @click="refreshCatalog"
-        >
-          <OTooltip side="bottom" :content="t('common.refresh')" />
-        </OButton>
       </div>
     </div>
 
@@ -602,9 +590,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <span
                     v-if="row.infer_service_name && row.infer_service_system"
                     class="text-text-secondary max-w-24 shrink-0 truncate text-xs"
-                    :title="row.infer_service_system"
                     data-test="services-catalog-service-system"
-                    >{{ row.infer_service_system }}</span
+                    ><OTooltip overflow-only />{{ row.infer_service_system }}</span
                   >
                 </div>
                 <span
@@ -734,6 +721,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :visible="showSidePanel"
       :stream-filter="streamFilter"
       :container-el="catalogContainerRef"
+      :catalog-env="panelCatalogEnv"
       data-test="services-catalog-node-side-panel"
       @close="handleCloseSidePanel"
       @view-traces="viewTraces"
@@ -749,7 +737,12 @@ import ServiceEnvChip from "@/components/shared/ServiceEnvChip.vue";
 import { isAxiosError } from "axios";
 import { servicesQuery } from "@/services/service_versions.queries";
 import type { Scope } from "@/services/service_versions";
-import type { CatalogPlace, CatalogVerdictFilter } from "./servicesCatalogVersions";
+import type {
+  CatalogEnvNumbers,
+  CatalogNumbers,
+  CatalogPlace,
+  CatalogVerdictFilter,
+} from "./servicesCatalogVersions";
 import CatalogVersionsCell from "@/enterprise/components/ServiceVersions/CatalogVersionsCell.vue";
 import NotComparedMark from "@/enterprise/components/ServiceVersions/NotComparedMark.vue";
 import CatalogVersionControlsCounts from "@/enterprise/components/ServiceVersions/CatalogVersionControlsCounts.vue";
@@ -760,6 +753,8 @@ import {
   catalogMatches,
   catalogFilterEmptyText,
   envCatalogRows,
+  catalogEnvKeySql,
+  catalogEnvNumbers,
   showsEnvColumn,
   catalogSummary,
   catalogCountChips,
@@ -796,6 +791,7 @@ import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OTableColumnToggle from "@/lib/core/Table/sub-components/OTableColumnToggle.vue";
 import useExternalColumnToggle from "@/composables/useExternalColumnToggle";
+import { entrypointPredicate } from "@/utils/traces/tracesScope";
 import TraceServiceCell from "./components/TraceServiceCell.vue";
 import { useScrollEndFade } from "./useScrollEndFade";
 import { placeholderLineKey } from "@/types/serviceRef";
@@ -810,6 +806,13 @@ import useHttpStreaming from "@/composables/useStreamingSearch";
 import { streamSchemaQuery } from "@/services/stream.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { classifyEntity } from "@/utils/traces/serviceClassification";
+import {
+  SAMPLING_WEIGHT_COLUMN,
+  samplingWeight,
+  weightedAvgDuration,
+  weightedCount,
+  weightedPercentile,
+} from "@/utils/traces/samplingWeight";
 import {
   b64EncodeUnicode,
   generateTraceContext,
@@ -920,6 +923,13 @@ function clearVersionFilters() {
   filterText.value = "";
 }
 
+const props = defineProps<{
+  /** A link's service: filtered to and opened on the first load, without replacing the user's saved filter. */
+  initialService?: string;
+  /** Changes on each new link to a service, so a reused catalog applies it again. */
+  serviceHandoff?: number;
+}>();
+
 const emit = defineEmits<{
   "view-traces": [data: string | Record<string, any>];
   "request:stream-change": [stream: string];
@@ -966,6 +976,8 @@ interface ServiceRow {
   infer_service_type?: string;
   /** 1 when this entity emits its own spans (a real instrumented service). */
   is_real_service?: number;
+  /** The row's numbers per env, when the stream stamps one; the Env filter reads them. */
+  env_numbers?: CatalogEnvNumbers[];
 }
 
 // Entity categories mirror the trace-inference taxonomy (infer_service_type).
@@ -1011,7 +1023,7 @@ const isLoading = ref(true);
 // A search in flight with results still on screen — the spinner, not the
 // empty state.
 const isSearching = ref(false);
-// Epoch-ms of the last completed load, shown on the page header's refresh control.
+// Epoch-ms of the last completed load, shown on the catalog's refresh control.
 const lastRunAt = ref<number | null>(null);
 const services = ref<ServiceRow[]>([]);
 // The failed search's server message; shown instead of the empty state so a broken query never reads as "no services".
@@ -1053,11 +1065,15 @@ const viewState = useListViewState("servicesCatalog", {
   sortBy: "status",
   sortOrder: "desc" as "asc" | "desc",
 });
-// A link from another page (AutoObserve's service drawer) names the service to show.
+// While the search shows the link's service, the user's own filter is what persists, until they edit the search.
+let persistedFilterText = viewState.filterText;
+// A link from another page (AutoObserve's service drawer) can also name the service in the URL.
 const linkedService = router.currentRoute.value?.query?.service;
-const filterText = ref(
-  typeof linkedService === "string" && linkedService ? linkedService : viewState.filterText,
+const transientFilter = ref<string | null>(
+  props.initialService ||
+    (typeof linkedService === "string" && linkedService ? linkedService : null),
 );
+const filterText = ref(transientFilter.value ?? viewState.filterText);
 const typeFilter = ref<TypeFilter>(
   validType(urlFilters.type) ||
     (urlFilters.env || urlFilters.verdict ? "service" : viewState.typeFilter),
@@ -1079,16 +1095,25 @@ const scrollFadeBox = computed(() => ({
   "--fade-end": scrollFade.box.value.end,
 }));
 watch(filterText, () => (currentPage.value = 1));
-watch([filterText, typeFilter, currentPage, rowsPerPage, sortBy, sortOrder], () => {
-  Object.assign(viewState, {
-    filterText: filterText.value,
-    typeFilter: typeFilter.value,
-    currentPage: currentPage.value,
-    rowsPerPage: rowsPerPage.value,
-    sortBy: sortBy.value,
-    sortOrder: sortOrder.value,
-  });
-});
+watch(
+  [filterText, transientFilter, typeFilter, currentPage, rowsPerPage, sortBy, sortOrder],
+  () => {
+    Object.assign(viewState, {
+      filterText:
+        filterText.value === transientFilter.value ? persistedFilterText : filterText.value,
+      typeFilter: typeFilter.value,
+      currentPage: currentPage.value,
+      rowsPerPage: rowsPerPage.value,
+      sortBy: sortBy.value,
+      sortOrder: sortOrder.value,
+    });
+  },
+);
+function onFilterEdited(): void {
+  preselectPending = false;
+  transientFilter.value = null;
+}
+
 // Back and Forward restore the stream and filters of that history entry; a kept-alive page ignores other routes.
 watch(
   () => {
@@ -1172,6 +1197,7 @@ interface StreamSchemaFlags {
   hasEnvColumn: boolean;
   hasVersionColumn: boolean;
   hasImageColumn: boolean;
+  hasSamplingWeight: boolean;
 }
 const schemaFlags = ref<StreamSchemaFlags | null>(null);
 
@@ -1234,6 +1260,47 @@ function handleSortChange(field: string) {
 const selectedServiceRow = ref<ServiceRow | null>(null);
 const showSidePanel = ref(false);
 
+// Exact name only, so a link for "api" never opens "checkout-api"; an instrumented service wins over an inferred twin.
+let preselectPending = !!props.initialService;
+// The first catalog load that started after the link; older loads may still answer for the previous stream or range.
+let preselectLoad = 1;
+function tryPreselect(): boolean {
+  const named = services.value.filter((row) => row.service_name === props.initialService);
+  const row = named.find((r) => r.is_real_service) ?? named[0];
+  if (!row) return false;
+  selectedServiceRow.value = row;
+  showSidePanel.value = true;
+  return true;
+}
+function settlePreselect(load: number): void {
+  if (!preselectPending) return;
+  tryPreselect();
+  if (load >= preselectLoad) preselectPending = false;
+}
+// A kept-alive catalog sees a later link only as new props; loaded rows preselect at once, the link's own load settles it.
+watch(
+  () => [props.initialService, props.serviceHandoff] as const,
+  ([service]) => {
+    if (!service) return;
+    if (transientFilter.value === null) persistedFilterText = filterText.value;
+    transientFilter.value = service;
+    filterText.value = service;
+    selectedServiceRow.value = null;
+    showSidePanel.value = false;
+    preselectPending = true;
+    preselectLoad = catalogLoad + 1;
+    if (!isLoading.value) tryPreselect();
+  },
+);
+
+// Only a row with a registry scope has an env to scope its spans by; No env on any other row would hide real-env spans.
+const panelCatalogEnv = computed(() => {
+  const selected = selectedServiceRow.value;
+  if (!versionsEnabled || registryState.value !== "ready" || !selected) return "";
+  const current = envServices.value.find((row) => row.id === selected.id) ?? selected;
+  return current.versionScope ? versionEnv.value : "";
+});
+
 const selectedServiceNode = computed(() => {
   const selected = selectedServiceRow.value;
   if (!selected) return null;
@@ -1255,7 +1322,7 @@ const selectedServiceNode = computed(() => {
       ? {}
       : { service_names: catalogSpellings(services.value, selected.service_name) }),
     service_system: selected.infer_service_system,
-    error_rate: selected.error_rate,
+    error_rate: current?.error_rate ?? selected.error_rate,
     health_status: current?.status ?? selected.status,
     health_withheld: otherPlace || healthWithheld(current ?? selected),
     where_key: selected.where_key || "",
@@ -1264,20 +1331,8 @@ const selectedServiceNode = computed(() => {
 
 const emptyGraphData = { nodes: [], edges: [] };
 
-// Stored relative start/end go stale, so the panel resolves "now" when it opens or the range changes.
+// The panel shows the window the rows were loaded with, so both always cover the same span.
 const timeRange = ref(getEffectiveTimeRange(searchObj.data.datetime));
-watch(
-  () => [
-    selectedServiceRow.value,
-    searchObj.data.datetime.type,
-    searchObj.data.datetime.relativeTimePeriod,
-    searchObj.data.datetime.startTime,
-    searchObj.data.datetime.endTime,
-  ],
-  () => {
-    if (selectedServiceRow.value) timeRange.value = getEffectiveTimeRange(searchObj.data.datetime);
-  },
-);
 
 let currentTraceId: string | null = null;
 const versionTraffic = ref(new Map<string, VersionTraffic>());
@@ -1497,11 +1552,20 @@ const envServices = computed(() =>
     versionEnv.value,
     registryState.value,
     versionUnavailable.value,
-  ).map((row) => ({
-    ...row,
-    status: servingStatus(row, versionTraffic.value),
-    servingIdle: servingIdle(row, versionTraffic.value, versionTrafficComplete.value),
-  })),
+  ).map((row) => {
+    // The panel scopes its spans by env only once the registry is read, so the row's numbers do too.
+    const picked = catalogEnvNumbers(row, registryState.value === "ready" ? versionEnv.value : "");
+    const shown = { ...row, ...picked };
+    // Version traffic counts every env, so it rates a pick only when that env is all of the place's spans.
+    const wholePlace =
+      !picked.status ||
+      (row.env_numbers?.length === 1 && picked.total_requests === row.total_requests);
+    return {
+      ...shown,
+      status: wholePlace ? servingStatus(shown, versionTraffic.value) : shown.status,
+      servingIdle: servingIdle(shown, versionTraffic.value, versionTrafficComplete.value),
+    };
+  }),
 );
 
 const shownScopes = computed(() => rowScopes(envServices.value));
@@ -1825,6 +1889,7 @@ function routedRow(row: ServiceRow) {
   return !row.infer_service_name || Boolean(row.infer_service_type);
 }
 function handleRowClick(row: ServiceRow) {
+  preselectPending = false;
   if (versionsEnabled && routedRow(row)) {
     void (row.infer_service_name
       ? panelRoute.open(
@@ -1847,6 +1912,7 @@ function handleRowClick(row: ServiceRow) {
 }
 
 function handleCloseSidePanel() {
+  preselectPending = false;
   if (panelRoute.state.value.open) void panelRoute.close();
   showSidePanel.value = false;
   selectedServiceRow.value = null;
@@ -1902,6 +1968,7 @@ async function fetchSchemaFlags(org: string, stream: string): Promise<StreamSche
       hasEnvColumn: has("o2_service_env"),
       hasVersionColumn: has("o2_service_version"),
       hasImageColumn: has("o2_service_image"),
+      hasSamplingWeight: has(SAMPLING_WEIGHT_COLUMN),
     };
   } catch {
     return {
@@ -1915,45 +1982,43 @@ async function fetchSchemaFlags(org: string, stream: string): Promise<StreamSche
       hasEnvColumn: false,
       hasVersionColumn: false,
       hasImageColumn: false,
+      hasSamplingWeight: false,
     };
   }
 }
 
-function requestPredicate(hasParentColumn: boolean): string {
-  const kinds = "CAST(span_kind AS VARCHAR) IN ('2','5')";
-  if (!hasParentColumn) return `(${kinds})`;
-  // Any root counts, whatever its kind: a trace that starts at a client span still entered the system there.
-  return `(${kinds} OR (reference_parent_span_id IS NULL OR reference_parent_span_id = ''))`;
+function catalogWeight(flags: StreamSchemaFlags): string | undefined {
+  return flags.hasSamplingWeight ? samplingWeight() : undefined;
 }
 
 // Conditional aggregation, not WHERE, so services with no request spans still get a row.
-function redAggregates(pred: string): string {
-  const requests = `COUNT(*) FILTER (WHERE ${pred})`;
-  const errors = `COUNT(*) FILTER (WHERE ${pred} AND span_status = 'ERROR')`;
+function redAggregates(pred: string, weight?: string): string {
+  const requests = weightedCount(pred, weight);
+  const errors = weightedCount(`${pred} AND span_status = 'ERROR'`, weight);
   const duration = `CASE WHEN ${pred} THEN duration END`;
   return [
     `${requests} AS total_requests`,
     `${errors} AS error_count`,
     `CASE WHEN ${requests} = 0 THEN 0 ELSE CAST(${errors} AS DOUBLE) / CAST(${requests} AS DOUBLE) * 100 END AS error_rate`,
-    `AVG(${duration}) AS avg_duration_ns`,
+    `${weightedAvgDuration(pred, weight)} AS avg_duration_ns`,
     `MAX(${duration}) AS max_duration_ns`,
-    `approx_percentile_cont(${duration}, 0.5) AS p50_latency_ns`,
-    `approx_percentile_cont(${duration}, 0.95) AS p95_latency_ns`,
-    `approx_percentile_cont(${duration}, 0.99) AS p99_latency_ns`,
+    `${weightedPercentile(duration, 0.5, weight)} AS p50_latency_ns`,
+    `${weightedPercentile(duration, 0.95, weight)} AS p95_latency_ns`,
+    `${weightedPercentile(duration, 0.99, weight)} AS p99_latency_ns`,
   ]
     .map((item) => `  ${item}`)
     .join(",\n");
 }
 
 function catalogSql(streamName: string, flags: StreamSchemaFlags): string {
-  const requestPred = requestPredicate(flags.hasParentColumn);
+  const requestPred = entrypointPredicate(flags.hasParentColumn);
   // Spellings of one service share a registry key, so they are one row named by one of its spellings.
   const key = serviceKeySql("service_name");
   if (!flags.hasInferColumns) {
     return `SELECT
   MIN(service_name) AS service_name,
   array_agg(DISTINCT service_name) AS service_names,
-${redAggregates(requestPred)}
+${redAggregates(requestPred, catalogWeight(flags))}
 FROM "${streamName}"
 GROUP BY
   ${key}
@@ -1979,7 +2044,7 @@ ORDER BY total_requests DESC`;
   ${systemExpr ?? "NULL"} AS _infer_service_system,
   ${typeExpr ?? "NULL"} AS _infer_service_type,
   MAX(CASE WHEN service_name IS NOT NULL AND (infer_service_name IS NULL OR infer_service_name = '') THEN 1 ELSE 0 END) AS _is_real_service,
-${redAggregates(inferPred)}
+${redAggregates(inferPred, catalogWeight(flags))}
 FROM "${streamName}"
 GROUP BY
 ${groupBy.map((expr) => `  ${expr}`).join(",\n")}
@@ -2145,9 +2210,10 @@ async function loadVersionTraffic(
 ) {
   const sql = servingHealthSql(
     stream,
-    requestPredicate(flags.hasParentColumn),
+    entrypointPredicate(flags.hasParentColumn),
     flags.hasInferColumns,
     flags.hasImageColumn,
+    catalogWeight(flags),
   );
   try {
     // A partial read can drop the error-bearing rows, so the stream rejects it like a failed one.
@@ -2224,14 +2290,24 @@ async function loadServicesCatalog() {
     versionTraffic.value = new Map();
     versionTrafficComplete.value = false;
   }
-  if (flags.hasWhereColumn) {
-    sql = sql
-      .replace("SELECT\n", "SELECT\n  o2_service_where AS where_key,\n")
-      .replace("GROUP BY\n", "GROUP BY\n  o2_service_where,\n");
-  }
+  const byPlace = (query: string) =>
+    flags.hasWhereColumn
+      ? query
+          .replace("SELECT\n", "SELECT\n  o2_service_where AS where_key,\n")
+          .replace("GROUP BY\n", "GROUP BY\n  o2_service_where,\n")
+      : query;
+  // Each env comes back as its own row, so an Env pick filters them here and never searches again.
+  const byEnv = versionsEnabled && flags.hasEnvColumn;
+  const envKey = catalogEnvKeySql();
+  const wholeSql = byPlace(sql);
+  if (byEnv)
+    sql = byPlace(
+      sql
+        .replace("SELECT\n", `SELECT\n  ${envKey} AS _env,\n`)
+        .replace("GROUP BY\n", `GROUP BY\n  ${envKey},\n`),
+    );
+  else sql = wholeSql;
 
-  const traceId = generateTraceContext().traceId;
-  currentTraceId = traceId;
   // Owned by this request so a superseded search cannot leak rows or real names into the current one.
   const rows = new Map<string, ServiceRow>();
   const realNames = new Set<string>();
@@ -2252,106 +2328,176 @@ async function loadServicesCatalog() {
     if (!selectedId) return;
     const refreshed = services.value.find((r) => r.id === selectedId);
     if (refreshed) selectedServiceRow.value = refreshed;
-    else handleCloseSidePanel();
+    else {
+      // Not the user's close, so a link's preselect still waits for its own load.
+      showSidePanel.value = false;
+      selectedServiceRow.value = null;
+    }
   };
 
-  await fetchQueryDataWithHttpStream(
-    {
-      queryReq: {
-        query: {
-          sql: b64EncodeUnicode(sql),
-          start_time,
-          end_time,
-          from: 0,
-          size: CATALOG_ROWS,
+  const numbersOf = (hit: any): CatalogNumbers => ({
+    total_requests: hit.total_requests ?? 0,
+    error_count: hit.error_count ?? 0,
+    error_rate: hit.error_rate ?? 0,
+    avg_duration_ns: hit.avg_duration_ns ?? 0,
+    max_duration_ns: hit.max_duration_ns ?? 0,
+    p50_latency_ns: hit.p50_latency_ns ?? 0,
+    p95_latency_ns: hit.p95_latency_ns ?? 0,
+    p99_latency_ns: hit.p99_latency_ns ?? 0,
+  });
+  const rowOf = (hit: any) => {
+    const inferredName = hit._infer_service_name ?? undefined;
+    const name = inferredName ?? hit.service_name ?? "";
+    const inferredSystem = hit._infer_service_system ?? undefined;
+    const inferredType = hit._infer_service_type ?? undefined;
+    // The shown spelling is MIN over the window and can change between loads; the folded key cannot.
+    const id = JSON.stringify([
+      hit.where_key || "",
+      serviceRowId({
+        service_name: inferredName ? name : serviceKey(name),
+        infer_service_name: inferredName,
+        infer_service_system: inferredSystem,
+        infer_service_type: inferredType,
+      }),
+    ]);
+    return { id, name, inferredName, inferredSystem, inferredType };
+  };
+  const search = (query: string, onHits: (hits: any[]) => void, done: () => void) => {
+    // Each search needs its own trace id, which the stream keys its handlers by and a cancel names.
+    const traceId = generateTraceContext().traceId;
+    currentTraceId = traceId;
+    return fetchQueryDataWithHttpStream(
+      {
+        queryReq: {
+          query: {
+            sql: b64EncodeUnicode(query),
+            start_time,
+            end_time,
+            from: 0,
+            size: CATALOG_ROWS,
+          },
+          encoding: "base64",
         },
-        encoding: "base64",
+        type: "search",
+        pageType: "traces",
+        searchType: "ui",
+        traceId,
+        org_id: searchObj.organizationIdentifier,
       },
-      type: "search",
-      pageType: "traces",
-      searchType: "ui",
-      traceId,
-      org_id: searchObj.organizationIdentifier,
-    },
-    {
-      data: (_payload: any, response: any) => {
-        if (load !== catalogLoad) return;
-        if (
-          response.type === "search_response_hits" ||
-          response.type === "search_response_metadata"
-        ) {
-          const hits: any[] = response.content?.results?.hits ?? [];
-          for (const hit of hits) {
-            const inferredName = hit._infer_service_name ?? undefined;
-            const name = inferredName ?? hit.service_name ?? "";
-            const inferredSystem = hit._infer_service_system ?? undefined;
-            const inferredType = hit._infer_service_type ?? undefined;
-            const spellings: string[] | undefined =
-              !inferredName && Array.isArray(hit.service_names)
-                ? hit.service_names.map(String)
-                : undefined;
-            // The shown spelling is MIN over the window and can change between loads; the folded key cannot.
-            const id = JSON.stringify([
-              hit.where_key || "",
-              serviceRowId({
-                service_name: inferredName ? name : serviceKey(name),
-                infer_service_name: inferredName,
-                infer_service_system: inferredSystem,
-                infer_service_type: inferredType,
-              }),
-            ]);
-            rows.set(id, {
-              where_key: hit.where_key || "",
-              id,
-              service_name: name,
-              service_names: spellings,
-              total_requests: hit.total_requests ?? 0,
-              error_count: hit.error_count ?? 0,
-              error_rate: hit.error_rate ?? 0,
-              avg_duration_ns: hit.avg_duration_ns ?? 0,
-              max_duration_ns: hit.max_duration_ns ?? 0,
-              p50_latency_ns: hit.p50_latency_ns ?? 0,
-              p95_latency_ns: hit.p95_latency_ns ?? 0,
-              p99_latency_ns: hit.p99_latency_ns ?? 0,
-              status: serviceHealthFromErrorRate(hit.error_rate ?? 0),
-              is_real_service: hit._is_real_service ?? 0,
-              infer_service_name: inferredName,
-              infer_service_system: inferredSystem,
-              infer_service_type: inferredType,
-            });
-            if (hit._is_real_service) (spellings ?? [name]).forEach((n) => realNames.add(n));
-          }
+      {
+        data: (_payload: any, response: any) => {
+          if (load !== catalogLoad) return;
+          if (
+            response.type === "search_response_hits" ||
+            response.type === "search_response_metadata"
+          )
+            onHits(response.content?.results?.hits ?? []);
+        },
+        error: (_payload: any, err: any) => {
+          if (load !== catalogLoad) return;
+          const errData = err?.content ?? err;
+          loadError.value = raw(
+            errData?.message || errData?.error_detail || t("common.unknownError"),
+          );
+          // Rows from an earlier search (possibly another stream) would otherwise sit beside the error.
+          services.value = [];
+          syncSelectedRow();
+          settlePreselect(load);
+          isLoading.value = false;
+          isSearching.value = false;
+        },
+        complete: () => {
+          if (load !== catalogLoad) return;
+          done();
+        },
+        reset: () => {
+          if (load !== catalogLoad) return;
+          services.value = [];
+          settlePreselect(load);
+          isLoading.value = false;
+          isSearching.value = false;
+        },
+      },
+    );
+  };
+  // The split query returns one row per env group, so its cap counts groups.
+  const envGroups = new Map<string, Map<string | null, CatalogEnvNumbers>>();
+  const capped = () =>
+    (byEnv ? [...envGroups.values()].reduce((sum, groups) => sum + groups.size, 0) : rows.size) >=
+    CATALOG_ROWS;
+  const finish = () => {
+    // Each batch holds partial results, so the rows and every count drawn from them change once, here.
+    publish();
+    rowsCapped.value = capped();
+    loadedFor.value = { stream: streamName, period, rows: services.value };
+    timeRange.value = { startTime: start_time, endTime: end_time };
+    syncSelectedRow();
+    settlePreselect(load);
+    isLoading.value = false;
+    isSearching.value = false;
+    lastRunAt.value = Date.now();
+  };
+
+  await search(
+    sql,
+    (hits) => {
+      for (const hit of hits) {
+        const { id, name, inferredName, inferredSystem, inferredType } = rowOf(hit);
+        const spellings: string[] | undefined =
+          !inferredName && Array.isArray(hit.service_names)
+            ? hit.service_names.map(String)
+            : undefined;
+        const numbers = numbersOf(hit);
+        // A batch can repeat a group, so each env keeps its latest numbers.
+        if (byEnv) {
+          const env = hit._env ?? null;
+          if (!envGroups.has(id)) envGroups.set(id, new Map());
+          envGroups.get(id)!.set(env, { env, ...numbers });
         }
-      },
-      error: (_payload: any, err: any) => {
-        if (load !== catalogLoad) return;
-        const errData = err?.content ?? err;
-        loadError.value = raw(
-          errData?.message || errData?.error_detail || t("common.unknownError"),
-        );
-        // Rows from an earlier search (possibly another stream) would otherwise sit beside the error.
-        services.value = [];
-        syncSelectedRow();
-        isLoading.value = false;
-        isSearching.value = false;
-      },
-      complete: () => {
-        if (load !== catalogLoad) return;
-        // Each batch holds partial results, so the rows and every count drawn from them change once, here.
-        publish();
-        rowsCapped.value = rows.size >= CATALOG_ROWS;
-        loadedFor.value = { stream: streamName, period, rows: services.value };
-        syncSelectedRow();
-        isLoading.value = false;
-        isSearching.value = false;
-        lastRunAt.value = Date.now();
-      },
-      reset: () => {
-        if (load !== catalogLoad) return;
-        services.value = [];
-        isLoading.value = false;
-        isSearching.value = false;
-      },
+        const previous = rows.get(id);
+        rows.set(id, {
+          where_key: hit.where_key || "",
+          id,
+          service_name: name,
+          service_names: spellings
+            ? [...new Set([...(previous?.service_names ?? []), ...spellings])]
+            : undefined,
+          ...numbers,
+          status: serviceHealthFromErrorRate(numbers.error_rate),
+          is_real_service: Math.max(previous?.is_real_service ?? 0, hit._is_real_service ?? 0),
+          infer_service_name: inferredName,
+          infer_service_system: inferredSystem,
+          infer_service_type: inferredType,
+        });
+        if (hit._is_real_service) (spellings ?? [name]).forEach((n) => realNames.add(n));
+      }
+    },
+    () => {
+      // A capped split can drop some of a place's envs, so no env pick may read its groups.
+      const partial = capped();
+      if (!partial)
+        for (const [id, groups] of envGroups) rows.get(id)!.env_numbers = [...groups.values()];
+      // A place's percentiles cannot be rebuilt from its envs' groups, so those rows read the whole-place query.
+      const mixed = new Set(
+        [...envGroups].filter(([, groups]) => partial || groups.size > 1).map(([id]) => id),
+      );
+      if (!mixed.size) return finish();
+      return search(
+        wholeSql,
+        (hits) => {
+          for (const hit of hits) {
+            const { id, name } = rowOf(hit);
+            const row = rows.get(id);
+            if (!row || !mixed.has(id)) continue;
+            const numbers = numbersOf(hit);
+            Object.assign(row, numbers, {
+              service_name: name,
+              status: serviceHealthFromErrorRate(numbers.error_rate),
+            });
+          }
+        },
+        finish,
+      );
     },
   );
 }
@@ -2361,8 +2507,8 @@ async function loadServicesCatalog() {
 defineExpose({
   loadServicesCatalog,
   streamFilter,
-  refresh: loadServicesCatalog,
-  loading: isLoading,
+  refresh: refreshCatalog,
+  loading: computed(() => isLoading.value || isSearching.value),
   lastRunAt,
 });
 

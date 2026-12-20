@@ -12,10 +12,11 @@ import "cluster/common.proto";
 import "cluster/search.proto";
 
 message PhysicalPlanNode {
+  reserved 3;
+  reserved "streaming_aggs";
   oneof plan {
     NewEmptyExecNode          empty_exec = 1;
     AggregateTopkExecNode aggregate_topk = 2;
-    StreamingAggsExecNode streaming_aggs = 3;
     TmpExecNode                 tmp_exec = 4;
     EnrichmentExecNode    enrichment_exec = 5;
     DeduplicationExecNode deduplication_exec = 6;
@@ -60,17 +61,8 @@ message AggregateTopkExecNode {
   string  sort_field = 1;
   bool    descending = 2;
   uint64       limit = 3;
-}
-
-message StreamingAggsExecNode {
-  string                                  id = 1;
-  int64                           start_time = 2;
-  int64                             end_time = 3;
-  uint64                   target_partitions = 4;
-  bool                 is_complete_cache_hit = 5;
-  repeated string               cached_files = 6;
-  datafusion.PhysicalPlanNode aggregate_plan = 7;
-  bool                        overwrite_cache = 8;
+  // Inverted so a node without this field keeps NULLS FIRST, the old heap order.
+  bool    nulls_last = 4;
 }
 
 // Search request
@@ -79,6 +71,8 @@ message FlightSearchRequest {
     SearchInfo                   search_info = 2;
     IndexInfo                     index_info = 3;
     SuperClusterInfo      super_cluster_info = 4;
+    // `{stream_type}/{stream}` the user may read unredacted; a node that drops it redacts all.
+    repeated string              raw_streams = 5;
 }
 
 message QueryIdentifier {
@@ -99,7 +93,8 @@ message SearchInfo {
     bool                        use_cache = 7;
     int64              histogram_interval = 8;
     bool                       is_analyze = 9;
-    optional SamplingConfig sampling_config = 10;
+    reserved 10;  // was sampling_config (row-group sampling, removed)
+    reserved "sampling_config";
     bool                      clear_cache = 11;
 }
 

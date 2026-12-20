@@ -15,13 +15,13 @@
 
 use std::{ops::ControlFlow, sync::Arc};
 
-use config::{meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
-use datafusion::common::TableReference;
+use config::{ALL_VALUES_COL_NAME, meta::sql::OrderBy, utils::sql::AGGREGATE_UDF_LIST};
+use datafusion::{common::TableReference, sql::planner::IdentNormalizer};
 use hashbrown::{HashMap, HashSet};
 use infra::schema::SchemaCache;
 use sqlparser::ast::{
-    Expr, GroupByExpr, OrderByKind, Query, SelectItem, SetExpr, Value, ValueWithSpan, VisitMut,
-    VisitorMut,
+    Expr, GroupByExpr, Ident, LimitClause, OrderByKind, OrderBySort, Query, Select, SelectItem,
+    SetExpr, Value, ValueWithSpan, VisitMut, VisitorMut,
 };
 
 use crate::{sql::visitor::utils::FieldNameVisitor, utils::trim_quotes};
@@ -38,6 +38,7 @@ pub struct ColumnVisitor<'a> {
     pub is_wildcard: bool,
     pub is_distinct: bool,
     pub has_agg_function: bool,
+    pub references_all_values: bool,
     outer_query_visited: bool,
 }
 
@@ -54,7 +55,21 @@ impl<'a> ColumnVisitor<'a> {
             is_wildcard: false,
             is_distinct: false,
             has_agg_function: false,
+            references_all_values: false,
             outer_query_visited: false,
+        }
+    }
+
+    fn record_column(&mut self, ident: &Ident) {
+        let field = IdentNormalizer::default().normalize(ident.clone());
+        self.references_all_values |= field == ALL_VALUES_COL_NAME;
+        for (stream, schema) in self.schemas {
+            if schema.contains_field(&field) {
+                self.columns
+                    .entry(stream.clone())
+                    .or_default()
+                    .insert(field.clone());
+            }
         }
     }
 }
@@ -64,31 +79,10 @@ impl VisitorMut for ColumnVisitor<'_> {
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
         match expr {
-            Expr::Identifier(ident) => {
-                let field_name = ident.value.clone();
-                for (name, schema) in self.schemas.iter() {
-                    if schema.contains_field(&field_name) {
-                        self.columns
-                            .entry(name.clone())
-                            .or_default()
-                            .insert(field_name.clone());
-                    }
-                }
-            }
+            Expr::Identifier(ident) => self.record_column(ident),
             Expr::CompoundIdentifier(idents) => {
-                let name = idents
-                    .iter()
-                    .map(|ident| ident.value.clone())
-                    .collect::<Vec<_>>();
-                let field_name = name.last().unwrap().clone();
-                // check if table_name is in schemas, otherwise the table_name maybe is a alias
-                for (name, schema) in self.schemas.iter() {
-                    if schema.contains_field(&field_name) {
-                        self.columns
-                            .entry(name.clone())
-                            .or_default()
-                            .insert(field_name.clone());
-                    }
+                if let Some(ident) = idents.last() {
+                    self.record_column(ident);
                 }
             }
             Expr::Function(f)
@@ -99,6 +93,16 @@ impl VisitorMut for ColumnVisitor<'_> {
             }
             _ => {}
         }
+        ControlFlow::Continue(())
+    }
+
+    fn pre_visit_select(&mut self, select: &mut Select) -> ControlFlow<Self::Break> {
+        self.is_wildcard |= select.projection.iter().any(|item| {
+            matches!(
+                item,
+                SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
+            )
+        });
         ControlFlow::Continue(())
     }
 
@@ -113,7 +117,7 @@ impl VisitorMut for ColumnVisitor<'_> {
             for order in exprs {
                 self.order_by.push((
                     order_by_key_name(&order.expr, projection),
-                    if order.options.asc.unwrap_or(true) {
+                    if !matches!(order.options.sort, Some(OrderBySort::Desc)) {
                         OrderBy::Asc
                     } else {
                         OrderBy::Desc
@@ -121,17 +125,11 @@ impl VisitorMut for ColumnVisitor<'_> {
                 ));
             }
         }
-        if let sqlparser::ast::SetExpr::Select(select) = query.body.as_mut() {
-            for select_item in select.projection.iter_mut() {
-                match select_item {
-                    SelectItem::ExprWithAlias { expr, alias } => {
-                        self.columns_alias
-                            .insert((expr.to_string(), alias.value.to_string()));
-                    }
-                    SelectItem::Wildcard(_) => {
-                        self.is_wildcard = true;
-                    }
-                    _ => {}
+        if let SetExpr::Select(select) = query.body.as_mut() {
+            for item in &select.projection {
+                if let SelectItem::ExprWithAlias { expr, alias } = item {
+                    self.columns_alias
+                        .insert((expr.to_string(), alias.value.clone()));
                 }
             }
             if let GroupByExpr::Expressions(exprs, _) = &mut select.group_by {
@@ -147,11 +145,6 @@ impl VisitorMut for ColumnVisitor<'_> {
             if select.distinct.is_some() {
                 self.is_distinct = true;
             }
-        } else if let sqlparser::ast::SetExpr::SetOperation { left, right, .. } =
-            query.body.as_mut()
-            && (has_wildcard(left) || has_wildcard(right))
-        {
-            self.is_wildcard = true;
         }
         // Only the outermost LIMIT bounds the result, not a CTE, subquery or set-op branch's.
         let is_outermost = !self.outer_query_visited;
@@ -159,7 +152,7 @@ impl VisitorMut for ColumnVisitor<'_> {
         let mut has_limit = false;
         if is_outermost
             && let Some(limit_clause) = query.limit_clause.as_ref()
-            && let sqlparser::ast::LimitClause::LimitOffset { limit, offset, .. } = limit_clause
+            && let LimitClause::LimitOffset { limit, offset, .. } = limit_clause
         {
             if let Some(limit) = limit.as_ref()
                 && let Expr::Value(ValueWithSpan { value, span: _ }) = limit
@@ -221,32 +214,17 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     projection.get(ordinal.checked_sub(1)?)
 }
 
-fn has_wildcard(set: &SetExpr) -> bool {
-    match set {
-        SetExpr::Select(select) => {
-            for item in select.projection.iter() {
-                if let SelectItem::Wildcard(_) = item {
-                    return true;
-                }
-            }
-            false
-        }
-        SetExpr::SetOperation { left, right, .. } => has_wildcard(left) || has_wildcard(right),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
-    use sqlparser::dialect::GenericDialect;
+    use sqlparser::{dialect::GenericDialect, parser::Parser};
 
     use super::*;
 
     #[test]
     fn test_column_visitor() {
         let sql = "SELECT name, age, COUNT(*) FROM users WHERE status = 'active' GROUP BY name, age ORDER BY name";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -277,7 +255,7 @@ mod tests {
     #[test]
     fn test_column_visitor_with_limit() {
         let sql = "SELECT name, age, COUNT(*) FROM users WHERE status in (select distinct status from users order by status limit 10) GROUP BY name, age ORDER BY name limit 1000";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -303,7 +281,7 @@ mod tests {
     #[test]
     fn test_column_visitor_with_wildcard() {
         let sql = "SELECT * FROM users union select * from users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -343,7 +321,7 @@ mod tests {
     #[test]
     fn test_column_visitor_direct_wildcard() {
         let sql = "SELECT * FROM users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -358,7 +336,7 @@ mod tests {
     #[test]
     fn test_column_visitor_is_distinct() {
         let sql = "SELECT DISTINCT name FROM users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -373,7 +351,7 @@ mod tests {
     #[test]
     fn test_column_visitor_columns_alias() {
         let sql = "SELECT name AS n, age AS a FROM users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -399,7 +377,7 @@ mod tests {
     #[test]
     fn test_column_visitor_limit_and_offset() {
         let sql = "SELECT * FROM users LIMIT 100 OFFSET 50";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -415,7 +393,7 @@ mod tests {
     #[test]
     fn test_column_visitor_order_by_desc() {
         let sql = "SELECT name FROM users ORDER BY age DESC";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -468,7 +446,7 @@ mod tests {
         ];
         for (select, order_by, expected) in cases {
             let sql = format!("SELECT {select} FROM users {order_by}");
-            let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, &sql)
+            let mut statement = Parser::parse_sql(&GenericDialect {}, &sql)
                 .unwrap()
                 .pop()
                 .unwrap();
@@ -486,7 +464,7 @@ mod tests {
     #[test]
     fn test_column_visitor_no_tests_when_no_schema_match() {
         let sql = "SELECT unknown_col FROM users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -504,7 +482,7 @@ mod tests {
     fn test_column_visitor_compound_identifier() {
         // table.field style → CompoundIdentifier branch in pre_visit_expr
         let sql = "SELECT users.name, users.age FROM users";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -522,7 +500,7 @@ mod tests {
     #[test]
     fn test_column_visitor_order_by_multiple_keys() {
         let sql = "SELECT name FROM users ORDER BY name, age";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -545,7 +523,7 @@ mod tests {
     fn test_column_visitor_limit_no_explicit_offset_defaults_to_zero() {
         // LIMIT with no OFFSET → offset defaults to 0
         let sql = "SELECT * FROM users LIMIT 5";
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -559,7 +537,7 @@ mod tests {
     }
 
     fn visit_limit(sql: &str) -> (Option<i64>, Option<i64>) {
-        let mut statement = sqlparser::parser::Parser::parse_sql(&GenericDialect {}, sql)
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
             .unwrap()
             .pop()
             .unwrap();
@@ -591,6 +569,33 @@ mod tests {
         ];
         for (sql, expected) in cases {
             assert_eq!(visit_limit(sql), expected, "{sql}");
+        }
+    }
+
+    #[test]
+    fn test_column_visitor_flags_all_values_references() {
+        let schemas = HashMap::from([(
+            TableReference::from("logs"),
+            Arc::new(SchemaCache::new(Schema::new(vec![Field::new(
+                "msg",
+                DataType::Utf8,
+                true,
+            )]))),
+        )]);
+        for (sql, expected) in [
+            ("SELECT * FROM logs WHERE _all_values LIKE '%x%'", true),
+            ("SELECT msg FROM logs WHERE logs._all_values = 'x'", true),
+            ("SELECT msg FROM logs WHERE \"_all_values\" = 'x'", true),
+            ("SELECT * FROM logs WHERE match_all('x')", false),
+            ("SELECT msg FROM logs WHERE msg = '_all_values'", false),
+        ] {
+            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+                .unwrap()
+                .pop()
+                .unwrap();
+            let mut visitor = ColumnVisitor::new(&schemas);
+            let _ = statement.visit(&mut visitor);
+            assert_eq!(visitor.references_all_values, expected, "{sql}");
         }
     }
 }

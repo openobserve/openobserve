@@ -33,6 +33,8 @@ import type {
   OverviewSection,
   OverviewStreamsData,
 } from "@/ts/interfaces/overview";
+import en from "@/locales/languages/en-US.json";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 
 const global = { plugins: [i18n, store] };
 const base = { pending: false, failed: false };
@@ -379,6 +381,12 @@ describe("OverviewAlertsCard", () => {
     const w = mount(OverviewAlertsCard, { props: { pending: true, failed: false }, global });
     expect(w.find('[data-test="overview-alerts-loading"]').exists()).toBe(true);
     expect(w.find('[data-test="overview-alerts-boxes"]').exists()).toBe(false);
+  });
+
+  it("says Loading once for the card, not once per placeholder line (#34)", () => {
+    const w = mount(OverviewAlertsCard, { props: { pending: true, failed: false }, global });
+    const loading = w.get('[data-test="overview-alerts-loading"]');
+    expect(liveRegions(loading.element)).toHaveLength(1);
   });
 
   it("shows the load error and emits retry", async () => {
@@ -974,7 +982,7 @@ describe("OverviewSignalCards", () => {
     expect(stats.findAll("dt")[0].element.parentElement!.classList.contains("border-t")).toBe(true);
     expect(stats.findAll("dt").map((d) => d.text())).toEqual(["Streams", "Events", "Data size"]);
     expect(w.get('[data-test="overview-signal-logs-streams"]').text()).toBe("4");
-    expect(w.get('[data-test="overview-signal-logs-events"]').text()).toBe("1000");
+    expect(w.get('[data-test="overview-signal-logs-events"]').text()).toBe("1,000");
     expect(w.get('[data-test="overview-signal-logs-stored"]').text()).toBe("1.50 GB");
     expect(w.get('[data-test="overview-signal-metrics-streams"]').text()).toBe("3");
     expect(w.get('[data-test="overview-signal-metrics-card"]').text()).toContain("Samples");
@@ -1068,6 +1076,20 @@ describe("Ask AI on the overview cards", () => {
   const aiGlobal = { plugins: [i18n, store] };
   const ask = (w: ReturnType<typeof mount>, id: string) =>
     w.find(`[data-test="overview-ask-ai-${id}"]`);
+  // One ✦ per box or row would repeat on every line, so each shows on its own hover or focus; touch has no hover.
+  const revealedOnHover = (w: ReturnType<typeof mount>, id: string, group: string) => {
+    const hidden = ask(w, id).element.closest(".opacity-0");
+    expect(hidden, id).not.toBeNull();
+    expect([...hidden!.classList]).toEqual(
+      expect.arrayContaining([
+        `group-hover/${group}:opacity-100`,
+        `group-focus-within/${group}:opacity-100`,
+        "max-md:opacity-100",
+        "pointer-coarse:opacity-100",
+      ]),
+    );
+    expect(hidden!.closest(`li.group\\/${group}`), id).not.toBeNull();
+  };
 
   beforeEach(() => {
     zo = { ...store.state.zoConfig };
@@ -1102,7 +1124,9 @@ describe("Ask AI on the overview cards", () => {
 
     it("names the box in the label and omits the level where it means nothing", async () => {
       const w = mountAlerts();
-      expect(ask(w, "box-critical").attributes("aria-label")).toBe("Ask AI about Critical level");
+      expect(ask(w, "box-critical").attributes("aria-label")).toBe(
+        `${en.brand.askAutobot} about Critical level`,
+      );
       await ask(w, "box-incidents").trigger("click");
       expect(w.emitted("askAi")).toEqual([[{ kind: "count", topic: "incidents", count: 6 }]]);
     });
@@ -1131,11 +1155,17 @@ describe("Ask AI on the overview cards", () => {
       expect(btn.exists()).toBe(true);
       expect(btn.element.closest('[data-test="overview-alerts-firing-high_cpu"]')).toBeNull();
       await btn.trigger("click");
-      expect(btn.attributes("aria-label")).toBe("Ask AI about high_cpu");
+      expect(btn.attributes("aria-label")).toBe(`${en.brand.askAutobot} about high_cpu`);
       expect(w.emitted("askAi")![0][0]).toEqual({
         kind: "alert",
         alert: o.alerts.data!.firing[0],
       });
+    });
+
+    it("shows a box's and a firing row's Ask AI only on its own hover or focus (#38)", () => {
+      const w = mountAlerts();
+      revealedOnHover(w, "box-critical", "box");
+      revealedOnHover(w, "alert-high_cpu", "row");
     });
 
     it("shows no button when AI is disabled", () => {
@@ -1166,8 +1196,12 @@ describe("Ask AI on the overview cards", () => {
       expect(btn.element.closest('[data-test="overview-data-health-row-pipelines"]')).toBeNull();
       await btn.trigger("click");
       expect(w.emitted("askAi")).toEqual([[{ kind: "count", topic: "pipelines", count: 2 }]]);
-      expect(btn.attributes("aria-label")).toContain("Ask AI about ");
+      expect(btn.attributes("aria-label")).toContain(`${en.brand.askAutobot} about `);
       expect(w.emitted("open")).toBeUndefined();
+    });
+
+    it("shows a row's Ask AI only on its own hover or focus (#38)", () => {
+      revealedOnHover(mountHealth(), "health-pipelines", "row");
     });
 
     it("sends the failing row without a level", async () => {

@@ -1453,7 +1453,7 @@ test.describe("Logs Regression Bug Fixes", () => {
     // Without this the test passes even when the dialog never opens.
     await pm.logsPage.expectQueryPlanDialogVisible();
 
-    await page.keyboard.press('Escape');
+    await pm.logsPage.closeQueryPlanDialog();
     await pm.logsPage.expectQueryPlanDialogHidden();
 
     await pm.logsPage.expectResultsGridSettledWithRows();
@@ -1684,8 +1684,6 @@ test.describe("Logs Regression Bug Fixes", () => {
 
     if (timeInput) {
       // Clear existing value and type a decimal.
-      // Use pressSequentially to bypass native input[type=time] validation that
-      // rejects "12.5:00" at the fill() level.
       await timeInput.click();
       await timeInput.fill('');
       await timeInput.pressSequentially('12.5:00');

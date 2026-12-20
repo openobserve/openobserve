@@ -78,7 +78,7 @@ pub struct BackfillResponse {
         (status = 500, description = "Internal server error"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "create"}))
     )
 )]
@@ -168,7 +168,7 @@ pub async fn create_backfill(
         (status = 403, description = "Enterprise feature", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "create"}))
     )
 )]
@@ -196,6 +196,8 @@ pub async fn create_backfill(Path((_org_id, _pipeline_id)): Path<(String, String
     ),
     extensions(
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all backfill jobs",
             "category": "pipelines",
             "summary_fields": ["job_id", "pipeline_id", "pipeline_name", "status", "progress_percent", "enabled"]
@@ -240,7 +242,7 @@ pub async fn list_backfills(Path(org_id): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn list_backfills(Path(_org_id): Path<String>) -> Response {
@@ -269,7 +271,7 @@ pub async fn list_backfills(Path(_org_id): Path<String>) -> Response {
         (status = 500, description = "Internal server error"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "get"}))
     )
 )]
@@ -332,7 +334,7 @@ pub async fn get_backfill(
         (status = 403, description = "Enterprise feature", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "get"}))
     )
 )]
@@ -366,7 +368,7 @@ pub async fn get_backfill(
         (status = 500, description = "Internal server error"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"}))
     )
 )]
@@ -468,7 +470,7 @@ pub async fn enable_backfill(
         (status = 403, description = "Enterprise feature", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"}))
     )
 )]
@@ -501,7 +503,7 @@ pub async fn enable_backfill(
         (status = 500, description = "Internal server error"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "delete"}))
     )
 )]
@@ -585,7 +587,7 @@ pub async fn delete_backfill(
         (status = 403, description = "Enterprise feature", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "delete"}))
     )
 )]

@@ -120,6 +120,7 @@ vi.mock("@/services/service_streams", () => ({
     getSemanticGroups: vi.fn(),
   },
   buildChipDimensionsFromFilters: vi.fn(() => ({})),
+  chipDimensionGroups: vi.fn(() => ({})),
 }));
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
@@ -239,7 +240,6 @@ describe("IncidentDetailDrawer.vue", () => {
       global: {
         plugins: [i18n, store, router],
         stubs: {
-          IncidentUnfoldGraph: true,
           SREChat: true,
           // Use custom stubs that accept props so we can test them
           TelemetryCorrelationDashboard: {
@@ -538,7 +538,7 @@ describe("IncidentDetailDrawer.vue", () => {
         createAlert({ alert_id: "a1", alert_fired_at: now - 20 * MIN }),
         createAlert({ alert_id: "a2", alert_fired_at: now - 10 * MIN }),
       ];
-      await mountWith(triggers, {}, { IncidentUnfoldGraph: false });
+      await mountWith(triggers, {});
       await openTab("incidentAnalysis");
 
       expect(analysis().props("firings")).toEqual(triggers);
@@ -550,8 +550,6 @@ describe("IncidentDetailDrawer.vue", () => {
         lastFiring: now - 10 * MIN,
       });
       expect(analysis().props("incidentEvents")).toEqual(events);
-      await openTab("serviceGraph");
-      expect(wrapper.findComponent({ name: "IncidentUnfoldGraph" }).exists()).toBe(true);
       expect(incidentsService.getEvents).toHaveBeenCalledTimes(1);
     });
 
@@ -610,7 +608,7 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(analysis().props("alertsNow")).toBeNull();
     });
 
-    it("gives the same age in the header, on the card and in the side panel", async () => {
+    it("gives the header the age on the server clock", async () => {
       serverSkew.ms = -6 * 60 * 60_000;
       const serverNow = (Date.now() + serverSkew.ms) * 1000;
       listAlerts.mockResolvedValue({ data: { list: [alertRow("a1", 3, serverNow)] } });
@@ -624,20 +622,12 @@ describe("IncidentDetailDrawer.vue", () => {
           createAlert({ alert_id: "a1", alert_fired_at: serverNow - 3 * MIN }),
         ],
         {},
-        { IncidentUnfoldGraph: false, ODrawer: drawerStub },
+        { ODrawer: drawerStub },
       );
       expect(tooltips()).toContain("Last firing in this incident 3 min ago");
       expect(wrapper.get('[data-test="incident-detail-live-chip"]').text()).toBe(
         "1 of 1 alert firing now",
       );
-
-      await openTab("serviceGraph");
-      expect(wrapper.get('[data-test="autoobserve-unfold-live-alert-a1"]').text()).toBe(
-        "Firing now",
-      );
-      await wrapper.get('[data-test="autoobserve-unfold-card-alert-a1"]').trigger("click");
-      await flushPromises();
-      expect(wrapper.get('[data-test="incident-alert-panel-state"]').text()).toBe("Firing now");
     });
   });
 
@@ -871,7 +861,7 @@ describe("IncidentDetailDrawer.vue", () => {
           status: 412,
           data: {
             error_type: "paid_overage_consent_required",
-            message: "AI SRE is not configured for this organization",
+            message: "Investigation is not configured for this organization",
           },
         },
       });
@@ -882,7 +872,7 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(mockPromptForConsent).not.toHaveBeenCalled();
       expect(mockToast).toHaveBeenCalledWith({
         variant: "error",
-        message: "AI SRE is not configured for this organization",
+        message: "Investigation is not configured for this organization",
       });
       expect(wrapper.vm.rcaTriggering).toBe(false);
     });
@@ -1228,6 +1218,34 @@ describe("IncidentDetailDrawer.vue", () => {
     });
 
     it.each([
+      ["open: until now, and it grows as time passes", "open", undefined, "11 h", "12 h"],
+      ["resolved: until it resolved", "resolved", 2 * 60 * MIN, "2 h", "2 h"],
+    ])(
+      "counts Active for from the first firing, %s",
+      async (_c, status, resolvedAfter, at, later) => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+        try {
+          vi.setSystemTime((t0 + 11 * 60 * MIN) / 1000);
+          await openOverview({
+            status: status as IncidentWithAlerts["status"],
+            first_alert_at: t0,
+            last_alert_at: t0,
+            resolved_at: resolvedAfter === undefined ? undefined : t0 + resolvedAfter,
+            triggers: firings("a1", 1),
+          });
+          const active = () => wrapper.get('[data-test="incident-overview-fact-active"]').text();
+          expect(active()).toBe(at);
+          // Jump the clock an hour and let one tick of the shared clock read it.
+          vi.setSystemTime(Date.now() + 59 * 60_000);
+          await vi.advanceTimersByTimeAsync(60_000);
+          expect(active()).toBe(later);
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    it.each([
       ["spring forward", "2026-03-01T12:00", "2026-03-09T00:30", "2026-03-11T12:00", 8],
       ["fall back", "2026-10-25T12:00", "2026-11-01T23:30", "2026-11-04T12:00", 7],
     ])("buckets days at New York midnight across %s", (_c, first, probe, last, day) => {
@@ -1464,6 +1482,40 @@ describe("IncidentDetailDrawer.vue", () => {
         expect.objectContaining({ matched_set_id: resp.matched_set_id }),
         expect.any(Array),
       );
+    });
+
+    it("carries a trace alert's equalities as fields and keeps a blocked-only log alert's reason", async () => {
+      const alert = (query: string) => [{ id: "a1", name: "A", query_type: "sql", query }];
+      (incidentsService.getCorrelatedStreams as any).mockResolvedValue({
+        ...correlatedStreamsWithSet(),
+        metricStreams: [],
+        logStreams: [
+          {
+            stream_name: "app_logs",
+            stream_type: "logs",
+            filters: {},
+            alerts: alert("SELECT host, count(*) FROM app_logs GROUP BY host HAVING count(*) > 10"),
+          },
+        ],
+        traceStreams: [
+          {
+            stream_name: "default",
+            stream_type: "traces",
+            filters: { service_name: "checkout" },
+            alerts: alert("SELECT count(*) FROM default WHERE status_code = 'ERROR'"),
+          },
+        ],
+      });
+
+      await wrapper.vm.refreshCorrelation();
+      await flushPromises();
+
+      expect(wrapper.vm.correlationData.logStreams).toEqual([]);
+      expect(wrapper.vm.correlationData.traceStreams[0].filters).toEqual({
+        service_name: "checkout",
+        status_code: "ERROR",
+      });
+      expect(wrapper.vm.hasAnyStreams).toBe(true);
     });
 
     it("should pass matchedSetId/chipDimensions to the metrics TelemetryCorrelationDashboard", async () => {
@@ -1908,7 +1960,7 @@ describe("IncidentDetailDrawer.vue", () => {
       await flushPromises();
     };
 
-    it("J5: Ask emits sendToAiChat with a new, unsent chat and a context without incident or run keys", async () => {
+    it("J5: Ask emits sendToAiChat with a new, unsent Investigator chat on the incident, without run keys", async () => {
       await openAnalysis();
 
       await wrapper.find('[data-test="rca-ask-btn"]').trigger("click");
@@ -1916,9 +1968,13 @@ describe("IncidentDetailDrawer.vue", () => {
       const events = wrapper.emitted<[Record<string, unknown>]>("sendToAiChat") ?? [];
       expect(events).toHaveLength(1);
       const [payload] = events[0];
-      expect(payload).toMatchObject({ newChat: true, autoSend: false });
+      expect(payload).toMatchObject({ newChat: true, autoSend: false, agent: "sre" });
       expect(payload.chipName).toMatch(/^Analysis · Run 1 · /);
-      expect(payload.context).toEqual({ currentPage: "incidents", org_id: "default" });
+      expect(payload.context).toEqual({
+        currentPage: "incidents",
+        org_id: "default",
+        incident_id: "1",
+      });
       expect(String(payload.query)).toContain("checkout 5xx");
       expect(String(payload.query)).toContain("Report of run-2");
     });
@@ -2060,10 +2116,12 @@ describe("IncidentDetailDrawer.vue", () => {
         .map((row, i) => `${row.text()}: ${values[i].text()}`.replace(/\s+/g, " "));
       expect(rows).toEqual([
         "Finding: Stopped sending data",
-        "Stream Name: checkout",
-        "Stream Type: logs",
+        "Stream name: checkout",
+        "Stream type: Logs",
       ]);
       expect(rows.join(" ")).not.toMatch(RAW);
+      // No alert rule correlated a finding's incident, so the overview names the finding.
+      expect(byTest("incident-overview-fact-correlated").text()).toBe("AutoObserve finding");
     });
 
     it("a finding's side panel shows the finding", async () => {
@@ -2157,8 +2215,8 @@ describe("IncidentDetailDrawer.vue", () => {
             .map((chip) => chip.text()),
         );
       expect(labels).toEqual([
-        ["Finding=Stopped sending data", "Stream Name=checkout", "Stream Type=logs"],
-        ["env=prod"],
+        ["Finding: Stopped sending data", "Stream name: checkout", "Stream type: Logs"],
+        ["env: prod"],
       ]);
     });
 
@@ -2225,78 +2283,6 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(logs.text()).toContain("an hour after it ended");
     });
 
-    it.each([
-      ["a failed lookup says so and retries", "failed", null, true],
-      ["an incident read by its id gets its card", "located", null, true],
-      ["with the Next step flag off, the card has no Next step box", "located", null, false],
-      [
-        "an item without context holds the space with the no-cause line",
-        "off",
-        "No cause found yet.",
-        true,
-      ],
-      ["with the context flag off, there is no card", "flag-off", null, true],
-    ])("the Incident Analysis card: %s", async (_name, outcome, note, step) => {
-      Object.assign(store.state.zoConfig, {
-        autoobserve_context_enabled: outcome !== "flag-off",
-        autoobserve_next_step_enabled: step,
-      });
-      const at = 1_794_309_300_000_000;
-      const item = (id: string, context: unknown) => ({
-        finding: {
-          id,
-          kind: "stream_silence",
-          stream_type: "logs",
-          stream_name: "checkout",
-          first_seen_at: at,
-        },
-        incident: { id, status: "open", severity: "P2", title: "t", created_at: at },
-        investigation: {
-          run_id: null,
-          state: null,
-          outcome: null,
-          summary: null,
-          not_run_reason: null,
-        },
-        context,
-      });
-      const context = {
-        causes: { top: [], more: 0 },
-        impact: [],
-        classes: [],
-        window: [at, at],
-        asked_at: null,
-        settled: false,
-        checks: [],
-        hidden: 0,
-        region_only: false,
-        next_step: null,
-      };
-      queryClient.clear();
-      const incidents = vi.mocked(autoobserveService.incidents);
-      incidents.mockReset();
-      if (outcome === "failed") incidents.mockRejectedValueOnce(new Error("down"));
-      incidents.mockResolvedValue({
-        data: {
-          paging: true,
-          has_more: false,
-          items: [item("inc-1", outcome === "off" ? undefined : context)],
-        },
-      } as never);
-      await openOn("incidentAnalysis", { group_values: FINDING, triggers: [findingTrigger(5)] });
-      if (outcome === "failed") {
-        expect(byTest("autoobserve-issue-context-card-failed").exists()).toBe(true);
-        await byTest("autoobserve-issue-context-card-retry").trigger("click");
-        await flushPromises();
-      }
-      const card = outcome !== "flag-off";
-      expect(byTest("autoobserve-issue-context-card").exists()).toBe(card);
-      expect(byTest("autoobserve-issue-context-card-failed").exists()).toBe(false);
-      expect(byTest("autoobserve-cause-list").exists()).toBe(card && note === null);
-      expect(byTest("autoobserve-next-step-line").exists()).toBe(card && note === null && step);
-      if (note) expect(byTest("autoobserve-issue-context-card-note").text()).toContain(note);
-    });
-
     it("an incident with alerts keeps every tab and its correlated Logs", async () => {
       await openOn("overview", { group_values: { service: "api" } });
       expect(wrapper.vm.shownTabs).toEqual(wrapper.vm.tabOrder);
@@ -2318,6 +2304,7 @@ describe("IncidentDetailDrawer.vue", () => {
       ["?tab=report", "report", null, "report"],
       ["no tab query and an analysis succeeded", undefined, succeeded, "incidentAnalysis"],
       ["no tab query and no analysis", undefined, null, "incidentAnalysis"],
+      ["another incident after the Report tab", "report", null, "incidentAnalysis", "2"],
     ])(
       "opens the tab the link asks for, else the first tab: %s",
       async (_c, tab, rca, expected, next?: string) => {
@@ -2412,6 +2399,16 @@ describe("IncidentDetailDrawer.vue", () => {
         "slots the Report tab after Incident Analysis in an order saved before it existed",
         ["overview", "activity", "incidentAnalysis", "serviceGraph"],
         ["overview", "activity", "incidentAnalysis", "report", "serviceGraph"],
+      ],
+      [
+        "keeps the Service map where an order saved with it put it",
+        ["serviceGraph", "overview", "activity", "incidentAnalysis", "report", "alertTriggers"],
+        ["serviceGraph", "overview", "activity", "incidentAnalysis", "report", "alertTriggers"],
+      ],
+      [
+        "slots the Service map after Activity in an order saved without it",
+        ["incidentAnalysis", "report", "overview", "activity", "alertTriggers", "logs"],
+        ["incidentAnalysis", "report", "overview", "activity", "serviceGraph", "alertTriggers"],
       ],
     ])("migrates a saved tab order: %s", async (_case, saved, expected) => {
       localStorage.setItem("o2_incident_detail_tab_order", JSON.stringify(saved));
@@ -2760,6 +2757,184 @@ describe("IncidentDetailDrawer.vue", () => {
           message: "Severity has changed. Would you like AI to re-analyze this incident?",
         }),
       );
+    });
+  });
+
+  describe("Incident Map", () => {
+    const original = {
+      isEnterprise: awsConfig.isEnterprise,
+      features: store.state.zoConfig.features,
+    };
+    const T = 1700000000000000;
+    const other = (id: string, service: string, title: string) => ({
+      id,
+      title,
+      service,
+      status: "open" as const,
+      severity: "P2" as const,
+      first_alert_at: T,
+      last_alert_at: T,
+    });
+    const link = (from: string, to: string, kind: "likely_cause" | "possibly_related") => ({
+      from,
+      to,
+      kind,
+      updated_at: T,
+      path: [
+        {
+          client: "checkout",
+          server: "payments",
+          trace_stream: "default",
+          evidence: [{ type: "errors" as const, failed: 5, total: 10, ratio: 0.5, since: T }],
+        },
+      ],
+    });
+    const links = [
+      {
+        incident: other("pay", "payments", "High 5xx rate"),
+        relation: "caused_by" as const,
+        link: link("pay", "1", "likely_cause"),
+      },
+      {
+        incident: other("ref", "refunds", "Error rate"),
+        relation: "causing" as const,
+        link: link("1", "ref", "likely_cause"),
+      },
+      {
+        incident: other("led", "ledger", "Pod restarts"),
+        relation: "related" as const,
+        link: link("1", "led", "possibly_related"),
+      },
+    ];
+    const mountIncident = async (over: Partial<IncidentWithAlerts> = {}) => {
+      vi.mocked(incidentsService.get).mockResolvedValue({
+        data: { ...createIncidentWithAlerts({ id: "1" }), ...over },
+      } as never);
+      wrapper = await createWrapper({}, {}, "1", {
+        IncidentServiceMapTab: {
+          name: "IncidentServiceMapTab",
+          props: ["incident"],
+          template: "<div data-test='map-tab-stub' />",
+        },
+      });
+      wrapper.vm.activeTab = "overview";
+      await flushPromises();
+    };
+    const tabNames = () => wrapper.vm.shownTabs as string[];
+
+    beforeEach(() => {
+      awsConfig.isEnterprise = "true";
+      store.state.zoConfig.features = {};
+    });
+
+    afterEach(() => {
+      awsConfig.isEnterprise = original.isEnterprise;
+      store.state.zoConfig.features = original.features;
+      localStorage.removeItem("o2_incident_detail_tab_order");
+    });
+
+    it("shows the incidents linked to this one, grouped, each with its evidence", async () => {
+      await mountIncident({ links } as never);
+
+      const strip = wrapper.get('[data-test="incident-links-strip"]');
+      const groups = ["caused_by", "causing", "related"].map((relation) =>
+        strip.get(`[data-test="incident-link-list-${relation}"]`).text(),
+      );
+      expect(groups[0]).toContain("Likely caused by");
+      expect(groups[0]).toContain("payments · High 5xx rate");
+      expect(groups[0]).toContain("Calls from checkout to payments failing since");
+      expect(groups[1]).toContain("Likely causing");
+      expect(groups[1]).toContain("refunds · Error rate");
+      expect(groups[2]).toContain("Possibly related");
+      expect(groups[2]).toContain("ledger · Pod restarts");
+    });
+
+    it("opens a linked incident, and the map for this one", async () => {
+      await mountIncident({ links } as never);
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+
+      await wrapper.get('[data-test="incident-link-list-item-pay"]').trigger("click");
+      expect(push).toHaveBeenLastCalledWith({
+        name: "incidentDetail",
+        params: { id: "pay" },
+        query: { org_identifier: "default" },
+      });
+
+      await wrapper.get('[data-test="incident-links-strip-open-map"]').trigger("click");
+      expect(push).toHaveBeenLastCalledWith({
+        name: "incidentMap",
+        query: {
+          org_identifier: "default",
+          incident: "1",
+          from: expect.any(String),
+          to: expect.any(String),
+        },
+      });
+    });
+
+    it("shows no strip without links, or for a viewer the response sent none to", async () => {
+      await mountIncident();
+      expect(wrapper.find('[data-test="incident-links-strip"]').exists()).toBe(false);
+      wrapper.unmount();
+
+      await mountIncident({ links: [] } as never);
+      expect(wrapper.find('[data-test="incident-links-strip"]').exists()).toBe(false);
+    });
+
+    it("points the Service graph button at the map, centred on this incident", async () => {
+      await mountIncident();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+
+      await wrapper.get('[data-test="incident-overview-service-graph"]').trigger("click");
+
+      expect(push).toHaveBeenLastCalledWith({
+        name: "incidentMap",
+        query: {
+          org_identifier: "default",
+          incident: "1",
+          from: expect.any(String),
+          to: expect.any(String),
+        },
+      });
+    });
+
+    it("puts the Service map tab after Activity and opens the map on it", async () => {
+      await mountIncident();
+
+      const names = tabNames();
+      expect(names[names.indexOf("activity") + 1]).toBe("serviceGraph");
+      const tab = wrapper.get('[data-test="incident-service-map-tab"]');
+      expect(tab.text()).toBe("Service map");
+
+      wrapper.vm.activeTab = "serviceGraph";
+      await flushPromises();
+      const stub = wrapper.findComponent({ name: "IncidentServiceMapTab" });
+      expect(stub.props("incident")).toMatchObject({ id: "1" });
+    });
+
+    it("keeps the Service map where a saved order put it", async () => {
+      localStorage.setItem(
+        "o2_incident_detail_tab_order",
+        JSON.stringify(["serviceGraph", "incidentAnalysis", "report", "overview", "activity"]),
+      );
+      await mountIncident();
+
+      expect(tabNames()[0]).toBe("serviceGraph");
+    });
+
+    it("hides the Service map outside Enterprise and when Traces is license-locked", async () => {
+      awsConfig.isEnterprise = "false";
+      await mountIncident({ links } as never);
+      expect(tabNames()).not.toContain("serviceGraph");
+      expect(wrapper.find('[data-test="incident-service-map-tab"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-overview-service-graph"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="incident-links-strip-open-map"]').exists()).toBe(false);
+      wrapper.unmount();
+
+      awsConfig.isEnterprise = "true";
+      store.state.zoConfig.features = { traces: "locked" };
+      await mountIncident();
+      expect(tabNames()).not.toContain("serviceGraph");
     });
   });
 });

@@ -532,13 +532,13 @@ mod tests {
     fn test_filter_parsing_is_lenient_where_saving_is_strict() {
         let out = normalize_filter_tags(&v(&["Prod", "  env:DEV  ", "", "!!!"]));
         // Case/whitespace repaired identically to the save path...
-        assert!(out.contains(&"prod".to_string()));
-        assert!(out.contains(&"env:dev".to_string()));
+        assert!(out.iter().any(|i| i == "prod"));
+        assert!(out.iter().any(|i| i == "env:dev"));
         // ...blanks dropped, and the malformed entry is NOT an error...
-        assert!(!out.contains(&"".to_string()));
+        assert!(!out.iter().any(|i| i.is_empty()));
         // ...but the malformed entry is RETAINED as a token (see below).
         assert!(
-            out.contains(&"!!!".to_string()),
+            out.iter().any(|i| i == "!!!"),
             "invalid tokens must survive normalization, got {out:?}"
         );
     }

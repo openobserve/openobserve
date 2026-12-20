@@ -235,6 +235,22 @@ describe("TraceDetails - keyset paging", () => {
       "Some spans of this trace could not be read. The waterfall may be incomplete.",
     );
     expect(wrapper.find(TRUNCATED).exists()).toBe(false);
+
+    // An embedding host that read the spans itself reports the same partial answer.
+    wrapper.unmount();
+    wrapper = mount(TraceDetails, {
+      attachTo: "#app",
+      props: {
+        mode: "embedded",
+        traceIdProp: "trace-a",
+        spanListProp: [span("r", "", 0)],
+        partialProp: true,
+      },
+      global: { plugins: [i18n, router], provide: { store }, stubs: STUBS },
+    });
+    await flushPromises();
+    expect(mocks.getTraceDetails).toHaveBeenCalledTimes(1);
+    expect(wrapper.find(PARTIAL).exists()).toBe(true);
   });
 
   it("never appends a late page of trace A to trace B", async () => {

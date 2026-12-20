@@ -74,9 +74,14 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
+import {
+  checkFeatureAccess,
+  buildFeatureGateContext,
+  cipherKeysEnabled,
+} from "@/utils/enterpriseFeatures";
 import { featureState, menuState } from "@/utils/featureGate";
 import { isSlackSettingsVisible, readSlackOrgConfig } from "@/utils/slackSettings";
+import { orgDisplayName } from "@/composables/assistant/pure";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
 
@@ -103,15 +108,19 @@ export default defineComponent({
       domainManagement: "domain_management",
       orgDomainMapping: "org_domain_mapping",
       passwordPolicy: "password_policy",
+      supportSessions: "support_sessions",
       announcementBanners: "announcements",
       announcementBannerEditor: "announcements",
       pipelineDestinations: "pipeline_destinations",
       telephonySettings: "telephony",
       storageSettings: "storageSettings",
       cipherKeys: "cipher-keys",
+      secrets: "secrets",
       aiToolsets: "ai_toolsets",
+      aiMemory: "ai_memory",
       license: "license",
       orgnizationManagement: "organization_management",
+      userManagement: "user_management",
       regexPatterns: "regex_patterns",
       syntheticsLocations: "synthetics_locations",
       correlationSettings: "correlation_settings",
@@ -156,12 +165,13 @@ export default defineComponent({
           query: { org_identifier: store.state.selectedOrganization?.identifier },
         });
       };
-      // License, Password policy, Query Management and Announcements are enterprise-only meta-org pages.
+      // License, Password policy, Support sessions, Query Management and Announcements are enterprise-only meta-org pages.
       const notMeta =
         store.state.zoConfig.meta_org && (!isMetaOrg.value || config.isEnterprise === "false");
       if (
         (name === "license" ||
           name === "passwordPolicy" ||
+          name === "supportSessions" ||
           name === "query_management" ||
           name === "announcementBanners" ||
           name === "announcementBannerEditor") &&
@@ -212,6 +222,7 @@ export default defineComponent({
       "Access & Security",
       "Destinations",
       "Integrations",
+      "Assistant",
       "Data",
       "Operations",
       "Synthetics",
@@ -230,11 +241,11 @@ export default defineComponent({
       // Computed once per key, not per call site: `checkFeatureAccess` already
       // folds the "Cloud never offers this" distinction into `.visible`, so
       // nothing here re-derives its own `!isCloud` check anymore.
-      const cipherKeysAccess = checkFeatureAccess("cipherKeys", featureGateCtx);
       const aiToolsetsAccess = checkFeatureAccess("aiToolsets", featureGateCtx);
       const regexPatternsAccess = checkFeatureAccess("regexPatterns", featureGateCtx);
       const domainManagementAccess = checkFeatureAccess("domainManagement", featureGateCtx);
       const passwordPolicyAccess = checkFeatureAccess("passwordPolicy", featureGateCtx);
+      const supportSessionsAccess = checkFeatureAccess("supportSessions", featureGateCtx);
       const pipelineDestinationsAccess = checkFeatureAccess("pipelineDestinations", featureGateCtx);
       const oncallAccess = checkFeatureAccess("oncall", featureGateCtx);
       const storageSettingsAccess = checkFeatureAccess("storageSettings", featureGateCtx);
@@ -256,6 +267,13 @@ export default defineComponent({
       const queryManagementLicense = featureState(z?.features, "query_management");
       const aiToolsetsLicense = featureState(z?.features, "ai_toolsets");
       const aiAssistantLicense = featureState(z?.features, "ai_assistant");
+      // Toolsets and memory run inside the assistant, so either license closes both pages.
+      const aiToolsetsVisible =
+        aiToolsetsLicense !== "hidden" &&
+        aiAssistantLicense !== "hidden" &&
+        aiToolsetsAccess.visible;
+      const aiToolsetsLicenseLocked =
+        aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
       const byobLicense = featureState(z?.features, "byob");
       const oncallLicense = menuState(z?.features, "oncall", z?.oncall_enabled !== false);
       const alertsLocked = featureState(z?.features, "alerts") === "locked";
@@ -285,10 +303,18 @@ export default defineComponent({
           description: t("settings.cipherKeysDesc"),
           icon: "key",
           to: { name: "cipherKeys", query: { org_identifier: org } },
-          visible: cipherKeysAccess.visible,
-          locked: !cipherKeysAccess.allowed,
-          lockedMessage: cipherKeysAccess.message,
+          visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
+          group: "Access & Security",
+        },
+        {
+          key: "secrets",
+          label: t("secrets.title"),
+          description: t("secrets.navDesc"),
+          icon: "lock",
+          to: { name: "secrets", query: { org_identifier: org } },
+          visible: config.isEnterprise == "true",
+          dataTest: "management-secrets-tab",
           group: "Access & Security",
         },
         {
@@ -347,6 +373,18 @@ export default defineComponent({
           locked: !passwordPolicyAccess.allowed,
           lockedMessage: passwordPolicyAccess.message,
           dataTest: "password-policy-tab",
+          group: "Access & Security",
+        },
+        {
+          key: "support_sessions",
+          label: t("supportSessions.title"),
+          description: t("supportSessions.navDesc"),
+          icon: "shield",
+          to: { name: "supportSessions", query: { org_identifier: org } },
+          visible: meta && supportSessionsAccess.visible && z?.support_sessions_enabled === true,
+          locked: !supportSessionsAccess.allowed,
+          lockedMessage: supportSessionsAccess.message,
+          dataTest: "support-sessions-tab",
           group: "Access & Security",
         },
         // Notification Destinations and Templates are alerting configuration and
@@ -423,22 +461,6 @@ export default defineComponent({
           group: "Data",
         },
         {
-          key: "ai_toolsets",
-          label: t("aiToolset.header"),
-          description: t("settings.aiToolsetsDesc"),
-          icon: "smart-toy",
-          to: { name: "aiToolsets", query: { org_identifier: org } },
-          visible:
-            aiToolsetsLicense !== "hidden" &&
-            aiAssistantLicense !== "hidden" &&
-            aiToolsetsAccess.visible,
-          locked: !aiToolsetsAccess.allowed,
-          lockedMessage: aiToolsetsAccess.message,
-          licenseLocked: aiToolsetsLicense === "locked" || aiAssistantLicense === "locked",
-          dataTest: "ai-toolsets-tab",
-          group: "Integrations",
-        },
-        {
           key: "queryManagement",
           label: t("settings.queryManagement"),
           description: t("settings.queryManagementDesc"),
@@ -498,6 +520,42 @@ export default defineComponent({
           dataTest: "organization-management-tab",
           group: "Account",
         },
+        {
+          key: "ai_toolsets",
+          label: t("aiToolset.header"),
+          description: t("settings.aiToolsetsDesc"),
+          icon: "build",
+          to: { name: "aiToolsets", query: { org_identifier: org } },
+          visible: aiToolsetsVisible,
+          locked: !aiToolsetsAccess.allowed,
+          lockedMessage: aiToolsetsAccess.message,
+          licenseLocked: aiToolsetsLicenseLocked,
+          dataTest: "ai-toolsets-tab",
+          group: "Assistant",
+        },
+        {
+          key: "ai_memory",
+          label: t("aiMemory.header"),
+          description: t("aiMemory.subtitle"),
+          icon: "psychology",
+          to: { name: "aiMemory", query: { org_identifier: org } },
+          visible: aiToolsetsVisible,
+          locked: !aiToolsetsAccess.allowed,
+          lockedMessage: aiToolsetsAccess.message,
+          licenseLocked: aiToolsetsLicenseLocked,
+          dataTest: "ai-memory-tab",
+          group: "Assistant",
+        },
+        {
+          key: "user_management",
+          label: t("settings.userManagement"),
+          description: t("settings.userManagementDesc"),
+          icon: "manage-accounts",
+          to: { name: "userManagement", query: { org_identifier: org } },
+          visible: isCloud && meta,
+          dataTest: "user-management-tab",
+          group: "Account",
+        },
       ];
       return items;
     });
@@ -510,7 +568,10 @@ export default defineComponent({
 
     // The header describes the page for this organization; the rail keeps its shorter description.
     const pageSubtitles = computed<Record<string, string>>(() => {
-      const org = store.state.selectedOrganization?.label ?? "";
+      const selected = store.state.selectedOrganization;
+      const org = selected?.identifier
+        ? orgDisplayName(selected.identifier, selected, store.state.organizations)
+        : "";
       return {
         general: t("settings.generalSubtitle", { org }),
         organization: t("settings.orgSubtitle", { org }),
@@ -537,6 +598,7 @@ export default defineComponent({
         "Access & Security": t("settings.groupAccessSecurity"),
         Destinations: t("settings.groupDestinations"),
         Integrations: t("settings.groupIntegrations"),
+        Assistant: t("settings.groupAssistant"),
         Data: t("settings.groupData"),
         Operations: t("settings.groupOperations"),
         Synthetics: t("settings.groupSynthetics"),

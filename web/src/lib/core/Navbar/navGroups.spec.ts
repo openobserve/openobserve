@@ -4,9 +4,12 @@ import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import type { RouteRecordRaw } from "vue-router";
 import config from "@/aws-exports";
 import useRoutes from "@/composables/shared/router";
+import i18n from "@/locales";
+import enUS from "@/locales/languages/en-US.json";
 import { groupNavLinks, NAV_GROUPS, NAV_SUBNAV, GATE_PREDICATES } from "./navGroups";
 import type { NavGateContext } from "./ONavbar.types";
 import type { NavItem, RailEntry } from "./ONavbar.types";
+import { visibleNavChildren } from "./navVisibility";
 
 const link = (name: string, extra: Partial<NavItem> = {}): NavItem => ({
   title: name,
@@ -28,8 +31,8 @@ function keysOf(entries: RailEntry[]): string[] {
  */
 const oncallOff = (gate: string) => gate !== "oncall";
 const oncallOn = () => true;
-// OSS serves neither on-call nor alert calibration, which are both enterprise-gated.
-const ossGates = (gate: string) => gate !== "oncall" && gate !== "alertCalibration";
+// OSS serves none of on-call, alert calibration and AutoResolve, which are enterprise-gated.
+const ossGates = (gate: string) => !["oncall", "alertCalibration", "autoresolve"].includes(gate);
 
 /**
  * `keysOf` minus the Infra tile. Infra is `standalone` — it absorbs nothing and
@@ -233,6 +236,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
@@ -256,6 +260,7 @@ describe("groupNavLinks", () => {
       "functionList",
       "enrichmentTables",
       "ingestion",
+      "telemetryAdvisor",
       "fleet",
     ]);
   });
@@ -299,7 +304,10 @@ describe("groupNavLinks", () => {
       "alertLibrary",
       "alertSources",
       "sloList",
+      "autoInvestigate",
       "incidentList",
+      "incidentMap",
+      "autoresolve",
       "alertCalibration",
     ]);
   });
@@ -341,7 +349,14 @@ describe("groupNavLinks", () => {
     const response = reliability?.children
       .filter((c) => c.categoryKey === "menu.response")
       .map((c) => c.name);
-    expect(response).toEqual(["sloList", "incidentList", "alertCalibration"]);
+    expect(response).toEqual([
+      "sloList",
+      "autoInvestigate",
+      "incidentList",
+      "incidentMap",
+      "autoresolve",
+      "alertCalibration",
+    ]);
     expect(reliability?.children.filter((c) => !c.categoryKey)).toEqual([]);
   });
 
@@ -362,6 +377,7 @@ describe("groupNavLinks", () => {
       "alertTemplates",
       "alertLibrary",
       "sloList",
+      "autoInvestigate",
     ]);
   });
 
@@ -377,6 +393,8 @@ describe("groupNavLinks", () => {
       "alertDestinations",
       "alertTemplates",
       "alertLibrary",
+      "autoInvestigate",
+      "autoresolve",
       "alertCalibration",
     ]);
   });
@@ -399,6 +417,7 @@ describe("groupNavLinks", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
     ]);
   });
 
@@ -438,7 +457,11 @@ describe("groupNavLinks", () => {
       (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
         e.type === "linkGroup" && e.item.name === "reliability",
     );
-    expect(reliability?.children.map((c) => c.name)).toEqual(["alertSources", "incidentList"]);
+    expect(reliability?.children.map((c) => c.name)).toEqual([
+      "alertSources",
+      "incidentList",
+      "incidentMap",
+    ]);
   });
 
   it("moves Reports under the Dashboards group", () => {
@@ -629,6 +652,7 @@ describe("groupNavLinks", () => {
       "infraHosts",
       "dbmDatabases",
       "infraKubernetes",
+      "aiFactoryOverview",
     ]);
   });
 
@@ -707,6 +731,24 @@ describe("groupNavLinks", () => {
     expect(NAV_SUBNAV.traces.some((c) => c.name === "dbmDatabases")).toBe(false);
   });
 
+  it("gates the AI Factory child on its licence feature, marks it beta and keeps it lit on every tab", () => {
+    const child = NAV_GROUPS.find((g) => g.key === "infra")?.children.find(
+      (c) => c.name === "aiFactoryOverview",
+    );
+    expect(child?.feature).toBe("ai_factory");
+    expect(child?.beta).toBe(true);
+    expect(child?.activeOnRoutes).toEqual([
+      "aiFactoryFleet",
+      "aiFactoryWorkloads",
+      "aiFactoryFacility",
+      "aiFactoryGpuFleet",
+      "aiFactoryFabric",
+      "aiFactoryComputeTrays",
+      "aiFactoryTenants",
+      "aiFactorySettings",
+    ]);
+  });
+
   it("emits Infra even though it absorbs nothing", () => {
     // The ≥2-children / hasAbsorbed rule that collapses the other groups would
     // silently drop Infra; `standalone` is the explicit opt-out. Without it this
@@ -714,7 +756,7 @@ describe("groupNavLinks", () => {
     const infra = NAV_GROUPS.find((g) => g.key === "infra");
     expect(infra?.standalone).toBe(true);
     expect(infra?.absorbs).toEqual([]);
-    expect(infra?.children).toHaveLength(3);
+    expect(infra?.children).toHaveLength(4);
     expect(infraGroup(groupNavLinks([link("home"), link("traces")]))).toBeTruthy();
   });
 
@@ -839,6 +881,24 @@ describe("groupNavLinks", () => {
 });
 
 describe("ship guards (AC-15, AC-22, D-27)", () => {
+  it("puts the investigate page between SLOs and Incidents under Response, behind the AI license and with no BETA", () => {
+    const children = NAV_GROUPS.find((g) => g.key === "reliability")!.children;
+    const names = children.map((c) => c.name);
+    expect(names.indexOf("autoInvestigate")).toBe(names.indexOf("sloList") + 1);
+    expect(names.indexOf("incidentList")).toBe(names.indexOf("autoInvestigate") + 1);
+    const item = children.find((c) => c.name === "autoInvestigate")!;
+    expect(item).toMatchObject({
+      titleKey: "menu.autoInvestigate",
+      categoryKey: "menu.response",
+      feature: "ai_assistant",
+    });
+    expect(i18n.global.t(item.titleKey!)).toBe(
+      `${enUS.brand.autoInvestigate} (${enUS.brand.aiSre})`,
+    );
+    expect(item.beta).toBeFalsy();
+    expect(item.icon).not.toBe(children.find((c) => c.name === "sloList")!.icon);
+  });
+
   it("keeps the Reliability flyout children exactly: My on-call after Routing, no Policies row (AC-15, D-8, S9)", () => {
     const reliability = NAV_GROUPS.find((g) => g.key === "reliability")!;
     expect(reliability.children.map((c) => c.name)).toEqual([
@@ -848,7 +908,10 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "alertLibrary",
       "alertSources",
       "sloList",
+      "autoInvestigate",
       "incidentList",
+      "incidentMap",
+      "autoresolve",
       "downtimes",
       "alertCalibration",
       "onCallResponses",
@@ -881,6 +944,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "alertSources",
       "sloList",
       "incidentList",
+      "incidentMap",
       "downtimes",
     ]);
     expect(reliability?.children.some((c) => c.name === "alertSources")).toBe(false);
@@ -903,16 +967,23 @@ describe("GATE_PREDICATES", () => {
     downtimesEnabled: false,
     alertCalibrationEnabled: false,
     fleetEnabled: false,
+    autoresolveEnabled: false,
     hiddenMenus: new Set<string>(),
     features: {},
     ...over,
   });
 
   it("oncall stays open while the license locks it, so the entries can show the lock", () => {
-    expect(GATE_PREDICATES.oncall(ctx({ oncallEnabled: true }))).toBe(true);
-    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "locked" } }))).toBe(true);
-    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "hidden" } }))).toBe(false);
-    expect(GATE_PREDICATES.oncall(ctx())).toBe(false);
+    const ent = { isEnterprise: true };
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, oncallEnabled: true }))).toBe(true);
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, features: { oncall: "locked" } }))).toBe(true);
+    expect(GATE_PREDICATES.oncall(ctx({ ...ent, features: { oncall: "hidden" } }))).toBe(false);
+    expect(GATE_PREDICATES.oncall(ctx(ent))).toBe(false);
+  });
+
+  it("oncall stays closed on an OSS build, whatever the backend flag or license says", () => {
+    expect(GATE_PREDICATES.oncall(ctx({ oncallEnabled: true }))).toBe(false);
+    expect(GATE_PREDICATES.oncall(ctx({ features: { oncall: "locked" } }))).toBe(false);
   });
 
   it.each([
@@ -996,7 +1067,25 @@ describe("GATE_PREDICATES", () => {
     ]);
   });
 
-  it("puts Downtimes after Incidents when the rail carries a downtimes item", () => {
+  it("puts Incident Map right after Incidents, on Incidents' gate, license and rail requirement", () => {
+    const children = NAV_GROUPS.flatMap((g) => g.children);
+    const at = children.findIndex((c) => c.name === "incidentList");
+    const map = children[at + 1];
+    expect(map).toMatchObject({
+      name: "incidentMap",
+      requires: "incidentList",
+      gate: "incidentMap",
+      feature: "incidents",
+    });
+    const entries = groupNavLinks([link("home"), link("alertList")], undefined, oncallOff);
+    const reliability = entries.find(
+      (e): e is Extract<RailEntry, { type: "linkGroup" }> =>
+        e.type === "linkGroup" && e.item.name === "reliability",
+    );
+    expect(reliability?.children.map((c) => c.name) ?? []).not.toContain("incidentMap");
+  });
+
+  it("puts AutoResolve, then Downtimes, after Incidents when the rail carries a downtimes item", () => {
     const entries = groupNavLinks(
       [link("home"), link("alertList"), link("incidentList"), link("downtimes")],
       undefined,
@@ -1007,7 +1096,13 @@ describe("GATE_PREDICATES", () => {
         e.type === "linkGroup" && e.item.name === "reliability",
     );
     const names = reliability?.children.map((c) => c.name) ?? [];
-    expect(names.indexOf("downtimes")).toBe(names.indexOf("incidentList") + 1);
+    const at = names.indexOf("incidentList");
+    expect(names.slice(at, at + 4)).toEqual([
+      "incidentList",
+      "incidentMap",
+      "autoresolve",
+      "downtimes",
+    ]);
     expect(keysWithoutInfra(entries)).toEqual(["link:home", "linkGroup:reliability"]);
   });
 
@@ -1039,5 +1134,158 @@ describe("GATE_PREDICATES", () => {
     expect(GATE_PREDICATES.streamPipelines(ctx({ hiddenMenus: new Set(["pipelines"]) }))).toBe(
       false,
     );
+  });
+});
+
+describe("flyout children of an OSS build", () => {
+  const ossFeature = { isEnterprise: false, isCloud: false, rbac: true };
+  const open: NavGateContext = {
+    isEnterprise: false,
+    isCloud: false,
+    isMeta: false,
+    rbac: false,
+    serviceAccount: true,
+    orgStorage: false,
+    modelPricing: false,
+    serviceStreams: true,
+    onlineEvals: false,
+    oncallEnabled: true,
+    databaseMonitoring: false,
+    downtimesEnabled: true,
+    alertCalibrationEnabled: true,
+    fleetEnabled: false,
+    autoresolveEnabled: false,
+    hiddenMenus: new Set<string>(),
+    features: {},
+  };
+  const children = (names: string[]) =>
+    NAV_GROUPS.flatMap((g) => g.children).filter((c) => names.includes(c.name));
+  const surviving = (names: string[], feature = ossFeature) =>
+    visibleNavChildren(children(names), open, feature, () => true).map((c) => c.name);
+  const gated = [
+    "incidentList",
+    "incidentMap",
+    "downtimes",
+    "alertCalibration",
+    "onCallResponses",
+    "onCallTeams",
+    "onCallRouting",
+    "onCallMine",
+    "workflows",
+  ];
+
+  it("leaves no Enterprise-only child, not even a locked one", () => {
+    expect(children(gated).map((c) => c.name)).toEqual(expect.arrayContaining(gated));
+    expect(surviving(gated)).toEqual([]);
+  });
+
+  it("keeps only the named children, none locked, when the OSS backend locks its license features", () => {
+    // What a true OSS /config reports for the five license-gated features.
+    const ossLicense = {
+      ai_assistant: "locked",
+      ai_observability: "locked",
+      incidents: "locked",
+      oncall: "locked",
+      workflows: "locked",
+    } as const;
+    const openOnOss: Record<string, string> = {
+      alertList: "alerting ships in OSS",
+      alertDestinations: "alerting ships in OSS",
+      alertTemplates: "alerting ships in OSS",
+      alertLibrary: "alerting ships in OSS",
+      sloList: "SLOs ship in OSS",
+      logstreams: "streams ship in OSS",
+      pipelines: "stream pipelines ship in OSS",
+      functionList: "functions ship in OSS",
+      enrichmentTables: "enrichment tables ship in OSS",
+      ingestion: "ingestion ships in OSS",
+      dashboards: "dashboards ship in OSS",
+      reports: "reports ship in OSS",
+      RUM: "RUM ships in OSS",
+      synthetics: "synthetics ships in OSS",
+      productAnalytics: "product analytics ships in OSS",
+      settings: "settings ship in OSS",
+      iam: "IAM ships in OSS",
+      dbmDatabases: "database monitoring ships in OSS, its license key is not locked",
+      infraHosts: "host monitoring ships in OSS",
+      infraKubernetes: "kubernetes monitoring ships in OSS",
+      aiFactoryOverview: "route exists only in enterprise builds, hasRoute drops it",
+      "traces:spans": "traces ship in OSS",
+      "traces:traces": "traces ship in OSS",
+      "traces:services-catalog": "service catalog ships in OSS",
+    };
+    const every = [...NAV_GROUPS.flatMap((g) => g.children), ...Object.values(NAV_SUBNAV).flat()];
+    const kept = visibleNavChildren(
+      every,
+      { ...open, databaseMonitoring: true, features: ossLicense },
+      ossFeature,
+      // The Incident Map route is registered on Enterprise builds only, so hasRoute drops it here.
+      (name) => name !== "incidentMap",
+    );
+    const keyOf = (c: { name: string; tab?: string }) => (c.tab ? `${c.name}:${c.tab}` : c.name);
+    expect(kept.map(keyOf).sort()).toEqual(Object.keys(openOnOss).sort());
+    expect(kept.filter((c) => c.locked || c.licenseLocked)).toEqual([]);
+  });
+
+  it("drops the Service Graph tab, gated on the enterprise feature", () => {
+    const serviceGraph = NAV_SUBNAV.traces.filter((c) => c.tab === "service-graph");
+    expect(serviceGraph).toHaveLength(1);
+    expect(
+      visibleNavChildren(serviceGraph, open, ossFeature, () => true).map((c) => c.name),
+    ).toEqual([]);
+  });
+
+  describe("Incident Map on an Enterprise build", () => {
+    const enterprise = { isEnterprise: true, isCloud: false, rbac: true };
+    const names = (features: Record<string, "locked" | "enabled" | "hidden">) =>
+      visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, isEnterprise: true, features },
+        enterprise,
+        () => true,
+      ).map((c) => c.name);
+
+    it("is listed with the Incidents entry while both licenses are open", () => {
+      expect(names({})).toEqual(["incidentList", "incidentMap"]);
+    });
+
+    it("is dropped while Traces is locked, since the map reads the service graph", () => {
+      expect(names({ traces: "locked" })).toEqual(["incidentList"]);
+    });
+
+    it("does not touch the Incidents entry when only Traces is locked", () => {
+      expect(names({ traces: "locked", incidents: "enabled" })).toContain("incidentList");
+    });
+
+    it("follows the Incidents license: hidden drops it, locked keeps it with a lock", () => {
+      expect(names({ incidents: "hidden" })).toEqual([]);
+      const locked = visibleNavChildren(
+        children(["incidentMap"]),
+        { ...open, isEnterprise: true, features: { incidents: "locked" } },
+        enterprise,
+        () => true,
+      );
+      expect(locked.map((c) => [c.name, c.licenseLocked])).toEqual([["incidentMap", true]]);
+    });
+
+    it.each([
+      ["a Cloud build", { isEnterprise: false, isCloud: true, rbac: true }, ["incidentList"]],
+      ["an OSS build", { isEnterprise: false, isCloud: false, rbac: true }, []],
+    ])("is dropped on %s, which registers no map route", (_label, build, listed) => {
+      const kept = visibleNavChildren(
+        children(["incidentList", "incidentMap"]),
+        { ...open, ...build },
+        build,
+        () => true,
+      ).map((c) => c.name);
+      expect(kept).toEqual(listed);
+    });
+  });
+
+  it("keeps the same children, unlocked, on a Cloud build, but for the Incident Map", () => {
+    const cloud = { isEnterprise: false, isCloud: true, rbac: true };
+    const kept = visibleNavChildren(children(gated), { ...open, isCloud: true }, cloud, () => true);
+    expect(kept.map((c) => c.name)).toEqual(gated.filter((name) => name !== "incidentMap"));
+    expect(kept.every((c) => c.locked === false)).toBe(true);
   });
 });

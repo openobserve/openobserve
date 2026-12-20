@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import SloAlertForm from "./SloAlertForm.vue";
 import AlertDestinationsField from "@/components/alerts/AlertDestinationsField.vue";
 
@@ -32,6 +33,8 @@ vi.mock("@/services/alerts", () => ({
     get_by_alert_id: (...a: any[]) => getSpy(...a),
   },
 }));
+
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn(() => vi.fn()) }));
 
 vi.mock("@/services/alert_destination", () => ({
   default: {
@@ -285,6 +288,50 @@ describe("SloAlertForm", () => {
       const name = wrapper.find('[data-test="slo-alert-form-name-field"]')
         .element as HTMLInputElement;
       expect(name.value).toBe("existing-alert");
+    });
+
+    it("saves only while the alert is at the version it loaded, and reloads on a conflict", async () => {
+      const withWarning = {
+        ...stored,
+        version: 11,
+        query_condition: {
+          type: "slo",
+          slo_condition: { ...stored.query_condition.slo_condition, warning: 3 },
+        },
+      };
+      getSpy.mockResolvedValue({ data: withWarning });
+      updateSpy.mockRejectedValueOnce({
+        response: { status: 409, data: { error_detail: "alert_edit_conflict" } },
+      });
+      const wrapper = await mountForm({ alertId: "alert-9" });
+      await wrapper.find('[data-test="slo-alert-form-submit"]').trigger("click");
+      await flushPromises();
+
+      expect(updateSpy.mock.calls[0][3]).toBe('"11"');
+      const shown = (toast as any).mock.calls.find(
+        ([o]: any[]) => o.message === i18n.global.t("alerts.messages.editConflict"),
+      )?.[0];
+      expect(shown?.action).toBeDefined();
+      const { warning: _removed, ...noWarning } = withWarning.query_condition.slo_condition;
+      getSpy.mockResolvedValue({
+        data: {
+          ...stored,
+          version: 12,
+          name: "renamed-elsewhere",
+          query_condition: { type: "slo", slo_condition: noWarning },
+        },
+      });
+      shown.action.handler();
+      await flushPromises();
+      const name = wrapper.find('[data-test="slo-alert-form-name-field"]')
+        .element as HTMLInputElement;
+      expect(name.value).toBe("renamed-elsewhere");
+
+      await wrapper.find('[data-test="slo-alert-form-submit"]').trigger("click");
+      await flushPromises();
+      expect(updateSpy.mock.calls[1][3]).toBe('"12"');
+      expect(updateSpy.mock.calls[0][1].query_condition.slo_condition.warning).toBe(3);
+      expect(updateSpy.mock.calls[1][1].query_condition.slo_condition.warning ?? null).toBeNull();
     });
 
     // A failed load must not silently present an empty create form — saving

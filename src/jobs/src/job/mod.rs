@@ -23,21 +23,28 @@ use openobserve_core::{alerts, users};
 use regex::Regex;
 #[cfg(feature = "enterprise")]
 use {
+    config::meta::search::Request,
     o2_enterprise::enterprise::{common::config::get_config as get_o2_config, search::admission},
     o2_openfga::config::get_config as get_openfga_config,
+    search_service::input::SearchInput,
 };
 
 use crate::common::meta::user::{UserOrgRole, UserRequest};
 
 #[cfg(feature = "enterprise")]
 mod agent_signals;
+mod ai_actions_reaper;
 #[cfg(feature = "enterprise")]
 mod ai_chat_retention;
+#[cfg(feature = "enterprise")]
+mod ai_factory;
 mod alert_eval_ledger_reaper;
 mod alert_group_reaper;
 mod alert_lease_sweep;
 #[cfg(feature = "enterprise")]
 mod alert_transitions_reaper;
+#[cfg(feature = "enterprise")]
+mod autoresolve_sweep;
 #[cfg(feature = "cloud")]
 mod cloud;
 mod compactor;
@@ -51,6 +58,8 @@ mod flatten_compactor;
 #[cfg(feature = "enterprise")]
 mod fleet_inventory;
 #[cfg(feature = "enterprise")]
+mod incident_links;
+#[cfg(feature = "enterprise")]
 mod incidents;
 mod leader;
 #[cfg(feature = "enterprise")]
@@ -61,6 +70,8 @@ mod llm_playground_cleanup;
 #[cfg(feature = "enterprise")]
 mod llm_review_reconciliation;
 mod llm_secret_cleanup;
+#[cfg(feature = "enterprise")]
+mod mcp_oauth_cleanup;
 pub mod metrics;
 mod mmdb_downloader;
 #[cfg(feature = "enterprise")]
@@ -89,7 +100,11 @@ mod session_cleanup;
 #[cfg(feature = "enterprise")]
 pub mod slack_hooks;
 mod slo_maintenance;
+#[cfg(feature = "enterprise")]
+mod sso_sweeper;
 mod stats;
+#[cfg(feature = "enterprise")]
+mod status_page_mail;
 
 use enrichment_data::enrichment_table::geoip::wait_for_initialization;
 use openobserve_core::org_cleanup::{DrainPass, StreamDataCleanup};
@@ -100,6 +115,8 @@ const DRAIN_MAX_BATCHES: usize = 100;
 const ORG_STATUS_LOAD_ATTEMPTS: u32 = 8;
 const ORG_STATUS_LOAD_FIRST_DELAY: Duration = Duration::from_millis(500);
 const ORG_STATUS_LOAD_MAX_DELAY: Duration = Duration::from_secs(30);
+#[cfg(feature = "enterprise")]
+const SSO_EPOCH_ATTEMPTS: u32 = 8;
 
 /// The anomaly claim supervisor's per-tick verdict, pure so the handover rules are testable.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
@@ -156,14 +173,18 @@ impl StreamDataCleanup for CompactionStreamDataCleanup {
     }
 }
 
+/// Runs one sre-readonly role patch over every org once; its own `flag_key` records it done.
 #[cfg(feature = "enterprise")]
-async fn patch_sre_readonly_alerts_incidents() {
+async fn patch_sre_readonly<F, Fut>(flag_key: &str, patch: F)
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<()>>,
+{
     use bytes::Bytes;
 
     const MIGRATION_ORG: &str = "_migration";
-    const FLAG_KEY: &str = "sre_readonly_afolder_incidents_v2";
 
-    if openobserve_core::kv::get(MIGRATION_ORG, FLAG_KEY)
+    if openobserve_core::kv::get(MIGRATION_ORG, flag_key)
         .await
         .is_ok()
     {
@@ -180,26 +201,23 @@ async fn patch_sre_readonly_alerts_incidents() {
         .unwrap_or(true);
 
     if !is_leader {
-        log::debug!("patch_sre_readonly_alerts_incidents: not the lowest-id node, skipping");
+        log::debug!("sre-readonly patch {flag_key}: not the lowest-id node, skipping");
         return;
     }
 
     let orgs = match db::organization::list(None).await {
         Ok(orgs) => orgs,
         Err(e) => {
-            log::error!("Failed to list orgs for sre-readonly alerts/incidents patch: {e}");
+            log::error!("Failed to list orgs for sre-readonly patch {flag_key}: {e}");
             return;
         }
     };
 
     let mut failed = false;
     for org in orgs {
-        if let Err(e) =
-            o2_openfga::authorizer::roles::patch_sre_readonly_role_alerts_incidents(&org.identifier)
-                .await
-        {
+        if let Err(e) = patch(org.identifier.clone()).await {
             log::warn!(
-                "Failed to patch sre-readonly alerts/incidents for org '{}': {e}",
+                "Failed sre-readonly patch {flag_key} for org '{}': {e}",
                 org.identifier
             );
             failed = true;
@@ -207,16 +225,16 @@ async fn patch_sre_readonly_alerts_incidents() {
     }
 
     if failed {
-        log::warn!("sre-readonly alerts/incidents patch had failures — will retry on next startup");
+        log::warn!("sre-readonly patch {flag_key} had failures — will retry on next startup");
         return;
     }
 
     if let Err(e) =
-        openobserve_core::kv::set(MIGRATION_ORG, FLAG_KEY, Bytes::from_static(b"done")).await
+        openobserve_core::kv::set(MIGRATION_ORG, flag_key, Bytes::from_static(b"done")).await
     {
-        log::error!("Failed to set sre_readonly_afolder_incidents migration flag: {e}");
+        log::error!("Failed to set {flag_key} migration flag: {e}");
     } else {
-        log::info!("sre-readonly alerts/incidents patch complete");
+        log::info!("sre-readonly patch {flag_key} complete");
     }
 }
 
@@ -340,12 +358,67 @@ async fn backfill_downtime_ownership() {
     }
 }
 
+/// Subscribes to binding changes, records the upgrade epoch, loads the binding cache, then
+/// watches it; a failed load is only logged.
+#[cfg(feature = "enterprise")]
+async fn load_sso_bindings() -> Result<(), anyhow::Error> {
+    // Subscribed before the load, so a binding change made while it runs is not lost.
+    let events = db::sso_binding::subscribe()
+        .await
+        .expect("sso binding watch failed");
+    // Before the first load, so every sign-in this build checks comes after the epoch. Without a
+    // readable epoch the node stops, since a later start would record a later one.
+    let started = config::utils::time::now_micros();
+    retry_with_backoff(
+        "record when SSO binding checks started",
+        SSO_EPOCH_ATTEMPTS,
+        ORG_STATUS_LOAD_FIRST_DELAY,
+        ORG_STATUS_LOAD_MAX_DELAY,
+        || db::sso_binding::record_upgrade_epoch(started),
+    )
+    .await?;
+    // A failed load leaves the cache untrusted, which refuses SSO until a reload succeeds.
+    if let Err(e) = db::sso_binding::cache().await {
+        log::error!("[SSO] loading the binding cache failed; SSO sign-ins wait for a reload: {e}");
+    }
+    warn_external_meta_members();
+    if o2_dex::config::get_config().dex_enabled {
+        tokio::task::spawn(config::meta::sso::probe_email_links());
+    }
+    tokio::task::spawn(db::sso_binding::watch(events));
+    Ok(())
+}
+
+/// With a policy, SSO claims grant `_meta` only through entries that set `may_grant_meta`.
+#[cfg(feature = "enterprise")]
+fn warn_external_meta_members() {
+    use common::infra::config::{ORG_USERS, USERS};
+
+    if o2_dex::config::connector_policy().is_empty() {
+        return;
+    }
+    let external = ORG_USERS
+        .iter()
+        .filter(|row| row.key().starts_with("_meta/"))
+        .filter(|row| {
+            USERS
+                .get(&row.value().email.to_lowercase())
+                .is_some_and(|user| user.user_type.is_external())
+        })
+        .count();
+    if external > 0 {
+        log::warn!(
+            "[SSO] {external} external users are _meta members; a sign-in through a policy entry without may_grant_meta removes that membership"
+        );
+    }
+}
+
 #[cfg(feature = "cloud")]
 async fn get_metering_lock() -> Result<Option<()>, infra::errors::Error> {
     if !LOCAL_NODE.is_scheduler() {
         return Ok(None);
     }
-    use infra::{cluster::get_node_by_uuid, dist_lock};
+    use infra::{cluster::is_node_alive, dist_lock};
 
     let db = infra::db::get_db().await;
     let node = db
@@ -354,7 +427,7 @@ async fn get_metering_lock() -> Result<Option<()>, infra::errors::Error> {
         .ok()
         .unwrap_or_default();
     let node = String::from_utf8_lossy(&node);
-    if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some() {
+    if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && is_node_alive(&node).await {
         log::info!("[o2::ENT] metering is locked by node {node}");
         return Ok(None); // other node is processing
     }
@@ -368,8 +441,7 @@ async fn get_metering_lock() -> Result<Option<()>, infra::errors::Error> {
             .ok()
             .unwrap_or_default();
         let node = String::from_utf8_lossy(&node);
-        if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && get_node_by_uuid(&node).await.is_some()
-        {
+        if !node.is_empty() && LOCAL_NODE.uuid.ne(&node) && is_node_alive(&node).await {
             dist_lock::unlock(&locker).await?;
             return Ok(None); // other node is processing
         }
@@ -573,6 +645,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     db::organization::org_settings_cache()
         .await
         .expect("organization settings cache sync failed");
+    #[cfg(feature = "enterprise")]
+    load_sso_bindings().await?;
 
     // watch org users
     tokio::task::spawn(db::user::watch());
@@ -643,6 +717,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     #[cfg(feature = "enterprise")]
     {
+        openobserve_core::authz::accounting::install_call_observer();
         tokio::task::spawn(db::ofga::watch());
         db::ofga::cache().await.expect("ofga model cache failed");
         o2_openfga::authorizer::authz::init_open_fga().await;
@@ -655,7 +730,15 @@ pub async fn init() -> Result<(), anyhow::Error> {
         // One-time OpenFGA migrations — dist_lock ensures only one node runs each
         // migration even in multi-node deployments. KV flag prevents re-runs.
         backfill_sys_rca_agent_openfga_tuples().await;
-        patch_sre_readonly_alerts_incidents().await;
+        use o2_openfga::authorizer::roles;
+        patch_sre_readonly("sre_readonly_afolder_incidents_v2", |org| async move {
+            roles::patch_sre_readonly_role_alerts_incidents(&org).await
+        })
+        .await;
+        patch_sre_readonly("sre_readonly_autobot_reads_v1", |org| async move {
+            roles::patch_sre_readonly_role_autobot(&org).await
+        })
+        .await;
     }
 
     tokio::task::spawn(promql_self_consume::run());
@@ -674,7 +757,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(db::organization::org_settings_watch());
 
     // Domain management (allow-list + blocklist) is enforced in the auth path —
-    // `validate_credentials`, `validate_credentials_ext`, `token_validator` and `process_token`
+    // `validate_credentials`, `token_validator` and `process_token`
     // — which runs on ALL node roles, including single-role routers. Initialize and watch its
     // cache BEFORE the router early-return below so a router keeps the blocklist fresh;
     // otherwise its cache would go stale and a newly-blocked user could keep
@@ -700,6 +783,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     slack_hooks::register();
 
+    // Every node that checks a holder can start a clock, so each one can send its notice.
+    #[cfg(feature = "enterprise")]
+    status_page_mail::register();
+
     // Routers serve the hook routes, so the hook node tasks start before the router return.
     #[cfg(feature = "enterprise")]
     openobserve_core::workflows::http_trigger::spawn_node_tasks();
@@ -708,9 +795,32 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "cpu-profiling")]
     tokio::task::spawn(openobserve_core::self_profiles::run());
 
+    // A router can run the domain listener, so the certificate store loads before the return below.
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
+
+    // Any node, routers included, may create a default policy, which rings the app if push is on.
+    #[cfg(feature = "enterprise")]
+    infra::table::oncall_policies::set_push_gate(o2_enterprise::enterprise::oncall::push::push_on);
+
+    // Any node may cache a session it validated, routers included since they serve MCP, so every
+    // node must hear the revocations.
+    tokio::task::spawn(db::session::watch());
+    // Any node may cache an MCP grant or policy it checked, so every node hears the changes.
+    tokio::task::spawn(infra::mcp_oauth::cache::watch());
+    // Routers buffer usage and trigger rows too, and write a health row like every node.
+    tokio::task::spawn(usage_reporting::run());
+
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
         return Ok(());
+    }
+
+    // Every scheduler node runs the loop; `run` returns unless built-in TLS is on, and only the
+    // holder of the database lease works.
+    #[cfg(feature = "enterprise")]
+    if LOCAL_NODE.is_scheduler() {
+        tokio::spawn(o2_enterprise::enterprise::status_pages::domain_manager::run());
     }
 
     // telemetry run
@@ -725,8 +835,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
         );
     }
-
-    tokio::task::spawn(usage_reporting::run());
 
     // Public dashboard reads are counted on the querier that owns the slug.
     if LOCAL_NODE.is_querier() {
@@ -765,10 +873,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
     if get_o2_config().downtimes.enabled {
         tokio::task::spawn(db::downtimes::watch());
     }
-    // Synthetics config caches (checks, locations, probe tokens, agents) live on
-    // every node, so every node must hear invalidations — including routers,
-    // which serve the probe auth path.
-    tokio::task::spawn(infra::coordinator::synthetics::watch());
+    // Single-role routers returned above; the check cache loads after this subscription opens.
+    infra::coordinator::synthetics::init().await?;
     // Every node watches: API nodes serve the screens an admin reloads after editing a rotation.
     #[cfg(feature = "enterprise")]
     if get_o2_config().oncall.enabled {
@@ -853,25 +959,12 @@ pub async fn init() -> Result<(), anyhow::Error> {
         });
     }
 
-    // pipeline not used on compactors
-    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
-        tokio::task::spawn(openobserve_core::pipeline::db::watch());
-    } else {
-        // On nodes that do not run the heavy pipeline watch (e.g. routers), still maintain
-        // PIPELINE_ID_TO_ORG so HTTP handlers can perform cross-org IDOR checks in O(1).
-        tokio::task::spawn(openobserve_core::pipeline::db::watch_id_to_org());
-    }
+    cache_module_summaries().await;
 
-    // Dashboard id->org cache: maintained on every node type so HTTP handlers (e.g.
-    // timed annotations) can perform cross-org IDOR checks in O(1).
-    tokio::task::spawn(db::dashboards::watch_id_to_org());
-
-    #[cfg(feature = "enterprise")]
-    if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() {
-        tokio::task::spawn(db::session::watch());
-    }
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
-        tokio::task::spawn(enrichment_data::enrichment_table::runtime::watch());
+        tokio::task::spawn(enrichment_data::enrichment_table::runtime::watch(
+            openobserve_core::pipeline::db::recompile_enrichment_table_readers,
+        ));
     }
 
     tokio::task::yield_now().await;
@@ -992,7 +1085,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
             .expect("service discovery cache failed");
     }
 
-    #[cfg(feature = "enterprise")]
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
         db::session::cache()
             .await
@@ -1034,7 +1126,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // identical in both builds (design §5/§7).
     tokio::task::spawn(db_monitoring::run());
     #[cfg(feature = "enterprise")]
+    tokio::task::spawn(ai_factory::run());
+    #[cfg(feature = "enterprise")]
     tokio::task::spawn(incidents::run());
+    #[cfg(feature = "enterprise")]
+    tokio::task::spawn(incident_links::run());
     // Register enterprise callbacks before durable consumers and scheduler startup.
     // HTTP/background work can land on querier, ingester, or scheduler nodes,
     // so callbacks must be available everywhere before consumers start.
@@ -1144,38 +1240,29 @@ pub async fn init() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::register_search_executor(
             |org_id, stream_type, sql, start_time, end_time, truncate_over_limit| {
                 Box::pin(async move {
-                    let count_req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql: sql.clone(),
-                            start_time,
-                            end_time,
-                            size: 1,
-                            track_total_hits: true,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        ..Default::default()
-                    };
+                    let count_req = Request::new(sql.clone(), start_time, end_time)
+                        .with_size(1)
+                        .with_track_total_hits(true);
                     let stream_type = config::meta::stream::StreamType::from(stream_type.as_str());
-                    let count_response = search_service::search(
-                        &config::ider::generate_trace_id(),
+                    let input = SearchInput::internal(
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &count_req,
-                    )
-                    .await
-                    .map_err(|e| anyhow::anyhow!(e))?;
+                        count_req,
+                    );
+                    let count_response = search_service::search(input)
+                        .await
+                        .map_err(|e| anyhow::anyhow!(e))?;
                     if count_response.is_partial || !count_response.function_error.is_empty() {
                         return Ok(o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
-                            total: count_response.total,
+                            total: count_response.total_hits(),
                             is_partial: count_response.is_partial,
                             function_error: count_response.function_error,
                             ..Default::default()
                         });
                     }
 
-                    let total = count_response.total;
+                    let total = count_response.total_hits();
                     if total == 0 {
                         return Ok(Default::default());
                     }
@@ -1193,25 +1280,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     // total <= max_rows here; fetch one extra row so a count
                     // that grew after the count query fails closed downstream.
                     let size = (if over_limit { max_rows } else { total + 1 }) as i64;
-                    let data_req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql,
-                            start_time,
-                            end_time,
-                            size,
-                            track_total_hits: false,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        ..Default::default()
-                    };
-                    search_service::search(
-                        &config::ider::generate_trace_id(),
+                    let data_req = Request::new(sql, start_time, end_time).with_size(size);
+                    let input = SearchInput::internal(
+                        config::ider::generate_trace_id(),
                         &org_id,
                         stream_type,
-                        None,
-                        &data_req,
-                    )
+                        data_req,
+                    );
+                    search_service::search(input)
                     .await
                     .map(|response| {
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::scheduler::SchedulerSearchResult {
@@ -1234,42 +1310,33 @@ pub async fn init() -> Result<(), anyhow::Error> {
                         config::meta::stream::StreamType::from(request.stream_type.as_str());
                     let local = scope
                         == o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::SearchScope::LocalCluster;
-                    let req = config::meta::search::Request {
-                        query: config::meta::search::Query {
-                            sql: request.sql,
-                            start_time: request.start_time,
-                            end_time: request.end_time,
-                            from: request.from as i64,
-                            size: request.size as i64,
-                            track_total_hits: request.track_total_hits,
-                            ..Default::default()
-                        },
-                        use_cache: false,
-                        // `local` is what the super-cluster router reads as "this cluster only".
-                        regions: if local {
-                            vec!["local".to_string()]
-                        } else {
-                            vec![]
-                        },
-                        clusters: if local {
-                            vec!["local".to_string()]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    };
-                    search_service::search(
-                        &config::ider::generate_trace_id(),
+                    let mut req = Request::new(request.sql, request.start_time, request.end_time)
+                        .with_from(request.from as i64)
+                        .with_size(request.size as i64)
+                        .with_track_total_hits(request.track_total_hits);
+                    // `local` is what the super-cluster router reads as "this cluster only".
+                    if local {
+                        req =
+                            req.with_regions(vec!["local".to_string()], vec!["local".to_string()]);
+                    }
+                    let input = SearchInput::internal(
+                        config::ider::generate_trace_id(),
                         &request.org_id,
                         stream_type,
-                        None,
-                        &req,
-                    )
+                        req,
+                    );
+                    let track_total_hits = request.track_total_hits;
+                    search_service::search(input)
                     .await
                     .map(|response| {
+                        let total = if track_total_hits {
+                            response.total_hits()
+                        } else {
+                            response.total
+                        };
                         o2_enterprise::enterprise::llm_evaluations::eval_jobs::search::EvalSearchResponse {
                             hits: response.hits,
-                            total: response.total,
+                            total,
                             is_partial: response.is_partial,
                             function_error: response.function_error,
                         }
@@ -1607,6 +1674,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
     alert_transitions_reaper::run();
     query_history_reaper::run();
     public_dashboards_outbox::run();
+    ai_actions_reaper::run();
+    #[cfg(feature = "enterprise")]
+    sso_sweeper::run();
+    // Every region, flag on or off: its codes, tokens and grants are region-local.
+    #[cfg(feature = "enterprise")]
+    mcp_oauth_cleanup::run();
+    #[cfg(feature = "enterprise")]
+    openobserve_core::mcp_oauth::warn_ignored_basic_auth();
     // Reconciliation is what makes the rolling window actually roll: the
     // ingest pass only ever ADDS, so without this a 7-day SLO's covered_slices
     // climbs past what its window can hold. Also releases expired budget
@@ -1629,6 +1704,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // RCA runs that stopped writing end as stale.
     #[cfg(feature = "enterprise")]
     rca_run_sweeper::run();
+    // Nothing else ends an AutoResolve run whose turn or step went silent.
+    #[cfg(feature = "enterprise")]
+    autoresolve_sweep::run();
     // Early Experiment deletion marks the head and leaves the removal to this
     // sweep, which retries until the Experiment's own storage is gone.
     #[cfg(feature = "enterprise")]
@@ -1680,7 +1758,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         }
     }
 
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     {
         tokio::task::spawn(db::re_pattern::watch_patterns());
         tokio::task::spawn(db::re_pattern::watch_pattern_associations());
@@ -1727,6 +1805,26 @@ pub async fn init() -> Result<(), anyhow::Error> {
     log::info!("Job initialization complete");
 
     Ok(())
+}
+
+/// Called after the single-role router return: a router proxies API calls and reads none of these.
+async fn cache_module_summaries() {
+    // Ingesters, queriers and schedulers also compile pipelines from its events.
+    openobserve_core::pipeline::db::cache_refs_and_watch()
+        .await
+        .expect("pipeline refs cache failed");
+    db::dashboards::cache()
+        .await
+        .expect("dashboards cache failed");
+    infra::table::alert_composites::cache::init()
+        .await
+        .expect("composite alerts cache failed");
+    infra::table::anomaly_detection::config::cache::init()
+        .await
+        .expect("anomaly detection config cache failed");
+    infra::table::folders::cache::init()
+        .await
+        .expect("folders cache failed");
 }
 
 /// Follows the `scheduler::run` election, never holds one; a failed read fails CLOSED.
@@ -1840,11 +1938,6 @@ pub async fn init_deferred() -> Result<(), anyhow::Error> {
         .await
         .expect("Pipeline cache failed");
 
-    // Lightweight dashboard id->org cache for cross-org IDOR checks. Runs on every node.
-    db::dashboards::cache_id_to_org()
-        .await
-        .expect("Dashboard id->org cache failed");
-
     Ok(())
 }
 
@@ -1926,6 +2019,26 @@ mod tests {
     }
 
     #[test]
+    fn the_proof_loss_mail_is_registered_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let register = init
+            .find("status_page_mail::register();")
+            .expect("init() must register the proof-loss mail");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(
+            register < router_return,
+            "routers serve Verify now and the epoch re-check, which check holders too"
+        );
+    }
+
+    #[test]
     fn kv_watch_is_spawned_before_the_router_return() {
         let source = include_str!("mod.rs");
         let init = source
@@ -1946,6 +2059,29 @@ mod tests {
     }
 
     #[test]
+    fn revocation_watches_are_spawned_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        for watch in [
+            "tokio::task::spawn(db::session::watch());",
+            "tokio::task::spawn(infra::mcp_oauth::cache::watch());",
+        ] {
+            let at = init.find(watch).expect(watch);
+            assert!(
+                at < router_return,
+                "routers serve /api/{{org}}/mcp and cache what it authenticates: {watch}"
+            );
+        }
+    }
+
+    #[test]
     fn self_profiles_are_spawned_before_the_router_return() {
         let source = include_str!("mod.rs");
         let init = source
@@ -1963,6 +2099,47 @@ mod tests {
             self_profiles < router_return,
             "single-role routers must run the self-profiles loop"
         );
+    }
+
+    #[test]
+    fn the_certificate_store_is_spawned_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let store = init
+            .find("status_pages::cert_store::spawn_tasks();")
+            .expect("init() must call cert_store::spawn_tasks()");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(
+            store < router_return,
+            "single-role routers serve custom domains and need the store"
+        );
+    }
+
+    #[test]
+    fn the_domain_manager_is_spawned_on_scheduler_nodes_after_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let manager = init
+            .find("status_pages::domain_manager::run()")
+            .expect("init() must spawn domain_manager::run()");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        assert!(router_return < manager, "routers do not run the manager");
+        let guard = init[..manager]
+            .rfind("if LOCAL_NODE.is_scheduler()")
+            .expect("a scheduler guard before the spawn");
+        assert!(manager - guard < 200, "the spawn sits under the guard");
     }
 
     #[test]

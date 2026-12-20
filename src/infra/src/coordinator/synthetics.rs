@@ -13,6 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::sync::Arc;
+
+use tokio::sync::mpsc;
+
 use crate::{db::Event, errors::Error};
 
 pub const SYNTHETICS_WATCHER_PREFIX: &str = "/synthetics/";
@@ -65,16 +69,25 @@ fn check_key(org_id: &str, synthetics_id: &str) -> String {
     format!("{SYNTHETICS_WATCHER_PREFIX}{KIND_CHECK}/{org_id}/{synthetics_id}")
 }
 
-/// Watches synthetics events and invalidates the matching local cache.
-///
-/// Spawned once per node at startup. Both `Put` and `Delete` invalidate — the
-/// caches hold no value from the event itself, so the two cases are the same
-/// action, and a deleted check must stop being served just as surely as an
-/// edited one.
-pub async fn watch() -> Result<(), anyhow::Error> {
-    let cluster_coordinator = super::get_coordinator().await;
-    let mut events = cluster_coordinator.watch(SYNTHETICS_WATCHER_PREFIX).await?;
-    let events = std::sync::Arc::get_mut(&mut events).unwrap();
+/// Subscribes, loads the check cache, then applies events from that same subscription.
+/// Subscribing first means a write during the load is applied after it, not lost.
+pub async fn init() -> Result<(), anyhow::Error> {
+    let events = super::get_coordinator()
+        .await
+        .watch(SYNTHETICS_WATCHER_PREFIX)
+        .await?;
+    crate::table::synthetics_checks::cache::load().await?;
+    tokio::task::spawn(watch(events));
+    Ok(())
+}
+
+/// Watches synthetics events and invalidates the matching local caches; a put and a delete
+/// invalidate alike, and only the check cache tells them apart.
+async fn watch(mut events: Arc<mpsc::Receiver<Event>>) {
+    let Some(events) = Arc::get_mut(&mut events) else {
+        log::error!("watch_synthetics: event receiver is shared");
+        return;
+    };
     log::info!("Start watching synthetics cache events");
     loop {
         let ev = match events.recv().await {
@@ -84,25 +97,27 @@ pub async fn watch() -> Result<(), anyhow::Error> {
                 break;
             }
         };
-        let key = match &ev {
-            Event::Put(e) => e.key.clone(),
-            Event::Delete(e) => e.key.clone(),
+        let (key, deleted) = match &ev {
+            Event::Put(e) => (e.key.clone(), false),
+            Event::Delete(e) => (e.key.clone(), true),
             Event::Empty => continue,
         };
-        apply(&key).await;
+        apply(&key, deleted).await;
     }
-    Ok(())
 }
 
 /// Applies one event key to the local caches. Unknown keys are logged and
 /// ignored rather than panicking — a newer node may emit a kind this build does
 /// not understand yet.
-async fn apply(key: &str) {
+async fn apply(key: &str, deleted: bool) {
     let parts: Vec<&str> = key.trim_start_matches('/').split('/').collect();
     // parts[0] == "synthetics"
     match parts.get(1).copied() {
         Some(KIND_CHECK) => match (parts.get(2), parts.get(3)) {
-            (Some(org), Some(id)) => crate::table::synthetics_checks::invalidate_cache(org, id),
+            (Some(org), Some(id)) => {
+                crate::table::synthetics_checks::invalidate_cache(org, id);
+                crate::table::synthetics_checks::cache::apply_event(org, id, deleted).await;
+            }
             _ => log::error!("watch_synthetics: malformed check key {key}"),
         },
         Some(KIND_LOCATION) => crate::table::synthetics_locations::invalidate_cache().await,

@@ -35,6 +35,10 @@ use super::{
     *,
 };
 
+/// Rows of one `__hash__` disagree on an identity label; the merge matches this text to
+/// publish the source without an index.
+pub const SERIES_IDENTITY_CHANGED: &str = "identity label changes within one series hash";
+
 pub struct BlockWriter<W: Write> {
     output: W,
     schema: SchemaRef,
@@ -229,7 +233,7 @@ impl<W: Write> BlockWriter<W> {
                 for (index, expected) in self.label_indices.iter().zip(&self.current_labels) {
                     ensure!(
                         label_value(batch.column(*index).as_ref(), row)? == expected.as_deref(),
-                        "identity label changes within one series hash"
+                        SERIES_IDENTITY_CHANGED
                     );
                 }
             }

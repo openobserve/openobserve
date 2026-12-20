@@ -22,7 +22,7 @@ const SPEED = { typeSpeedMs: 10, eraseSpeedMs: 5, holdMs: 20, initialDelayMs: 0 
 
 let observed: IntersectionObserverCallback[] = [];
 
-const probe = (prompts: string[], seen: string[], enabled?: Ref<boolean>) =>
+const probe = (prompts: string[] | Ref<string[]>, seen: string[], enabled?: Ref<boolean>) =>
   defineComponent({
     name: "TypewriterProbe",
     setup() {
@@ -76,14 +76,34 @@ describe("useTypewriterPlaceholder", () => {
     wrapper.unmount();
   });
 
+  it("types a fresh pass when its prompts change after it has come to rest", async () => {
+    const seen: string[] = [];
+    const prompts = ref(["pick"]);
+    const wrapper = mount(probe(prompts, seen));
+    await vi.runAllTimersAsync();
+    expect(wrapper.text()).toBe("pick");
+
+    seen.length = 0;
+    prompts.value = ["ab", "cd"];
+    await vi.runAllTimersAsync();
+    expect(seen).toEqual(["", "a", "ab", "a", "", "c", "cd"]);
+    expect(vi.getTimerCount()).toBe(0);
+    wrapper.unmount();
+  });
+
   it("shows the resting prompt from the start, with no typing, under reduced motion", async () => {
     setReducedMotion(true);
     const seen: string[] = [];
-    const wrapper = mount(probe(["ab", "cd"], seen));
+    const prompts = ref(["ab", "cd"]);
+    const wrapper = mount(probe(prompts, seen));
     await nextTick();
 
     expect(wrapper.text()).toBe("cd");
     expect(seen).toEqual(["cd"]);
+
+    prompts.value = ["ef", "gh"];
+    await nextTick();
+    expect(seen).toEqual(["cd", "gh"]);
     expect(vi.getTimerCount()).toBe(0);
     wrapper.unmount();
   });
@@ -147,6 +167,25 @@ describe("useTypewriterPlaceholder", () => {
     await wrapper.trigger("click");
     await vi.runAllTimersAsync();
     expect(wrapper.text()).toBe("cd");
+    wrapper.unmount();
+  });
+
+  it("types a fresh pass each time it is re-enabled after coming to rest", async () => {
+    const seen: string[] = [];
+    const enabled = ref(true);
+    const wrapper = mount(probe(["ab", "cd"], seen, enabled));
+    await vi.runAllTimersAsync();
+    expect(wrapper.text()).toBe("cd");
+
+    enabled.value = false;
+    await nextTick();
+    expect(wrapper.text()).toBe("");
+
+    seen.length = 0;
+    enabled.value = true;
+    await vi.runAllTimersAsync();
+    expect(seen).toEqual(["a", "ab", "a", "", "c", "cd"]);
+    expect(vi.getTimerCount()).toBe(0);
     wrapper.unmount();
   });
 

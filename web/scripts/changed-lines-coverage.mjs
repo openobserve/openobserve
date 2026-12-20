@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Fails when too few changed, executable web/src lines run under the unit tests (UI_CHANGED_LINES_MIN, default 70%).
+// Below UI_CHANGED_LINES_MIN_LINES changed lines (default 10) it only reports, since one mis-mapped line swings the score.
 // Usage (from web/): node scripts/changed-lines-coverage.mjs (--diff <file> | --base <ref> [--head <ref>])
 //                    [--coverage coverage/coverage-final.json] [--report-only] [--summary file]
 import { execFileSync } from "node:child_process";
@@ -62,7 +63,7 @@ function coverageScope(configText) {
   return (f) => inc.some((r) => r.test(f)) && !exc.some((r) => r.test(f));
 }
 
-export function gate({ diff, coverage, inScope, readSource, min }) {
+export function gate({ diff, coverage, inScope, readSource, min, minLines = 0 }) {
   const byFile = new Map();
   for (const [k, v] of Object.entries(coverage))
     byFile.set(/(?:^|\/)web\/(src\/.*)$/.exec(k)?.[1] ?? k, v);
@@ -76,12 +77,13 @@ export function gate({ diff, coverage, inScope, readSource, min }) {
   const exec = rows.reduce((a, r) => a + r.exec, 0);
   const covered = rows.reduce((a, r) => a + r.covered, 0);
   const pct = exec ? (100 * covered) / exec : 100;
-  return { rows, exec, covered, pct, pass: exec === 0 || pct >= min };
+  const small = exec < minLines;
+  return { rows, exec, covered, pct, small, pass: small || pct >= min };
 }
 
-function report(r, min) {
+function report(r, min, minLines) {
   const out = [
-    `### Changed-lines coverage: ${r.pct.toFixed(1)}% (${r.covered}/${r.exec}), minimum ${min}% ${r.pass ? "passed" : "FAILED"}`,
+    `### Changed-lines coverage: ${r.pct.toFixed(1)}% (${r.covered}/${r.exec}), minimum ${min}% ${r.pass ? "passed" : "FAILED"}${r.small && r.exec ? ` (under ${minLines} changed lines: report only)` : ""}`,
     "",
   ];
   if (!r.exec) return out.concat("No executable changed lines.").join("\n") + "\n";
@@ -102,6 +104,13 @@ function main(argv) {
   if (!Number.isFinite(min) || min < 0 || min > 100) {
     console.error(
       `UI_CHANGED_LINES_MIN must be a number from 0 to 100, got "${process.env.UI_CHANGED_LINES_MIN}"`,
+    );
+    process.exit(2);
+  }
+  const minLines = Number(process.env.UI_CHANGED_LINES_MIN_LINES || 10);
+  if (!Number.isInteger(minLines) || minLines < 0) {
+    console.error(
+      `UI_CHANGED_LINES_MIN_LINES must be a whole number, got "${process.env.UI_CHANGED_LINES_MIN_LINES}"`,
     );
     process.exit(2);
   }
@@ -130,8 +139,9 @@ function main(argv) {
     inScope: coverageScope(fs.readFileSync("vitest.config.ts", "utf8")),
     readSource: (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""),
     min,
+    minLines,
   });
-  const md = report(r, min);
+  const md = report(r, min, minLines);
   const summaryFile = opt("--summary", process.env.GITHUB_STEP_SUMMARY);
   if (summaryFile) fs.appendFileSync(summaryFile, md);
   process.stdout.write(md);

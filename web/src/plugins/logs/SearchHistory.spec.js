@@ -72,7 +72,7 @@ vi.mock("vue-i18n", async (importOriginal) => {
   return {
     ...actual,
     // Delegate to the real message catalogue instead of echoing the key, so
-    // assertions on rendered copy (e.g. formatTime -> "1500.00 sec") stay real.
+    // assertions on rendered copy (e.g. formatTime -> "1.50 sec") stay real.
     useI18n: () => ({
       t: (...args) => i18n.global.t(...args),
     }),
@@ -246,10 +246,10 @@ describe("SearchHistory Component", () => {
       expect(mockWriteText).toHaveBeenCalledWith(testSQL);
     });
 
-    it("formats time duration correctly", () => {
-      expect(wrapper.vm.formatTime(1500)).toBe("1500.00 sec");
-      expect(wrapper.vm.formatTime(60000)).toBe("60000.00 sec");
-      expect(wrapper.vm.formatTime(3600000)).toBe("3600000.00 sec");
+    it("formats a took in milliseconds as seconds", () => {
+      expect(wrapper.vm.formatTime(1500)).toBe("1.50 sec");
+      expect(wrapper.vm.formatTime(60000)).toBe("60.00 sec");
+      expect(wrapper.vm.formatTime(3600000)).toBe("3600.00 sec");
     });
   });
 
@@ -277,6 +277,36 @@ describe("SearchHistory Component", () => {
           }),
         }),
       );
+    });
+  });
+
+  describe("Navigation - goToLogs keeps the run's own time range", () => {
+    const row = {
+      sql: "SELECT * FROM logs",
+      stream_name: "test-stream",
+      org_id: "test-org",
+      toBeStoredStartTime: 1700000000000000,
+      toBeStoredEndTime: 1700012600000000,
+      duration: "1 second",
+    };
+
+    it("passes the run's start and end instead of a relative period", async () => {
+      await wrapper.vm.goToLogs(row);
+      const { query } = routerPushMock.mock.calls.at(-1)[0];
+      expect(query.from).toBe(row.toBeStoredStartTime);
+      expect(query.to).toBe(row.toBeStoredEndTime);
+      expect(query.period).toBeUndefined();
+    });
+
+    it("falls back to the last 15 minutes when the row has no stored range", async () => {
+      await wrapper.vm.goToLogs({
+        ...row,
+        toBeStoredStartTime: undefined,
+        toBeStoredEndTime: undefined,
+      });
+      const { query } = routerPushMock.mock.calls.at(-1)[0];
+      expect(query.period).toBe("15m");
+      expect(query.from).toBeUndefined();
     });
   });
 

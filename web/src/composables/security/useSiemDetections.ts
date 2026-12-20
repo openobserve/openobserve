@@ -32,6 +32,8 @@ export function useSiemDetections() {
   /** The caller cannot list alerts, so an empty list says nothing about detections. */
   const forbidden = ref(false);
   const failure = shallowRef<unknown>(null);
+  /** A list has loaded for this org, so an id missing from it is deleted or in a folder the caller can't open. */
+  const listed = ref(false);
 
   const rows = computed<DetectionRow[]>(() =>
     alerts.value.map((alert) => ({ alert, meta: detectionMetaOf(alert) })),
@@ -48,6 +50,11 @@ export function useSiemDetections() {
     return index;
   });
 
+  /** Every alert id the org has, SIEM or not; `null` until a list has loaded. */
+  const listedIds = computed(() =>
+    listed.value ? new Set(alerts.value.map((row) => String(row.id))) : null,
+  );
+
   /** Detection metadata by alert id, the key the history summary uses. */
   const byId = computed(() => {
     const index = new Map<string, DetectionRow>();
@@ -61,15 +68,20 @@ export function useSiemDetections() {
   let loadSeq = 0;
   // Only a page's first load may reuse the list; a refresh or org switch always refetches.
   let loadedOnce = false;
+  let listedOrg = "";
 
   async function load(orgId: string) {
     if (!orgId) return;
     const seq = ++loadSeq;
+    // Another org's list says nothing about which of this org's alerts are missing.
+    if (orgId !== listedOrg) listed.value = false;
+    listedOrg = orgId;
     const cached = listCache.get(orgId);
     const reuse = !loadedOnce && cached && Date.now() - cached.at < LIST_TTL_MS;
     loadedOnce = true;
     if (reuse) {
       alerts.value = cached.list;
+      listed.value = true;
       loading.value = false;
       error.value = "";
       forbidden.value = false;
@@ -91,9 +103,11 @@ export function useSiemDetections() {
       alerts.value = list.map((row: Record<string, any>) =>
         keepFullFields(row, previous.get(row.id)),
       );
+      listed.value = true;
     } catch (e: any) {
       if (seq !== loadSeq) return;
       failure.value = e;
+      listed.value = false;
       forbidden.value = isForbiddenError(e);
       error.value = forbidden.value
         ? ""
@@ -138,6 +152,7 @@ export function useSiemDetections() {
     siemRows,
     byName,
     byId,
+    listedIds,
     loading,
     error,
     forbidden,

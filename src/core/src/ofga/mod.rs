@@ -13,9 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod deferred;
 mod migrations;
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, time::Duration};
 
 use config::{
     DEFAULT_ORG,
@@ -37,11 +38,18 @@ use o2_openfga::{
     },
     meta::mapping::{
         LOGS_INSIGHTS_KEY, LOGS_PATTERN_KEY, NON_OWNING_ORG, OFGA_MODELS, OFGAModel,
-        RESULT_LOGS_CACHE_KEY,
+        RESULT_LOGS_CACHE_KEY, SELF_PARENT_FOLDER_TYPES,
     },
 };
 
 use crate::common::infra::config::{ORG_USERS, ORGANIZATIONS, USERS};
+
+/// Waits before each retry of the folder types a default folder sweep left failed.
+const DEFAULT_FOLDER_SWEEP_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+    Duration::from_secs(15 * 60),
+];
 
 /// Which back-fills the jump from one model version to another still owes.
 #[derive(Default)]
@@ -58,6 +66,7 @@ struct PendingMigrations {
     logs_pattern_insights: bool,
     service_streams: bool,
     ai_toolsets: bool,
+    ai_memory: bool,
     report_folders: bool,
     incidents: bool,
     model_pricing: bool,
@@ -79,6 +88,7 @@ struct PendingMigrations {
     ai_chat_shares: bool,
     fleet: bool,
     ownership_repair: bool,
+    report_parent_repair: bool,
     public_dashboards: bool,
     incident_integrations: bool,
     missing_ownership: bool,
@@ -99,6 +109,7 @@ impl PendingMigrations {
             service_streams: true,
             logs_pattern_insights: true,
             ai_toolsets: true,
+            ai_memory: true,
             incidents: true,
             model_pricing: true,
             online_eval: true,
@@ -148,16 +159,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // we don't need all node to do same changes again and again to the same db.
 
     let mut init_tuples = vec![];
-    let mut migrate_native_objects = false;
 
     let existing_meta: Option<o2_openfga::meta::mapping::OFGAModel> =
-        match db::ofga::get_ofga_model().await {
-            Ok(Some(model)) => Some(model),
-            Ok(None) | Err(_) => {
-                migrate_native_objects = true;
-                None
-            }
-        };
+        db::ofga::get_ofga_model().await.ok().flatten();
 
     let meta = o2_openfga::model::read_ofga_model().await;
     get_all_init_tuples(&mut init_tuples).await;
@@ -165,6 +169,8 @@ pub async fn init() -> Result<(), anyhow::Error> {
         && meta.version == existing_model.version
     {
         log::info!("[OFGA:Local] model already exists & no changes required");
+        sweep_environment_grants(&meta.version, &existing_model.store_id);
+        sweep_default_folders();
         if !init_tuples.is_empty() {
             match update_tuples(init_tuples, vec![]).await {
                 Ok(_) => {
@@ -188,11 +194,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // check again, if ofga model is already updated by other node
     let mut existing_meta = match db::ofga::get_ofga_model().await {
         Ok(meta) => meta,
+        // Falling back to the first read keeps a transient error from looking like a fresh install.
         Err(e) => {
             log::warn!("[OFGA] Error getting OFGA model from local: {e}");
-            None
+            existing_meta
         }
     };
+    // A failed first read must not skip the upgrade migrations of a model the reread found.
+    let mut migrate_native_objects = existing_meta.is_none();
     if get_o2_config().super_cluster.enabled {
         // Compare super cluster model and local meta model
         let meta_in_super = match get_model().await {
@@ -252,6 +261,32 @@ pub async fn init() -> Result<(), anyhow::Error> {
     let existing_model_version = existing_meta
         .as_ref()
         .map(|existing_meta_model| existing_meta_model.version.clone());
+    // Taken before the new model replaces it: deletes validate against a model with these types.
+    let retired_store_model = existing_meta
+        .as_ref()
+        .filter(|existing| holds_retired_secret_store_types(&existing.version))
+        .map(|existing| (existing.store_id.clone(), existing.model_id.clone()));
+    // The version is saved only after cleanup, so a failed sweep is retried on the next start.
+    if let Some((store_id, model_id)) = &retired_store_model
+        && let Err(e) = delete_retired_secret_store_tuples(store_id, model_id).await
+    {
+        dist_lock::unlock(&locker)
+            .await
+            .expect("Failed to release lock");
+        return Err(e);
+    }
+
+    // Environment grants move from name to id before 0.0.76 is saved, so a failed move denies
+    // nobody for good: the next start sees the old version and retries.
+    if let Some(existing) = existing_meta.as_ref()
+        && moves_environment_grants(&existing.version, &db::ofga::embedded_model_version().await)
+        && let Err(e) = move_environment_grants(&existing.store_id).await
+    {
+        dist_lock::unlock(&locker)
+            .await
+            .expect("Failed to release lock");
+        return Err(e);
+    }
 
     match db::ofga::set_ofga_model(existing_meta).await {
         Ok((store_id, latest_model_version, matched)) => {
@@ -259,6 +294,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 log::error!("[OFGA:Local] OFGA store id is empty");
             }
             o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.clone());
+            sweep_default_folders();
 
             if get_o2_config().super_cluster.enabled {
                 // Set the model version in the super cluster, only version and store_id is
@@ -282,6 +318,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
             }
 
             if matched {
+                sweep_environment_grants(&latest_model_version, "");
                 // No further openfga init required, as the meta table version was already updated
                 // by some other node. Hence simply unlock and return from here.
                 dist_lock::unlock(&locker)
@@ -401,6 +438,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
                     }
                     if pending.profiles {
                         get_parent_tuple(
+                            org_name,
                             &format!("_all_{org_name}"),
                             "stream",
                             &format!("profiles:_all_{org_name}"),
@@ -488,6 +526,16 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
+    if pending.report_parent_repair {
+        match migrations::repair_report_parents().await {
+            Ok(_) => {
+                log::info!("[OFGA:Local] Report parent folders repaired in openfga");
+            }
+            Err(e) => {
+                log::error!("[OFGA:Local] Error repairing report parent folders in openfga: {e}");
+            }
+        }
+    }
     if pending.anomaly_detection {
         match migrations::migrate_anomaly_detection().await {
             Ok(_) => {
@@ -551,6 +599,9 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     }
     if pending.ai_toolsets {
         keys.push("ai_toolsets");
+    }
+    if pending.ai_memory {
+        keys.push("ai_memory");
     }
     if pending.incidents {
         keys.push("incidents");
@@ -639,6 +690,182 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
         keys.push("incident_integrations");
     }
     keys
+}
+
+/// Only models 0.0.71 to 0.0.73 defined the first secret store's tuple types, so only an upgrade
+/// from them runs the sweep, once, before the new version is saved.
+fn holds_retired_secret_store_types(existing: &str) -> bool {
+    let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
+    let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
+    at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
+}
+
+/// From 0.0.76 environment grants sit on `synthetic_environment:<id>`. A store older than 0.0.48
+/// has no environment type, so it holds nothing to move.
+fn moves_environment_grants(existing: &str, latest: &str) -> bool {
+    let cmp = |a: &str, b, op| version_compare::compare_to(a, b, op).unwrap_or(false);
+    cmp(latest, "0.0.76", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.48", version_compare::Cmp::Ge)
+        && cmp(existing, "0.0.76", version_compare::Cmp::Lt)
+}
+
+/// Best effort on every start once 0.0.76 is live: moves name grants the one-time move could not
+/// see, such as an environment still replicating from another region, or one an older node made
+/// during the rollout. Each start finds less to move, so a failure is only logged.
+/// `store_id` is set when the caller has not registered the store yet; empty keeps the current one.
+fn sweep_environment_grants(latest: &str, store_id: &str) {
+    if !version_compare::compare_to(latest, "0.0.76", version_compare::Cmp::Ge).unwrap_or(false) {
+        return;
+    }
+    if !store_id.is_empty() {
+        o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    }
+    tokio::spawn(async {
+        if let Err(e) = migrations::migrate_synthetic_environment_ids().await {
+            log::warn!("[OFGA:Local] synthetics environment grant sweep failed: {e}");
+        }
+    });
+}
+
+/// On every start: moves each org's default folders off the shared `{type}:default` names and
+/// drops default links an older node left beside a new folder. Other nodes skip a running pass.
+fn sweep_default_folders() {
+    tokio::spawn(async {
+        let gave_up = retry_default_folder_sweep(
+            &DEFAULT_FOLDER_SWEEP_RETRY_DELAYS,
+            sweep_default_folders_once,
+        )
+        .await;
+        if !gave_up.is_empty() {
+            log::error!(
+                "[OFGA:Local] default folder sweep gave up on {gave_up:?}; the next start retries"
+            );
+        }
+    });
+}
+
+/// Runs `attempt` on the pending folder types until none is left or `delays` run out; returns
+/// the types still pending. A lock held before this node's first pass ends the loop.
+async fn retry_default_folder_sweep<F, Fut>(
+    delays: &[Duration],
+    mut attempt: F,
+) -> Vec<&'static str>
+where
+    F: FnMut(Vec<&'static str>, usize) -> Fut,
+    Fut: Future<Output = Option<Vec<&'static str>>>,
+{
+    let mut pending = SELF_PARENT_FOLDER_TYPES.to_vec();
+    let mut ran = false;
+    let waits = std::iter::once(Duration::ZERO).chain(delays.iter().copied());
+    for (number, wait) in (1..).zip(waits) {
+        tokio::time::sleep(wait).await;
+        match attempt(pending.clone(), number).await {
+            None if !ran => return vec![],
+            // The holder may be retrying only its own failed types, so ours are still owed.
+            None => {}
+            Some(failed) if failed.is_empty() => return failed,
+            Some(failed) => {
+                ran = true;
+                pending = failed;
+            }
+        }
+    }
+    pending
+}
+
+/// One pass over `folder_types` under the sweep lock; the types that failed, or `None` when
+/// another node holds the lock.
+async fn sweep_default_folders_once(
+    folder_types: Vec<&'static str>,
+    attempt: usize,
+) -> Option<Vec<&'static str>> {
+    let locker = match dist_lock::try_lock("/ofga/default_folders/").await {
+        Ok(dist_lock::TryLock::Acquired(locker)) => locker,
+        Ok(dist_lock::TryLock::Held) => return None,
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: lock failed: {e}"
+            );
+            return Some(folder_types);
+        }
+    };
+    let failed = default_folder_pass(folder_types, attempt).await;
+    if let Err(e) = dist_lock::unlock(&locker).await {
+        log::warn!("[OFGA:Local] default folder sweep unlock failed: {e}");
+    }
+    Some(failed)
+}
+
+async fn default_folder_pass(folder_types: Vec<&'static str>, attempt: usize) -> Vec<&'static str> {
+    let orgs = match crate::organization::list_all_orgs(None).await {
+        Ok(orgs) => orgs
+            .into_iter()
+            .map(|org| org.identifier)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt}: listing orgs failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    let passes = match o2_openfga::authorizer::authz::sweep_default_folders(&folder_types, &orgs)
+        .await
+    {
+        Ok(passes) => passes,
+        Err(e) => {
+            log::error!(
+                "[OFGA:Local] default folder sweep of {folder_types:?}, attempt {attempt} failed: {e}"
+            );
+            return folder_types;
+        }
+    };
+    let mut failed = Vec::new();
+    for (folder_type, pass) in passes {
+        match pass {
+            Ok(0) => {}
+            Ok(changed) => {
+                log::info!(
+                    "[OFGA:Local] default folder sweep changed {changed} {folder_type} tuples"
+                )
+            }
+            Err(e) => {
+                log::error!(
+                    "[OFGA:Local] default folder sweep of {folder_type}, attempt {attempt} failed: {e}"
+                );
+                failed.push(folder_type);
+            }
+        }
+    }
+    failed
+}
+
+/// Runs against the existing store before the new model is written; re-runnable.
+async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
+    if store_id.is_empty() {
+        return Ok(());
+    }
+    o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    migrations::migrate_synthetic_environment_ids()
+        .await
+        .map_err(|e| anyhow::anyhow!("moving synthetics environment grants to ids failed: {e}"))
+}
+
+/// Runs against the existing store before the new model is written; re-runnable.
+async fn delete_retired_secret_store_tuples(
+    store_id: &str,
+    model_id: &str,
+) -> Result<(), anyhow::Error> {
+    if store_id.is_empty() {
+        return Ok(());
+    }
+    o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    let model_id = (!model_id.is_empty()).then_some(model_id);
+    let deleted = o2_openfga::authorizer::authz::delete_retired_secret_store_tuples(model_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("removing retired secret store tuples failed: {e}"))?;
+    log::info!("[OFGA:Local] removed {deleted} tuples of the retired secret store types");
+    Ok(())
 }
 
 fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
@@ -844,7 +1071,24 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.ownership_repair = true;
         pending.profiles = true;
     }
-    // 0.0.64 (`security`) relies on explicit grants only, so it needs no back-fill.
+    // `telemetry_advisor` (0.0.74), like `alert_calibration`, uses explicit grants only.
+    // `security` (0.0.64) and `autoresolve` use explicit grants only; 0.0.67 drops
+    // `autoflow_connection`. Per-toolset `ai_toolsets` grants are written lazily: no back-fill.
+    // 0.0.65 (`logs_unredacted`) also relies on explicit grants only.
+    let v0_0_70 = version_compare::Version::from("0.0.70").unwrap();
+    if meta_version >= v0_0_70 && existing_model_version < v0_0_70 {
+        log::info!("[OFGA:Local] ai_memory permissions migration needed");
+        pending.ai_memory = true;
+    }
+    // v1.0.x lost whole `_all_` batches to a duplicate tuple; v0.80 to v0.90 parented reports by
+    // folder row id. Neither left a version mark, so every older install gets both repairs.
+    let v0_0_73 = version_compare::Version::from("0.0.73").unwrap();
+    if meta_version >= v0_0_73 && existing_model_version < v0_0_73 {
+        log::info!("[OFGA:Local] org-ownership and report parent repair needed");
+        pending.ownership_repair = true;
+        pending.profiles = true;
+        pending.report_parent_repair = true;
+    }
 
     pending
 }
@@ -852,6 +1096,71 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the retry loop with no waits over scripted attempt outcomes; returns the attempts
+    /// made, as (number, pending types), and the types it gave up on.
+    async fn retried(
+        outcomes: Vec<Option<Vec<&'static str>>>,
+    ) -> (Vec<(usize, Vec<&'static str>)>, Vec<&'static str>) {
+        let mut outcomes = outcomes.into_iter();
+        let mut attempts = Vec::new();
+        let gave_up = retry_default_folder_sweep(&[Duration::ZERO; 3], |pending, number| {
+            attempts.push((number, pending));
+            let outcome = outcomes.next().expect("an attempt past the cap");
+            async move { outcome }
+        })
+        .await;
+        (attempts, gave_up)
+    }
+
+    #[tokio::test]
+    async fn a_default_folder_sweep_retries_only_the_failed_types_up_to_its_cap() {
+        let (attempts, gave_up) = retried(vec![
+            Some(vec!["afolder", "dfolder"]),
+            Some(vec!["dfolder"]),
+            Some(vec![]),
+        ])
+        .await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder", "dfolder"]),
+                (3, vec!["dfolder"]),
+            ]
+        );
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]); 4]).await;
+        assert_eq!(attempts.len(), 4);
+        assert_eq!(gave_up, ["afolder"]);
+
+        // Before its first pass, a node that finds the lock held leaves the sweep to the holder.
+        let (attempts, gave_up) = retried(vec![None]).await;
+        assert_eq!(attempts.len(), 1);
+        assert!(gave_up.is_empty());
+
+        let (attempts, gave_up) = retried(vec![Some(vec!["afolder"]), None, Some(vec![])]).await;
+        assert_eq!(
+            attempts,
+            [
+                (1, SELF_PARENT_FOLDER_TYPES.to_vec()),
+                (2, vec!["afolder"]),
+                (3, vec!["afolder"]),
+            ]
+        );
+        assert!(gave_up.is_empty());
+    }
+
+    #[test]
+    fn test_environment_grants_move_once_when_the_model_reaches_0_0_76() {
+        assert!(moves_environment_grants("0.0.75", "0.0.76"));
+        assert!(moves_environment_grants("0.0.48", "0.0.77"));
+        assert!(!moves_environment_grants("0.0.76", "0.0.76"));
+        assert!(!moves_environment_grants("0.0.47", "0.0.76"));
+        // A 0.0.75 model never moves grants before the code that reads them by id ships.
+        assert!(!moves_environment_grants("0.0.70", "0.0.75"));
+    }
 
     #[test]
     fn test_query_history_back_fill_below_0_0_53() {
@@ -929,6 +1238,7 @@ mod tests {
             LOGS_PATTERN_KEY,
             RESULT_LOGS_CACHE_KEY,
             "ai_toolsets",
+            "ai_memory",
             "incidents",
             "model_pricing",
             "providers",
@@ -1005,6 +1315,33 @@ mod tests {
     }
 
     #[test]
+    fn upgrade_repair_at_0_0_73_rewrites_ownership_and_report_parents() {
+        // 0.0.31 is v0.80.3, 0.0.44 is v1.0.4, 0.0.53 is v1.1.2, 0.0.63 is v1.2.0.
+        for existing in ["0.0.31", "0.0.44", "0.0.53", "0.0.63", "0.0.72"] {
+            let pending = pending_migrations("0.0.73", existing);
+            assert!(
+                pending.ownership_repair && pending.report_parent_repair,
+                "{existing}"
+            );
+            let keys = all_org_ownership_keys(&pending);
+            for key in [
+                "annotation_queues",
+                "datasets",
+                "experiments",
+                "remote_tasks",
+            ] {
+                assert!(keys.contains(&key), "{key} missing for {existing}");
+            }
+            assert!(pending.writes_report_folder_tuples(), "{existing}");
+        }
+        let current = pending_migrations("0.0.73", "0.0.73");
+        assert!(!current.ownership_repair && !current.report_parent_repair);
+        assert!(all_org_ownership_keys(&current).is_empty());
+        assert!(!pending_migrations("0.0.72", "0.0.44").report_parent_repair);
+        assert!(!pending_migrations("0.0.72", "0.0.44").ownership_repair);
+    }
+
+    #[test]
     fn test_missing_ownership_back_fill_below_0_0_58() {
         let pending = pending_migrations("0.0.58", "0.0.57");
         assert!(pending.missing_ownership && !pending.ai_chat_shares);
@@ -1054,6 +1391,18 @@ mod tests {
     }
 
     #[test]
+    fn ai_memory_back_fill_runs_once_across_0_0_70() {
+        // Main's 0.0.66 to 0.0.69 shipped without `ai_memory`, so each of them still needs it.
+        let pending = pending_migrations("0.0.70", "0.0.69");
+        assert!(pending.ai_memory && !pending.incident_integrations);
+        assert_eq!(all_org_ownership_keys(&pending), vec!["ai_memory"]);
+        assert!(pending_migrations("0.0.70", "0.0.65").ai_memory);
+        assert!(!pending_migrations("0.0.70", "0.0.70").ai_memory);
+        assert!(!pending_migrations("0.0.69", "0.0.68").ai_memory);
+        assert!(OFGA_MODELS.contains_key("ai_memory"));
+    }
+
+    #[test]
     fn incident_integrations_back_fill_runs_once_across_0_0_62() {
         let pending = pending_migrations("0.0.62", "0.0.61");
         assert!(pending.incident_integrations && !pending.profiles);
@@ -1063,5 +1412,15 @@ mod tests {
         );
         assert!(!pending_migrations("0.0.62", "0.0.62").incident_integrations);
         assert!(!pending_migrations("0.0.61", "0.0.60").incident_integrations);
+    }
+
+    #[test]
+    fn retired_secret_store_sweep_runs_only_from_models_that_defined_the_types() {
+        for version in ["0.0.71", "0.0.72", "0.0.73"] {
+            assert!(holds_retired_secret_store_types(version), "{version}");
+        }
+        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.74", "0.0.80", "garbage"] {
+            assert!(!holds_retired_secret_store_types(version), "{version}");
+        }
     }
 }

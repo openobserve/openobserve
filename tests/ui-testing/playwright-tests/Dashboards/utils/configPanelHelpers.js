@@ -6,7 +6,16 @@
 
 import * as crypto from "crypto";
 import { setupTestDashboard, deleteDashboard } from "./dashCreation.js";
-import { ingestionForMaps, ingestionForStateTimeline } from "./dashIngestion.js";
+import {
+  ingestionForMaps,
+  ingestionForStateTimeline,
+  ingestionForHostmap,
+  HOSTMAP_STREAM,
+  ingestionForTrellisYAxis,
+  TRELLIS_Y_AXIS_STREAM,
+  LOGS_PANEL_STREAM,
+  logsPanelStarterSql,
+} from "./dashIngestion.js";
 import testLogger from '../../utils/test-logger.js';
 
 // ---------------------------------------------------------------------------
@@ -111,12 +120,13 @@ async function buildPanel(page, pm, dashboardName, {
   breakdownField = null,
   xField = null,
   zField = null,
+  stream = "e2e_automate",
 }) {
   await setupTestDashboard(page, pm, dashboardName);
   await pm.dashboardCreate.addPanel();
   await pm.chartTypeSelector.selectChartType(chartType);
   await pm.chartTypeSelector.selectStreamType("logs");
-  await pm.chartTypeSelector.selectStream("e2e_automate");
+  await pm.chartTypeSelector.selectStream(stream);
   if (xField) {
     await pm.chartTypeSelector.searchAndAddField(xField, "x");
   }
@@ -167,6 +177,20 @@ export async function setupBarPanelWithBreakdownAndConfig(page, pm, dashboardNam
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Bar panel with breakdown and config ready", { dashboardName, panelName });
+}
+
+/** Bar panel counting rows per service, broken down by service, no trellis yet; config sidebar opened. */
+export async function setupTrellisYAxisPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForTrellisYAxis(page);
+  await buildPanel(page, pm, dashboardName, {
+    chartType: "bar",
+    panelName,
+    stream: TRELLIS_Y_AXIS_STREAM,
+    yField: "msg",
+    breakdownField: "service",
+  });
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Trellis Y-axis panel with config ready", { dashboardName, panelName });
 }
 
 /**
@@ -336,6 +360,25 @@ export async function setupStateTimelinePanelWithConfig(page, pm, dashboardName,
   testLogger.info("State timeline panel with config ready", { dashboardName, panelName });
 }
 
+/** SQL host map: one cell per host (max cpu), grouped by rack; config sidebar opened. */
+export async function setupHostmapPanelWithConfig(page, pm, dashboardName, panelName = "Test Panel") {
+  await ingestionForHostmap(page);
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("hostmap");
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream(HOSTMAP_STREAM);
+  // Host map takes one Value field, so the seeded count is replaced by the numeric cpu field.
+  await pm.chartTypeSelector.removeField("y_axis_1", "y");
+  await pm.chartTypeSelector.searchAndAddField("host", "x");
+  await pm.chartTypeSelector.searchAndAddField("cpu", "y");
+  await pm.chartTypeSelector.searchAndAddField("rack", "b");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Host map panel with config ready", { dashboardName, panelName });
+}
+
 /**
  * Distribution (histogram) panel over the raw values of a numeric field — config sidebar opened and ready.
  * The panel has no X axis; pass breakdownField to stack the buckets by that field's values.
@@ -353,6 +396,55 @@ export async function setupDistributionPanelWithConfig(page, pm, dashboardName, 
   });
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Distribution panel with config ready", { dashboardName, panelName, yField, breakdownField });
+}
+
+// The bar's histogram(_timestamp) X can survive the switch and Value seeds the first numeric column, so both are
+// cleared first. categoryField = null draws one box; valueField = null leaves Value empty for validation tests.
+export async function setupBoxplotPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+  valueField = "took",
+  categoryField = null,
+} = {}) {
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("boxplot");
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream("e2e_automate");
+  await pm.chartTypeSelector.removeFieldIfPresent("x_axis_1", "x");
+  await pm.chartTypeSelector.removeFieldIfPresent("y_axis_1", "y");
+  if (categoryField) {
+    await pm.chartTypeSelector.searchAndAddField(categoryField, "x");
+  }
+  if (valueField) {
+    await pm.chartTypeSelector.searchAndAddField(valueField, "y");
+  }
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Box plot panel with config ready", { dashboardName, panelName, valueField, categoryField });
+}
+
+// Logs panel with the config sidebar open. The stream is chosen before the type, because the starter query is
+// seeded from the stream selected when Logs is picked. sql = null keeps that starter; any other SQL replaces it.
+export async function setupLogsPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+  streamName = LOGS_PANEL_STREAM,
+  sql = null,
+} = {}) {
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectStreamType("logs");
+  await pm.chartTypeSelector.selectStream(streamName);
+  await pm.chartTypeSelector.selectChartType("logs");
+  await pm.chartTypeSelector.expectQueryEditorText(logsPanelStarterSql(streamName));
+  if (sql) {
+    await pm.chartTypeSelector.enterCustomSQL(sql);
+    await pm.chartTypeSelector.expectQueryEditorText(sql);
+  }
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Logs panel with config ready", { dashboardName, panelName, streamName, sql });
 }
 
 // Sunburst panel with the config sidebar open; Size keeps the seeded count. The editor opens as a bar and
@@ -399,6 +491,19 @@ export async function setupFunnelPanelWithConfig(page, pm, dashboardName, {
   await pm.dashboardPanelActions.applyDashboardBtn();
   await pm.dashboardPanelConfigs.openConfigPanel();
   testLogger.info("Funnel panel with config ready", { dashboardName, panelName, stageField });
+}
+
+// The alert list reads the alerts API and has no query, so no stream or field is picked.
+export async function setupAlertListPanelWithConfig(page, pm, dashboardName, {
+  panelName = "Test Panel",
+} = {}) {
+  await setupTestDashboard(page, pm, dashboardName);
+  await pm.dashboardCreate.addPanel();
+  await pm.chartTypeSelector.selectChartType("alert-list");
+  await pm.dashboardPanelActions.addPanelName(panelName);
+  await pm.dashboardPanelActions.applyDashboardBtn();
+  await pm.dashboardPanelConfigs.openConfigPanel();
+  testLogger.info("Alert list panel with config ready", { dashboardName, panelName });
 }
 
 /**

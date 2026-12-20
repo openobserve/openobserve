@@ -486,10 +486,12 @@ describe("incidents service", () => {
       vi.mocked(serviceStreamsApi.getSemanticGroups).mockResolvedValue({ data: groups } as any);
       vi.mocked(serviceStreamsApi.correlate).mockResolvedValue(located as any);
 
-      await incidents.getCorrelatedStreams("label-org", { id: "i-1", group_values } as any, gt, {
-        triggers: labels.map(firing),
-        window,
-      });
+      const result = await incidents.getCorrelatedStreams(
+        "label-org",
+        { id: "i-1", group_values } as any,
+        gt,
+        { triggers: labels.map(firing), window },
+      );
       vi.useRealTimers();
 
       expect(serviceStreamsApi.correlate).toHaveBeenCalledWith("label-org", {
@@ -500,23 +502,44 @@ describe("incidents service", () => {
         resolve_from_source: true,
         start_time: window.startTime,
         end_time: end,
+        check_data: true,
+        incident_id: "i-1",
       });
+      // The dashboard compares it with its own range, which is the window, not the clamped end.
+      expect(result.servedTimeRange).toEqual(window);
     });
 
-    it("returns the no-dimensions reason without calling correlate when nothing locates the incident", async () => {
-      vi.mocked(serviceStreamsApi.getSemanticGroups).mockResolvedValue({ data: groups } as any);
+    it.each([
+      { answer: null, reason: "no_service_dimensions", metrics: [] },
+      {
+        answer: {
+          service_name: "",
+          related_streams: { logs: [], traces: [], metrics: [{ stream_name: "up", alerts: [{}] }] },
+        },
+        reason: undefined,
+        metrics: ["up"],
+      },
+    ])(
+      "asks only for alert streams when nothing locates the incident (reason $reason)",
+      async ({ answer, reason, metrics }) => {
+        vi.mocked(serviceStreamsApi.getSemanticGroups).mockResolvedValue({ data: groups } as any);
+        vi.mocked(serviceStreamsApi.correlate).mockResolvedValue({ data: answer } as any);
 
-      const result = await incidents.getCorrelatedStreams(
-        "label-org",
-        { id: "i-2", group_values: {} } as any,
-        gt,
-        { triggers: [firing({ __name__: "up" }), { labels: null } as any], window },
-      );
+        const result = await incidents.getCorrelatedStreams(
+          "label-org",
+          { id: "i-2", group_values: {} } as any,
+          gt,
+          { triggers: [firing({ __name__: "up" }), { labels: null } as any], window },
+        );
 
-      expect(serviceStreamsApi.correlate).not.toHaveBeenCalled();
-      expect(result.emptyReason).toBe("no_service_dimensions");
-      expect(result.correlationData).toBeNull();
-    });
+        expect(serviceStreamsApi.correlate).toHaveBeenCalledWith(
+          "label-org",
+          expect.objectContaining({ available_dimensions: {}, incident_id: "i-2" }),
+        );
+        expect(result.emptyReason).toBe(reason);
+        expect(result.metricStreams.map((s: any) => s.stream_name)).toEqual(metrics);
+      },
+    );
 
     it("correlates an incident keyed only by its service when the location leaves the service out", async () => {
       vi.mocked(serviceStreamsApi.getSemanticGroups).mockResolvedValue({ data: groups } as any);
@@ -569,6 +592,8 @@ describe("incidents service", () => {
         resolve_from_source: true,
         start_time: noFirings.window.startTime,
         end_time: noFirings.window.endTime,
+        check_data: true,
+        incident_id: mockIncident.id,
       });
       expect(result.serviceName).toBe(row.service_name);
       expect(result.displayServiceName).toBe(row.display_name);
@@ -616,6 +641,8 @@ describe("incidents service", () => {
         resolve_from_source: true,
         start_time: noFirings.window.startTime,
         end_time: noFirings.window.endTime,
+        check_data: true,
+        incident_id: mockIncident.id,
       });
 
       expect(result.serviceName).toBe("api-gateway");
@@ -653,6 +680,8 @@ describe("incidents service", () => {
         resolve_from_source: true,
         start_time: noFirings.window.startTime,
         end_time: noFirings.window.endTime,
+        check_data: true,
+        incident_id: mockIncident.id,
       });
     });
 
@@ -685,6 +714,8 @@ describe("incidents service", () => {
         resolve_from_source: true,
         start_time: noFirings.window.startTime,
         end_time: noFirings.window.endTime,
+        check_data: true,
+        incident_id: mockIncident.id,
       });
     });
   });

@@ -15,6 +15,8 @@
 
 pub mod http;
 pub mod jwt;
+#[cfg(all(feature = "enterprise", any(test, feature = "test-utils")))]
+pub mod jwt_test_keys;
 pub mod redirect_response;
 pub mod ssrf_guard;
 

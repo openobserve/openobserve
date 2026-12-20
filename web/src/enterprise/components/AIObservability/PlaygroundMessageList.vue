@@ -32,18 +32,19 @@
         aria-hidden="true"
         class="text-text-secondary w-3 shrink-0 self-center opacity-0 transition-opacity duration-150"
         :class="canMove(index) ? 'cursor-grab group-hover:opacity-50 hover:opacity-100' : ''"
-        :title="t('aiObservability.playground.dragMessage')"
         :data-test="`ai-playground-message-drag-${message.id}`"
         @mousedown="canMove(index) && armDrag(message.id)"
-      />
+      >
+        <OTooltip :content="t('aiObservability.playground.dragMessage')" />
+      </OIcon>
 
       <!-- Fixed width, not shrink-to-fit: "Assistant" is wider than "User", so
            a badge sized to its own text starts every field at a different x and
            the column of inputs reads as ragged. -->
-      <button
+      <OButton
         v-if="canRetype(message)"
-        type="button"
-        class="flex w-20 shrink-0 cursor-pointer self-center"
+        variant="cell"
+        class="w-20! shrink-0 self-center"
         :data-test="`ai-playground-message-role-${message.id}`"
         @click="emit('set-role', message.id, nextRoleAfter(message.role))"
       >
@@ -56,7 +57,7 @@
           :data-test="`ai-playground-message-badge-${message.id}`"
         />
         <OTooltip side="top" :content="t('aiObservability.playground.changeRole')" />
-      </button>
+      </OButton>
       <!-- The system frame and a message carried in from a trace keep their
            role: one is not a turn, and retyping the other would misrepresent
            what the model actually saw. -->
@@ -78,9 +79,9 @@
       <div
         v-if="message.readonly"
         class="text-text-secondary min-w-0 flex-1 py-0.5 font-mono text-xs leading-relaxed wrap-break-word whitespace-pre-wrap"
-        :title="t('aiObservability.playground.readonlyMessage')"
       >
         {{ message.content }}
+        <OTooltip :content="t('aiObservability.playground.readonlyMessage')" />
       </div>
       <div
         v-if="!message.readonly"
@@ -162,37 +163,42 @@
         icon-left="close"
         class="mt-0.5"
         :disabled="message.role === 'system'"
-        :title="
-          message.role === 'system'
-            ? t('aiObservability.playground.systemMessageFixed')
-            : t('aiObservability.playground.removeMessage')
-        "
+        focusable-unavailable
+        :aria-label="t('aiObservability.playground.removeMessage')"
         :data-test="`ai-playground-message-remove-${message.id}`"
         @click="message.role !== 'system' && emit('remove', message.id)"
-      />
+      >
+        <OTooltip
+          :content="
+            message.role === 'system'
+              ? t('aiObservability.playground.systemMessageFixed')
+              : t('aiObservability.playground.removeMessage')
+          "
+        />
+      </OButton>
     </div>
 
     <!-- One control, not one per role: the common case is continuing the
          conversation, and the role that continues it is derivable. The chevron
          is there for the times it is not. -->
-    <div class="inline-flex items-stretch self-start [&_button:focus-visible]:z-1">
+    <OButtonGroup class="self-start">
       <OButton
         variant="outline"
         size="xs"
         icon-left="add"
-        class="rounded-s-default! rounded-e-none!"
-        :title="t('aiObservability.playground.addMessageAs', { role: roleLabel(nextRole) })"
         data-test="ai-playground-add-message"
         @click="emit('add', nextRole)"
       >
         {{ t("aiObservability.playground.addMessage") }}
+        <OTooltip
+          :content="t('aiObservability.playground.addMessageAs', { role: roleLabel(nextRole) })"
+        />
       </OButton>
       <ODropdown align="start" side="bottom">
         <template #trigger>
           <OButton
             variant="outline"
             size="icon-xs-sq"
-            class="rounded-e-default! rounded-s-none! border-s-0"
             :aria-label="t('aiObservability.playground.addMessageChoose')"
             data-test="ai-playground-add-message-menu"
           >
@@ -208,13 +214,14 @@
           {{ roleLabel(role) }}
         </ODropdownItem>
       </ODropdown>
-    </div>
+    </OButtonGroup>
   </div>
 </template>
 
 <script setup lang="ts">
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";

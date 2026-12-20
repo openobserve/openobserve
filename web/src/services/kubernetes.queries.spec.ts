@@ -18,7 +18,7 @@ import searchService from "./search";
 import { k8sInstantQuery, k8sSqlQuery } from "./kubernetes.queries";
 import { k8sKeys } from "./kubernetes.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
-import { queryClient } from "@/composables/query/queryClient";
+import { queryClient, shouldRetryQuery } from "@/composables/query/queryClient";
 
 const stream = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -139,6 +139,24 @@ describe("kubernetes queries", () => {
         handlers.error(req, { content: { message: "denied", code: 403 } }),
       );
       await expect(run()).rejects.toMatchObject({ message: "denied", status: 403 });
+    });
+
+    it("rejects a permission-service outage with an error the query client does not retry", async () => {
+      stream.fetch.mockImplementation(async (req: any, handlers: any) =>
+        handlers.error(req, {
+          content: { message: "down", status: 503, error_code: "authz_unavailable" },
+        }),
+      );
+      const err: any = await run().catch((e) => e);
+      expect(err).toMatchObject({ message: "down", status: 503 });
+      expect(shouldRetryQuery(0, err)).toBe(false);
+    });
+
+    it("leaves any other stream failure to the query client's retry", async () => {
+      stream.fetch.mockImplementation(async (req: any, handlers: any) =>
+        handlers.error(req, { content: { message: "busy", status: 503 } }),
+      );
+      expect(shouldRetryQuery(0, await run().catch((e) => e))).toBe(true);
     });
 
     it("rejects with a null status when the error carries none", async () => {

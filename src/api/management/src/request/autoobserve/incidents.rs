@@ -57,7 +57,7 @@ pub struct IncidentsQuery {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List incidents AutoObserve opened", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List incidents AutoObserve opened", "category": "autoobserve"}))
     )
 )]
 pub async fn list_incidents(
@@ -82,8 +82,14 @@ pub async fn list_incidents(
             let viewer = WebViewer {
                 user_id: user.user_id,
             };
-            // Context is an addition to the list, so a failed read serves the list without it.
+            // Context is an addition: only an OpenFGA outage fails the list, never narrowing it.
             if let Err(e) = incidents::attach_context(&org_id, &mut body.items, &viewer).await {
+                if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        outage,
+                    );
+                }
                 log::warn!("[autoobserve] reading the incident context of {org_id} failed: {e}");
             }
             MetaHttpResponse::json(body)

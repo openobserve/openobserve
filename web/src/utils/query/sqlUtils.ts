@@ -1,4 +1,5 @@
-import { splitQuotedString, escapeSingleQuotes } from "@/utils/zincutils";
+import { splitQuotedString } from "@/utils/zincutils";
+import { escapeSqlLiteral, sqlLiteralTerms } from "@/utils/queryUtils";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 
 const EXPLAIN_HEAD = /^EXPLAIN\s+(?:ANALYZE|VERBOSE|FORMAT|SELECT|WITH)\b/i;
@@ -87,10 +88,43 @@ const importSqlParser = async () => {
   return parserImportPromise;
 };
 
+const LABEL_BASE_QUERY = "select * from 'default'";
+
+/** A node-sql-parser AST node; only the keys this file reads or sets are named. */
+interface SqlAstNode {
+  where?: SqlAstNode | null;
+  parentheses?: boolean;
+  [key: string]: unknown;
+}
+
+// Sets `where` on the query, ANDed after a WHERE it already has.
+const withWhereClause = (originalQuery: string, where: SqlAstNode) => {
+  const astOfOriginalQuery: SqlAstNode = parser.astify(originalQuery);
+  const newAst = {
+    ...astOfOriginalQuery,
+    where: astOfOriginalQuery.where
+      ? {
+          type: "binary_expr",
+          operator: "AND",
+          left: {
+            ...astOfOriginalQuery.where,
+            parentheses: true,
+          },
+          right: {
+            ...where,
+            parentheses: true,
+          },
+        }
+      : where,
+  };
+  const sql = parser.sqlify(newAst);
+  return sql.replace(/`/g, '"');
+};
+
 export const addLabelsToSQlQuery = async (originalQuery: any, labels: any) => {
   await importSqlParser();
 
-  let dummyQuery = "select * from 'default'";
+  let dummyQuery = LABEL_BASE_QUERY;
 
   for (let i = 0; i < labels.length; i++) {
     const label = labels[i];
@@ -98,40 +132,52 @@ export const addLabelsToSQlQuery = async (originalQuery: any, labels: any) => {
   }
 
   try {
-    const astOfOriginalQuery: any = parser.astify(originalQuery);
-    const astOfDummy: any = parser.astify(dummyQuery);
-
-    // if ast already has a where clause
-    if (astOfOriginalQuery.where) {
-      const newWhereClause = {
-        type: "binary_expr",
-        operator: "AND",
-        left: {
-          ...astOfOriginalQuery.where,
-          parentheses: true,
-        },
-        right: {
-          ...astOfDummy.where,
-          parentheses: true,
-        },
-      };
-      const newAst = {
-        ...astOfOriginalQuery,
-        where: newWhereClause,
-      };
-      const sql = parser.sqlify(newAst);
-      const quotedSql = sql.replace(/`/g, '"');
-      return quotedSql;
-    } else {
-      const newAst = {
-        ...astOfOriginalQuery,
-        where: astOfDummy.where,
-      };
-      const sql = parser.sqlify(newAst);
-      const quotedSql = sql.replace(/`/g, '"');
-      return quotedSql;
-    }
+    return withWhereClause(originalQuery, parser.astify(dummyQuery).where);
   } catch (error: any) {
+    console.error("There was an error generating query:", error);
+  }
+};
+
+/** A filter row as `addLabelsToSQlQuery` takes it; `logicalOperator` joins it to the item before it. */
+export interface SqlLabel {
+  name?: string;
+  operator?: string;
+  value?: string | string[];
+  logicalOperator?: string;
+}
+
+export interface SqlLabelGroup {
+  logicalOperator?: string;
+  conditions: (SqlLabel | SqlLabelGroup)[];
+}
+
+const isLabelGroup = (item: SqlLabel | SqlLabelGroup): item is SqlLabelGroup =>
+  Array.isArray((item as SqlLabelGroup).conditions);
+
+// Joined left to right without parentheses, like the panel builder's joinConditions text, so AND binds tighter than OR.
+const labelGroupWhere = async (group: SqlLabelGroup): Promise<SqlAstNode | null> => {
+  let where: SqlAstNode | null = null;
+  for (const item of group.conditions) {
+    const node: SqlAstNode | null = isLabelGroup(item)
+      ? await labelGroupWhere(item)
+      : parser.astify(
+          await addLabelToSQlQuery(LABEL_BASE_QUERY, item.name, item.value, item.operator),
+        ).where;
+    if (!node) continue;
+    if (isLabelGroup(item)) node.parentheses = true;
+    const operator = item.logicalOperator === "OR" ? "OR" : "AND";
+    where = where ? { type: "binary_expr", operator, left: where, right: node } : node;
+  }
+  return where;
+};
+
+/** As `addLabelsToSQlQuery`, for an AND/OR tree; each row renders exactly as it does there. */
+export const addLabelGroupToSQlQuery = async (originalQuery: string, group: SqlLabelGroup) => {
+  await importSqlParser();
+  try {
+    const where = await labelGroupWhere(group);
+    return where ? withWhereClause(originalQuery, where) : originalQuery;
+  } catch (error) {
     console.error("There was an error generating query:", error);
   }
 };
@@ -147,11 +193,29 @@ const formatValue = (value: any): string | null => {
   if (value?.length > 1 && value.startsWith("'") && value.endsWith("'")) {
     tempValue = value.substring(1, value.length - 1);
   }
-  // escape any single quotes in the value
-  tempValue = escapeSingleQuotes(tempValue);
+  tempValue = escapeSqlLiteral(String(tempValue));
   // add double quotes around the value
   tempValue = `'${tempValue}'`;
   return tempValue;
+};
+
+const chr92Node = (): SqlAstNode => ({
+  type: "function",
+  name: { name: [{ type: "default", value: "chr" }] },
+  args: { type: "expr_list", value: [{ type: "number", value: 92 }] },
+});
+
+// The parser rejects `LIKE 'a' || 'b'`, so a pattern written in pieces goes in parentheses, as sqlStringExpr writes it.
+const likePatternNode = (pattern: string): SqlAstNode => {
+  const terms = sqlLiteralTerms(pattern);
+  if (terms.length < 2) return { type: "string", value: escapeSqlLiteral(pattern) };
+  const nodes = terms.map((term) =>
+    term === "chr(92)" ? chr92Node() : { type: "string", value: term.slice(1, -1) },
+  );
+  return {
+    ...nodes.reduce((left, right) => ({ type: "binary_expr", operator: "||", left, right })),
+    parentheses: true,
+  };
 };
 
 export const addLabelToSQlQuery = async (
@@ -175,6 +239,7 @@ export const addLabelToSQlQuery = async (
   } else if (operator === "re_not_match") {
     condition = `re_not_match(${label}, ${formatValue(value)})`;
   } else {
+    let pattern: SqlAstNode | undefined;
     switch (operator) {
       // case "Contains":
       //   operator = "LIKE";
@@ -182,15 +247,15 @@ export const addLabelToSQlQuery = async (
       //   break;
       case "Not Contains":
         operator = "NOT LIKE";
-        value = "%" + escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`%${value}%`);
         break;
       case "Starts With":
         operator = "LIKE";
-        value = escapeSingleQuotes(value) + "%";
+        pattern = likePatternNode(`${value}%`);
         break;
       case "Ends With":
         operator = "LIKE";
-        value = "%" + escapeSingleQuotes(value);
+        pattern = likePatternNode(`%${value}`);
         break;
       case "Is Null":
         operator = "IS NULL";
@@ -201,17 +266,17 @@ export const addLabelToSQlQuery = async (
       case "IN":
         operator = "IN";
         // add brackets if not present in "IN" conditions
-        value = splitQuotedString(value).map((it: any) => ({
+        value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "NOT IN":
         operator = "NOT IN";
         // add brackets if not present in "NOT IN" conditions
-        value = splitQuotedString(value).map((it: any) => ({
+        value = (Array.isArray(value) ? value : splitQuotedString(value)).map((it: string) => ({
           type: "single_quote_string",
-          value: escapeSingleQuotes(it),
+          value: it == null ? it : escapeSqlLiteral(String(it)),
         }));
         break;
       case "=":
@@ -226,8 +291,7 @@ export const addLabelToSQlQuery = async (
           value && value.length > 1 && value.startsWith("'") && value.endsWith("'")
             ? value.substring(1, value.length - 1)
             : value;
-        // escape single quotes by doubling them
-        value = escapeSingleQuotes(value);
+        value = value == null ? value : escapeSqlLiteral(String(value));
         break;
     }
 
@@ -254,7 +318,7 @@ export const addLabelToSQlQuery = async (
               table: null,
               column: label,
             },
-            right: {
+            right: pattern ?? {
               type: operator === "IN" || operator === "NOT IN" ? "expr_list" : "string",
               value: value,
             },
@@ -367,6 +431,55 @@ function reconstructCaseExpression(caseExpr: any, sqlParser: any): string {
   } catch (e) {
     return "";
   }
+}
+
+interface GroupByKey {
+  type?: string;
+  value?: unknown;
+  column?: string | { expr?: { value?: unknown } };
+}
+
+interface SelectedField {
+  column: string;
+  alias: string;
+  aggregationFunction: string | null;
+}
+
+const TIME_BUCKET_FUNCTIONS = new Set([
+  "histogram",
+  "date_bin",
+  "date_bin_gapfill",
+  "date_trunc",
+  "time_bucket",
+]);
+
+/** Whether a SELECT column is the timestamp or a time bucket of it, which groups by time rather than by an entity. */
+export const isTimeField = (field: SelectedField, timestampColumn: string): boolean =>
+  field.aggregationFunction === null
+    ? field.column === timestampColumn
+    : TIME_BUCKET_FUNCTIONS.has(field.aggregationFunction);
+
+/** The SELECT names of a parsed query's GROUP BY keys, in GROUP BY order; keys no SELECT column carries are dropped. */
+export function extractGroupByAliases(
+  parsedAst: { groupby?: GroupByKey[] | { columns?: GroupByKey[] | null } | null } | null,
+  fields: SelectedField[],
+): string[] {
+  const groupBy = parsedAst?.groupby;
+  const keys = (Array.isArray(groupBy) ? groupBy : groupBy?.columns) ?? [];
+  const aliases: string[] = [];
+  keys.forEach((key) => {
+    let field: SelectedField | undefined;
+    if (key?.type === "number" && typeof key.value === "number") {
+      field = fields[key.value - 1];
+    } else if (key?.type === "column_ref") {
+      const name = typeof key.column === "string" ? key.column : key.column?.expr?.value;
+      field =
+        fields.find((it) => it.alias === name) ??
+        fields.find((it) => it.column === name && it.aggregationFunction === null);
+    }
+    if (field?.alias && !aliases.includes(field.alias)) aliases.push(field.alias);
+  });
+  return aliases;
 }
 
 // Function to extract field names, aliases, aggregation functions, and stream aliases

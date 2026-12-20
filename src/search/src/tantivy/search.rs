@@ -29,9 +29,9 @@ use config::{
     },
 };
 use tantivy::{
-    DocId, Score, Searcher,
+    DocId, DocSet, Score, Searcher, TERMINATED,
     collector::{Count, TopDocs},
-    query::Query,
+    query::{EnableScoring, Query},
 };
 
 use crate::index::IndexCondition;
@@ -39,48 +39,30 @@ use crate::index::IndexCondition;
 #[derive(Debug, Clone)]
 pub enum TantivyResult {
     RowIds(Vec<u32>),
-    RowIdsSelection {
-        row_ids: Arc<BooleanBuffer>, // per-row match bitmap, length num_rows
-        row_group_size: Option<u32>,
-    },
-    SelectCandidates {
-        candidates: Arc<Vec<(i64, u32)>>, //(_timestamp, doc_id) pairs
-        row_group_size: Option<u32>,
-    },
-    NoMatch, // the file should be excluded without building a bitmap
-    Skipped {
-        percent: usize, // skipped tantivy search, with the percentage
-    },
-    Count(usize),                            // simple count optimization
-    Histogram(Vec<u64>),                     // simple histogram optimization
+    RowIdsSelection(Arc<BooleanBuffer>), // per-row match bitmap, length num_rows
+    SelectCandidates(Arc<Vec<(i64, u32)>>), //(_timestamp, doc_id) pairs
+    NoMatch,                             // the file should be excluded without building a bitmap
+    Count(usize),                        // simple count optimization
+    Histogram(Vec<u64>),                 // simple histogram optimization
     MultiHistogram(Vec<(i64, String, u64)>), // multi histogram optimization (with breakdown)
-    TopN(Vec<(Vec<String>, u64)>),           // group by top n optimization (1..=4 fields)
-    Distinct(HashSet<String>),               // simple distinct optimization
+    TopN(Vec<(Vec<String>, u64)>),       // group by top n optimization (1..=4 fields)
+    Distinct(HashSet<String>),           // simple distinct optimization
 }
 
 impl TantivyResult {
-    // used for skip tantivy search
-    pub fn percent(&self) -> usize {
-        match self {
-            Self::Skipped { percent } => *percent,
-            _ => 0,
-        }
-    }
-
     pub fn get_memory_size(&self) -> usize {
         match self {
             Self::RowIds(row_ids) => {
                 row_ids.capacity() * std::mem::size_of::<u32>() + std::mem::size_of::<Vec<u32>>()
             }
-            Self::RowIdsSelection { row_ids, .. } => {
+            Self::RowIdsSelection(row_ids) => {
                 row_ids.inner().len() + std::mem::size_of::<BooleanBuffer>()
             }
-            Self::SelectCandidates { candidates, .. } => {
+            Self::SelectCandidates(candidates) => {
                 candidates.capacity() * std::mem::size_of::<(i64, u32)>()
                     + std::mem::size_of::<Vec<(i64, u32)>>()
             }
             Self::NoMatch => 0,
-            Self::Skipped { .. } => std::mem::size_of::<usize>(),
             Self::Count(_) => std::mem::size_of::<usize>(),
             Self::Histogram(histogram) => {
                 histogram.capacity() * std::mem::size_of::<u64>() + std::mem::size_of::<Vec<u64>>()
@@ -125,49 +107,54 @@ impl TantivyResult {
         limit: usize,
         ascend: bool,
     ) -> anyhow::Result<Self> {
-        let res = searcher.search(
-            &query,
-            &TopDocs::with_limit(limit).tweak_score(
-                move |_segment_reader: &tantivy::SegmentReader| {
-                    move |doc_id: DocId, _original_score: Score| {
-                        if ascend {
-                            doc_id as i64
-                        } else {
-                            -(doc_id as i64)
-                        }
-                    }
-                },
-            ),
-        )?;
+        // Each file holds one immutable segment without deletes, ordered newest first.
+        let segment = searcher.segment_reader(0);
+        let doc_ids = if ascend {
+            searcher
+                .search(
+                    &query,
+                    &TopDocs::with_limit(limit).tweak_score(
+                        move |_segment_reader: &tantivy::SegmentReader| {
+                            move |doc_id: DocId, _original_score: Score| doc_id as i64
+                        },
+                    ),
+                )?
+                .into_iter()
+                .map(|(_, doc)| doc.doc_id)
+                .collect()
+        } else {
+            let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
+            let mut scorer = weight.scorer(segment, 1.0)?;
+            let mut ids = Vec::new();
+            while scorer.doc() != TERMINATED {
+                ids.push(scorer.doc());
+                if ids.len() == limit {
+                    break;
+                }
+                scorer.advance();
+            }
+            ids
+        };
 
-        if res.is_empty() {
-            return Ok(Self::SelectCandidates {
-                candidates: Arc::new(Vec::new()),
-                row_group_size: None,
-            });
+        if doc_ids.is_empty() {
+            return Ok(Self::SelectCandidates(Arc::new(Vec::new())));
         }
 
         // every index file stores _timestamp as a single-valued fast field,
         // one value per doc_id; the caller enforces a single segment
-        let ts_col = searcher.segment_readers()[0]
-            .fast_fields()
-            .i64(TIMESTAMP_COL_NAME)?;
-        let candidates = res
+        let ts_col = segment.fast_fields().i64(TIMESTAMP_COL_NAME)?;
+        let candidates = doc_ids
             .into_iter()
-            .map(|(_, doc)| {
-                let ts = ts_col.first(doc.doc_id).ok_or_else(|| {
+            .map(|doc_id| {
+                let ts = ts_col.first(doc_id).ok_or_else(|| {
                     anyhow::anyhow!(
-                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {}",
-                        doc.doc_id
+                        "missing {TIMESTAMP_COL_NAME} fast-field value for doc_id {doc_id}"
                     )
                 })?;
-                Ok((ts, doc.doc_id))
+                Ok((ts, doc_id))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(Self::SelectCandidates {
-            candidates: Arc::new(candidates),
-            row_group_size: None,
-        })
+        Ok(Self::SelectCandidates(Arc::new(candidates)))
     }
 
     pub fn handle_simple_count(searcher: &Searcher, query: Box<dyn Query>) -> anyhow::Result<Self> {
@@ -373,14 +360,10 @@ mod tests {
         )
         .unwrap();
         match result {
-            TantivyResult::SelectCandidates {
-                candidates,
-                row_group_size,
-            } => {
+            TantivyResult::SelectCandidates(candidates) => {
                 let mut candidates = (*candidates).clone();
                 candidates.sort_unstable();
                 assert_eq!(candidates, vec![(90, 1), (100, 0)]);
-                assert_eq!(row_group_size, None);
             }
             other => panic!("expected SelectCandidates, got {other:?}"),
         }
@@ -394,12 +377,49 @@ mod tests {
         )
         .unwrap();
         match result {
-            TantivyResult::SelectCandidates { candidates, .. } => {
+            TantivyResult::SelectCandidates(candidates) => {
                 let mut candidates = (*candidates).clone();
                 candidates.sort_unstable();
                 assert_eq!(candidates, vec![(70, 3), (80, 2)]);
             }
             other => panic!("expected SelectCandidates, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_handle_simple_select_limits_term_matches_in_timestamp_order() {
+        let mut schema = tantivy::schema::SchemaBuilder::new();
+        let ts_field = schema.add_i64_field(TIMESTAMP_COL_NAME, tantivy::schema::FAST);
+        let svc_field = schema.add_text_field("svc", tantivy::schema::STRING);
+        let index = tantivy::index::Index::create_in_ram(schema.build());
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for (ts, svc) in [
+            (100i64, "web"),
+            (90, "api"),
+            (80, "web"),
+            (70, "api"),
+            (60, "web"),
+            (50, "api"),
+            (40, "web"),
+        ] {
+            writer
+                .add_document(tantivy::doc!(ts_field => ts, svc_field => svc))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+
+        for (ascend, expected) in [(false, [(90, 1), (70, 3)]), (true, [(50, 5), (70, 3)])] {
+            let query = tantivy::query::TermQuery::new(
+                tantivy::Term::from_field_text(svc_field, "api"),
+                tantivy::schema::IndexRecordOption::Basic,
+            );
+            let result =
+                TantivyResult::handle_simple_select(&searcher, Box::new(query), 2, ascend).unwrap();
+            let TantivyResult::SelectCandidates(candidates) = result else {
+                panic!("expected candidates, got {result:?}");
+            };
+            assert_eq!(candidates.as_slice(), expected, "ascend={ascend}");
         }
     }
 
@@ -420,7 +440,7 @@ mod tests {
         writer.commit().unwrap();
         let searcher = index.reader().unwrap().searcher();
 
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::All());
         let result =
             TantivyResult::handle_simple_distinct(&searcher, &condition, "svc", 10, true).unwrap();
@@ -461,23 +481,8 @@ mod tests {
 
     #[test]
     fn test_select_candidates_memory_size() {
-        let result = TantivyResult::SelectCandidates {
-            candidates: Arc::new(vec![(100i64, 1u32), (99, 2)]),
-            row_group_size: None,
-        };
+        let result = TantivyResult::SelectCandidates(Arc::new(vec![(100i64, 1u32), (99, 2)]));
         assert!(result.get_memory_size() >= 2 * std::mem::size_of::<(i64, u32)>());
-    }
-
-    #[test]
-    fn test_tantivy_result_percent() {
-        let result = TantivyResult::Skipped { percent: 75 };
-        assert_eq!(result.percent(), 75);
-
-        let result = TantivyResult::RowIds(Vec::new());
-        assert_eq!(result.percent(), 0);
-
-        let result = TantivyResult::Count(100);
-        assert_eq!(result.percent(), 0);
     }
 
     #[test]
@@ -532,10 +537,7 @@ mod tests {
     #[test]
     fn test_memory_size_edge_cases() {
         // Test with empty collections
-        let result = TantivyResult::RowIdsSelection {
-            row_ids: Arc::new(BooleanBuffer::new_unset(0)),
-            row_group_size: None,
-        };
+        let result = TantivyResult::RowIdsSelection(Arc::new(BooleanBuffer::new_unset(0)));
         let memory_size = result.get_memory_size();
         assert_eq!(memory_size, std::mem::size_of::<BooleanBuffer>());
 

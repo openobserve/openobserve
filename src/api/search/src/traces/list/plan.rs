@@ -17,12 +17,13 @@ use arrow_schema::Schema;
 use config::{
     TIMESTAMP_COL_NAME, get_config,
     meta::{
-        search::{Query, Request, SearchEventType},
+        search::{Request, SearchEventType},
         service_identity::O2_SERVICE_VERSION,
     },
     utils::time::now_micros,
 };
 use hashbrown::HashMap;
+use search_service::input::CacheMode;
 
 use super::{
     query::{
@@ -50,23 +51,20 @@ pub struct TraceListPlan {
 
 impl TraceListPlan {
     pub fn request(&self, stream_name: &str) -> Request {
-        Request {
-            query: Query {
-                sql: self.sql(stream_name),
-                from: self.options.from,
-                size: self.options.size,
-                start_time: self.options.range.0,
-                end_time: self.options.range.1,
-                ..Default::default()
-            },
-            timeout: self.options.timeout,
-            use_cache: self.options.use_cache,
-            search_type: match self.mode {
-                TraceListMode::Complete => None,
-                TraceListMode::Streaming => Some(SearchEventType::UI),
-            },
-            ..Default::default()
-        }
+        let search_type = match self.mode {
+            TraceListMode::Complete => None,
+            TraceListMode::Streaming => Some(SearchEventType::UI),
+        };
+
+        Request::new(
+            self.sql(stream_name),
+            self.options.range.0,
+            self.options.range.1,
+        )
+        .with_from(self.options.from)
+        .with_size(self.options.size)
+        .with_timeout(self.options.timeout)
+        .with_search_type(search_type)
     }
 
     /// Re-aggregates the selected traces over all their spans in `range`, without the filter.
@@ -142,7 +140,7 @@ pub struct TraceListOptions {
     pub size: i64,
     pub range: (i64, i64),
     timeout: i64,
-    pub use_cache: bool,
+    pub cache: CacheMode,
     pub range_error: String,
 }
 
@@ -180,7 +178,7 @@ impl TraceListOptions {
             timeout: query
                 .get("timeout")
                 .map_or(0, |v| v.parse::<i64>().unwrap_or(0)),
-            use_cache: get_use_cache_from_request(query),
+            cache: CacheMode::from_flags(get_use_cache_from_request(query), false),
             range_error: String::new(),
         };
         let trace_time = query
@@ -276,7 +274,8 @@ impl TraceSort {
             "zo_sql_timestamp"
         };
         let order = if self.ascending { "ASC" } else { "DESC" };
-        format!("{field} {order}")
+        // trace_id is unique after GROUP BY, so every page's LIMIT cuts equal keys the same way.
+        format!("{field} {order}, trace_id ASC")
     }
 
     // A crossing trace reaches the candidate (longest span or local range) in one partition.
@@ -292,11 +291,14 @@ impl TraceSort {
                 hit.start_time
             }
         };
-        if self.ascending {
-            hits.sort_by_key(key);
-        } else {
-            hits.sort_by_key(|hit| std::cmp::Reverse(key(hit)));
-        }
+        hits.sort_by(|a, b| {
+            let order = if self.ascending {
+                key(a).cmp(&key(b))
+            } else {
+                key(b).cmp(&key(a))
+            };
+            order.then_with(|| a.trace_id.cmp(&b.trace_id))
+        });
     }
 }
 
@@ -339,11 +341,13 @@ impl TraceColumns {
         } else {
             ("null", "null")
         };
+        // count(DISTINCT) on strings keeps a hash set per trace and OOMs a long duration sort;
+        // approx_distinct keeps a few hashes per trace.
         format!(
             "count(*) AS span_count, \
              sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
              max(duration) AS max_duration, \
-             count(DISTINCT {service_key}) AS service_count, \
+             approx_distinct({service_key}) AS service_count, \
              {root_service} AS root_service_name, \
              {root_operation} AS root_operation_name, \
              first_value(service_name ORDER BY {TIMESTAMP_COL_NAME} ASC, end_time DESC) AS first_service_name, \
@@ -378,6 +382,15 @@ pub fn validate_filter(filter: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field};
+    use datafusion::{
+        arrow::{
+            array::{ArrayRef, Int64Array, StringArray},
+            record_batch::RecordBatch,
+            util::display::array_value_to_string,
+        },
+        datasource::MemTable,
+        prelude::SessionContext,
+    };
 
     use super::*;
 
@@ -479,12 +492,12 @@ mod tests {
             };
             let sql = plan.sql("trace\" stream");
             assert!(sql.contains(
-                "count(DISTINCT COALESCE(infer_service_name, service_name)) AS service_count"
+                "approx_distinct(COALESCE(infer_service_name, service_name)) AS service_count"
             ));
             assert!(
                 sql.contains("reference_parent_span_id IS NULL OR reference_parent_span_id = ''")
             );
-            assert!(sql.ends_with("FROM \"trace\"\" stream\" WHERE service_name = 'api' OR span_status = 'ERROR' GROUP BY trace_id ORDER BY zo_sql_duration ASC"));
+            assert!(sql.ends_with("FROM \"trace\"\" stream\" WHERE service_name = 'api' OR span_status = 'ERROR' GROUP BY trace_id ORDER BY zo_sql_duration ASC, trace_id ASC"));
         }
     }
 
@@ -568,11 +581,17 @@ mod tests {
             (
                 "desc",
                 [
-                    "zo_sql_duration DESC",
+                    "zo_sql_duration DESC, trace_id ASC",
                     "zo_sql_candidate DESC, trace_id ASC",
                 ],
             ),
-            ("asc", ["zo_sql_duration ASC", "zo_sql_duration ASC"]),
+            (
+                "asc",
+                [
+                    "zo_sql_duration ASC, trace_id ASC",
+                    "zo_sql_duration ASC, trace_id ASC",
+                ],
+            ),
         ] {
             let mut query = query();
             query.insert("sort_by".to_string(), "duration".to_string());
@@ -618,7 +637,10 @@ mod tests {
         query.insert("sort_by".to_string(), "start_time".to_string());
         let sort = TraceSort::parse(&query).unwrap();
         assert!(!sort.ranks_by_candidate(TraceListMode::Streaming));
-        assert_eq!(sort.sql(TraceListMode::Streaming), "zo_sql_timestamp DESC");
+        assert_eq!(
+            sort.sql(TraceListMode::Streaming),
+            "zo_sql_timestamp DESC, trace_id ASC"
+        );
     }
 
     #[test]
@@ -706,16 +728,6 @@ mod tests {
     async fn root_version_comes_from_the_span_that_names_the_root_service() {
         use std::sync::Arc;
 
-        use datafusion::{
-            arrow::{
-                array::{ArrayRef, Int64Array, StringArray},
-                record_batch::RecordBatch,
-                util::display::array_value_to_string,
-            },
-            datasource::MemTable,
-            prelude::SessionContext,
-        };
-
         let text = |name: &str| Field::new(name, DataType::Utf8, true);
         let number = |name: &str| Field::new(name, DataType::Int64, true);
         let schema = Arc::new(Schema::new(vec![
@@ -763,5 +775,6 @@ mod tests {
             (pick("root_service_name"), pick("root_service_version")),
             ("Worker".to_string(), "v1".to_string())
         );
+        assert_eq!(pick("service_count"), "3");
     }
 }

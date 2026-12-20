@@ -27,11 +27,15 @@ import {
   computed,
 } from "vue";
 import queryService from "../../services/search";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useStore } from "vuex";
-import config from "@/aws-exports";
 
 import { usePanelCache } from "./usePanelCache";
-import { cachedWindowDiffers, usePanelRefreshAfterRestore } from "./usePanelRefreshAfterRestore";
+import {
+  cachedWindowDiffers,
+  hasResultRows,
+  usePanelRefreshAfterRestore,
+} from "./usePanelRefreshAfterRestore";
 import { useFailedRefreshHold } from "./panelFailedRefreshHold";
 import { isEqual, omit } from "lodash-es";
 
@@ -45,15 +49,13 @@ import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
 import { getEnrichmentTableRange } from "@/utils/dashboard/streamLifetime";
 
-import {
-  isSkippedByPanelRefresh,
-  settlePanelRefresh,
-} from "@/utils/dashboard/convertCustomChartData";
+import { isSkippedByPanelRefresh, settlePanelRefresh } from "@/utils/dashboard/customChartRun";
 import { usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
 import { DASHBOARD_FRESH_PANEL_TIME } from "./dashboardFreshPanelTime";
 import { parseSearchError } from "@/utils/query/searchError";
 import { PANEL_KEY_IGNORED_PATHS, normalizeVariablesForCache } from "@/composables/query/panelKey";
+import { isCustomQueryVariable } from "@/utils/dashboard/variables/queryVariableUtils";
 import { summarizePanelDiagnostics } from "@/utils/dashboard/panelDiagnostics";
 
 /**
@@ -82,6 +84,7 @@ export const usePanelDataLoader = (
   regionClusterParams?: any,
   allowAnnotationsAPI?: any,
   injectedPromqlData?: any,
+  onLoadEndedWithoutFetch?: (shown: boolean) => void,
 ) => {
   const PANEL_DATA_LOADER_DEBUG = false;
   const log = (...args: any[]) => {
@@ -225,6 +228,14 @@ export const usePanelDataLoader = (
     () => state.loading,
     (loading) => {
       if (!loading) settleLoad();
+    },
+    { flush: "sync" },
+  );
+  // A streamed chunk is already an answer, so the panel renders it instead of waiting for the stream to end.
+  watch(
+    () => hasResultRows(state.data),
+    (hasRows) => {
+      if (hasRows) isFirstLoadSettled.value = true;
     },
     { flush: "sync" },
   );
@@ -403,23 +414,28 @@ export const usePanelDataLoader = (
   const cancelSupersededSearches = () => {
     const traceIds = state.searchRequestTraceIds ?? [];
     if (!traceIds.length) return;
-    const orgId = store?.state?.selectedOrganization?.identifier;
     state.searchRequestTraceIds = [];
+    cancelSearches(traceIds);
+  };
+
+  const cancelSearches = (traceIds: string[]) => {
+    const orgId = store?.state?.selectedOrganization?.identifier;
     try {
       traceIds.forEach((traceId: string) => {
         cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
       });
-      // The query manager cancel route exists only in enterprise and cloud builds; OSS answers 404.
-      if (config.isEnterprise == "true" || config.isCloud == "true") {
+      if (hasQueryManager()) {
         queryService.delete_running_queries(orgId, traceIds)?.catch?.(() => {});
       }
     } catch (error) {
-      console.error("Error cancelling superseded searches:", error);
+      console.error("Error cancelling searches:", error);
     }
   };
 
   const loadData = async () => {
     const loadCall = ++latestLoadCall;
+    let fetched = false;
+    let shown = false;
     failedRefreshHold.loadScheduled();
     log("[usePanelDataLoader] " + panelSchema?.value?.title + ": loadData() PROCEEDING");
 
@@ -463,6 +479,7 @@ export const usePanelDataLoader = (
         state.annotations = [];
         state.errorDetail = injectedPromqlData.value.errorDetail ?? { message: "", code: "" };
         runCount++;
+        shown = true;
         return;
       }
 
@@ -511,6 +528,7 @@ export const usePanelDataLoader = (
           log("loadData: panelcache: restored from cache");
           failedRefreshHold.loadRestored();
           runCount++;
+          shown = true;
           if (!refreshAfterRestore.queueRefresh()) return;
         }
       }
@@ -558,6 +576,7 @@ export const usePanelDataLoader = (
 
       refreshAfterRestore.holdIfQueued();
       failedRefreshHold.loadStarted();
+      fetched = true;
       state.loading = true;
       state.isCachedDataDifferWithCurrentTimeRange = false;
 
@@ -571,8 +590,7 @@ export const usePanelDataLoader = (
       if (panelSchema.value.queryType == "promql") {
         await executePromQL(startISOTimestamp, endISOTimestamp, runController);
       } else if (panelSchema.value.queries.length > 1) {
-        const pageType = panelSchema.value.queries[0]?.fields?.stream_type;
-        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController, pageType);
+        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController);
       } else {
         await executeSQL(startISOTimestamp, endISOTimestamp, runController);
       }
@@ -585,6 +603,9 @@ export const usePanelDataLoader = (
     } finally {
       // Covers every early return: a call that was not superseded and left nothing running has its answer.
       if (loadCall === latestLoadCall && !state.loading) settleLoad();
+      // A superseded call hands its answer to the newer one, which reports for itself.
+      if (loadCall === latestLoadCall && !fetched)
+        onLoadEndedWithoutFetch?.(shown && !state.errorDetail?.message);
     }
   };
 
@@ -738,7 +759,7 @@ export const usePanelDataLoader = (
     removeTraceId,
   });
 
-  const { executeSQL, executeMultiSQL, invalidateRun } = usePanelSQLExecutor({
+  const { executeSQL, executeMultiSQL, invalidateRun, ...exportApi } = usePanelSQLExecutor({
     state,
     panelSchema,
     store,
@@ -770,6 +791,7 @@ export const usePanelDataLoader = (
     refreshAnnotations,
     log,
     getRegionClusterParams,
+    cancelExportStreams: cancelSearches,
   });
 
   const hasAtLeastOneQuery = () => panelSchema.value.queries?.some((q: any) => q?.query);
@@ -847,24 +869,12 @@ export const usePanelDataLoader = (
     }
     // cancel http2 queries using http streaming api
     if (state.searchRequestTraceIds?.length > 0 && state.loading && !state.isOperationCancelled) {
-      try {
-        state.searchRequestTraceIds.forEach((traceId) => {
-          cancelStreamQueryBasedOnRequestId({
-            trace_id: traceId,
-            org_id: store?.state?.selectedOrganization?.identifier,
-          });
-        });
-        queryService.delete_running_queries(
-          store?.state?.selectedOrganization?.identifier,
-          state.searchRequestTraceIds,
-        );
-      } catch (error) {
-        console.error("Error during HTTP2 cleanup:", error);
-      } finally {
-        state.searchRequestTraceIds = [];
-      }
+      cancelSearches(state.searchRequestTraceIds);
+      state.searchRequestTraceIds = [];
     }
 
+    // Only unmount stops an export: it has no cancel control, so the dashboard-wide Cancel leaves it running.
+    exportApi.cancelExports();
     // remove cancelquery event
     window.removeEventListener("cancelQuery", cancelQueryAbort);
   });
@@ -922,12 +932,22 @@ export const usePanelDataLoader = (
     const cachedIncompleteLoad =
       tempPanelCacheValue?.loading === true || tempPanelCacheValue?.isPartialData === true;
 
+    const cachedRangeDiffers = cachedWindowDiffers(
+      cache?.cacheTimeRange,
+      selectedTimeObj?.value,
+      refreshAfterRestore.isCalendarRange(selectedTimeObj?.value),
+    );
+    // A query variable's values come from the time range, so a result from another range was filtered by other values.
+    const rangeBoundToQueryVariable =
+      cachedRangeDiffers && (getDependentVariablesData() ?? []).some(isCustomQueryVariable);
+
     // Check if it is stale or not
     if (
       tempPanelCacheValue &&
       Object.keys(tempPanelCacheValue).length > 0 &&
       cacheKeysMatch &&
       !cachedIncompleteLoad &&
+      !rangeBoundToQueryVariable &&
       refreshAfterRestore.acceptsCachedWindow(cache.cacheTimeRange, selectedTimeObj?.value)
     ) {
       // const cache = getPanelCache();
@@ -954,13 +974,7 @@ export const usePanelDataLoader = (
         };
       }
 
-      if (
-        cachedWindowDiffers(
-          cache?.cacheTimeRange,
-          selectedTimeObj?.value,
-          refreshAfterRestore.isCalendarRange(selectedTimeObj?.value),
-        )
-      ) {
+      if (cachedRangeDiffers) {
         state.isCachedDataDifferWithCurrentTimeRange = true;
       }
 
@@ -993,5 +1007,6 @@ export const usePanelDataLoader = (
     isFirstLoadSettled,
     loadData,
     reloadAnnotations,
+    fetchExportRows: exportApi.fetchExportRows,
   };
 };

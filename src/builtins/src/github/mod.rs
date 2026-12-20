@@ -37,5 +37,5 @@ pub mod cache;
 pub mod client;
 pub mod types;
 
-pub use client::GitHubDataService;
+pub use client::{GITHUB_SERVICE, GitHubDataService};
 pub use types::{GitHubError, GitHubServiceConfig};

@@ -296,6 +296,22 @@ describe("useMetricDrilldown", () => {
       expect(drilldown.menu.value.kind).toBe("streams");
     });
 
+    it("sends only the available dimensions, without resolving from the source", async () => {
+      const { drilldown } = setup({
+        filters: [
+          { label: "service_name", value: "checkout" },
+          { label: "k8s_namespace_name", value: "shop" },
+        ],
+      });
+      await flushPromises();
+      await drilldown.open();
+      expect(api.correlate).toHaveBeenCalledWith("acme", {
+        source_stream: "http_requests_total",
+        source_type: "metrics",
+        available_dimensions: { service: "checkout", "k8s-namespace": "shop" },
+      });
+    });
+
     it("forgets the pick on the next opening", async () => {
       const { drilldown } = setup();
       await flushPromises();
@@ -348,6 +364,25 @@ describe("useMetricDrilldown", () => {
         "k8s-namespace": "shop",
       });
     });
+
+    it("sends the service filter as a source dimension, so the answer is that service", async () => {
+      const { drilldown } = setup({
+        filters: [
+          { label: "service_name", value: "recommendation" },
+          { label: "k8s_namespace_name", value: "default" },
+        ],
+      });
+      await flushPromises();
+      await drilldown.open();
+      expect(api.correlate).toHaveBeenCalledWith("acme", {
+        source_stream: "http_requests_total",
+        source_type: "metrics",
+        available_dimensions: { "k8s-namespace": "default" },
+        source_dimensions: { service: "recommendation", "k8s-namespace": "default" },
+        resolve_from_source: true,
+        ...WINDOW,
+      });
+    });
   });
 
   describe("the correlation", () => {
@@ -374,6 +409,7 @@ describe("useMetricDrilldown", () => {
       expect(drilldown.menu.value).toEqual({
         kind: "streams",
         service: "checkout",
+        places: [],
         logs: [
           expect.objectContaining({ name: "checkout_logs", openable: true }),
           expect.objectContaining({ name: "all_logs", openable: false }),
@@ -395,6 +431,14 @@ describe("useMetricDrilldown", () => {
         display_source: row.display_source,
         display_qualifier: row.display_qualifier,
       });
+    });
+
+    it("carries the places of an answer that fits the service in several, for the note", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      const answer = correlated([], []);
+      Object.assign(answer.data, { ambiguous_locations: places });
+      const { drilldown } = await opened(answer);
+      expect(drilldown.menu.value).toMatchObject({ kind: "streams", places });
     });
 
     it("leaves a signal with no streams empty, for its disabled line", async () => {

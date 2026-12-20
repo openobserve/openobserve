@@ -18,22 +18,20 @@ use std::sync::{Arc, LazyLock as Lazy};
 
 use arrow_schema::{DataType, Field};
 use config::{
-    TIMESTAMP_COL_NAME,
-    datafusion::request::Request,
-    get_config,
+    ALL_VALUES_COL_NAME, TIMESTAMP_COL_NAME, get_config,
     meta::{
-        search::SearchEventType,
+        search::{Query, RawStreams, SearchEventType},
         self_reporting::protected_streams::{ProtectedReader, current_reader, refused_stream},
         sql::{OrderBy, TableReferenceExt, resolve_stream_names_with_type},
         stream::StreamType,
     },
-    utils::{query_select_utils::replace_o2_custom_patterns, sql::is_complex_query_stmt},
+    utils::sql::is_complex_query_stmt,
 };
 use datafusion::{arrow::datatypes::Schema, common::TableReference};
 use hashbrown::{HashMap, HashSet};
 use infra::{
     errors::{Error, ErrorCodes},
-    schema::{SchemaCache, unwrap_stream_settings},
+    schema::SchemaCache,
 };
 use proto::cluster_rpc::SearchQuery;
 use regex::Regex;
@@ -43,18 +41,22 @@ use sqlparser::{
     parser::Parser,
 };
 
-use crate::sql::{
-    rewriter::{
-        add_o2_id::AddO2IdVisitor, add_timestamp::AddTimestampVisitor,
-        match_all_raw::MatchAllRawVisitor, remove_dashboard_placeholder::RemoveDashboardAllVisitor,
-        track_total_hits::TrackTotalHitsVisitor,
-    },
-    schema::{generate_schema_fields, generate_select_star_schema, has_original_column},
-    visitor::{
-        column::ColumnVisitor,
-        histogram_interval::{HistogramIntervalVisitor, validate_and_adjust_histogram_interval},
-        match_all::MatchVisitor,
-        partition_column::PartitionColumnVisitor,
+use crate::{
+    datafusion::request::Request,
+    sql::{
+        rewriter::track_total_hits::TrackTotalHitsVisitor,
+        schema::{
+            generate_schema_fields, generate_select_star_schema, has_original_column,
+            without_all_values,
+        },
+        visitor::{
+            column::ColumnVisitor,
+            histogram_interval::{
+                HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+            },
+            match_all::MatchVisitor,
+            partition_column::PartitionColumnVisitor,
+        },
     },
 };
 
@@ -63,7 +65,6 @@ pub mod schema;
 pub mod visitor;
 
 pub static RE_ONLY_SELECT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)select[ ]+\*").unwrap());
-pub static RE_SELECT_FROM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)SELECT (.*) FROM").unwrap());
 
 #[derive(Clone, Debug)]
 pub struct Sql {
@@ -72,16 +73,14 @@ pub struct Sql {
     pub org_id: String,
     pub stream_type: StreamType,
     pub stream_names: Vec<TableReference>,
-    pub has_match_all: bool, // match_all, only for single stream
     pub equal_items: HashMap<TableReference, Vec<(String, String)>>, /* table_name ->
-                              * [(field_name, value)] */
+                                                                      * [(field_name, value)] */
     pub columns: HashMap<TableReference, HashSet<String>>, // table_name -> [field_name]
     pub aliases: Vec<(String, String)>,                    // field_name, alias
     pub schemas: HashMap<TableReference, Arc<SchemaCache>>,
     pub limit: i64,
     pub offset: i64,
     pub time_range: (i64, i64),
-    pub group_by: Vec<String>,
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
     /// else by its expression text. Empty only when the query has no ORDER BY.
     pub order_by: Vec<(String, OrderBy)>,
@@ -90,7 +89,8 @@ pub struct Sql {
     /// Shifted-time offset of every `histogram()` in microseconds; `None` when they disagree.
     pub histogram_offset: Option<i64>,
     pub sorted_by_time: bool, // if a plain scan only orders by _timestamp
-    pub sampling_config: Option<proto::cluster_rpc::SamplingConfig>,
+    /// Protected streams this query reads unredacted, so their index fields stay usable.
+    pub raw_streams: RawStreams,
 }
 
 impl Sql {
@@ -99,15 +99,16 @@ impl Sql {
             .search_event_type
             .as_ref()
             .and_then(|s| s.parse::<SearchEventType>().ok());
-        Self::resolve(
+        let mut sql = Self::resolve(
             query,
             &req.org_id,
             req.stream_type,
             search_event_type,
-            false,
             req.protected_reader,
         )
-        .await
+        .await?;
+        sql.raw_streams = req.raw_streams.clone();
+        Ok(sql)
     }
 
     pub async fn new(
@@ -116,25 +117,21 @@ impl Sql {
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
     ) -> Result<Sql, Error> {
-        Self::new_with_options(query, org_id, stream_type, search_event_type, false).await
+        Self::resolve(query, org_id, stream_type, search_event_type, None).await
     }
 
-    pub async fn new_with_options(
-        query: &SearchQuery,
-        org_id: &str,
-        stream_type: StreamType,
-        search_event_type: Option<SearchEventType>,
-        extract_patterns: bool,
-    ) -> Result<Sql, Error> {
-        Self::resolve(
-            query,
-            org_id,
-            stream_type,
-            search_event_type,
-            extract_patterns,
-            None,
-        )
-        .await
+    /// The request-level rewrite, run before the cache key and partitions are made: histogram
+    /// zones are pinned at the request end, and a total-hits search becomes its count query.
+    pub fn prepare_query(query: &mut Query) -> Result<(), Error> {
+        histogram::pin_histogram_timezone(&mut query.sql, &mut query.timezone, query.end_time)?;
+        if query.track_total_hits {
+            let mut statement = parse_statement(&query.sql)?;
+            let _ = statement.visit(&mut TrackTotalHitsVisitor::new());
+            query.sql = statement.to_string();
+            // The count is one row, so an offset would skip it.
+            query.from = 0;
+        }
+        Ok(())
     }
 
     async fn resolve(
@@ -142,14 +139,12 @@ impl Sql {
         org_id: &str,
         stream_type: StreamType,
         search_event_type: Option<SearchEventType>,
-        extract_patterns: bool,
         marked_reader: Option<ProtectedReader>,
     ) -> Result<Sql, Error> {
         let cfg = get_config();
         let sql = query.sql.clone();
         let offset = query.from as i64;
         let mut limit = query.size as i64;
-        let sql = replace_o2_custom_patterns(&sql).unwrap_or(sql);
 
         // 1. get table name
         let stream_names = resolve_stream_names_with_type(&sql)
@@ -177,15 +172,11 @@ impl Sql {
                     stream_name,
                 )));
             }
+            let schema = without_all_values(schema);
             total_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(schema)));
         }
 
-        let mut statement = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
-            .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?
-            .pop()
-            .ok_or_else(|| {
-                Error::ErrorCode(ErrorCodes::SearchSQLNotValid("empty sql".to_string()))
-            })?;
+        let mut statement = parse_statement(&sql)?;
 
         // Search is read-only: reject non-SELECT (e.g. COPY ... TO) that could write files.
         if !is_read_only_sql_statement(&statement) {
@@ -202,25 +193,16 @@ impl Sql {
         let histogram_offset =
             histogram::histogram_offset(&statement, query.timezone.as_deref(), reference_time)?;
 
-        //********************Change the sql start*********************************//
-        // 2. rewrite track_total_hits
-        if query.track_total_hits {
-            let mut trace_total_hits_visitor = TrackTotalHitsVisitor::new();
-            let _ = statement.visit(&mut trace_total_hits_visitor);
-        }
-
-        // 3. rewrite all filter that include DASHBOARD_ALL with true
-        let mut remove_dashboard_all_visitor = RemoveDashboardAllVisitor::new();
-        let _ = statement.visit(&mut remove_dashboard_all_visitor);
-
-        // 4. rewrite match_all_raw and match_all_raw_ignore_case to match_all
-        let mut match_all_raw_visitor = MatchAllRawVisitor::new();
-        let _ = statement.visit(&mut match_all_raw_visitor);
-        //********************Change the sql end*********************************//
+        rewriter::rewrite_query(&mut statement);
 
         // 5. get column name, alias, group by, order by
         let mut column_visitor = ColumnVisitor::new(&total_schemas);
         let _ = statement.visit(&mut column_visitor);
+        if column_visitor.references_all_values {
+            return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(format!(
+                "{ALL_VALUES_COL_NAME} can only be searched with match_all()"
+            ))));
+        }
 
         let columns = column_visitor.columns.clone();
         let aliases = column_visitor
@@ -233,7 +215,6 @@ impl Sql {
 
         // check if need sort by time
         if order_by.is_empty()
-            && !query.track_total_hits
             && stream_names.len() == 1
             && group_by.is_empty()
             && !column_visitor.has_agg_function
@@ -317,17 +298,9 @@ impl Sql {
             })
             .flatten();
 
-        //********************Change the sql start*********************************//
-        // 11. add _timestamp and _o2_id if need
         if !is_complex {
-            let mut add_timestamp_visitor = AddTimestampVisitor::new();
-            let _ = statement.visit(&mut add_timestamp_visitor);
-            if o2_id_is_needed(&used_schemas, &search_event_type) {
-                let mut add_o2_id_visitor = AddO2IdVisitor::new();
-                let _ = statement.visit(&mut add_o2_id_visitor);
-            }
+            rewriter::add_execution_columns(&mut statement, &used_schemas, &search_event_type);
         }
-        //********************Change the sql end************************************//
 
         // 13. replace the Utf8 to Utf8View type
         let final_schemas = finalize_schemas(&used_schemas);
@@ -338,7 +311,6 @@ impl Sql {
             org_id: org_id.to_string(),
             stream_type,
             stream_names,
-            has_match_all: match_visitor.has_match_all,
             equal_items: partition_column_visitor.equal_items,
             columns,
             aliases,
@@ -346,18 +318,12 @@ impl Sql {
             limit,
             offset,
             time_range: (query.start_time, query.end_time),
-            group_by,
             order_by,
             histogram_interval,
             timezone: query.timezone.clone(),
             histogram_offset,
             sorted_by_time: need_sort_by_time,
-            sampling_config: parse_sampling_config(
-                query,
-                histogram_interval,
-                (query.start_time, query.end_time),
-                extract_patterns,
-            ),
+            raw_streams: RawStreams::default(),
         })
     }
 
@@ -383,24 +349,37 @@ impl std::fmt::Display for Sql {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, has_match_all: {}, equal_items: {:?}, aliases: {:?}, limit: {}, offset: {}, group_by: {:?}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
+            "sql: {}, time_range: {:?}, stream: {}/{}/{:?}, equal_items: {:?}, aliases: {:?}, limit: {}, offset: {}, order_by: {:?}, histogram_interval: {:?}, sorted_by_time: {}, is_complex: {}",
             self.sql,
             self.time_range,
             self.org_id,
             self.stream_type,
             self.stream_names,
-            self.has_match_all,
             self.equal_items,
             self.aliases,
             self.limit,
             self.offset,
-            self.group_by,
             self.order_by,
             self.histogram_interval,
             self.sorted_by_time,
             self.is_complex,
         )
     }
+}
+
+/// A search runs exactly one statement; several are refused instead of all but one dropped.
+pub fn parse_statement(sql: &str) -> Result<Statement, Error> {
+    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
+        .map_err(|e| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(e.to_string())))?;
+
+    let reason = match statements.len() {
+        1 => return Ok(statements.remove(0)),
+        0 => "empty sql",
+        _ => "only one SQL statement is supported",
+    };
+    Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
+        reason.to_string(),
+    )))
 }
 
 /// The refusal for the first of `names` that `reader` may not search, worded by its owner.
@@ -412,7 +391,9 @@ pub fn protected_stream_refusal<'a>(
         // To anyone but the Chat API, chat history does not exist.
         ProtectedReader::ChatHistory => ErrorCodes::SearchStreamNotFound(name.to_string()),
         // Listed in Streams for its retention, so "not found" would contradict the picker (P3b-D3).
-        ProtectedReader::AlertCalibration => ErrorCodes::SearchStreamProtected(name.to_string()),
+        ProtectedReader::AlertCalibration | ProtectedReader::AutoResolve => {
+            ErrorCodes::SearchStreamProtected(name.to_string())
+        }
     })
 }
 
@@ -430,19 +411,6 @@ fn is_read_only_sql_statement(statement: &Statement) -> bool {
         Statement::Explain { statement, .. } => is_read_only_sql_statement(statement),
         _ => false,
     }
-}
-
-fn o2_id_is_needed(
-    schemas: &HashMap<TableReference, Arc<SchemaCache>>,
-    search_event_type: &Option<SearchEventType>,
-) -> bool {
-    // avoid automatically adding _o2_id for pipeline queries
-    !matches!(search_event_type, Some(SearchEventType::DerivedStream))
-        && schemas.values().any(|schema| {
-            let stream_setting = unwrap_stream_settings(schema.schema());
-            stream_setting
-                .is_some_and(|setting| setting.store_original_data || setting.index_original_data)
-        })
 }
 
 fn finalize_schemas(
@@ -479,36 +447,6 @@ fn finalize_schemas(
             final_schemas.insert(stream.clone(), Arc::new(SchemaCache::new(new_schema)));
         }
         final_schemas
-    }
-}
-
-/// Parse sampling configuration from SearchQuery
-/// Converts sampling_ratio to SamplingConfig for internal use
-fn parse_sampling_config(
-    query: &proto::cluster_rpc::SearchQuery,
-    _histogram_interval: Option<i64>,
-    _time_range: (i64, i64),
-    _extract_patterns: bool,
-) -> Option<proto::cluster_rpc::SamplingConfig> {
-    #[cfg(not(feature = "enterprise"))]
-    {
-        if query.sampling_ratio.is_some() {
-            log::warn!(
-                "[SAMPLING] Sampling is an enterprise feature. Queries will run without sampling. \
-                    To enable sampling, please upgrade to OpenObserve Enterprise Edition."
-            );
-        }
-        None
-    }
-
-    #[cfg(feature = "enterprise")]
-    {
-        o2_enterprise::enterprise::search::sampling::core::parse_sampling_config(
-            query,
-            _histogram_interval,
-            _time_range,
-            _extract_patterns,
-        )
     }
 }
 
@@ -588,6 +526,44 @@ mod tests {
     }
 
     #[test]
+    fn prepare_query_pins_named_histogram_zones_at_the_request_end() {
+        let mut query = Query {
+            sql: "SELECT histogram(_timestamp, '1 hour', 'Asia/Kolkata') AS ts FROM t GROUP BY ts"
+                .to_string(),
+            timezone: Some("Asia/Kolkata".to_string()),
+            end_time: 1_735_689_600_000_000,
+            ..Default::default()
+        };
+        Sql::prepare_query(&mut query).unwrap();
+        assert!(query.sql.contains("'+05:30'"), "{}", query.sql);
+        assert_eq!(query.timezone.as_deref(), Some("+05:30"));
+    }
+
+    #[test]
+    fn parse_statement_takes_exactly_one_statement() {
+        assert!(parse_statement("SELECT a FROM t").is_ok());
+        assert!(parse_statement("").is_err());
+        assert!(parse_statement("SELECT a FROM t; SELECT b FROM u").is_err());
+    }
+
+    #[test]
+    fn prepare_query_turns_a_total_hits_search_into_its_count_once() {
+        let mut query = Query {
+            sql: "SELECT a FROM t WHERE b = 1 ORDER BY _timestamp DESC".to_string(),
+            from: 50,
+            track_total_hits: true,
+            ..Default::default()
+        };
+        Sql::prepare_query(&mut query).unwrap();
+        let count = "SELECT count(*) AS zo_sql_num FROM t WHERE b = 1";
+        assert_eq!(query.sql, count);
+        assert_eq!(query.from, 0);
+
+        Sql::prepare_query(&mut query).unwrap();
+        assert_eq!(query.sql, count);
+    }
+
+    #[test]
     fn test_re_only_select_matches_star() {
         assert!(RE_ONLY_SELECT.is_match("select * from logs"));
         assert!(RE_ONLY_SELECT.is_match("SELECT * FROM logs"));
@@ -596,15 +572,6 @@ mod tests {
     #[test]
     fn test_re_only_select_no_match_named_columns() {
         assert!(!RE_ONLY_SELECT.is_match("select a, b from logs"));
-    }
-
-    #[test]
-    fn test_re_select_from_captures_columns() {
-        let sql = "SELECT a, b FROM logs";
-        assert!(RE_SELECT_FROM.is_match(sql));
-        if let Some(caps) = RE_SELECT_FROM.captures(sql) {
-            assert_eq!(caps.get(1).map(|m| m.as_str()), Some("a, b"));
-        }
     }
 
     const DIGEST_SQL: &str = r#"SELECT * FROM "_o2_alert_calibration_digests""#;
@@ -690,15 +657,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unmarked_query_passes_the_guard_on_the_advisor_streams() {
+        use config::meta::telemetry_advisor::STREAMS;
+        assert!(protected_stream_refusal(STREAMS, None).is_none());
+        for stream in STREAMS {
+            let code = refused_as(resolve_sql(&format!(r#"SELECT * FROM "{stream}""#)).await);
+            assert!(
+                matches!(code, ErrorCodes::SearchStreamNotFound(ref s) if s == stream),
+                "{code:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn the_chat_reader_cannot_open_the_digest() {
         let code = refused_as(as_chat_history_reader(resolve_sql(DIGEST_SQL)).await);
         assert!(is_digest_refusal(&code), "{code:?}");
     }
 
-    #[test]
-    fn test_parse_sampling_config_returns_none_in_oss() {
-        let query = SearchQuery::default();
-        let result = parse_sampling_config(&query, None, (0, 0), false);
-        assert!(result.is_none());
+    #[tokio::test]
+    async fn resolved_where_runs_custom_values_and_the_all_placeholder() {
+        let schema = Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("service", DataType::Utf8, true),
+            Field::new("level", DataType::Utf8, true),
+        ]);
+        infra::db_init().await.unwrap();
+        infra::schema::merge("rewrite_test", "logs", StreamType::Logs, &schema, Some(1))
+            .await
+            .unwrap();
+        let query = SearchQuery {
+            sql: "SELECT count(*) FROM logs \
+                  WHERE service = 'api::_o2_custom' AND level IN ('_o2_all_')"
+                .to_string(),
+            ..Default::default()
+        };
+        let sql = Sql::new(&query, "rewrite_test", StreamType::Logs, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            config::meta::sql::extract_where(&sql.sql).where_clause,
+            "str_match(service, 'api') AND true"
+        );
     }
 }

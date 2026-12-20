@@ -7,6 +7,10 @@ import { settlePanelLeave } from "./panel-leave-dialog.js";
 
 // Default unit formatting abbreviates large legend values ("2.40K"); the empty key is an unscaled value.
 const PIE_VALUE_SUFFIX_MULTIPLIER = { "": 1, K: 1e3, M: 1e6, B: 1e9, T: 1e12 };
+const CHART_NUMBER_LABEL = /^-?[\d.,]+(e-?\d+)?[KMB]?$/;
+const CHART_ZERO_LABEL = /^-?0(\.0*)?$/;
+const boxesOverlap = (a, b) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 export default class DashboardactionPage {
   constructor(page) {
@@ -51,6 +55,7 @@ export default class DashboardactionPage {
     this.addTabBtn = page.locator('[data-test="dashboard-tab-add-btn"]');
     this.dashboardBackBtn = page.locator('[data-test="dashboard-back-btn"]');
     this.dashboardTable = page.locator('[data-test="dashboard-panel-table"]');
+    this.dashboardTableDataRows = this.dashboardTable.locator('tbody tr[data-test^="o2-table-row-"]');
     this.chartRenderer = page.locator('[data-test="dashboard-panel-table"], [data-test="chart-renderer"]');
     this.chartRendererSelector = '[data-test="chart-renderer"]';
     this.chartRendererCanvas = page.locator(this.chartRendererSelector);
@@ -63,6 +68,13 @@ export default class DashboardactionPage {
     this.errorToastDismissBtn = this.errorToast.locator('[data-test="o-toast-dismiss"]');
     // Panel validation messages listed under the chart (DashboardErrors.vue)
     this.dashboardErrorItems = page.locator('[data-test="dashboard-errors-list-item"]');
+    this.alertListPanel = page.locator('[data-test="dashboard-alert-list-panel"]').first();
+    this.alertListRows = this.alertListPanel.locator(
+      // tr only: cells such as o2-table-row-drag-handle share the data-test prefix.
+      '[data-test="dashboard-alert-list-panel-table"] tr[data-test^="o2-table-row-"]'
+    );
+    this.alertListEmpty = this.alertListPanel.locator('[data-test="dashboard-alert-list-panel-empty"]');
+    this.alertListStateCellSelector = (alertId) => `[data-test="dashboard-alert-list-panel-state-${alertId}"]`;
     // Inline OForm field error under the panel name input (shown when the
     // panel name is empty on save — the form schema blocks submit before any
     // toast is produced).
@@ -413,6 +425,21 @@ export default class DashboardactionPage {
     }
     await this.waitForChartToRender();
     return response;
+  }
+
+  // Apply, then wait for its _search_stream query: Apply stays enabled briefly after the click,
+  // so waitForChartToRender alone can pass before the query even starts.
+  async applyAndWaitForSqlQuery() {
+    const searchRequest = this.page
+      .waitForRequest((req) => new URL(req.url()).pathname.endsWith("/_search_stream"), { timeout: 5000 })
+      .catch(() => null);
+    await this.applyDashboardBtn();
+    const request = await searchRequest;
+    if (request) {
+      await request.response().catch(() => null);
+    }
+    await this.waitForChartToRender();
+    return Boolean(request);
   }
 
   /** Resolves with the URL of the next PromQL query_range request; call before the action that fires it. */
@@ -1071,6 +1098,276 @@ export default class DashboardactionPage {
     }
   }
 
+  // Host map cells are canvas-painted: series 0 holds one item per cell in display order, and its graphic
+  // element is the drawn shape, or a group of the shape and its label when cell labels are on.
+  async getHostmapCells(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let model;
+        try {
+          model = chart.getModel().getSeriesByIndex(0);
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        const items = chart.getOption()?.series?.[0]?.data ?? [];
+        if (model?.subType !== "custom" || !items.some((item) => item && "cellValue" in item)) continue;
+        const data = model.getData();
+        return items.map((item, index) => {
+          const el = data.getItemGraphicEl(index);
+          const shapeEl = el?.type === "group" ? el.childAt(0) : el;
+          const textEl = el?.type === "group" ? el.childAt(1) : null;
+          return {
+            name: String(item.name),
+            groups: item.groups ?? [],
+            value: item.cellValue,
+            fill: item.fill ?? null,
+            shape: shapeEl?.type ?? null,
+            label: textEl?.style?.text ?? null,
+          };
+        });
+      }
+      return null;
+    });
+  }
+
+  // Polls because freshly ingested rows can miss the panel's first query.
+  async waitForHostmapCells(cellCount, scopeSelector = this.chartRendererSelector) {
+    let cells = null;
+    await expect
+      .poll(
+        async () => {
+          cells = await this.getHostmapCells(scopeSelector);
+          return cells?.length ?? 0;
+        },
+        { timeout: 30000, message: `host map never drew ${cellCount} cells` },
+      )
+      .toBe(cellCount);
+    return cells;
+  }
+
+  /** Polls until `check(cells)` holds, since options re-render the canvas after Apply settles. */
+  async waitForHostmapCellsMatching(check, message, timeout = 15000) {
+    let cells = [];
+    await expect
+      .poll(
+        async () => {
+          cells = (await this.getHostmapCells()) ?? [];
+          return cells.length > 0 && check(cells);
+        },
+        { timeout, message },
+      )
+      .toBe(true);
+    return cells;
+  }
+
+  async expectHostmapCellNames(names) {
+    await expect
+      .poll(async () => (await this.getHostmapCells())?.map((cell) => cell.name), { timeout: 15000 })
+      .toEqual(names);
+  }
+
+  async applyAndGetHostmapCells(cellCount) {
+    await this.applyDashboardBtn();
+    await this.waitForChartToRender();
+    return this.waitForHostmapCells(cellCount);
+  }
+
+  // Each trellis cell is its own grid, so read every series' resolved value-axis range and label visibility.
+  async getTrellisValueAxes(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let seriesModels;
+        try {
+          seriesModels = chart.getModel().getSeries();
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        // A cell can also hold an unnamed helper series (e.g. a bar track), so key cells by axis.
+        const byAxis = new Map();
+        for (const s of seriesModels) {
+          if (s.coordinateSystem?.type !== "cartesian2d") continue;
+          const axis = s.coordinateSystem.getAxis("y");
+          if (byAxis.has(axis.model.componentIndex)) continue;
+          const [min, max] = axis.scale.getExtent();
+          byAxis.set(axis.model.componentIndex, {
+            name: String(s.name),
+            min,
+            max,
+            zeroY: min <= 0 && max >= 0 ? axis.toGlobalCoord(axis.dataToCoord(0)) : null,
+            labelsShown: axis.model.get(["axisLabel", "show"]) !== false,
+          });
+        }
+        if (byAxis.size) return [...byAxis.values()];
+      }
+      return null;
+    });
+  }
+
+  /** Polls until `check(cells)` holds, since the trellis re-lays out after Apply settles. */
+  async waitForTrellisValueAxes(cellCount, check, message, timeout = 30000) {
+    let cells = [];
+    try {
+      await expect
+        .poll(
+          async () => {
+            cells = (await this.getTrellisValueAxes()) ?? [];
+            return cells.length === cellCount && check(cells);
+          },
+          { timeout, message },
+        )
+        .toBe(true);
+    } catch (error) {
+      throw new Error(`${message}; last read: ${JSON.stringify(cells)}`, { cause: error });
+    }
+    return cells;
+  }
+
+  /** Shared scale: every cell has one Y range and only the first of `columns` columns shows labels. */
+  async waitForTrellisSharedScale(cellCount, columns, message = "trellis cells never shared one Y range") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) &&
+        cells.every((cell, index) => cell.labelsShown === (index % columns === 0)),
+      message,
+    );
+  }
+
+  /** Cells laid out in one row share a Y range below zero and draw zero on the same pixel row. */
+  async waitForTrellisSharedZeroLine(cellCount, message = "trellis cells never drew one shared zero line") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        cells.every((cell) => cell.min === cells[0].min && cell.max === cells[0].max) &&
+        cells[0].min < 0 &&
+        cells.every((cell) => cell.zeroY !== null && Math.abs(cell.zeroY - cells[0].zeroY) <= 1),
+      message,
+    );
+  }
+
+  /** Independent scale: cells fit different Y ranges and every cell shows labels. */
+  async waitForTrellisIndependentScale(cellCount, message = "trellis cells never fitted their own Y ranges") {
+    return this.waitForTrellisValueAxes(
+      cellCount,
+      (cells) =>
+        new Set(cells.map((cell) => cell.max)).size > 1 && cells.every((cell) => cell.labelsShown),
+      message,
+    );
+  }
+
+  /** Every text the chart paints, after truncation, with its box in canvas pixels. */
+  async getChartPaintedTexts(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let displayList;
+        try {
+          displayList = chart.getZr().storage.getDisplayList(true);
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        const texts = [];
+        for (const el of displayList) {
+          const text = el.style?.text;
+          if (typeof text !== "string" || !text.trim() || el.invisible || el.ignore) continue;
+          const box = el.getBoundingRect().clone();
+          box.applyTransform(el.getComputedTransform());
+          texts.push({ text, x: box.x, y: box.y, width: box.width, height: box.height });
+        }
+        if (texts.length) return texts;
+      }
+      return null;
+    });
+  }
+
+  /** Each trellis cell's value-axis tick labels as formatted for display, keyed by the cell's series name. */
+  async getTrellisValueAxisLabels(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      for (const { chart } of findCharts(scopeSel)) {
+        let seriesModels;
+        try {
+          seriesModels = chart.getModel().getSeries();
+        } catch {
+          continue; // A disposed instance throws.
+        }
+        const byName = {};
+        for (const s of seriesModels) {
+          if (s.coordinateSystem?.type !== "cartesian2d") continue;
+          const axis = s.coordinateSystem.getAxis("y");
+          byName[String(s.name)] = axis.getViewLabels().map((label) => String(label.formattedLabel));
+        }
+        if (Object.keys(byName).length) return byName;
+      }
+      return null;
+    });
+  }
+
+  /** Opens a dashboard view URL and waits until its trellis panel draws `cellCount` cells. */
+  async openTrellisDashboard(url, cellCount) {
+    await this.page.goto(url, { waitUntil: "domcontentloaded" });
+    return this.waitForTrellisValueAxes(cellCount, () => true, "the trellis panel never drew its cells");
+  }
+
+  /** Every name in `titles` is painted whole, no painted text is cut with an ellipsis, and more than `minNumbers` value labels show. */
+  async expectChartTitlesAndLabelsWhole(titles, minNumbers) {
+    let texts = [];
+    await expect
+      .poll(
+        async () => {
+          texts = (await this.getChartPaintedTexts()) ?? [];
+          const painted = new Set(texts.map((t) => t.text));
+          return titles.filter((title) => !painted.has(title));
+        },
+        { message: "every title is painted in full", timeout: 30000 },
+      )
+      .toEqual([]);
+    const cut = texts.filter((t) => t.text.includes("…") || t.text.includes("..."));
+    expect(cut, "no label or title is cut with an ellipsis").toEqual([]);
+    expect(
+      texts.filter((t) => CHART_NUMBER_LABEL.test(t.text)).length,
+      "the chart paints value labels",
+    ).toBeGreaterThan(minNumbers);
+    return texts;
+  }
+
+  /** No numeric label overlaps the painted text `title`. */
+  async expectNoValueLabelOverText(title, timeout = 30000) {
+    await expect
+      .poll(
+        async () => {
+          const texts = (await this.getChartPaintedTexts()) ?? [];
+          const titleBox = texts.find((t) => t.text === title);
+          if (!titleBox) return [`"${title}" is not painted`];
+          return texts.filter((t) => CHART_NUMBER_LABEL.test(t.text) && boxesOverlap(t, titleBox)).map((t) => t.text);
+        },
+        { message: `no value label is painted over "${title}"`, timeout },
+      )
+      .toEqual([]);
+  }
+
+  /** The trellis cell `cellName` shows more than one distinct non-zero value tick. */
+  async expectTrellisCellTicksDistinct(cellName, timeout = 30000) {
+    let labels = [];
+    await expect
+      .poll(
+        async () => {
+          labels = (await this.getTrellisValueAxisLabels())?.[cellName] ?? [];
+          return new Set(labels.filter((label) => !CHART_ZERO_LABEL.test(label))).size;
+        },
+        { message: `the ${cellName} cell's ticks read as distinct numbers`, timeout },
+      )
+      .toBeGreaterThan(1);
+    return labels;
+  }
+
+  async expectChartPaintsText(text, timeout = 30000) {
+    await expect
+      .poll(async () => ((await this.getChartPaintedTexts()) ?? []).map((t) => t.text), {
+        message: `the chart paints "${text}"`,
+        timeout,
+      })
+      .toContain(text);
+  }
+
   // A sunburst is canvas-painted, so its rings, view root and slice positions are read off the live ECharts
   // instance; ECharts can still hand back a sector it detached on re-root, hence the `el.parent` check.
   async getSunburstState(scopeSelector = this.chartRendererSelector) {
@@ -1222,6 +1519,127 @@ export default class DashboardactionPage {
     await this.page.mouse.move(stage.x, stage.y);
     await this.page.mouse.click(stage.x, stage.y);
     return stage;
+  }
+
+  // ========== Alert list panel ==========
+
+  // Rows have no id hook; the state cell is the only element keyed by the alert id.
+  alertListRowById(alertId) {
+    return this.alertListRows.filter({ has: this.page.locator(this.alertListStateCellSelector(alertId)) });
+  }
+
+  // Only the first line of the Name cell: ack/muted chips render after the name.
+  async getAlertListRowNames() {
+    return this.alertListRows.evaluateAll((rows) =>
+      rows.map((row) => (row.querySelector("td")?.innerText ?? "").split("\n")[0].trim())
+    );
+  }
+
+  async expectAlertListRowNames(names, timeout = 20000) {
+    await expect
+      .poll(() => this.getAlertListRowNames(), { timeout, message: `alert list never showed ${JSON.stringify(names)}` })
+      .toEqual(names);
+  }
+
+  async expectAlertListVisible() {
+    await expect(this.alertListPanel).toBeVisible();
+  }
+
+  async expectAlertListAbsent() {
+    await expect(this.alertListPanel).toHaveCount(0);
+  }
+
+  async expectAlertListEmpty(text) {
+    await expect(this.alertListEmpty).toBeVisible();
+    await expect(this.alertListEmpty).toContainText(text);
+    await expect(this.alertListRows).toHaveCount(0);
+  }
+
+  async clickAlertListRow(alertId) {
+    await this.alertListRowById(alertId).click();
+  }
+
+  // In the panel editor a row opens a new tab, so the unsaved panel is kept.
+  async clickAlertListRowExpectingNewTab(alertId) {
+    const [popup] = await Promise.all([
+      this.page.context().waitForEvent("page"),
+      this.alertListRowById(alertId).click(),
+    ]);
+    return popup;
+  }
+
+  // Matches every /_search* endpoint (_multi, _partition, _stream): panels use all of them.
+  recordSearchRequests() {
+    const urls = [];
+    this.page.on("request", (request) => {
+      if (/\/_search/.test(new URL(request.url()).pathname)) urls.push(request.url());
+    });
+    return urls;
+  }
+
+  waitForAlertListFetch(folderId, timeout = 15000) {
+    return this.page.waitForResponse(
+      (response) => response.url().includes("/alerts?") && response.url().includes(`folder=${folderId}`),
+      { timeout }
+    );
+  }
+
+  // A box plot is canvas-painted: read its categories, five-number boxes and outlier points off the live
+  // instance. Each box's page position is its median, which always lies inside the drawn box.
+  async getBoxplotState(scopeSelector = this.chartRendererSelector) {
+    return this._withLiveCharts(scopeSelector, (findCharts, { scopeSel }) => {
+      const found = findCharts(scopeSel)
+        .map(({ chart }) => chart)
+        .find((chart) => {
+          try {
+            return (chart.getOption()?.series ?? []).some((s) => s.type === "boxplot");
+          } catch {
+            return false; // A disposed instance throws.
+          }
+        });
+      if (!found) return null;
+
+      const option = found.getOption();
+      const boxSeries = option.series.find((s) => s.type === "boxplot");
+      const boxSeriesIndex = option.series.indexOf(boxSeries);
+      const outlierSeries = option.series.find((s) => s.type === "scatter");
+      const categories = (option.xAxis?.[0]?.data ?? []).map((c) => String(c?.value ?? c));
+      const rect = found.getDom().getBoundingClientRect();
+      const boxes = (boxSeries.data ?? []).map((item, i) => {
+        const [low, q1, median, q3, high] = (item?.value ?? item).map(Number);
+        const [px, py] = found.convertToPixel({ seriesIndex: boxSeriesIndex }, [i, median]) ?? [NaN, NaN];
+        return { name: categories[i], low, q1, median, q3, high, x: rect.left + px, y: rect.top + py };
+      });
+      return {
+        seriesName: boxSeries.name ?? null,
+        categories,
+        boxes,
+        outliers: (outlierSeries?.data ?? []).map((d) => (d?.value ?? d).map(Number)),
+        legendShown: Boolean(option.legend?.[0]?.show),
+      };
+    });
+  }
+
+  /** Poll until a box plot draws at least `minBoxes` boxes, and return its state. */
+  async waitForBoxplot(minBoxes = 1, timeout = 20000) {
+    let state = null;
+    await expect
+      .poll(async () => {
+        state = await this.getBoxplotState();
+        return state?.boxes?.length ?? 0;
+      }, { timeout, message: `box plot never drew ${minBoxes} box(es)` })
+      .toBeGreaterThanOrEqual(minBoxes);
+    return state;
+  }
+
+  /** Click the box of the given category (the first box when omitted) and return it. */
+  async clickBoxplotBox(name) {
+    const state = await this.waitForBoxplot();
+    const box = name ? state.boxes.find((b) => b.name === name) : state.boxes[0];
+    if (!box) throw new Error(`No box named "${name}" in ${JSON.stringify(state.categories)}`);
+    await this.page.mouse.move(box.x, box.y);
+    await this.page.mouse.click(box.x, box.y);
+    return box;
   }
 
   async getGaugeLayoutProblems(expected = {}, scopeSelector = this.chartRendererSelector) {

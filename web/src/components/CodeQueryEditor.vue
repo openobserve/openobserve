@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div class="relative flex h-full w-full flex-col" dir="ltr" v-bind="$attrs">
     <div
       data-test="query-editor"
-      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-2 focus-within:ring-inset"
+      class="logs-query-editor bg-card-glass-bg focus-within:ring-focus-ring-accent min-h-0 flex-1 focus-within:ring-[0.0625rem] focus-within:ring-inset"
       :class="{
         'promql-mode': language === 'promql',
         [queryEditorClass]: language === 'sql' || language === 'promql',
@@ -48,26 +48,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ suggestAnnouncement }}
     </div>
-    <!-- AI Icon Button -->
-    <OButton
-      v-if="showAiIcon && !disableAi"
-      variant="sidebar-toggle"
-      size="icon-toolbar"
-      class="bg-card-glass-bg border-card-glass-border hover:bg-button-outline-hover-bg hover:border-accent absolute! top-2 right-2 z-10 border transition-all duration-200"
-      :class="nlpMode ? 'bg-surface-accent-active border-accent' : ''"
-      @click="toggleNlpMode"
-      data-test="query-editor-ai-icon-btn"
-    >
-      <!-- name="" satisfies the required prop; empty name renders only the slot -->
-      <OIcon name="" size="md">
-        <img :src="aiIcon" :alt="t('search.aiIconAlt')" class="h-4.5 w-4.5" />
-      </OIcon>
-      <OTooltip side="top" align="center">
-        <template #content>{{
-          disableAiReason || t(nlpMode ? "search.nlpModeEnabled" : "search.nlpModeLabel")
-        }}</template>
-      </OTooltip>
-    </OButton>
   </div>
 </template>
 
@@ -314,6 +294,7 @@ import {
   resolveKeywords,
   resolveSuggestions,
   buildCompletionItems,
+  withoutTimestampColumn,
   SORT_LANE,
 } from "@/utils/query/sqlCompletion";
 import {
@@ -399,18 +380,14 @@ import { useTheme } from "@/composables/useTheme";
 import { debounce } from "lodash-es";
 import searchState from "@/composables/useLogs/searchState";
 import { useNLQuery } from "@/composables/useNLQuery";
+import { HELPER_PREFIXES, useAssistantName } from "@/composables/assistant/pure";
 import { type I18nText, useI18nTyped, raw } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
-import { getImageURL } from "@/utils/zincutils";
 import { isAuthError } from "@/utils/authErrors";
 import { getFontMono } from "@/utils/fonts";
 import { escapeEditor } from "@/utils/focusNextControl";
-import OButton from "@/lib/core/Button/OButton.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 export default defineComponent({
   inheritAttrs: false,
-  components: { OButton, OIcon, OTooltip },
   props: {
     editorId: {
       type: String,
@@ -443,6 +420,11 @@ export default defineComponent({
     readOnly: {
       type: Boolean,
       default: false,
+    },
+    /** Replaces Monaco's generic "Cannot edit in read-only editor" bubble. */
+    readOnlyMessage: {
+      type: String as unknown as PropType<I18nText>,
+      default: undefined,
     },
     textPreview: {
       type: Boolean,
@@ -486,18 +468,6 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
-    showAiIcon: {
-      type: Boolean,
-      default: false,
-    },
-    disableAi: {
-      type: Boolean,
-      default: false,
-    },
-    disableAiReason: {
-      type: String as unknown as PropType<I18nText>,
-      default: raw(""),
-    },
     /**
      * Resolves the values of one field, awaited by the completion provider.
      * Absent on surfaces that have none — pass `undefined`, not `null`, so the
@@ -533,6 +503,11 @@ export default defineComponent({
       } | null>,
       default: null,
     },
+    /** The assistant's Ask AI chord: bound as an editor action so it wins over Monaco's own Ctrl+I suggest. */
+    assistantChord: {
+      type: Function as PropType<() => boolean>,
+      default: null,
+    },
   },
   emits: [
     "update-query",
@@ -545,7 +520,6 @@ export default defineComponent({
     "generation-start",
     "generation-end",
     "generation-success",
-    "toggle-nlp-mode",
   ],
   setup(props, { emit }) {
     const store = useStore();
@@ -577,6 +551,9 @@ export default defineComponent({
     };
     const editorRef: any = ref();
     let editorObj: any = null;
+    let chordAction: { dispose(): void } | null = null;
+    // Monaco puts the caret at 1:1 on load and on a full rewrite, so it is the user's only once they focus or move it after that.
+    let editorHadFocus = false;
     // Monaco is a large chunk; until it mounts the query is drawn as plain text so it is readable at once.
     const editorReady = ref(false);
     const previewLines = computed(() => {
@@ -602,6 +579,10 @@ export default defineComponent({
       } finally {
         programmatic = previous;
       }
+    };
+    const rewriteAll = (edit: () => void) => {
+      asProgrammatic(edit);
+      editorHadFocus = false;
     };
     // Emits the editor's content immediately instead of waiting out the change
     // debounce. Assigned when the editor is created; see `commitModelChange`.
@@ -636,11 +617,18 @@ export default defineComponent({
     const suggestions = computed(() =>
       resolveSuggestions(props.language, props.suggestions as any[] | null),
     );
+    // Every editor ends here, so a caller that builds its own field list cannot leak the time column.
+    const withoutTimeColumn = (list: any[]) =>
+      withoutTimestampColumn(list, store.state.zoConfig?.timestamp_column);
     const offeredKeywords = computed(() =>
-      props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? keywords.value : withoutFullTextFunctions(keywords.value),
+      ),
     );
     const offeredSuggestions = computed(() =>
-      props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      withoutTimeColumn(
+        props.fullTextSearch ? suggestions.value : withoutFullTextFunctions(suggestions.value),
+      ),
     );
 
     /**
@@ -687,22 +675,10 @@ export default defineComponent({
         const orgId = store.state.selectedOrganization?.identifier || "default";
 
         // Create language-appropriate prompt
-        let promptPrefix = "";
-        switch (currentLanguage) {
-          case "promql":
-            promptPrefix = "Generate PromQL query";
-            break;
-          case "vrl":
-            promptPrefix = "Generate VRL function";
-            break;
-          case "javascript":
-            promptPrefix = "Generate JavaScript function";
-            break;
-          case "sql":
-          default:
-            promptPrefix = "Generate SQL query";
-            break;
-        }
+        let promptPrefix = HELPER_PREFIXES.sql;
+        if (currentLanguage === "promql") promptPrefix = HELPER_PREFIXES.promql;
+        else if (currentLanguage === "vrl") promptPrefix = HELPER_PREFIXES.vrl;
+        else if (currentLanguage === "javascript") promptPrefix = HELPER_PREFIXES.js;
 
         const prompt = `${promptPrefix} : ${currentText}`;
 
@@ -963,7 +939,7 @@ export default defineComponent({
           // Update editor value if different from current
           const currentValue = editorObj?.getValue();
           if (currentValue !== props.query?.trim()) {
-            asProgrammatic(() => editorObj.setValue(props.query?.trim() || ""));
+            rewriteAll(() => editorObj.setValue(props.query?.trim() || ""));
           }
 
           // Update readonly option if different
@@ -1036,6 +1012,7 @@ export default defineComponent({
         },
         minimap: { enabled: false },
         readOnly: props.readOnly,
+        readOnlyMessage: props.readOnlyMessage ? { value: props.readOnlyMessage } : undefined,
         renderValidationDecorations: "on",
         // Monaco defaults strings to 'off', which is why field-VALUE completion
         // used to need a forced hide/re-trigger to appear at all.
@@ -1192,9 +1169,28 @@ export default defineComponent({
           runQuery();
         }
       });
+      if (props.assistantChord)
+        chordAction = editorObj.addAction({
+          id: "o2.assistantOpen",
+          label: t("shortcuts.actions.assistantOpen", useAssistantName()),
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyI],
+          // With no card or dock to focus, the chord stays Monaco's own suggest.
+          run: () => {
+            if (props.assistantChord?.() === false)
+              editorObj?.trigger("keyboard", "editor.action.triggerSuggest", {});
+          },
+        });
       editorObj.onDidFocusEditorWidget(() => {
+        editorHadFocus = true;
         emit("focus");
       });
+      editorObj.onDidChangeCursorSelection(
+        (event: MonacoEditor.editor.ICursorSelectionChangedEvent) => {
+          if (!programmatic && (event.source === "mouse" || event.source === "keyboard")) {
+            editorHadFocus = true;
+          }
+        },
+      );
 
       editorObj.onDidBlurEditorWidget(() => {
         const model = editorObj?.getModel();
@@ -1381,6 +1377,8 @@ export default defineComponent({
         if (publishedKey) editorConfigs.delete(publishedKey);
         publishedKey = null;
 
+        chordAction?.dispose();
+        chordAction = null;
         // Dispose the editor
         editorObj.dispose();
         editorObj = null;
@@ -1436,7 +1434,7 @@ export default defineComponent({
           (props.readOnly || !hasFocus) && currentValue?.trim() !== newValue?.trim();
 
         if (shouldUpdate) {
-          asProgrammatic(() => editorObj.getModel()?.setValue(newValue));
+          rewriteAll(() => editorObj.getModel()?.setValue(newValue));
         }
       },
     );
@@ -1445,7 +1443,7 @@ export default defineComponent({
       if (editorObj?.setValue) {
         // Monaco's setValue throws "Illegal argument" for null/undefined —
         // coerce to a string so mode switches (e.g. PromQL → SQL) can't crash the editor
-        asProgrammatic(() => editorObj.setValue(value ?? ""));
+        rewriteAll(() => editorObj.setValue(value ?? ""));
         editorObj?.layout();
       }
     };
@@ -1454,13 +1452,54 @@ export default defineComponent({
       const model = editorObj?.getModel?.();
       if (!model) return setValue(value);
       if (model.getValue() === value) return;
-      asProgrammatic(() => {
+      rewriteAll(() => {
         editorObj.pushUndoStop();
         editorObj.executeEdits("replace-value", [
           { range: model.getFullModelRange(), text: value },
         ]);
         editorObj.pushUndoStop();
       });
+    };
+
+    // Inserts at the live selection, so a caret at offset 0 is honoured, or at the end before the editor was ever focused; leaves the caret after the text.
+    const insertAtCursor = (text: string): boolean => {
+      const selection = editorObj?.getSelection?.();
+      const model = editorObj?.getModel?.();
+      if (!monaco || !selection || !model) return false;
+      const lastLine = model.getLineCount();
+      const end = {
+        startLineNumber: lastLine,
+        startColumn: model.getLineMaxColumn(lastLine),
+        endLineNumber: lastLine,
+        endColumn: model.getLineMaxColumn(lastLine),
+      };
+      // Collapsed to the selection's end so adding a field never overwrites the text the user selected.
+      const afterSelection = {
+        startLineNumber: selection.endLineNumber,
+        startColumn: selection.endColumn,
+        endLineNumber: selection.endLineNumber,
+        endColumn: selection.endColumn,
+      };
+      asProgrammatic(() => {
+        editorObj.pushUndoStop();
+        editorObj.executeEdits(
+          "insert-at-cursor",
+          [{ range: editorHadFocus ? afterSelection : end, text }],
+          (inverse: MonacoEditor.editor.IValidEditOperation[]) => {
+            const end = inverse[0].range;
+            return [
+              new monaco.Selection(
+                end.endLineNumber,
+                end.endColumn,
+                end.endLineNumber,
+                end.endColumn,
+              ),
+            ];
+          },
+        );
+        editorObj.pushUndoStop();
+      });
+      return true;
     };
 
     /**
@@ -2309,18 +2348,6 @@ export default defineComponent({
       }
     });
 
-    // Computed property for AI icon based on theme
-    const aiIcon = computed(() => {
-      return isDark.value
-        ? getImageURL("images/common/ai_icon_dark.svg")
-        : getImageURL("images/common/ai_icon_gradient.svg");
-    });
-
-    // Toggle NLP mode
-    const toggleNlpMode = () => {
-      emit("toggle-nlp-mode");
-    };
-
     return {
       editorRef,
       // `editorObj` is reassigned by a plain closure variable (monaco.editor.create
@@ -2333,6 +2360,7 @@ export default defineComponent({
       },
       setValue,
       replaceValue,
+      insertAtCursor,
       resetEditorLayout,
       disableSuggestionPopup,
       triggerAutoComplete,
@@ -2349,8 +2377,6 @@ export default defineComponent({
       // Read by the AI bar after a generation: set when the server refused it.
       refusalNotice,
       t,
-      aiIcon,
-      toggleNlpMode,
       suggestAnnouncement,
       editorReady,
       previewLines,

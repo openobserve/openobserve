@@ -104,6 +104,7 @@ const getStreams = vi.fn();
 const openAlertCreation = vi.fn(() => true);
 const toastMock = vi.fn();
 
+vi.mock("@/constants/starterPacks", () => ({ STARTER_PACKS_ENABLED: false }));
 vi.mock("@/composables/alerts/useAlertLibrary", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/composables/alerts/useAlertLibrary")>();
   return {
@@ -1347,11 +1348,12 @@ describe("AlertLibrary", () => {
     const original = { isEnterprise: config.isEnterprise, zoConfig: store.state.zoConfig };
     const upgrade = useEnterpriseUpgradeDialog();
 
-    const setAccess = (access: "enabled" | "locked" | "hidden") => {
-      (config as { isEnterprise: string }).isEnterprise = access === "locked" ? "false" : "true";
+    // "locked" is an Enterprise UI pointed at an OSS backend; "oss" is an Open Source build.
+    const setAccess = (access: "enabled" | "locked" | "hidden" | "oss") => {
+      (config as { isEnterprise: string }).isEnterprise = access === "oss" ? "false" : "true";
       store.state.zoConfig = {
         ...original.zoConfig,
-        build_type: "enterprise",
+        build_type: access === "locked" ? "opensource" : "enterprise",
         anomaly_detection_enabled: access === "enabled",
       } as typeof original.zoConfig;
     };
@@ -1385,6 +1387,14 @@ describe("AlertLibrary", () => {
       const wrapper = await mountView();
       expect(card(wrapper).exists()).toBe(false);
       expect(wrapper.find('[data-test="alert-library-alert-type"]').exists()).toBe(false);
+    });
+
+    it("lists no anomaly alerts on an Open Source build", async () => {
+      setAccess("oss");
+      const wrapper = await mountView();
+      expect(card(wrapper).exists()).toBe(false);
+      expect(wrapper.find('[data-test="alert-library-alert-type"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="alert-library-stat-all"]').text()).toContain("4");
     });
 
     it("shows anomaly alerts locked when the build is not entitled", async () => {

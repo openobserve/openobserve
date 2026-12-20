@@ -19,6 +19,7 @@ enterprise = [
     "transform/enterprise",
 ]
 cloud = ["infra/cloud", "enterprise", "o2_enterprise/cloud"]
+test-utils = []
 
 [dependencies]
 transform.workspace = true
@@ -26,6 +27,7 @@ axum.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 dashmap.workspace = true
@@ -33,6 +35,7 @@ arrow-schema.workspace = true
 hashbrown.workspace = true
 jsonwebtoken = { workspace = true, optional = true }
 log.workspace = true
+openobserve-tls.workspace = true
 maxminddb.workspace = true
 o2_dex = { workspace = true, optional = true }
 o2_enterprise = { workspace = true, optional = true, default-features = false }

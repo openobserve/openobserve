@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, LazyLock, Mutex},
 };
 
@@ -28,7 +28,7 @@ use config::{
     meta::{
         function::Transform,
         pipeline::Pipeline,
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         stream::{SecuritySourceSetting, StreamType, UpdateStreamSettings},
     },
     utils::{sql::quote_identifier, time::now_micros},
@@ -47,7 +47,7 @@ use o2_enterprise::enterprise::security::{
             our_node, pick_winner, pipeline_id, plan_attach, plan_detach, plan_extend,
             plan_function, pre_attach_checks, realtime_pipelines_for, setting_function_name,
         },
-        catalog::{SourceType, source_type, source_types},
+        catalog::{source_type, source_types},
         classify::{Classification, best_match, is_security_source},
         listing::{SourceListing, StreamInput, build_listing},
         selection::{
@@ -58,16 +58,24 @@ use o2_enterprise::enterprise::security::{
 };
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::{
+        list::{ListMode, Scope, StreamSet, authz_unavailable_response},
+        unavailable::{
+            AuthzUnavailable, SITE_LIST_OBJECTS, SITE_PERMISSION_CHECK, SITE_STREAM_CHECK,
+            list_error_response, list_unavailable, require_permission, unavailable_response,
+        },
+    },
     background_access::StreamReadCheck,
     pipeline as pipeline_service,
     pipeline::db::PipelineError,
+    security::{admit_security_sources_once, readable_sources_in_mode},
 };
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use utoipa::ToSchema;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 const SAMPLE_ROWS: i64 = 30;
@@ -82,14 +90,14 @@ static CLASSIFY_MEMO: LazyLock<Mutex<HashMap<(String, String), ClassifyMemo>>> =
 static STREAM_LOCKS: LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ClassifyRequest {
     /// Streams to classify now; empty lets the server pick the ones that need it.
     #[serde(default)]
     pub streams: Vec<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ClassifyResult {
     pub stream: String,
     pub verdict: StreamVerdict,
@@ -98,20 +106,19 @@ pub struct ClassifyResult {
     pub stored: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ClassifyResponse {
     pub classified: Vec<ClassifyResult>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct MatchRequest {
     pub fields: Vec<String>,
     #[serde(default)]
-    #[schema(value_type = Option<Object>)]
     pub sample: Option<Map<String, Value>>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct MatchResponse {
     pub classification: Option<Classification>,
     pub is_security: bool,
@@ -119,7 +126,7 @@ pub struct MatchResponse {
     pub severity: Option<SeveritySql>,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct AttachRequest {
     /// Defaults to the full pack for the stream's source type, else the entity pack.
     #[serde(default)]
@@ -131,7 +138,7 @@ pub struct AttachRequest {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct AttachResponse {
     pub setting: SecuritySourceSetting,
     pub pipeline_id: String,
@@ -141,36 +148,36 @@ pub struct AttachResponse {
     pub dry_run: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct DetachResponse {
     pub setting: Option<SecuritySourceSetting>,
     /// Set when the recorded pipeline was left alone because it no longer belongs to the stream.
     pub skipped: Option<DetachSkip>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct InclusionRequest {
     pub included: bool,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct InclusionResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct SourceTypeRequest {
     /// A catalog source type id; empty or absent hands the stream back to the classifier.
     #[serde(default)]
     pub source_type: Option<String>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SourceTypeResponse {
     pub setting: SecuritySourceSetting,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SourcesResponse {
     #[serde(flatten)]
     pub listing: SourceListing,
@@ -178,26 +185,6 @@ pub struct SourcesResponse {
     pub streams_readable: bool,
 }
 
-/// ListSecuritySources
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySources",
-    summary = "List Security sources",
-    description = "Every log stream the caller can read with its classifier verdict, source type, health and OCSF pack, plus the pack records that disagree with the pipelines",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SourcesResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -206,10 +193,11 @@ pub async fn list_sources(
     if let Err(denied) = require(&org_id, &user_id, "GET").await {
         return denied;
     }
-    let (streams, streams_readable) = match readable_streams(&org_id, &user_id).await {
-        Ok(found) => found,
-        Err(denied) => return denied,
-    };
+    let (streams, streams_readable) =
+        match readable_streams(&org_id, &user_id, &Scope::every()).await {
+            Ok(found) => found,
+            Err(denied) => return denied,
+        };
     let now = now_micros();
     let recount: Vec<&str> = streams
         .iter()
@@ -251,7 +239,10 @@ pub async fn list_sources(
             }
         })
         .collect();
-    let pipelines = readable_pipelines(&org_id, &user_id).await;
+    let pipelines = match readable_pipelines(&org_id, &user_id).await {
+        Ok(pipelines) => pipelines,
+        Err(unavailable) => return unavailable,
+    };
     Json(SourcesResponse {
         listing: build_listing(&org_id, &inputs, pipelines.as_deref(), now),
         streams_readable,
@@ -259,25 +250,6 @@ pub async fn list_sources(
     .into_response()
 }
 
-/// ListSecuritySourceTypes
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources/types",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySourceTypes",
-    summary = "List the Security source types",
-    description = "The built-in source-type catalog: field fingerprints, Sigma logsources and OCSF field maps; holds no org data",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<SourceType>),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_source_types(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -288,26 +260,6 @@ pub async fn list_source_types(
     Json(source_types()).into_response()
 }
 
-/// MatchSecuritySource
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/match",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "MatchSecuritySource",
-    summary = "Classify fields as a source type",
-    description = "The best source type for a field list and an optional sample row the caller already holds; reads and stores nothing",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = MatchRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MatchResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn match_source(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -327,27 +279,6 @@ pub async fn match_source(
     .into_response()
 }
 
-/// ClassifySecuritySources
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/classify",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ClassifySecuritySources",
-    summary = "Classify streams and store the verdicts",
-    description = "Samples each stream's last day with the caller's permissions, classifies it, and stores the verdict when it beats the stored one by the stability margin",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = ClassifyRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ClassifyResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn classify_sources(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -358,7 +289,8 @@ pub async fn classify_sources(
         return denied;
     }
     let wanted = body.map(|Json(b)| b.streams).unwrap_or_default();
-    let streams = match readable_streams(&org_id, &user_id).await {
+    let automatic = wanted.is_empty();
+    let streams = match readable_streams(&org_id, &user_id, &classify_scope(wanted)).await {
         Ok((streams, _)) => streams,
         Err(denied) => return denied,
     };
@@ -366,7 +298,6 @@ pub async fn classify_sources(
     let memo = CLASSIFY_MEMO.lock().unwrap().clone();
     let candidates: Vec<ClassifyCandidate<'_>> = streams
         .iter()
-        .filter(|s| wanted.is_empty() || wanted.contains(&s.name))
         .map(|s| ClassifyCandidate {
             stream: StreamRef {
                 name: &s.name,
@@ -374,7 +305,7 @@ pub async fn classify_sources(
             },
             created_at: s.stats.created_at,
             doc_num: s.stats.doc_num,
-            memo: if wanted.is_empty() {
+            memo: if automatic {
                 memo.get(&(org_id.clone(), s.name.clone())).copied()
             } else {
                 None
@@ -398,31 +329,6 @@ pub async fn classify_sources(
     Json(ClassifyResponse { classified }).into_response()
 }
 
-/// AttachSecuritySourcePack
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/attach",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "AttachSecuritySourcePack",
-    summary = "Attach an OCSF pack to a stream",
-    description = "Creates the pack's function and adds it to the stream's realtime pipeline, or creates one, with the caller's own function and pipeline permissions, then records the pack on the stream; with dry_run it only returns the plan",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = AttachRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = AttachResponse),
-        (status = 403, description = "Missing Security, function or pipeline permission", content_type = "application/json", body = AttachError),
-        (status = 409, description = "Blocked or conflicting pipeline", content_type = "application/json", body = AttachError),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn attach_pack(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -445,30 +351,6 @@ pub async fn attach_pack(
     }
 }
 
-/// DetachSecuritySourcePack
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/detach",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DetachSecuritySourcePack",
-    summary = "Detach a stream's OCSF pack",
-    description = "Removes the pack's node from the stream's pipeline, or deletes the pipeline the SIEM created for it, with the caller's own pipeline permissions, then clears the pack record",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetachResponse),
-        (status = 403, description = "Missing Security or pipeline permission", content_type = "application/json", body = AttachError),
-        (status = 404, description = "No pack attached", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn detach_pack(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -485,30 +367,6 @@ pub async fn detach_pack(
     }
 }
 
-/// GetSecuritySourceSchema
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/sources/{stream_name}/schema",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "GetSecuritySourceSchema",
-    summary = "Schema of a stream Security reads",
-    description = "The logs stream's schema, as the stream schema route returns it, for a caller who may read the stream or holds Security read on a Security source",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 403, description = "Neither a stream read nor a Security source", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn get_source_schema(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -525,31 +383,6 @@ pub async fn get_source_schema(
     crate::request::stream::schema(Path((org_id, stream_name)), query).await
 }
 
-/// SetSecuritySourceInclusion
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/include",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SetSecuritySourceInclusion",
-    summary = "Include or exclude a stream as a Security source",
-    description = "Records the explicit include or exclude on the stream's security setting. Needs the Security write grant, and the Security delete grant when it takes a source off the list; it does not need stream edit rights",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = InclusionRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = InclusionResponse),
-        (status = 403, description = "Missing Security write, or delete for an exclude", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn set_inclusion(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -581,32 +414,6 @@ pub async fn set_inclusion(
     }
 }
 
-/// SetSecuritySourceType
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/sources/{stream_name}/source_type",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "SetSecuritySourceType",
-    summary = "Set a stream's source type by hand",
-    description = "Records a catalog source type on the stream as a manual choice the classifier never replaces; an empty source_type hands the stream back to the classifier. Needs the Security write grant, and the Security delete grant when it takes a source off the list",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("stream_name" = String, Path, description = "Logs stream name"),
-    ),
-    request_body(content = SourceTypeRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = SourceTypeResponse),
-        (status = 400, description = "Unknown source type", content_type = "application/json", body = ()),
-        (status = 403, description = "Missing Security write, or delete when the stream stops being a source", content_type = "application/json", body = ()),
-        (status = 404, description = "Stream not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn set_source_type(
     Path((org_id, stream_name)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -640,14 +447,12 @@ pub async fn set_source_type(
 }
 
 async fn require(org_id: &str, user_id: &str, method: &str) -> Result<(), Response> {
-    if security_allowed(org_id, user_id, method).await {
-        o2_enterprise::enterprise::security::audit::mark();
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden(
-            "Security sources need the Security permission",
-        ))
-    }
+    require_permission(
+        try_security_allowed(org_id, user_id, method).await,
+        "Security sources need the Security permission",
+    )?;
+    o2_enterprise::enterprise::security::audit::mark();
+    Ok(())
 }
 
 fn stream_lock(org_id: &str, stream: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -689,6 +494,7 @@ fn conflict(err: AttachError) -> Response {
 async fn readable_streams(
     org_id: &str,
     user_id: &str,
+    scope: &Scope,
 ) -> Result<(Vec<common::meta::stream::Stream>, bool), Response> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
@@ -696,14 +502,7 @@ async fn readable_streams(
     let permitted =
         openobserve_api_common::auth::validator::list_objects_for_user(org_id, user_id, "GET", key)
             .await
-            .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
-    // With list_only_permitted off the list above is every stream, so ask what the caller holds.
-    let readable = match &permitted {
-        Some(names) => any_stream_readable(Some(names)),
-        None => db::authz::list_permitted_objects(org_id, user_id, "GET", key)
-            .await
-            .map_or(true, |held| any_stream_readable(held.as_deref())),
-    };
+            .map_err(|e| list_error_response(&e))?;
     let mut streams: Vec<common::meta::stream::Stream> =
         stream::get_streams(org_id, Some(StreamType::Logs), false, None)
             .await
@@ -712,6 +511,20 @@ async fn readable_streams(
                 !config::meta::self_reporting::ai_chat::is_protected_ai_chat_stream(&s.name)
             })
             .collect();
+    let non_protected_logs = streams.len();
+    streams.retain(|s| scope.shows(StreamType::Logs, &s.name));
+    // With list_only_permitted off the list above is every stream, so ask what the caller holds.
+    let readable = if needs_stream_grant_lookup(permitted.as_deref(), non_protected_logs) {
+        match db::authz::list_permitted_objects(org_id, user_id, "GET", key).await {
+            Ok(held) => any_stream_readable(held.as_deref()),
+            Err(e) => match list_unavailable(&e) {
+                Some(outage) => return Err(unavailable_response(SITE_LIST_OBJECTS, outage)),
+                None => true,
+            },
+        }
+    } else {
+        any_stream_readable(permitted.as_deref())
+    };
     // Security read covers the sources themselves, so a source-only analyst still sees them.
     if let Some(names) = &permitted {
         let all = format!("{key}:_all_{org_id}");
@@ -727,13 +540,73 @@ async fn readable_streams(
         let readable = readable || !streams.is_empty();
         return Ok((streams, readable));
     }
+    if streams.is_empty() {
+        return Ok((streams, still_readable(readable, 0, 0)));
+    }
     // An unfiltered list would hand out doc counts and verdicts of streams a search refuses.
-    let denied =
-        super::unreadable_streams(org_id, user_id, streams.iter().map(|s| s.name.as_str())).await;
+    let checker = openobserve_core::authz::active_checker();
+    if checker.list_settings(user_id).mode == ListMode::Off {
+        let denied =
+            super::unreadable_streams(org_id, user_id, streams.iter().map(|s| s.name.as_str()))
+                .await
+                .map_err(|err| unavailable_response(SITE_STREAM_CHECK, err))?;
+        streams.retain(|s| !denied.contains(s.name.as_str()));
+        let readable = !streams.is_empty();
+        return Ok((streams, readable));
+    }
+    let requested = streams
+        .iter()
+        .map(|s| (StreamType::Logs, s.name.clone()))
+        .collect();
+    let allowed = readable_sources_in_mode(
+        checker.as_ref(),
+        org_id,
+        user_id,
+        &requested,
+        scope,
+        |requested| legacy_sources(org_id, user_id, requested),
+        |denied| admit_security_sources_once(checker.as_ref(), org_id, user_id, denied),
+    )
+    .await
+    .map_err(authz_unavailable_response)?;
     let before = streams.len();
-    streams.retain(|s| !denied.contains(&s.name));
+    if let Some(allowed) = allowed {
+        let names: HashSet<_> = allowed
+            .into_iter()
+            .filter_map(|(kind, name)| (kind == StreamType::Logs).then_some(name))
+            .collect();
+        streams.retain(|s| names.contains(s.name.as_str()));
+    }
     let readable = still_readable(readable, before, streams.len());
     Ok((streams, readable))
+}
+
+/// Classification of named streams reads only those, so no other stream's answer matters.
+fn classify_scope(wanted: Vec<String>) -> Scope {
+    if wanted.is_empty() {
+        Scope::every()
+    } else {
+        Scope::requested(wanted.into_iter().map(|name| (StreamType::Logs, name)))
+    }
+}
+
+async fn legacy_sources(
+    org_id: &str,
+    user_id: &str,
+    mut requested: StreamSet,
+) -> Result<Option<StreamSet>, AuthzUnavailable> {
+    let denied = super::unreadable_streams(
+        org_id,
+        user_id,
+        requested.iter().map(|(_, name)| name.as_str()),
+    )
+    .await?;
+    requested.retain(|(_, name)| !denied.contains(name));
+    Ok(Some(requested))
+}
+
+fn needs_stream_grant_lookup(permitted: Option<&[String]>, non_protected_logs: usize) -> bool {
+    permitted.is_none() && non_protected_logs == 0
 }
 
 /// Whether any stream survived the read check; an org without streams keeps the grant's answer.
@@ -747,24 +620,33 @@ fn any_stream_readable(permitted: Option<&[String]>) -> bool {
 }
 
 /// The org's pipelines the caller may read, as JSON; `None` when they may read none.
-async fn readable_pipelines(org_id: &str, user_id: &str) -> Option<Vec<Value>> {
+async fn readable_pipelines(org_id: &str, user_id: &str) -> Result<Option<Vec<Value>>, Response> {
     use o2_openfga::meta::mapping::OFGA_MODELS;
 
     let key = OFGA_MODELS
         .get("pipelines")
         .map_or("pipelines", |model| model.key);
-    let permitted =
-        openobserve_api_common::auth::validator::list_objects_for_user(org_id, user_id, "GET", key)
-            .await
-            .ok()?;
-    let list = pipeline_service::list_user_pipelines(org_id, permitted)
-        .await
-        .ok()?;
-    Some(
+    let permitted = match openobserve_api_common::auth::validator::list_objects_for_user(
+        org_id, user_id, "GET", key,
+    )
+    .await
+    {
+        Ok(permitted) => permitted,
+        Err(e) => {
+            return match list_unavailable(&e) {
+                Some(outage) => Err(unavailable_response(SITE_LIST_OBJECTS, outage)),
+                None => Ok(None),
+            };
+        }
+    };
+    let Ok(list) = pipeline_service::list_user_pipelines(org_id, permitted).await else {
+        return Ok(None);
+    };
+    Ok(Some(
         list.iter()
             .filter_map(|p| serde_json::to_value(p).ok())
             .collect(),
-    )
+    ))
 }
 
 /// Readable or not, so an unreadable realtime pipeline is never mistaken for none.
@@ -778,8 +660,14 @@ async fn all_pipelines(org_id: &str) -> Result<Vec<Value>, Response> {
         .collect())
 }
 
-async fn can(org_id: &str, user_id: &str, object_type: &str, method: &str, id: &str) -> bool {
-    check_permissions(
+async fn can(
+    org_id: &str,
+    user_id: &str,
+    object_type: &str,
+    method: &str,
+    id: &str,
+) -> Result<bool, Response> {
+    try_check_permissions(
         id,
         org_id,
         user_id,
@@ -791,6 +679,7 @@ async fn can(org_id: &str, user_id: &str, object_type: &str, method: &str, id: &
         true,
     )
     .await
+    .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))
 }
 
 /// Runs `sql` over the stream with the caller's permissions; `None` when it cannot be read.
@@ -803,37 +692,15 @@ async fn search_rows(
     end_time: i64,
     size: i64,
 ) -> Option<Vec<Value>> {
-    search_service::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
+    search_service::gate::check_search_allowed(org_id, Some((stream, StreamType::Logs))).ok()?;
     super::guard_stream_reads(org_id, user_id, [stream])
         .await
         .ok()?;
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let req = SearchRequest::new(sql, start_time, end_time).with_size(size);
     let trace_id = config::ider::generate_trace_id();
-    search_service::search(
-        &trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .await
-    .ok()
-    .map(|res| res.hits)
+    let input =
+        SearchInput::internal(&trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    search_service::search(input).await.ok().map(|res| res.hits)
 }
 
 async fn recent_activity(org_id: &str, user_id: &str, stream: &str, now: i64) -> Option<Activity> {
@@ -1031,7 +898,7 @@ async fn attach(
         ("pipelines", "POST"),
         ("pipelines", "PUT"),
     ] {
-        if !can(org_id, user_id, object_type, method, org_id).await {
+        if !can(org_id, user_id, object_type, method, org_id).await? {
             return Err(denied(
                 AttachErrorCode::PermissionDenied,
                 "You need permission to edit functions and pipelines for this stream.",
@@ -1062,7 +929,7 @@ async fn attach(
         }));
     }
     if let Some(pipeline) = existing.as_ref()
-        && !can(org_id, user_id, "pipelines", "PUT", pipeline_id(pipeline)).await
+        && !can(org_id, user_id, "pipelines", "PUT", pipeline_id(pipeline)).await?
     {
         return Err(denied(
             AttachErrorCode::PipelineNoAccess,
@@ -1320,7 +1187,7 @@ async fn detach(
                 });
             }
             DetachPlan::DeletePipeline => {
-                if !can(org_id, user_id, "pipelines", "DELETE", &target.pipeline_id).await {
+                if !can(org_id, user_id, "pipelines", "DELETE", &target.pipeline_id).await? {
                     return Err(denied(
                         AttachErrorCode::PermissionDenied,
                         "You need permission to delete this stream's pipeline.",
@@ -1331,7 +1198,7 @@ async fn detach(
                     .map_err(Response::from)?;
             }
             DetachPlan::Update(json) => {
-                if !can(org_id, user_id, "pipelines", "PUT", &target.pipeline_id).await {
+                if !can(org_id, user_id, "pipelines", "PUT", &target.pipeline_id).await? {
                     return Err(denied(
                         AttachErrorCode::PermissionDenied,
                         "You need permission to edit this stream's pipeline.",
@@ -1360,7 +1227,11 @@ async fn detach(
         None => None,
     };
     let function = setting_function_name(&target, stream_name);
-    if can(org_id, user_id, "functions", "DELETE", &function).await {
+    // Best-effort cleanup after the detach is stored, so an outage keeps the function.
+    if can(org_id, user_id, "functions", "DELETE", &function)
+        .await
+        .unwrap_or(false)
+    {
         // A function another pipeline still uses refuses deletion; detach succeeds either way.
         if let Err(e) = openobserve_core::functions::delete_function(org_id, &function).await {
             use openobserve_core::functions::FunctionDeleteError;
@@ -1380,7 +1251,292 @@ async fn detach(
 
 #[cfg(test)]
 mod tests {
+    use openobserve_core::{
+        authz::{
+            FakeStreamChecker, TypedStream, fake_checker,
+            list::{
+                AuthzUnavailable, SITE_SECURITY_SOURCES, SMALL_REQUEST_OBJECTS, UnavailableReason,
+            },
+            within_budget,
+        },
+        security::admit_security_sources_once_with,
+    };
+
     use super::*;
+    use crate::request::{
+        authz_error_table::security_sources,
+        service_streams::tests::{SHADOW_TESTS, shadow_list_counts},
+    };
+
+    fn source_streams() -> StreamSet {
+        ["granted", "private", "security_source"]
+            .into_iter()
+            .map(|name| (StreamType::Logs, name.to_string()))
+            .collect()
+    }
+
+    async fn fake_sources_in_mode(
+        checker: &FakeStreamChecker,
+        org_id: &str,
+        user_id: &str,
+        requested: &StreamSet,
+    ) -> Result<Option<StreamSet>, AuthzUnavailable> {
+        readable_sources_in_mode(
+            checker,
+            org_id,
+            user_id,
+            requested,
+            &Scope::every(),
+            |requested| legacy_sources(org_id, user_id, requested),
+            |denied| {
+                admit_security_sources_once_with(checker, org_id, user_id, denied, true, |name| {
+                    std::future::ready((name == "security_source").then_some(
+                        SecuritySourceSetting {
+                            included: Some(true),
+                            ..Default::default()
+                        },
+                    ))
+                })
+            },
+        )
+        .await
+    }
+
+    #[test]
+    fn test_list_objects_gate_requires_no_non_protected_logs() {
+        assert!(needs_stream_grant_lookup(None, 0));
+        assert!(!needs_stream_grant_lookup(None, 1));
+        assert!(!needs_stream_grant_lookup(Some(&[]), 0));
+        assert!(!needs_stream_grant_lookup(
+            Some(&["logs:granted".to_string()]),
+            0,
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_source_modes_match_legacy_roles() {
+        let checker = fake_checker();
+        let requested = source_streams();
+        for role in ["user", "custom", "editor", "admin"] {
+            for mode in [ListMode::Off, ListMode::On] {
+                let org_id = format!("security_sources_modes_{role}_{mode:?}");
+                let user_id = if role == "admin" {
+                    org_id.clone()
+                } else {
+                    format!("{org_id}_reader")
+                };
+                checker.set_role(&org_id, &user_id, role);
+                checker.set_list_mode(&user_id, mode);
+                if role == "admin" {
+                    checker.grant_admin(&org_id, &user_id);
+                }
+                checker.grant_read(
+                    &user_id,
+                    &TypedStream {
+                        org_id: org_id.clone(),
+                        stream_type: StreamType::Logs,
+                        name: "granted".to_string(),
+                    },
+                );
+                let legacy = legacy_sources(&org_id, &user_id, requested.clone())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let expected_len = if matches!(role, "editor" | "admin") {
+                    requested.len()
+                } else {
+                    1
+                };
+                assert_eq!(legacy.len(), expected_len);
+                let readable = fake_sources_in_mode(&checker, &org_id, &user_id, &requested)
+                    .await
+                    .unwrap();
+                let expected = if role == "admin" && mode == ListMode::On {
+                    None
+                } else {
+                    Some(legacy)
+                };
+                assert_eq!(readable, expected, "role {role}, mode {mode:?}");
+                assert_eq!(checker.calls(&user_id).object_checks, 0);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_source_new_path_within_five_calls() {
+        let checker = fake_checker();
+        let user_id = "security_sources_budget_analyst";
+        checker.set_list_mode(user_id, ListMode::On);
+        checker.grant_org_wide_check(user_id, "org", "security");
+        let requested = source_streams();
+        let readable = within_budget(
+            5,
+            fake_sources_in_mode(&checker, "org", user_id, &requested),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            readable,
+            StreamSet::from([(StreamType::Logs, "security_source".to_string())])
+        );
+        assert_eq!(checker.calls(user_id).total(), 5);
+        assert_eq!(checker.calls(user_id).org_wide_checks, 1);
+        assert_eq!(checker.calls(user_id).object_checks, 0);
+        assert_eq!(checker.calls(user_id).streams, 0);
+    }
+
+    #[tokio::test]
+    async fn test_source_check_error_only_fails_when_security_does_not_admit_the_stream() {
+        let failing = "a".repeat(220);
+        for count in [2, SMALL_REQUEST_OBJECTS + 1] {
+            let mut names = vec![failing.clone()];
+            names.extend((1..count).map(|i| format!("denied_{i}")));
+            let checker = FakeStreamChecker::default();
+            for (user, admitted) in [("admitted", true), ("denied", false)] {
+                checker.set_list_mode(user, ListMode::On);
+                checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
+                checker.grant_read(
+                    user,
+                    &TypedStream {
+                        org_id: "org".to_string(),
+                        stream_type: StreamType::Logs,
+                        name: failing.clone(),
+                    },
+                );
+                if admitted {
+                    checker.grant_org_wide_check(user, "org", "security");
+                }
+                if count <= SMALL_REQUEST_OBJECTS {
+                    checker.fail_stream_read_once(user, &failing);
+                } else {
+                    checker.fail_object_check_of(user, &failing, UnavailableReason::Timeout);
+                }
+                let result = within_budget(
+                    7,
+                    security_sources(
+                        &checker,
+                        "org",
+                        user,
+                        &names,
+                        &Scope::every(),
+                        Some(&failing),
+                    ),
+                )
+                .await;
+                let expected = if admitted {
+                    Ok(Some(StreamSet::from([(StreamType::Logs, failing.clone())])))
+                } else {
+                    Err(UnavailableReason::Timeout.into())
+                };
+                assert_eq!(result, expected, "{count} streams, {user}");
+                assert_eq!(checker.calls(user).org_wide_checks, 1);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_classify_scope_ignores_an_unrequested_stream_timeout() {
+        let checker = FakeStreamChecker::default();
+        let names = vec!["denied".to_string(), "timeout".to_string()];
+        let scope = classify_scope(vec!["denied".to_string()]);
+        for (user, mode) in [("off", ListMode::Off), ("on", ListMode::On)] {
+            checker.set_list_mode(user, mode);
+            checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
+            checker.grant_read(
+                user,
+                &TypedStream {
+                    org_id: "org".to_string(),
+                    stream_type: StreamType::Logs,
+                    name: "timeout".to_string(),
+                },
+            );
+            checker.fail_stream_read_once(user, "timeout");
+        }
+        let off = security_sources(&checker, "org", "off", &names, &scope, None).await;
+        let on = security_sources(&checker, "org", "on", &names, &scope, None).await;
+        assert_eq!(off, Ok(Some(StreamSet::new())));
+        assert_eq!(on, off);
+        for user in ["off", "on"] {
+            let calls = checker.calls(user);
+            assert_eq!((calls.streams, calls.object_checks), (1, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_source_failures_return_unavailable_instead_of_partial_grants() {
+        let checker = fake_checker();
+        for security_failure in [false, true] {
+            let user_id = format!("security_sources_failure_{security_failure}");
+            checker.set_list_mode(&user_id, ListMode::On);
+            if security_failure {
+                checker.fail_org_wide_check_once(&user_id, UnavailableReason::Transport);
+            } else {
+                checker.fail_types_access_once(&user_id, UnavailableReason::Transport);
+            }
+            let error = fake_sources_in_mode(&checker, "org", &user_id, &source_streams())
+                .await
+                .unwrap_err();
+            assert_eq!(error.reason, UnavailableReason::Transport);
+            assert_eq!(checker.calls(&user_id).org_wide_checks, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_shadow_sources_keep_the_legacy_answer() {
+        let _slot = SHADOW_TESTS.lock().await;
+        let (compared, mismatches) = shadow_list_counts(SITE_SECURITY_SOURCES, StreamType::Logs);
+        let checker = fake_checker();
+        let user_id = "security_sources_shadow_reader";
+        checker.set_list_mode(user_id, ListMode::Shadow);
+        checker.set_shadow_sample(user_id, 1.0);
+        checker.list_extra_once(user_id, StreamType::Logs, "private");
+        let requested = source_streams();
+        let legacy = legacy_sources("org", user_id, requested.clone())
+            .await
+            .unwrap();
+        let readable = fake_sources_in_mode(&checker, "org", user_id, &requested)
+            .await
+            .unwrap();
+        assert_eq!(readable, legacy);
+        assert_eq!(checker.calls(user_id).streams, requested.len() * 2);
+        assert_eq!(checker.calls(user_id).object_checks, 0);
+        assert_eq!(
+            shadow_list_counts(SITE_SECURITY_SOURCES, StreamType::Logs),
+            (compared + 1, mismatches + 1),
+        );
+    }
+
+    #[tokio::test]
+    async fn test_off_and_shadow_sources_answer_a_legacy_check_outage_and_keep_denials() {
+        let _slot = SHADOW_TESTS.lock().await;
+        let checker = fake_checker();
+        for mode in [ListMode::Off, ListMode::Shadow] {
+            let user_id = format!("security_sources_legacy_denials_{mode:?}");
+            checker.set_list_mode(&user_id, mode);
+            checker.set_shadow_sample(&user_id, 1.0);
+            checker.grant_read(
+                &user_id,
+                &TypedStream {
+                    org_id: "org".to_string(),
+                    stream_type: StreamType::Logs,
+                    name: "granted".to_string(),
+                },
+            );
+            checker.fail_stream_read_once(&user_id, "granted");
+            let requested = source_streams();
+            let readable = fake_sources_in_mode(&checker, "org", &user_id, &requested).await;
+            assert_eq!(readable, Err(UnavailableReason::Timeout.into()), "{mode:?}");
+            assert_eq!(checker.calls(&user_id).streams, requested.len());
+            assert_eq!(checker.calls(&user_id).object_checks, 0);
+            if mode == ListMode::Off {
+                assert_eq!(checker.calls(&user_id).types_access, 0);
+            }
+            let readable = fake_sources_in_mode(&checker, "org", &user_id, &requested).await;
+            let granted = StreamSet::from([(StreamType::Logs, "granted".to_string())]);
+            assert_eq!(readable, Ok(Some(granted)), "{mode:?}");
+        }
+    }
 
     #[test]
     fn test_an_admitted_source_indexes_every_value_for_match_all() {
@@ -1461,7 +1617,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_stranger_cannot_use_the_routes() {
-        let stranger = format!("{}@example.com", config::ider::uuid());
+        let stranger = format!("{}@example.com", config::ider::ksuid());
         for method in ["GET", "PUT", "POST", "DELETE"] {
             let refused = require("org", &stranger, method).await.unwrap_err();
             assert_eq!(refused.status(), StatusCode::FORBIDDEN);
@@ -1485,14 +1641,17 @@ mod tests {
         };
 
         use super::*;
-        use crate::request::security::tests::{grant, meta_store};
+        use crate::request::{
+            security::tests::{grant, meta_store},
+            service_streams::tests::assert_authz_unavailable,
+        };
 
         /// A fresh org's logs stream, and a root user whose Security grants are only `security`.
         async fn org_with_stream(security: &[&'static str]) -> (String, String) {
             use common::infra::config::{ORG_USERS, USERS};
 
             meta_store().await;
-            let org = format!("srcs{}", &config::ider::uuid().replace('-', "")[..10]);
+            let org = format!("srcs{}", &config::ider::ksuid().replace('-', "")[..10]);
             let user = format!("author-{org}@example.com");
             USERS.insert(
                 user.clone(),
@@ -1555,6 +1714,20 @@ mod tests {
             Headers(UserEmail {
                 user_id: user.to_string(),
             })
+        }
+
+        #[tokio::test]
+        async fn list_and_classify_handlers_return_typed_503_on_list_failure() {
+            let (org, user) = org_with_stream(&["GET", "POST"]).await;
+            let checker = fake_checker();
+            checker.set_list_mode(&user, ListMode::On);
+
+            checker.fail_list_once(&user, UnavailableReason::Timeout);
+            assert_authz_unavailable(list_sources(Path(org.clone()), as_user(&user)).await).await;
+
+            checker.fail_list_once(&user, UnavailableReason::Timeout);
+            assert_authz_unavailable(classify_sources(Path(org), as_user(&user), None).await).await;
+            assert_eq!(checker.calls(&user).lists, 2);
         }
 
         async fn stored(org: &str) -> Option<SecuritySourceSetting> {
@@ -1735,7 +1908,9 @@ mod tests {
                 unread_stream(&org, name).await;
             }
             let refused =
-                crate::request::security::unreadable_streams(&org, &user, ["edr", "billing"]).await;
+                crate::request::security::unreadable_streams(&org, &user, ["edr", "billing"])
+                    .await
+                    .unwrap();
             assert_eq!(refused.len(), 2, "no stream grant and no source yet");
             write_security(
                 &org,
@@ -1767,8 +1942,9 @@ mod tests {
                 },
             )
             .await;
-            let refused =
-                crate::request::security::unreadable_streams(&org, &user, ["noisy"]).await;
+            let refused = crate::request::security::unreadable_streams(&org, &user, ["noisy"])
+                .await
+                .unwrap();
             assert!(
                 refused.contains("noisy"),
                 "a classifier verdict alone opens no stream to Security readers"

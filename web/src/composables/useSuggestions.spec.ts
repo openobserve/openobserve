@@ -1,27 +1,32 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // ─── Mock Vuex useStore ───────────────────────────────────────────────────────
+const storeState = vi.hoisted(() => ({
+  zoConfig: { timestamp_column: "_timestamp" } as Record<string, unknown> | undefined,
+}));
+
 vi.mock("vuex", async (importOriginal) => {
   const actual = await importOriginal<typeof import("vuex")>();
   return {
     ...actual,
-    useStore: vi.fn(() => ({
-      state: { zoConfig: { timestamp_column: "_timestamp" } },
-    })),
+    useStore: vi.fn(() => ({ state: storeState })),
   };
 });
 
 // ─── Mock IDB so no real storage is touched ───────────────────────────────────
-vi.mock("@/composables/fieldValueStore", async (importOriginal) => ({
-  noValueLookup: (await importOriginal<typeof import("@/composables/fieldValueStore")>())
-    .noValueLookup,
-  getFieldValuesForSuggestion: vi.fn().mockResolvedValue([]),
-  requestFieldValues: vi.fn().mockResolvedValue([]),
-  requestFieldValuesMatching: vi.fn().mockResolvedValue([]),
-  pendingFieldValues: vi.fn(() => null),
-  fieldValuesUnavailable: vi.fn(() => false),
-  fieldValuesTruncated: vi.fn(() => false),
-}));
+vi.mock("@/composables/fieldValueStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/fieldValueStore")>();
+  return {
+    noValueLookup: actual.noValueLookup,
+    FIELD_VALUES_MAX_RANGE_HOURS: actual.FIELD_VALUES_MAX_RANGE_HOURS,
+    getFieldValuesForSuggestion: vi.fn().mockResolvedValue([]),
+    requestFieldValues: vi.fn().mockResolvedValue([]),
+    requestFieldValuesMatching: vi.fn().mockResolvedValue([]),
+    pendingFieldValues: vi.fn(() => null),
+    fieldValuesUnavailable: vi.fn(() => false),
+    fieldValuesTruncated: vi.fn(() => false),
+  };
+});
 
 // getSuggestions now lazily loads the server function catalog. Stub it to an
 // empty list so this suite makes no HTTP call; the fetch itself is covered in
@@ -34,6 +39,7 @@ vi.mock("@/services/query_functions", async (importOriginal) => {
 });
 
 import {
+  FIELD_VALUES_MAX_RANGE_HOURS,
   fieldValuesTruncated,
   fieldValuesUnavailable,
   getFieldValuesForSuggestion,
@@ -129,6 +135,19 @@ describe("updateFieldKeywords", () => {
     expect(labels).toContain("status");
     expect(labels).toContain("env");
     expect(labels).not.toContain("_timestamp");
+  });
+
+  it("never suggests a group header row as a column", () => {
+    const c = useSqlSuggestions();
+    c.updateFieldKeywords([
+      { name: "Key fields", label: true },
+      { name: "String", isGroup: true },
+      { name: "status" },
+    ]);
+    const labels = c.autoCompleteKeywords.value.map((k: { label: string }) => k.label);
+    expect(labels).toContain("status");
+    expect(labels).not.toContain("Key fields");
+    expect(labels).not.toContain("String");
   });
 
   it("sets kind = Field for all field keywords", () => {
@@ -661,6 +680,23 @@ describe("setValuesTimeRange — values follow the caller's time range", () => {
     expect(vi.mocked(requestFieldValues).mock.calls[0][2]).toMatchObject({ timeRange: range });
   });
 
+  it("tells the editor a capped window was searched, and asks the server for its bounds only", async () => {
+    const c = makeComposable();
+    c.setValuesTimeRange({ ...range, capped: true });
+    await expect(c.resolveFieldValuesDetailed("level")).resolves.toStrictEqual({
+      values: [],
+      cappedToHours: FIELD_VALUES_MAX_RANGE_HOURS,
+    });
+    expect(vi.mocked(requestFieldValues).mock.calls[0][2]?.timeRange).toStrictEqual(range);
+  });
+
+  it("does not report a cap for a window that was not capped", async () => {
+    const c = makeComposable();
+    c.setValuesTimeRange({ ...range, capped: false });
+    await expect(c.resolveFieldValuesDetailed("level")).resolves.toStrictEqual({ values: [] });
+    expect(vi.mocked(requestFieldValues).mock.calls[0][2]?.timeRange).toStrictEqual(range);
+  });
+
   it("does not offer persisted values, which come from other windows", async () => {
     vi.mocked(requestFieldValues).mockResolvedValue(["in-range"]);
     const c = makeComposable({ storedValues: ["from-another-window"] });
@@ -922,5 +958,58 @@ describe("resolveFieldValues — a lookup that outlived its timeout", () => {
   it("still says there are none when the server really answered with nothing", async () => {
     const c = makeComposable();
     await expect(c.resolveFieldValues("level")).resolves.toEqual([]);
+  });
+});
+
+// ─── the stream's time column is never suggested ─────────────────────────────
+
+describe("the time column stays out of the field suggestions", () => {
+  const FIELDS = [
+    { name: "_timestamp", type: "Int64" },
+    { name: "_all", type: "Utf8" },
+    { name: "timestamp_ms", type: "Int64" },
+    { name: "status", type: "Utf8" },
+  ];
+  const labelsOf = (c: ReturnType<typeof useSqlSuggestions>) =>
+    c.autoCompleteKeywords.value.map((k: any) => k.label);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    storeState.zoConfig = { timestamp_column: "_timestamp" };
+  });
+
+  it.each([
+    ["updateFieldKeywords", (c: any) => c.updateFieldKeywords(FIELDS)],
+    ["updateAllKeywords", (c: any) => c.updateAllKeywords(FIELDS, [])],
+  ])("%s drops _timestamp and keeps every other field", (_name, load) => {
+    const c = makeComposable();
+    load(c);
+    const labels = labelsOf(c);
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toEqual(expect.arrayContaining(["_all", "timestamp_ms", "status"]));
+  });
+
+  it("drops _timestamp before the app config has loaded", () => {
+    storeState.zoConfig = {};
+    const c = makeComposable();
+    c.updateFieldKeywords(FIELDS);
+    expect(labelsOf(c)).not.toContain("_timestamp");
+  });
+
+  it("drops _timestamp when the store has no config object at all", () => {
+    storeState.zoConfig = undefined;
+    const c = makeComposable();
+    c.updateFieldKeywords(FIELDS);
+    expect(labelsOf(c)).not.toContain("_timestamp");
+  });
+
+  it("drops a configured time column as well as the literal _timestamp", () => {
+    storeState.zoConfig = { timestamp_column: "event_time" };
+    const c = makeComposable();
+    c.updateFieldKeywords([...FIELDS, { name: "event_time", type: "Int64" }]);
+    const labels = labelsOf(c);
+    expect(labels).not.toContain("event_time");
+    expect(labels).not.toContain("_timestamp");
+    expect(labels).toContain("timestamp_ms");
   });
 });

@@ -199,7 +199,7 @@ test.describe("Correlation — FE cache invalidation", { tag: ["@correlation", "
     await waitFor(() => traffic.correlateRequests.length > before, {
       label: "post-save correlate request",
     });
-    const req2 = traffic.correlateRequests[traffic.correlateRequests.length - 1];
+    const req2 = traffic.correlateRequests[before];
     expect(
       req2.available_dimensions.environment,
       "identity-config save must invalidate the FE cache (clearIdentityConfigCache)",

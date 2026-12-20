@@ -49,6 +49,11 @@ pub enum Channel {
     Voice,
     /// A DM from the org's Slack app to the person's linked Slack account.
     Slack,
+    /// A notification to the person's OpenObserve mobile app.
+    Push,
+    /// A channel from a newer release; decoded so the row survives, never delivered.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Channel {
@@ -59,7 +64,10 @@ impl Channel {
             Self::Slack => 2,
             Self::Sms => 3,
             Self::Voice => 4,
+            Self::Push => 5,
             Self::Webhook => 7,
+            // Never returned by `from_i32`, so a stored 0 reads back as no channel.
+            Self::Unknown => 0,
         }
     }
 
@@ -69,6 +77,7 @@ impl Channel {
             2 => Some(Self::Slack),
             3 => Some(Self::Sms),
             4 => Some(Self::Voice),
+            5 => Some(Self::Push),
             7 => Some(Self::Webhook),
             _ => None,
         }
@@ -80,7 +89,9 @@ impl Channel {
             Self::Sms => "sms",
             Self::Voice => "voice",
             Self::Slack => "slack",
+            Self::Push => "push",
             Self::Webhook => "webhook",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -88,6 +99,7 @@ impl Channel {
     pub fn deliverable() -> Vec<Self> {
         vec![
             Self::Email,
+            Self::Push,
             Self::Sms,
             Self::Voice,
             Self::Slack,
@@ -97,8 +109,9 @@ impl Channel {
 }
 
 /// The order a plan lists channels in; it orders and de-duplicates, and decides nothing else.
-pub const CHANNEL_ORDER: [Channel; 5] = [
+pub const CHANNEL_ORDER: [Channel; 6] = [
     Channel::Email,
+    Channel::Push,
     Channel::Sms,
     Channel::Voice,
     Channel::Slack,
@@ -109,7 +122,12 @@ pub const CHANNEL_ORDER: [Channel; 5] = [
 pub fn is_broadcast(channel: Channel) -> bool {
     match channel {
         Channel::Webhook => true,
-        Channel::Email | Channel::Sms | Channel::Voice | Channel::Slack => false,
+        Channel::Email
+        | Channel::Sms
+        | Channel::Voice
+        | Channel::Slack
+        | Channel::Push
+        | Channel::Unknown => false,
     }
 }
 
@@ -141,13 +159,13 @@ pub fn channel_plan(channels: &[Channel]) -> ChannelPlan {
     }
 }
 
-/// One person's channels: Email always, Sms and Voice with a pageable phone and an account, Slack
-/// with an account (the org's active install) and the person's active link. [pure]
+/// The rung's channels this person can be paged on now. [pure][no-fail]
 pub fn personal_channels(
     channels: &[Channel],
     pageable: bool,
     account: bool,
     slack_linked: bool,
+    push_reachable: bool,
 ) -> Vec<Channel> {
     channels
         .iter()
@@ -156,7 +174,8 @@ pub fn personal_channels(
             Channel::Email => true,
             Channel::Sms | Channel::Voice => pageable && account,
             Channel::Slack => account && slack_linked,
-            Channel::Webhook => false,
+            Channel::Push => account && push_reachable,
+            Channel::Webhook | Channel::Unknown => false,
         })
         .collect()
 }
@@ -407,6 +426,9 @@ pub struct EscalationPolicy {
     /// Template override for this team's on-call messages; `None` uses each destination's.
     #[serde(default)]
     pub template: Option<String>,
+    /// A person saved this ladder, so code that regenerates it keeps its channels; never unset.
+    #[serde(default)]
+    pub saved_by_person: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -470,13 +492,14 @@ impl EscalationPolicy {
     /// P4 and P5 page nobody: they are recorded and shown, and the agent still
     /// investigates them.
     ///
-    /// P1 and P2 default to Email, SMS and voice, P3 to Email; stored policies keep their channels.
+    /// P1 and P2 default to Email, SMS, voice and, while `push_on`, push; P3 to Email.
     pub fn default_for_team(
         id: impl Into<String>,
         org_id: impl Into<String>,
         team_id: impl Into<String>,
         primary_rotation_id: impl Into<String>,
         secondary_rotation_id: Option<String>,
+        push_on: bool,
     ) -> Self {
         use AlertPriority::*;
         let m = MICROS_PER_MINUTE;
@@ -489,6 +512,18 @@ impl EscalationPolicy {
                 .map(|r| vec![EscalationTarget::rotation(r.clone())])
         };
         let deeper = || vec![EscalationTarget::WholeTeam];
+        let paging = || {
+            let push = push_on.then_some(Channel::Push);
+            [
+                Some(Channel::Email),
+                push,
+                Some(Channel::Sms),
+                Some(Channel::Voice),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+        };
         Self {
             id: id.into(),
             org_id: org_id.into(),
@@ -512,7 +547,7 @@ impl EscalationPolicy {
                         LadderStep::new(5 * m, deeper()),
                         LadderStep::new(15 * m, deeper()),
                     ],
-                    channels: vec![Channel::Email, Channel::Sms, Channel::Voice],
+                    channels: paging(),
                 },
                 PriorityRung {
                     priority: P2,
@@ -525,7 +560,7 @@ impl EscalationPolicy {
                     .into_iter()
                     .flatten()
                     .collect(),
-                    channels: vec![Channel::Email, Channel::Sms, Channel::Voice],
+                    channels: paging(),
                 },
                 PriorityRung {
                     priority: P3,
@@ -552,6 +587,7 @@ impl EscalationPolicy {
                 },
             ],
             template: None,
+            saved_by_person: false,
         }
     }
 
@@ -611,6 +647,7 @@ impl EscalationPolicy {
                 },
             ],
             template: None,
+            saved_by_person: false,
         }
     }
 
@@ -636,10 +673,12 @@ impl EscalationPolicy {
             if !rung.steps.is_empty() && rung.channels.is_empty() {
                 return Err(PolicyError::NoChannels(rung.priority));
             }
-            let needs_email = rung
-                .channels
-                .iter()
-                .any(|c| matches!(c, Channel::Sms | Channel::Voice | Channel::Slack));
+            let needs_email = rung.channels.iter().any(|c| {
+                matches!(
+                    c,
+                    Channel::Sms | Channel::Voice | Channel::Slack | Channel::Push
+                )
+            });
             if !rung.steps.is_empty() && needs_email && !rung.channels.contains(&Channel::Email) {
                 return Err(PolicyError::PersonalWithoutEmail(rung.priority));
             }
@@ -809,7 +848,7 @@ impl std::fmt::Display for PolicyError {
             Self::PersonalWithoutEmail(p) => {
                 write!(
                     f,
-                    "priority `{p}` pages by SMS, voice or Slack, so it must also page by email"
+                    "priority `{p}` pages by SMS, voice, Slack or the mobile app, so it must also page by email"
                 )
             }
         }
@@ -825,12 +864,17 @@ mod tests {
     const MIN: i64 = MICROS_PER_MINUTE;
 
     fn policy() -> EscalationPolicy {
+        policy_with_push(false)
+    }
+
+    fn policy_with_push(push_on: bool) -> EscalationPolicy {
         EscalationPolicy::default_for_team(
             "pol_1",
             "default",
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            push_on,
         )
     }
 
@@ -845,6 +889,7 @@ mod tests {
             (Channel::Slack, 2, "slack"),
             (Channel::Sms, 3, "sms"),
             (Channel::Voice, 4, "voice"),
+            (Channel::Push, 5, "push"),
             (Channel::Webhook, 7, "webhook"),
         ];
         for (c, want, name) in all {
@@ -853,9 +898,24 @@ mod tests {
             assert_eq!(c.as_str(), name);
             assert_eq!(serde_json::to_string(&c).unwrap(), format!("\"{name}\""));
         }
-        for unused in [0, 5, 6, 8] {
+        for unused in [0, 6, 8] {
             assert_eq!(Channel::from_i32(unused), None, "{unused} is not a channel");
         }
+    }
+
+    #[test]
+    fn test_a_channel_from_a_newer_release_decodes_as_unknown() {
+        let c: Channel = serde_json::from_str("\"pager\"").unwrap();
+        assert_eq!(c, Channel::Unknown);
+        assert_eq!(serde_json::to_string(&c).unwrap(), "\"unknown\"");
+        assert_eq!(c.to_i32(), 0);
+        assert!(!CHANNEL_ORDER.contains(&c));
+        assert!(!Channel::deliverable().contains(&c));
+        assert_eq!(
+            channel_plan(&[Channel::Email, c]),
+            channel_plan(&[Channel::Email])
+        );
+        assert!(personal_channels(&[c], true, true, true, true).is_empty());
     }
 
     #[test]
@@ -873,13 +933,20 @@ mod tests {
         }
     }
 
-    /// D14: new teams are woken by phone at P1 and P2; the whole-team fallback stays Email only.
+    /// D14, MP-14: P1 and P2 ring the phone, and the app while push is on; the fallback emails.
     #[test]
     fn test_default_channels_per_priority() {
         use Channel::*;
-        let defaults: &[(AlertPriority, &[Channel])] = &[
+        let push_off: &[(AlertPriority, &[Channel])] = &[
             (AlertPriority::P1, &[Email, Sms, Voice]),
             (AlertPriority::P2, &[Email, Sms, Voice]),
+            (AlertPriority::P3, &[Email]),
+            (AlertPriority::P4, &[]),
+            (AlertPriority::P5, &[]),
+        ];
+        let push_on: &[(AlertPriority, &[Channel])] = &[
+            (AlertPriority::P1, &[Email, Push, Sms, Voice]),
+            (AlertPriority::P2, &[Email, Push, Sms, Voice]),
             (AlertPriority::P3, &[Email]),
             (AlertPriority::P4, &[]),
             (AlertPriority::P5, &[]),
@@ -892,7 +959,12 @@ mod tests {
             (AlertPriority::P5, &[]),
         ];
         let cases = [
-            ("default_for_team", policy(), defaults),
+            (
+                "default_for_team, push off",
+                policy_with_push(false),
+                push_off,
+            ),
+            ("default_for_team, push on", policy_with_push(true), push_on),
             (
                 "whole_team_fallback",
                 EscalationPolicy::whole_team_fallback("pol_1", "default", "team_1"),
@@ -1318,6 +1390,7 @@ mod tests {
             Channel::deliverable(),
             vec![
                 Channel::Email,
+                Channel::Push,
                 Channel::Sms,
                 Channel::Voice,
                 Channel::Slack,
@@ -1354,13 +1427,20 @@ mod tests {
             Channel::Webhook,
             Channel::Slack,
             Channel::Voice,
+            Channel::Push,
             Channel::Email,
             Channel::Sms,
             Channel::Email,
         ]);
         assert_eq!(
             plan.personal,
-            vec![Channel::Email, Channel::Sms, Channel::Voice, Channel::Slack]
+            vec![
+                Channel::Email,
+                Channel::Push,
+                Channel::Sms,
+                Channel::Voice,
+                Channel::Slack
+            ]
         );
         assert_eq!(plan.broadcast, vec![Channel::Webhook]);
     }
@@ -1391,11 +1471,13 @@ mod tests {
             (&[Channel::Voice], true, true, vec![Channel::Voice]),
             (&[Channel::Voice], false, true, vec![]),
             (&[Channel::Webhook], true, true, vec![]),
+            (&[Channel::Push], false, true, vec![Channel::Push]),
+            (&[Channel::Push], true, false, vec![]),
             (&[], true, true, vec![]),
         ];
         for (ticked, pageable, account, want) in cases {
             assert_eq!(
-                &personal_channels(ticked, *pageable, *account, true),
+                &personal_channels(ticked, *pageable, *account, true, true),
                 want,
                 "ticked {ticked:?}, pageable {pageable}, account {account}"
             );
@@ -1417,9 +1499,31 @@ mod tests {
         ];
         for (install, link, want) in cases {
             assert_eq!(
-                personal_channels(&ticked, false, install, link),
+                personal_channels(&ticked, false, install, link, false),
                 want,
                 "install {install}, link {link}"
+            );
+        }
+    }
+
+    /// A3-R1: Push stays only with the notifier's account and a push-reachable person.
+    #[test]
+    fn test_personal_channels_keep_push_only_with_an_account_and_a_reachable_device() {
+        let ticked = [Channel::Email, Channel::Push];
+        let with_push = vec![Channel::Email, Channel::Push];
+        let email = vec![Channel::Email];
+        // (account, push reachable, expected)
+        let cases = [
+            (true, true, with_push),
+            (true, false, email.clone()),
+            (false, true, email.clone()),
+            (false, false, email),
+        ];
+        for (account, reachable, want) in cases {
+            assert_eq!(
+                personal_channels(&ticked, false, account, false, reachable),
+                want,
+                "account {account}, reachable {reachable}"
             );
         }
     }
@@ -1441,6 +1545,11 @@ mod tests {
                 Err(PolicyError::PersonalWithoutEmail(AlertPriority::P1)),
             ),
             (&[Channel::Email, Channel::Slack], Ok(())),
+            (
+                &[Channel::Push],
+                Err(PolicyError::PersonalWithoutEmail(AlertPriority::P1)),
+            ),
+            (&[Channel::Email, Channel::Push], Ok(())),
         ];
         for (channels, want) in cases {
             let mut p = policy();

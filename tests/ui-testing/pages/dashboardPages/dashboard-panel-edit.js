@@ -24,6 +24,9 @@ export default class DashboardPanel {
     this.downloadCsv = page.locator(
       '[data-test="dashboard-panel-download-as-csv-btn"]'
     );
+    this.downloadSubmenu = page.locator(
+      '[data-test="dashboard-panel-download-submenu"]'
+    );
     this.moveTab = page.locator(
       '[data-test="dashboard-move-to-another-panel"]'
     );
@@ -69,6 +72,7 @@ export default class DashboardPanel {
     this.alertContextMenu = page.locator('[data-test="alert-context-menu"]');
     this.alertContextMenuAbove = page.locator('[data-test="alert-context-menu-above"]');
     this.alertContextMenuBelow = page.locator('[data-test="alert-context-menu-below"]');
+    this.pointMenuViewLogs = page.locator('[data-test="point-menu-item-view-logs"]');
 
     // VERIFIED: Chart renderer (ChartRenderer.vue:19)
     this.chartRendererCanvas = page.locator('[data-test="chart-renderer"]');
@@ -146,6 +150,7 @@ export default class DashboardPanel {
     await this.page
       .locator(`[data-test="dashboard-edit-panel-${panelName}-dropdown"]`)
       .click();
+    await this.downloadSubmenu.click();
     await this.downloadJson.waitFor({ state: "visible" });
     await this.downloadJson.click();
   }
@@ -155,6 +160,7 @@ export default class DashboardPanel {
     await this.page
       .locator(`[data-test="dashboard-edit-panel-${panelName}-dropdown"]`)
       .click();
+    await this.downloadSubmenu.click();
     await this.downloadCsv.waitFor({ state: "visible" });
     await this.downloadCsv.click();
   }
@@ -238,6 +244,7 @@ export default class DashboardPanel {
   // Retries because ECharts needs time after data load to register contextmenu handlers
   async rightClickChartForAlert(maxRetries = 3) {
     const { chartCanvas, position } = await this.getChartRightClickTarget();
+    await this.waitForLayoutQuiet();
 
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       await chartCanvas.click({ button: "right", position });
@@ -248,12 +255,6 @@ export default class DashboardPanel {
       if (menuVisible) return;
     }
     // Final attempt without catching - let it throw if still not visible
-    await chartCanvas.click({ button: "right", position });
-  }
-
-  // Single right-click with no menu retry, for series types that must not open the menu.
-  async rightClickChart() {
-    const { chartCanvas, position } = await this.getChartRightClickTarget();
     await chartCanvas.click({ button: "right", position });
   }
 
@@ -274,6 +275,24 @@ export default class DashboardPanel {
     return { chartCanvas, position };
   }
 
+  // AlertContextMenu closes on any window resize or scroll, and the post-save grid rebuild dispatches several resizes.
+  async waitForLayoutQuiet(quietMs = 1000, timeout = 15000) {
+    await this.page.evaluate(() => {
+      window.__e2eLastLayoutEvent = performance.now();
+      if (window.__e2eLayoutListener) return;
+      window.__e2eLayoutListener = () => {
+        window.__e2eLastLayoutEvent = performance.now();
+      };
+      window.addEventListener("resize", window.__e2eLayoutListener);
+      window.addEventListener("scroll", window.__e2eLayoutListener, true);
+    });
+    await this.page.waitForFunction(
+      (ms) => performance.now() - window.__e2eLastLayoutEvent >= ms,
+      quietMs,
+      { timeout, polling: 100 }
+    );
+  }
+
   // Verify alert context menu is visible
   async expectAlertContextMenuVisible() {
     await expect(this.alertContextMenu).toBeVisible({ timeout: 10000 });
@@ -282,6 +301,14 @@ export default class DashboardPanel {
   // Verify alert context menu is hidden
   async expectAlertContextMenuHidden() {
     await expect(this.alertContextMenu).not.toBeVisible({ timeout: 5000 });
+  }
+
+  // A chart with no alert series (pie) opens the menu for its point rows only: View logs, no alert items.
+  async expectPointMenuWithoutAlertItems() {
+    await expect(this.alertContextMenu).toBeVisible({ timeout: 10000 });
+    await expect(this.pointMenuViewLogs).toBeVisible({ timeout: 10000 });
+    await expect(this.alertContextMenuAbove).toHaveCount(0);
+    await expect(this.alertContextMenuBelow).toHaveCount(0);
   }
 
   // Select "above threshold" from alert context menu

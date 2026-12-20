@@ -201,7 +201,7 @@ describe("SlackWorkspaceCard (A3)", () => {
     expect(line.text()).toContain(
       "3 alert posts failed in the last 24 h. Last: is_archived on sre-app,",
     );
-    expect(line.text()).toMatch(/2 min/);
+    expect(line.text()).toMatch(/2m ago/);
     expect(mountCard().find('[data-test="slack-workspace-refused"]').exists()).toBe(false);
   });
 

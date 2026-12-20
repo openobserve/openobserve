@@ -16,8 +16,9 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use config::meta::{
+    audit::{AuditCtx, ChangeAction, ObjectType, audit_ctx},
     folder::{Folder, FolderType},
-    search::{Query, Request, RequestEncoding, SearchEventType},
+    search::{Request, SearchEventType},
     stream::StreamType,
 };
 use db::folders::FolderError;
@@ -28,17 +29,25 @@ use openobserve_core::{
         ManagedDetector, ServiceVolume, StreamRead,
     },
 };
+use search_service::input::SearchInput;
 
 const CYCLE: Duration = Duration::from_secs(6 * 60 * 60);
 /// Lets the job-cluster election resolve before the first claim check.
 const FIRST_RUN_DELAY: Duration = Duration::from_secs(5 * 60);
 const VOLUME_WINDOW_US: i64 = 24 * 60 * 60 * 1_000_000;
+const CREATE_REASON: &str = "RED insights: high-volume service";
+const DELETE_REASON: &str = "service retired or RED insights turned off";
 
 pub async fn run() {
+    audit_ctx::scope(AuditCtx::job("red_insights", ""), run_cycles()).await
+}
+
+async fn run_cycles() {
     let start = tokio::time::Instant::now() + FIRST_RUN_DELAY;
     let mut ticker = tokio::time::interval_at(start, CYCLE);
     loop {
         ticker.tick().await;
+        audit_ctx::new_trace();
         // The per-org dist lock is regional, so only the region holding the claim reconciles.
         if !super::anomaly_holds_job_cluster_claim().await {
             continue;
@@ -125,12 +134,11 @@ async fn reconcile(org_id: &str, prefetched: Option<Vec<serde_json::Value>>) -> 
     }
     let folder_id = red_folder(org_id, &configs).await?;
     for template in templates {
-        let name = template.name.clone();
-        if let Err(e) =
-            anomaly_detection::create_config(org_id, template.into_request(&folder_id)).await
-        {
-            log::error!("[RED insights] org {org_id}: failed to create '{name}': {e}");
-        }
+        let what = format!("create '{}'", template.name);
+        let created =
+            anomaly_detection::create_config(org_id, template.into_request(&folder_id)).await;
+        let id = created.as_ref().map(|c| config_str(c, "anomaly_id"));
+        record_detector_write(org_id, id, ChangeAction::Create, &what);
     }
     Ok(())
 }
@@ -181,8 +189,32 @@ fn managed_detector(config: &serde_json::Value) -> Option<ManagedDetector> {
 }
 
 async fn delete(org_id: &str, anomaly_id: &str) {
-    if let Err(e) = anomaly_detection::delete_config(org_id, anomaly_id).await {
-        log::error!("[RED insights] org {org_id}: failed to delete {anomaly_id}: {e}");
+    let deleted = anomaly_detection::delete_config(org_id, anomaly_id).await;
+    let id = deleted.as_ref().map(|()| anomaly_id);
+    record_detector_write(
+        org_id,
+        id,
+        ChangeAction::Delete,
+        &format!("delete {anomaly_id}"),
+    );
+}
+
+fn record_detector_write(
+    org_id: &str,
+    write: Result<&str, &anyhow::Error>,
+    action: ChangeAction,
+    what: &str,
+) {
+    let reason = match action {
+        ChangeAction::Create => CREATE_REASON,
+        _ => DELETE_REASON,
+    };
+    match write {
+        Ok(id) => audit::record_change(audit::Change {
+            reason: Some(reason.to_string()),
+            ..audit::Change::new(org_id, ObjectType::AnomalyDetection, id, action)
+        }),
+        Err(e) => log::error!("[RED insights] org {org_id}: failed to {what}: {e}"),
     }
 }
 
@@ -208,12 +240,12 @@ async fn red_folder(org_id: &str, configs: &[serde_json::Value]) -> anyhow::Resu
     };
     match db::folders::save_folder(org_id, folder, FolderType::Alerts, false).await {
         Ok(folder) => Ok(folder.folder_id),
+        // Taken by another run, or by a folder that differs only in letter case: reuse it.
         Err(FolderError::FolderNameAlreadyExists) => {
-            Ok(
-                db::folders::get_folder_by_name(org_id, FOLDER_NAME, FolderType::Alerts)
-                    .await?
-                    .folder_id,
-            )
+            infra::table::folders::get_by_name_any_case(org_id, FOLDER_NAME, FolderType::Alerts)
+                .await?
+                .map(|folder| folder.folder_id)
+                .ok_or_else(|| anyhow::anyhow!("folder {FOLDER_NAME} vanished after a name clash"))
         }
         Err(e) => Err(e.into()),
     }
@@ -273,35 +305,14 @@ async fn service_volumes(
         let StreamRead::Read(cols) = *read else {
             continue;
         };
-        let req = Request {
-            query: Query {
-                sql: red_insights::volume_sql(stream, &cols),
-                from: 0,
-                size: (MAX_SERVICES * 2) as i64,
-                start_time: end_time - VOLUME_WINDOW_US,
-                end_time,
-                track_total_hits: false,
-                uses_zo_fn: false,
-                query_fn: None,
-                ..Default::default()
-            },
-            encoding: RequestEncoding::Empty,
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
+        let sql = red_insights::volume_sql(stream, &cols);
+        let req = Request::new(sql, end_time - VOLUME_WINDOW_US, end_time)
+            .with_size((MAX_SERVICES * 2) as i64)
             // Background nodes, as for anomaly training, so this never lands on interactive ones.
-            search_type: Some(SearchEventType::DerivedStream),
-            search_event_context: None,
-            use_cache: false,
-            use_index: true,
-            clear_cache: false,
-            local_mode: None,
-            agent_options: None,
-        };
+            .with_search_type(SearchEventType::DerivedStream);
         let trace_id = config::ider::generate_trace_id();
-        let resp = match search_service::search(&trace_id, org_id, StreamType::Traces, None, &req)
-            .await
-        {
+        let input = SearchInput::internal(&trace_id, org_id, StreamType::Traces, req);
+        let resp = match search_service::search(input).await {
             Ok(resp) if !resp.is_partial => resp,
             Ok(_) => {
                 log::warn!("[RED insights] org {org_id}: volume search on {stream} was partial");
@@ -327,4 +338,32 @@ async fn service_volumes(
         }));
     }
     volumes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_detector_write_that_landed_is_recorded() {
+        let capture = audit::capture_changes();
+        let failed = anyhow::anyhow!("Config not found");
+        let (create, delete) = (ChangeAction::Create, ChangeAction::Delete);
+        for (write, action, want) in [
+            (Ok("a1"), create, vec![("a1", CREATE_REASON)]),
+            (Ok("a2"), delete, vec![("a2", DELETE_REASON)]),
+            (Err(&failed), delete, vec![]),
+        ] {
+            record_detector_write("acme", write, action, "write");
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .iter()
+                .filter(|r| r.object_type.as_deref() == Some("anomaly_detection"))
+                .filter(|r| r.action == Some(action))
+                .filter_map(|r| Some((r.object_id.as_deref()?, r.reason.as_deref()?)))
+                .collect();
+            assert_eq!(got, want, "{action:?}");
+            assert_eq!(rows.len(), want.len(), "{action:?}");
+        }
+    }
 }

@@ -18,6 +18,8 @@ import { spawn } from "node:child_process";
 
 import { defineConfig, loadEnv } from "vite";
 
+import { assistantBundlePlugin } from "./scripts/assistantBundlePlugin";
+
 // Runs `node <scriptPath>` as a child process and resolves when it finishes.
 // We use spawn (not execFileSync/execFile) for two reasons:
 //   - stdio: "inherit" streams the script's logs straight to the terminal so a
@@ -43,6 +45,8 @@ import dotenv from "dotenv";
 import fs from "fs-extra";
 import { visualizer } from "rollup-plugin-visualizer";
 import "dotenv/config";
+import { entryReportPlugin } from "./scripts/entryReportPlugin";
+import { localeSplitPlugin } from "./scripts/localeSplitPlugin";
 
 import istanbul from "vite-plugin-istanbul";
 import monacoEditorPlugin from "vite-plugin-monaco-editor";
@@ -94,30 +98,6 @@ const fontLicensePlugin = {
       fileName: "fonts/OFL.txt",
       source: fs.readFileSync(src, "utf8"),
     });
-  },
-};
-
-// `en-US.json?without=a,b` is the file without those top-level keys and `en-US.json?block=a` is key `a`
-// alone, so a block can leave the entry chunk while en-US.json stays the one translation source.
-const localeBlocksPlugin = {
-  name: "locale-blocks",
-  enforce: "pre" as const,
-  load(this: { addWatchFile(file: string): void }, id: string) {
-    const [file, query = ""] = id.split("?");
-    const params = new URLSearchParams(query);
-    const block = params.get("block");
-    const without = params.get("without");
-    if (!file.endsWith("/src/locales/languages/en-US.json") || (block ?? without) === null) {
-      return null;
-    }
-    this.addWatchFile(file);
-    const messages = JSON.parse(fs.readFileSync(file, "utf8"));
-    if (block !== null) {
-      if (!(block in messages)) throw new Error(`en-US.json has no top-level key "${block}"`);
-      return JSON.stringify(messages[block]);
-    }
-    for (const key of without!.split(",")) delete messages[key];
-    return JSON.stringify(messages);
   },
 };
 
@@ -226,8 +206,9 @@ export default defineConfig(({ mode }) => {
     base: "./",
     plugins: [
       vue(),
-      localeBlocksPlugin,
+      localeSplitPlugin({ inject: !isTesting }),
       fontLicensePlugin,
+      process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,
       process.env.VITE_COVERAGE === "true" &&
         istanbul({
@@ -238,6 +219,8 @@ export default defineConfig(({ mode }) => {
           forceBuildInstrument: true,
         }),
       enterpriseResolverPlugin,
+      // The public shared page must load without the assistant runtime; any build fails if it can.
+      !isTesting && assistantBundlePlugin(),
       // Register the content fetcher for dev + builds, but NOT under vitest
       // (tests mock the content/manifest and must stay offline/deterministic).
       // `false` entries are dropped by the `.filter(Boolean)` at the end.
@@ -258,6 +241,8 @@ export default defineConfig(({ mode }) => {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),
         "@enterprise": fileURLToPath(new URL("./src/enterprise", import.meta.url)),
+        // cron-parser's require("luxon") would resolve to the Node build and ship a second copy.
+        luxon: fileURLToPath(new URL("./node_modules/luxon/build/es6/luxon.mjs", import.meta.url)),
         stream: "rollup-plugin-node-polyfills/polyfills/stream",
         events: "rollup-plugin-node-polyfills/polyfills/events",
         assert: "assert",
@@ -325,6 +310,9 @@ export default defineConfig(({ mode }) => {
               // null and Ctrl+Space does nothing. Keeping every monaco module in
               // one chunk keeps its own import order intact.
               if (id.includes("node_modules/monaco-editor/")) return "monaco-editor";
+
+              // Left ungrouped the preload helper lands in the RUM chunk, and every dynamic import then makes the entry load it.
+              if (id.includes("vite/preload-helper")) return "o2cs-vite-helpers";
 
               for (const [chunk, packages] of Object.entries(byPackage)) {
                 if (packages.some((pkg) => id.includes(`node_modules/${pkg}/`))) {

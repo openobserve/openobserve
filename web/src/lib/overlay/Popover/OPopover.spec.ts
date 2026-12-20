@@ -187,4 +187,35 @@ describe("OPopover", () => {
     expect(wrapper.emitted("focus-outside")?.[0]).toEqual([focus]);
     expect(down.defaultPrevented).toBe(false);
   });
+
+  it("forwards close-auto-focus so a popover opened by code can hand focus back itself", () => {
+    const wrapper = mount(OPopover, {
+      props: { open: true },
+      slots: {
+        trigger: "<button>Open</button>",
+        default: '<div data-testid="content">Body</div>',
+      },
+    });
+    const content = wrapper.findAllComponents(PopoverContent).at(-1)!;
+    const event = new Event("focus", { cancelable: true });
+    content.vm.$emit("close-auto-focus", event);
+    expect(wrapper.emitted("close-auto-focus")?.[0]).toEqual([event]);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("collides with the viewport by default and with a given element when collisionBoundary is set", () => {
+    const slots = {
+      trigger: "<button>Open</button>",
+      default: '<div data-testid="content">Body</div>',
+    };
+    const plain = mount(OPopover, { props: { open: true }, slots });
+    expect(
+      plain.findAllComponents(PopoverContent).at(-1)!.props("collisionBoundary"),
+    ).toBeUndefined();
+    const panel = document.createElement("div");
+    const bounded = mount(OPopover, { props: { open: true, collisionBoundary: panel }, slots });
+    expect(bounded.findAllComponents(PopoverContent).at(-1)!.props("collisionBoundary")).toBe(
+      panel,
+    );
+  });
 });

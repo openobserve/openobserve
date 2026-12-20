@@ -32,6 +32,7 @@ import {
   DropdownMenuContent,
 } from "reka-ui";
 import { computed, inject, onBeforeUnmount, provide, ref, watch, type Ref } from "vue";
+import { useOverlayScope } from "@/lib/overlay/overlayScope";
 import useBreakpoint from "@/composables/useBreakpoint";
 import {
   O_DROPDOWN_NESTED_KEY,
@@ -308,6 +309,9 @@ onBeforeUnmount(() => {
     cancelTriggerMoveCheck();
   }
 });
+
+// A scope that provides attributes (the assistant surface) keeps them on content teleported out of it.
+const overlayScope = useOverlayScope();
 </script>
 
 <template>
@@ -318,6 +322,8 @@ onBeforeUnmount(() => {
 
     <DropdownMenuPortal>
       <DropdownMenuContent
+        v-bind="overlayScope"
+        :data-dd-privacy="privacy"
         :side="side"
         :align="align"
         :side-offset="sideOffset"
@@ -329,7 +335,9 @@ onBeforeUnmount(() => {
         :style="{ zIndex: contentZIndex }"
         :class="[
           'min-w-40 p-1 max-lg:max-w-[calc(100vw-1rem)]',
-          'max-lg:max-h-[var(--reka-popper-available-height,75vh)] max-lg:overflow-y-auto',
+          props.fitViewport
+            ? 'max-h-[var(--reka-popper-available-height,75vh)] overflow-y-auto'
+            : 'max-lg:max-h-[var(--reka-popper-available-height,75vh)] max-lg:overflow-y-auto',
           // Surface
           'bg-dropdown-bg rounded-default shadow-overlay border border-transparent',
           // Typography

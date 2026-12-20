@@ -41,8 +41,10 @@ pub enum Checked {
     Missing,
     /// The rewrite failed or a build holds the key: serve this masked result once.
     Once(Built),
-    /// Membership or authorization could not be read: fail closed with 503.
+    /// Membership could not be read or the check did not finish: fail closed with 503.
     Unavailable,
+    /// The authorization service could not answer: fail closed with 503.
+    AuthzUnavailable,
     /// The publisher left: the link is paused and its file evicted.
     NotServable,
 }
@@ -109,6 +111,7 @@ async fn check_once(
             store::evict(key).await;
             Checked::NotServable
         }
+        Err(Failure::AuthzUnavailable) => Checked::AuthzUnavailable,
         Err(_) => Checked::Unavailable,
     }
 }
@@ -197,10 +200,7 @@ pub async fn recheck(
         let allowed = engine
             .authorize(org, publisher, panel, &probe)
             .await
-            .map_err(|e| {
-                log::error!("public dashboard authorization failed: {e}");
-                Failure::Unavailable
-            })?;
+            .map_err(|e| authorize_failure(&e))?;
         match (allowed, withheld) {
             (false, false) => header.withheld_panels.push(WithheldPanel {
                 panel_id: id.clone(),
@@ -240,10 +240,7 @@ async fn recheck_variables(
         let allowed = engine
             .authorize(org, publisher, &dep_panel, probe)
             .await
-            .map_err(|e| {
-                log::error!("public dashboard authorization failed: {e}");
-                Failure::Unavailable
-            })?;
+            .map_err(|e| authorize_failure(&e))?;
         let withheld = header.withheld_variables.contains(&dep.variable);
         if !allowed && !withheld {
             header.withheld_variables.push(dep.variable.clone());
@@ -265,6 +262,15 @@ async fn read_own(key: &str, link: &PublicDashboard) -> Option<Stored> {
     Some(stored)
 }
 
+/// Only a typed authorization outage is labelled one; a database or membership error is not.
+fn authorize_failure(err: &anyhow::Error) -> Failure {
+    log::error!("public dashboard authorization failed: {err}");
+    match crate::authz::unavailable::list_unavailable(err) {
+        Some(_) => Failure::AuthzUnavailable,
+        None => Failure::Unavailable,
+    }
+}
+
 fn from_wait(wait: Wait) -> Checked {
     let Wait::Done(outcome) = wait else {
         return Checked::Unavailable;
@@ -274,6 +280,7 @@ fn from_wait(wait: Wait) -> Checked {
         Ok(built) if built.header.has_body() => Checked::Passed(built.header),
         Ok(_) => Checked::Missing,
         Err(Failure::NotServable) => Checked::NotServable,
+        Err(Failure::AuthzUnavailable) => Checked::AuthzUnavailable,
         Err(_) => Checked::Unavailable,
     }
 }
@@ -281,4 +288,21 @@ fn from_wait(wait: Wait) -> Checked {
 fn decode_body(stored: &Stored) -> Option<Arc<ResultBody>> {
     let json = store::decompress_body(&stored.body_zst).ok()?;
     serde_json::from_slice(&json).ok().map(Arc::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+    #[test]
+    fn only_a_typed_authz_outage_is_labelled_an_authz_failure() {
+        let outage = anyhow::Error::from(AuthzUnavailable::from(UnavailableReason::Timeout));
+        assert!(matches!(
+            authorize_failure(&outage),
+            Failure::AuthzUnavailable
+        ));
+        let db = anyhow::anyhow!("the database is down");
+        assert!(matches!(authorize_failure(&db), Failure::Unavailable));
+    }
 }

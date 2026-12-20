@@ -71,22 +71,25 @@
                 variant="ghost-muted"
                 size="icon-xs"
                 icon-left="content-copy"
-                :title="t('aiObservability.playground.copyOutput')"
                 :data-test="`ai-playground-output-copy-${label}`"
                 @click="emit('copy')"
-              />
+              >
+                <OTooltip :content="t('aiObservability.playground.copyOutput')" />
+              </OButton>
               <OButton
                 variant="ghost-muted"
                 :size="cell.toolCall ? 'xs' : 'icon-xs'"
                 icon-left="chat"
-                :title="
-                  cell.toolCall
-                    ? t('aiObservability.playground.toolCallContinueTooltip')
-                    : t('aiObservability.playground.addToMessagesTooltip')
-                "
                 :data-test="`ai-playground-output-add-to-messages-${label}`"
                 @click="emit('add-to-messages')"
               >
+                <OTooltip
+                  :content="
+                    cell.toolCall
+                      ? t('aiObservability.playground.toolCallContinueTooltip')
+                      : t('aiObservability.playground.addToMessagesTooltip')
+                  "
+                />
                 <span v-if="cell.toolCall">
                   {{ t("aiObservability.playground.toolCallAddToMessages") }}
                 </span>
@@ -95,10 +98,11 @@
                 variant="ghost-muted"
                 size="icon-xs"
                 icon-left="science"
-                :title="t('aiObservability.playground.createExperiment')"
                 :data-test="`ai-playground-output-create-experiment-${label}`"
                 @click="emit('create-experiment')"
-              />
+              >
+                <OTooltip :content="t('aiObservability.playground.createExperiment')" />
+              </OButton>
             </template>
           </div>
           <div
@@ -153,6 +157,7 @@
 import { computed, ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import PlaygroundOutputCell from "./PlaygroundOutputCell.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import PlaygroundVariantConfig from "./PlaygroundVariantConfig.vue";

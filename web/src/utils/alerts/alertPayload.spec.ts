@@ -81,6 +81,21 @@ describe("alertPayload", () => {
       },
     );
 
+    it.each([
+      ["  https://wiki.example.com/rb  ", "https://wiki.example.com/rb"],
+      ["", undefined],
+      ["   ", undefined],
+      [null, undefined],
+    ])("sends runbook %j as %j, so a cleared one is removed", (runbook, expected) => {
+      const payload = getAlertPayload(
+        { ...createBaseFormData(), runbook_url: runbook },
+        createBaseContext({ beingUpdated: true }),
+      );
+
+      expect(payload.runbook_url).toBe(expected);
+      expect("runbook_url" in payload).toBe(expected !== undefined);
+    });
+
     it("should transform form data to API payload", () => {
       const formData = createBaseFormData();
       const context = createBaseContext();
@@ -420,7 +435,7 @@ describe("alertPayload", () => {
       expect(payload.createdAt).toBeUndefined();
     });
 
-    it("should filter out empty context attributes", () => {
+    it("drops context attributes without a key and keeps an empty value", () => {
       const formData = createBaseFormData();
       formData.context_attributes = [
         { key: "valid", value: "value" },
@@ -432,7 +447,53 @@ describe("alertPayload", () => {
 
       const payload = getAlertPayload(formData, context);
 
-      expect(Object.keys(payload.context_attributes)).toEqual(["valid"]);
+      expect(payload.context_attributes).toEqual({ valid: "value", "no-value": "" });
+    });
+
+    it.each([
+      [1.5, 90],
+      ["1.5", 90],
+      [0.25, 15],
+      [2, 120],
+    ])("sends a %s minute pending period as %s seconds, unrounded", (minutes, seconds) => {
+      const formData = { ...createBaseFormData(), pending_period_sec: minutes };
+      expect(getAlertPayload(formData as any, createBaseContext()).pending_period_sec).toBe(
+        seconds,
+      );
+    });
+
+    describe("notify_on_warning, which the form has no control for", () => {
+      const withFlag = (flag: unknown) => ({
+        ...createBaseFormData(),
+        trigger_condition: { ...createBaseFormData().trigger_condition, notify_on_warning: flag },
+      });
+
+      it.each([false, true])("keeps a stored %s on update", (flag) => {
+        const payload = getAlertPayload(
+          withFlag(flag) as any,
+          createBaseContext({ beingUpdated: true }),
+        );
+        expect(payload.trigger_condition.notify_on_warning).toBe(flag);
+      });
+
+      it("omits it on create, so the backend default applies", () => {
+        const payload = getAlertPayload(withFlag(false) as any, createBaseContext());
+        expect(payload.trigger_condition).not.toHaveProperty("notify_on_warning");
+      });
+
+      it("omits a non-boolean on update", () => {
+        const payload = getAlertPayload(
+          withFlag(undefined) as any,
+          createBaseContext({ beingUpdated: true }),
+        );
+        expect(payload.trigger_condition).not.toHaveProperty("notify_on_warning");
+      });
+    });
+
+    it("drops the GET's read-only folder_name", () => {
+      const formData = { ...createBaseFormData(), folder_id: "f1", folder_name: "Payments" };
+      const payload = getAlertPayload(formData as any, createBaseContext({ beingUpdated: true }));
+      expect(payload).not.toHaveProperty("folder_name");
     });
 
     it("should handle empty context attributes array", () => {

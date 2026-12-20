@@ -110,8 +110,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :key="feature.name"
             data-test="enterprise-features-item"
             class="rounded-default hover:bg-surface-hover flex gap-3 p-3 transition-colors"
-            :class="feature.link ? 'cursor-pointer' : ''"
-            @click="feature.link && openFeatureLink(feature.link)"
+            :class="feature.link || feature.to ? 'cursor-pointer' : ''"
+            @click="openFeature(feature)"
           >
             <div
               class="rounded-default bg-theme-accent/10 text-theme-accent flex h-9 w-9 shrink-0 items-center justify-center"
@@ -177,6 +177,7 @@ const {
   fetchLicenseData,
   openDocsLink,
   contactSales,
+  openFeature,
   openFeatureLink,
   handlePrimaryButtonClick,
 } = useEnterpriseOfferContent();

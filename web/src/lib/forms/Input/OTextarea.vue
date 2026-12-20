@@ -1,8 +1,24 @@
 <script setup lang="ts">
 // Copyright 2026 OpenObserve Inc.
 
-import type { TextareaProps, TextareaEmits, TextareaSlots } from "./OTextarea.types";
-import { computed, nextTick, onMounted, ref, useAttrs, useId, watch } from "vue";
+import type {
+  TextareaProps,
+  TextareaEmits,
+  TextareaSlots,
+  TextareaExposed,
+} from "./OTextarea.types";
+import {
+  computed,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useAttrs,
+  useId,
+  watch,
+  type FunctionalComponent,
+} from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { splitControlAttrs, warnIfUnlabelled } from "@/lib/forms/controlAttrs";
 import { useLockedDisabled } from "@/composables/useFeatureLock";
@@ -40,10 +56,24 @@ const _fallbackId = useId();
 const textareaId = computed(() => props.id ?? _fallbackId);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 
+defineExpose<TextareaExposed>({
+  focus: (options?: FocusOptions) => textareaRef.value?.focus(options),
+  get textarea() {
+    return textareaRef.value;
+  },
+});
+
 onMounted(() =>
   warnIfUnlabelled(
     "OTextarea",
-    Boolean(props.label || props.placeholder || $attrs["aria-label"] || $attrs["aria-labelledby"]),
+    Boolean(
+      props.label ||
+      props.placeholder ||
+      $attrs["aria-label"] ||
+      $attrs["aria-labelledby"] ||
+      props.inputAttrs?.["aria-label"] ||
+      props.inputAttrs?.["aria-labelledby"],
+    ),
     textareaId.value,
   ),
 );
@@ -64,7 +94,8 @@ function resizeTextarea() {
   const el = textareaRef.value;
   if (!el) return;
   el.style.height = "auto";
-  el.style.height = `${el.scrollHeight}px`;
+  // A hidden field (a `v-show` panel) measures 0; leave it to `rows` until it is shown and edited.
+  el.style.height = el.scrollHeight ? `${el.scrollHeight}px` : "";
 }
 
 // `maxRows` caps the grown height in CSS rather than in the resize handler:
@@ -75,18 +106,36 @@ function resizeTextarea() {
 const autogrowStyle = computed(() => {
   if (!props.autogrow) return undefined;
   const capped = !!props.maxRows && props.maxRows > 0;
+  const floored = !!props.minRows && props.minRows > 0;
   return {
     overflow: capped ? "auto" : "hidden",
     maxHeight: capped ? `calc(${props.maxRows}lh + 1rem)` : undefined,
+    minHeight: floored ? `calc(${props.minRows}lh + 1rem)` : undefined,
   };
 });
 
+// The mount-time height is only right for the mount-time width, so a field whose container settles later (a floating window) re-measures when its width changes.
+let widthObserver: ResizeObserver | null = null;
+let observedWidth = 0;
+
 onMounted(() => {
-  if (props.autogrow) nextTick(resizeTextarea);
+  if (!props.autogrow) return;
+  nextTick(resizeTextarea);
+  const el = textareaRef.value;
+  if (!el || typeof ResizeObserver === "undefined") return;
+  observedWidth = el.clientWidth;
+  widthObserver = new ResizeObserver(() => {
+    if (el.clientWidth === observedWidth) return;
+    observedWidth = el.clientWidth;
+    resizeTextarea();
+  });
+  widthObserver.observe(el);
 });
 
+onBeforeUnmount(() => widthObserver?.disconnect());
+
 watch(
-  () => props.modelValue,
+  () => [props.modelValue, props.placeholder],
   () => {
     if (props.autogrow) nextTick(resizeTextarea);
   },
@@ -107,6 +156,17 @@ const fieldWidthClass = computed(() => {
       return "w-full";
   }
 });
+
+// An underlay needs a positioned box the textarea's size.
+const UnderlayBox: FunctionalComponent<{ on: boolean; dataTest?: string }> = (box, { slots }) =>
+  box.on
+    ? h(
+        "div",
+        { class: "relative flex min-w-0 flex-auto", "data-test": box.dataTest },
+        slots.default?.(),
+      )
+    : slots.default?.();
+UnderlayBox.props = ["on", "dataTest"];
 
 const charCount = computed(() => {
   if (!props.maxlength) return 0;
@@ -158,36 +218,54 @@ const wrapperClasses = computed(() => [
     </label>
 
     <!-- Textarea wrapper -->
-    <div :class="[wrapperClasses, fill && 'min-h-0 flex-1']">
-      <textarea
-        v-bind="controlAttrs"
-        :id="textareaId"
-        ref="textareaRef"
-        :value="modelValue ?? ''"
-        :name="name"
-        :placeholder="placeholder"
-        :disabled="isDisabled"
-        :readonly="readonly"
-        :autofocus="autofocus"
-        :maxlength="maxlength"
-        :rows="autogrow ? 1 : rows"
-        :autocomplete="autocomplete"
-        :tabindex="inputTabindex"
-        :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
-        :style="autogrowStyle"
-        :class="[
-          'min-w-0 flex-1 bg-transparent outline-none',
-          'text-input-text placeholder:text-input-placeholder',
-          'disabled:cursor-not-allowed',
-          'px-3 py-2 text-sm',
-          fill ? 'h-full min-h-0 resize-none' : autogrow && maxRows ? 'min-h-0' : 'min-h-20',
-          !fill && (autogrow ? 'resize-none' : 'resize-y'),
-        ]"
-        @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
-        @blur="emit('blur', $event)"
-        @focus="emit('focus', $event)"
-        @keydown="emit('keydown', $event)"
-      />
+    <div
+      :class="[
+        wrapperClasses,
+        fill && 'min-h-0 flex-1',
+        ($slots.header || $slots.footer) && 'flex-col',
+      ]"
+    >
+      <slot name="header" />
+      <UnderlayBox
+        :on="!!$slots.underlay"
+        :data-test="parentDataTest ? `${parentDataTest}-underlay` : undefined"
+      >
+        <slot name="underlay" />
+        <textarea
+          :id="textareaId"
+          ref="textareaRef"
+          :value="modelValue ?? ''"
+          :name="name"
+          :placeholder="placeholder"
+          :disabled="isDisabled"
+          :readonly="readonly"
+          :autofocus="autofocus"
+          :maxlength="maxlength"
+          :rows="autogrow ? 1 : rows"
+          :autocomplete="autocomplete"
+          :tabindex="inputTabindex"
+          :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
+          v-bind="{ ...controlAttrs, ...inputAttrs }"
+          :style="autogrowStyle"
+          :class="[
+            'min-w-0 flex-1 bg-transparent outline-none',
+            'text-input-text',
+            placeholderTone === 'strong'
+              ? 'placeholder:text-text-secondary'
+              : 'placeholder:text-input-placeholder',
+            'disabled:cursor-not-allowed',
+            'px-3 py-2 text-sm',
+            fill ? 'h-full min-h-0 resize-none' : autogrow && maxRows ? 'min-h-0' : 'min-h-20',
+            !fill && (autogrow ? 'resize-none' : 'resize-y'),
+            $slots.underlay && 'relative',
+          ]"
+          @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
+          @blur="emit('blur', $event)"
+          @focus="emit('focus', $event)"
+          @keydown="emit('keydown', $event)"
+        />
+      </UnderlayBox>
+      <slot name="footer" />
     </div>
 
     <!-- Bottom row: helpText / error / counter -->

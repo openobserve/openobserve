@@ -55,28 +55,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     ref="headerEl"
     class="app-page-header px-page-edge border-border-default shrink-0 border-b"
     :data-drawer-anchor="ownsSidebarTrigger ? 'page-layout-sidebar' : undefined"
-    :class="[ownRow ? 'flex flex-col' : ROW_CLASS]"
+    :class="ownRow ? 'flex flex-col' : rowClass"
   >
     <!-- Row 1. In two-row mode this is its own flex row; otherwise it collapses
          (display:contents) so the title block + actions stay direct children of
          the header — preserving the original single-row inline-tabs layout. -->
-    <div :class="ownRow ? [ROW_CLASS, contentSize && SIZE_CLASS[contentSize]] : 'contents'">
+    <div :class="ownRow ? [rowClass, contentSize && SIZE_CLASS[contentSize]] : 'contents'">
       <!-- flex-1 is basis-0, so the min-w floor is what forces the actions to wrap. -->
       <div
-        class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 md:max-lg:min-w-40 @max-4xl/page:h-auto @max-4xl/page:self-stretch"
+        class="flex h-full min-w-0 flex-1 items-center gap-3.25 max-lg:h-auto max-lg:self-stretch max-md:gap-2 @max-4xl/page:h-auto @max-4xl/page:self-stretch"
         :class="[
-          statusComponent ? 'md:@max-4xl/page:min-w-40' : '',
+          trailMinWidth
+            ? 'md:max-lg:min-w-96 md:@max-4xl/page:min-w-96'
+            : 'md:max-lg:min-w-40 md:@max-4xl/page:min-w-40',
+          wrapBelowXl ? 'max-xl:h-auto max-xl:basis-full max-xl:self-stretch' : '',
           hasBack() ? 'max-md:min-w-40' : 'max-md:min-w-24',
           hasTabs() && !tabsBelow ? 'max-md:flex-wrap' : 'max-md:flex-nowrap',
         ]"
       >
-        <FeatureLockExempt v-if="ownsSidebarTrigger" as="span" class="contents">
+        <FeatureLockExempt v-if="panelSidebar" as="span" class="contents">
           <OButton
             variant="ghost"
             size="icon-toolbar"
             data-test="o-page-layout-mobile-sidebar-btn"
             :aria-label="t('common.sidePanel')"
-            @click="layoutSidebar?.open()"
+            @click="panelSidebar.open()"
           >
             <OIcon name="menu" size="sm" />
           </OButton>
@@ -119,32 +122,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <div
           class="flex min-w-0 flex-col justify-center"
           :class="[
-            titleOverflow === 'visible'
+            titleOverflow === 'visible' || titleMinWidth === 'content'
               ? ''
               : hasTabs() && !tabsBelow
                 ? 'shrink-0 max-md:shrink'
                 : statusComponent
                   ? ''
-                  : 'md:max-lg:min-w-32',
-            titleMinWidth ? 'min-w-40' : '',
+                  : 'md:max-lg:min-w-32 md:@max-4xl/page:min-w-32',
+            titleMinWidth === 'content' ? 'shrink-0' : titleMinWidth ? 'min-w-40' : '',
           ]"
         >
           <div class="flex min-w-0 items-center gap-1.5">
-            <h1
+            <component
+              :is="headingTag"
               v-if="titleOverflow === 'visible'"
               class="text-text-heading min-h-6 min-w-0 text-base! leading-[1.45]! font-semibold! tracking-[-0.02em]!"
               :data-test="titleDataTest"
             >
               <slot name="title">{{ title }}</slot>
-            </h1>
+            </component>
             <OTruncatedText
               v-else
-              as="h1"
+              :as="headingTag"
               class="text-text-heading min-h-6 min-w-0 text-base! leading-[1.45]! font-semibold! tracking-[-0.02em]!"
               :data-test="titleDataTest"
             >
               <slot name="title">{{ title }}</slot>
             </OTruncatedText>
+            <!-- The module's sections open from its title, so a phone shows one menu button: the app's. -->
+            <FeatureLockExempt v-if="navSidebar" as="span" class="contents">
+              <OButton
+                variant="ghost"
+                size="icon-xs-sq"
+                class="shrink-0"
+                data-test="o-page-layout-mobile-nav-btn"
+                :aria-label="t('common.showSections')"
+                @click="navSidebar.open()"
+              >
+                <OIcon name="expand-more" size="sm" />
+              </OButton>
+            </FeatureLockExempt>
             <span
               v-if="locked"
               role="img"
@@ -195,6 +212,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="hasActions() || hasActionsOverflow()"
         class="flex shrink-0 items-center gap-2 max-lg:ms-auto max-md:max-w-full max-md:shrink max-md:flex-wrap max-md:justify-end @max-4xl/page:ms-auto @max-4xl/page:max-w-full @max-4xl/page:shrink @max-4xl/page:flex-wrap @max-4xl/page:justify-end max-md:[&_.date-time-label]:hidden"
+        :class="wrapBelowXl ? 'max-xl:ms-auto' : ''"
       >
         <slot v-if="hasActionsOverflow() && !isMobile && overflowFirst" name="actions-overflow" />
         <slot name="actions" />
@@ -255,7 +273,11 @@ import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useFeatureLock, useFeatureNames } from "@/composables/useFeatureLock";
-import { PAGE_LAYOUT_SIDEBAR_KEY } from "@/lib/core/PageLayout/pageLayoutSidebar";
+import {
+  PAGE_LAYOUT_SIDEBAR_KEY,
+  type PageLayoutSidebarContext,
+} from "@/lib/core/PageLayout/pageLayoutSidebar";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 import { usePageHeaderStatusHost } from "@/lib/core/PageHeader/pageHeaderStatus";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -291,10 +313,16 @@ const props = withDefaults(
     titleOverflow?: "truncate" | "visible";
     /** Render #actions-overflow BEFORE #actions on desktop, so a trailing primary CTA stays last. */
     overflowFirst?: boolean;
-    /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row. */
-    titleMinWidth?: boolean;
+    /** Keep the title at least 10rem wide at every width, for a #title-trail that competes for the row; "content" keeps a short fixed title whole so the trail shrinks instead. */
+    titleMinWidth?: boolean | "content";
+    /** In a wrapping row, give the title and its #title-trail 24rem, so the actions wrap below instead of squeezing the trail. */
+    trailMinWidth?: boolean;
+    /** Put the actions on their own line below the xl viewport, for a subtitle too dense to share the row. */
+    wrapBelowXl?: boolean;
     /** Ends the title row at this reading-column width (ConstrainedPage's scale); the border still spans the header. */
     contentSize?: "sm" | "md" | "lg" | "xl";
+    /** Set by OPageLayout for its own header; otherwise a header inside another page's body is an h2. */
+    headingTag?: "h1" | "h2";
   }>(),
   {
     title: raw(""),
@@ -302,6 +330,8 @@ const props = withDefaults(
     titleOverflow: "truncate",
     overflowFirst: false,
     titleMinWidth: false,
+    trailMinWidth: false,
+    wrapBelowXl: false,
   },
 );
 
@@ -317,6 +347,11 @@ const ownRow = computed(() => props.tabsBelow || !!props.contentSize);
 // The @page half repeats the max-lg half against the page container: a wide viewport whose content column is narrow collapses the same way.
 const ROW_CLASS =
   "flex h-15 items-center justify-between gap-4 max-lg:h-auto max-lg:min-h-15 max-lg:flex-wrap max-lg:gap-y-1 max-lg:py-1.5 @max-4xl/page:h-auto @max-4xl/page:min-h-15 @max-4xl/page:flex-wrap @max-4xl/page:gap-y-1 @max-4xl/page:py-1.5";
+const rowClass = computed(() =>
+  props.wrapBelowXl
+    ? `${ROW_CLASS} max-xl:h-auto max-xl:min-h-15 max-xl:flex-wrap max-xl:gap-y-1 max-xl:py-1.5`
+    : ROW_CLASS,
+);
 // Tailwind's `4xl` container width, the `@max-4xl/page` threshold above.
 const PAGE_WRAP_REM = 56;
 
@@ -334,22 +369,30 @@ const lockedLabel = computed(() =>
   }),
 );
 
-// The first header inside a sidebar layout carries its phone trigger, saving the layout a row.
+const headingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const headingTag = computed(() => props.headingTag ?? (headingOwned?.value ? "h2" : "h1"));
+
+// The first header inside sidebar layouts carries their phone triggers, saving each layout a row.
 const layoutSidebar = inject(PAGE_LAYOUT_SIDEBAR_KEY, null);
+const sidebarChain: PageLayoutSidebarContext[] = [];
+for (let c = layoutSidebar; c; c = c.parent) sidebarChain.push(c);
 const sidebarClaim = Symbol("page-header");
 const claimSidebarTrigger = () => {
-  if (layoutSidebar && layoutSidebar.owner.value === null) layoutSidebar.owner.value = sidebarClaim;
+  for (const c of sidebarChain) if (c.owner.value === null) c.owner.value = sidebarClaim;
 };
 const releaseSidebarTrigger = () => {
-  if (layoutSidebar?.owner.value === sidebarClaim) layoutSidebar.owner.value = null;
+  for (const c of sidebarChain) if (c.owner.value === sidebarClaim) c.owner.value = null;
 };
 onMounted(claimSidebarTrigger);
 onActivated(claimSidebarTrigger);
 onBeforeUnmount(releaseSidebarTrigger);
 onDeactivated(releaseSidebarTrigger);
-const ownsSidebarTrigger = computed(
-  () => isMobile.value && layoutSidebar?.owner.value === sidebarClaim,
+const ownedSidebars = computed(() =>
+  isMobile.value ? sidebarChain.filter((c) => c.owner.value === sidebarClaim) : [],
 );
+const ownsSidebarTrigger = computed(() => ownedSidebars.value.length > 0);
+const navSidebar = computed(() => ownedSidebars.value.find((c) => c.nav) ?? null);
+const panelSidebar = computed(() => ownedSidebars.value.find((c) => !c.nav) ?? null);
 
 const headerEl = ref<HTMLElement | null>(null);
 const statusComponent = usePageHeaderStatusHost(headerEl);

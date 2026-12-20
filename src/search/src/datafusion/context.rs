@@ -15,8 +15,8 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use config::{datafusion::request::Request, meta::sql::TableReferenceExt};
-use datafusion::prelude::SessionContext;
+use config::meta::sql::TableReferenceExt;
+use datafusion::{arrow::datatypes::Metadata, prelude::SessionContext};
 use infra::errors::Result;
 
 use super::{
@@ -28,7 +28,7 @@ use super::{
     physical_optimizer::context::PhysicalOptimizerContext,
     sort_order::FileSortOrder,
 };
-use crate::sql::Sql;
+use crate::{datafusion::request::Request, sql::Sql};
 
 pub struct SearchContextBuilder {
     pub target_partitions: usize,
@@ -60,7 +60,7 @@ impl SearchContextBuilder {
     }
 
     pub async fn build(self, req: &Request, sql: &Arc<Sql>) -> Result<SessionContext> {
-        let analyzer_rules = generate_analyzer_rules(sql);
+        let analyzer_rules = generate_analyzer_rules();
         let optimizer_rules = generate_optimizer_rules(req, sql);
         let physical_optimizer_rules = generate_physical_optimizer_rules(req, sql, self.contexts);
         let mut ctx = DataFusionContextBuilder::new()
@@ -88,7 +88,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
             continue;
         }
         registered_schemas.insert(stream_type.clone());
-        let schema_provider = StreamTypeProvider::create(&stream_type).await?;
+        let schema_provider = StreamTypeProvider::create().await?;
         let _ = ctx
             .catalog("datafusion")
             .unwrap()
@@ -101,7 +101,7 @@ pub async fn register_table(ctx: &SessionContext, sql: &Sql) -> Result<()> {
             .schema()
             .as_ref()
             .clone()
-            .with_metadata(Default::default());
+            .with_metadata(Metadata::default());
         let stream_name = stream.to_quoted_string();
         let table = Arc::new(
             NewEmptyTable::new(&stream_name, Arc::new(schema))

@@ -191,7 +191,8 @@ export function createTreeVisualizationEngine() {
       });
     };
 
-    // Handle multiple root nodes - create virtual root if needed
+    // Handle multiple root nodes - create virtual root if needed.
+    // ECharts still draws an edge from it to each root, so hide those (blur state too).
     const echartsData =
       treeData.length > 1
         ? [
@@ -200,11 +201,17 @@ export function createTreeVisualizationEngine() {
               symbolSize: 1,
               itemStyle: { opacity: 0 },
               label: { show: false },
-              lineStyle: { opacity: 0 },
-              children: convertToEChartsFormat(treeData),
+              children: convertToEChartsFormat(treeData).map((root) => ({
+                ...root,
+                lineStyle: { ...root.lineStyle, opacity: 0 },
+                blur: { ...root.blur, lineStyle: { opacity: 0 } },
+              })),
             },
           ]
         : convertToEChartsFormat(treeData);
+
+    // A lone node sits at the start of the depth axis, so it alone is moved to the middle.
+    const lone = treeData.length === 1 && !treeData[0].children?.length;
 
     // Generate ECharts options with consistent configuration
     const chartOptions = {
@@ -219,9 +226,9 @@ export function createTreeVisualizationEngine() {
           layout: "orthogonal",
           orient: layoutType === "vertical" ? "TB" : "LR",
           // Consistent spacing configuration from ServiceGraph
-          left: layoutType === "vertical" ? "2%" : "3%",
+          left: layoutType === "vertical" ? "2%" : lone ? "50%" : "3%",
           right: layoutType === "vertical" ? "2%" : "20%",
-          top: layoutType === "vertical" ? "8%" : "2%",
+          top: layoutType === "vertical" ? (lone ? "50%" : "8%") : "2%",
           bottom: layoutType === "vertical" ? "8%" : "2%",
           initialTreeDepth: -1,
           symbolSize: symbolSize,

@@ -305,6 +305,41 @@ describe("BaseImport.vue", () => {
       (wrapper.vm as any).updateFiles(fakeFiles);
       expect((wrapper.vm as any).jsonFiles).toEqual(fakeFiles);
     });
+
+    it("clears the editor once every file is removed, so nothing stale gets imported", async () => {
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      vm.updateFiles([new File(['[{"name":"from_a"}]'], "a.json", { type: "application/json" })]);
+      await vi.waitFor(() => expect(vm.jsonStr).toContain("from_a"));
+      vm.updateFiles([]);
+      await vi.waitFor(() => expect(vm.jsonStr).toBe(""));
+      expect(vm.jsonArrayOfObj).toEqual([]);
+    });
+
+    it("leaves the editor empty, not an empty list, when no file parses", async () => {
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      vm.updateFiles([new File(['[{"name":"from_a"}]'], "a.json", { type: "application/json" })]);
+      await vi.waitFor(() => expect(vm.jsonStr).toContain("from_a"));
+      vm.updateFiles([new File(["{ not json"], "bad.json", { type: "application/json" })]);
+      await vi.waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" })),
+      );
+      await vi.waitFor(() => expect(vm.jsonStr).toBe(""));
+      expect(vm.jsonArrayOfObj).toEqual([]);
+      expect(wrapper.emitted("update:jsonStr")?.at(-1)).toEqual([""]);
+    });
+
+    it("keeps the files that parse when another file in the pick does not", async () => {
+      wrapper = createWrapper();
+      const vm = wrapper.vm as any;
+      vm.updateFiles([
+        new File(["{ not json"], "bad.json", { type: "application/json" }),
+        new File(['{"name":"good"}'], "good.json", { type: "application/json" }),
+      ]);
+      await vi.waitFor(() => expect(vm.jsonStr).toContain("good"));
+      expect(vm.jsonArrayOfObj).toEqual([{ name: "good" }]);
+    });
   });
 
   describe("URL import fetch", () => {

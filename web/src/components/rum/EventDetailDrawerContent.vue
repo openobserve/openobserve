@@ -63,15 +63,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ t("common.versionAbbreviation") }}
                 {{ rawEvent.version || t("common.unknownUser") }}
               </div>
-              <div class="flex items-center text-xs">
-                <OIcon name="mail" size="sm" class="pe-1" />
-                {{ sessionDetails.user_email || t("common.unknownUser") }}
+              <div class="flex min-w-0 items-center text-xs">
+                <OIcon name="person" size="sm" class="pe-1" />
+                <OTruncatedText>{{
+                  sessionDetails.user_label || t("common.unknownUser")
+                }}</OTruncatedText>
               </div>
               <div class="flex min-w-0 items-center text-xs">
                 <OIcon name="settings" size="sm" class="pe-1" />
-                <OTruncatedText
-                  >{{ sessionDetails.browser }}, {{ sessionDetails.os }}</OTruncatedText
-                >
+                <OTruncatedText>{{ browserOs }}</OTruncatedText>
               </div>
               <div class="flex min-w-0 items-center text-xs">
                 <OIcon name="location-on" size="sm" class="pe-1" />
@@ -518,6 +518,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { rumField, normalizeTraceId } from "@/utils/rum/fields";
+import { browserOsLabel } from "@/utils/rum/browserOs";
 import useCorrelatedTracesStream from "@/composables/rum/useCorrelatedTracesStream";
 import { traceQueryWindow } from "@/utils/rum/traceWindow";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
@@ -565,7 +566,7 @@ const props = defineProps({
   sessionDetails: {
     type: Object,
     default: () => ({
-      user_email: "",
+      user_label: null,
       date: "",
       browser: "",
       os: "",
@@ -575,6 +576,10 @@ const props = defineProps({
     }),
   },
 });
+
+const browserOs = computed(() =>
+  browserOsLabel(props.sessionDetails.browser, props.sessionDetails.os, t("common.unknown")),
+);
 
 const emit = defineEmits(["update:open", "resource-selected"]);
 

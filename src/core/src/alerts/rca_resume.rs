@@ -27,7 +27,6 @@ use o2_enterprise::enterprise::ai::chat::batcher::DurableEvent;
 use sea_orm::ConnectionTrait;
 use serde::Serialize;
 use serde_json::{Value, json};
-use utoipa::ToSchema;
 
 use super::{
     rca_runs::{
@@ -53,7 +52,7 @@ const NOT_RESUMABLE_CODES: [&str; 6] = [
 ];
 
 /// A step of the source run, as the thread names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResumeStep {
     /// 1-based, as the thread numbers the run's steps.
     pub index: u32,
@@ -417,6 +416,13 @@ pub(crate) mod tests {
             forked_from_share: None,
             fork_seed_seq: None,
             replica_purged_at: None,
+            pinned: false,
+            pinned_at: None,
+            seed: None,
+            search_text: None,
+            branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 
@@ -439,6 +445,11 @@ pub(crate) mod tests {
             end_seq: None,
             started_at: 1,
             ended_at: Some(2),
+            first_event_at: None,
+            version_of: None,
+            decisions: None,
+            agent_type: None,
+            handoff_from: None,
         };
         turn_rows::Entity::insert(turn_rows::ActiveModel::from(row).reset_all())
             .exec(infra::db::get_orm_client_rw().await)

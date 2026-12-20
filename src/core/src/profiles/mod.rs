@@ -344,7 +344,7 @@ pub async fn handle_otlp_request(
         }
     }
 
-    #[cfg(feature = "vectorscan")]
+    #[cfg(feature = "enterprise")]
     apply_redaction(org_id, &stream_name, &mut all_records).await;
 
     let mut user_defined_schema_map = HashMap::with_capacity(1);
@@ -388,7 +388,7 @@ pub async fn handle_otlp_request(
         let mut req_stats = write_file(&writer, org_id, &stream_name, write_buf, false)
             .await
             .map_err(|e| ProfilesExportError::Internal(e.into()))?;
-        req_stats.response_time = start.elapsed().as_secs_f64();
+        req_stats.response_time = start.elapsed().as_secs_f64() * 1000.0;
         let email_str = user.to_email();
         req_stats.user_email = if email_str.is_empty() {
             None
@@ -437,7 +437,7 @@ async fn buffer_records(
         let mut schema = infra::schema::get(org_id, stream_name, StreamType::Profiles).await?;
         if schema.fields().is_empty() {
             schema = new_stream_schema(org_id, stream_name, &records[0])?;
-            db::schema::merge(
+            ::schema::merge_new_stream_schema(
                 org_id,
                 stream_name,
                 StreamType::Profiles,
@@ -544,7 +544,7 @@ fn new_stream_schema(
 }
 
 /// Redacts flattened profile records before they are buffered for the WAL.
-#[cfg(feature = "vectorscan")]
+#[cfg(feature = "enterprise")]
 async fn apply_redaction(
     org_id: &str,
     stream_name: &str,
@@ -2071,9 +2071,6 @@ mod tests {
     #[tokio::test]
     async fn too_long_stream_key_is_an_invalid_argument() {
         let name = "p".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
-        let bounded =
-            infra::file_list::stream_key_violation("test_org_id", StreamType::Profiles, &name)
-                .is_some();
         let result = handle_otlp_request(
             "test_org_id",
             ExportProfilesServiceRequest::default(),
@@ -2082,11 +2079,10 @@ mod tests {
             IngestUser::from_user_email("a@a.com"),
         )
         .await;
-        let rejected = matches!(
+        assert!(matches!(
             &result,
             Err(ProfilesExportError::InvalidArgument(msg)) if msg.starts_with("Stream name too long")
-        );
-        assert_eq!(rejected, bounded);
+        ));
     }
 
     #[test]

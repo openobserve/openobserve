@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <div class="flex h-full min-h-0 w-full flex-col" data-test="metrics-explorer">
+    <h1 class="sr-only">{{ t("menu.metrics") }}</h1>
     <AnomalyOriginBanner class="mx-1.5 mt-1.5 shrink-0" data-test="metrics-anomaly-origin-banner" />
     <!-- No page title: Metrics is an EXPLORE surface like Logs and Traces, so the
          first row is the toolbar — scope on the left, time on the right, like the
@@ -32,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- `p-1.5`, the SAME padding the Logs and Traces toolbars use
          (SearchBar.vue:23 / traces SearchBar.vue:19), so the toolbars share geometry. -->
     <div
-      class="border-border-default flex shrink-0 items-center gap-2 border-b p-1.5 max-md:flex-wrap max-md:gap-x-1 max-md:gap-y-1"
+      class="border-border-default min-h-toolbar-row flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
       data-test="metrics-explorer-filter-bar"
     >
       <!-- Page mode toggle at the start of the toolbar — Explore (browse grid)
@@ -132,7 +133,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
 
-      <div class="flex shrink-0 items-center gap-2 max-md:ms-auto max-md:gap-1">
+      <!-- ms-auto keeps the actions on the end edge when a narrowed page wraps them to a second line. -->
+      <div class="ms-auto flex shrink-0 items-center gap-2 max-md:gap-1">
         <OPageHeaderStatus />
         <!-- Explore keeps Apply: a date change there re-queries the whole card grid. -->
         <DateTimePickerDashboard
@@ -337,6 +339,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selected="grid.selectedPrefixes.value"
           :has-selection="railHasSelection"
           :loading="firstLoadPending"
+          :counts-failed="grid.countsFailed.value"
+          :counts-pending="grid.countsPending.value"
           @update:selected="onPrefixChange"
           @clear="clearActiveRail"
         />
@@ -348,6 +352,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selected="grid.selectedSuffixes.value"
           :has-selection="railHasSelection"
           :loading="firstLoadPending"
+          :counts-failed="grid.countsFailed.value"
+          :counts-pending="grid.countsPending.value"
           @update:selected="onSuffixChange"
           @clear="clearActiveRail"
         />
@@ -426,8 +432,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
            the cards (not the full page), and the facet panel to its left runs
            the full height alongside it. -->
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <!-- Wraps at any width: a docked side panel narrows this column, not the viewport. The search
+             floors at its own content, because the toggle's labels vary by locale. -->
         <div
-          class="border-border-default flex items-center gap-2 border-b px-3 py-2 max-md:flex-wrap max-md:gap-y-1"
+          class="border-border-default @container/metrics-toolbar flex flex-wrap items-center gap-2 gap-y-1 border-b px-3 py-2"
+          data-test="metrics-explorer-search-row"
         >
           <!-- The scope toggle lives INSIDE the field, the way the dashboard
                list's folder scope does: it is a property of the search — which
@@ -439,7 +448,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :debounce="200"
             :placeholder="t('metrics.explorer.searchPlaceholder')"
             data-test="metrics-explorer-search"
-            class="min-w-0 flex-1 max-md:basis-full"
+            class="min-w-auto flex-1 max-md:basis-full"
+            :input-attrs="SEARCH_INPUT_ATTRS"
           >
             <template #icon-right>
               <OToggleGroup
@@ -449,22 +459,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="metrics-explorer-data-scope"
                 @update:model-value="onDataScope"
               >
+                <!-- Below these row widths the widest locale's labels (fr) leave no five-character text box beside a
+                     query; mobile keeps 18rem, where its narrower items still fit at 320. The tooltips still describe the icons. -->
                 <OToggleGroupItem
                   value="with-data"
                   size="xs"
                   icon-left="show-chart"
-                  :title="t('metrics.explorer.withDataTitle')"
+                  :tooltip="t('metrics.explorer.withDataTitle')"
                   data-test="metrics-explorer-hide-empty"
-                  >{{ t("metrics.explorer.withData") }}</OToggleGroupItem
                 >
+                  <span
+                    class="lg:@max-[19.25rem]/metrics-toolbar:sr-only @max-[18rem]/metrics-toolbar:sr-only"
+                    >{{ t("metrics.explorer.withData") }}</span
+                  >
+                </OToggleGroupItem>
                 <OToggleGroupItem
                   value="all"
                   size="xs"
                   icon-left="all-inclusive"
-                  :title="t('metrics.explorer.allTitle')"
+                  :tooltip="t('metrics.explorer.allTitle')"
                   data-test="metrics-explorer-show-all"
-                  >{{ t("metrics.explorer.all") }}</OToggleGroupItem
                 >
+                  <span
+                    class="lg:@max-[19.25rem]/metrics-toolbar:sr-only @max-[18rem]/metrics-toolbar:sr-only"
+                    >{{ t("metrics.explorer.all") }}</span
+                  >
+                </OToggleGroupItem>
               </OToggleGroup>
             </template>
           </OSearchInput>
@@ -485,9 +505,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template v-else>{{ settledCount.state.value.value }}</template>
           </span>
 
+          <!-- Wrapping cannot shrink one strip, so below the widest locale's strip it scrolls in its own
+               track; gated, because the scroll box clips the active chip's shadow. -->
           <OToggleGroup
             :model-value="[...grid.usageFilters.value]"
             type="multiple"
+            class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
             data-test="metrics-explorer-usage-filter"
             @update:model-value="onUsageFilterChange"
           >
@@ -517,7 +540,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("metrics.explorer.usageFailed") }}
           </OButton>
 
-          <OToggleGroup v-model="sortModel" type="single" data-test="metrics-explorer-sort">
+          <OToggleGroup
+            v-model="sortModel"
+            type="single"
+            class="@max-[24rem]/metrics-toolbar:max-w-full @max-[24rem]/metrics-toolbar:overflow-x-auto"
+            data-test="metrics-explorer-sort"
+          >
             <OToggleGroupItem
               v-for="opt in sortOptions"
               :key="opt.value"
@@ -655,7 +683,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
           <!-- Every card checked so far is empty but candidates remain: not a verdict, so no remedies, just Show more below. -->
           <OEmptyState
-            v-else-if="!visibleCards.length && grid.hasMore.value"
+            v-else-if="!gridItems.length && grid.hasMore.value"
             size="block"
             variant="no-results"
             illustration="no-results"
@@ -820,6 +848,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @add-filter="onBreakdownAddFilter"
     />
 
+    <OEmptyState
+      v-else-if="mode === 'visualize' && visualizeLoadFailed"
+      class="min-h-0 flex-1"
+      size="block"
+      preset="load-error"
+      data-test="metrics-visualize-load-error"
+      @action="retryVisualize"
+    />
+
     <!-- VISUALIZE mode — the query-driven workspace. Mounts the constrained
          pageType="metrics" PanelEditor (same engine as the metrics editor route),
          where the user writes PromQL and builds a chart. Keyed on mode so it
@@ -831,7 +868,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="min-h-0 flex-1"
       :selected-date-time="visualizeDateTime"
       :seed="visualizeSeed"
-      @seed-consumed="visualizeSeed = null"
+      :link-seed="visualizeSeedFromLink"
+      @seed-consumed="onVisualizeSeedConsumed"
       @update:time-range="onVisualizeTimeRange"
       @run="onVisualizeRun"
     />
@@ -851,6 +889,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Convert to dashboard: adds every pinned metric as its own panel. Reuses
          the metrics AddToDashboard dialog in its multi-panel mode. -->
     <AddToDashboard
+      v-if="convertDialogMounted"
       v-model:open="convertDialogOpen"
       :dashboard-panel-data="{ data: {} }"
       :panels="convertPanels"
@@ -859,7 +898,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  defineComponent,
+  onBeforeUnmount,
+  onErrorCaptured,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -908,8 +956,6 @@ import useBreakpoint from "@/composables/useBreakpoint";
 
 import ShareButton from "@/components/common/ShareButton.vue";
 import MetricCard from "./MetricCard.vue";
-import MetricsVisualize from "./MetricsVisualize.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
 import LabelFilterBar from "./LabelFilterBar.vue";
 import FunctionConfigDialog from "./FunctionConfigDialog.vue";
@@ -933,7 +979,10 @@ import {
   getMetricsConfig,
   encodeMetricsConfig,
   decodeMetricsConfig,
+  legacyLinkToVisualizeQuery,
 } from "@/composables/metrics/metricsUrlState";
+import { AI_CHAT_QUERY } from "@/utils/assistant/explorerRoutes";
+import { hasMetricsOverrideParams } from "@/utils/metrics/metricsEditorParams";
 import { PANEL_PERCENTILE_WINDOW, PANEL_RATE_WINDOW } from "@/utils/metrics/metricDefaults";
 import { BADGE_LABEL_KEYS, cardColorForIndex } from "@/utils/metrics/metricPalette";
 import {
@@ -957,6 +1006,16 @@ import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/me
 import analytics from "@/services/product_analytics";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
+
+// Visualize mode only: keeps the panel editor off the Explore first load.
+const MetricsVisualize = defineAsyncComponent({
+  loader: () => import("./MetricsVisualize.vue"),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
+// Mounted on first open: the folder picker and its icon set stay off the first load.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
 
 /**
  * Card min width; drives the responsive column count.
@@ -977,6 +1036,9 @@ const CARD_HEIGHT = 224;
  * The same in both views (one constant rather than two, so they cannot drift).
  */
 const ROW_HEIGHT = CARD_HEIGHT + ROW_GAP;
+
+// The native default `size` of twenty characters would set most of the search's floor; five keeps a short text box.
+const SEARCH_INPUT_ATTRS = { size: 5 };
 
 export default defineComponent({
   name: "MetricsExplorer",
@@ -1695,16 +1757,36 @@ export default defineComponent({
     // on the card's own query.
     // Consumed once by MetricsVisualize, then cleared.
     const visualizeSeed = ref<Record<string, any> | null>(null);
+    const visualizeSeedFromLink = ref(false);
     const visualizeMount = ref(0);
+    // An assistant link runs its query once on arrival, with the link's own window.
+    const isAssistantLink = (q: Record<string, any>) => q.type === AI_CHAT_QUERY;
+    // `type` is also the grid's filter key, so the sync must carry the marker or a reload loses the link's window handling.
+    const linkMarker = (q: Record<string, any>) =>
+      isAssistantLink(q) ? { type: AI_CHAT_QUERY } : {};
+    // Each link's nonce gets its own open and run, even when its chart blob is the one already showing.
+    let seededLinkNonce: string | null = null;
+    // The URL blob last seeded; re-encoding the panel can differ from it, which must not read as another chart.
+    let seededBlob = "";
     const seedVisualizeFromUrl = (q: Record<string, any>) => {
       if (!q.metrics_data) return;
       const blob = decodeMetricsConfig(q.metrics_data);
-      if (blob?.data) visualizeSeed.value = blob.data;
+      if (!blob?.data) return;
+      visualizeSeed.value = blob.data;
+      visualizeSeedFromLink.value = isAssistantLink(q);
+      seededBlob = String(q.metrics_data);
+      if (isAssistantLink(q)) seededLinkNonce = String(q.t ?? "");
+    };
+    const onVisualizeSeedConsumed = () => {
+      visualizeSeed.value = null;
+      visualizeSeedFromLink.value = false;
     };
 
     // The mounted Visualize pane — the toolbar's refresh drives its runQuery in
     // visualize mode.
-    const visualizeRef = ref<any>(null);
+    const visualizeRef = ref<InstanceType<typeof import("./MetricsVisualize.vue").default> | null>(
+      null,
+    );
     const isVisualizePending = computed(
       () => mode.value === "visualize" && (visualizeRef.value?.isRunQueryPending ?? false),
     );
@@ -1725,7 +1807,10 @@ export default defineComponent({
     });
 
     const visualizeBlob = computed(() => {
-      const pd = visualizeRef.value?.dashboardPanelData;
+      // While the lazy pane loads, its seed is the chart.
+      const pd =
+        visualizeRef.value?.dashboardPanelData ??
+        (visualizeSeed.value && { data: visualizeSeed.value });
       if (!pd?.data?.queries?.[0]?.query) return "";
       return encodeMetricsConfig(getMetricsConfig(pd));
     });
@@ -2083,6 +2168,7 @@ export default defineComponent({
     // re-derives against the dashboard's own range.
     const convertPanels = ref<any[]>([]);
     const convertDialogOpen = ref(false);
+    const convertDialogMounted = ref(false);
 
     const openConvertToDashboard = () => {
       const byName = new Map(grid.cards.value.map((c) => [c.name, c]));
@@ -2104,6 +2190,7 @@ export default defineComponent({
       }
       if (!panels.length) return;
       convertPanels.value = panels;
+      convertDialogMounted.value = true;
       convertDialogOpen.value = true;
     };
 
@@ -2120,7 +2207,7 @@ export default defineComponent({
     const syncUrlState = () => {
       const query: Record<string, any> = { ...route.query };
       for (const key of MANAGED_PARAM_KEYS) delete query[key];
-      Object.assign(query, managedFromState());
+      Object.assign(query, linkMarker(route.query), managedFromState());
 
       const changed =
         Object.keys(query).some((k) => String(query[k]) !== String(route.query[k] ?? "")) ||
@@ -2170,6 +2257,7 @@ export default defineComponent({
       const blob = mode.value === "visualize" ? visualizeBlob.value : "";
       if (String(blob) === String(route.query.metrics_data ?? "")) return;
       writtenBlob = blob;
+      seededBlob = "";
 
       const query: Record<string, any> = { ...route.query };
       if (blob) query.metrics_data = blob;
@@ -2196,6 +2284,15 @@ export default defineComponent({
       forecastHorizon.value = detail.forecastHorizon ?? null;
     };
 
+    // The picker takes a millisecond URL range only on mount; a range applied in place must be microseconds.
+    const rangeInMicros = (date: SelectedDate): SelectedDate => {
+      const micros = (v: SelectedDate["startTime"]) =>
+        v != null && /^\d{1,13}$/.test(String(v)) ? String(Number(v) * 1000) : v;
+      return date.valueType === "absolute"
+        ? { ...date, startTime: micros(date.startTime), endTime: micros(date.endTime) }
+        : date;
+    };
+
     // URL -> state, for the navigations the mount-time apply cannot see:
     // clicking sidebar "Metrics" while filtered (a bare URL must CLEAR the
     // filters), and back/forward between two /metrics?… entries. Unlike the
@@ -2208,17 +2305,25 @@ export default defineComponent({
       // Leaving the page fires this once with the next route's query.
       if (route.name !== "metrics") return;
 
+      // The `/metrics` guard runs only on entry, so an assistant link opened from this page is translated here.
+      if (isAssistantLink(route.query) && hasMetricsOverrideParams(route.query)) {
+        router.replace({ query: legacyLinkToVisualizeQuery(route.query), hash: route.hash });
+        return;
+      }
+
       // Visualize seeds only on mount, so another link's chart (or Back/Forward) remounts it.
       const blobIn = String(route.query.metrics_data ?? "");
       const ownWrite = !!blobIn && blobIn === writtenBlob;
       // The marker is spent once its own update lands, or Back to that blob later would be ignored.
       if (ownWrite) writtenBlob = "";
+      const newLink =
+        isAssistantLink(route.query) && String(route.query.t ?? "") !== seededLinkNonce;
+      const otherChart = !ownWrite && blobIn !== seededBlob && blobIn !== visualizeBlob.value;
       if (
-        !ownWrite &&
         mode.value === "visualize" &&
         route.query.mode === "visualize" &&
         blobIn &&
-        blobIn !== visualizeBlob.value
+        (newLink || otherChart)
       ) {
         seedVisualizeFromUrl(route.query as Record<string, any>);
         visualizeMount.value += 1;
@@ -2230,7 +2335,10 @@ export default defineComponent({
         if (v != null) incoming[key] = String(v);
       }
       const current: Record<string, string> = {};
-      for (const [key, v] of Object.entries(managedFromState())) {
+      for (const [key, v] of Object.entries({
+        ...linkMarker(route.query),
+        ...managedFromState(),
+      })) {
         current[key] = String(v);
       }
       if (isEqual(incoming, current)) return;
@@ -2275,7 +2383,9 @@ export default defineComponent({
       if (f.labelFilters?.length) grid.ensureSchemas();
 
       const nextDate =
-        q.period || (q.from && q.to) ? queryParamsToSelectedDate(q) : defaultSelectedDate();
+        q.period || (q.from && q.to)
+          ? rangeInMicros(queryParamsToSelectedDate(q))
+          : defaultSelectedDate();
       if (
         !isEqual(selectedDateToQueryParams(nextDate), selectedDateToQueryParams(selectedDate.value))
       ) {
@@ -2369,6 +2479,8 @@ export default defineComponent({
       const to = grid.rangeSeconds.value;
       // Named only when charts are kept and the lengths differ; "last 1 h · loading last 1 h" says nothing.
       rangeChange.value = drawn && from !== to ? { from, to } : null;
+      // Under Visualize the grid is off screen; it re-queries the new window once back, never as a link lands.
+      if (mode.value === "visualize") return;
       // A deliberate change of window must reach the backend — repainting the
       // persisted result would hand the user back the data they just moved away
       // from.
@@ -2455,14 +2567,17 @@ export default defineComponent({
       // re-derives its own window from `selectedDate` inside runQuery, so there
       // is nothing to refresh here but the chart itself.
       if (mode.value === "visualize") {
-        visualizeRef.value?.runQuery?.();
+        callVisualize("refresh", (pane) => pane.runQuery?.());
         return;
       }
 
       refreshing.value = true;
       const manual = opts?.manual !== false;
       try {
-        if (manual) await grid.loadStreams(true);
+        if (manual) {
+          await grid.loadStreams(true);
+          grid.refreshFacetCounts();
+        }
         dateTimePickerRef.value?.refresh?.();
         // Keep the charts up: a refresh re-runs the same queries a few seconds
         // later, so blanking them to skeletons would just make them flicker.
@@ -2490,10 +2605,75 @@ export default defineComponent({
     /** The auto-refresh timer. Keeps the no-data set; see onRefresh. */
     const onRefreshTick = () => onRefresh({ manual: false });
 
+    // Pane calls made while its chunk loads (Run, Refresh, a history pick) are kept, the latest of each kind in order, and replayed when the pane is ready.
+    type PaneCall = (pane: NonNullable<typeof visualizeRef.value>) => unknown;
+    const queuedVisualize = new Map<"run" | "refresh" | "history", PaneCall>();
+    const callVisualize = (kind: "run" | "refresh" | "history", call: PaneCall) => {
+      if (visualizeRef.value?.onUserRun) {
+        call(visualizeRef.value);
+        return;
+      }
+      if (mode.value !== "visualize") return;
+      // A refresh right after a Run, or after the run a seeded pane makes on mount, would only repeat it.
+      const last = [...queuedVisualize.keys()].at(-1) ?? (visualizeSeed.value ? "run" : "");
+      if (kind === "refresh" && last === "run") return;
+      queuedVisualize.delete(kind);
+      queuedVisualize.set(kind, call);
+    };
+    watch(
+      () => visualizeRef.value?.onUserRun,
+      async (onUserRun) => {
+        if (!onUserRun || !queuedVisualize.size) return;
+        const calls = [...queuedVisualize.values()];
+        queuedVisualize.clear();
+        // A task, not a tick: the pane's own first run must start before the queued calls.
+        await new Promise((resolve) => setTimeout(resolve));
+        // One at a time: a history pick hands its time range over before the next run reads it.
+        for (const call of calls) {
+          const pane = visualizeRef.value;
+          if (pane?.onUserRun) await call(pane);
+        }
+      },
+      { flush: "post" },
+    );
+    const runVisualize = (...extra: true[]) =>
+      callVisualize("run", (pane) => pane.onUserRun?.(selectedDate.value, ...extra));
+    // A failed pane chunk (offline, or removed by a deploy) shows the load error instead of an endless placeholder and drops the queued calls.
+    const visualizeLoadFailed = ref(false);
+    const visualizeRetry = lazyPartRetry();
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === AddToDashboard) {
+        convertDialogOpen.value = false;
+        convertDialogMounted.value = false;
+        showErrorNotification(t("emptyState.loadError.reloadPage"));
+      }
+      if (type !== MetricsVisualize) return;
+      visualizeLoadFailed.value = true;
+      queuedVisualize.clear();
+      visualizeRetry.failed(type);
+    });
+    const retryVisualize = () => {
+      visualizeRetry.retry(MetricsVisualize);
+      visualizeLoadFailed.value = false;
+    };
+    watch(mode, (m) => {
+      if (m !== "visualize") {
+        queuedVisualize.clear();
+        // The pane clears its seed on mount; left before that, the old chart would open on the next visit.
+        onVisualizeSeedConsumed();
+      }
+      visualizeLoadFailed.value = false;
+    });
+    // A re-seeded remount in the same mode loads the pane again.
+    watch(visualizeMount, () => {
+      queuedVisualize.clear();
+      visualizeLoadFailed.value = false;
+    });
+
     /** An explicit Run in Visualize — the only Visualize run that writes history. */
-    const onVisualizeRun = () => visualizeRef.value?.onUserRun?.(selectedDate.value);
-    const onVisualizeRunWithoutCache = () =>
-      visualizeRef.value?.onUserRun?.(selectedDate.value, true);
+    const onVisualizeRun = () => runVisualize();
+    const onVisualizeRunWithoutCache = () => runVisualize(true);
 
     const historyDrawerRef = ref<InstanceType<typeof QueryHistoryDrawer> | null>(null);
     // One editor takes one query, so multi-query rows stay out of its clock rows.
@@ -2509,7 +2689,9 @@ export default defineComponent({
       timeRange: SelectedDate;
       run?: boolean;
     }) => {
-      visualizeRef.value?.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false);
+      callVisualize("history", (pane) =>
+        pane.applyPanelData?.(entry.metricsData, entry.timeRange, entry.run !== false),
+      );
       track("metrics_explorer_history_loaded");
     };
 
@@ -2679,6 +2861,7 @@ export default defineComponent({
       gridVisible,
       settledCount,
       STALE_DIM,
+      SEARCH_INPUT_ATTRS,
       failedSummary,
       rangeStatusShown,
       rangeStatusText,
@@ -2743,6 +2926,7 @@ export default defineComponent({
       panelRateWindowFor,
       convertPanels,
       convertDialogOpen,
+      convertDialogMounted,
       onSelect,
       detailMetric,
       detailTab,
@@ -2770,8 +2954,12 @@ export default defineComponent({
       onDetailOpenVisualize,
       onRouteQueryChange,
       visualizeSeed,
+      visualizeSeedFromLink,
+      onVisualizeSeedConsumed,
       visualizeMount,
       visualizeRef,
+      visualizeLoadFailed,
+      retryVisualize,
       isVisualizePending,
       visualizeRunTooltip,
       isAutoRunAvailable,

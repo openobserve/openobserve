@@ -72,6 +72,11 @@ vi.mock("@openobserve/browser-rum", () => ({
   },
 }));
 
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
+
 const node = document.createElement("div");
 node.setAttribute("id", "app");
 document.body.appendChild(node);
@@ -337,6 +342,53 @@ describe("Login", () => {
     await expect(wrapper.vm.loginWithSSo()).resolves.toBeUndefined();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  // A refused SSO sign-in gets the code page (or the ask-your-admin page), a refused email
+  // domain its own notice, any other failure the generic one. None of them retries SSO.
+  it.each([
+    ["sign_in_failed", "login-sso-error-banner", "login.ssoSignInFailed"],
+    ["email_domain_not_accepted", "login-sso-error-banner", "login.ssoEmailDomainNotAccepted"],
+    ["check_email&hint=a%E2%80%A2%E2%80%A2%E2%80%A2e%40acme.io&option=GitHub", "sso-code-page", ""],
+    ["ask_admin&hint=a%E2%80%A2%E2%80%A2%E2%80%A2e%40acme.io&option=GitHub", "sso-ask-admin", ""],
+  ])("sso_error=%s shows %s and does not retry SSO", async (query, shown, message) => {
+    const awsConfig = (await import("@/aws-exports")).default as any;
+    const authService = await import("@/services/auth");
+    awsConfig.isCloud = "true";
+    try {
+      await router.push(`/?sso_error=${query}`);
+      wrapper = mount(Login, { global: { plugins: [i18n, store, router] } });
+      await flushPromises();
+      for (const page of ["login-sso-error-banner", "sso-code-page", "sso-ask-admin"]) {
+        expect(wrapper.find(`[data-test="${page}"]`).exists(), page).toBe(page === shown);
+      }
+      expect(wrapper.text(), "an option a link still carries is never shown").not.toContain(
+        "GitHub",
+      );
+      if (message) {
+        const banner = wrapper.find('[data-test="login-sso-error-banner"]');
+        expect(banner.text()).toBe(i18n.global.t(message));
+      }
+      expect(wrapper.vm.loginAsInternalUser).toBe(false);
+      expect(authService.default.get_dex_login).not.toHaveBeenCalled();
+    } finally {
+      awsConfig.isCloud = "false";
+    }
+  });
+
+  it("continues after a code by signing in through the connector that was used", async () => {
+    const authService = await import("@/services/auth");
+    (authService.default.get_dex_login as any).mockResolvedValue(
+      "https://dex.example.com/dex/auth?client_id=o2",
+    );
+    await router.push("/?sso_error=check_email&hint=a&option=GitHub&connector=github");
+    wrapper = mount(Login, { global: { plugins: [i18n, store, router] } });
+    await wrapper.vm.continueAfterCode();
+    await flushPromises();
+    expect(window.location.href).toBe(
+      "https://dex.example.com/dex/auth?client_id=o2&connector_id=github",
+    );
+    expect(window.sessionStorage.setItem).toHaveBeenCalledWith("o2_sso_code_added", "1");
   });
 
   describe("sign-up intent (screen_hint)", () => {

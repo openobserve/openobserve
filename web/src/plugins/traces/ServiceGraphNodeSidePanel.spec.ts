@@ -16,7 +16,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises, VueWrapper } from "@vue/test-utils";
 import { VueQueryPlugin } from "@tanstack/vue-query";
-import { reactive } from "vue";
+import { nextTick, reactive } from "vue";
 import store from "@/test/unit/helpers/store";
 import config from "@/aws-exports";
 
@@ -68,6 +68,10 @@ vi.mock("@/plugins/correlation/correlationStream", () => ({
 }));
 
 vi.mock("@/services/service_streams", () => ({
+  default: {
+    getServicesList: vi.fn().mockResolvedValue({ data: [] }),
+    getIdentityConfig: vi.fn().mockResolvedValue({ data: { sets: [], tracked_alias_ids: [] } }),
+  },
   correlate: vi.fn().mockResolvedValue({
     data: {
       service_name: "frontend",
@@ -79,6 +83,7 @@ vi.mock("@/services/service_streams", () => ({
   getSemanticGroups: vi.fn().mockResolvedValue({ data: [] }),
   getDimensionAnalytics: vi.fn().mockResolvedValue({ data: { available_groups: [] } }),
   buildChipDimensionsFromFilters: vi.fn().mockReturnValue({}),
+  chipDimensionGroups: vi.fn().mockReturnValue({}),
 }));
 
 // resolveStreamSchema calls useStreams(t).getStream() to fetch and cache the
@@ -117,7 +122,18 @@ vi.mock("vue-i18n", async () => {
   };
   return {
     useI18n: vi.fn(() => ({
-      t: (key: string) => resolve(key),
+      t: (key: string, params?: Record<string, unknown>, plural?: number) => {
+        let text = resolve(key);
+        if (typeof plural === "number" && text.includes(" | ")) {
+          const forms = text.split(" | ");
+          text =
+            forms[Math.min(forms.length === 2 ? Number(plural !== 1) : plural, forms.length - 1)];
+        }
+        if (!params || typeof params !== "object") return text;
+        return text.replace(/\{(\w+)\}/g, (match, name) =>
+          name in params ? String(params[name]) : match,
+        );
+      },
     })),
   };
 });
@@ -142,8 +158,18 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 
 import ServiceGraphNodeSidePanel from "./ServiceGraphNodeSidePanel.vue";
+import { b64DecodeUnicode } from "@/utils/zincutils";
+import { relatedLogsNote } from "@/plugins/correlation/correlationHeader";
+import { queryClient } from "@/composables/query/queryClient";
+import genAiAgentMappingService from "@/services/gen-ai-agent-mapping.service";
+import { streamNameListQuery } from "@/services/stream.queries";
 import { streamTraceRows } from "@/plugins/correlation/correlationStream";
-import { correlate as correlateStreams, getDimensionAnalytics } from "@/services/service_streams";
+import { NO_ENV } from "@/services/service_versions.envs";
+import {
+  correlate as correlateStreams,
+  getDimensionAnalytics,
+  getSemanticGroups,
+} from "@/services/service_streams";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -235,6 +261,13 @@ function mountPanel(props: Partial<InstanceType<typeof ServiceGraphNodeSidePanel
         RenderDashboardCharts: { template: '<div data-test="stub-charts" />' },
         OTable: { template: '<div data-test="stub-table" />' },
         TelemetryCorrelationDashboard: {
+          name: "TelemetryCorrelationDashboard",
+          props: {
+            mode: String,
+            placeScope: Object,
+            ownFiltersOnly: Boolean,
+            checkMetricData: Function,
+          },
           template: '<div data-test="stub-telemetry" />',
         },
         ODrawer: ODrawerStub,
@@ -395,6 +428,46 @@ describe("ServiceGraphNodeSidePanel", () => {
   // -------------------------------------------------------------------------
 
   describe("health badge", () => {
+    it("shows no tier for a node with no traffic in the window, as its canvas ring does", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0, no_traffic: true }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="service-health-none"]').exists()).toBe(true);
+    });
+
+    it("still rates a node with no calls that carries no such mark", () => {
+      wrapper = mountPanel({
+        selectedNode: { ...healthyNode, value: 0 },
+        graphData: { nodes: [{ ...healthyNode, requests: 0 }], edges: [] },
+      });
+
+      expect(wrapper.find('[data-test="service-health-badge"]').text()).toBe("Healthy");
+    });
+
+    it("hides the Traces actions when the host handles none", async () => {
+      wrapper = mountPanel({ tracesNavigable: false });
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-side-panel-view-in-traces-btn"]').exists(),
+      ).toBe(false);
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(false);
+    });
+
+    it("offers the Traces actions by default", async () => {
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(
+        wrapper.find('[data-test="service-graph-node-panel-view-related-traces-btn"]').exists(),
+      ).toBe(true);
+    });
+
     it("should show Healthy badge when error_rate is 0", () => {
       wrapper = mountPanel({ selectedNode: healthyNode });
       const badge = wrapper.find('[data-test="service-health-badge"]');
@@ -515,6 +588,29 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(wrapper.find('[data-test="service-graph-node-panel-tabs"]').exists()).toBe(false);
     });
 
+    it("adds the Behavior tab for an agent node only where the edition offers it", async () => {
+      const previous = config.isEnterprise;
+      const agent = { ...baseNode, service_type: "agent" };
+      try {
+        config.isEnterprise = "false";
+        wrapper = mountPanel({ selectedNode: agent, streamFilter: "default" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-node-panel-tab-behavior"]').exists()).toBe(
+          false,
+        );
+        wrapper.unmount();
+
+        config.isEnterprise = "true";
+        wrapper = mountPanel({ selectedNode: agent, streamFilter: "default" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="service-graph-node-panel-tab-behavior"]').exists()).toBe(
+          true,
+        );
+      } finally {
+        config.isEnterprise = previous;
+      }
+    });
+
     it("should default to the operations tab panel", async () => {
       await flushPromises();
       expect(
@@ -572,6 +668,110 @@ describe("ServiceGraphNodeSidePanel", () => {
       );
     });
 
+    it("lists the metrics tab over the panel window and checks only the streams the dashboard names", async () => {
+      await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
+      await flushPromises();
+
+      const window = { start_time: baseTimeRange.startTime, end_time: baseTimeRange.endTime };
+      const listing = vi.mocked(correlateStreams).mock.calls.at(-1)?.[1];
+      expect(listing).toMatchObject(window);
+      expect(listing).not.toHaveProperty("check_data");
+
+      const { signal } = new AbortController();
+      await wrapper.vm.metricsCorrelationData.checkMetricData(baseTimeRange, ["cpu_usage"], signal);
+      const [, checking, cancel] = vi.mocked(correlateStreams).mock.calls.at(-1) as any[];
+      expect(checking).toMatchObject({ ...window, check_data: true, check_streams: ["cpu_usage"] });
+      expect(cancel).toBe(signal);
+    });
+
+    describe("picking one of the places", () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const answer = (metrics: string[], ambiguous: object[] = []) =>
+        ({
+          data: {
+            service_name: "frontend",
+            matched_dimensions: {},
+            additional_dimensions: {},
+            ambiguous_locations: ambiguous,
+            related_streams: { logs: [], metrics, traces: [], profiles: [] },
+          },
+        }) as any;
+      const everyPlace = async () => {
+        vi.mocked(correlateStreams).mockResolvedValueOnce(answer(["all"], places));
+        await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
+        await flushPromises();
+        return (wrapper.vm as any).metricsCorrelationData.placeScope;
+      };
+      const loading = () => wrapper.find('[data-test="service-graph-side-panel-metrics-loading"]');
+
+      it("shows the loading state, and the latest pick wins", async () => {
+        const scope = await everyPlace();
+        const pending: Record<string, (v: any) => void> = {};
+        const held = (_org: string, request: any) =>
+          new Promise<any>(
+            (resolve) => (pending[request.available_dimensions["k8s-cluster"]] = resolve),
+          );
+        vi.mocked(correlateStreams).mockImplementationOnce(held).mockImplementationOnce(held);
+        scope.choose(places[0]);
+        await flushPromises();
+        expect(loading().exists()).toBe(true);
+        scope.choose(places[1]);
+        await flushPromises();
+
+        pending["prod-us"](answer(["us"]));
+        pending["prod-eu"](answer(["eu"]));
+        await flushPromises();
+        const shown = (wrapper.vm as any).metricsCorrelationData;
+        expect(shown.metricStreams).toEqual(["us"]);
+        expect(shown.placeScope.chosen).toEqual(places[1]);
+        expect(loading().exists()).toBe(false);
+      });
+
+      it("keeps every place, with a warning, when the picked one has nothing", async () => {
+        const scope = await everyPlace();
+        vi.mocked(correlateStreams).mockResolvedValueOnce({ data: null } as any);
+        scope.choose(places[0]);
+        await flushPromises();
+
+        const shown = (wrapper.vm as any).metricsCorrelationData;
+        expect(shown.metricStreams).toEqual(["all"]);
+        expect(shown.placeScope.chosen).toBeNull();
+        const [notice] = toastMock.mock.lastCall!;
+        expect(notice).toMatchObject({ variant: "warning" });
+        expect(String(notice.message)).toBe("Nothing related found in prod-eu.");
+      });
+    });
+
+    it("drops a Show Telemetry fetch that a window change replaced, without a toast", async () => {
+      let answerOld = (_: unknown) => {};
+      vi.mocked(correlateStreams).mockImplementationOnce(
+        () => new Promise((resolve) => (answerOld = resolve)),
+      );
+      const shown = (wrapper.vm as any).handleShowTelemetry();
+      await flushPromises();
+      await wrapper.setProps({ timeRange: { startTime: NOW, endTime: NOW + 3_600_000_000 } });
+      answerOld({ data: null });
+      await shown;
+      await flushPromises();
+
+      expect(toastMock).not.toHaveBeenCalled();
+      expect((wrapper.vm as any).metricsCorrelationLoading).toBe(false);
+    });
+
+    it("opens Show Telemetry on the Metrics tab's own answer, scoped and checked the same way", async () => {
+      await (wrapper.vm as any).handleShowTelemetry();
+      await flushPromises();
+      const dialog = wrapper
+        .findAllComponents({ name: "TelemetryCorrelationDashboard" })
+        .find((c) => c.props("mode") === "dialog");
+      const answer = (wrapper.vm as any).metricsCorrelationData;
+      expect(dialog?.props()).toMatchObject({
+        ownFiltersOnly: true,
+        placeScope: answer.placeScope,
+        checkMetricData: answer.checkMetricData,
+      });
+    });
+
     it("should show error state when metricsCorrelationError is set", async () => {
       vi.mocked(correlateStreams).mockRejectedValueOnce(new Error("Network failure"));
 
@@ -626,6 +826,57 @@ describe("ServiceGraphNodeSidePanel", () => {
       wrapper = mountPanel({ streamFilter: "traces-stream" });
       await flushPromises();
       expect(streamTraceRows).toHaveBeenCalledWith(expect.objectContaining({ org: "default" }));
+    });
+
+    it("weights operations and resource rows like the catalog row on a sampled stream", async () => {
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      getStreamMock.mockResolvedValueOnce({
+        schema: [
+          { name: "service_name", type: "keyword" },
+          { name: "o2_sampling_adjusted_count", type: "float" },
+        ],
+      });
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({ streamFilter: "traces-stream" });
+      await flushPromises();
+      await flushPromises();
+      const ops = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(ops).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) as request_count`);
+      expect(ops).toContain(`SUM(${weight}) FILTER (WHERE span_status = 'ERROR')`);
+      expect(ops).toContain(`approx_percentile_cont_with_weight(duration, ${weight}, 0.99)`);
+      expect(ops).not.toContain("count(*)");
+
+      const resource = { id: "host", label: "Host", groupField: "host_name", colId: "host" };
+      await (wrapper.vm as any).fetchResourceData(resource);
+      const rows = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(rows).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) as request_count`);
+      expect(rows).toContain(`approx_percentile_cont_with_weight(duration, ${weight}, 0.5)`);
+    });
+
+    it("weights a tool node's spans through the child alias", async () => {
+      getStreamMock.mockResolvedValueOnce({
+        schema: [{ name: "o2_sampling_adjusted_count", type: "float" }],
+      });
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({
+        streamFilter: "sre_agent_v2",
+        selectedNode: { ...baseNode, name: "load_skill", service_type: "tool" },
+      });
+      await flushPromises();
+      await flushPromises();
+      const sql = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(sql).toContain("SUM(COALESCE(c.o2_sampling_adjusted_count, 1))");
+      expect(sql).toContain("approx_percentile_cont_with_weight(c.duration,");
+    });
+
+    it("counts spans unweighted when the stream has no sampling adjusted count", async () => {
+      vi.mocked(streamTraceRows).mockClear();
+      wrapper = mountPanel({ streamFilter: "traces-stream" });
+      await flushPromises();
+      const sql = vi.mocked(streamTraceRows).mock.calls.at(-1)![0].sql;
+      expect(sql).toContain("count(*) as request_count");
+      expect(sql).toContain("approx_percentile_cont(duration, 0.99)");
+      expect(sql).not.toContain("o2_sampling_adjusted_count");
     });
 
     it("should NOT call streamTraceRows when streamFilter is 'all'", async () => {
@@ -898,71 +1149,6 @@ describe("ServiceGraphNodeSidePanel", () => {
   // "View Related Logs" navigation
   // -------------------------------------------------------------------------
 
-  describe("viewRelatedLogs — no logs stream found", () => {
-    beforeEach(() => {
-      wrapper = mountPanel({ streamFilter: "default" });
-    });
-
-    it("should show a warning notification when correlate returns an empty logs array", async () => {
-      // Default mock already returns logs: [] — no override needed
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "warning",
-          message: "traces.noLogsAvailableForService",
-        }),
-      );
-    });
-
-    it("should NOT navigate to /logs when no logs stream is found", async () => {
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(routerPushMock).not.toHaveBeenCalled();
-    });
-
-    it("should show a warning notification when correlate throws an error", async () => {
-      vi.mocked(correlateStreams).mockRejectedValueOnce(new Error("Network failure"));
-
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "warning",
-          message: "traces.noLogsAvailableForService",
-        }),
-      );
-    });
-
-    it("should NOT navigate to /logs when correlate throws an error", async () => {
-      vi.mocked(correlateStreams).mockRejectedValueOnce(new Error("Network failure"));
-
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(routerPushMock).not.toHaveBeenCalled();
-    });
-  });
-
   // -------------------------------------------------------------------------
   // metricGroupResources ref
   // -------------------------------------------------------------------------
@@ -992,6 +1178,224 @@ describe("ServiceGraphNodeSidePanel", () => {
       const childIds = (g: { children?: { id: string }[] }) => (g.children ?? []).map((c) => c.id);
       expect(childIds(groups[0])).toEqual(["compute", "memory", "network", "storage", "others"]);
       expect(childIds(groups[1])).toEqual(["compute", "memory", "network", "storage", "others"]);
+    });
+  });
+
+  describe("viewRelatedLogs — correlation request", () => {
+    const defaults = {
+      correlate: vi.mocked(correlateStreams).getMockImplementation(),
+      semanticGroups: vi.mocked(getSemanticGroups).getMockImplementation(),
+      traceRows: vi.mocked(streamTraceRows).getMockImplementation(),
+    };
+    beforeEach(() => {
+      queryClient.setQueryData(streamNameListQuery("default", "logs").queryKey, [
+        { name: "otel_demo" },
+      ]);
+    });
+    afterEach(() => {
+      vi.mocked(correlateStreams).mockImplementation(defaults.correlate!);
+      vi.mocked(getSemanticGroups).mockImplementation(defaults.semanticGroups!);
+      vi.mocked(streamTraceRows).mockImplementation(defaults.traceRows!);
+      queryClient.removeQueries({ queryKey: streamNameListQuery("default", "logs").queryKey });
+    });
+    const clickViewRelatedLogs = async (w: VueWrapper<any>) => {
+      await w.find('[data-test="service-graph-node-panel-view-related-logs-btn"]').trigger("click");
+      await flushPromises();
+    };
+
+    const ASKED = {
+      source_stream: "otel_demo",
+      source_type: "traces",
+      available_dimensions: { service: "frontend" },
+      source_dimensions: { service: "frontend" },
+      resolve_from_source: true,
+      start_time: baseTimeRange.startTime,
+      end_time: baseTimeRange.endTime,
+    };
+    const answer = (logs: unknown[], more = {}) =>
+      ({
+        data: {
+          service_name: "frontend",
+          matched_dimensions: {},
+          additional_dimensions: {},
+          related_streams: { logs, metrics: [], traces: [], profiles: [] },
+          ...more,
+        },
+      }) as any;
+
+    it.each([
+      ["an answer without log streams", async () => answer([])],
+      ["no answer", async () => ({ data: null }) as any],
+    ])("opens the logs by the service's name, with the note, after %s", async (_, lookup) => {
+      vi.mocked(correlateStreams).mockImplementation(lookup);
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+
+      await clickViewRelatedLogs(wrapper);
+
+      const { query } = routerPushMock.mock.lastCall![0];
+      expect(b64DecodeUnicode(query.query)).toBe("service_name='frontend'");
+      expect(relatedLogsNote.value?.scope).toMatchObject({ service: "frontend", places: [] });
+    });
+
+    it("stays on the node with a red error that says what failed when the lookup fails", async () => {
+      relatedLogsNote.value = null;
+      vi.mocked(correlateStreams).mockRejectedValue(new Error("Network failure"));
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+
+      await clickViewRelatedLogs(wrapper);
+
+      expect(routerPushMock).not.toHaveBeenCalled();
+      expect(relatedLogsNote.value).toBeNull();
+      const [notice] = toastMock.mock.lastCall!;
+      expect(notice).toMatchObject({ variant: "error" });
+      expect(String(notice.message)).toBe(
+        "Couldn't find this service's related logs. Network failure",
+      );
+    });
+
+    it("asks for the whole service, then again for the place the user chooses", async () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const logs = (filters = {}) => [
+        { stream_name: "otel_demo", filters: { service_name: "frontend", ...filters } },
+      ];
+      vi.mocked(correlateStreams)
+        .mockResolvedValueOnce(answer(logs(), { ambiguous_locations: places }))
+        .mockResolvedValueOnce(answer(logs({ k8s_cluster: "prod-us" })));
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      vi.mocked(correlateStreams).mockClear();
+
+      await clickViewRelatedLogs(wrapper);
+      expect(vi.mocked(correlateStreams).mock.lastCall![1]).toEqual(ASKED);
+      expect(relatedLogsNote.value?.scope.places).toEqual(places);
+      // The note belongs to the time range Logs opens with.
+      expect(relatedLogsNote.value).toMatchObject({
+        from: baseTimeRange.startTime,
+        to: baseTimeRange.endTime,
+      });
+
+      relatedLogsNote.value!.scope.choose(places[1]);
+      await flushPromises();
+      expect(vi.mocked(correlateStreams).mock.lastCall![1]).toEqual({
+        ...ASKED,
+        available_dimensions: { service: "frontend", "k8s-cluster": "prod-us" },
+      });
+      expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
+      expect(relatedLogsNote.value).toBeNull();
+    });
+
+    it("opens Logs only for the latest place pick, whatever order the answers land in", async () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const logs = (filters = {}) => [
+        { stream_name: "otel_demo", filters: { service_name: "frontend", ...filters } },
+      ];
+      vi.mocked(correlateStreams).mockResolvedValueOnce(
+        answer(logs(), { ambiguous_locations: places }),
+      );
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      await clickViewRelatedLogs(wrapper);
+      const { scope } = relatedLogsNote.value!;
+      routerPushMock.mockClear();
+
+      let answerEu = (_: unknown) => {};
+      vi.mocked(correlateStreams)
+        .mockImplementationOnce(() => new Promise((resolve) => (answerEu = resolve)))
+        .mockResolvedValueOnce(answer(logs({ k8s_cluster: "prod-us" })));
+      scope.choose(places[0]);
+      scope.choose(places[1]);
+      await flushPromises();
+      answerEu(answer(logs({ k8s_cluster: "prod-eu" })));
+      await flushPromises();
+
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
+    });
+
+    it("keeps the bare service name for an agent node, whose span is its caller's", async () => {
+      vi.mocked(getSemanticGroups).mockResolvedValue({
+        data: [{ id: "k8s-namespace", fields: ["service_k8s_namespace_name"] }],
+      } as any);
+      vi.mocked(streamTraceRows).mockResolvedValue([
+        { service_name: "frontend", service_k8s_namespace_name: "shop" },
+      ]);
+      wrapper = mountPanel({
+        streamFilter: "otel_demo",
+        selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+      });
+      await flushPromises();
+      vi.mocked(correlateStreams).mockClear();
+
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      vi.mocked(correlateStreams).mockResolvedValueOnce(
+        answer([{ stream_name: "otel_demo", filters: {} }], { ambiguous_locations: places }),
+      );
+
+      await clickViewRelatedLogs(wrapper);
+
+      const asked = { source_stream: "otel_demo", source_type: "traces" };
+      const service = { service: "planner" };
+      expect(correlateStreams).toHaveBeenCalledWith(
+        "default",
+        { ...asked, available_dimensions: service },
+        undefined,
+      );
+      relatedLogsNote.value!.scope.choose(places[1]);
+      await flushPromises();
+      expect(correlateStreams).toHaveBeenLastCalledWith(
+        "default",
+        {
+          ...asked,
+          available_dimensions: { ...service, ...places[1] },
+          source_dimensions: service,
+          resolve_from_source: true,
+        },
+        undefined,
+      );
+    });
+
+    it("asks again for the Metrics tab when the time range changes", async () => {
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      await flushPromises();
+      (wrapper.vm as any).activeTab = "metrics";
+      await flushPromises();
+      vi.mocked(correlateStreams).mockClear();
+
+      const later = { startTime: NOW, endTime: NOW + 3_600_000_000 };
+      await wrapper.setProps({ timeRange: later });
+      await flushPromises();
+
+      expect(correlateStreams).toHaveBeenCalledWith(
+        "default",
+        expect.objectContaining({ start_time: later.startTime, end_time: later.endTime }),
+        undefined,
+      );
+    });
+
+    it("opens the log stream named like the source stream before other matches", async () => {
+      vi.mocked(correlateStreams).mockResolvedValue({
+        data: {
+          service_name: "frontend",
+          matched_dimensions: {},
+          additional_dimensions: {},
+          related_streams: {
+            logs: [
+              { stream_name: "traces_stream_transformed", filters: { service_name: "frontend" } },
+              { stream_name: "otel_demo", filters: { service_name: "frontend" } },
+            ],
+            metrics: [],
+            traces: [],
+            profiles: [],
+          },
+        },
+      } as any);
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+
+      await clickViewRelatedLogs(wrapper);
+
+      expect(routerPushMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.objectContaining({ stream: "otel_demo" }),
+        }),
+      );
     });
   });
 
@@ -1537,6 +1941,22 @@ describe("ServiceGraphNodeSidePanel", () => {
       ]);
     });
 
+    it("reads the semantic groups and the dimension analytics together", async () => {
+      vi.mocked(getDimensionAnalytics).mockClear();
+      givenGroups("service_k8s_namespace_name", "o2_service_version");
+      let answerGroups = (_: unknown) => {};
+      vi.mocked(getSemanticGroups).mockImplementationOnce(
+        () => new Promise((resolve) => (answerGroups = resolve)) as never,
+      );
+      wrapper = mountPanel();
+      await flushPromises();
+
+      expect(getDimensionAnalytics).toHaveBeenCalledTimes(1);
+      answerGroups({ data: [] });
+      await flushPromises();
+      expect(wrapper.vm.availableResourceTabConfigs[0].groupField).toBe("o2_service_version");
+    });
+
     it("names the version breakdown tab apart from the Versions tab", async () => {
       givenGroups("service_k8s_namespace_name", "o2_service_version");
       wrapper = mountPanel();
@@ -1732,8 +2152,31 @@ describe("ServiceGraphNodeSidePanel", () => {
       wrapper = mountPanel();
       await flushPromises();
       const errors = panels(wrapper).find((p: any) => p.title === "Errors").queries[0].query;
-      expect(errors).toContain("count(*) FILTER (WHERE span_status = 'ERROR')");
+      expect(errors).toContain("COUNT(*) FILTER (WHERE span_status = 'ERROR')");
       expect(errors).not.toContain("WHERE span_status = 'ERROR' AND");
+    });
+
+    it("weights Rate, Errors and Duration p95 on a sampled stream", async () => {
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      getStreamMock.mockResolvedValueOnce({
+        schema: [{ name: "o2_sampling_adjusted_count", type: "float" }],
+      });
+      wrapper = mountPanel({ timeRange: rangeOf(30 * 60) });
+      await flushPromises();
+      await flushPromises();
+      const query = (title: string) =>
+        panels(wrapper).find((p: any) => p.title === title).queries[0].query;
+      expect(query("Rate")).toContain(`CAST(ROUND(SUM(${weight})) AS BIGINT) / 15.0`);
+      expect(query("Errors")).toContain(
+        `CAST(ROUND(COALESCE(SUM(${weight}) FILTER (WHERE span_status = 'ERROR'), 0)) AS BIGINT)`,
+      );
+      expect(query("Duration p95")).toContain(
+        `approx_percentile_cont_with_weight(duration, ${weight}, 0.95) / 1000.0 AS p95_duration`,
+      );
+      for (const title of ["Rate", "Errors", "Duration p95"]) {
+        expect(query(title)).not.toContain("count(*)");
+        expect(query(title)).not.toContain("approx_percentile_cont(duration");
+      }
     });
 
     it("adds Duration p95 in ms from the same service-scoped trace search", async () => {
@@ -2008,6 +2451,107 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it.each([
+      { catalogEnv: "staging", fields: ["o2_service_env"], chip: "staging" },
+      { catalogEnv: NO_ENV, fields: ["o2_service_env"], chip: "No env" },
+      { catalogEnv: "", fields: ["o2_service_env"], chip: "prod" },
+      // Without the column the panel is not env-scoped, so the chip keeps the pinned env.
+      { catalogEnv: "staging", fields: [], chip: "prod" },
+    ])(
+      "names $chip in the header chip when the catalog env is '$catalogEnv' and the stream has $fields",
+      async ({ catalogEnv, fields, chip }) => {
+        const previous = config.isEnterprise;
+        config.isEnterprise = "true";
+        getStreamMock.mockResolvedValue({
+          schema: ["service_name", "o2_service_where", ...fields].map((name) => ({
+            name,
+            type: "keyword",
+          })),
+        });
+        vi.mocked(streamTraceRows).mockResolvedValue([
+          { operation_name: "GET /", request_count: 1 },
+        ]);
+        Object.assign(routeQuery, {
+          panel: "operations",
+          panelSvc: "frontend",
+          panelWhere: "k8s:c1/web",
+        });
+        panelVersions.splice(0, panelVersions.length, {
+          version_key: "2.0",
+          version: "2.0",
+          active: true,
+          first_seen: 2,
+          where_key: "k8s:c1/web",
+          where: { kind: "k8s", k8s_cluster: "c1", k8s_namespace: "web" },
+          env: "prod",
+          envs: ["prod", "staging", "default"],
+          env_source: "attribute",
+          signals: {},
+          deploys: [],
+        });
+        try {
+          wrapper = mountPanel({
+            selectedNode: { ...baseNode, where_key: "k8s:c1/web" },
+            catalogEnv,
+          });
+          await flushPromises();
+          await flushPromises();
+          const chipText = wrapper
+            .get('[data-test="svcver-panel-identity"] [data-test="svcver-env-chip"]')
+            .text();
+          expect(chipText).toContain(chip);
+          for (const other of ["prod", "staging", "No env"].filter((env) => env !== chip))
+            expect(chipText).not.toContain(other);
+        } finally {
+          vi.mocked(streamTraceRows).mockReset().mockResolvedValue([]);
+          config.isEnterprise = previous;
+          getStreamMock.mockResolvedValue({ schema: [] });
+          for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+          panelVersions.splice(0);
+        }
+      },
+    );
+
+    it("makes no no-spans claim for a picked place while an env filter applies", async () => {
+      const previous = config.isEnterprise;
+      config.isEnterprise = "true";
+      getStreamMock.mockResolvedValue({
+        schema: ["service_name", "o2_service_where", "o2_service_env"].map((name) => ({
+          name,
+          type: "keyword",
+        })),
+      });
+      Object.assign(routeQuery, { panel: "operations", panelSvc: "frontend", panelWhere: "" });
+      panelVersions.splice(0, panelVersions.length, {
+        version_key: "2.0",
+        version: "2.0",
+        active: true,
+        first_seen: 2,
+        where_key: "default",
+        where: { kind: "default" },
+        env: "prod",
+        env_source: "attribute",
+        signals: {},
+        deploys: [],
+      });
+      try {
+        wrapper = mountPanel({ selectedNode: { ...baseNode, where_key: "" }, catalogEnv: "prod" });
+        await flushPromises();
+        reactive(routeQuery).panelWhere = "default";
+        await flushPromises();
+        await flushPromises();
+        expect(vi.mocked(streamTraceRows).mock.calls.at(-1)?.[0].sql).toContain(
+          "o2_service_env = 'prod'",
+        );
+        expect(wrapper.find('[data-test="svcver-place-no-spans"]').exists()).toBe(false);
+      } finally {
+        config.isEnterprise = previous;
+        getStreamMock.mockResolvedValue({ schema: [] });
+        for (const key of Object.keys(routeQuery)) delete routeQuery[key];
+        panelVersions.splice(0);
+      }
+    });
+
     it("lets a datastore panel own the route that names its kind", async () => {
       getStreamMock.mockResolvedValueOnce({
         schema: [{ name: "server_address", type: "keyword" }],
@@ -2095,9 +2639,9 @@ describe("ServiceGraphNodeSidePanel", () => {
     it.each([
       {
         discovery: "resolves",
-        tabs: ["operations", "service-version", "k8s-pod", "metrics"],
+        tabs: ["operations", "dependencies", "service-version", "k8s-pod", "metrics"],
       },
-      { discovery: "fails", tabs: ["operations", "metrics"] },
+      { discovery: "fails", tabs: ["operations", "dependencies", "metrics"] },
     ])(
       "holds a tab skeleton until discovery $discovery, then shows every tab at once",
       async (c) => {
@@ -2480,6 +3024,169 @@ describe("ServiceGraphNodeSidePanel", () => {
       }
     });
 
+    it("sends the routed place when an operation row opens traces", async () => {
+      givenSchema(["service_name", "o2_service_where"]);
+      vi.mocked(streamTraceRows).mockResolvedValue([
+        { operation_name: "op", caller_service: "caller-a", request_count: 1 },
+      ]);
+      openAt(WHERE_A);
+      // A place picked in the panel lives only in the route, apart from the opened row's.
+      Object.assign(reactive(routeQuery), { panel: "operations", panelWhere: WHERE_B });
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      vi.mocked(streamTraceRows).mockResolvedValue([]);
+      wrapper
+        .find('[data-test="service-graph-side-panel-operations-table"]')
+        .findComponent('[data-test="stub-table"]')
+        .vm.$emit("rowClick", { operation: "op" });
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({
+        operationName: "op",
+        serviceWhere: WHERE_B,
+      });
+    });
+
+    it("sends the opened row's place to View traces without a route", async () => {
+      givenSchema(["service_name", "o2_service_where"]);
+      rowNode = rowAt(WHERE_A);
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({ serviceWhere: WHERE_A });
+    });
+
+    it.each([
+      ["the stream lacks o2_service_where", WHERE_A, ["service_name"]],
+      ["the row has no place", "", ["service_name", "o2_service_where"]],
+    ])("sends no place to View traces when %s", async (_case, where, fields) => {
+      givenSchema(fields);
+      rowNode = rowAt(where);
+      wrapper = mountAt();
+      await flushPromises();
+      await flushPromises();
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).not.toHaveProperty("serviceWhere");
+    });
+
+    it("holds the Traces menu item until the schema settles the place", async () => {
+      let settle: (value: unknown) => void = () => {};
+      getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
+      openAt(WHERE_B);
+      wrapper = mountAt();
+      await flushPromises();
+      const item = () =>
+        wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+      expect(item().attributes("disabled")).toBe("true");
+
+      settle({ schema: [{ name: "o2_service_where", type: "keyword" }] });
+      await flushPromises();
+      await flushPromises();
+      expect(item().attributes("disabled")).toBe("false");
+    });
+
+    it("scopes span queries and an operation row's traces to the catalog's env", async () => {
+      givenSchema(["service_name", "o2_service_where", "o2_service_env"]);
+      vi.mocked(streamTraceRows).mockResolvedValue([
+        { operation_name: "op", caller_service: "caller-a", request_count: 1 },
+      ]);
+      openAt(WHERE_A);
+      reactive(routeQuery).panel = "operations";
+      wrapper = mountAt({ catalogEnv: "o'prod" });
+      await flushPromises();
+      await flushPromises();
+      vi.mocked(streamTraceRows).mockResolvedValue([]);
+      const predicate = "o2_service_env = 'o''prod'";
+      expect(sqls().find((sql) => sql.includes("GROUP BY operation_name"))).toContain(predicate);
+      expect(redQueries(wrapper).length).toBe(3);
+      for (const query of redQueries(wrapper)) expect(query).toContain(predicate);
+      wrapper
+        .find('[data-test="service-graph-side-panel-operations-table"]')
+        .findComponent('[data-test="stub-table"]')
+        .vm.$emit("rowClick", { operation: "op" });
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).toMatchObject({
+        operationName: "op",
+        serviceWhere: WHERE_A,
+        serviceEnv: "o'prod",
+      });
+    });
+
+    it.each([
+      ["the stream lacks o2_service_env", "prod", {}, ["service_name", "o2_service_where"]],
+      ["no env is picked", "", {}, ["service_name", "o2_service_where", "o2_service_env"]],
+      [
+        "the node is inferred",
+        "prod",
+        { service_type: "database" },
+        ["service_name", "o2_service_where", "o2_service_env"],
+      ],
+    ])("leaves the env out when %s", async (_case, catalogEnv, extra, fields) => {
+      givenSchema(fields);
+      rowNode = { ...rowAt(WHERE_A), ...extra };
+      wrapper = mountAt({ catalogEnv });
+      await flushPromises();
+      await flushPromises();
+      expect(sqls().length).toBeGreaterThan(0);
+      expect(sqls().join("\n")).not.toContain("o2_service_env");
+      await wrapper.vm.viewRelatedTraces();
+      expect(wrapper.emitted("view-traces")?.[0]?.[0]).not.toHaveProperty("serviceEnv");
+    });
+
+    it("holds queries and the Traces menu item until the schema settles the env", async () => {
+      let settle: (value: unknown) => void = () => {};
+      getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
+      rowNode = rowAt("");
+      wrapper = mountAt({ catalogEnv: NO_ENV });
+      await flushPromises();
+      const item = () =>
+        wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+      expect(item().attributes("disabled")).toBe("true");
+      expect(sqls().filter((sql) => sql.includes("service_name = 'frontend'"))).toEqual([]);
+      expect(redQueries(wrapper)).toEqual([]);
+
+      settle({ schema: [{ name: "o2_service_env", type: "keyword" }] });
+      await flushPromises();
+      await flushPromises();
+      expect(item().attributes("disabled")).toBe("false");
+      expect(sqls().find((sql) => sql.includes("GROUP BY operation_name"))).toContain(
+        "lower(trim(o2_service_env)) IN ('default','none','unknown')",
+      );
+    });
+
+    it("re-reads operations with the new env clause when the catalog's env pick changes", async () => {
+      givenSchema(["service_name", "o2_service_where", "o2_service_env"]);
+      openAt(WHERE_A);
+      wrapper = mountAt({ catalogEnv: "prod" });
+      await flushPromises();
+      await flushPromises();
+      const opsSql = () =>
+        sqls()
+          .filter((sql) => sql.includes("GROUP BY operation_name"))
+          .at(-1);
+      expect(opsSql()).toContain("o2_service_env = 'prod'");
+      vi.mocked(streamTraceRows).mockClear();
+      await wrapper.setProps({ catalogEnv: "staging" });
+      await flushPromises();
+      expect(opsSql()).toContain("o2_service_env = 'staging'");
+      expect(opsSql()).not.toContain("'prod'");
+    });
+
+    it.each(["", "all"])(
+      "holds nothing on the stream '%s', which reads no schema",
+      async (streamFilter) => {
+        openAt(WHERE_A);
+        wrapper = mountAt({ streamFilter, catalogEnv: "prod" });
+        await flushPromises();
+        const item = () =>
+          wrapper.get('[data-test="service-graph-node-panel-view-related-traces-btn"]');
+        expect(item().attributes("disabled")).toBe("false");
+        await wrapper.vm.viewRelatedTraces();
+        const payload = wrapper.emitted("view-traces")?.[0]?.[0];
+        expect(payload).not.toHaveProperty("serviceWhere");
+        expect(payload).not.toHaveProperty("serviceEnv");
+      },
+    );
+
     it("holds source queries until the schema settles, then filters", async () => {
       let settle: (value: unknown) => void = () => {};
       getStreamMock.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)));
@@ -2756,5 +3463,294 @@ describe("ServiceGraphNodeSidePanel — license locks", () => {
     (wrapper.vm as any).viewInTraces();
     (wrapper.vm as any).navigateToTraces({ operationName: "GET /" });
     expect(wrapper.emitted("view-traces")).toBeUndefined();
+  });
+});
+
+describe("ServiceGraphNodeSidePanel dependencies", () => {
+  let wrapper: VueWrapper;
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.clearAllMocks();
+  });
+
+  const cart = { id: "cart", name: "cart", label: "cart", value: 100, errors: 0, error_rate: 0 };
+  const edge = (from: string, to: string, total: number, failed = 0, extra = {}) => ({
+    from,
+    to,
+    total_requests: total,
+    failed_requests: failed,
+    p95_latency_ns: 22_000_000,
+    ...extra,
+  });
+  const cartGraph = {
+    nodes: [cart],
+    edges: [
+      edge("frontend", "cart", 3400, 14),
+      edge("checkout", "cart", 1200),
+      edge("load-generator", "cart", 3, 1),
+      edge("cart", "flagd", 640, 13),
+      edge("cart", "valkey-cart", 8900),
+    ],
+  };
+  const chip = (id: string) =>
+    wrapper.find(`[data-test="service-graph-node-panel-dependencies-${id}-chip"]`);
+
+  it("summarises callers and callees as one-line chips instead of a list", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(wrapper.find("ul[data-test]").exists()).toBe(false);
+    expect(chip("callers").text()).toContain("← 3 callers");
+    expect(chip("callers").attributes("aria-label")).toBe(
+      "3 callers: frontend, checkout, load-generator",
+    );
+    expect(chip("callees").text()).toContain("2 callees →");
+  });
+
+  it("lets the facts row wrap at a narrower panel, so the identity chip keeps its own line", async () => {
+    const facts = () => wrapper.get('[data-test="service-graph-node-panel-facts"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(facts()).toContain("flex-nowrap");
+    expect(facts()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(facts()).toContain("flex-wrap");
+    expect(facts()).not.toContain("flex-nowrap");
+  });
+
+  it("lets the dependency chips wrap at a narrower panel, so none is clipped", async () => {
+    const group = () =>
+      wrapper.get('[data-test="service-graph-node-panel-dependencies"]').classes();
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    expect(group()).toContain("flex-nowrap");
+    expect(group()).not.toContain("flex-wrap");
+
+    await wrapper.setProps({ width: 36 });
+    expect(group()).toContain("flex-wrap");
+    expect(group()).not.toContain("flex-nowrap");
+  });
+
+  it("names the peer when a direction has exactly one edge, and drops an empty direction", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 10)] },
+    });
+    await flushPromises();
+    expect(chip("callees").text()).toContain("flagd →");
+    expect(chip("callers").exists()).toBe(false);
+  });
+
+  it("lists five names, then how many more", async () => {
+    const peers = ["a", "b", "c", "d", "e", "f", "g"];
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: peers.map((p) => edge(p, "cart", 10)) },
+    });
+    await flushPromises();
+    expect(chip("callers").attributes("aria-label")).toBe("7 callers: a, b, c, d, e, 2 more");
+  });
+
+  it("flags the edge with the most failed requests among edges with 20+ requests and 1%+ errors", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    // frontend has more failures but 0.4%; load-generator has 33% of only 3 requests.
+    expect(chip("failure").text()).toContain("→ flagd · 13 of 640 failed");
+    expect(chip("failure").attributes("aria-label")).toBe(
+      "cart → flagd: 13 of 640 requests failed (2.0%) in this time range",
+    );
+  });
+
+  it("computes the rate from the counts, not edge.error_rate", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 640, 0, { error_rate: 50 })] },
+    });
+    await flushPromises();
+    expect(chip("failure").exists()).toBe(false);
+  });
+
+  it("flags a failing edge even when edge.error_rate is missing or 0", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "flagd", 640, 13, { error_rate: 0 })] },
+    });
+    await flushPromises();
+    expect(chip("failure").text()).toContain("13 of 640 failed");
+  });
+
+  it("cuts a long peer name in the failure chip and keeps it whole in the tooltip", async () => {
+    wrapper = mountPanel({
+      selectedNode: cart,
+      graphData: { nodes: [cart], edges: [edge("cart", "recommendation-service", 100, 5)] },
+    });
+    await flushPromises();
+    expect(chip("failure").text()).toContain("→ recommendatio… · 5 of 100 failed");
+    expect(chip("failure").attributes("aria-label")).toContain("cart → recommendation-service");
+  });
+
+  it("opens the Dependencies tab from a chip, and the tab survives the tab-list check", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    await chip("failure").trigger("click");
+    await flushPromises();
+    await flushPromises();
+    expect((wrapper.vm as any).resourceTabsSettled).toBe(true);
+    expect((wrapper.vm as any).activeTab).toBe("dependencies");
+    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-table"]').exists()).toBe(
+      true,
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies-count"]').text()).toBe(
+      "5",
+    );
+  });
+
+  it("keeps the chips static in all-streams mode, with a hint to pick a stream", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph, streamFilter: "all" });
+    await flushPromises();
+    expect(chip("callers").attributes("aria-disabled")).toBe("true");
+    await chip("callers").trigger("click");
+    expect((wrapper.vm as any).activeTab).toBe("operations");
+    expect((wrapper.vm as any).dependencyChips[0].tooltip).toBe(
+      "frontend, checkout, load-generator · Pick a stream to see the full list",
+    );
+    expect(chip("callers").attributes("aria-label")).toBe(
+      "3 callers: frontend, checkout, load-generator · Pick a stream to see the full list",
+    );
+  });
+
+  it("says when there are no dependencies and hides the tab count", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: { nodes: [cart], edges: [] } });
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-node-panel-no-dependencies"]').text()).toBe(
+      "No dependencies in this time range",
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies-count"]').exists()).toBe(
+      false,
+    );
+    await wrapper.find('[data-test="service-graph-node-panel-tab-dependencies"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-side-panel-dependencies-empty"]').exists()).toBe(
+      true,
+    );
+  });
+
+  it("shows no dependency claims when opened with the catalog's empty graph", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: { nodes: [], edges: [] } });
+    await flushPromises();
+    expect(wrapper.find('[data-test="service-graph-node-panel-dependencies"]').exists()).toBe(
+      false,
+    );
+    expect(wrapper.find('[data-test="service-graph-node-panel-tab-dependencies"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("sorts by failed then requests by default, and cycles a column sort asc → desc → cleared", async () => {
+    wrapper = mountPanel({ selectedNode: cart, graphData: cartGraph });
+    await flushPromises();
+    const vm = wrapper.vm as any;
+    const peers = () => vm.sortedDependencyRows.map((r: any) => r.peer);
+    expect(peers()).toEqual(["frontend", "flagd", "load-generator", "valkey-cart", "checkout"]);
+    vm.handleDependencySortChange("p95");
+    vm.handleDependencySortChange("requests");
+    expect(peers()[0]).toBe("load-generator");
+    vm.handleDependencySortChange("requests");
+    expect(peers()[0]).toBe("valkey-cart");
+    vm.handleDependencySortChange("requests");
+    expect(vm.dependencySort).toBeNull();
+    vm.handleDependencySortChange("p95");
+    vm.handleDependencySortChange("");
+    expect(vm.dependencySort).toBeNull();
+    expect(peers()[0]).toBe("frontend");
+  });
+});
+
+describe("ServiceGraphNodeSidePanel — View Related items", () => {
+  let wrapper: VueWrapper;
+  const LOGS_ITEM = '[data-test="service-graph-node-panel-view-related-logs-btn"]';
+  const TRACES_ITEM = '[data-test="service-graph-node-panel-view-related-traces-btn"]';
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.clearAllMocks();
+  });
+
+  it.each(["database", "queue", "external", "rpc"])(
+    "offers only Traces for an inferred %s dependency",
+    async (st) => {
+      wrapper = mountPanel({ selectedNode: { ...baseNode, name: "dep", service_type: st } });
+      await flushPromises();
+      expect(wrapper.find(LOGS_ITEM).exists()).toBe(false);
+      expect(wrapper.find(TRACES_ITEM).exists()).toBe(true);
+    },
+  );
+
+  it("keeps Logs for an agent node", async () => {
+    wrapper = mountPanel({
+      selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+    });
+    await flushPromises();
+    expect(wrapper.find(LOGS_ITEM).exists()).toBe(true);
+  });
+});
+
+describe("ServiceGraphNodeSidePanel fit on a narrow graph", () => {
+  let wrapper: ReturnType<typeof mountPanel>;
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("widens past 60% so the header actions stay on the panel", async () => {
+    let resize: ResizeObserverCallback = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: ResizeObserverCallback) {
+          resize = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const containerEl = document.createElement("div");
+    wrapper = mountPanel({ selectedNode: baseNode, containerEl });
+    const width = () => wrapper.findComponent(ODrawerStub).props("width");
+    const resizeTo = async (px: number) => {
+      resize([{ contentRect: { width: px } } as ResizeObserverEntry], {} as ResizeObserver);
+      await nextTick();
+    };
+
+    expect(width()).toBe(60);
+    await resizeTo(800);
+    expect(width()).toBe(80);
+    await resizeTo(500);
+    expect(width()).toBe(100);
+    await resizeTo(1400);
+    expect(width()).toBe(60);
+  });
+
+  it("lists an agent's env and version with the panel facts, not in the header", async () => {
+    vi.spyOn(genAiAgentMappingService, "listAgents").mockResolvedValue({
+      agents: [{ name: "planner", source_stream: "agents_stream", env: "prod", version: "v2" }],
+    } as unknown as Awaited<ReturnType<typeof genAiAgentMappingService.listAgents>>);
+    queryClient.clear();
+    wrapper = mountPanel({
+      streamFilter: "agents_stream",
+      selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+    });
+    await flushPromises();
+
+    const badges = wrapper.find('[data-test="service-graph-node-agent-badges"]');
+    expect(badges.exists()).toBe(true);
+    expect(badges.text()).toContain("prod");
+    expect(
+      wrapper.find('[data-test="service-graph-node-panel-facts"]').element.contains(badges.element),
+    ).toBe(true);
+    expect(wrapper.find(".o-drawer-stub-header").element.contains(badges.element)).toBe(false);
   });
 });

@@ -69,6 +69,13 @@ export const alertsListQuery = (
     staleTime: LIVE_STALE_TIME,
   });
 
+export const alertsByTagsQuery = (org: string, tags: string[]) =>
+  queryOptions({
+    queryKey: alertKeys.byTags(org, tags),
+    queryFn: async (): Promise<any[]> => (await alerts.listByTags(org, tags)).data?.list ?? [],
+    staleTime: LIVE_STALE_TIME,
+  });
+
 /**
  * The dependency graph's alert read: every folder, with the destination and
  * template refs the default path omits. Cached so the graph shares one entry
@@ -223,9 +230,9 @@ export const promRulePreviewQuery = (org: string, expression: string, at: number
 /** Create or update, chosen by the caller; the scope is `alertKeys.all` because the folder a row lands in is rarely the one on screen. */
 export const saveAlertMutation = (org: string, isUpdate: () => boolean) =>
   mutationOptions({
-    mutationFn: (vars: { payload: any; folderId?: string }) =>
+    mutationFn: (vars: { payload: any; folderId?: string; version?: string | null }) =>
       isUpdate()
-        ? alerts.update_by_alert_id(org, vars.payload, vars.folderId)
+        ? alerts.update_by_alert_id(org, vars.payload, vars.folderId, vars.version)
         : alerts.create_by_alert_id(org, vars.payload, vars.folderId),
     // Callers compose their own per-row or per-batch outcome messages.
     meta: { invalidates: [alertKeys.all(org)], silentError: true },
@@ -249,13 +256,13 @@ export const retrainAnomalyMutation = (org: string) =>
     meta: { invalidates: [anomalyKeys.all(org)], silentError: true },
   });
 
-/** Only the org-wide firing read drops: the caller patches the list row, since refetching the whole folder for one cell would take the scroll with it. */
+/** The list rows are patched by the caller, since refetching a folder for one cell loses the scroll; a stale alert read would re-save the old state. */
 export const toggleAlertStateMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { alertId: string; enabled: boolean; folderId?: string }) =>
       alerts.toggle_state_by_alert_id(org, vars.alertId, vars.enabled, vars.folderId),
     // No `silentError`: the list's toggle chain renders no failure of its own, so the central toast is the report.
-    meta: { invalidates: [alertKeys.firing(org)] },
+    meta: { invalidates: [alertKeys.firing(org), alertKeys.details(org)] },
   });
 
 /** Same write for an anomaly row, which Overview also renders from its own scope. */
@@ -263,7 +270,7 @@ export const toggleAnomalyAlertStateMutation = (org: string) =>
   mutationOptions({
     mutationFn: (vars: { alertId: string; enabled: boolean; folderId?: string }) =>
       alerts.toggle_state_by_alert_id(org, vars.alertId, vars.enabled, vars.folderId),
-    meta: { invalidates: [anomalyKeys.all(org), alertKeys.firing(org)] },
+    meta: { invalidates: [anomalyKeys.all(org), alertKeys.firing(org), alertKeys.details(org)] },
   });
 
 /** An ack changes the list tile, the detail header and the groups tab, all under the alert scope. */

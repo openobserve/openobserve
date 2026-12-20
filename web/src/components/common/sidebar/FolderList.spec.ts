@@ -461,17 +461,34 @@ describe("FolderList.vue", () => {
         expect(wrapper.vm.confirmDeleteFolderDialog).toBe(false);
       });
 
-      it("should handle deletion error with error message", async () => {
-        const errorMessage = "Network error";
+      it("should show the i18n failure text instead of the transport error message", async () => {
         deleteFolderByIdByTypeMock.mockRejectedValue({
-          message: errorMessage,
+          message: "Request failed with status code 500",
+          response: { status: 500, data: "Internal Server Error" },
         });
         wrapper.vm.selectedFolderDelete = "folder1";
         await nextTick();
 
         await wrapper.vm.deleteFolder();
 
-        expect(showErrorNotificationMock).toHaveBeenCalledWith(errorMessage, { timeout: 2000 });
+        expect(showErrorNotificationMock).toHaveBeenCalledWith("Folder deletion failed", {
+          timeout: 2000,
+        });
+      });
+
+      it("should leave a 403 to the access notice and still close the dialog", async () => {
+        deleteFolderByIdByTypeMock.mockRejectedValue({
+          message: "Request failed with status code 403",
+          response: { status: 403, data: "Unauthorized Access" },
+        });
+        wrapper.vm.selectedFolderDelete = "folder1";
+        wrapper.vm.confirmDeleteFolderDialog = true;
+        await nextTick();
+
+        await wrapper.vm.deleteFolder();
+
+        expect(showErrorNotificationMock).not.toHaveBeenCalled();
+        expect(wrapper.vm.confirmDeleteFolderDialog).toBe(false);
       });
 
       it("should handle deletion error with default message", async () => {

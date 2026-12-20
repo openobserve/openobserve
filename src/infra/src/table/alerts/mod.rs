@@ -59,6 +59,16 @@ pub struct AlertSummaryRow {
     pub enabled: bool,
 }
 
+/// The alert columns a saved AutoResolve's links show, read without parsing the stored alert body.
+#[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
+pub struct AlertLinkRow {
+    pub id: String,
+    pub name: String,
+    pub is_real_time: bool,
+    pub enabled: bool,
+    pub creates_incident: bool,
+}
+
 /// A guarded save lands only while `updated_at` holds `written_us` and the fence row its bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WriteGuard {
@@ -68,6 +78,8 @@ pub struct WriteGuard {
     pub writes_us: Option<i64>,
     /// A pending `alert_leases` row the save must still hold unclaimed; see [`CreateStamp`].
     pub pending_lease: Option<String>,
+    /// A lease, in any org, that must be live by the database clock when the save commits.
+    pub lease: Option<super::kv_store::LeaseFence>,
 }
 
 /// How a create stamps its row: `updated_at` starts at `writes_us`, and the insert lands only
@@ -123,6 +135,16 @@ impl TryFrom<alerts::Model> for MetaAlert {
             .map_err(|e| {
                 errors::Error::Message(format!(
                     "alert {id} has an invalid recovery_destinations value: {e}"
+                ))
+            })?
+            .unwrap_or_default();
+        let warning_destinations: Vec<String> = value
+            .warning_destinations
+            .map(|raw| serde_json::from_str(&raw))
+            .transpose()
+            .map_err(|e| {
+                errors::Error::Message(format!(
+                    "alert {id} has an invalid warning_destinations value: {e}"
                 ))
             })?
             .unwrap_or_default();
@@ -259,6 +281,7 @@ impl TryFrom<alerts::Model> for MetaAlert {
         // NULL predates the feature, which is the same as off / no hold.
         alert.notify_on_recovery = value.notify_on_recovery.unwrap_or(false);
         alert.recovery_destinations = recovery_destinations;
+        alert.warning_destinations = warning_destinations;
         alert.keep_firing_for = value.keep_firing_for_seconds.unwrap_or(0);
         alert.suppress_repeats = value.suppress_repeats.unwrap_or(false);
 
@@ -281,6 +304,23 @@ pub async fn get_by_id<C: ConnectionTrait>(
     } else {
         Ok(None)
     }
+}
+
+/// [`get_by_id`] with the `updated_at` of the same row, so the body and its version always agree.
+pub async fn get_versioned_by_id<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<Option<(MetaFolder, MetaAlert, Option<i64>)>, errors::Error> {
+    let Some((folder_model, alert_model)) = get_model_by_id(conn, org_id, alert_id).await? else {
+        return Ok(None);
+    };
+    let version = alert_model.updated_at;
+    Ok(Some((
+        folder_model.into(),
+        alert_model.try_into()?,
+        version,
+    )))
 }
 
 /// Gets an alert by its name.
@@ -511,6 +551,11 @@ pub async fn update_where<C: TransactionTrait + ConnectionTrait>(
 
     let mut write = alerts::Entity::update(alert_am);
     if let Some(guard) = &guard {
+        if let Some(lease) = &guard.lease
+            && !lease.check_in(&txn).await?
+        {
+            return Ok(None);
+        }
         if let Some(fence) = &guard.fence {
             let expected = Some(fence.expected.as_slice());
             let swap = super::kv_store::compare_and_set_in(
@@ -600,6 +645,60 @@ pub async fn list_fully_decoded<C: ConnectionTrait>(
         |(_, a)| alert_row_key(a),
         |(f, a)| MetaAlert::try_from(a).map(|a| (MetaFolder::from(f), a)),
     )
+}
+
+/// The public folder id of each of the org's alerts among `ids`; other ids are skipped.
+pub async fn folder_ids_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, String>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(alerts::Entity::find()
+        .select_only()
+        .column(alerts::Column::Id)
+        .column(folders::Column::FolderId)
+        .join(JoinType::InnerJoin, alerts::Relation::Folders.def())
+        .filter(folders::Column::Type.eq::<i16>(folder_type_into_i16(FolderType::Alerts)))
+        .filter(folders::Column::Org.eq(org_id))
+        .filter(alerts::Column::Id.is_in(ids.iter().copied()))
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
+}
+
+/// The [`AlertLinkRow`] of each of the org's alerts among `ids`, in one query; other ids are
+/// skipped.
+pub async fn link_rows_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<Vec<AlertLinkRow>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut among = Condition::any();
+    for chunk in ids.chunks(TAG_ID_PREDICATE_CHUNK) {
+        among = among.add(alerts::Column::Id.is_in(chunk.iter().copied()));
+    }
+    Ok(alerts::Entity::find()
+        .select_only()
+        .columns([
+            alerts::Column::Id,
+            alerts::Column::Name,
+            alerts::Column::IsRealTime,
+            alerts::Column::Enabled,
+            alerts::Column::CreatesIncident,
+        ])
+        .filter(alerts::Column::Org.eq(org_id))
+        .filter(among)
+        .into_model::<AlertLinkRow>()
+        .all(conn)
+        .await?)
 }
 
 /// Lists every alert in the org as [`AlertSummaryRow`], selecting only the columns it needs.
@@ -1160,6 +1259,11 @@ fn update_mutable_fields(
     } else {
         Some(serde_json::to_string(&alert.recovery_destinations)?)
     };
+    let warning_destinations = if alert.warning_destinations.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&alert.warning_destinations)?)
+    };
     let keep_firing_for_seconds = alert.keep_firing_for;
     let suppress_repeats = alert.suppress_repeats;
 
@@ -1220,6 +1324,7 @@ fn update_mutable_fields(
     alert_am.pending_period_sec = Set(pending_periond_sec);
     alert_am.notify_on_recovery = Set(Some(notify_on_recovery));
     alert_am.recovery_destinations = Set(recovery_destinations);
+    alert_am.warning_destinations = Set(warning_destinations);
     alert_am.keep_firing_for_seconds = Set(Some(keep_firing_for_seconds));
     alert_am.suppress_repeats = Set(Some(suppress_repeats));
     Ok(())
@@ -1302,6 +1407,7 @@ pub(super) mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         }
@@ -1505,8 +1611,9 @@ pub(super) mod tests {
         use super::make_model;
         use crate::table::{
             alerts::{
-                KvFence, WriteGuard, get_by_id, intermediate, last_written_us, list_models,
-                list_names_by_oncall_team, list_slo_burn_window_pairs, update, update_where,
+                KvFence, WriteGuard, get_by_id, get_versioned_by_id, intermediate, last_written_us,
+                link_rows_by_ids, list_models, list_names_by_oncall_team,
+                list_slo_burn_window_pairs, update, update_where,
             },
             entity::{alerts, folders, kv_store},
             folders::folder_type_into_i16,
@@ -2782,6 +2889,33 @@ pub(super) mod tests {
         }
 
         #[tokio::test]
+        async fn a_versioned_read_returns_the_body_and_version_of_one_row() {
+            let db = db_with_folder().await;
+            let id = alert_id();
+            insert_alert(&db, AlertSpec::plain(&id, "a1")).await;
+            let ksuid = Ksuid::from_str(&id).unwrap();
+            let (_, mut alert) = get_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            let read = last_written_us(&db, ORG, &id).await.unwrap();
+            alert.pending_period_sec = 300;
+            let stamp = WriteGuard {
+                writes_us: Some(1_765_000_000_000_042),
+                ..guard(read)
+            };
+            update_where(&db, ORG, None, alert, Some(stamp))
+                .await
+                .unwrap();
+            let (_, body, version) = get_versioned_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            assert_eq!(body.pending_period_sec, 300);
+            assert_eq!(version, Some(1_765_000_000_000_042));
+            assert!(
+                get_versioned_by_id(&db, ORG, Ksuid::new(None, None))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        #[tokio::test]
         async fn a_fenced_update_writes_the_alert_and_its_row_together_or_neither() {
             fenced_update_writes_both_or_neither(&db_with_folder().await).await;
         }
@@ -2823,6 +2957,7 @@ pub(super) mod tests {
                 fence: None,
                 writes_us: None,
                 pending_lease: None,
+                lease: None,
             }
         }
 
@@ -2854,6 +2989,7 @@ pub(super) mod tests {
                 }),
                 writes_us: None,
                 pending_lease: None,
+                lease: None,
             };
             let read = last_written_us(db, ORG, &id).await.unwrap();
             let taken_back =
@@ -2884,6 +3020,53 @@ pub(super) mod tests {
             let saved = update_where(db, ORG, None, ours, Some(fenced(b"intent", read)));
             assert_eq!(saved.await.unwrap().unwrap().pending_period_sec, 120);
             assert_eq!(kv_row(db, KEY).await.as_deref(), Some(&b"written"[..]));
+        }
+
+        #[tokio::test]
+        async fn a_lease_guarded_update_writes_only_while_the_lease_lives() {
+            const LEASE: &str = "_o2_ao/lease/r1/0";
+            let db = db_with_folder().await;
+            let id = alert_id();
+            insert_alert(&db, AlertSpec::plain(&id, "a1")).await;
+            let ksuid = Ksuid::from_str(&id).unwrap();
+            let (_, mut ours) = get_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            ours.pending_period_sec = 120;
+            // The lease row lives in another org than the alert, and only the database stamps it.
+            let lease_row = |updated_at: i64| kv_store::ActiveModel {
+                org_id: Set("_meta".to_string()),
+                key: Set(LEASE.to_string()),
+                value: Set(b"n1|2".to_vec()),
+                created_at: Set(0),
+                updated_at: Set(updated_at),
+            };
+            kv_store::Entity::insert(lease_row(0))
+                .exec(&db)
+                .await
+                .unwrap();
+            let leased = |token: &[u8]| WriteGuard {
+                lease: Some(crate::table::kv_store::LeaseFence {
+                    org_id: "_meta".to_string(),
+                    key: LEASE.to_string(),
+                    token: token.to_vec(),
+                    ttl_us: 30_000_000,
+                }),
+                ..guard(None)
+            };
+            let expired = update_where(&db, ORG, None, ours.clone(), Some(leased(b"n1|2"))).await;
+            assert!(
+                expired.unwrap().is_none(),
+                "an expired lease writes nothing"
+            );
+            kv_store::Entity::update(lease_row(i64::MAX / 2))
+                .exec(&db)
+                .await
+                .unwrap();
+            let stale = update_where(&db, ORG, None, ours.clone(), Some(leased(b"n1|1"))).await;
+            assert!(stale.unwrap().is_none(), "an older epoch writes nothing");
+            let (_, kept) = get_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            assert_eq!(kept.pending_period_sec, 0);
+            let live = update_where(&db, ORG, None, ours, Some(leased(b"n1|2"))).await;
+            assert_eq!(live.unwrap().unwrap().pending_period_sec, 120);
         }
 
         #[tokio::test]
@@ -2918,6 +3101,35 @@ pub(super) mod tests {
             let names = list_names_by_oncall_team(&db, ORG, "team-a").await.unwrap();
 
             assert_eq!(names, vec!["beta".to_string(), "zeta".to_string()]);
+        }
+
+        #[tokio::test]
+        async fn link_rows_come_in_one_read_and_only_for_this_orgs_alerts() {
+            let db = db_with_folder().await;
+            seed_folder(&db, FOLDER_OTHER_ORG_PK, OTHER_ORG, "default").await;
+            let (on, off, live) = (alert_id(), alert_id(), alert_id());
+            let (theirs, gone) = (alert_id(), alert_id());
+            insert_alert(&db, AlertSpec::plain(&on, "on")).await;
+            insert_alert(&db, AlertSpec::plain(&off, "off").disabled()).await;
+            insert_alert(&db, AlertSpec::plain(&live, "live").realtime()).await;
+            let other_org = AlertSpec::plain(&theirs, "theirs");
+            insert_alert(&db, other_org.in_folder(OTHER_ORG, FOLDER_OTHER_ORG_PK)).await;
+            let asked = [&on, &off, &live, &theirs, &gone].map(String::as_str);
+
+            let mut rows = link_rows_by_ids(&db, ORG, &asked).await.unwrap();
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+
+            let seen: Vec<_> = rows
+                .iter()
+                .map(|r| (r.id.as_str(), r.name.as_str(), r.enabled, r.is_real_time))
+                .collect();
+            let want = [
+                (live.as_str(), "alert-live", true, true),
+                (off.as_str(), "alert-off", false, false),
+                (on.as_str(), "alert-on", true, false),
+            ];
+            assert_eq!(seen, want);
+            assert!(link_rows_by_ids(&db, ORG, &[]).await.unwrap().is_empty());
         }
     }
     #[test]

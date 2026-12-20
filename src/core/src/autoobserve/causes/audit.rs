@@ -657,8 +657,10 @@ mod tests {
                 trace_id: None,
             },
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
+            v2: Default::default(),
         };
         serde_json::to_value(msg).unwrap()
     }

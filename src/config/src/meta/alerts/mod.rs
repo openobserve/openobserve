@@ -40,6 +40,7 @@ pub mod condition_ops;
 pub mod content_spec;
 pub mod dispatch;
 pub mod grouping;
+pub mod incident_links;
 pub mod incidents;
 pub mod lease;
 pub mod level;
@@ -1085,7 +1086,7 @@ impl From<&str> for QueryType {
 pub struct Condition {
     pub column: String,
     pub operator: Operator,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub value: Value,
     /// Legacy flag: honoured only by the V2 in-memory evaluators, never by the extended operators.
     #[serde(default)]

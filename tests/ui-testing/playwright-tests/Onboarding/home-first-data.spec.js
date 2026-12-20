@@ -25,7 +25,8 @@ const THEMES = ['light', 'dark'];
 
 async function openHome(page, orgId, tab) {
     await page.evaluate((t) => localStorage.setItem('o2_home_active_tab', t), tab);
-    await page.goto(`${base()}/web/?org_identifier=${orgId}`);
+    // navigateToBase already migrated the legacy tab key for this org, so only the URL can pick the tab
+    await page.goto(`${base()}/web/?org_identifier=${orgId}&tab=${tab}`);
     await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
 }
 
@@ -312,7 +313,7 @@ const SCREENS = [
             await expect(tid(page, 'overview-anomalies-load-error')).toBeVisible({ timeout: 30000 });
             await expect(tid(page, 'overview-anomalies-load-error-retry-btn')).toBeVisible();
             await expect(tid(page, 'overview-recent-events-section')).toBeVisible();
-            // the services section rides on incidents, which OSS shows locked
+            // the services section rides on incidents, which OSS hides
             await expect(tid(page, 'overview-services-section')).toHaveCount(buildType === 'opensource' ? 0 : 1);
             await expect(tid(page, 'overview-load-error-empty-state')).toHaveCount(0);
         },

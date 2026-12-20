@@ -15,6 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import search from "./search";
+import config from "@/aws-exports";
 
 // Mock dependencies
 vi.mock("./http", () => ({
@@ -127,26 +128,10 @@ describe("Search Service", () => {
         is_ui_histogram: true,
       };
 
-      await search.search(params, "ui", false);
+      await search.search(params, "ui");
 
       expect(mockHttp.post).toHaveBeenCalledWith(
         "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_ui_histogram=true",
-        params.query,
-        { transformResponse: [expect.any(Function)] },
-      );
-    });
-
-    it("should add is_multi_stream_search parameter when provided", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { query: { sql: "SELECT * FROM logs" } },
-        page_type: "logs",
-      };
-
-      await search.search(params, "ui", true);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_multi_stream_search=true",
         params.query,
         { transformResponse: [expect.any(Function)] },
       );
@@ -202,6 +187,27 @@ describe("Search Service", () => {
       expect(http).toHaveBeenCalledWith({
         headers: { traceparent: "custom-trace-parent" },
       });
+    });
+
+    it("sends a search cancelled by its own traceparent over fetch, so same-origin RUM keeps the id", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({
+        org_identifier: "o",
+        query,
+        page_type: "traces",
+        traceparent: "tp",
+        cancel_by_traceparent: true,
+      });
+      expect(mockHttp.post.mock.calls[0][2]).toMatchObject({
+        adapter: "fetch",
+        headers: { "User-Agent": false },
+      });
+    });
+
+    it("keeps other callers that pass a traceparent, like Logs, on the default transport", async () => {
+      const query = { query: { sql: "SELECT * FROM logs" } };
+      await search.search({ org_identifier: "o", query, page_type: "logs", traceparent: "tp" });
+      expect(mockHttp.post.mock.calls[0][2]).not.toHaveProperty("adapter");
     });
 
     it("should respect window.use_cache setting", async () => {
@@ -433,7 +439,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -461,7 +466,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
         signal: controller.signal,
@@ -471,30 +475,6 @@ describe("Search Service", () => {
         "/api/test-org/logs/_around?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
         { filter: "test" },
         { signal: controller.signal },
-      );
-    });
-
-    it("should use multistream endpoint when is_multistream is true", async () => {
-      const params = {
-        org_identifier: "test-org",
-        index: "logs",
-        key: "key123",
-        size: "10",
-        query_context: "SELECT * FROM logs",
-        query_fn: "",
-        stream_type: "logs",
-        regions: "",
-        clusters: "",
-        is_multistream: true,
-        traceparent: "trace-123",
-        body: { filter: "test" },
-      };
-
-      await search.search_around(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/logs/_around_multi?key=key123&size=10&sql=SELECT * FROM logs&type=logs",
-        params.body,
       );
     });
 
@@ -509,7 +489,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "",
         clusters: "",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -533,7 +512,6 @@ describe("Search Service", () => {
         stream_type: "logs",
         regions: "us-east-1",
         clusters: "cluster1",
-        is_multistream: false,
         traceparent: "trace-123",
         body: { filter: "test" },
       };
@@ -827,45 +805,6 @@ describe("Search Service", () => {
     });
   });
 
-  describe("partition", () => {
-    it("should build correct URL for partition search", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: "SELECT * FROM logs" },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: true,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition?type=logs&enable_align_histogram=true",
-        params.query,
-      );
-      expect(http).toHaveBeenCalledWith({
-        headers: { traceparent: "trace-123" },
-      });
-    });
-
-    it("should use multi endpoint when query.sql is not a string", async () => {
-      const params = {
-        org_identifier: "test-org",
-        query: { sql: ["SELECT * FROM logs1", "SELECT * FROM logs2"] },
-        page_type: "logs",
-        traceparent: "trace-123",
-        enable_align_histogram: false,
-      };
-
-      await search.partition(params);
-
-      expect(mockHttp.post).toHaveBeenCalledWith(
-        "/api/test-org/_search_partition_multi?type=logs&enable_align_histogram=true",
-        params.query,
-      );
-    });
-  });
-
   describe("get_running_queries", () => {
     it("should get running queries", async () => {
       await search.get_running_queries("test-org");
@@ -874,7 +813,37 @@ describe("Search Service", () => {
     });
   });
 
-  describe("delete_running_queries", () => {
+  describe("query manager cancel", () => {
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+
+    beforeEach(() => {
+      Object.assign(config, { isEnterprise: "true", isCloud: "false" });
+    });
+
+    afterEach(() => {
+      Object.assign(config, edition);
+    });
+
+    it("sends the cancel on a cloud-only build", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+
+      await search.delete_running_queries("test-org", ["trace1"]);
+
+      expect(mockHttp.put).toHaveBeenCalledWith("/api/test-org/query_manager/cancel", [
+        { trace_id: "trace1", org_id: "test-org" },
+      ]);
+    });
+
+    it("rejects without a request on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+
+      await expect(search.delete_running_queries("test-org", ["trace1"])).rejects.toThrow();
+      await expect(
+        search.cancel_running_queries("_meta", [{ trace_id: "trace1", org_id: "org-a" }]),
+      ).rejects.toThrow();
+      expect(mockHttp.put).not.toHaveBeenCalled();
+    });
+
     it("should delete running queries", async () => {
       const traceIDs = ["trace1", "trace2"];
 
@@ -885,9 +854,7 @@ describe("Search Service", () => {
         { trace_id: "trace2", org_id: "test-org" },
       ]);
     });
-  });
 
-  describe("cancel_running_queries", () => {
     it("should send each query with its org", async () => {
       const queries = [
         { trace_id: "trace1", org_id: "org-a" },

@@ -1,57 +1,106 @@
 /**
- * Static content for the O2 Assistant home-tab welcome screen.
+ * Static content for the assistant home-tab welcome screen.
  */
 
+import type { AgentId } from "@/composables/assistant";
+import type { I18nKey } from "@/types/i18n";
+
+type HomeTextId = "query" | "incident" | "dashboard" | "alert";
+export type HomeCardId = HomeTextId | "starter";
+type InvestigateCardId = "whyAlertFired" | "investigateIncident" | "errorSpike" | "slowService";
+
 export interface CapabilityCard {
-  /** i18n key — under aiAssistant.capabilities.<id>.{title,description,prompt} */
-  id: "query" | "incident" | "dashboard" | "alert";
+  id: string;
+  title: I18nKey;
+  description: I18nKey;
+  prompt: I18nKey;
   /** OIcon registry name */
   icon: string;
   /** Tailwind text color class for the icon (token-based) */
   iconColorClass: string;
   /** Tailwind tinted background class for the icon chip */
   iconBgClass: string;
+  /** The agent the card's prompt is for; the box picks it with the prompt. */
+  agent?: AgentId;
 }
+
+const homeText = (id: HomeTextId) => ({
+  id,
+  title: `aiAssistant.capabilities.${id}.title` as const,
+  description: `aiAssistant.capabilities.${id}.description` as const,
+  prompt: `aiAssistant.capabilities.${id}.prompt` as const,
+});
+
+const investigateText = (id: InvestigateCardId) => ({
+  id,
+  title: `autoInvestigate.cards.${id}.title` as const,
+  description: `autoInvestigate.cards.${id}.description` as const,
+  prompt: `autoInvestigate.cards.${id}.prompt` as const,
+});
 
 export const CAPABILITY_CARDS: CapabilityCard[] = [
   {
-    id: "query",
+    ...homeText("query"),
     icon: "edit",
-    iconColorClass: "text-[#7B61FF]",
-    iconBgClass: "bg-[#7B61FF]/10",
+    iconColorClass: "text-ai-accent",
+    iconBgClass: "bg-ai-accent/10",
   },
   {
-    id: "incident",
+    ...homeText("incident"),
+    agent: "sre",
     icon: "warning",
-    iconColorClass: "text-[#F59E0B]",
-    iconBgClass: "bg-[#F59E0B]/10",
+    iconColorClass: "text-status-warning-text",
+    iconBgClass: "bg-status-warning-bg",
   },
   {
-    id: "dashboard",
+    ...homeText("dashboard"),
     icon: "dashboard",
-    iconColorClass: "text-[#10B981]",
-    iconBgClass: "bg-[#10B981]/10",
+    iconColorClass: "text-status-success-text",
+    iconBgClass: "bg-status-success-bg",
   },
   {
-    id: "alert",
+    ...homeText("alert"),
     icon: "notifications",
-    iconColorClass: "text-[#EF4444]",
-    iconBgClass: "bg-[#EF4444]/10",
+    iconColorClass: "text-status-error-text",
+    iconBgClass: "bg-status-error-bg",
   },
 ];
 
-export interface PromptSuggestion {
-  /** i18n key — under aiAssistant.suggestions.<id> */
-  id: string;
-  /** OIcon name */
-  icon: string;
-}
+/** Leads Home's cards in place of Investigate issues while starter packs are offered. */
+export const STARTER_PACK_CARD: CapabilityCard = {
+  id: "starter",
+  title: "starterPacks.home.setUpCard.title",
+  description: "starterPacks.home.setUpCard.description",
+  prompt: "starterPacks.offer.question",
+  icon: "package-2",
+  iconColorClass: "text-accent",
+  iconBgClass: "bg-accent/10",
+};
 
-export const PROMPT_SUGGESTIONS: PromptSuggestion[] = [
-  { id: "vrlParseJson", icon: "code" },
-  { id: "regexRedact", icon: "code" },
-  { id: "mapStreamSchema", icon: "data-object" },
-  { id: "promqlCpu", icon: "trending-up" },
-  { id: "datadogToO2", icon: "swap-horiz" },
-  { id: "lastAlertFired", icon: "history" },
+/** The investigate page's starters, in place of Home's. */
+export const INVESTIGATE_CARDS: CapabilityCard[] = [
+  {
+    ...investigateText("whyAlertFired"),
+    icon: "notifications-active",
+    iconColorClass: "text-status-error-text",
+    iconBgClass: "bg-status-error-bg",
+  },
+  {
+    ...investigateText("investigateIncident"),
+    icon: "warning",
+    iconColorClass: "text-status-warning-text",
+    iconBgClass: "bg-status-warning-bg",
+  },
+  {
+    ...investigateText("errorSpike"),
+    icon: "trending-up",
+    iconColorClass: "text-ai-accent",
+    iconBgClass: "bg-ai-accent/10",
+  },
+  {
+    ...investigateText("slowService"),
+    icon: "speed",
+    iconColorClass: "text-status-success-text",
+    iconBgClass: "bg-status-success-bg",
+  },
 ];

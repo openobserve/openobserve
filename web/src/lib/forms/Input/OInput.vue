@@ -7,6 +7,7 @@ import { splitControlAttrs, warnIfUnlabelled } from "@/lib/forms/controlAttrs";
 import { useI18nTyped } from "@/types/i18n";
 import { useLockedDisabled } from "@/composables/useFeatureLock";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useAttrs, useId, watch } from "vue";
+import type { Directive } from "vue";
 
 const { t } = useI18nTyped();
 
@@ -31,13 +32,23 @@ const inputTabindex = computed(() => $attrs["tabindex"] as number | string | und
 const split = computed(() => splitControlAttrs($attrs, { forwardRole: true }));
 const wrapperAttrs = computed(() => split.value.wrapperAttrs);
 const controlAttrs = computed(() => split.value.controlAttrs);
-onMounted(() =>
+// A placeholder vanishes once the user types, so an otherwise unlabelled field keeps it as its name.
+const externallyLabelled = ref(false);
+const fallbackName = computed(() =>
+  props.label || externallyLabelled.value || $attrs["aria-label"] || $attrs["aria-labelledby"]
+    ? undefined
+    : props.placeholder || undefined,
+);
+onMounted(() => {
+  externallyLabelled.value = Array.from(document.getElementsByTagName("label")).some(
+    (label) => label.htmlFor === inputId.value,
+  );
   warnIfUnlabelled(
     "OInput",
     Boolean(props.label || props.placeholder || $attrs["aria-label"] || $attrs["aria-labelledby"]),
     inputId.value,
-  ),
-);
+  );
+});
 
 const props = withDefaults(defineProps<InputProps>(), {
   type: "text",
@@ -63,6 +74,9 @@ const _fallbackId = useId();
 const inputId = computed(() => props.id ?? _fallbackId);
 const inputRef = ref<HTMLInputElement | HTMLTextAreaElement | null>(null);
 const debounceTimer = ref<ReturnType<typeof setTimeout> | null>(null);
+// A re-render while an emit waits would write the old model value over the typed text.
+const pendingText = ref<string | null>(null);
+const shownValue = computed(() => pendingText.value ?? String(props.modelValue ?? ""));
 
 function handleBlur(event: FocusEvent) {
   // Flush any pending debounced emit immediately on blur so that tabbing away
@@ -70,6 +84,7 @@ function handleBlur(event: FocusEvent) {
   if (debounceTimer.value) {
     clearTimeout(debounceTimer.value);
     debounceTimer.value = null;
+    pendingText.value = null;
     const target = event.target as HTMLInputElement | HTMLTextAreaElement;
     const normalized = normalizeByModifiers(target.value);
     emit("update:modelValue", normalized);
@@ -99,6 +114,11 @@ const describedBy = computed(() => {
 
 const isTextarea = computed(() => props.type === "textarea");
 
+// Vue mirrors even .prop value bindings into attributes; passwords need property-only writes.
+const vPasswordValue: Directive<HTMLInputElement, string | undefined> = (el, { value }) => {
+  if (value !== undefined && el.value !== value) el.value = value;
+};
+
 // ── Password reveal ────────────────────────────────────────────────────────
 // The toggle swaps the RENDERED type only; `type` itself is untouched, so a
 // revealed field still reports itself as a password to the form and to
@@ -113,6 +133,8 @@ watch(canReveal, (allowed) => {
 
 // ── Width ──────────────────────────────────────────────────────────────────
 const fieldWidthClass = computed(() => {
+  // max-w-full caps the field at its container, so a long value grows the field instead of scrolling inside it.
+  if (props.fitContent && !isTextarea.value) return "w-fit min-w-16 max-w-full";
   switch (props.width) {
     case "xs":
       return "w-field-width-xs";
@@ -199,12 +221,14 @@ function handleInput(event: Event) {
   }
 
   const emitValue = () => {
+    pendingText.value = null;
     const normalized = normalizeByModifiers(val);
     emit("update:modelValue", normalized);
   };
 
   if ((props.debounce ?? 0) > 0) {
     if (debounceTimer.value) clearTimeout(debounceTimer.value);
+    pendingText.value = val;
     debounceTimer.value = setTimeout(emitValue, props.debounce);
     return;
   }
@@ -217,6 +241,7 @@ function handleInput(event: Event) {
 
 function handleClear() {
   if (debounceTimer.value) clearTimeout(debounceTimer.value);
+  pendingText.value = null;
   emit("update:modelValue", "");
   emit("clear");
   inputRef.value?.focus();
@@ -267,15 +292,11 @@ const wrapperClasses = computed(() => [
   "flex items-stretch w-full rounded-default border transition-[color,background-color,border-color,box-shadow] duration-150",
   "bg-input-bg",
   !isTextarea.value ? heightClasses[props.size ?? "md"] : "",
-  /* Focus affordance = a 2px ring hugging the border, plus the focus border color.
-     The normal ring is OPAQUE (--color-focus-ring-accent): at 25% alpha it measured
-     1.38:1 against the 3:1 SC 1.4.11 floor. Only the ERROR ring stays translucent
-     (/30) — there the red border already carries the state, and the ring is a tint
-     behind it. On error, keep that red border on focus rather than letting the focus
-     color override it, or the blue would hide the error while the field is focused. */
+  /* The ring is opaque so focus keeps 3:1 contrast (SC 1.4.11), error state included.
+     On error keep the red border on focus, or the focus colour would hide the error. */
   hasError.value
-    ? "border-input-border-error focus-within:ring-[0.125rem] focus-within:ring-input-border-error/30"
-    : "border-input-border hover:border-input-border-hover focus-within:border-input-border-focus focus-within:ring-[0.125rem] focus-within:ring-focus-ring-accent",
+    ? "border-input-border-error focus-within:ring-[0.0625rem] focus-within:ring-input-border-error"
+    : "border-input-border hover:border-input-border-hover focus-within:border-input-border-focus focus-within:ring-[0.0625rem] focus-within:ring-focus-ring-accent",
   /* Disabled inputs get a muted bg + dashed border so they read as obviously
      inactive at a glance. */
   isDisabled.value
@@ -309,6 +330,7 @@ const wrapperClasses = computed(() => [
         class="cursor-help"
         ><slot name="tooltip"
       /></OIcon>
+      <slot name="label-end" />
     </label>
 
     <!-- Input row -->
@@ -343,7 +365,7 @@ const wrapperClasses = computed(() => [
         :id="inputId"
         ref="inputRef"
         :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
-        :value="String(modelValue ?? '')"
+        :value="shownValue"
         :name="name"
         :placeholder="placeholder"
         :disabled="isDisabled"
@@ -355,6 +377,7 @@ const wrapperClasses = computed(() => [
         :rows="autogrow ? 1 : rows"
         :autocomplete="autocomplete"
         :tabindex="inputTabindex"
+        :aria-label="fallbackName"
         v-bind="controlAttrs"
         :aria-describedby="describedBy"
         :style="autogrow ? { overflow: 'hidden' } : undefined"
@@ -382,10 +405,10 @@ const wrapperClasses = computed(() => [
       <!-- Text/number/etc input -->
       <input
         v-else
+        v-password-value="type === 'password' ? String(modelValue ?? '') : undefined"
         :id="inputId"
         ref="inputRef"
         :data-test="parentDataTest ? `${parentDataTest}-field` : undefined"
-        :value="String(modelValue ?? '')"
         :type="effectiveType"
         :name="name"
         :placeholder="placeholder"
@@ -400,10 +423,15 @@ const wrapperClasses = computed(() => [
         :autocomplete="autocomplete"
         :tabindex="inputTabindex"
         :aria-invalid="hasError || undefined"
-        v-bind="controlAttrs"
-        :aria-describedby="describedBy"
+        :aria-label="fallbackName"
         :class="[
-          'min-w-0 flex-1 rounded-[inherit] bg-transparent outline-none',
+          'min-w-0 rounded-[inherit] bg-transparent outline-none',
+          fitContent ? 'field-sizing-content flex-auto' : 'flex-1',
+          // A content-sized field has no room for spin buttons: they cover its text and catch a
+          // triple-click, which then steps the value instead of selecting it.
+          fitContent &&
+            type === 'number' &&
+            '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
           'text-input-text placeholder:text-input-placeholder',
           'disabled:text-input-disabled-text disabled:cursor-not-allowed',
           'h-full',
@@ -416,6 +444,12 @@ const wrapperClasses = computed(() => [
             ? 'pe-2'
             : 'pe-3',
         ]"
+        v-bind="{
+          ...(type === 'password' ? {} : { value: shownValue }),
+          ...controlAttrs,
+          'aria-describedby': describedBy,
+          ...inputAttrs,
+        }"
         @input="handleInput"
         @blur="handleBlur"
         @focus="emit('focus', $event)"

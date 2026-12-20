@@ -21,9 +21,9 @@
 // node exercises through the very same component. Here we drive the builder via
 // a stub and assert only this drawer's own responsibilities.
 
-import { mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import Condition from "./Condition.vue";
@@ -92,7 +92,14 @@ const ODrawerStub = {
   `,
 };
 
-function createWrapper(pipelineObjOverrides = {}) {
+// Real overlays portal into document.body, and a wrapper left mounted can open real
+// dialogs in a later test: unmount every wrapper, even when an assertion fails.
+enableAutoUnmount(afterEach);
+
+function createWrapper(
+  pipelineObjOverrides = {},
+  { realBuilder = false, realOverlays = false } = {},
+) {
   const mockPipelineObj = {
     currentSelectedNodeData: { data: {}, type: "condition" },
     currentSelectedNodeID: "node-123",
@@ -111,18 +118,19 @@ function createWrapper(pipelineObjOverrides = {}) {
 
   return mount(Condition, {
     props: { open: true },
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
-        ConfirmDialog: true,
-        ODrawer: ODrawerStub,
-        ConditionBuilder: ConditionBuilderStub,
+        ...(realOverlays ? {} : { ConfirmDialog: true, ODrawer: ODrawerStub }),
+        ...(realBuilder ? {} : { ConditionBuilder: ConditionBuilderStub }),
       },
     },
   });
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const zIndexOf = (selector) => Number(document.querySelector(selector)?.style.zIndex);
 
 describe("Condition.vue (drawer chrome)", () => {
   beforeEach(() => {
@@ -216,6 +224,137 @@ describe("Condition.vue (drawer chrome)", () => {
     await wrapper.find('[data-test="cancel-btn"]').trigger("click");
     expect(wrapper.vm.dialog.show).toBe(true);
     expect(wrapper.vm.dialog.title).toBe("Discard changes");
+  });
+
+  const savedRule = () => ({
+    filterType: "group",
+    logicalOperator: "AND",
+    groupId: "g1",
+    conditions: [
+      {
+        filterType: "condition",
+        column: "level",
+        operator: "=",
+        value: "error",
+        logicalOperator: "AND",
+        id: "c1",
+      },
+    ],
+  });
+
+  it("closes an untouched saved rule even when the builder lists its keys in another order", async () => {
+    const saved = savedRule();
+    const { conditions, ...rest } = saved;
+    const reversed = Object.fromEntries(Object.entries(conditions[0]).reverse());
+    expect(Object.keys(reversed)).not.toEqual(Object.keys(conditions[0]));
+    builderGroup.value = { conditions: [reversed], ...rest };
+    const wrapper = createWrapper({
+      isEditNode: true,
+      currentSelectedNodeData: { data: { conditions: saved } },
+    });
+    await wrapper.find('[data-test="cancel-btn"]').trigger("click");
+    expect(wrapper.vm.dialog.show).toBe(false);
+  });
+
+  it("prompts when a saved rule's value was changed", async () => {
+    const saved = savedRule();
+    builderGroup.value = { ...saved, conditions: [{ ...saved.conditions[0], value: "warn" }] };
+    const wrapper = createWrapper({
+      isEditNode: true,
+      currentSelectedNodeData: { data: { conditions: saved } },
+    });
+    await wrapper.find('[data-test="cancel-btn"]').trigger("click");
+    expect(wrapper.vm.dialog.show).toBe(true);
+  });
+
+  it("closes an untouched saved rule with the real builder mounted in the drawer", async () => {
+    const wrapper = createWrapper(
+      { isEditNode: true, currentSelectedNodeData: { data: { conditions: savedRule() } } },
+      { realBuilder: true },
+    );
+    await tick();
+    expect(wrapper.findComponent({ name: "ConditionBuilder" }).exists()).toBe(true);
+    await wrapper.find('[data-test="cancel-btn"]').trigger("click");
+    expect(wrapper.vm.dialog.show).toBe(false);
+  });
+
+  it("stacks the discard prompt above the drawer without dimming the page a second time", async () => {
+    createWrapper({}, { realOverlays: true });
+    await flushPromises();
+    builderGroup.value = { filterType: "group", conditions: [{ column: "changed" }] };
+    document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+    await flushPromises();
+    expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+      zIndexOf("[data-o2-drawer]"),
+    );
+    expect(document.querySelector('[data-test="o-dialog-overlay"]').classList).not.toContain(
+      "bg-dialog-overlay",
+    );
+  });
+
+  describe("Escape and outside clicks with the discard prompt inside the drawer", () => {
+    const drawerOpen = () => !!document.querySelector("[data-o2-drawer] .condition-builder-stub");
+    const promptOpen = () => !!document.querySelector('[data-test="o-dialog-overlay"]');
+    const pressEscape = async () => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await flushPromises();
+    };
+    const pointerDownOn = async (selector) => {
+      document
+        .querySelector(selector)
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      await flushPromises();
+    };
+    const openEdited = async () => {
+      const wrapper = createWrapper({}, { realOverlays: true });
+      await flushPromises();
+      await tick(); // reka binds its outside-pointer listener a tick after opening
+      builderGroup.value = { filterType: "group", conditions: [{ column: "changed" }] };
+      return wrapper;
+    };
+    const cancelFromDrawer = async () => {
+      document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+      await flushPromises();
+      await tick();
+    };
+
+    it("never closes the edited drawer on its own", async () => {
+      const wrapper = await openEdited();
+      await pressEscape();
+      expect(drawerOpen()).toBe(true);
+      await pointerDownOn('[data-test="o-drawer-overlay"]');
+      expect(drawerOpen()).toBe(true);
+      expect(promptOpen()).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+    });
+
+    it("closes only the prompt, keeping the drawer and the edit", async () => {
+      const wrapper = await openEdited();
+      await cancelFromDrawer();
+      expect(promptOpen()).toBe(true);
+      await pressEscape();
+      expect(promptOpen()).toBe(false);
+      expect(drawerOpen()).toBe(true);
+
+      await cancelFromDrawer();
+      await pointerDownOn('[data-test="o-dialog-overlay"]');
+      expect(promptOpen()).toBe(false);
+      expect(drawerOpen()).toBe(true);
+      expect(wrapper.vm.dialog.show).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+    });
+
+    it("closes through Discard and hands the form back, so the node opens again", async () => {
+      const wrapper = await openEdited();
+      await cancelFromDrawer();
+      document.querySelector('[data-test="o-dialog-primary-btn"]').click();
+      await new Promise((r) => setTimeout(r, 350));
+      await flushPromises();
+      expect(drawerOpen()).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toHaveLength(1);
+    });
   });
 
   it("clears the selected/clicked node when closing", () => {

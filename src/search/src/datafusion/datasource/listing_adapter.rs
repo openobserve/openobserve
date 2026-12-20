@@ -52,7 +52,6 @@ pub struct ListingTableAdapter {
     /// DataFusion could not prove the ordering itself.
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: Option<(i64, i64)>,
     target_partitions: usize,
 }
@@ -63,7 +62,6 @@ impl ListingTableAdapter {
         trace_id: String,
         sort_order: FileSortOrder,
         index_condition: Option<IndexCondition>,
-        fst_fields: Vec<String>,
         timestamp_filter: Option<(i64, i64)>,
         target_partitions: usize,
     ) -> Result<Self> {
@@ -76,7 +74,6 @@ impl ListingTableAdapter {
             trace_id,
             sort_order,
             index_condition,
-            fst_fields,
             timestamp_filter,
             target_partitions,
         })
@@ -119,7 +116,7 @@ impl TableProvider for ListingTableAdapter {
     async fn scan(
         &self,
         state: &dyn Session,
-        projection: Option<&Vec<usize>>,
+        projection: Option<&[usize]>,
         filters: &[Expr],
         limit: Option<usize>,
     ) -> Result<Arc<dyn ExecutionPlan>> {
@@ -142,7 +139,7 @@ impl TableProvider for ListingTableAdapter {
                 let mut filter_projection = self
                     .index_condition
                     .as_ref()
-                    .map(|ic| ic.get_schema_projection(self.schema(), &self.fst_fields))
+                    .map(|ic| ic.get_schema_projection(self.schema()))
                     .unwrap_or_default();
 
                 // add _timestamp column if timestamp_filter is present
@@ -168,10 +165,10 @@ impl TableProvider for ListingTableAdapter {
                 });
                 (Some(filter_projection), projection)
             } else {
-                (projection.cloned(), None)
+                (projection.map(<[usize]>::to_vec), None)
             };
-        let parquet_projection = parquet_projection.as_ref();
-        let filter_projection = filter_projection.as_ref();
+        let parquet_projection = parquet_projection.as_deref();
+        let filter_projection = filter_projection.as_deref();
 
         let parquet_exec = self
             .listing_table
@@ -220,7 +217,6 @@ impl TableProvider for ListingTableAdapter {
             index_condition,
             self.timestamp_filter,
             &parquet_exec.schema(),
-            &self.fst_fields,
             parquet_exec,
             filter_projection,
         )?;
@@ -307,7 +303,12 @@ fn handler_tantivy_index(
 mod tests {
     use std::sync::Arc;
 
-    use arrow::array::{Float64Array, Int64Array, RecordBatch, UInt64Array};
+    use arrow::{
+        array::{
+            Array, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array,
+        },
+        compute::cast,
+    };
     use arrow_schema::{DataType, Field, Schema};
     use config::{FileFormat, meta::promql::HASH_LABEL};
     use datafusion::{
@@ -315,7 +316,8 @@ mod tests {
             file_format::{FileFormat as DataFusionFileFormat, parquet::ParquetFormat},
             listing::{ListingOptions, ListingTableUrl},
         },
-        physical_plan::{collect, displayable},
+        physical_plan::{ExecutionPlanProperties, collect, displayable},
+        prelude::{SessionConfig, SessionContext},
     };
     use parquet::arrow::ArrowWriter;
     use vortex::{
@@ -378,7 +380,6 @@ mod tests {
             "test_hash_prune".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -520,7 +521,6 @@ mod tests {
             "test_hash_sorted_merge".to_string(),
             sort_order,
             None,
-            vec![],
             None,
             2,
         )
@@ -583,8 +583,6 @@ mod tests {
     // Utf8View schema
     #[tokio::test]
     async fn test_vortex_utf8view_stats_plan_and_scan() {
-        use arrow::array::StringArray;
-
         let dir = tempfile::tempdir().unwrap();
         let file_schema = Arc::new(Schema::new(vec![
             Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
@@ -661,7 +659,6 @@ mod tests {
             "test_vortex_utf8view_stats".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -695,8 +692,6 @@ mod tests {
     }
 
     async fn assert_vortex_numeric_file_columns_under_string_type(string_type: DataType) {
-        use arrow::array::{Array, BooleanArray, Float64Array, StringArray};
-
         let dir = tempfile::tempdir().unwrap();
         let file_schema = Arc::new(Schema::new(vec![
             Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
@@ -758,7 +753,6 @@ mod tests {
             "test_vortex_numeric_utf8".to_string(),
             FileSortOrder::None,
             None,
-            vec![],
             None,
             2,
         )
@@ -796,7 +790,7 @@ mod tests {
                     let columns: Vec<_> = b
                         .columns()
                         .iter()
-                        .map(|c| arrow::compute::cast(c, &DataType::Utf8).unwrap())
+                        .map(|c| cast(c, &DataType::Utf8).unwrap())
                         .collect();
                     (0..b.num_rows())
                         .map(|i| {
@@ -817,11 +811,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_table_scan_partitions_are_independent_of_session() {
-        use datafusion::{
-            physical_plan::ExecutionPlanProperties,
-            prelude::{SessionConfig, SessionContext},
-        };
-
         use crate::datafusion::datasource::uniontable::NewUnionTable;
 
         let ctx = SessionContext::new_with_config(
@@ -867,7 +856,6 @@ mod tests {
                             "scan-budget".to_string(),
                             sort_order,
                             None,
-                            vec![],
                             None,
                             target,
                         )
@@ -895,5 +883,186 @@ mod tests {
                 assert_eq!(ctx.state().config().target_partitions(), 2);
             }
         }
+    }
+
+    /// A sparse row selection with no filter makes the Parquet reader request (`bytes_scanned`)
+    /// only the needed and dictionary pages, with a cold and a warm statistics cache.
+    #[tokio::test]
+    async fn test_sparse_selection_reads_only_needed_pages() {
+        use config::{
+            PARQUET_MAX_ROW_GROUP_SIZE as RG,
+            meta::stream::{FileKey, FileMeta, FileSelection},
+        };
+        use parquet::{
+            arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions},
+            file::metadata::PageIndexPolicy,
+        };
+
+        // 16 high-entropy hex chars derived from the row and column
+        let value = |row: usize, col: u64| -> String {
+            let z = ((row as u64) << 4 | col).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            format!(
+                "{:016x}",
+                (z ^ (z >> 29)).wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            )
+        };
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("a", DataType::Utf8, false),
+            Field::new("b", DataType::Utf8, false),
+        ]));
+        let batch = |rows: Vec<usize>| {
+            let strings = |col| StringArray::from_iter_values(rows.iter().map(|r| value(*r, col)));
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(Int64Array::from_iter_values(rows.iter().map(|r| *r as i64))),
+                    Arc::new(strings(1)),
+                    Arc::new(strings(2)),
+                ],
+            )
+            .unwrap()
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_dir = dir.path().join("page_reads/$$");
+        std::fs::create_dir_all(&file_dir).unwrap();
+        let mut buf = Vec::new();
+        let mut writer = config::utils::parquet::new_parquet_writer(
+            &mut buf,
+            &schema,
+            &[],
+            &FileMeta::default(),
+            true,
+            None,
+        );
+        for start in (0..2 * RG).step_by(8192) {
+            let rows = batch((start..start + 8192).collect());
+            writer.write(&rows).await.unwrap();
+        }
+        writer.close().await.unwrap();
+        std::fs::write(file_dir.join("page_reads.parquet"), &buf).unwrap();
+
+        let selected: Vec<usize> = (RG + 70_000..RG + 70_003).collect();
+        let metadata = ArrowReaderMetadata::load(
+            &bytes::Bytes::from(buf),
+            ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Required),
+        )
+        .unwrap()
+        .metadata()
+        .clone();
+        assert_eq!(metadata.num_row_groups(), 2);
+        let page_index = metadata.page_index().expect("offset index written");
+        let rg1 = metadata.row_group(1);
+        let rg1_rows = rg1.num_rows() as usize;
+        // dictionary pages of row group 1 + the data pages holding the selected rows
+        let mut needed = 0;
+        for c in 0..rg1.num_columns() {
+            let pages = page_index.page_locations(1, c).unwrap();
+            needed += (pages[0].offset as u64 - rg1.column(c).byte_range().0) as usize;
+            let mut unselected_page = false;
+            for (i, page) in pages.iter().enumerate() {
+                let start = page.first_row_index as usize;
+                let end = pages
+                    .get(i + 1)
+                    .map_or(rg1_rows, |p| p.first_row_index as usize);
+                if selected.iter().any(|r| (start..end).contains(&(r - RG))) {
+                    needed += page.compressed_page_size as usize;
+                } else {
+                    unselected_page = true;
+                }
+            }
+            // a whole-chunk read could not fit the budget
+            assert!(
+                unselected_page,
+                "column {c}: every page holds a selected row"
+            );
+        }
+        // the single range the reader requests to load the offset indexes of all columns
+        let offset_indexes = metadata.row_groups().iter().flat_map(|rg| {
+            rg.columns().iter().map(|c| {
+                let start = c.offset_index_offset().unwrap() as usize;
+                start..start + c.offset_index_length().unwrap() as usize
+            })
+        });
+        let offset_index_span = offset_indexes.clone().map(|r| r.end).max().unwrap()
+            - offset_indexes.map(|r| r.start).min().unwrap();
+
+        let mut bits = vec![false; 2 * RG];
+        selected.iter().for_each(|r| bits[*r] = true);
+        let mut file_key = FileKey::from_file_name("page_reads.parquet");
+        file_key.with_selection(FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::from(bits)),
+            exact: true,
+        });
+        let trace_key = format!(
+            "{}/page_reads",
+            dir.path().to_str().unwrap().trim_start_matches('/')
+        );
+        crate::datafusion::storage::file_list::set(&trace_key, vec![file_key]).await;
+
+        let expected = batch(selected);
+        let cache =
+            Arc::new(crate::datafusion::storage::file_statistics_cache::FileStatisticsCache::new());
+        for scan in ["cold", "warm"] {
+            let ctx = DataFusionContextBuilder::new()
+                .trace_id("page_reads")
+                .sort_order(FileSortOrder::None)
+                .build(1)
+                .await
+                .unwrap();
+            let url = ListingTableUrl::parse(format!("file://{}/", file_dir.display())).unwrap();
+            let config = ListingTableConfig::new(url)
+                .with_listing_options(ListingOptions::new(Arc::new(ParquetFormat::default())))
+                .with_schema(schema.clone());
+            let table = ListingTableAdapter::try_new(
+                config,
+                "page_reads".to_string(),
+                FileSortOrder::None,
+                None,
+                None,
+                1,
+            )
+            .unwrap()
+            .with_cache(Some(cache.clone()));
+            let plan = table.scan(&ctx.state(), None, &[], None).await.unwrap();
+            let metadata_cache = ctx.runtime_env().cache_manager.get_file_metadata_cache();
+            let cached = metadata_cache.list_entries();
+            let batches = collect(plan.clone(), ctx.task_ctx()).await.unwrap();
+
+            let rows = arrow::compute::concat_batches(&schema, &batches).unwrap();
+            assert_eq!(rows, expected, "{scan} scan");
+            let metrics = plan.metrics().unwrap();
+            let scanned = metrics.sum_by_name("bytes_scanned").unwrap().as_usize();
+            if scan == "cold" {
+                // the planner's statistics read loads the page index into the per-query metadata
+                // cache, so the reader fetches only pages (first query of a file)
+                assert_eq!(cache.len(), 1, "cold scan must fill the statistics cache");
+                assert_eq!(
+                    cached.len(),
+                    1,
+                    "cold scan: planner reads the file metadata"
+                );
+                let entry = cached.values().next().unwrap();
+                assert_eq!(entry.value.file_metadata.extra_info()["page_index"], "true");
+                assert!(
+                    scanned <= needed,
+                    "cold scan: scanned {scanned} > needed {needed}"
+                );
+            } else {
+                // statistics come from the cache, so the planner reads no Parquet metadata and
+                // the reader must load the offset index itself, which `offset_index_span` covers
+                assert!(
+                    cached.is_empty(),
+                    "warm scan: planner read Parquet metadata"
+                );
+                assert!(
+                    scanned <= needed + offset_index_span,
+                    "warm scan: scanned {scanned} > {}",
+                    needed + offset_index_span
+                );
+            }
+        }
+        crate::datafusion::storage::file_list::clear(&trace_key);
     }
 }

@@ -11,6 +11,8 @@ path = "src/lib.rs"
 [features]
 default = []
 enterprise = [
+    "dep:o2_enterprise",
+    "audit/enterprise",
     "common/enterprise",
     "config/enterprise",
     "db/enterprise",
@@ -22,15 +24,11 @@ cloud = [
     "db/cloud",
     "infra/cloud",
 ]
-vectorscan = [
-    "dep:o2_enterprise",
-    "db/vectorscan",
-    "o2_enterprise/vectorscan",
-]
 
 [dependencies]
 anyhow.workspace = true
 arrow-schema.workspace = true
+audit = { workspace = true, optional = true }
 axum.workspace = true
 chrono.workspace = true
 common.workspace = true

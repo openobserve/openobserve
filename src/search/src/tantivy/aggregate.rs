@@ -54,7 +54,7 @@ pub async fn prepare_aggregate(
     )
     .await
     {
-        Ok((took, _, result)) => {
+        Ok((took, result)) => {
             let fallback_keys: HashSet<_> = fallback_files
                 .iter()
                 .map(|file| file.key.as_str())
@@ -171,7 +171,6 @@ mod tests {
             stream_name: "app_logs".into(),
             time_range: (0, 10_000),
             work_group: None,
-            use_inverted_index: true,
         });
         (query, files)
     }
@@ -188,7 +187,7 @@ mod tests {
     }
 
     fn condition() -> IndexCondition {
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::Equal("service_name".into(), "svc-a".into()));
         condition
     }
@@ -247,7 +246,7 @@ mod tests {
             result(&prepared),
             Some(TantivyMultiResult::Count(2))
         ));
-        let mut or = IndexCondition::new();
+        let mut or = IndexCondition::new(Vec::new());
         or.add_condition(Condition::Or(vec![
             Condition::Equal("service_name".into(), "svc-a".into()),
             Condition::Equal("k8s_pod".into(), "pod".into()),
@@ -305,7 +304,7 @@ mod tests {
             matches!(result(&prepared), Some(TantivyMultiResult::TopN(top)) if top.iter().map(|(_, n)| n).sum::<u64>() == 2)
         );
 
-        let mut filter = IndexCondition::new();
+        let mut filter = IndexCondition::new(Vec::new());
         filter.add_condition(Condition::StrMatch(
             "service_name".into(),
             "svc-a".into(),
@@ -343,7 +342,7 @@ mod tests {
             Some(TantivyMultiResult::Count(2))
         ));
         let (query2, files2) = fixture().await;
-        let mut pod_condition = IndexCondition::new();
+        let mut pod_condition = IndexCondition::new(Vec::new());
         pod_condition.add_condition(Condition::Equal("k8s_pod".into(), "pod".into()));
         let prepared = prepare_aggregate(
             query2,

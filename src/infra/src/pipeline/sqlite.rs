@@ -27,6 +27,12 @@ use crate::{
     errors::{DbError, Error, Result},
 };
 
+/// `$14` is the version the row must still have, or NULL to write regardless.
+const UPDATE_REALTIME: &str = r#"
+UPDATE pipeline
+    SET version = $1, enabled = $2, name = $3, description = $4, org = $5, source_type = $6, stream_org = $7, stream_name = $8, stream_type = $9, kind = $10, nodes = $11, edges = $12
+    WHERE id = $13 AND ($14 IS NULL OR version = $14);
+"#;
 pub struct SqlitePipelineTable {}
 
 impl SqlitePipelineTable {
@@ -95,11 +101,11 @@ CREATE TABLE IF NOT EXISTS pipeline
         Ok(())
     }
 
-    async fn put(&self, pipeline: &Pipeline) -> Result<()> {
+    async fn put(&self, pipeline: &Pipeline) -> Result<bool> {
         let client = CLIENT_RW.clone();
         let mut tx = client.begin().await?;
 
-        if let Err(e) = match &pipeline.source {
+        let result = match &pipeline.source {
             PipelineSource::Realtime(stream_params) => {
                 let (source_type, stream_org, stream_name, stream_type): (&str, &str, &str, &str) = (
                     "realtime",
@@ -115,7 +121,7 @@ CREATE TABLE IF NOT EXISTS pipeline
                     r#"
 INSERT INTO pipeline (id, version, enabled, name, description, org, source_type, stream_org, stream_name, stream_type, kind, nodes, edges)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
                     "#,
                 )
                 .bind(&pipeline.id)
@@ -148,7 +154,7 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                     r#"
 INSERT INTO pipeline (id, version, enabled, name, description, org, source_type, derived_stream, kind, nodes, edges)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-    ON CONFLICT DO NOTHING;
+    ON CONFLICT (id) DO NOTHING;
                     "#,
                 )
                 .bind(&pipeline.id)
@@ -165,12 +171,16 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                 .execute(&mut *tx)
                 .await
             }
-        } {
-            if let Err(e) = tx.rollback().await {
-                log::error!("[SQLITE] rollback push pipeline error: {e}");
+        };
+        let inserted = match result {
+            Ok(done) => done.rows_affected() > 0,
+            Err(e) => {
+                if let Err(e) = tx.rollback().await {
+                    log::error!("[SQLITE] rollback push pipeline error: {e}");
+                }
+                return Err(super::write_error(e));
             }
-            return Err(e.into());
-        }
+        };
 
         if let Err(e) = tx.commit().await {
             log::error!("[SQLITE] commit push pipeline error: {e}");
@@ -179,14 +189,14 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
 
         // release lock
         drop(client);
-        Ok(())
+        Ok(inserted)
     }
 
-    async fn update(&self, pipeline: &Pipeline) -> Result<()> {
+    async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool> {
         let client = CLIENT_RW.clone();
         let mut tx = client.begin().await?;
 
-        if let Err(e) = match &pipeline.source {
+        let result = match &pipeline.source {
             PipelineSource::Realtime(stream_params) => {
                 let (source_type, stream_org, stream_name, stream_type): (&str, &str, &str, &str) = (
                     "realtime",
@@ -198,28 +208,27 @@ INSERT INTO pipeline (id, version, enabled, name, description, org, source_type,
                     config::meta::pipeline::PipelineKind::User => "user",
                     config::meta::pipeline::PipelineKind::Evaluation => "evaluation",
                 };
-                sqlx::query(
-                    r#"
-UPDATE pipeline
-    SET version = $1, enabled = $2, name = $3, description = $4, org = $5, source_type = $6, stream_org = $7, stream_name = $8, stream_type = $9, kind = $10, nodes = $11, edges = $12
-    WHERE id = $13;
-                    "#,
-                )
-                .bind(pipeline.version)
-                .bind(pipeline.enabled)
-                .bind(&pipeline.name)
-                .bind(&pipeline.description)
-                .bind(&pipeline.org)
-                .bind(source_type)
-                .bind(stream_org)
-                .bind(stream_name)
-                .bind(stream_type)
-                .bind(kind_str)
-                .bind(json::to_string(&pipeline.nodes).expect("Serializing pipeline nodes error"))
-                .bind(json::to_string(&pipeline.edges).expect("Serializing pipeline edges error"))
-                .bind(&pipeline.id)
-                .execute(&mut *tx)
-                .await
+                sqlx::query(UPDATE_REALTIME)
+                    .bind(pipeline.version)
+                    .bind(pipeline.enabled)
+                    .bind(&pipeline.name)
+                    .bind(&pipeline.description)
+                    .bind(&pipeline.org)
+                    .bind(source_type)
+                    .bind(stream_org)
+                    .bind(stream_name)
+                    .bind(stream_type)
+                    .bind(kind_str)
+                    .bind(
+                        json::to_string(&pipeline.nodes).expect("Serializing pipeline nodes error"),
+                    )
+                    .bind(
+                        json::to_string(&pipeline.edges).expect("Serializing pipeline edges error"),
+                    )
+                    .bind(&pipeline.id)
+                    .bind(expected_version)
+                    .execute(&mut *tx)
+                    .await
             }
             PipelineSource::Scheduled(derived_stream) => {
                 let (source_type, derived_stream_str) = (
@@ -235,7 +244,7 @@ UPDATE pipeline
                     r#"
 UPDATE pipeline
     SET version = $1, enabled = $2, name = $3, description = $4, org = $5, source_type = $6, derived_stream = $7, kind = $8, nodes = $9, edges = $10
-    WHERE id = $11;
+    WHERE id = $11 AND ($12 IS NULL OR version = $12);
                     "#,
                 )
                 .bind(pipeline.version)
@@ -249,15 +258,20 @@ UPDATE pipeline
                 .bind(json::to_string(&pipeline.nodes).expect("Serializing pipeline nodes error"))
                 .bind(json::to_string(&pipeline.edges).expect("Serializing pipeline edges error"))
                 .bind(&pipeline.id)
+                .bind(expected_version)
                 .execute(&mut *tx)
                 .await
             }
-        } {
-            if let Err(e) = tx.rollback().await {
-                log::error!("[SQLITE] rollback push pipeline error: {e}");
+        };
+        let updated = match result {
+            Ok(done) => done.rows_affected() > 0,
+            Err(e) => {
+                if let Err(e) = tx.rollback().await {
+                    log::error!("[SQLITE] rollback push pipeline error: {e}");
+                }
+                return Err(super::write_error(e));
             }
-            return Err(e.into());
-        }
+        };
 
         if let Err(e) = tx.commit().await {
             log::error!("[SQLITE] commit push pipeline error: {e}");
@@ -266,15 +280,15 @@ UPDATE pipeline
 
         // release lock
         drop(client);
-        Ok(())
+        Ok(updated)
     }
 
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>> {
         let pool = CLIENT_RO.clone();
-        let query = r#"
-SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 AND stream_org = $3 AND stream_name = $4 AND stream_type = $5 ORDER BY kind ASC, id ASC;
-        "#;
-        let rows = sqlx::query(query)
+        let query = select_pipelines(
+            "WHERE org = $1 AND source_type = $2 AND stream_org = $3 AND stream_name = $4 AND stream_type = $5 ORDER BY kind ASC, id ASC",
+        );
+        let rows = sqlx::query(&query)
             .bind(stream_params.org_id.as_str())
             .bind("realtime")
             .bind(stream_params.org_id.as_str())
@@ -287,8 +301,8 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 AND stream_org = $3 A
 
     async fn get_by_id(&self, pipeline_id: &str) -> Result<super::Decoded> {
         let pool = CLIENT_RO.clone();
-        let query = "SELECT * FROM pipeline WHERE id = $1;";
-        let row = sqlx::query(query)
+        let query = select_pipelines("WHERE id = $1");
+        let row = sqlx::query(&query)
             .bind(pipeline_id)
             .fetch_optional(&pool)
             .await
@@ -300,13 +314,9 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 AND stream_org = $3 A
         let pool = CLIENT_RO.clone();
         let similar_pipelines = match &pipeline.source {
             PipelineSource::Realtime(stream_params) => {
-                let rows = sqlx::query(
-                    r#"
-SELECT * FROM pipeline 
-    WHERE source_type = $1 AND stream_org = $2 AND stream_name = $3 AND stream_type = $4
-    ORDER BY kind ASC, id ASC;
-                "#,
-                )
+                let rows = sqlx::query(&select_pipelines(
+                    "WHERE source_type = $1 AND stream_org = $2 AND stream_name = $3 AND stream_type = $4 ORDER BY kind ASC, id ASC",
+                ))
                 .bind("realtime")
                 .bind(stream_params.org_id.as_str())
                 .bind(stream_params.stream_name.as_str())
@@ -326,8 +336,8 @@ SELECT * FROM pipeline
 
     async fn list(&self) -> Result<super::DecodedPipelines> {
         let client = CLIENT_RO.clone();
-        let query = "SELECT * FROM pipeline ORDER BY id;";
-        match sqlx::query(query).fetch_all(&client).await {
+        let query = select_pipelines("ORDER BY id");
+        match sqlx::query(&query).fetch_all(&client).await {
             Ok(rows) => Ok(super::decode_all_rows(rows)),
             Err(e) => {
                 log::debug!("[SQLITE] list all pipelines error: {e}");
@@ -338,8 +348,8 @@ SELECT * FROM pipeline
 
     async fn list_by_org(&self, org: &str) -> Result<super::DecodedPipelines> {
         let client = CLIENT_RO.clone();
-        let query = "SELECT * FROM pipeline WHERE org = $1 ORDER BY id;";
-        match sqlx::query(query).bind(org).fetch_all(&client).await {
+        let query = select_pipelines("WHERE org = $1 ORDER BY id");
+        match sqlx::query(&query).bind(org).fetch_all(&client).await {
             Ok(rows) => Ok(super::decode_all_rows(rows)),
             Err(e) => {
                 log::error!("[SQLITE] list pipeline by org error: {e}");
@@ -360,10 +370,8 @@ SELECT * FROM pipeline
 
     async fn list_streams_with_pipeline(&self, org: &str) -> Result<Vec<Pipeline>> {
         let client = CLIENT_RO.clone();
-        let query = r#"
-SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 ORDER BY id;
-        "#;
-        match sqlx::query(query)
+        let query = select_pipelines("WHERE org = $1 AND source_type = $2 ORDER BY id");
+        match sqlx::query(&query)
             .bind(org)
             .bind("realtime")
             .fetch_all(&client)
@@ -381,7 +389,7 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 ORDER BY id;
         let client = CLIENT_RW.clone();
         let mut tx = client.begin().await?;
 
-        let pipeline = sqlx::query_as::<_, Pipeline>("SELECT * FROM pipeline WHERE id = $1;")
+        let pipeline = sqlx::query_as::<_, Pipeline>(&select_pipelines("WHERE id = $1"))
             .bind(pipeline_id)
             .fetch_one(&mut *tx)
             .await?;
@@ -400,14 +408,38 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 ORDER BY id;
         drop(client);
         Ok(pipeline)
     }
+
+    async fn list_refs(&self) -> Result<Vec<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::LIST_REFS).fetch_all(&client).await?)
+    }
+
+    async fn get_ref(&self, pipeline_id: &str) -> Result<Option<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::GET_REF)
+            .bind(pipeline_id)
+            .fetch_optional(&client)
+            .await?)
+    }
+}
+
+/// Named columns, not `*`: a reader prepared on a pre-migration schema re-prepares, not panics.
+fn select_pipelines(tail: &str) -> String {
+    format!(
+        "SELECT id, version, enabled, name, description, org, source_type, stream_org, \
+         stream_name, stream_type, derived_stream, kind, nodes, edges FROM pipeline {tail};"
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    use config::meta::{pipeline::PipelineKind, stream::StreamType};
 
     use super::*;
-    use crate::table::testing::{capture_error_logs, logged_errors_containing};
+    use crate::{
+        pipeline::PipelineRef,
+        table::testing::{capture_error_logs, logged_errors_containing},
+    };
 
     fn stream_node() -> json::Value {
         json::json!({"id": "in", "io_type": "input", "position": {"x": 0.0, "y": 0.0},
@@ -478,6 +510,140 @@ mod tests {
             .unwrap();
         }
         pool
+    }
+
+    /// A reader that loaded the schema before a migration added `kind`, as `cache_indices` does.
+    #[tokio::test]
+    async fn test_a_reader_older_than_the_kind_column_reads_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("meta.sqlite"))
+            .create_if_missing(true);
+        let pool = |opts| {
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect_with(opts)
+        };
+        let writer = pool(opts.clone()).await.unwrap();
+        let reader = pool(opts.read_only(true)).await.unwrap();
+        sqlx::query(
+            "CREATE TABLE pipeline (id TEXT PRIMARY KEY, version INT, enabled BOOLEAN, name TEXT,
+             description TEXT, org TEXT, source_type TEXT, stream_org TEXT, stream_name TEXT,
+             stream_type TEXT, derived_stream TEXT, nodes TEXT, edges TEXT);",
+        )
+        .execute(&writer)
+        .await
+        .unwrap();
+        sqlx::query("SELECT name FROM sqlite_master;")
+            .fetch_all(&reader)
+            .await
+            .unwrap();
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';")
+            .execute(&writer)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO pipeline VALUES ('p1', 1, true, 'p1', '', 'o', 'realtime', 'o', 's',
+             'logs', NULL, $1, '[]', 'evaluation');",
+        )
+        .bind(json::json!([stream_node()]).to_string())
+        .execute(&writer)
+        .await
+        .unwrap();
+
+        let read = sqlx::query_as::<_, Pipeline>(&select_pipelines("WHERE id = $1"))
+            .bind("p1")
+            .fetch_one(&reader)
+            .await;
+
+        let kind = read.map(|p| p.kind);
+        assert!(
+            matches!(kind, Ok(config::meta::pipeline::PipelineKind::Evaluation)),
+            "{kind:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_an_update_with_a_stale_version_writes_nothing() {
+        let pool = pool_with_unreadable_rows().await;
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let update = |version: i32, name: &'static str, expected: Option<i32>| {
+            sqlx::query(UPDATE_REALTIME)
+                .bind(version)
+                .bind(true)
+                .bind(name)
+                .bind("")
+                .bind("o")
+                .bind("realtime")
+                .bind("o")
+                .bind("s")
+                .bind("logs")
+                .bind("user")
+                .bind("[]")
+                .bind("[]")
+                .bind("p1_good")
+                .bind(expected)
+        };
+        let first = update(2, "first", Some(1)).execute(&pool).await.unwrap();
+        assert_eq!(first.rows_affected(), 1);
+        let stale = update(2, "second", Some(1)).execute(&pool).await.unwrap();
+        assert_eq!(
+            stale.rows_affected(),
+            0,
+            "a writer that read version 1 lost the race"
+        );
+        let forced = update(2, "forced", None).execute(&pool).await.unwrap();
+        assert_eq!(forced.rows_affected(), 1);
+        let name: String = sqlx::query_scalar("SELECT name FROM pipeline WHERE id = 'p1_good';")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name, "forced");
+    }
+
+    #[tokio::test]
+    async fn test_a_recreated_pipeline_is_not_overwritten_by_a_stale_extension() {
+        let pool = pool_with_unreadable_rows().await;
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT;")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM pipeline WHERE id = 'p1_good';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The Advisor recreates its pipeline under the same id with a fresh, random version.
+        sqlx::query("INSERT INTO pipeline (id, version, enabled, name, org, source_type, nodes, edges) VALUES ('p1_good', 7, true, 'recreated', 'o', 'realtime', '[]', '[]');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stale = sqlx::query(UPDATE_REALTIME)
+            .bind(2)
+            .bind(true)
+            .bind("stale extension")
+            .bind("")
+            .bind("o")
+            .bind("realtime")
+            .bind("o")
+            .bind("s")
+            .bind("logs")
+            .bind("user")
+            .bind("[]")
+            .bind("[]")
+            .bind("p1_good")
+            .bind(Some(1))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stale.rows_affected(), 0);
+        let name: String = sqlx::query_scalar("SELECT name FROM pipeline WHERE id = 'p1_good';")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name, "recreated");
     }
 
     #[tokio::test]
@@ -558,6 +724,82 @@ mod tests {
             missing,
             Err(Error::DbError(DbError::KeyNotExists(_)))
         ));
+    }
+
+    /// A readable user pipeline, one whose nodes do not decode, a disabled evaluation pipeline in
+    /// another org, and one with a kind this version does not know.
+    async fn pool_for_refs() -> sqlx::Pool<sqlx::Sqlite> {
+        let pool = pool_with_unreadable_rows().await;
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM pipeline WHERE id NOT IN ('p1_good', 'p4_junk');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, org, enabled, kind) in [
+            ("p5_eval", "other", false, "evaluation"),
+            ("p6_future", "o", true, "future_kind"),
+        ] {
+            sqlx::query(
+                "INSERT INTO pipeline VALUES ($1, 1, $2, $3, '', $4, 'realtime', $4, 's', 'logs',
+                 NULL, 'not json', '[]', $5);",
+            )
+            .bind(id)
+            .bind(enabled)
+            .bind(format!("{id}_name"))
+            .bind(org)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool
+    }
+
+    fn pipeline_ref(id: &str, org: &str, name: &str, enabled: bool, kind: &str) -> PipelineRef {
+        PipelineRef {
+            id: id.to_string(),
+            org: org.to_string(),
+            name: name.to_string(),
+            enabled,
+            kind: PipelineKind::from_column(kind),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_list_refs_reads_every_row_without_decoding_bodies() {
+        let pool = pool_for_refs().await;
+        let mut refs: Vec<PipelineRef> = sqlx::query_as(super::super::LIST_REFS)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        refs.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            refs,
+            [
+                pipeline_ref("p1_good", "o", "p1_good", true, "user"),
+                pipeline_ref("p4_junk", "o", "p4_junk", true, "user"),
+                pipeline_ref("p5_eval", "other", "p5_eval_name", false, "evaluation"),
+                pipeline_ref("p6_future", "o", "p6_future_name", true, "user"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_get_ref_finds_an_unreadable_row_and_misses_a_gone_one() {
+        let pool = pool_for_refs().await;
+        let fetch = |id: &'static str| {
+            sqlx::query_as::<_, PipelineRef>(super::super::GET_REF)
+                .bind(id)
+                .fetch_optional(&pool)
+        };
+        assert_eq!(
+            fetch("p4_junk").await.unwrap(),
+            Some(pipeline_ref("p4_junk", "o", "p4_junk", true, "user"))
+        );
+        assert_eq!(fetch("gone").await.unwrap(), None);
     }
 
     #[test]

@@ -26,6 +26,7 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::Error;
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use tokio::time::Instant;
 
 use super::{
@@ -48,29 +49,38 @@ pub struct TraceSearchContext {
     pub stream_name: String,
     pub user_id: String,
     pub trace_id: String,
+    /// Every search of one list, the follow-ups included, uses the cache as its request asked.
+    pub cache: CacheMode,
 }
 
 impl TraceSearchContext {
-    pub fn new(org_id: String, stream_name: String, user_id: String, trace_id: String) -> Self {
+    pub fn new(
+        org_id: String,
+        stream_name: String,
+        user_id: String,
+        trace_id: String,
+        cache: CacheMode,
+    ) -> Self {
         Self {
             org_id,
             stream_name,
             user_id,
             trace_id,
+            cache,
         }
     }
 
     pub async fn search(&self, request: &Request) -> Result<Response, Error> {
-        search_service::cache::search(
-            &self.trace_id,
-            &self.org_id,
-            StreamType::Traces,
-            Some(self.user_id.clone()),
-            request,
-            String::new(),
-            false,
-            None,
-            false,
+        search_service::search(
+            SearchInput::new(
+                &self.trace_id,
+                &self.org_id,
+                StreamType::Traces,
+                request.clone(),
+            )
+            .with_cache(self.cache)
+            .with_user_id(Some(self.user_id.as_str()))
+            .with_range_limit(RangeLimit::Skip),
         )
         .await
     }
@@ -199,11 +209,9 @@ pub fn build_llm_trace_query(
     };
 
     if validated.has_gen_ai {
-        // Same per-trace rule as Session Detail and Users: LLM calls, else the top-level agents.
+        // Same per-trace rule as Session Detail and Users: LLM calls, else the trace's agents.
         let usage =
             |column: &str| crate::traces::session::usage_rule(column, validated.has_operation_name);
-        let agent_parents =
-            crate::traces::session::agent_parents_join(&stream_ident, validated.layout(), None);
         let total_tokens_expr = if validated.has_total_tokens {
             format!(
                 "{} as gen_ai_usage_details_total",
@@ -227,7 +235,7 @@ pub fn build_llm_trace_query(
             array_agg(DISTINCT gen_ai_response_model) FILTER (WHERE gen_ai_response_model IS NOT NULL AND gen_ai_response_model != '') as gen_ai_response_models, \
             {first_msg_clause} as gen_ai_input_messages, \
             {extra_selects} \
-            FROM {stream_ident}{agent_parents}",
+            FROM {stream_ident}",
             validated.unpriced_selects()
         )
     } else {
@@ -261,10 +269,6 @@ pub fn build_trace_query(stream_name: &str, extra_selects: &str) -> String {
         FROM {}",
         quote_identifier(stream_name)
     )
-}
-
-pub fn build_partition_query(stream_name: &str) -> String {
-    format!("SELECT * FROM {}", quote_identifier(stream_name))
 }
 
 pub fn trace_id_list_sql(trace_ids: &[String]) -> String {
@@ -400,11 +404,10 @@ mod tests {
         let mut validated = schema_compat::ValidatedLlmSchema::fallback(true);
         validated.has_total_tokens = true;
         validated.has_operation_name = true;
-        validated.has_parent_span = true;
         let sql = build_llm_trace_query("default", &validated, "count(*) AS span_count");
         let llm_call = "(gen_ai_operation_name IS NULL OR gen_ai_operation_name IN \
                         ('chat', 'text_completion', 'generate_content', 'embeddings'))";
-        // Fall back to top-level agents so a nested agent is not counted twice.
+        // LLM-call usage, else the usage of the trace's agent spans.
         for (column, alias) in [
             ("gen_ai_usage_input_tokens", "gen_ai_usage_details_input"),
             ("gen_ai_usage_output_tokens", "gen_ai_usage_details_output"),
@@ -413,21 +416,13 @@ mod tests {
         ] {
             let expected = format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {llm_call} THEN {column} ELSE 0 END), 0), \
-                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' AND agent_parent_span IS NULL \
-                 THEN {column} END), 0) as {alias}"
+                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN {column} END), 0) \
+                 as {alias}"
             );
             assert!(sql.contains(&expected), "{sql}");
         }
-        // The plan appends its WHERE after the stream and its agent-parent join.
-        assert!(
-            sql.ends_with(
-                "FROM \"default\" LEFT JOIN (SELECT DISTINCT trace_id AS agent_parent_trace, \
-                 span_id AS agent_parent_span FROM \"default\" \
-                 WHERE gen_ai_operation_name = 'invoke_agent') AS agent_parents \
-                 ON trace_id = agent_parent_trace AND reference_parent_span_id = agent_parent_span"
-            ),
-            "{sql}"
-        );
+        // The plan appends its WHERE right after the stream.
+        assert!(sql.ends_with("FROM \"default\""), "{sql}");
     }
 
     #[test]
@@ -459,10 +454,6 @@ mod tests {
              max(duration) AS svc_duration FROM \"default\" WHERE trace_id IN ('a','b') \
              GROUP BY trace_id, service_name"
         );
-        assert_eq!(
-            build_partition_query("default"),
-            "SELECT * FROM \"default\""
-        );
     }
 
     #[test]
@@ -484,14 +475,6 @@ mod tests {
         assert!(
             sql.contains("WHERE trace_id IN ('a','x'') OR (''1''=''1') GROUP BY"),
             "{sql}"
-        );
-    }
-
-    #[test]
-    fn test_build_partition_query_escapes_quote_in_stream_name() {
-        assert_eq!(
-            build_partition_query("evil\" x"),
-            "SELECT * FROM \"evil\"\" x\""
         );
     }
 
@@ -623,7 +606,7 @@ mod tests {
             assert_eq!((request.query.from, request.query.size), (0, 2));
             assert_eq!((request.query.start_time, request.query.end_time), range);
             assert_eq!(request.timeout, 17);
-            assert!(!request.use_cache);
+            assert_eq!(plan.options.cache, CacheMode::Skip);
             assert_eq!(request.search_type, base.search_type);
             assert_eq!((base.query.from, base.query.size), (10, 25));
             assert_eq!((base.query.start_time, base.query.end_time), (100, 150));

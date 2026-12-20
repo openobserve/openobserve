@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use config::{
     INDEX_FIELD_NAME_FOR_ALL, get_config,
+    meta::inverted_index::is_alphanumeric,
     tantivy::{query::contains_query::ContainsQuery, tokenizer::o2_collect_search_tokens},
 };
 use datafusion::{
@@ -42,8 +43,8 @@ use tantivy::{
 
 use super::physical::{
     conjunction, create_like_expr_with_not_null, create_str_match_expr, disjunction,
-    get_physical_column_name, get_physical_value, get_scalar_value, is_alphanumeric,
-    is_physical_column, is_physical_value,
+    get_physical_column_name, get_physical_value, get_scalar_value, is_physical_column,
+    is_physical_value, like_contains_pattern,
 };
 use crate::datafusion::udf::{
     MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
@@ -380,7 +381,7 @@ impl Condition {
     }
 
     // get the fields use for search in datafusion(for add filter back logical)
-    pub fn get_schema_fields(&self, fst_fields: &[String]) -> HashSet<String> {
+    pub fn get_schema_fields(&self, fts_fields: &[String]) -> HashSet<String> {
         let mut fields = HashSet::new();
         match self {
             Condition::Equal(field, _)
@@ -391,14 +392,14 @@ impl Condition {
                 fields.insert(field.clone());
             }
             Condition::MatchAll(_) | Condition::FuzzyMatchAll(..) => {
-                fields.extend(fst_fields.iter().cloned());
+                fields.extend(fts_fields.iter().cloned());
             }
             Condition::All() => {}
             Condition::Or(items) | Condition::And(items) => {
-                fields.extend(items.iter().flat_map(|c| c.get_schema_fields(fst_fields)));
+                fields.extend(items.iter().flat_map(|c| c.get_schema_fields(fts_fields)));
             }
             Condition::Not(condition) => {
-                fields.extend(condition.get_schema_fields(fst_fields));
+                fields.extend(condition.get_schema_fields(fts_fields));
             }
         }
         fields
@@ -407,7 +408,7 @@ impl Condition {
     pub fn to_physical_expr(
         &self,
         schema: &arrow_schema::Schema,
-        fst_fields: &[String],
+        fts_fields: &[String],
     ) -> Result<Arc<dyn PhysicalExpr>, anyhow::Error> {
         let cfg = get_config();
         match self {
@@ -446,23 +447,20 @@ impl Condition {
                     .trim_start_matches('*') // contains
                     .trim_end_matches('*') // prefix or contains
                     .to_string();
+                let pattern = like_contains_pattern(&value);
                 let term = if cfg.common.utf8_view_enabled {
-                    Arc::new(Literal::new(ScalarValue::Utf8View(Some(format!(
-                        "%{value}%"
-                    )))))
+                    Arc::new(Literal::new(ScalarValue::Utf8View(Some(pattern.clone()))))
                 } else {
-                    Arc::new(Literal::new(ScalarValue::Utf8(Some(format!("%{value}%")))))
+                    Arc::new(Literal::new(ScalarValue::Utf8(Some(pattern.clone()))))
                 };
                 let mut expr_list: Vec<Arc<dyn PhysicalExpr>> =
-                    Vec::with_capacity(fst_fields.len());
-                for field in fst_fields.iter() {
+                    Vec::with_capacity(fts_fields.len());
+                for field in fts_fields.iter() {
                     let term = if !cfg.common.utf8_view_enabled
                         && let Some((_idx, schema_field)) = schema.column_with_name(field)
                         && schema_field.data_type() == &DataType::LargeUtf8
                     {
-                        Arc::new(Literal::new(ScalarValue::LargeUtf8(Some(format!(
-                            "%{value}%"
-                        )))))
+                        Arc::new(Literal::new(ScalarValue::LargeUtf8(Some(pattern.clone()))))
                     } else {
                         term.clone()
                     };
@@ -484,8 +482,8 @@ impl Condition {
                 };
                 let distance = Arc::new(Literal::new(ScalarValue::Int64(Some(*distance as i64))));
                 let mut expr_list: Vec<Arc<dyn PhysicalExpr>> =
-                    Vec::with_capacity(fst_fields.len());
-                for field in fst_fields.iter() {
+                    Vec::with_capacity(fts_fields.len());
+                for field in fts_fields.iter() {
                     let term = if !cfg.common.utf8_view_enabled
                         && let Some((_idx, schema_field)) = schema.column_with_name(field)
                         && schema_field.data_type() == &DataType::LargeUtf8
@@ -522,19 +520,19 @@ impl Condition {
             Condition::Or(items) => {
                 let exprs = items
                     .iter()
-                    .map(|c| c.to_physical_expr(schema, fst_fields))
+                    .map(|c| c.to_physical_expr(schema, fts_fields))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(disjunction(exprs))
             }
             Condition::And(items) => {
                 let exprs = items
                     .iter()
-                    .map(|c| c.to_physical_expr(schema, fst_fields))
+                    .map(|c| c.to_physical_expr(schema, fts_fields))
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(conjunction(exprs))
             }
             Condition::Not(condition) => {
-                let expr = condition.to_physical_expr(schema, fst_fields)?;
+                let expr = condition.to_physical_expr(schema, fts_fields)?;
                 Ok(Arc::new(NotExpr::new(expr)))
             }
         }
@@ -553,6 +551,40 @@ impl Condition {
                 items.iter().all(|c| c.can_remove_filter())
             }
             Condition::Not(condition) => condition.can_remove_filter(),
+        }
+    }
+
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`,
+    /// so `<>`, NOT IN, empty-string matches and NULL-able negations also match NULL rows.
+    pub fn is_exact(&self) -> bool {
+        match self {
+            Condition::NotEqual(..) | Condition::In(_, _, true) => false,
+            // SQL drops a negated NULL, while the index keeps every row the inner query misses
+            Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
+            Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
+            Condition::In(_, values, false) => values.iter().all(|value| !value.is_empty()),
+            Condition::MatchAll(_)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. }
+            | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
+        }
+    }
+
+    /// Whether the SQL filter never yields NULL; match_all guards each field with IS NOT NULL.
+    fn is_never_null(&self) -> bool {
+        match self {
+            Condition::MatchAll(_) | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().all(Condition::is_never_null)
+            }
+            Condition::Not(condition) => condition.is_never_null(),
+            Condition::Equal(..)
+            | Condition::NotEqual(..)
+            | Condition::StrMatch(..)
+            | Condition::In(..)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. } => false,
         }
     }
 }
@@ -778,7 +810,7 @@ mod tests {
         let field_a = schema.get_field("A").unwrap();
         let field_b = schema.get_field("B").unwrap();
 
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -799,7 +831,7 @@ mod tests {
         let schema = build_tantivy_schema(&["A"]);
         let field_a = schema.get_field("A").unwrap();
 
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -819,7 +851,7 @@ mod tests {
         // Schema has no matching fields for any condition.
         // Should return an error so the caller falls back to parquet scan.
         let schema = build_tantivy_schema(&["other_field"]);
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("A".into(), "a".into()));
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
@@ -834,7 +866,7 @@ mod tests {
     fn test_to_tantivy_query_single_condition_missing_field() {
         // Single condition whose field is missing — should return an error.
         let schema = build_tantivy_schema(&["A"]);
-        let mut cond = IndexCondition::new();
+        let mut cond = IndexCondition::new(Vec::new());
         cond.add_condition(Condition::Equal("B".into(), "b".into()));
 
         let result = cond.to_tantivy_query("test", schema, None);
@@ -845,7 +877,6 @@ mod tests {
     }
 
     fn deep_or_chain(terms: usize) -> Arc<dyn PhysicalExpr> {
-        use datafusion::physical_expr::expressions::{Column, Literal};
         let leaf = |i: usize| -> Arc<dyn PhysicalExpr> {
             Arc::new(BinaryExpr::new(
                 Arc::new(Column::new("field1", 0)),
@@ -875,7 +906,6 @@ mod tests {
 
     #[test]
     fn test_from_physical_expr_keeps_mixed_operator_nesting() {
-        use datafusion::physical_expr::expressions::{Column, Literal};
         let eq = |v: &str| -> Arc<dyn PhysicalExpr> {
             Arc::new(BinaryExpr::new(
                 Arc::new(Column::new("field1", 0)),
@@ -1003,6 +1033,7 @@ mod tests {
                 condition,
                 Condition::Equal("service".to_string(), "billing".to_string()),
             ],
+            ..Default::default()
         };
         let (_, has_skipped) = index_condition
             .to_tantivy_query("trace", index.schema(), None)
@@ -1017,5 +1048,39 @@ mod tests {
         assert!(condition.to_physical_expr(&schema, &[]).is_err());
         let nested = Condition::Or(vec![condition]);
         assert!(nested.to_physical_expr(&schema, &[]).is_err());
+    }
+
+    #[test]
+    fn test_index_condition_keeps_filter_when_null_can_match() {
+        let eq = |value: &str| Condition::Equal("service".to_string(), value.to_string());
+        let match_all = || Condition::MatchAll("error".to_string());
+        let cases = [
+            (eq("auth"), true),
+            (eq(""), false),
+            (
+                Condition::NotEqual("service".to_string(), "auth".to_string()),
+                false,
+            ),
+            (
+                Condition::In("service".to_string(), vec!["auth".to_string()], true),
+                false,
+            ),
+            (Condition::Not(Box::new(match_all())), true),
+            (
+                Condition::Not(Box::new(Condition::Or(vec![match_all(), eq("auth")]))),
+                false,
+            ),
+        ];
+        for (condition, expected) in cases {
+            let index_condition = IndexCondition {
+                conditions: vec![condition],
+                ..Default::default()
+            };
+            assert_eq!(
+                index_condition.can_remove_filter(),
+                expected,
+                "{index_condition:?}"
+            );
+        }
     }
 }

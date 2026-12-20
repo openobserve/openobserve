@@ -88,6 +88,7 @@ const edge = (source: string, target: string, total: number, directed = true): M
   target,
   directed,
   total,
+  failed: 0,
   waypoints: [],
 });
 
@@ -99,9 +100,13 @@ describe("DependencyMap", () => {
   let wrapper: VueWrapper<any>;
 
   // A tick for the pills to reach the label layer once the map has drawn it.
-  const mountMap = async (nodes: MapNode[], edges: MapEdge[]) => {
+  const mountMap = async (
+    nodes: MapNode[],
+    edges: MapEdge[],
+    extra: Record<string, unknown> = {},
+  ) => {
     wrapper = mount(DependencyMap, {
-      props: { nodes, edges, selectedEdgeId: null, label: raw("Map") },
+      props: { nodes, edges, selectedEdgeId: null, label: raw("Map"), ...extra },
       global: { plugins: [i18n] },
     });
     await flushPromises();
@@ -237,6 +242,51 @@ describe("DependencyMap", () => {
     });
     expect(baseEdge("a-b").props("style").strokeDasharray).toBeUndefined();
     expect(baseEdge("b-c").props("style").strokeWidth).toBe(2);
+  });
+
+  it("draws an edge with failed attempts dashed in the negative colour, arrow included", async () => {
+    await mountMap(
+      [node("a", 0), node("b", 340), node("c", 680)],
+      [{ ...edge("a", "b", 1000), failed: 3 }, edge("b", "c", 1000)],
+    );
+    expect(baseEdge("a-b").props("style")).toMatchObject({
+      stroke: "var(--color-status-negative)",
+      strokeDasharray: "0.375rem 0.25rem",
+    });
+    expect(baseEdge("b-c").props("style").strokeDasharray).toBeUndefined();
+    const sent = flow()
+      .props("edges")
+      .find((e: any) => e.id === "a-b");
+    expect(sent.markerEnd.color).toBe("var(--color-status-negative)");
+    expect(sent.data.failed).toBe(true);
+  });
+
+  it("gives a failure-only edge the thinnest line and the label the view supplies", async () => {
+    await mountMap(
+      [node("a", 0), node("b", 340)],
+      [{ ...edge("a", "b", 0), failed: 4, label: "4 failed" }],
+    );
+    expect(baseEdge("a-b").props("style").strokeWidth).toBe(1.5);
+    await wrapper.setProps({ selectedEdgeId: "a-b" });
+    const failedPill = wrapper.find('[data-test="dependency-map-pill-failed"]');
+    expect(failedPill.text()).toBe("4 failed");
+    expect(failedPill.classes()).toContain("text-status-negative");
+    expect(pill("a-b").exists()).toBe(false);
+  });
+
+  it("draws a dashed legend item as two dots", async () => {
+    await mountMap([node("a", 0)], [], {
+      legend: [
+        { label: "shop", color: "var(--color-chart-series-1)" },
+        { label: "Failed connections", color: "var(--color-status-negative)", dashed: true },
+      ],
+    });
+    const items = wrapper.findAll('[data-test="dependency-map-legend"] li');
+    expect(items[0].findAll("span")).toHaveLength(1);
+    const dots = items[1].findAll("span span");
+    expect(dots).toHaveLength(2);
+    expect(dots[0].attributes("style")).toContain("var(--color-status-negative)");
+    expect(items[1].text()).toBe("Failed connections");
   });
 
   it("labels only a hovered hub's busiest edges", async () => {
@@ -404,5 +454,28 @@ describe("DependencyMap", () => {
     await flow().vm.$emit("edge-click", { edge: { id: "a-net" } });
     expect(wrapper.emitted("open")).toEqual([["a"]]);
     expect(wrapper.emitted("select")).toEqual([["a-net"]]);
+  });
+
+  describe("full screen button", () => {
+    const button = () => wrapper.find('[data-test="dependency-map-fullscreen"]');
+
+    it("is hidden unless the caller opts in", async () => {
+      await mountMap([node("a", 0)], []);
+      expect(button().exists()).toBe(false);
+    });
+
+    it("renders and emits toggleFullscreen on click", async () => {
+      await mountMap([node("a", 0)], [], { fullscreenable: true });
+      expect(button().exists()).toBe(true);
+      await button().trigger("click");
+      expect(wrapper.emitted("toggleFullscreen")).toHaveLength(1);
+    });
+
+    it("switches its label with the fullscreen prop", async () => {
+      await mountMap([node("a", 0)], [], { fullscreenable: true });
+      expect(button().attributes("aria-label")).toBe("Go Full Screen");
+      await wrapper.setProps({ fullscreen: true });
+      expect(button().attributes("aria-label")).toBe("Exit full screen");
+    });
   });
 });

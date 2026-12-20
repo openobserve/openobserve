@@ -19,12 +19,18 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::{meta::user::UserRole, utils::rand::generate_random_string};
+use config::{
+    meta::{
+        audit::{ChangeAction, ObjectType},
+        user::UserRole,
+    },
+    utils::rand::generate_random_string,
+};
 use hashbrown::HashMap;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::{auth::try_check_permissions, authz::unavailable::require_permission};
 
 use crate::{
     common::meta::{
@@ -47,6 +53,13 @@ enum UpdateServiceAccountVariants {
 }
 
 config::any_of_schema!(UpdateServiceAccountAnswer, UpdateServiceAccountVariants);
+
+#[derive(Debug, PartialEq)]
+enum SaTarget {
+    Updatable,
+    System,
+    NotServiceAccount,
+}
 
 /// ListServiceAccounts
 
@@ -72,6 +85,8 @@ config::any_of_schema!(UpdateServiceAccountAnswer, UpdateServiceAccountVariants)
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Service Accounts", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List service accounts",
             "category": "users",
             "summary_fields": ["email", "role", "first_name", "last_name"]
@@ -101,7 +116,7 @@ pub async fn list(Path(org_id): Path<String>, Headers(user_email): Headers<UserE
                 _user_list_from_rbac = user_list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -209,6 +224,9 @@ pub async fn save(
     request_body(content = inline(UpdateServiceAccountRequest), description = "Service Account data", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = UpdateServiceAccountAnswer),
+        (status = 403, description = "Service accounts disabled, or a system service account", content_type = "application/json", body = MetaHttpResponse),
+        (status = 404, description = "Not a service account of this organization", content_type = "application/json", body = MetaHttpResponse),
+        (status = 500, description = "Failed to read the target account", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Service Accounts", "operation": "update"})),
@@ -228,15 +246,21 @@ pub async fn update(
 
     let email_id = email_id.trim().to_string();
 
-    // Check if this is a system service account - prefer role-based check over email pattern
-    // matching
-    if let Ok(user_record) = db::org_users::get(&org_id, &email_id).await {
-        if user_record.role == UserRole::SreAgent {
+    let user_record = match db::org_users::get_optional(&org_id, &email_id).await {
+        Ok(record) => record,
+        Err(e) => return MetaHttpResponse::internal_error(e),
+    };
+    match service_account_target(
+        user_record.as_ref().map(|record| &record.role),
+        openobserve_core::organization::is_system_service_account(&email_id),
+    ) {
+        SaTarget::Updatable => {}
+        SaTarget::System => {
             return MetaHttpResponse::forbidden("System service accounts cannot be modified");
         }
-    } else if openobserve_core::organization::is_system_service_account(&email_id) {
-        // Fall back to email pattern matching if user record is not found
-        return MetaHttpResponse::forbidden("System service accounts cannot be modified");
+        SaTarget::NotServiceAccount => {
+            return MetaHttpResponse::not_found("Service account not found");
+        }
     }
 
     let rotate_token = match query.get("rotateToken") {
@@ -412,20 +436,22 @@ pub async fn delete_bulk(
 
     #[cfg(feature = "enterprise")]
     for email in &req.ids {
-        if !check_permissions(
-            email,
-            &org_id,
-            &initiator_id,
-            "service_accounts",
-            "DELETE",
-            None,
-            false,
-            false,
-            true,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                email,
+                &org_id,
+                &initiator_id,
+                "service_accounts",
+                "DELETE",
+                None,
+                false,
+                false,
+                true,
+            )
+            .await,
+            "Unauthorized Access",
+        ) {
+            return res;
         }
     }
 
@@ -487,9 +513,52 @@ pub async fn delete_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::ServiceAccount, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
+}
+
+/// Decides whether the update target is an editable service account. [pure]
+fn service_account_target(role: Option<&UserRole>, is_system_email: bool) -> SaTarget {
+    match role {
+        Some(UserRole::ServiceAccount) => SaTarget::Updatable,
+        Some(UserRole::SreAgent) => SaTarget::System,
+        Some(
+            UserRole::Root | UserRole::Admin | UserRole::Editor | UserRole::Viewer | UserRole::User,
+        ) => SaTarget::NotServiceAccount,
+        None if is_system_email => SaTarget::System,
+        None => SaTarget::NotServiceAccount,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_service_account_target() {
+        let cases = [
+            (Some(UserRole::Root), false, SaTarget::NotServiceAccount),
+            (Some(UserRole::Admin), false, SaTarget::NotServiceAccount),
+            (Some(UserRole::Editor), false, SaTarget::NotServiceAccount),
+            (Some(UserRole::Viewer), false, SaTarget::NotServiceAccount),
+            (Some(UserRole::User), false, SaTarget::NotServiceAccount),
+            (Some(UserRole::ServiceAccount), false, SaTarget::Updatable),
+            (Some(UserRole::SreAgent), false, SaTarget::System),
+            (None, true, SaTarget::System),
+            (None, false, SaTarget::NotServiceAccount),
+        ];
+        for (role, is_system_email, expected) in cases {
+            assert_eq!(
+                service_account_target(role.as_ref(), is_system_email),
+                expected,
+                "role {role:?}, system email {is_system_email}"
+            );
+        }
+    }
 }

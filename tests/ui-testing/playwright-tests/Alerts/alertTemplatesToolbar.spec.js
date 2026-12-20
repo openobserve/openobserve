@@ -6,9 +6,8 @@ const {
 const testLogger = require("../utils/test-logger.js");
 const PageManager = require("../../pages/page-manager.js");
 
-// o2-enterprise#3429: the Applies to filter took the whole toolbar row, so the
-// search box had zero width. The filter now uses the sm field width (12.5rem).
-const FILTER_WIDTH_PX = 200;
+// o2-enterprise#3429: a toolbar control once took the whole row and left the
+// search box with zero width.
 const WIDTHS = [
   { width: 390, height: 844, minSearch: 150 },
   { width: 1280, height: 800, minSearch: 200 },
@@ -29,23 +28,20 @@ test.describe("Alert Templates toolbar layout", () => {
 
   for (const vp of WIDTHS) {
     test(
-      `shows a usable search box next to a fixed-width filter at ${vp.width}px`,
+      `shows a usable search box at ${vp.width}px`,
       { tag: ["@templates-toolbar", "@all"] },
       async ({ page }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await pm.alertTemplatesPage.navigateToTemplates();
         await pm.alertTemplatesPage.waitForTemplateListReady();
 
-        const { filter, search, refresh } = await pm.alertTemplatesPage.getToolbarBoxes();
-        testLogger.info("Toolbar boxes", { width: vp.width, filter, search, refresh });
+        const { search, refresh } = await pm.alertTemplatesPage.getToolbarBoxes();
+        testLogger.info("Toolbar boxes", { width: vp.width, search, refresh });
 
-        expect(filter).not.toBeNull();
         expect(search).not.toBeNull();
-        expect(Math.abs(filter.width - FILTER_WIDTH_PX)).toBeLessThanOrEqual(1);
         expect(search.width).toBeGreaterThanOrEqual(vp.minSearch);
         expect(search.x).toBeGreaterThanOrEqual(0);
         expect(search.x + search.width).toBeLessThanOrEqual(vp.width);
-        expect(overlaps(search, filter)).toBe(false);
         if (refresh) expect(overlaps(search, refresh)).toBe(false);
       },
     );

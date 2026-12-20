@@ -22,8 +22,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::Engine;
-#[cfg(feature = "enterprise")]
-use common::meta::user::AuthTokensExt;
 use common::meta::user::{AuthTokens, UserOrgRole};
 use config::{
     meta::{feature::Feature, user::UserRole},
@@ -34,14 +32,16 @@ use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 #[cfg(feature = "enterprise")]
 use {
-    crate::users::get_user, db::user::is_root_user, jsonwebtoken::TokenData,
-    o2_dex::service::auth::get_dex_jwks, o2_openfga::meta::mapping::OFGA_MODELS, serde_json::Value,
-    std::str::FromStr,
+    crate::users::get_user,
+    db::user::is_root_user,
+    o2_enterprise::enterprise::support_session::{SUPPORT_SESSION_PREFIX, live_root_session},
+    o2_openfga::meta::mapping::OFGA_MODELS,
 };
 
 pub const V2_API_PREFIX: &str = "v2";
 /// Modules routed as `/v2/{org_id}/{module}`; any other path names its org in the first segment.
-pub const V2_ORG_MODULES: [&str; 11] = [
+pub const V2_ORG_MODULES: [&str; 13] = [
+    "ai",
     "alerts",
     "alert_leases",
     "folders",
@@ -53,8 +53,11 @@ pub const V2_ORG_MODULES: [&str; 11] = [
     "alert_calibration",
     "fleets",
     "autoobserve",
+    "autoresolve",
 ];
 pub const SESSION_AUTH_MARKER: &str = "Session::";
+/// The assistant forwards a native session as `Bearer o2sess_<id>`: o2-ai rewrites other schemes.
+pub const NATIVE_SESSION_BEARER_PREFIX: &str = "o2sess_";
 const PASSWORD_HASH_CACHE_CAPACITY: NonZeroUsize = NonZeroUsize::new(10_000).unwrap();
 
 // Every login attempt inserts, so it must stay bounded, and it must never key by the plaintext.
@@ -63,24 +66,32 @@ static PASSWORD_HASH: LazyLock<Mutex<LruCache<String, String>>> =
 
 #[cfg(feature = "enterprise")]
 pub async fn get_user_email_from_auth_str(auth_str: &str) -> Option<String> {
-    if auth_str.starts_with("Basic") {
+    if let Some((_, email)) = native_session(auth_str) {
+        Some(email.to_string())
+    } else if let Some(root) = support_session_root(auth_str) {
+        Some(root)
+    } else if auth_str.starts_with("Basic") {
         let decoded = config::utils::base64::decode(auth_str.strip_prefix("Basic")?.trim()).ok()?;
         get_user_details(decoded).map(|value| value.0)
     } else if auth_str.starts_with("Bearer") {
         common::utils::jwt::get_user_name_from_token(auth_str).await
-    } else if auth_str.starts_with("{\"auth_ext\":") {
-        let auth_tokens: AuthTokensExt =
-            config::utils::json::from_str(auth_str).unwrap_or_default();
-        if auth_tokens.has_expired() {
-            return None;
-        }
-        let decoded =
-            config::utils::base64::decode(auth_tokens.auth_ext.strip_prefix("auth_ext")?.trim())
-                .ok()?;
-        get_user_details(decoded).map(|value| value.0)
     } else {
         None
     }
+}
+
+/// The user a credential the server verified names: a native session or a valid Dex token. A
+/// Basic credential is not checked here, so it names nobody.
+#[cfg(any(feature = "enterprise", test))]
+pub async fn verified_user_email_from_auth_str(auth_str: &str) -> Option<String> {
+    if let Some((_, email)) = native_session(auth_str) {
+        return Some(email.to_string());
+    }
+    #[cfg(feature = "enterprise")]
+    if auth_str.starts_with("Bearer") {
+        return common::utils::jwt::get_user_name_from_token(auth_str).await;
+    }
+    None
 }
 
 pub fn get_user_details(decoded: impl AsRef<[u8]>) -> Option<(String, String)> {
@@ -107,6 +118,35 @@ pub fn is_license_path_without_org(path_columns: &[&str]) -> bool {
 /// The path as the router matched it, below the mount prefixes axum has already stripped.
 pub fn routed_path(uri_path: &str) -> &str {
     uri_path.strip_prefix('/').unwrap_or(uri_path)
+}
+
+/// `{org}/mcp` itself, the one route an MCP token reaches without a loopback marker.
+pub fn is_mcp_endpoint(path: &str) -> bool {
+    let mut columns = path.trim_end_matches('/').split('/');
+    matches!(
+        (columns.next(), columns.next(), columns.next()),
+        (Some(org), Some("mcp"), None) if !org.is_empty()
+    )
+}
+
+/// Whether the `Authorization` header is the credential the auth layer checked as `checked`;
+/// MCP sends it again on each tool's loopback call. No header sends nothing again.
+pub fn header_is_checked(headers: &HeaderMap, checked: &str) -> bool {
+    let Some(sent) = headers.get("Authorization").and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    if sent == checked {
+        return true;
+    }
+    // A session reference is checked as its resolved form; the loopback resolves it again.
+    let session = sent.strip_prefix("session ").or_else(|| {
+        sent.strip_prefix("Bearer ")?
+            .strip_prefix(NATIVE_SESSION_BEARER_PREFIX)
+    });
+    let resolved = checked
+        .strip_prefix(SESSION_AUTH_MARKER)
+        .and_then(|rest| rest.split_once("::"));
+    matches!((session, resolved), (Some(sent), Some((id, _))) if sent == id)
 }
 
 /// Resolves the effective permission method for write requests (PUT/DELETE/PATCH).
@@ -142,7 +182,6 @@ pub use config::utils::str::{
     is_valid_email,
 };
 
-#[cfg(feature = "enterprise")]
 pub fn is_ofga_object_visible(
     org_id: &str,
     object_type: &str,
@@ -229,7 +268,12 @@ pub struct UserEmail {
 /// A per-object GET check, taken as a trait so tests can stand in for OpenFGA.
 #[cfg(feature = "enterprise")]
 pub trait ReadCheck {
-    fn can_read(&self, resource: &str, object_id: &str) -> impl Future<Output = bool> + Send;
+    /// An OpenFGA outage is `Err`, kept apart from a deny.
+    fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> impl Future<Output = Result<bool, crate::authz::unavailable::AuthzUnavailable>> + Send;
 }
 
 /// One user's reads in one org, checked as the `GET /{org}/{resource}/{id}` routes check them.
@@ -241,8 +285,12 @@ pub struct UserReads<'a> {
 
 #[cfg(feature = "enterprise")]
 impl ReadCheck for UserReads<'_> {
-    async fn can_read(&self, resource: &str, object_id: &str) -> bool {
-        check_permissions(
+    async fn try_can_read(
+        &self,
+        resource: &str,
+        object_id: &str,
+    ) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+        try_check_permissions(
             object_id,
             self.org_id,
             self.user_id,
@@ -393,6 +441,11 @@ where
         if common::meta::ingestion_routes::is_opamp(path) {
             return opamp_extractor(&parts.headers, &method, &org_id, &folder);
         }
+        if is_mcp_endpoint(path) && crate::mcp_oauth::o2_oauth_on() {
+            let resolved =
+                rp::resolve_permission_without_folder(&path_columns, &method, &org_id, "", None);
+            return mcp_extractor(&parts.headers, resolved).await;
+        }
 
         // Only a matched ingestion route takes the stream-level bypass, never a look-alike path.
         let route = parts
@@ -448,7 +501,7 @@ where
             None => {
                 // Route not yet in ROUTE_PERMISSIONS table.
                 // Root users bypass in check_permissions; non-root users are denied
-                // via is_allowed with empty method/o2_type/org_id.
+                // via try_is_allowed with empty method/o2_type/org_id.
                 log::warn!(
                     "route missing from ROUTE_PERMISSIONS: {method} {path} — non-root users will be denied"
                 );
@@ -512,26 +565,7 @@ where
 
     #[cfg(not(feature = "enterprise"))]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let cookies = extract_cookies_from_headers(&parts.headers);
-        let auth_str = if let Some(cookie) = cookies.get("auth_tokens") {
-            let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-            let auth_tokens: AuthTokens =
-                json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
-            let access_token = auth_tokens.access_token;
-            if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
-                access_token
-            } else {
-                format!("Bearer {access_token}")
-            }
-        } else if let Some(auth_header) = parts.headers.get("Authorization") {
-            if let Ok(auth_str) = auth_header.to_str() {
-                reject_forged_session_marker(auth_str.to_owned())
-            } else {
-                "".to_string()
-            }
-        } else {
-            "".to_string()
-        };
+        let auth_str = extract_auth_str_from_headers(&parts.headers).await;
 
         // if let Some(auth_header) = parts.headers.get("Authorization") {
         if !auth_str.is_empty() {
@@ -550,6 +584,26 @@ where
         }
 
         Err(AuthExtractorRejection::unauthorized("Unauthorized Access"))
+    }
+}
+
+/// Why a request cannot reach the assistant as its own user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiCallerRefusal {
+    /// An assumed service-account session, which the assistant's callbacks cannot carry back.
+    ServiceAccount,
+    /// The router named no verified user.
+    NoUser,
+}
+
+impl AiCallerRefusal {
+    pub fn message(self) -> &'static str {
+        match self {
+            AiCallerRefusal::ServiceAccount => {
+                "Autobot isn't available while you're acting as a service account."
+            }
+            AiCallerRefusal::NoUser => "Sign in again to use Autobot.",
+        }
     }
 }
 
@@ -607,6 +661,61 @@ fn opamp_extractor(
     })
 }
 
+/// §8: on `/{org}/mcp` with MCP OAuth on, only an `Authorization` header counts: Basic, any
+/// bearer, or the assistant's forwarded native session. Cookies and session forms never do.
+#[cfg(feature = "enterprise")]
+async fn mcp_extractor(
+    headers: &HeaderMap,
+    resolved: Option<o2_openfga::meta::route_permissions::ResolvedRoute>,
+) -> Result<AuthExtractor, AuthExtractorRejection> {
+    let header = headers.get("Authorization").and_then(|v| v.to_str().ok());
+    // A browser never attaches this header on its own, so it is no cross-site credential.
+    let auth = match header {
+        Some(v) if v.starts_with("Bearer ") => match forwarded_native_session(v).await {
+            Some(resolved) => Some(resolved).filter(|resolved| !resolved.is_empty()),
+            None => Some(v.to_owned()),
+        },
+        Some(v) if v.starts_with("Basic ") => Some(v.to_owned()),
+        _ => None,
+    };
+    let (Some(auth), Some(resolved)) = (auth, resolved) else {
+        return Err(AuthExtractorRejection::unauthorized("Unauthorized Access"));
+    };
+    Ok(AuthExtractor {
+        auth,
+        method: resolved.method,
+        o2_type: resolved.o2_type,
+        org_id: resolved.org_id,
+        bypass_check: resolved.bypass_check,
+        parent_id: resolved.parent_id,
+        use_all_org: resolved.use_all_org,
+        use_self_context: resolved.use_self_context,
+        use_self_parent: resolved.use_self_parent,
+        feature: resolved.feature,
+    })
+}
+
+/// What a forwarded `Bearer o2sess_<id>` resolves to: its native session, or empty for a Dex,
+/// assumed or ended one; `None` for any other credential.
+async fn forwarded_native_session(auth_str: &str) -> Option<String> {
+    let session_key = auth_str
+        .strip_prefix("Bearer ")?
+        .strip_prefix(NATIVE_SESSION_BEARER_PREFIX)?;
+    let resolved = resolve_session(session_key).await;
+    Some(if native_session(&resolved).is_some() {
+        resolved
+    } else {
+        String::new()
+    })
+}
+
+fn auth_tokens_access_token(cookie: &str) -> String {
+    let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
+    let auth_tokens: AuthTokens =
+        json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
+    auth_tokens.access_token
+}
+
 fn extract_cookies_from_headers(headers: &HeaderMap) -> HashMap<&str, &str> {
     // Check cookies
     let cookies = headers
@@ -626,136 +735,129 @@ fn extract_cookies_from_headers(headers: &HeaderMap) -> HashMap<&str, &str> {
     cookie_map
 }
 
-#[cfg(feature = "enterprise")]
 pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
     let cookies = extract_cookies_from_headers(headers);
     if let Some(cookie) = cookies.get("auth_tokens") {
-        let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-        let auth_tokens: AuthTokens =
-            json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
-        let access_token = auth_tokens.access_token;
+        let access_token = auth_tokens_access_token(cookie);
         if access_token.is_empty() {
-            // If cookie was set but access token is still empty
-            // we check auth_ext cookie to get the token.
-            cookies
-                .get("auth_ext")
-                .map(|cookie| {
-                    let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-                    reject_forged_session_marker(
-                        std::str::from_utf8(&val).unwrap_or_default().to_string(),
-                    )
-                })
-                .unwrap_or_default()
+            String::new()
         } else if access_token.starts_with("Basic") || access_token.starts_with("Bearer") {
             access_token
         } else if let Some(session_key) = access_token.strip_prefix("session ") {
-            let session_key = session_key.to_string();
-            match crate::db::session::get(&session_key).await {
-                Ok(token) => {
-                    log::debug!("Session '{}' resolved to token", session_key);
-                    // Check if token already has auth prefix
-                    if token.starts_with("Basic ") || token.starts_with("Bearer ") {
-                        // Add session marker prefix to bypass allow_static_token check
-                        // Format: "Session::<session_id>::<actual_token>"
-                        format!("Session::{}::{}", session_key, token)
-                    } else {
-                        // Plain JWT token from Dex/OAuth, needs Bearer prefix
-                        format!("Bearer {}", token)
-                    }
-                }
-                Err(e) => {
-                    log::error!("Failed to resolve session '{}': {}", session_key, e);
-                    access_token
-                }
-            }
+            resolve_session(session_key).await
         } else {
             format!("Bearer {access_token}")
         }
-    } else if let Some(cookie) = cookies.get("auth_ext") {
-        let val = config::utils::base64::decode_raw(cookie).unwrap_or_default();
-        reject_forged_session_marker(std::str::from_utf8(&val).unwrap_or_default().to_string())
     } else if let Some(auth_header) = headers.get("Authorization") {
-        if let Ok(auth_str) = auth_header.to_str() {
-            // Log auth type without exposing sensitive tokens
-            let auth_type = if auth_str.starts_with("Basic ") {
-                "Basic"
-            } else if auth_str.starts_with("Bearer ") {
-                "Bearer"
-            } else if auth_str.starts_with("session ") {
-                "session"
-            } else {
-                "Other"
-            };
-            log::debug!(
-                "Authorization header (extract_auth_str_from_parts): type='{}', len={}",
-                auth_type,
-                auth_str.len()
-            );
-            // Handle session tokens from Authorization header
-            if auth_str.starts_with("session ") {
-                let session_key = auth_str.strip_prefix("session ").unwrap().to_string();
-                match crate::db::session::get(&session_key).await {
-                    Ok(token) => {
-                        log::debug!("Session '{}' resolved to token from header", session_key);
-                        // Check if token already has auth prefix
-                        if token.starts_with("Basic ") || token.starts_with("Bearer ") {
-                            // Add session marker prefix to bypass allow_static_token check
-                            // Format: "Session::<session_id>::<actual_token>"
-                            format!("Session::{}::{}", session_key, token)
-                        } else {
-                            // Plain JWT token from Dex/OAuth, needs Bearer prefix
-                            format!("Bearer {}", token)
-                        }
-                    }
-                    Err(e) => {
-                        log::error!(
-                            "Failed to resolve session '{}' from header: {}",
-                            session_key,
-                            e
-                        );
-                        auth_str.to_owned()
-                    }
-                }
-            } else {
-                reject_forged_session_marker(auth_str.to_owned())
-            }
+        let Ok(auth_str) = auth_header.to_str() else {
+            return String::new();
+        };
+        if let Some(session_key) = auth_str.strip_prefix("session ") {
+            resolve_session(session_key).await
+        } else if let Some(resolved) = forwarded_native_session(auth_str).await {
+            resolved
         } else {
-            "".to_string()
+            reject_forged_session_marker(auth_str.to_owned())
         }
     } else {
-        "".to_string()
+        String::new()
     }
 }
 
-/// Constructs the login URL with the provided parameters.
-///
-/// # Arguments
-///
-/// * `base_url` - The base URL of the authentication service.
-/// * `time` - The request time.
-/// * `exp_in` - The expiration time.
-/// * `auth` - The authentication token.
-///
-/// # Returns
-///
-/// The constructed login URL.
-pub fn generate_presigned_url(
-    username: &str,
-    password: &str,
-    salt: &str,
-    base_url: &str,
-    exp_in: i64,
-    time: i64,
-) -> String {
-    // let time = chrono::Utc::now().timestamp();
-    let stage1 = get_hash(password, salt);
-    let stage2 = get_hash(&format!("{}{}", stage1, time), salt);
-    let stage3 = get_hash(&format!("{}{}", stage2, exp_in), salt);
+/// What a request's credentials resolve to, rewritten so the assistant service can carry it back.
+pub async fn forwardable_auth_from_headers(headers: &HeaderMap) -> String {
+    let auth = extract_auth_str_from_headers(headers).await;
+    match native_session(&auth) {
+        Some((session_id, _)) => format!("Bearer {NATIVE_SESSION_BEARER_PREFIX}{session_id}"),
+        None => auth,
+    }
+}
 
-    let user_pass = format!("{username}:{stage3}");
-    let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
+/// The verified `user_id` header value and the forwardable credential the assistant acts with.
+pub fn ai_user_credential(
+    user_id: Option<&str>,
+    forwarded: String,
+) -> Result<(String, String), AiCallerRefusal> {
+    // Forwarding rewrites native sessions, so only an assumed service account keeps the marker.
+    if forwarded.starts_with(SESSION_AUTH_MARKER) {
+        return Err(AiCallerRefusal::ServiceAccount);
+    }
+    match user_id.filter(|user| !user.is_empty()) {
+        Some(user) => Ok((user.to_string(), forwarded)),
+        None => Err(AiCallerRefusal::NoUser),
+    }
+}
 
-    format!("{base_url}/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}")
+/// The user an assistant call acts for, signed by its exact `user_id` header, never users.id.
+#[cfg(feature = "enterprise")]
+pub async fn ai_caller(
+    org: &str,
+    headers: &HeaderMap,
+) -> Result<o2_enterprise::enterprise::ai::client::AiCaller, AiCallerRefusal> {
+    let forwarded = forwardable_auth_from_headers(headers).await;
+    let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
+    let (user, auth) = ai_user_credential(user_id, forwarded)?;
+    Ok(o2_enterprise::enterprise::ai::client::AiCaller::user(
+        org, user, auth,
+    ))
+}
+
+/// The `Basic` credential a pre-session browser cookie still carries, if any.
+pub fn legacy_basic_cookie(headers: &HeaderMap) -> Option<String> {
+    let cookies = extract_cookies_from_headers(headers);
+    let access_token = auth_tokens_access_token(cookies.get("auth_tokens")?);
+    access_token.starts_with("Basic ").then_some(access_token)
+}
+
+/// The id a browser's `auth_tokens` cookie names, whatever kind of session it is.
+pub fn cookie_session_id(headers: &HeaderMap) -> Option<String> {
+    let cookies = extract_cookies_from_headers(headers);
+    auth_tokens_access_token(cookies.get("auth_tokens")?)
+        .strip_prefix("session ")
+        .map(str::to_string)
+}
+
+/// Turns a session id into the credential the validator checks; empty when no live row holds it.
+pub async fn resolve_session(session_id: &str) -> String {
+    match crate::db::session::get(session_id).await {
+        // Checked against the table on every request, so an ended root session stops at once.
+        #[cfg(feature = "enterprise")]
+        Ok(token) if token.starts_with(SUPPORT_SESSION_PREFIX) => {
+            match live_root_session(session_id, &token).await {
+                Some(_) => format!("{SESSION_AUTH_MARKER}{session_id}::{token}"),
+                None => String::new(),
+            }
+        }
+        Ok(token)
+            if token.starts_with("Basic ")
+                || token.starts_with("Bearer ")
+                || token.starts_with(crate::session::NATIVE_SESSION_PREFIX) =>
+        {
+            // The marker keeps a session's token apart from the same token sent by a client.
+            format!("{SESSION_AUTH_MARKER}{session_id}::{token}")
+        }
+        Ok(token) => format!("Bearer {token}"),
+        Err(e) => {
+            log::debug!("Failed to resolve session '{session_id}': {e}");
+            String::new()
+        }
+    }
+}
+
+/// The session id and email of a server-resolved native session credential.
+pub fn native_session(auth: &str) -> Option<(&str, &str)> {
+    let (session_id, token) = auth.strip_prefix(SESSION_AUTH_MARKER)?.split_once("::")?;
+    let email = token.strip_prefix(crate::session::NATIVE_SESSION_PREFIX)?;
+    Some((session_id, email))
+}
+
+/// The root email a server-resolved root-session credential acts as.
+#[cfg(feature = "enterprise")]
+fn support_session_root(auth: &str) -> Option<String> {
+    let (_, token) = auth.strip_prefix(SESSION_AUTH_MARKER)?.split_once("::")?;
+    token
+        .starts_with(SUPPORT_SESSION_PREFIX)
+        .then(|| config::get_config().auth.root_user_email.clone())
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -774,7 +876,7 @@ pub async fn check_permissions(
     false
 }
 
-/// Returns false if Auth fails
+/// False if Auth fails, an OpenFGA outage included; [`try_check_permissions`] keeps it apart.
 #[cfg(feature = "enterprise")]
 #[allow(clippy::too_many_arguments)]
 pub async fn check_permissions(
@@ -788,71 +890,114 @@ pub async fn check_permissions(
     use_self_context: bool,
     use_self_parent: bool,
 ) -> bool {
-    if !is_root_user(user_id) {
-        let user: config::meta::user::User = match get_user(Some(org_id), user_id).await {
-            Some(user) => user.clone(),
-            None => return false,
-        }
-        .clone();
-
-        // user_id here is generally safe because it comes from the `user_id` request header,
-        // which the auth middleware sets to the DB-resolved email. However, we use user.email
-        // directly to avoid any inconsistency between the input identifier and the canonical
-        // DB email (e.g. casing differences or aliased identifiers).
-        return crate::authz::check_permissions(
-            &user.email,
-            AuthExtractor {
-                auth: "".to_string(),
-                method: method.to_string(),
-                o2_type: format!(
-                    "{}:{}",
-                    OFGA_MODELS
-                        .get(object_type)
-                        .map_or(object_type, |model| model.key),
-                    object_id
-                ),
-                org_id: org_id.to_string(),
-                bypass_check: false,
-                parent_id: parent_id.unwrap_or("").to_string(),
-                use_all_org,
-                use_self_context,
-                use_self_parent,
-                feature: None,
-            },
-            user.role,
-            user.is_external,
-        )
-        .await;
-    }
-    true
+    try_check_permissions(
+        object_id,
+        org_id,
+        user_id,
+        object_type,
+        method,
+        parent_id,
+        use_all_org,
+        use_self_context,
+        use_self_parent,
+    )
+    .await
+    .unwrap_or_else(|err| {
+        crate::authz::list::record_error_denial(err.reason);
+        false
+    })
 }
 
-/// The first object `reads` refuses, asking once per distinct trimmed id.
+#[cfg(not(feature = "enterprise"))]
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    _object_id: &str,
+    _org_id: &str,
+    _user_id: &str,
+    _object_type: &str,
+    _method: &str,
+    _parent_id: Option<&str>,
+    _use_all_org: bool,
+    _use_self_context: bool,
+    _use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(false)
+}
+
+/// [`check_permissions`] that answers an OpenFGA outage as `Err`; a user outside the org is
+/// `Ok(false)`.
 #[cfg(feature = "enterprise")]
-pub async fn first_unreadable<'a>(
+#[allow(clippy::too_many_arguments)]
+pub async fn try_check_permissions(
+    object_id: &str,
+    org_id: &str,
+    user_id: &str,
+    object_type: &str,
+    method: &str,
+    parent_id: Option<&str>,
+    use_all_org: bool,
+    use_self_context: bool,
+    use_self_parent: bool,
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    if is_root_user(user_id) {
+        return Ok(true);
+    }
+    let Some(user) = get_user(Some(org_id), user_id).await else {
+        return Ok(false);
+    };
+    // The stored email, not the header's user id, so casing or an alias cannot change the answer.
+    crate::authz::try_check_permissions(
+        &user.email,
+        AuthExtractor {
+            auth: "".to_string(),
+            method: method.to_string(),
+            o2_type: format!(
+                "{}:{}",
+                OFGA_MODELS
+                    .get(object_type)
+                    .map_or(object_type, |model| model.key),
+                object_id
+            ),
+            org_id: org_id.to_string(),
+            bypass_check: false,
+            parent_id: parent_id.unwrap_or("").to_string(),
+            use_all_org,
+            use_self_context,
+            use_self_parent,
+            feature: None,
+        },
+        user.role,
+        user.is_external,
+    )
+    .await
+}
+
+/// The first object `reads` refuses, asking once per distinct trimmed id; an outage is `Err`.
+#[cfg(feature = "enterprise")]
+pub async fn try_first_unreadable<'a, R: ReadCheck + Sync>(
     objects: &[(&'static str, &'a str)],
-    reads: &impl ReadCheck,
-) -> Option<(&'static str, &'a str)> {
+    reads: &R,
+) -> Result<Option<(&'static str, &'a str)>, crate::authz::unavailable::AuthzUnavailable> {
     let mut asked = std::collections::HashSet::new();
     for &(resource, id) in objects {
         let id = id.trim();
-        if asked.insert((resource, id)) && !reads.can_read(resource, id).await {
-            return Some((resource, id));
+        if asked.insert((resource, id)) && !reads.try_can_read(resource, id).await? {
+            return Ok(Some((resource, id)));
         }
     }
-    None
+    Ok(None)
 }
 
 // OSS has no folder boundary to cross, so this allows where the `check_permissions`
 // stub above denies: there is no folder ACL to consult, not a failed lookup.
 #[cfg(not(feature = "enterprise"))]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     _org_id: &str,
     _user_id: &str,
     _folder_type: &str,
     _folder_id: &str,
-) -> bool {
-    true
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// A source-folder check proves the caller may take the object out, never that
@@ -862,13 +1007,13 @@ pub async fn check_folder_write_permissions(
 /// object into a folder is authorized the same way whether it arrives by
 /// create, move or clone.
 #[cfg(feature = "enterprise")]
-pub async fn check_folder_write_permissions(
+pub async fn try_check_folder_write_permissions(
     org_id: &str,
     user_id: &str,
     folder_type: &str,
     folder_id: &str,
-) -> bool {
-    check_permissions(
+) -> Result<bool, crate::authz::unavailable::AuthzUnavailable> {
+    try_check_permissions(
         folder_id,
         org_id,
         user_id,
@@ -886,21 +1031,32 @@ pub async fn check_folder_write_permissions(
 pub async fn extract_auth_expiry_and_user_id(
     parts: &Parts,
 ) -> (Option<chrono::DateTime<chrono::Utc>>, Option<String>) {
-    let decode = async |token: &str| match decode_expiry(token).await {
-        Ok(token_data) => token_data
-            .claims
-            .get("exp")
-            .and_then(|exp| exp.as_i64())
-            .and_then(|exp_ts| chrono::DateTime::from_timestamp(exp_ts, 0)),
-        Err(e) => {
-            log::error!("Error verifying token: {e}");
-            None
-        }
-    };
+    let exchange_connector = &o2_dex::config::get_config().token_exchange_connector_id;
+    let purpose = common::utils::jwt::TokenPurpose::Request { exchange_connector };
+    let decode =
+        async |token: &str| match common::utils::jwt::verify_dex_token(token, purpose, true)
+            .await
+            .map(|(_, token_data)| token_data)
+        {
+            Ok(Some(token_data)) => token_data
+                .claims
+                .get("exp")
+                .and_then(|exp| exp.as_i64())
+                .and_then(|exp_ts| chrono::DateTime::from_timestamp(exp_ts, 0)),
+            Ok(None) => None,
+            Err(e) => {
+                log::error!("Error verifying token: {e}");
+                None
+            }
+        };
 
     let auth_str = extract_auth_str_from_headers(&parts.headers).await;
     if auth_str.is_empty() {
         return (None, None);
+    } else if let Some((_, email)) = native_session(&auth_str) {
+        return (None, Some(email.to_string()));
+    } else if let Some(root) = support_session_root(&auth_str) {
+        return (None, Some(root));
     } else if auth_str.starts_with("Basic") {
         let user_id = get_user_email_from_auth_str(&auth_str).await;
         return (None, user_id);
@@ -924,47 +1080,6 @@ pub async fn extract_auth_expiry_and_user_id(
         return (exp, user_id);
     }
     (None, None)
-}
-
-#[cfg(feature = "enterprise")]
-async fn decode_expiry(token: &str) -> Result<TokenData<HashMap<String, Value>>, anyhow::Error> {
-    use infra::errors::JwtError;
-    use jsonwebtoken::{
-        Algorithm, DecodingKey, Validation, decode, decode_header,
-        jwk::{self, AlgorithmParameters},
-    };
-
-    let header = decode_header(token)?;
-    let kid = match header.kid {
-        Some(k) => k,
-        None => return Err(JwtError::MissingAttribute("`kid` header".to_owned()).into()),
-    };
-    let dex_jwks = get_dex_jwks().await;
-    let jwks: jwk::JwkSet = serde_json::from_str(&dex_jwks).unwrap();
-
-    if let Some(j) = jwks.find(&kid) {
-        match &j.algorithm {
-            AlgorithmParameters::RSA(rsa) => {
-                let decoding_key = DecodingKey::from_rsa_components(&rsa.n, &rsa.e).unwrap();
-
-                let mut validation = Validation::new(
-                    Algorithm::from_str(j.common.key_algorithm.unwrap().to_string().as_str())
-                        .unwrap(),
-                );
-                validation.validate_exp = true;
-                let aud = &o2_dex::config::get_config().client_id;
-                validation.set_audience(&[aud]);
-                Ok(decode::<HashMap<String, serde_json::Value>>(
-                    token,
-                    &decoding_key,
-                    &validation,
-                )?)
-            }
-            _ => Err(JwtError::ValidationFailed().into()),
-        }
-    } else {
-        Err(JwtError::KeyNotExists().into())
-    }
 }
 
 pub fn build_basic_auth_header(email: &str, token: &str) -> String {
@@ -1001,29 +1116,6 @@ mod tests {
         assert!(!is_valid_email("user@.com"));
         assert!(!is_valid_email("user@com"));
         assert!(!is_valid_email("user@domain..com"));
-    }
-
-    #[test]
-    fn test_generate_presigned_url() {
-        let password = "password";
-        let salt = "saltsalt";
-        let username = "user";
-        let base_url = "https://example.com";
-        let exp_in = 3600;
-        let time = 1634567890;
-
-        let expected_url = format!(
-            "{}/auth/login?request_time={}&exp_in={}&auth={}",
-            base_url,
-            time,
-            exp_in,
-            "dXNlcjokYXJnb24yZCR2PTE2JG09MjA0OCx0PTQscD0yJGMyRnNkSE5oYkhRJGNwTElHZzdEaFl1Vi9nSWxMaCtRZksrS29Vd2ZFaGVpdHkwc3Z0c243Y1E="
-        );
-
-        let generated_url =
-            generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert_eq!(generated_url, expected_url);
     }
 
     #[cfg(feature = "enterprise")]
@@ -1100,23 +1192,6 @@ mod tests {
         let hash =
             "$argon2d$v=16$m=2048,t=4,p=2$VGVzdFNhbHQ$CZzrFPtqjY4mIPYwoDztCJ3OGD5M0P37GH4QddwrbZk";
         assert_eq!(get_hash("Pass#123", "TestSalt"), hash);
-    }
-
-    #[tokio::test]
-    async fn test_get_hash_for_pass() {
-        let pass1 = get_hash("Pass#123", "openobserve");
-        let time = chrono::Utc::now().timestamp();
-        let pass2 = get_hash(&format!("{}{}", pass1, time), "openobserve");
-        let exp_in = 600;
-        let pass3 = get_hash(&format!("{}{}", pass2, exp_in), "openobserve");
-        println!("time: {time}");
-        println!("pass3: {pass3}");
-
-        let user_pass = format!("{}:{}", "b@b.com", pass3);
-        let auth = base64::engine::general_purpose::STANDARD.encode(user_pass);
-        println!(
-            "http://localhost:5080/auth/login?request_time={time}&exp_in={exp_in}&auth={auth}"
-        );
     }
 
     #[test]
@@ -1201,31 +1276,6 @@ mod tests {
         assert!(!is_valid_email("user@example.com trailing")); // trailing garbage
     }
 
-    #[test]
-    fn test_generate_presigned_url_variations() {
-        let username = "testuser";
-        let password = "testpass";
-        let salt = "testsalt";
-        let base_url = "https://auth.example.com";
-        let exp_in = 7200;
-        let time = 1600000000;
-
-        let url = generate_presigned_url(username, password, salt, base_url, exp_in, time);
-
-        assert!(url.starts_with(base_url));
-        assert!(url.contains("/auth/login"));
-        assert!(url.contains(&format!("request_time={time}")));
-        assert!(url.contains(&format!("exp_in={exp_in}")));
-        assert!(url.contains("auth="));
-
-        // Test with different parameters
-        let url2 = generate_presigned_url(username, password, salt, base_url, exp_in, time + 1);
-        assert_ne!(url, url2); // Different time should generate different URL
-
-        let url3 = generate_presigned_url("different", password, salt, base_url, exp_in, time);
-        assert_ne!(url, url3); // Different username should generate different URL
-    }
-
     #[tokio::test]
     async fn test_save_org_tuples_non_enterprise() {
         // In non-enterprise mode, this should not panic and return immediately
@@ -1281,11 +1331,15 @@ mod tests {
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn test_check_folder_write_permissions_non_enterprise_allows() {
-        let result =
-            check_folder_write_permissions("test_org", "test_user", "alert_folders", "dst_folder")
-                .await;
+        let result = try_check_folder_write_permissions(
+            "test_org",
+            "test_user",
+            "alert_folders",
+            "dst_folder",
+        )
+        .await;
 
-        assert!(result);
+        assert_eq!(result, Ok(true));
     }
 
     #[test]
@@ -1355,20 +1409,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn auth_ext_with_an_overflowing_request_time_is_expired() {
-        let auth_ext = format!(
-            "auth_ext {}",
-            config::utils::base64::encode("u@example.com:x")
-        );
-        let auth = format!(
-            r#"{{"auth_ext":"{auth_ext}","refresh_token":"","request_time":{},"expires_in":300}}"#,
-            i64::MIN
-        );
-        assert_eq!(get_user_email_from_auth_str(&auth).await, None);
-    }
-
     // Each URI is what the extractor sees once axum has stripped the `/api` mount.
     #[cfg(feature = "enterprise")]
     #[tokio::test]
@@ -1421,6 +1461,83 @@ mod tests {
     }
 
     #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn mcp_extractor_takes_the_authorization_header_only() {
+        use o2_openfga::meta::route_permissions::resolve_permission_without_folder;
+
+        let row =
+            || resolve_permission_without_folder(&["default", "mcp"], "POST", "default", "", None);
+        let tokens =
+            r#"{"access_token":"Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln","refresh_token":""}"#;
+        let cookie = format!("auth_tokens={}", config::utils::base64::encode(tokens));
+        let service_account = basic("sa@example.com:token");
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        for (id, token) in [
+            ("mcp-native", "Native mcp@example.com"),
+            ("mcp-dex", "eyJdex.jwt.sig"),
+        ] {
+            crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
+        }
+        let assistant = "Session::mcp-native::Native mcp@example.com";
+        for (name, value, accepted) in [
+            (
+                "authorization",
+                "Bearer o2dt.e30.bWFj",
+                Some("Bearer o2dt.e30.bWFj"),
+            ),
+            (
+                "authorization",
+                service_account.as_str(),
+                Some(service_account.as_str()),
+            ),
+            (
+                "authorization",
+                "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln",
+                Some("Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln"),
+            ),
+            ("authorization", "Bearer o2sess_mcp-native", Some(assistant)),
+            ("authorization", "Bearer o2sess_mcp-dex", None),
+            ("authorization", "Bearer o2sess_abc", None),
+            ("authorization", "session mcp-native", None),
+            ("authorization", "Session::s1::Basic eDp5", None),
+            ("cookie", cookie.as_str(), None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            match mcp_extractor(&headers, row()).await {
+                Ok(auth) => {
+                    assert_eq!(Some(auth.auth.as_str()), accepted, "{name}: {value}");
+                    assert_eq!(auth.method, "LIST", "{value}");
+                    assert!(!auth.bypass_check, "{value}");
+                    assert!(header_is_checked(&headers, &auth.auth), "{value}");
+                }
+                Err(_) => assert!(accepted.is_none(), "{name}: {value} must pass"),
+            }
+        }
+        // The header MCP resends on its tool calls must be the credential the auth layer checked.
+        for (sent, checked, same) in [
+            (None, "Bearer o2dt.A", true),
+            (Some("Bearer o2dt.V"), "Bearer o2dt.A", false),
+            (Some("Bearer o2sess_mcp-native"), assistant, true),
+            (Some("Bearer o2sess_other"), assistant, false),
+            (Some("session mcp-native"), assistant, true),
+            (Some("Basic eDp5"), assistant, false),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(sent) = sent {
+                headers.insert("authorization", sent.parse().unwrap());
+            }
+            assert_eq!(
+                header_is_checked(&headers, checked),
+                same,
+                "{sent:?} {checked}"
+            );
+        }
+        assert!(is_mcp_endpoint("default/mcp") && !is_mcp_endpoint("default/mcp/x"));
+        assert!(!is_mcp_endpoint("/mcp") && !is_mcp_endpoint("default/streams"));
+    }
+
+    #[cfg(feature = "enterprise")]
     #[test]
     fn opamp_extractor_takes_fleet_tokens_only() {
         let headers = |name: http::header::HeaderName, value: &str| {
@@ -1465,5 +1582,125 @@ mod tests {
             panic!("a cookie must never authenticate OpAMP");
         };
         assert_eq!(rejection.status_code, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn forwardable_auth_table() {
+        let live = config::utils::time::now_micros() + 3_600_000_000;
+        for (id, token) in [
+            ("fwd-native", "Native fwd@example.com"),
+            ("fwd-dex", "eyJdex.jwt.sig"),
+            ("fwd-assumed", "Basic c2E6dG9rZW4="),
+        ] {
+            crate::db::session::cache_session(id, token, live, config::utils::time::now_micros());
+        }
+        let cookie = |id: &str| {
+            let tokens = format!(r#"{{"access_token":"session {id}","refresh_token":""}}"#);
+            let value = format!("auth_tokens={}", config::utils::base64::encode(&tokens));
+            (http::header::COOKIE, value)
+        };
+        let header = |value: &str| (http::header::AUTHORIZATION, value.to_string());
+        let native = "Session::fwd-native::Native fwd@example.com";
+        let verified = Some("fwd@example.com");
+        // (request, what the validator sees, what the assistant service is handed, the verified
+        // user an audit names)
+        let cases = [
+            (
+                cookie("fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                header("Bearer o2sess_fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                header("session fwd-native"),
+                native,
+                "Bearer o2sess_fwd-native",
+                verified,
+            ),
+            (
+                cookie("fwd-dex"),
+                "Bearer eyJdex.jwt.sig",
+                "Bearer eyJdex.jwt.sig",
+                None,
+            ),
+            (header("Bearer o2sess_fwd-dex"), "", "", None),
+            (
+                cookie("fwd-assumed"),
+                "Session::fwd-assumed::Basic c2E6dG9rZW4=",
+                "Session::fwd-assumed::Basic c2E6dG9rZW4=",
+                None,
+            ),
+            (header("Bearer o2sess_fwd-gone"), "", "", None),
+            (
+                header("Basic dXNlcjpwdw=="),
+                "Basic dXNlcjpwdw==",
+                "Basic dXNlcjpwdw==",
+                None,
+            ),
+            (header(native), "", "", None),
+        ];
+        for ((name, value), extracted, forwarded, user) in cases {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            assert_eq!(
+                extract_auth_str_from_headers(&headers).await,
+                extracted,
+                "{value}"
+            );
+            assert_eq!(
+                forwardable_auth_from_headers(&headers).await,
+                forwarded,
+                "{value}"
+            );
+            let auth = extract_auth_str_from_headers(&headers).await;
+            assert_eq!(
+                verified_user_email_from_auth_str(&auth).await.as_deref(),
+                user,
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn ai_user_credential_refuses_assumed_accounts_and_unnamed_users() {
+        use AiCallerRefusal::{NoUser, ServiceAccount};
+        let ok = |user: &str, auth: &str| Ok((user.to_string(), auth.to_string()));
+        let cases = [
+            (
+                Some("Ü@x.io"),
+                "Bearer o2sess_s1",
+                ok("Ü@x.io", "Bearer o2sess_s1"),
+            ),
+            (
+                Some("a@x.io"),
+                "Basic dXNlcjpwdw==",
+                ok("a@x.io", "Basic dXNlcjpwdw=="),
+            ),
+            (
+                Some("sa@x.io"),
+                "Session::s2::Basic c2E6dG9rZW4=",
+                Err(ServiceAccount),
+            ),
+            (
+                Some("root@x.io"),
+                r#"Session::s3::Support {"email":"e@x.io"}"#,
+                Err(ServiceAccount),
+            ),
+            (None, "Basic dXNlcjpwdw==", Err(NoUser)),
+            (Some(""), "Bearer eyJdex", Err(NoUser)),
+        ];
+        for (user_id, forwarded, expected) in cases {
+            assert_eq!(
+                ai_user_credential(user_id, forwarded.to_string()),
+                expected,
+                "{forwarded}"
+            );
+        }
     }
 }

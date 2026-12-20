@@ -57,22 +57,17 @@ const TOOLS_WITH_SHARED_SCHEMA: &[(&str, &str)] = &[
 const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     // Top-level URL params — internal routing / UI hints
     "/properties/is_ui_histogram",
-    "/properties/is_multi_stream_search",
     "/properties/validate",
+    // A read-only tool must not rewrite the aggregation cache every user shares
+    "/properties/clear_cache",
     // Request body (Request struct) — internal tracking fields
     "/properties/request_body/properties/encoding",
-    "/properties/request_body/properties/clear_cache",
     "/properties/request_body/properties/search_type",
     "/properties/request_body/properties/search_event_context",
     // Query object (Query struct) — internal performance / streaming fields
     "/properties/request_body/properties/query/properties/quick_mode",
     "/properties/request_body/properties/query/properties/histogram_interval",
-    "/properties/request_body/properties/query/properties/streaming_id",
-    "/properties/request_body/properties/query/properties/streaming_output",
     "/properties/request_body/properties/query/properties/track_total_hits",
-    "/properties/request_body/properties/query/properties/skip_wal",
-    "/properties/request_body/properties/query/properties/sampling_config",
-    "/properties/request_body/properties/query/properties/sampling_ratio",
 ];
 
 const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] = &[
@@ -145,7 +140,7 @@ pub fn simplify_schema(tool_name: &str, mut schema: Value) -> Value {
     // Each path points directly to the field inside a `properties` object, e.g.:
     //   "/properties/is_ui_histogram"
     //   "/properties/request_body/properties/search_event_context"
-    //   "/properties/request_body/properties/query/properties/skip_wal"
+    //   "/properties/request_body/properties/query/properties/track_total_hits"
     if let Some(paths) = TOOLS_WITH_REMOVED_FIELD_PATHS
         .iter()
         .find(|(name, _)| *name == tool_name)
@@ -553,27 +548,22 @@ mod tests {
                 // Top-level URL query params (internal)
                 "org_id": {"type": "string"},
                 "is_ui_histogram": {"type": "boolean"},
-                "is_multi_stream_search": {"type": "boolean"},
                 "validate": {"type": "boolean"},
+                "use_cache": {"type": "boolean"},
+                "clear_cache": {"type": "boolean"},
                 "request_body": {
                     "type": "object",
                     "properties": {
                         // Request struct fields
                         "search_type": {"type": "string"},
                         "search_event_context": {"type": "object"},
-                        "clear_cache": {"type": "boolean"},
                         // Query struct (nested)
                         "query": {
                             "type": "object",
                             "properties": {
                                 "sql": {"type": "string"},
                                 "start_time": {"type": "integer"},
-                                "skip_wal": {"type": "boolean"},
-                                "streaming_id": {"type": "string"},
-                                "streaming_output": {"type": "boolean"},
-                                "quick_mode": {"type": "boolean"},
-                                "sampling_config": {"type": "object"},
-                                "sampling_ratio": {"type": "number"}
+                                "quick_mode": {"type": "boolean"}
                             }
                         }
                     }
@@ -589,11 +579,15 @@ mod tests {
             top.get("is_ui_histogram").is_none(),
             "is_ui_histogram should be removed"
         );
-        assert!(
-            top.get("is_multi_stream_search").is_none(),
-            "is_multi_stream_search should be removed"
-        );
         assert!(top.get("validate").is_none(), "validate should be removed");
+        assert!(
+            top.get("clear_cache").is_none(),
+            "clear_cache should be removed"
+        );
+        assert!(
+            top.get("use_cache").is_some(),
+            "use_cache should be preserved"
+        );
         assert!(top.get("org_id").is_some(), "org_id should be preserved");
 
         // Request body fields must be gone
@@ -603,29 +597,16 @@ mod tests {
             "search_event_context should be removed"
         );
         assert!(
-            rb.get("clear_cache").is_none(),
-            "clear_cache should be removed"
-        );
-        assert!(
             rb.get("search_type").is_none(),
             "search_type should be removed"
         );
 
         // Query object fields must be gone
         let q = &simplified["properties"]["request_body"]["properties"]["query"]["properties"];
-        for field in &[
-            "skip_wal",
-            "streaming_id",
-            "streaming_output",
-            "quick_mode",
-            "sampling_config",
-            "sampling_ratio",
-        ] {
-            assert!(
-                q.get(field).is_none(),
-                "{field} should be removed from query"
-            );
-        }
+        assert!(
+            q.get("quick_mode").is_none(),
+            "quick_mode should be removed from query"
+        );
         assert!(q.get("sql").is_some(), "sql should be preserved");
         assert!(
             q.get("start_time").is_some(),
@@ -647,7 +628,7 @@ mod tests {
                             "type": "object",
                             "properties": {
                                 "sql": {"type": "string"},
-                                "skip_wal": {"type": "boolean"}
+                                "track_total_hits": {"type": "boolean"}
                             }
                         }
                     }
@@ -664,7 +645,7 @@ mod tests {
         );
         assert!(
             simplified["properties"]["request_body"]["properties"]["query"]["properties"]
-                .get("skip_wal")
+                .get("track_total_hits")
                 .is_none()
         );
         assert!(

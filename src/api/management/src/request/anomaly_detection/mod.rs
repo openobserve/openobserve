@@ -27,8 +27,6 @@ pub use openobserve_core::anomaly_detection::{
     CreateAnomalyConfigRequest, UpdateAnomalyConfigRequest,
 };
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_folder_write_permissions;
-#[cfg(feature = "enterprise")]
 use openobserve_core::background_access::{
     anomaly_sources, anomaly_update_sources, guard_loaded, guard_write, rbac_enforced,
     runnable_anomaly_sources,
@@ -94,7 +92,7 @@ pub(crate) fn disabled_response() -> Option<Response> {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List anomaly detection configs", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List anomaly detection configs", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
     )
 )]
@@ -195,7 +193,7 @@ async fn add_active_downtimes(_org_id: &str, _configs: &mut [serde_json::Value])
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "get"}))
     )
 )]
@@ -220,37 +218,6 @@ pub async fn get_config(Path((org_id, anomaly_id)): Path<(String, String)>) -> R
 }
 
 /// State, readings and the explore link of a detector, for its page and its alerts
-#[utoipa::path(
-    get,
-    path = "/{org_id}/anomaly_detection/{config_id}/explore",
-    context_path = "/api",
-    tag = "Anomaly Detection",
-    operation_id = "GetAnomalyExplore",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization identifier"),
-        ("config_id" = String, Path, description = "Anomaly config identifier"),
-        ("start" = Option<i64>, Query, description = "Window start in microseconds; send with end"),
-        ("end" = Option<i64>, Query, description = "Window end in microseconds; send with start"),
-        ("pad" = Option<u8>, Query, description = "0 opens the window with no lead-in buckets"),
-        ("model_version" = Option<i64>, Query, description = "Model the caller's data was loaded with"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = ExploreResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json", body = MetaHttpResponse),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
-        (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
-        (status = 409, description = "Model version changed", content_type = "application/json", body = MetaHttpResponse),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        // Built for the detector page and alert links; agents get no explore data in Phase 1
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "get"}))
-    )
-)]
 #[tracing::instrument(skip_all, fields(org_id = %org_id, anomaly_id = %anomaly_id))]
 pub async fn get_explore(
     Path((org_id, anomaly_id)): Path<(String, String)>,
@@ -604,7 +571,7 @@ fn resolve_owner(owner: Option<String>, fallback: &str) -> Option<String> {
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Create an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -623,17 +590,33 @@ pub async fn create_config(
     // The route gate resolves `?folder=`; this body folder is what actually gets written.
     #[cfg(feature = "enterprise")]
     if let Some(folder) = req.folder_id.as_deref().filter(|f| !f.is_empty())
-        && !check_folder_write_permissions(&org_id, &user_email.user_id, "alert_folders", folder)
-            .await
+        && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            openobserve_core::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "alert_folders",
+                folder,
+            )
+            .await,
+            "Unauthorized Access",
+        )
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Err(resp) = guard_create(&org_id, &user_email.user_id, &req).await {
         return resp;
     }
     match anomaly_service::create_config(&org_id, req).await {
-        Ok(config) => MetaHttpResponse::json(config),
+        Ok(created) => {
+            let id = created["anomaly_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let object_type = config::meta::audit::ObjectType::AnomalyDetection;
+            config::meta::audit::AuditChange::created(object_type, id)
+                .attach(MetaHttpResponse::json(created))
+        }
         Err(e) => create_error(e),
     }
 }
@@ -665,7 +648,7 @@ pub async fn create_config(
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Update an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "update"}))
     )
 )]
@@ -683,10 +666,18 @@ pub async fn update_config(
     // An update carrying a folder_id is also a move, so the destination needs its own check.
     #[cfg(feature = "enterprise")]
     if let Some(folder) = req.folder_id.as_deref().filter(|f| !f.is_empty())
-        && !check_folder_write_permissions(&org_id, &user_email.user_id, "alert_folders", folder)
-            .await
+        && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            openobserve_core::auth::try_check_folder_write_permissions(
+                &org_id,
+                &user_email.user_id,
+                "alert_folders",
+                folder,
+            )
+            .await,
+            "Unauthorized Access",
+        )
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        return res;
     }
     #[cfg(feature = "enterprise")]
     if let Err(resp) = guard_update(&org_id, &anomaly_id, &user_email.user_id, &req).await {
@@ -719,7 +710,7 @@ pub async fn update_config(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -766,7 +757,7 @@ pub async fn delete_config(Path((org_id, anomaly_id)): Path<(String, String)>) -
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -816,7 +807,7 @@ pub async fn train_model(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -858,7 +849,7 @@ pub async fn cancel_training(Path((org_id, anomaly_id)): Path<(String, String)>)
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -888,31 +879,6 @@ pub async fn detect_anomalies(
 }
 
 /// Get detection history for a configuration
-#[utoipa::path(
-    get,
-    path = "/{org_id}/anomaly_detection/{config_id}/history",
-    context_path = "/api",
-    tag = "Anomaly Detection",
-    operation_id = "GetDetectionHistory",
-    security(
-        ("Authorization" = [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization identifier"),
-        ("config_id" = String, Path, description = "Anomaly config identifier"),
-        ("limit" = Option<i64>, Query, description = "Maximum number of results"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Vec<DetectionHistoryItem>),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        // The core getter is still a stub returning [], so an agent would report no history
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
-    )
-)]
 #[tracing::instrument(skip_all, fields(org_id = %org_id, anomaly_id = %anomaly_id))]
 pub async fn get_detection_history(
     Path((org_id, anomaly_id)): Path<(String, String)>,
@@ -952,7 +918,7 @@ pub struct AnomalyConfigResponse {
     // The config row is returned flat, with every column as a top-level key
 }
 
-#[derive(Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DetectionHistoryItem {
     pub timestamp: i64,
     pub anomalies_detected: usize,

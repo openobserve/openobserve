@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { isOffsetOnlyLimit } from "@/utils/logs/sqlOffset";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { b64EncodeUnicode, useLocalLogFilterField } from "@/utils/zincutils";
@@ -28,6 +29,11 @@ import {
 
 import { searchState } from "@/composables/useLogs/searchState";
 import { encodeFtScan } from "@/utils/logs/freeTextScan";
+import {
+  formatDrillDownBaseline,
+  formatDrillDownCustom,
+  formatDrillDownSelection,
+} from "@/utils/logs/drillDownUrl";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { queryClient } from "@/composables/query/queryClient";
 import { queryFunctionsQuery } from "@/services/query_functions.queries";
@@ -43,6 +49,7 @@ import {
   DEFAULT_ROWS_PER_PAGE,
   VIEW_STATE_PARAMS,
   bindLogsUrlRouter,
+  currentLogsQuery,
   encodeColumns,
   shownEntryFor,
   shownSearch,
@@ -54,7 +61,9 @@ import {
 } from "@/composables/useLogs/useLogsUrl";
 import { activePermalink, columnsFromUrl } from "@/composables/useLogs/useLogPermalink";
 import { resolveCalendarPeriod } from "@/utils/dashboard/calendarPeriods";
+import { columnName } from "@/components/common/fieldPanel/activeFilterValues";
 import { copyAnomalyLinkParams } from "@/utils/alerts/anomalyLinkParams";
+import { LOGS_FIELD_COL_MAX_WIDTH } from "@/utils/logs/logsTableLayout";
 
 interface SQLColumn {
   expr?: {
@@ -102,6 +111,42 @@ export const removeFieldFromWhereAST = (whereNode: any, fieldName: string): any 
   }
 
   return whereNode;
+};
+
+interface WhereTree {
+  operator?: string;
+  left?: WhereTree & { type?: string; column?: unknown };
+  right?: WhereTree;
+}
+
+const whereNodeColumn = (node: WhereTree): string | null =>
+  node.left?.type === "column_ref" ? columnName(node.left.column) : null;
+
+const whereMentionsField = (node: WhereTree | null | undefined, fieldName: string): boolean => {
+  if (!node) return false;
+  const operator = node.operator?.toUpperCase();
+  if (operator === "AND" || operator === "OR") {
+    return whereMentionsField(node.left, fieldName) || whereMentionsField(node.right, fieldName);
+  }
+  return whereNodeColumn(node) === fieldName;
+};
+
+/** The WHERE tree without `fieldName`'s conditions, an OR holding one dropped whole, so a values query is never narrowed by the rest of that OR. */
+export const relaxFieldInWhereAST = <T extends WhereTree>(
+  whereNode: T | null | undefined,
+  fieldName: string,
+): T | null => {
+  if (!whereNode) return null;
+  const operator = whereNode.operator?.toUpperCase();
+  if (operator === "OR") return whereMentionsField(whereNode, fieldName) ? null : whereNode;
+  if (operator === "AND") {
+    const left = relaxFieldInWhereAST(whereNode.left, fieldName);
+    const right = relaxFieldInWhereAST(whereNode.right, fieldName);
+    if (left === null) return right as T | null;
+    if (right === null) return left as T;
+    return { ...whereNode, left, right };
+  }
+  return whereNodeColumn(whereNode) === fieldName ? null : whereNode;
 };
 
 const aggregateNamesByCatalog = new WeakMap<ServerQueryFunction[], Set<string>>();
@@ -318,7 +363,10 @@ export const logsUtils = () => {
    */
   const isLimitQuery = (parsedSQL: ExtendedParsedSQLResult | null = null): boolean => {
     const limit = getOuterLimit(parsedSQL);
-    return Boolean(limit?.value && Array.isArray(limit.value) && limit.value.length > 0);
+    return (
+      Boolean(limit?.value && Array.isArray(limit.value) && limit.value.length > 0) &&
+      !isOffsetOnlyLimit(limit)
+    );
   };
 
   /**
@@ -341,7 +389,6 @@ export const logsUtils = () => {
     return Boolean(parsedSQL?.with && Array.isArray(parsedSQL.with) && parsedSQL.with.length > 0);
   };
 
-  // Todo: Duplicate function in IndexList.vue same for removeTraceId
   /**
    * Adds a trace ID to the search request trace-ID collection, skipping duplicates.
    *
@@ -431,7 +478,7 @@ export const logsUtils = () => {
 
     max += 24; // 24px padding
 
-    if (max > 800) return 800;
+    if (max > LOGS_FIELD_COL_MAX_WIDTH) return LOGS_FIELD_COL_MAX_WIDTH;
 
     if (max < 150) return 150;
 
@@ -602,6 +649,34 @@ export const logsUtils = () => {
       query["logs_visualize_toggle"] = searchObj.meta.logsVisualizeToggle;
     }
 
+    // The checked filter set; none checked means every field, so the param is dropped.
+    if (
+      searchObj.meta.logsVisualizeToggle === "drilldown" &&
+      searchObj.meta.drillDownDimensions?.length
+    ) {
+      query["drilldown_dims"] = searchObj.meta.drillDownDimensions
+        .map(encodeURIComponent)
+        .join(",");
+    }
+
+    if (searchObj.meta.logsVisualizeToggle === "drilldown") {
+      if (searchObj.meta.drillDownSelection) {
+        query["drilldown_sel"] = formatDrillDownSelection(searchObj.meta.drillDownSelection);
+      }
+      // A window or box replaces the preset, so a link must not reopen the preset once the window drops out of range.
+      const manualSelection =
+        !!searchObj.meta.drillDownSelection || !!searchObj.meta.drillDownCustomSelection;
+      if (searchObj.meta.drillDownPreset && !manualSelection)
+        query["drilldown_preset"] = searchObj.meta.drillDownPreset;
+      if (searchObj.meta.drillDownCustomSelection)
+        query["drilldown_custom"] = formatDrillDownCustom(searchObj.meta.drillDownCustomSelection);
+      const baseline = formatDrillDownBaseline(
+        searchObj.meta.drillDownBaselineMode,
+        searchObj.meta.drillDownSelection,
+      );
+      if (baseline) query["drilldown_baseline"] = baseline;
+    }
+
     // Preserve visualization data in URL
     // - If in visualize mode and panel data is provided, encode the dashboardPanelData
     if (searchObj.meta.logsVisualizeToggle === "visualize" && dashboardPanelData) {
@@ -667,14 +742,14 @@ export const logsUtils = () => {
     if (!isLogsRoute()) return;
     const query = generateURLQuery(false, dashboardPanelData, buildPanelData);
     dropTransientType(query);
-    const writeMode = mode === "auto" ? urlWriteMode(router.currentRoute.value.query, query) : mode;
+    const writeMode = mode === "auto" ? urlWriteMode(currentLogsQuery(), query) : mode;
     return writeLogsUrl(writeMode, query);
   };
 
   const patchUrlViewState = (dashboardPanelData: any = null, buildPanelData: any = null) => {
     if (!isLogsRoute()) return;
     const next = generateURLQuery(false, dashboardPanelData, buildPanelData);
-    const query: any = { ...router.currentRoute.value.query };
+    const query: any = { ...currentLogsQuery() };
     dropTransientType(query);
     for (const key of VIEW_STATE_PARAMS) {
       if (key in next) query[key] = next[key];

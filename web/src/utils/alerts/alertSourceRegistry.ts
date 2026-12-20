@@ -50,6 +50,8 @@ export interface AlertSourceDefinition {
   metaSettings?: boolean;
   /** Its query holds the condition and its own window, so the dialog asks no Alert on and names no time range. */
   conditionInQuery?: boolean;
+  /** Cancel on the alert form returns to the page the alert was started from. */
+  returnsToSource?: boolean;
 }
 
 export const DEFAULT_ALERT_SOURCE: AlertSourceDefinition = {
@@ -90,6 +92,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     // ask whether anything came back.
     defaultThreshold: "matching-rows",
     showQueryPreview: true,
+    metaSettings: true,
   },
   panel: {
     id: "panel",
@@ -100,6 +103,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     showQueryPreview: true,
     pickQueryOnly: true,
     aggregationIsSeed: true,
+    returnsToSource: true,
   },
   explorer: {
     id: "explorer",
@@ -147,6 +151,18 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     // The HAVING clause is the whole condition, so any returned row fires.
     defaultThreshold: "count",
     showQueryPreview: true,
+  },
+  assistant: {
+    id: "assistant",
+    labelKey: "alerts.prefill.sources.assistant.label",
+    toastKey: "alerts.prefill.sources.assistant.toast",
+    icon: "assistant-spark",
+    // The drafted query holds the condition and the trigger already says how many rows fire it.
+    defaultThreshold: "count",
+    showQueryPreview: true,
+    enterpriseOnly: true,
+    metaSettings: true,
+    conditionInQuery: true,
   },
   rumfunnel: {
     id: "rumfunnel",

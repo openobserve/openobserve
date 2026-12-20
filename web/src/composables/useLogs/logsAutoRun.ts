@@ -77,7 +77,8 @@ export interface LogsRunSettled {
 }
 
 export interface PanelConfigReader {
-  (surface: "visualize" | "build"): unknown;
+  /** With drawn, the config the chart was last handed rather than the editor's. */
+  (surface: "visualize" | "build", drawn?: boolean): unknown;
 }
 
 export interface AutoRunTransport {
@@ -316,6 +317,11 @@ function createLogsAutoRun() {
       obj.loading = false;
       obj.loadingHistogram = false;
       obj.loadingProgressPercentage = 0;
+      obj.loadingHistogramProgressPercentage = 0;
+    },
+    resetHistogramLoading: () => {
+      const obj = searchObj();
+      obj.loadingHistogram = false;
       obj.loadingHistogramProgressPercentage = 0;
     },
     clearResults: () => {
@@ -591,12 +597,19 @@ function createLogsAutoRun() {
   function isPanelScopeStale(): boolean {
     const surface = panelSurface();
     const loaded = surface ? panelScopes[surface] : undefined;
-    if (!loaded) return false;
-    const live = readLogsSignature(searchObj());
-    if (surface !== "build") return !sameSignature(live, loaded);
+    if (!surface || !loaded) return false;
+    return !samePanelScope(surface, readLogsSignature(searchObj()), loaded);
+  }
+
+  function samePanelScope(
+    surface: "visualize" | "build",
+    live: LogsSignature,
+    loaded: LogsSignature,
+  ): boolean {
+    if (surface !== "build") return sameSignature(live, loaded);
     // Build's chart runs its own generated SQL, so only the search bar's wording and SQL mode differ there.
     const { query, sqlMode, quickMode, quickModeFields } = loaded;
-    return !sameSignature({ ...live, query, sqlMode, quickMode, quickModeFields }, loaded);
+    return sameSignature({ ...live, query, sqlMode, quickMode, quickModeFields }, loaded);
   }
 
   function currentPanelScope(): PanelScope | null {
@@ -660,6 +673,12 @@ function createLogsAutoRun() {
     return generation.id;
   }
 
+  function noteReusedPanelResult(): void {
+    if (panelSurface() !== "visualize") return;
+    const signature = currentPanelSignature();
+    if (signature !== null) engine.recordReusedPanel(signature);
+  }
+
   function markPanelFailed(): void {
     if (panelRun) panelRun.failed = true;
   }
@@ -675,10 +694,24 @@ function createLogsAutoRun() {
     engine.settleGeneration(run.generationId);
   }
 
+  // Only a redraw of the run's own scope, still shown in the search bar, may stand in for a run of what it drew.
+  function recordPanelRedraw(scope: PanelScope | null): void {
+    if (!scope || !panelConfigReader || scope.surface !== panelSurface()) return;
+    const live = readLogsSignature(searchObj());
+    if (!samePanelScope(scope.surface, live, scope.signature)) return;
+    const drawn = panelConfigSignature(panelConfigReader(scope.surface, true), live);
+    engine.recordPanelRedraw(scope.surface, drawn, (ran) =>
+      samePanelScope(scope.surface, ran, scope.signature),
+    );
+  }
+
   function panelLoadingChanged(loading: boolean, hasErrors: boolean): void {
     if (!panelRun) {
       if (loading) outsideRunLoad = appliedPanelScope();
-      else if (!hasErrors) commitPanelScope(outsideRunLoad);
+      else if (!hasErrors) {
+        commitPanelScope(outsideRunLoad);
+        recordPanelRedraw(outsideRunLoad);
+      }
       if (!loading) outsideRunLoad = null;
       return;
     }
@@ -691,6 +724,23 @@ function createLogsAutoRun() {
     endPanelRun(!panelRun.failed && !hasErrors);
   }
 
+  // A hidden chart parks its load until shown, so an unstarted run would hold the engine busy.
+  function cancelUnstartedPanelRun(): void {
+    const run = panelRun;
+    if (!run || run.started) return;
+    panelRun = null;
+    engine.recordPanelFailure(run.generationId, true);
+    engine.settleGeneration(run.generationId);
+  }
+
+  // A load that ends without querying never flips loading, so the run it was handed would stay open.
+  function panelLoadEndedWithoutFetch(shown: boolean): void {
+    const run = panelRun;
+    if (!run || run.started || run.dispatched === null) return;
+    if (shown) endPanelRun(!run.failed);
+    else cancelUnstartedPanelRun();
+  }
+
   function cancelPanelLoad(): void {
     outsideRunLoad = null;
     if (panelRun) panelRun.scope = null;
@@ -698,6 +748,14 @@ function createLogsAutoRun() {
 
   function hasPanelRun(generationId: number): boolean {
     return panelRun?.generationId === generationId;
+  }
+
+  // A chart load outside a panel run never reports an executed run, so the URL keeps the last shown query.
+  function openToggleChartRun(reusesLogsResults: boolean, abort?: () => void): number | null {
+    if (reusesLogsResults || searchObj().meta.logsVisualizeToggle !== "visualize") return null;
+    const live = engine.currentGeneration("grid");
+    if (live && !live.cancelled && !live.settled && hasPanelRun(live.id)) return null;
+    return openPanelRun(abort);
   }
 
   function searchAroundActive(): boolean {
@@ -736,12 +794,16 @@ function createLogsAutoRun() {
     openPanelRun,
     markPanelFailed,
     endPanelRun,
+    cancelUnstartedPanelRun,
+    panelLoadEndedWithoutFetch,
     panelLoadingChanged,
     cancelPanelLoad,
     notePanelScopeApplied,
     isPanelScopeStale,
     executedTimeMatches,
     hasPanelRun,
+    openToggleChartRun,
+    noteReusedPanelResult,
     panelSignature: (surface: "visualize" | "build") =>
       panelConfigReader
         ? panelConfigSignature(panelConfigReader(surface), readLogsSignature(searchObj()))

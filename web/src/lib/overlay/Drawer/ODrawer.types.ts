@@ -117,6 +117,8 @@ export interface DrawerProps {
   secondaryButtonLabel?: I18nText;
   /** Label for the neutral action button (left side). Omit to hide. */
   neutralButtonLabel?: I18nText;
+  /** data-test for the neutral button. @default "o-drawer-neutral-btn" */
+  neutralButtonDataTest?: string;
 
   /** OButton variant for the primary button. @default "primary" */
   primaryButtonVariant?: ButtonVariant;
@@ -171,6 +173,9 @@ export interface DrawerProps {
 
   /** When false, the page behind stays interactive and only the close button or Escape outside a field closes it. Default: true. */
   modal?: boolean;
+
+  /** Stops at a column pinned at the viewport end (the assistant panel), which stays usable beside the drawer. Default: false. */
+  insetBeside?: boolean;
 
   returnFocusTo?: () => HTMLElement | null;
 }

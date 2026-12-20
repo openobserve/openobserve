@@ -14,6 +14,7 @@
       :initial-field="pendingInitialField"
       :mode="mode"
       :series-names="legendSeriesNames"
+      :series-match-names="legendSeriesMatchNames"
       :chart-type="dashboardPanelData.data.type"
       :preview-source="previewSource"
       @close="showOverrideConfigPopup = false"
@@ -28,8 +29,10 @@ import { useI18nTyped, type I18nText } from "@/types/i18n";
 import OverrideConfigPopup from "../OverrideConfigPopup.vue";
 import useDashboardPanelData from "../../../composables/dashboard/useDashboardPanel";
 import { getFieldLabel } from "@/utils/dashboard/fieldLabel";
+import { applyOverrideConfigDefault } from "@/utils/dashboard/panelConfigDefaults";
 import {
   getLegendSeriesNames,
+  getSeriesMatchNames,
   type SeriesOverridePreviewSource,
 } from "@/composables/dashboard/useSeriesFormatting";
 
@@ -181,6 +184,9 @@ export default defineComponent({
           )
         : [],
     );
+    const legendSeriesMatchNames = computed(() =>
+      isChartMode.value ? getSeriesMatchNames(props.panelData?.options) : {},
+    );
 
     const openOverrideConfigPopup = async (field?: string) => {
       if (isChartMode.value) {
@@ -221,11 +227,7 @@ export default defineComponent({
     if (!isChartMode.value) fetchColumns();
 
     onBeforeMount(() => {
-      if (isChartMode.value) return;
-      // Ensure that the override_config object is initialized in config
-      if (!dashboardPanelData.data.config.override_config) {
-        dashboardPanelData.data.config.override_config = [];
-      }
+      if (!isChartMode.value) applyOverrideConfigDefault(dashboardPanelData.data.config);
     });
 
     return {
@@ -237,6 +239,7 @@ export default defineComponent({
       saveSeriesOverrides,
       onPopupSave,
       legendSeriesNames,
+      legendSeriesMatchNames,
       columns,
       previewData,
     };

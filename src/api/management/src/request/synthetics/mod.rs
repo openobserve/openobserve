@@ -23,7 +23,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
-use openobserve_api_common::extractors::Headers;
+use config::meta::audit::{ChangeAction, ObjectType};
+use infra::table::synthetics_jobs::LEASE_TOKEN_PREFIX;
+use openobserve_api_common::{
+    auth::validator::authenticate_lease, extractors::Headers, request::bulk_change,
+};
+use openobserve_synthetics::job_api::{AttemptError, JobCaller, LeasePrincipal, PresentedLease};
 use serde::Deserialize;
 use utoipa::ToSchema;
 pub use variables::*;
@@ -33,7 +38,9 @@ use crate::service::auth::UserEmail;
 // rather than relying on it — per-resource RBAC is enterprise, and an OSS build
 // must not 403 its way through a feature it ships.
 #[cfg(feature = "enterprise")]
-use crate::service::auth::{check_folder_write_permissions, check_permissions};
+use crate::service::auth::try_check_permissions;
+#[cfg(feature = "enterprise")]
+use crate::service::authz::unavailable::{AuthzUnavailable, require_permission};
 
 // ── Local query / body types ──────────────────────────────────────────────────
 
@@ -109,9 +116,11 @@ async fn require_env_access(
     environments: &[String],
 ) -> Result<(), Response> {
     for id in environments {
-        let name = env_name(org_id, id).await?;
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        let env = env_by_id(org_id, id).await?;
+        match can_use_env(org_id, user_id, env.fga_key()).await {
+            Ok(true) => {}
+            Ok(false) => return Err(env_forbidden(&env.name)),
+            Err(err) => return Err(authz_outage_response(err)),
         }
     }
     Ok(())
@@ -127,8 +136,8 @@ async fn require_update_env_access(
 ) -> Result<(), Response> {
     require_env_access(org_id, user_id, submitted).await?;
     for id in stored.iter().filter(|id| !submitted.contains(id)) {
-        let name = match openobserve_synthetics::service::get_environment_name(org_id, id).await {
-            Ok(Some(name)) => name,
+        let env = match openobserve_synthetics::service::get_environment_by_id(org_id, id).await {
+            Ok(Some(env)) => env,
             // A deleted environment has nothing left to protect.
             Ok(None) => continue,
             Err(e) => {
@@ -136,8 +145,10 @@ async fn require_update_env_access(
                 return Err(env_load_failed());
             }
         };
-        if !can_use_env(org_id, user_id, &name).await {
-            return Err(env_forbidden(&name));
+        match can_use_env(org_id, user_id, env.fga_key()).await {
+            Ok(true) => {}
+            Ok(false) => return Err(env_forbidden(&env.name)),
+            Err(err) => return Err(authz_outage_response(err)),
         }
     }
     Ok(())
@@ -157,14 +168,17 @@ async fn stored_environments(org_id: &str, id: &str) -> Result<Vec<String>, Resp
 }
 
 #[cfg(feature = "enterprise")]
-async fn env_name(org_id: &str, id: &str) -> Result<String, Response> {
-    match openobserve_synthetics::service::get_environment_name(org_id, id).await {
-        Ok(Some(name)) => Ok(name),
+async fn env_by_id(
+    org_id: &str,
+    id: &str,
+) -> Result<openobserve_synthetics::service::SyntheticsEnvironmentRecord, Response> {
+    match openobserve_synthetics::service::get_environment_by_id(org_id, id).await {
+        Ok(Some(env)) => Ok(env),
         Ok(None) => Err(MetaHttpResponse::bad_request(format!(
             "environments: no environment with id '{id}' in this org"
         ))),
         Err(e) => {
-            tracing::error!("[synthetics] env_name: {e}");
+            tracing::error!("[synthetics] env_by_id: {e}");
             Err(MetaHttpResponse::forbidden("Forbidden"))
         }
     }
@@ -172,9 +186,9 @@ async fn env_name(org_id: &str, id: &str) -> Result<String, Response> {
 
 /// Running in an environment hands the check its secrets, so it takes the same PUT that edits them.
 #[cfg(feature = "enterprise")]
-async fn can_use_env(org_id: &str, user_id: &str, name: &str) -> bool {
-    check_permissions(
-        name,
+async fn can_use_env(org_id: &str, user_id: &str, key: &str) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
+        key,
         org_id,
         user_id,
         "synthetic_environment",
@@ -196,6 +210,13 @@ fn env_load_failed() -> Response {
     .into_response()
 }
 
+fn authz_outage_response(err: openobserve_core::authz::unavailable::AuthzUnavailable) -> Response {
+    openobserve_core::authz::unavailable::unavailable_response(
+        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+        err,
+    )
+}
+
 #[cfg(feature = "enterprise")]
 fn env_forbidden(name: &str) -> Response {
     MetaHttpResponse::forbidden(format!(
@@ -204,10 +225,13 @@ fn env_forbidden(name: &str) -> Response {
 }
 
 /// The install command embeds an `o2syn_` token, gated like `agent-setup`: default-folder PUT.
-async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
+async fn can_deploy_agents(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        try_check_permissions(
             config::meta::folder::DEFAULT_FOLDER,
             org_id,
             user_id,
@@ -223,7 +247,7 @@ async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id);
-        true
+        Ok(true)
     }
 }
 
@@ -258,7 +282,7 @@ pub struct ListRunsQuery {
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -306,7 +330,7 @@ pub async fn list_runs(
         (status = 500, description = "Error",     content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"}))
     )
 )]
@@ -330,12 +354,6 @@ pub async fn get_run_detail(
 pub struct ArtifactQuery {
     pub key: String,
 }
-
-// Only documents the raw object bytes stream_artifact sends.
-#[derive(ToSchema)]
-#[schema(value_type = String, format = Binary)]
-#[allow(dead_code)]
-struct ArtifactBytes(Vec<u8>);
 
 // Documents create_location's body only; a `locations` key always selects the batch form.
 struct CreateLocationBody;
@@ -453,27 +471,6 @@ async fn stream_artifact(org_id: &str, synthetics_id: &str, key: &str) -> Respon
 }
 
 /// GET /{org_id}/synthetics/{id}/artifact?key= — proxy download (local disk mode).
-#[utoipa::path(
-    get,
-    path = "/{org_id}/synthetics/{id}/artifact",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "GetSyntheticsArtifact",
-    summary = "Download a synthetics run artifact",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Resource id"),
-        ("key" = String, Query, description = "Artifact object key"),
-    ),
-    responses(
-        (status = 200, description = "PNG screenshot for a `.png` key, a ZIP trace for any other key", content((inline(ArtifactBytes) = "image/png"), (inline(ArtifactBytes) = "application/zip"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_artifact(
     Path((org_id, id)): Path<(String, String)>,
     Query(query): Query<ArtifactQuery>,
@@ -484,27 +481,6 @@ pub async fn get_artifact(
 /// POST /{org_id}/synthetics/{id}/artifacts/presign — batch-sign download URLs.
 /// Body: { "keys": [...] } (keys come from stream records: screenshot_key, trace_key).
 /// Returns { mode: "presigned" | "proxy", expires_in, urls: [{key, url}] }.
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/{id}/artifacts/presign",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "PresignSyntheticsArtifacts",
-    summary = "Get presigned URLs for synthetics artifacts",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Resource id"),
-    ),
-    request_body(content = inline(openobserve_synthetics::job_api::PresignArtifactsRequest), description = "Object-store keys to sign", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(openobserve_synthetics::job_api::PresignArtifactsResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn presign_artifacts(
     Path((org_id, id)): Path<(String, String)>,
     Json(body): Json<serde_json::Value>,
@@ -531,13 +507,17 @@ pub async fn job_artifact_urls(
     headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    if let Err(resp) = authorize_probe(&headers, &org_id).await {
-        return resp;
-    }
+    let caller = match authorize_job_caller(&headers, &org_id).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
     match serde_json::from_value::<openobserve_synthetics::job_api::ArtifactUrlsRequest>(body) {
-        Ok(req) => match openobserve_synthetics::job_api::artifact_urls(req, &org_id).await {
+        Ok(req) => match openobserve_synthetics::job_api::artifact_urls(req, &caller).await {
             Ok(resp) => MetaHttpResponse::json(resp),
             Err(e) => {
+                if let Some(response) = as_attempt_error_response(&e) {
+                    return response;
+                }
                 let msg = e.to_string();
                 if msg.starts_with("forbidden") {
                     return MetaHttpResponse::forbidden(msg);
@@ -561,9 +541,10 @@ pub async fn job_upload(
     // route is registered in every build now — an OSS build that skipped it
     // would accept writes into any org's artifact prefix from anyone who can
     // reach the endpoint.
-    if let Err(resp) = authorize_probe(&headers, &org_id).await {
-        return resp;
-    }
+    let caller = match authorize_job_caller(&headers, &org_id).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
     let key = match params.get("key") {
         Some(k) => k.clone(),
         None => return MetaHttpResponse::bad_request("missing key param"),
@@ -572,6 +553,19 @@ pub async fn job_upload(
     // write outside the caller's org (defense in depth over the token check).
     if !key.starts_with(&format!("synthetics/{org_id}/")) {
         return MetaHttpResponse::forbidden("artifact key does not belong to this org");
+    }
+    let presented = match headers
+        .get("x-o2-lease-token")
+        .map(|h| h.to_str())
+        .transpose()
+    {
+        Ok(token) => token.map(|value| PresentedLease::new(value.to_owned())),
+        Err(_) => return MetaHttpResponse::bad_request("invalid lease token header"),
+    };
+    if let Err(error) =
+        openobserve_synthetics::job_api::authorize_upload(&caller, presented.as_ref(), &key).await
+    {
+        return attempt_error_response(&error);
     }
     match infra::storage::put(&org_id, &key, body).await {
         Ok(_) => MetaHttpResponse::ok("uploaded"),
@@ -608,7 +602,7 @@ pub async fn job_upload(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -660,7 +654,7 @@ async fn listable_synthetics_folders(
         .map_or("synthetic_folder", |model| model.key);
     let listable = db::authz::listable_folders(org_id, user_id, folder_type)
         .await
-        .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+        .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     admit_listable(listable, folder, allow_empty).map_err(MetaHttpResponse::forbidden)
 }
 
@@ -765,7 +759,7 @@ async fn caller_can_read_children(
         else {
             continue;
         };
-        if !check_permissions(
+        if !try_check_permissions(
             &child_id,
             org_id,
             user_id,
@@ -776,7 +770,7 @@ async fn caller_can_read_children(
             true,
             false,
         )
-        .await
+        .await?
         {
             return Ok(Some(child_id));
         }
@@ -789,7 +783,8 @@ async fn readable_parents(
     org_id: &str,
     user_id: &str,
     parents: Vec<infra::table::synthetics_refs::ParentRef>,
-) -> (Vec<serde_json::Value>, usize) {
+) -> Result<(Vec<serde_json::Value>, usize), openobserve_core::authz::unavailable::AuthzUnavailable>
+{
     #[cfg(not(feature = "enterprise"))]
     let _ = (org_id, user_id);
     let mut references = Vec::new();
@@ -799,7 +794,7 @@ async fn readable_parents(
     let hidden = 0;
     for parent in parents {
         #[cfg(feature = "enterprise")]
-        if !check_permissions(
+        if !try_check_permissions(
             &parent.id,
             org_id,
             user_id,
@@ -810,7 +805,7 @@ async fn readable_parents(
             true,
             false,
         )
-        .await
+        .await?
         {
             hidden += 1;
             continue;
@@ -821,7 +816,7 @@ async fn readable_parents(
             "folder_id": parent.folder_id,
         }));
     }
-    (references, hidden)
+    Ok((references, hidden))
 }
 
 /// Adds `undefined_placeholders` to every readable parent; an empty list means it defines them all.
@@ -882,7 +877,11 @@ async fn composition_error_response(
         )
             .into_response(),
         CE::ReferencedBy(parents) => {
-            let (references, hidden) = readable_parents(org_id, user_id, parents.clone()).await;
+            let (references, hidden) =
+                match readable_parents(org_id, user_id, parents.clone()).await {
+                    Ok(readable) => readable,
+                    Err(err) => return Ok(authz_outage_response(err)),
+                };
             composition_conflict(
                 "child_referenced",
                 "this check is referenced by other checks; remove those references first",
@@ -891,7 +890,11 @@ async fn composition_error_response(
             )
         }
         CE::ReferencedCannotHoldSubtest(parents) => {
-            let (references, hidden) = readable_parents(org_id, user_id, parents.clone()).await;
+            let (references, hidden) =
+                match readable_parents(org_id, user_id, parents.clone()).await {
+                    Ok(readable) => readable,
+                    Err(err) => return Ok(authz_outage_response(err)),
+                };
             composition_conflict(
                 "referenced_check_cannot_hold_subtest",
                 "this check is used as a subtest, so it cannot contain a subtest of its own",
@@ -945,7 +948,7 @@ async fn checked_template(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a synthetic check. Set the top-level folder argument to the destination synthetics folder ID. Placement uses this argument."})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]
@@ -985,6 +988,9 @@ pub async fn create_synthetic(
             ));
         }
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return authz_outage_response(outage);
+            }
             return MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 e.to_string(),
@@ -998,7 +1004,10 @@ pub async fn create_synthetic(
     }
     let created_by = user_email.user_id.as_str();
     match openobserve_synthetics::service::create_synthetic(&org_id, body, created_by).await {
-        Ok(check) => MetaHttpResponse::json(check),
+        Ok(check) => {
+            config::meta::audit::AuditChange::created(ObjectType::SyntheticsCheck, &check.id)
+                .attach(MetaHttpResponse::json(check))
+        }
         Err(e) => {
             let e = match composition_error_response(&org_id, &user_email.user_id, e).await {
                 Ok(resp) => return resp,
@@ -1032,7 +1041,7 @@ pub async fn create_synthetic(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"}))
     )
 )]
@@ -1042,20 +1051,22 @@ pub async fn get_synthetic(
 ) -> Response {
     // get_by_id returns full decrypted credentials — requires write permission.
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     match openobserve_synthetics::service::get_synthetic(&org_id, &id).await {
         Ok(Some(check)) => MetaHttpResponse::json(check),
@@ -1123,7 +1134,7 @@ impl SyntheticUpdate {
         (status = 500, description = "Error",     content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -1137,20 +1148,22 @@ pub async fn update_synthetic(
     #[cfg(feature = "enterprise")]
     let body = &update.check;
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        _folder_query.folder.as_deref(),
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            _folder_query.folder.as_deref(),
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
 
     // An update that changes folder_id is also a move, so the destination needs
@@ -1163,15 +1176,18 @@ pub async fn update_synthetic(
             .ok()
             .flatten();
         if current.as_deref() != Some(body.folder_id.as_str())
-            && !check_folder_write_permissions(
-                &org_id,
-                &user_email.user_id,
-                "synthetic_folder",
-                &body.folder_id,
+            && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                openobserve_core::auth::try_check_folder_write_permissions(
+                    &org_id,
+                    &user_email.user_id,
+                    "synthetic_folder",
+                    &body.folder_id,
+                )
+                .await,
+                "Forbidden",
             )
-            .await
         {
-            return MetaHttpResponse::forbidden("Forbidden");
+            return res;
         }
     }
 
@@ -1198,6 +1214,9 @@ pub async fn update_synthetic(
             ));
         }
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return authz_outage_response(outage);
+            }
             return MetaHttpResponse::error(
                 StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
                 e.to_string(),
@@ -1268,7 +1287,7 @@ pub async fn update_synthetic(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "delete"}))
     )
 )]
@@ -1278,20 +1297,22 @@ pub async fn delete_synthetic(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "DELETE",
-        _folder_query.folder.as_deref(),
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "DELETE",
+            _folder_query.folder.as_deref(),
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     let user_id = user_email.user_id.as_str();
@@ -1351,20 +1372,22 @@ pub async fn delete_synthetics_bulk(
             Ok(None) => return MetaHttpResponse::forbidden("Forbidden"),
             Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
         };
-        if !check_permissions(
-            id,
-            &org_id,
-            &user_email.user_id,
-            "synthetics",
-            "DELETE",
-            Some(&folder),
-            false,
-            true,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                id,
+                &org_id,
+                &user_email.user_id,
+                "synthetics",
+                "DELETE",
+                Some(&folder),
+                false,
+                true,
+                false,
+            )
+            .await,
+            "Forbidden",
+        ) {
+            return res;
         }
     }
 
@@ -1373,14 +1396,18 @@ pub async fn delete_synthetics_bulk(
     #[cfg(not(feature = "enterprise"))]
     let user_id = "";
 
-    match openobserve_synthetics::service::delete_synthetics_bulk(
+    let mut deleted = Vec::new();
+    let result = openobserve_synthetics::service::delete_synthetics_bulk(
         &org_id,
         &body.ids,
         _folder_query.folder.as_deref(),
+        &mut deleted,
     )
-    .await
-    {
-        Ok(_) => MetaHttpResponse::ok("checks deleted"),
+    .await;
+    let removed = deleted.iter().map(|id| (ObjectType::SyntheticsCheck, id));
+    let change = bulk_change(&org_id, ChangeAction::Delete, removed);
+    match result {
+        Ok(_) => change.attach(MetaHttpResponse::ok("checks deleted")),
         Err(e) => {
             let e = match composition_error_response(&org_id, user_id, e).await {
                 Ok(resp) => return resp,
@@ -1412,7 +1439,7 @@ pub async fn delete_synthetics_bulk(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -1429,33 +1456,37 @@ pub async fn move_synthetics(
     // in-handler check is the only gate.
     #[cfg(feature = "enterprise")]
     for id in &body.synthetic_ids {
-        if !check_permissions(
-            id,
-            &org_id,
-            &user_email.user_id,
-            "synthetics",
-            "PUT",
-            None,
-            false,
-            true,
-            false,
-        )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Forbidden");
+        if let Err(res) = require_permission(
+            try_check_permissions(
+                id,
+                &org_id,
+                &user_email.user_id,
+                "synthetics",
+                "PUT",
+                None,
+                false,
+                true,
+                false,
+            )
+            .await,
+            "Forbidden",
+        ) {
+            return res;
         }
     }
 
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(
-        &org_id,
-        &user_email.user_id,
-        "synthetic_folder",
-        &body.dst_folder_id,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &user_email.user_id,
+            "synthetic_folder",
+            &body.dst_folder_id,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
 
     match openobserve_synthetics::service::move_synthetics(
@@ -1494,7 +1525,7 @@ pub async fn move_synthetics(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -1504,20 +1535,22 @@ pub async fn set_synthetic_enabled(
     Json(body): Json<serde_json::Value>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     let enabled = match body.get("enabled").and_then(|v| v.as_bool()) {
         Some(v) => v,
@@ -1556,7 +1589,7 @@ pub async fn set_synthetic_enabled(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]
@@ -1565,20 +1598,22 @@ pub async fn run_synthetic_now(
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &id,
-        &org_id,
-        &user_email.user_id,
-        "synthetics",
-        "PUT",
-        None,
-        false,
-        true,
-        false,
-    )
-    .await
-    {
-        return MetaHttpResponse::forbidden("Forbidden");
+    if let Err(res) = require_permission(
+        try_check_permissions(
+            &id,
+            &org_id,
+            &user_email.user_id,
+            "synthetics",
+            "PUT",
+            None,
+            false,
+            true,
+            false,
+        )
+        .await,
+        "Forbidden",
+    ) {
+        return res;
     }
     #[cfg(feature = "enterprise")]
     {
@@ -1621,7 +1656,7 @@ pub async fn run_synthetic_now(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -1637,7 +1672,10 @@ pub async fn get_referenced_by(
             let parents =
                 openobserve_synthetics::service::composition::to_public_refs(parents).await;
             let (mut references, hidden) =
-                readable_parents(&org_id, &user_email.user_id, parents).await;
+                match readable_parents(&org_id, &user_email.user_id, parents).await {
+                    Ok(readable) => readable,
+                    Err(err) => return authz_outage_response(err),
+                };
             // After redaction only: evaluating first would leak unreadable parents through timing.
             if let Some(names) = query.placeholder_names() {
                 let shared =
@@ -1679,7 +1717,7 @@ pub async fn get_referenced_by(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn job_resolve(
@@ -1687,9 +1725,10 @@ pub async fn job_resolve(
     headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    if let Err(resp) = authorize_probe(&headers, &org_id).await {
-        return resp;
-    }
+    let caller = match authorize_job_caller(&headers, &org_id).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
     let req = match serde_json::from_value::<openobserve_synthetics::job_api::ResolveRequest>(body)
     {
         Ok(r) => r,
@@ -1698,12 +1737,23 @@ pub async fn job_resolve(
         }
     };
     let req_job_id = req.job_id.clone();
-    match openobserve_synthetics::job_api::resolve(req, &org_id).await {
+    let presented = req.lease_token.clone();
+    match openobserve_synthetics::job_api::resolve(req, &caller).await {
         Ok(resp) => MetaHttpResponse::json(resp),
         Err(e) => {
             if let Some(cfg_err) = e.downcast_ref::<openobserve_synthetics::job_api::ConfigError>()
             {
-                return settle_config_error(&org_id, &req_job_id, cfg_err).await;
+                return settle_config_error(
+                    &org_id,
+                    &req_job_id,
+                    &caller,
+                    presented.as_ref(),
+                    cfg_err,
+                )
+                .await;
+            }
+            if let Some(response) = as_attempt_error_response(&e) {
+                return response;
             }
             let msg = e.to_string();
             if msg.starts_with("forbidden") {
@@ -1722,10 +1772,13 @@ pub async fn job_resolve(
 async fn settle_config_error(
     org_id: &str,
     job_id: &str,
+    caller: &JobCaller,
+    presented: Option<&PresentedLease>,
     err: &openobserve_synthetics::job_api::ConfigError,
 ) -> Response {
     let ack = openobserve_synthetics::job_api::AckRequest {
         job_id: job_id.to_owned(),
+        lease_token: presented.cloned(),
         claimed_by: None,
         status: "error".to_owned(),
         response_time_ms: 0.0,
@@ -1738,14 +1791,18 @@ async fn settle_config_error(
         steps_defined: 0,
         browser_ms: 0,
     };
-    if let Err(e) = process_ack(ack, org_id).await {
-        tracing::error!(job_id, "[synthetics] job_resolve: config-error ack: {e}");
-        // 5xx so the probe retries the resolve and the settlement runs again.
-        return MetaHttpResponse::error(
-            StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-            format!("config-error settlement failed: {e}"),
-        )
-        .into_response();
+    match process_ack(ack, caller).await {
+        Ok(outcome) if !outcome.applied => {
+            return attempt_error_response(&AttemptError::Superseded);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::error!(job_id, "[synthetics] job_resolve: config-error ack: {e}");
+            // 5xx so the probe retries the resolve and the settlement runs again.
+            return MetaHttpResponse::internal_error(format!(
+                "config-error settlement failed: {e}"
+            ));
+        }
     }
     if let Err(e) =
         openobserve_synthetics::job_api::report_config_error_result(org_id, job_id, err).await
@@ -1783,7 +1840,7 @@ async fn settle_config_error(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn job_lease(
@@ -1793,9 +1850,10 @@ pub async fn job_lease(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if let Err(resp) = authorize_probe(&headers, &org_id).await {
-            return resp;
-        }
+        let token_id = match authorize_probe(&headers, &org_id).await {
+            Ok(token_id) => token_id,
+            Err(resp) => return resp,
+        };
         let req = match serde_json::from_value::<
             o2_enterprise::enterprise::synthetics::job_api::LeaseRequest,
         >(body)
@@ -1805,7 +1863,7 @@ pub async fn job_lease(
                 return MetaHttpResponse::bad_request(e.to_string());
             }
         };
-        match o2_enterprise::enterprise::synthetics::job_api::lease(req, &org_id).await {
+        match o2_enterprise::enterprise::synthetics::job_api::lease(req, &org_id, &token_id).await {
             Ok(resp) => MetaHttpResponse::json(resp),
             Err(e) => {
                 let msg = e.to_string();
@@ -1842,7 +1900,7 @@ pub async fn job_lease(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn job_ack(
@@ -1852,9 +1910,10 @@ pub async fn job_ack(
 ) -> Response {
     use openobserve_synthetics::job_api::{AckBatchRequest, AckRequest};
 
-    if let Err(resp) = authorize_probe(&headers, &org_id).await {
-        return resp;
-    }
+    let caller = match authorize_job_caller(&headers, &org_id).await {
+        Ok(caller) => caller,
+        Err(resp) => return resp,
+    };
 
     // Batch of rich acks: {"acks": [{...}, ...]}. Cadence is the sender's
     // choice — browser probe acks per execution (array of one), protocol
@@ -1865,13 +1924,20 @@ pub async fn job_ack(
             Ok(r) => r,
             Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
         };
+        if let JobCaller::Lease(principal) = &caller
+            && req.acks.iter().any(|ack| ack.job_id != principal.job_id)
+        {
+            return MetaHttpResponse::error(StatusCode::UNAUTHORIZED, AttemptError::OtherJob)
+                .into_response();
+        }
         let mut results = Vec::with_capacity(req.acks.len());
         // One send for the WHOLE batch: `report_usage` spawns a task per call.
         let mut usage = Vec::new();
         for ack in req.acks {
             let job_id = ack.job_id.clone();
-            match process_ack(ack, &org_id).await {
-                Ok(mut resp) => {
+            match process_ack(ack, &caller).await {
+                Ok(outcome) => {
+                    let mut resp = outcome.response;
                     usage.append(&mut resp.usage_events);
                     results.push(serde_json::json!({
                         "job_id": job_id,
@@ -1880,6 +1946,12 @@ pub async fn job_ack(
                     }));
                 }
                 Err(e) => {
+                    if matches!(caller, JobCaller::Lease(_))
+                        && let Some(response) = as_attempt_error_response(&e)
+                    {
+                        report_step_usage(usage);
+                        return response;
+                    }
                     // No response, so no events: `ack_complete` is what
                     // authorises a bill (spec §4.1 step 3c).
                     tracing::error!(job_id = %job_id, "[synthetics] job_ack: {e}");
@@ -1901,12 +1973,16 @@ pub async fn job_ack(
             return MetaHttpResponse::bad_request(e.to_string());
         }
     };
-    match process_ack(req, &org_id).await {
-        Ok(mut resp) => {
+    match process_ack(req, &caller).await {
+        Ok(outcome) => {
+            let mut resp = outcome.response;
             report_step_usage(std::mem::take(&mut resp.usage_events));
             MetaHttpResponse::json(resp)
         }
         Err(e) => {
+            if let Some(response) = as_attempt_error_response(&e) {
+                return response;
+            }
             let msg = e.to_string();
             if msg.starts_with("forbidden") {
                 return MetaHttpResponse::forbidden(msg);
@@ -1978,8 +2054,8 @@ fn record_step_usage_metrics(usage: &[config::meta::self_reporting::usage::Usage
 /// (telemetry, run-complete notification). Shared by both forms of `job_ack`.
 async fn process_ack(
     req: openobserve_synthetics::job_api::AckRequest,
-    token_org: &str,
-) -> anyhow::Result<openobserve_synthetics::job_api::AckResponse> {
+    caller: &JobCaller,
+) -> anyhow::Result<openobserve_synthetics::job_api::AckOutcome> {
     let status = req.status.clone();
     let response_time_ms = req.response_time_ms;
     let error = req.error.clone();
@@ -1987,7 +2063,8 @@ async fn process_ack(
     let error_source = req.error_source.clone();
     let checked_at = config::utils::time::now_micros();
 
-    let resp = openobserve_synthetics::job_api::ack(req, token_org).await?;
+    let outcome = openobserve_synthetics::job_api::ack_attempt(req, caller).await?;
+    let resp = &outcome.response;
 
     // Emit trigger usage record for synthetics telemetry.
     usage_reporting::publish_triggers_usage(config::meta::self_reporting::usage::TriggerData {
@@ -2029,7 +2106,7 @@ async fn process_ack(
     #[cfg(feature = "enterprise")]
     if should_notify && !resp.destinations.is_empty() {
         let notification = openobserve_core::synthetics::CheckNotification::from_ack(
-            &resp,
+            resp,
             &status,
             error.clone(),
             error_source.clone(),
@@ -2041,12 +2118,12 @@ async fn process_ack(
     }
     // The gap notices are about our side, so they go out whatever the run's own alert decided.
     #[cfg(feature = "enterprise")]
-    if let Some(gap) = openobserve_core::synthetics::GapNotification::from_ack(&resp) {
+    if let Some(gap) = openobserve_core::synthetics::GapNotification::from_ack(resp) {
         tokio::spawn(async move {
             openobserve_core::synthetics::notify_gap(gap).await;
         });
     }
-    Ok(resp)
+    Ok(outcome)
 }
 
 // ── Agent liveness API (probe-facing, authenticated via o2syn_ token) ────────
@@ -2054,7 +2131,8 @@ async fn process_ack(
 /// Resolves the org owning the `o2syn_` token in a Basic Authorization header.
 /// The auth middleware has already validated the token; this recovers the org
 /// for scoping, which the middleware does not propagate on probe paths.
-async fn probe_token_org(headers: &axum::http::HeaderMap) -> Option<String> {
+/// `(org_id, token id)` of the `o2syn_` token in a Basic Authorization header.
+async fn probe_token_record(headers: &axum::http::HeaderMap) -> Option<(String, String)> {
     let auth = headers
         .get(axum::http::header::AUTHORIZATION)?
         .to_str()
@@ -2065,37 +2143,82 @@ async fn probe_token_org(headers: &axum::http::HeaderMap) -> Option<String> {
         .await
         .ok()
         .flatten()
-        .map(|t| t.org_id)
+        .map(|t| (t.org_id, t.id))
 }
 
-/// Resolves the id of the `o2syn_` token in a Basic Authorization header — used
-/// at register to stamp `synthetics_agents.token_id` ("N agents on this token").
-#[cfg(feature = "enterprise")]
-async fn probe_token_id(headers: &axum::http::HeaderMap) -> Option<String> {
-    let auth = headers
-        .get(axum::http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
-    let decoded = config::utils::base64::decode(auth.strip_prefix("Basic ")?).ok()?;
-    let token = decoded.split_once(':')?.1;
-    infra::table::synthetics_probe_tokens::find_global(token)
-        .await
-        .ok()
-        .flatten()
-        .map(|t| t.id)
+async fn authorize_job_caller(
+    headers: &axum::http::HeaderMap,
+    org_id: &str,
+) -> Result<JobCaller, Response> {
+    let lease_token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|header| header.to_str().ok())
+        .and_then(config::utils::base64::basic_password)
+        .filter(|token| token.starts_with(LEASE_TOKEN_PREFIX));
+    if let Some(token) = lease_token {
+        let lease = authenticate_lease(org_id, &token)
+            .await
+            .ok_or_else(|| MetaHttpResponse::unauthorized("invalid lease token"))?;
+        if let Some(refusal) =
+            crate::request::alerts::external_events::inactive_org_response(&lease.org).await
+        {
+            return Err(refusal);
+        }
+        return Ok(JobCaller::Lease(LeasePrincipal {
+            org: lease.org,
+            job_id: lease.job_id,
+            attempt: lease.attempt,
+            lease_sha256: lease.lease_sha256,
+        }));
+    }
+    authorize_probe(headers, org_id).await?;
+    Ok(JobCaller::Probe {
+        org: org_id.to_owned(),
+    })
+}
+
+fn attempt_error_response(error: &AttemptError) -> Response {
+    match error {
+        AttemptError::NotFound => MetaHttpResponse::not_found(error),
+        AttemptError::WrongOrg | AttemptError::KeyOutsideAttempt => {
+            MetaHttpResponse::forbidden(error)
+        }
+        AttemptError::Unavailable => MetaHttpResponse::internal_error(error),
+        AttemptError::OtherJob => {
+            MetaHttpResponse::error(StatusCode::UNAUTHORIZED, error).into_response()
+        }
+        AttemptError::Superseded => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"code": "lease_superseded"})),
+        )
+            .into_response(),
+        AttemptError::LeaseRequired => (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"code": "lease_required"})),
+        )
+            .into_response(),
+        AttemptError::BadRequest(message) => MetaHttpResponse::bad_request(message),
+    }
+}
+
+fn as_attempt_error_response(e: &anyhow::Error) -> Option<Response> {
+    e.downcast_ref::<AttemptError>().map(attempt_error_response)
 }
 
 /// Authorizes a probe request against the `{org_id}` in the path: the Basic
-/// `o2syn_` token must exist and belong to that org. Returns Ok(()) when the
+/// `o2syn_` token must exist and belong to that org. Returns the token's id when the
 /// token org matches, Err(response) otherwise — this is the tenant boundary for
 /// every probe-facing route (the org in the URL, the token's org, and the
 /// job's org must all agree; the service layer enforces the last leg).
-async fn authorize_probe(headers: &axum::http::HeaderMap, org_id: &str) -> Result<(), Response> {
-    match probe_token_org(headers).await {
-        Some(token_org) if token_org == org_id => {
+async fn authorize_probe(
+    headers: &axum::http::HeaderMap,
+    org_id: &str,
+) -> Result<String, Response> {
+    match probe_token_record(headers).await {
+        Some((token_org, token_id)) if token_org == org_id => {
             match crate::request::alerts::external_events::inactive_org_response(&token_org).await {
                 Some(refusal) => Err(refusal),
-                None => Ok(()),
+                None => Ok(token_id),
             }
         }
         Some(_) => Err(MetaHttpResponse::forbidden(
@@ -2127,9 +2250,10 @@ pub async fn agent_register(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if let Err(resp) = authorize_probe(&headers, &org_id).await {
-            return resp;
-        }
+        let token_id = match authorize_probe(&headers, &org_id).await {
+            Ok(token_id) => Some(token_id),
+            Err(resp) => return resp,
+        };
         let req = match serde_json::from_value::<
             o2_enterprise::enterprise::synthetics::agent::RegisterRequest,
         >(body)
@@ -2137,11 +2261,14 @@ pub async fn agent_register(
             Ok(r) => r,
             Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
         };
-        let token_id = probe_token_id(&headers).await;
         match o2_enterprise::enterprise::synthetics::agent::register(req, &org_id, token_id).await {
             Ok(resp) => MetaHttpResponse::json(resp),
             Err(e) => {
                 let msg = e.to_string();
+                // A refusal may name a location, so it must not fall into the 404 match.
+                if msg.starts_with("forbidden") {
+                    return MetaHttpResponse::forbidden(msg);
+                }
                 if msg.contains("not found") || msg.contains("disabled") {
                     return MetaHttpResponse::not_found(msg);
                 }
@@ -2286,9 +2413,14 @@ pub async fn create_location(
         Ok(r) => r,
         Err(e) => return MetaHttpResponse::bad_request(e.to_string()),
     };
+    // Checked before creating, so an outage creates nothing rather than hiding the token.
+    let can_deploy = match can_deploy_agents(&org_id, &user_email.user_id).await {
+        Ok(can_deploy) => can_deploy,
+        Err(err) => return authz_outage_response(err),
+    };
     match create_location(&org_id, is_root, req).await {
         Ok(mut loc) => {
-            if !can_deploy_agents(&org_id, &user_email.user_id).await {
+            if !can_deploy {
                 loc.token = None;
                 loc.install = None;
             }
@@ -2337,30 +2469,27 @@ pub async fn agent_setup(Path(org_id): Path<String>) -> Response {
 
 // ── Agent token management (list / rotate / revoke) ─────────────────────────
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct CreateAgentTokenRequest {
     /// Operator-chosen name (e.g. per region/site). Required; must be unique in
     /// the org and not "default".
     pub name: String,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct RotateAgentTokenRequest {
     /// Optional operator-chosen name (e.g. per region/agent). Omitted → a
     /// timestamped name.
     pub name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct SetAgentTokenEnabledRequest {
     pub enabled: bool,
 }
 
-// RBAC for these routes is enforced by the OpenFGA route-permission middleware
-// (`o2_openfga/.../route_permissions.rs`): all three gate on `synthetic_folder`
-// WRITE (PUT), the same resource as `agent-setup`. No inline role check here —
-// that keeps the whole synthetics management surface consistent (a view-only
-// user is rejected before the handler runs).
+// Token handlers require an org admin on top of the folder route check: `?folder=` can satisfy
+// that check, yet every token authorizes runners across the whole org.
 
 #[utoipa::path(
     get,
@@ -2391,26 +2520,6 @@ pub async fn list_agent_tokens(Path(org_id): Path<String>) -> Response {
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/agent-tokens",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "CreateSyntheticsAgentToken",
-    summary = "Create a named, non-default agent token (shown once)",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(CreateAgentTokenRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "New token (shown once)", content_type = "application/json", body = openobserve_synthetics::service::AgentTokenSecret),
-        (status = 400, description = "Name missing/reserved/duplicate"),
-        (status = 403, description = "Admin or Root role required"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn create_agent_token(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -2438,26 +2547,6 @@ pub async fn create_agent_token(
     }
 }
 
-#[utoipa::path(
-    post,
-    path = "/{org_id}/synthetics/agent-tokens/rotate",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "RotateSyntheticsAgentToken",
-    summary = "Mint a new default agent token; the old one stays valid until disabled",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = inline(RotateAgentTokenRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "New token (shown once)", content_type = "application/json", body = openobserve_synthetics::service::AgentTokenSecret),
-        (status = 400, description = "Token name already exists"),
-        (status = 403, description = "Admin or Root role required"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn rotate_agent_token(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -2482,30 +2571,6 @@ pub async fn rotate_agent_token(
     }
 }
 
-#[utoipa::path(
-    patch,
-    path = "/{org_id}/synthetics/agent-tokens/{name}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "SetSyntheticsAgentTokenEnabled",
-    summary = "Enable or disable (revoke) a named agent token",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("name" = String, Path, description = "Token name"),
-    ),
-    request_body(content = inline(SetAgentTokenEnabledRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Cannot disable the default token — rotate first"),
-        (status = 403, description = "Admin or Root role required"),
-        (status = 404, description = "Token not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn set_agent_token_enabled(
     Path((org_id, name)): Path<(String, String)>,
     Json(body): Json<SetAgentTokenEnabledRequest>,
@@ -2530,35 +2595,16 @@ pub async fn set_agent_token_enabled(
     }
 }
 
-#[utoipa::path(
-    get,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "GetSyntheticsLocation",
-    summary = "Location detail: stats + registered agents + assigned checks",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = openobserve_synthetics::service::locations::LocationDetail),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     match openobserve_synthetics::service::location_detail(&org_id, &id).await {
         Ok(mut detail) => {
-            if !can_deploy_agents(&org_id, &user_email.user_id).await {
-                detail.install = None;
+            match can_deploy_agents(&org_id, &user_email.user_id).await {
+                Ok(true) => {}
+                Ok(false) => detail.install = None,
+                Err(err) => return authz_outage_response(err),
             }
             MetaHttpResponse::json(detail)
         }
@@ -2573,29 +2619,6 @@ pub async fn get_location(
     }
 }
 
-#[utoipa::path(
-    put,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "UpdateSyntheticsLocation",
-    summary = "Update a probe location's label/enabled (public rows root-only)",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    request_body(content = inline(openobserve_synthetics::service::UpdateLocationRequest), content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::synthetics_locations::SyntheticsLocationRecord),
-        (status = 403, description = "Public locations are root-only"),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn update_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2614,29 +2637,6 @@ pub async fn update_location(
     }
 }
 
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/synthetics/locations/{id}",
-    context_path = "/api",
-    tag = "Synthetics",
-    operation_id = "DeleteSyntheticsLocation",
-    summary = "Delete a probe location (rejected while synthetics reference it)",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("id" = String, Path, description = "Location id"),
-    ),
-    responses(
-        (status = 200, description = "Deleted", content_type = "application/json", body = Object),
-        (status = 400, description = "Still referenced by synthetics"),
-        (status = 403, description = "Public locations are root-only"),
-        (status = 404, description = "Not found"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_location(
     Path((org_id, id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2663,7 +2663,7 @@ pub async fn delete_location(
         (status = 200, description = "Success", content_type = "application/json", body = openobserve_synthetics::service::SyntheticsCapabilitiesV2),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -2985,6 +2985,7 @@ mod tests {
     fn usage_row(org: &str, event: UsageEvent, size: f64) -> UsageData {
         UsageData {
             org_id: org.to_string(),
+            org_name: None,
             event,
             size,
             ..UsageData::init_for_reflection()

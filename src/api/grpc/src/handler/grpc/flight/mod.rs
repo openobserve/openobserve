@@ -20,19 +20,18 @@ use arrow_flight::{
     HandshakeRequest, HandshakeResponse, PollInfo, PutResult, SchemaResult, Ticket,
     flight_service_server::FlightService,
 };
-use config::{
-    cluster::LOCAL_NODE, datafusion::request::FlightSearchRequest, meta::search::ScanStats,
-};
+use config::{cluster::LOCAL_NODE, meta::search::ScanStats};
 use datafusion::{
     common::{DataFusionError, Result},
-    physical_plan::execute_stream_partitioned,
+    physical_plan::{ExecutionPlan, execute_stream_partitioned},
+    prelude::SessionContext,
 };
 use flight::common::{MetricsInfo, NodeMessages};
 use futures::{StreamExt, stream::BoxStream};
 use futures_util::pin_mut;
 use prost::Message;
 use search::{
-    datafusion::distributed::analyze::profile,
+    datafusion::{distributed::analyze::profile, request::FlightSearchRequest},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 use search_service::{grpc::flight as grpcFlight, work_group::DeferredLock};
@@ -299,8 +298,8 @@ impl Drop for SessionGuard {
 }
 
 type PlanResult = (
-    datafusion::prelude::SessionContext,
-    Arc<dyn datafusion::physical_plan::ExecutionPlan>,
+    SessionContext,
+    Arc<dyn ExecutionPlan>,
     Option<DeferredLock>,
     ScanStats,
 );

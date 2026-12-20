@@ -577,11 +577,16 @@ async fn ingest_collector_body(auth: &HecAuth, body: Bytes) -> HecCollectorStatu
 
 /// The collector status for a completed batch's per-stream outcomes.
 fn write_outcome(responses: &[ingestion_common::IngestionResponse]) -> HecCollectorStatus {
+    let mut rejected = false;
     for resp in responses {
         // `code` is 200 even on a storage failure, because it is a serialized
         // body field the legacy routes depend on; the real signal is this flag.
         if resp.write_failed {
-            return HecCollectorStatus::InternalError;
+            match resp.write_status {
+                Some(400) => rejected = true,
+                Some(503) => return HecCollectorStatus::ServerBusy,
+                _ => return HecCollectorStatus::InternalError,
+            }
         }
         // §11.1: a stream that started deleting after admission is skipped and
         // its records are gone. Retryable (code 8): a retry meets code 7 at
@@ -597,8 +602,12 @@ fn write_outcome(responses: &[ingestion_common::IngestionResponse]) -> HecCollec
             .iter()
             .any(|s| s.status.failed > s.status.policy_dropped)
         {
-            return HecCollectorStatus::InvalidDataFormat;
+            rejected = true;
         }
+    }
+    // A sender drops the whole request on code 6, so it waits until no group asks for a retry.
+    if rejected {
+        return HecCollectorStatus::InvalidDataFormat;
     }
     HecCollectorStatus::Success
 }
@@ -614,7 +623,7 @@ fn admission_status(e: &infra::errors::Error) -> HecCollectorStatus {
         // of the receiving side rather than of the batch.
         infra::errors::Error::TrialPeriodExpired => HecCollectorStatus::ServerBusy,
         // Same answer the auth middleware gives a blocked org, for a block that lands mid-request.
-        infra::errors::Error::Ingestion(infra::errors::IngestionError::OrgBlocked(_)) => {
+        infra::errors::Error::Ingestion(infra::errors::IngestionError::OrgBlocked(..)) => {
             HecCollectorStatus::TokenDisabled
         }
         infra::errors::Error::IngestionError(msg) if is_retryable_admission(msg) => {
@@ -1012,6 +1021,17 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_write_answers_its_own_status_and_a_5xx_wins() {
+        let failed = |s| IngestionResponse {
+            write_status: Some(s),
+            ..response(0, 0, 0).with_write_failed(true)
+        };
+        let code = |groups: &[IngestionResponse]| write_outcome(groups).parts().1;
+        assert_eq!(code(&[failed(400)]), 6);
+        assert_eq!(code(&[failed(400), response(1, 1, 0), failed(503)]), 9);
+    }
+
+    #[test]
     fn retryable_admission_failures_are_503_not_a_bad_index() {
         // §10.2: telling a client its index is wrong makes it drop the batch;
         // these conditions are the receiver's, and a retry will succeed.
@@ -1033,10 +1053,12 @@ mod tests {
 
     #[test]
     fn a_blocked_org_admission_is_token_disabled() {
-        let e = infra::errors::Error::from(infra::errors::IngestionError::OrgBlocked(
-            "acme".to_string(),
-        ));
-        assert_eq!(admission_status(&e), HecCollectorStatus::TokenDisabled);
+        use infra::errors::{IngestionError, OrgBlockKind};
+        for kind in [OrgBlockKind::Blocked, OrgBlockKind::Deleted] {
+            let e =
+                infra::errors::Error::from(IngestionError::OrgBlocked("acme".to_string(), kind));
+            assert_eq!(admission_status(&e), HecCollectorStatus::TokenDisabled);
+        }
     }
 
     #[test]

@@ -115,7 +115,7 @@ async fn experiment_body(
 
 /// Scores come from search, so while it is blocked the list renders without them.
 fn summary_wanted(requested: Option<bool>, org_id: &str) -> bool {
-    requested.unwrap_or(false) && search_service::check_org_search_allowed(org_id).is_ok()
+    requested.unwrap_or(false) && search_service::gate::check_org_search_allowed(org_id).is_ok()
 }
 
 fn experiment_error_response(error: ExperimentError) -> Response {
@@ -464,7 +464,7 @@ async fn require_experiment_visibility(
         "experiment",
     )
     .await
-    .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))?;
+    .map_err(|error| openobserve_core::authz::unavailable::list_error_response(&error))?;
     if !experiment_is_visible(org_id, experiment_id, permitted_objects.as_deref()) {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
@@ -570,7 +570,7 @@ async fn require_stored_reference_access(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -615,7 +615,7 @@ pub async fn preview_experiment(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -673,7 +673,7 @@ pub async fn create_experiment(
     responses((status = 200, body = inline(ListExperimentsResponseBody))),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "list"}))
     )
 )]
@@ -691,7 +691,7 @@ pub async fn list_experiments(
     .await
     {
         Ok(list) => list,
-        Err(error) => return MetaHttpResponse::forbidden(error.to_string()),
+        Err(error) => return openobserve_core::authz::unavailable::list_error_response(&error),
     };
     // One names-only Dataset query for the whole list — no per-experiment lookups or aggregates.
     let dataset_names = datasets::list_names(&org_id).await.unwrap_or_default();
@@ -801,7 +801,7 @@ pub async fn list_experiments(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "get"}))
     )
 )]
@@ -977,7 +977,7 @@ pub async fn get_experiment(
         (status = 404, description = "One or both Experiments were not found"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "list"}))
     )
 )]
@@ -1125,7 +1125,7 @@ pub async fn compare_experiments(
         (status = 404, description = "Experiment not found"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "list"}))
     )
 )]
@@ -1237,7 +1237,7 @@ pub async fn list_experiment_result_rows(
         (status = 404, description = "Experiment or pinned row not found"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "get"}))
     )
 )]
@@ -1363,7 +1363,7 @@ pub async fn get_experiment_row(
         (status = 409, description = "Invalid or concurrent lifecycle transition"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -1393,7 +1393,7 @@ pub async fn cancel_experiment(Path((org_id, experiment_id)): Path<(String, Stri
         (status = 409, description = "Experiment is not eligible to be a Baseline"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "update"}))
     )
 )]
@@ -1433,7 +1433,7 @@ pub async fn set_experiment_baseline(
         (status = 404, description = "Experiment not found"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "delete"}))
     )
 )]
@@ -1471,7 +1471,7 @@ pub async fn clear_experiment_baseline(
         (status = 409, description = "Experiment lifecycle changed concurrently"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "delete"}))
     )
 )]
@@ -1520,7 +1520,7 @@ pub async fn delete_experiment(
         (status = 409, description = "Invalid or concurrent lifecycle transition"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -1567,7 +1567,7 @@ pub async fn retry_experiment(
         (status = 409, description = "Experiment lifecycle, active slot retry, or idempotency conflict"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -1641,7 +1641,7 @@ pub async fn retry_experiment_slot(
         (status = 412, description = "Cost estimate is above the warning threshold and was not confirmed", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Experiments", "operation": "create"}))
     )
 )]
@@ -2051,7 +2051,7 @@ mod tests {
     }
 
     fn unknown_user() -> String {
-        format!("{}@example.com", config::ider::uuid())
+        format!("{}@example.com", config::ider::ksuid())
     }
 
     fn inline_task() -> ExperimentTaskConfig {
@@ -2066,8 +2066,12 @@ mod tests {
     struct DeniesResource(&'static str);
 
     impl openobserve_core::auth::ReadCheck for DeniesResource {
-        async fn can_read(&self, resource: &str, _: &str) -> bool {
-            resource != self.0
+        async fn try_can_read(
+            &self,
+            resource: &str,
+            _: &str,
+        ) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+            Ok(resource != self.0)
         }
     }
 

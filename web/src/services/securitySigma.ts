@@ -196,6 +196,20 @@ export interface UpdateDetectionRequest {
   frequency: number;
   silence: number;
   destinations?: string[];
+  /** Replaces how the detection's alerts group into cases when set. */
+  case_options?: CaseOptions;
+}
+
+/** A detection's own case options; an absent or null field leaves the server's default for it. */
+export interface CaseOptions {
+  /** Null picks by the alert's entity: whole detection for external IPs, per entity otherwise. */
+  grouping?: "entity" | "detection" | null;
+  /** A firing on a closed case reopens it instead of opening a linked recurrence case. */
+  reopen: boolean;
+  /** Minutes from a case's first alert during which repeats join it; null is 7 days. */
+  span_minutes?: number | null;
+  /** Null sends the hourly digest for P1 and P2 cases only. */
+  notify_new_entities?: "hourly" | "off" | null;
 }
 
 export interface UpdatedDetection {

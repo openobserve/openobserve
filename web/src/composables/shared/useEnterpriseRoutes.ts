@@ -15,13 +15,21 @@
 
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
+import type { RouteLocation } from "vue-router";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/fullThreadRoute";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
   withFeatureGate as withFeatureGateBase,
   buildFeatureGateContext,
+  checkFeatureAccess,
+  featureLockedLocation,
 } from "@/utils/enterpriseFeatures";
 import { oncallRouteGuard } from "./oncallRouteGuard";
+import { autoObserveAllowed, type ConfigSource } from "@/components/autoobserve/autoObserveGate";
+import { queryClient } from "@/composables/query/queryClient";
+import { configFullQuery } from "@/services/config.queries";
 
 // "rbac" needs the backend `rbac_enabled` flag, which only `store.state.zoConfig`
 // carries — every other key here is edition-only and could use the default.
@@ -84,6 +92,22 @@ const workflowsRouteGuard = (to: any, from: any, next: any) => {
   routeGuard(to, from, next);
 };
 
+// Same query entry as MainLayout's full-config load, so the guard's fetch is not repeated.
+const zoConfigSource = (org: string | undefined): ConfigSource => ({
+  read: () => store.state.zoConfig,
+  watch: (callback) => store.watch((state: any) => state.zoConfig, callback),
+  fetchFull: () => (org ? queryClient.fetchQuery(configFullQuery(org)) : Promise.resolve(null)),
+});
+
+// Same `=== false` stance as workflowsRouteGuard: /config is fetched without await.
+const autoresolveRouteGuard = (to: any, from: any, next: any) => {
+  if (store.state.zoConfig?.autoresolve_enabled === false) {
+    next("/");
+    return;
+  }
+  routeGuard(to, from, next);
+};
+
 const OnCallTeams = () => import("@/views/OnCall/OnCallTeams.vue");
 const OnCallTeamDetail = () => import("@/views/OnCall/OnCallTeamDetail.vue");
 const OnCallResponses = () => import("@/views/OnCall/OnCallResponses.vue");
@@ -128,6 +152,8 @@ const useEnterpriseRoutes = () => {
       name: "iam",
       component: IdentityAccessManagement,
       meta: { allowOnEmptyData: true },
+      // IAM has no landing of its own; redirecting here avoids a second navigation after the page mounts.
+      redirect: (to: any) => ({ name: "users", query: to.query }),
       beforeEnter(to: any, from: any, next: any) {
         routeGuard(to, from, next);
       },
@@ -393,9 +419,33 @@ const useEnterpriseRoutes = () => {
       },
       beforeEnter: withFeatureGate("incidents", routeGuard),
     }),
+    withLicenseFeature("ai_assistant", {
+      path: "investigate",
+      name: "autoInvestigate",
+      // Investigations start from Home with the SRE agent picked; the user can switch agents there.
+      // A redirecting route never runs `beforeEnter`, so the edition gate is applied here.
+      redirect: (to: RouteLocation) =>
+        checkFeatureAccess("aiAssistant", buildFeatureGateContext()).allowed
+          ? {
+              name: "home",
+              query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+            }
+          : featureLockedLocation("aiAssistant", to),
+      meta: { titleKey: "menu.autoInvestigate" },
+    }),
   );
 
   if (config.isEnterprise == "true") {
+    // The Incident Map draws on the service graph, which is enterprise-only.
+    routes.push(
+      withLicenseFeature("incidents", {
+        path: "incident-map",
+        name: "incidentMap",
+        component: () => import("@/views/IncidentMap/IncidentMapPage.vue"),
+        meta: { titleKey: "menu.incidentMap", alsoLicenseFeature: "traces" },
+        beforeEnter: withFeatureGate("incidents", routeGuard),
+      }),
+    );
     routes.push({
       path: "autoobserve",
       name: "autoobserve",
@@ -403,13 +453,94 @@ const useEnterpriseRoutes = () => {
       // Home, coverage, issues and What I've changed share this route but read different things.
       meta: { titleKey: "menu.autoobserve", allowOnEmptyData: true, accessScopeQuery: ["page"] },
       beforeEnter(to: any, from: any, next: any) {
-        routeGuard(to, from, next);
+        const org = to.query?.org_identifier ?? store.state.selectedOrganization?.identifier;
+        // routeGuard reads the store through inject, which is gone after the first await.
+        routeGuard(to, from, (target?: unknown) => {
+          if (target !== undefined) {
+            next(target);
+            return;
+          }
+          autoObserveAllowed(config.isEnterprise, zoConfigSource(org)).then((allowed) =>
+            allowed ? next() : next({ path: "/", query: { org_identifier: org } }),
+          );
+        });
       },
     });
     routes.push({
       path: "auto-observe-2",
       redirect: (to: any) => ({ name: "autoobserve", query: to.query }),
     });
+    // Every AI Factory API is Enterprise-only, so the routes (and with them the nav entry) exist only here.
+    routes.push(
+      withLicenseFeature("ai_factory", {
+        path: "infra/ai-factory",
+        component: () => import("@/views/AiFactory/AiFactoryShell.vue"),
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+        meta: { titleKey: "menu.aiFactory" },
+        children: [
+          {
+            path: "",
+            name: "aiFactoryOverview",
+            component: () => import("@/views/AiFactory/OverviewPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "fleet",
+            name: "aiFactoryFleet",
+            component: () => import("@/views/AiFactory/FleetPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "workloads",
+            name: "aiFactoryWorkloads",
+            component: () => import("@/views/AiFactory/WorkloadsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "facility",
+            name: "aiFactoryFacility",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "facility" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "gpu-fleet",
+            name: "aiFactoryGpuFleet",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "gpu-fleet" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "fabric",
+            name: "aiFactoryFabric",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "compute-fabric" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "compute-trays",
+            name: "aiFactoryComputeTrays",
+            component: () => import("@/views/AiFactory/DashboardPage.vue"),
+            props: { dashboard: "compute-trays" },
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "tenants",
+            name: "aiFactoryTenants",
+            component: () => import("@/views/AiFactory/TenantsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+          {
+            path: "settings",
+            name: "aiFactorySettings",
+            component: () => import("@/views/AiFactory/SettingsPage.vue"),
+            meta: { titleKey: "menu.aiFactory" },
+          },
+        ],
+      }),
+    );
     // Test builds only: the bulk review drawer with fixture rows, before any page opens it.
     if (import.meta.env.VITE_O2_UI_HARNESS === "true") {
       routes.push({
@@ -434,6 +565,24 @@ const useEnterpriseRoutes = () => {
         },
       },
       {
+        path: "advisor",
+        name: "telemetryAdvisor",
+        component: () => import("@/views/TelemetryAdvisor.vue"),
+        meta: { titleKey: "menu.telemetryAdvisor", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
+        path: "advisor/settings",
+        name: "telemetryAdvisorSettings",
+        component: () => import("@/components/telemetry_advisor/AdvisorSettings.vue"),
+        meta: { titleKey: "telemetryAdvisor.settings.title", allowOnEmptyData: true },
+        beforeEnter(to: any, from: any, next: any) {
+          routeGuard(to, from, next);
+        },
+      },
+      {
         path: "fleet",
         name: "fleet",
         component: () => import("@/views/FleetManager.vue"),
@@ -442,6 +591,38 @@ const useEnterpriseRoutes = () => {
           routeGuard(to, from, next);
         },
       },
+    );
+    routes.push(
+      withLicenseFeature("autoresolve", {
+        // `?tab=runs` opens the Runs tab; Home is the default.
+        path: "autoresolve",
+        name: "autoresolve",
+        component: () => import("@/views/AutoResolve/AutoResolveHome.vue"),
+        meta: { titleKey: "autoresolve.title", allowOnEmptyData: true },
+        beforeEnter: autoresolveRouteGuard,
+      }),
+      withLicenseFeature("autoresolve", {
+        path: "autoresolve/runs/:id",
+        name: "autoresolveRun",
+        component: () => import("@/views/AutoResolve/AutoResolveRunView.vue"),
+        meta: { titleKey: "autoresolve.runTitle", allowOnEmptyData: true },
+        beforeEnter: autoresolveRouteGuard,
+      }),
+      withLicenseFeature("autoresolve", {
+        // `?from_run=<run id>` prefills the form from that finished run.
+        path: "autoresolve/saved/new",
+        name: "autoresolveSavedNew",
+        component: () => import("@/views/AutoResolve/AutoResolveSavedView.vue"),
+        meta: { titleKey: "autoresolve.saved.newBlankTitle", allowOnEmptyData: true },
+        beforeEnter: autoresolveRouteGuard,
+      }),
+      withLicenseFeature("autoresolve", {
+        path: "autoresolve/saved/:id",
+        name: "autoresolveSaved",
+        component: () => import("@/views/AutoResolve/AutoResolveSavedView.vue"),
+        meta: { titleKey: "autoresolve.savedTitle", allowOnEmptyData: true },
+        beforeEnter: autoresolveRouteGuard,
+      }),
     );
   }
 

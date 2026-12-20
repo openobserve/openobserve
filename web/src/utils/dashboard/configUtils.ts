@@ -3,6 +3,8 @@
  */
 
 import { isRowTimeline } from "./chartTypeGroups";
+import { isTimeXField } from "./chartPointExplore";
+import { PROMQL_MODULAR_CHART_TYPES } from "./promql/shared/types";
 
 // These draw no axes and no legend.
 const NO_AXIS_TYPES: string[] = ["bar-gauge", "treemap", "sunburst", "funnel", "node-graph"];
@@ -19,6 +21,8 @@ const OWN_LAYOUT_TYPES: string[] = [
   "funnel",
   "node-graph",
 ];
+// Their tooltip names the time of a vertical time x axis; horizontal bars put time on the y axis.
+const TIME_TOOLTIP_TYPES: string[] = ["area", "area-stacked", "bar", "line", "scatter", "stacked"];
 
 interface PanelQueriesState {
   data: { queries?: Array<{ config?: { query_type?: string } } | null> };
@@ -27,6 +31,13 @@ interface PanelQueriesState {
 
 interface PanelLegendState {
   data: { type?: string; config: { show_legends?: boolean } };
+}
+
+interface PanelTimeXState {
+  data: {
+    type?: string;
+    queries?: Array<{ customQuery?: boolean; fields?: { x?: unknown[] } } | null>;
+  };
 }
 
 /**
@@ -430,6 +441,24 @@ export const shouldShowCartesianSeriesConfig = (dashboardPanelData: any): boolea
   ["area", "area-stacked", "bar", "h-bar", "line", "scatter", "stacked", "h-stacked"].includes(
     dashboardPanelData?.data?.type,
   );
+
+/** Whether the tooltip time format applies: a dashboard panel whose tooltip names an x-axis time. */
+export const shouldShowTooltipTimeFormat = (
+  dashboardPanelData: PanelTimeXState,
+  promqlMode: boolean,
+  dashboardPanelDataPageKey: unknown,
+  timestampColumn: string,
+): boolean => {
+  const type = dashboardPanelData?.data?.type ?? "";
+  if (dashboardPanelDataPageKey !== "dashboard" || !TIME_TOOLTIP_TYPES.includes(type)) return false;
+  if (promqlMode) return !PROMQL_MODULAR_CHART_TYPES.includes(type);
+  const query = dashboardPanelData.data.queries?.[0];
+  // A custom query's x axis is known to be time only once its rows arrive.
+  return (
+    !!query?.customQuery ||
+    (query?.fields?.x ?? []).some((field) => isTimeXField(field, timestampColumn))
+  );
+};
 
 // Options that only apply while their parent option is set; once hidden they must not stay saved.
 const DEPENDENT_OPTIONS: { keys: string[]; applies: (config: any) => boolean }[] = [

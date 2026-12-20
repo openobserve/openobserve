@@ -329,6 +329,7 @@ export const makeSecurityRouter = async (start = "/security/overview"): Promise<
       { path: "/logs", name: "logs", component: blank },
       { path: "/alerts", name: "alertList", component: blank },
       { path: "/incidents", name: "incidentList", component: blank },
+      { path: "/incidents/:id", name: "incidentDetail", component: blank },
       ...SECURITY_PAGES.map((page) => ({
         path: `/security/${page}`,
         name: `security${page === "ueba" ? "UEBA" : page[0].toUpperCase() + page.slice(1)}`,

@@ -310,7 +310,12 @@ where
 
 /// `url` as the access log may write it, with every known credential in it cut.
 pub fn mask_log_url(url: &str) -> String {
-    let masked = mask_slack_callback_query(&mask_share_tokens(url));
+    let masked = mask_oauth_callback_query(&mask_share_tokens(url));
+    if let Some((path, _)) = masked.split_once('?')
+        && path.trim_end_matches('/').ends_with("/resources/_search")
+    {
+        return format!("{path}?…");
+    }
     if !masked.contains("api_key=") {
         return masked;
     }
@@ -403,11 +408,13 @@ fn hex_digit(byte: u8) -> Option<u8> {
         .and_then(|digit| u8::try_from(digit).ok())
 }
 
-/// A Slack callback's `code` and `state` are one-time OAuth secrets the SPA sends as Referer.
-fn mask_slack_callback_query(url: &str) -> String {
+/// A Slack or AI toolset OAuth callback's `code` and `state` are one-time secrets the SPA sends
+/// as Referer.
+fn mask_oauth_callback_query(url: &str) -> String {
     let route = url.split_once('?').map_or(url, |(path, _)| path);
     let route = route.trim_end_matches('/');
-    if !(route.contains("/slack/") && route.ends_with("/callback")) {
+    let slack = route.contains("/slack/") && route.ends_with("/callback");
+    if !(slack || route.ends_with("/ai/toolsets/oauth/callback")) {
         return url.to_string();
     }
     mask_query_values(url, &["code", "state"])
@@ -440,6 +447,22 @@ fn mask_query_values(url: &str, keys: &[&str]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resource_search_query_and_offset_never_enter_url_logs() {
+        for url in [
+            "/api/acme/resources/_search?q=private-name&offset=40",
+            "https://observe.invalid/o2/api/acme/resources/_search?%71=private-name&q=other-name",
+        ] {
+            let masked = mask_log_url(url);
+            assert!(masked.ends_with("?…"));
+            assert!(!masked.contains("private-name"));
+            assert!(!masked.contains("offset"));
+            assert!(!masked.contains("other-name"));
+        }
+        let unrelated = "/api/acme/dashboards?title=overview";
+        assert_eq!(mask_log_url(unrelated), unrelated);
+    }
 
     static LOG_LINES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     static CAPTURE_LOGGER: CaptureLogger = CaptureLogger;
@@ -664,7 +687,20 @@ mod tests {
         ] {
             assert_eq!(mask_log_url(url), masked);
         }
+        for (url, masked) in [
+            (
+                "https://o2.test/web/ai/toolsets/oauth/callback?code=c0de&state=s7at3",
+                "https://o2.test/web/ai/toolsets/oauth/callback?code=…&state=…",
+            ),
+            (
+                "/o2/web/ai/toolsets/oauth/callback/?state=st&code=cd&error=x#top",
+                "/o2/web/ai/toolsets/oauth/callback/?state=…&code=…&error=x#top",
+            ),
+        ] {
+            assert_eq!(mask_log_url(url), masked);
+        }
         for untouched in [
+            "/web/ai/toolsets/oauth/callbacks?code=x",
             "/web/logs?code=x",
             "/api/default/slack/settings?state=on",
             "/web/slack/oauth/callback",

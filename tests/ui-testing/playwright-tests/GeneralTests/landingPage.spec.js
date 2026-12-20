@@ -503,16 +503,11 @@ test.describe("Landing Page Test Cases", () => {
     // a visible element on its own (it's wrapped in a styled div).
     await expect(pm.homePage.orgSearchInputWrapper).toBeVisible();
 
-    // Test search — fill the input, then wait deterministically for the first
-    // matching org row to appear in the menu (no fixed delay).
-    await pm.homePage.orgSearchInput.fill('default');
-    await pm.homePage.orgMenuItemLabel.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-
-    const firstResult = pm.homePage.orgMenuItemLabel.first();
-    if (await firstResult.isVisible()) {
-      const text = await firstResult.textContent();
-      expect(text.toLowerCase()).toContain('default');
-    }
+    // The search is debounced, so the unfiltered list can still show right after fill.
+    const org = getOrgIdentifier();
+    await pm.homePage.orgSearchInput.fill(org);
+    await expect(pm.homePage.orgMenuItemLabel.filter({ hasNotText: org })).toHaveCount(0);
+    await expect(pm.homePage.orgMenuItemLabel.first()).toContainText(org, { ignoreCase: true });
     await pm.homePage.pressEscape();
     testLogger.info('Organization selector verified');
 

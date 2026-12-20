@@ -18,10 +18,24 @@ vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams }),
 }));
 
+// No org by default: the default stream comes from the stream list alone, without the agents read.
+const org = vi.hoisted(() => ({ id: "" }));
+vi.mock("vuex", () => ({
+  useStore: () => ({ state: { selectedOrganization: { identifier: org.id } } }),
+}));
+vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "true", isCloud: "false" } }));
+const fetchQuery = vi.hoisted(() => vi.fn());
+vi.mock("@/composables/query/queryClient", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  queryClient: { fetchQuery },
+}));
+
 import { defaultLlmStream, useLlmTraceStreams } from "./useLlmTraceStreams";
 
 beforeEach(() => {
   getStreams.mockReset();
+  fetchQuery.mockReset();
+  org.id = "";
 });
 
 describe("useLlmTraceStreams", () => {
@@ -68,6 +82,23 @@ describe("useLlmTraceStreams", () => {
     expect(availableStreams.value).toEqual([]);
     expect(activeStream.value).toBe("");
     expect(streamsLoaded.value).toBe(true);
+  });
+
+  it("keeps a stream picked while the agents were being read", async () => {
+    org.id = "acme";
+    getStreams.mockResolvedValue({ list: [{ name: "a" }, { name: "c" }] });
+    let resolveAgents: (v: unknown) => void = () => undefined;
+    fetchQuery.mockReturnValue(new Promise((r) => (resolveAgents = r)));
+
+    const activeStream = ref("");
+    const { loadTraceStreams } = useLlmTraceStreams(activeStream, (k: string) => k);
+    const load = loadTraceStreams();
+    await vi.waitFor(() => expect(fetchQuery).toHaveBeenCalled());
+    activeStream.value = "c";
+    resolveAgents({ agents: [{ name: "x", source_stream: "a", last_seen: 1 }] });
+    await load;
+
+    expect(activeStream.value).toBe("c");
   });
 
   it("ensureStreamsLoaded memoizes the loader across multiple calls", async () => {

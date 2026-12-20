@@ -17,11 +17,14 @@
 use axum::Json;
 #[cfg(feature = "enterprise")]
 use axum::response::IntoResponse;
-use axum::{extract::Path, response::Response};
+use axum::{
+    extract::{Path, Query},
+    response::Response,
+};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::check_permissions};
+use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::try_check_permissions};
 
 use crate::{
     common::meta::{
@@ -42,6 +45,11 @@ struct ResourceView {
     visible: bool,
     has_entities: bool,
     top_level: bool,
+}
+
+#[derive(Default, serde::Deserialize)]
+pub struct ListRolesQuery {
+    pub target_org: Option<String>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -213,7 +221,7 @@ pub async fn delete_role_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -224,9 +232,11 @@ pub async fn delete_role_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -317,6 +327,7 @@ pub async fn delete_role(Path(_path): Path<(String, String)>) -> Response {
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("target_org" = Option<String>, Query, description = "Target organization identifier when called from _meta"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
@@ -324,13 +335,18 @@ pub async fn delete_role(Path(_path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all roles", "category": "authorization"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all roles", "category": "authorization"}))
     )
 )]
 pub async fn get_roles(
     Path(org_id): Path<String>,
+    Query(query): Query<ListRolesQuery>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
+    if let Some(target) = query.target_org.as_deref() {
+        return list_target_org_roles(&org_id, target, &user_email.user_id).await;
+    }
+
     let mut permitted;
     // Get List of allowed objects
 
@@ -346,7 +362,7 @@ pub async fn get_roles(
             permitted = list;
         }
         Err(e) => {
-            return MetaHttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -385,6 +401,7 @@ pub async fn get_roles(
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("target_org" = Option<String>, Query, description = "Target organization identifier when called from _meta"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<String>)),
@@ -392,10 +409,13 @@ pub async fn get_roles(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
-pub async fn get_roles(Path(_org_id): Path<String>) -> Response {
+pub async fn get_roles(
+    Path(_org_id): Path<String>,
+    Query(_query): Query<ListRolesQuery>,
+) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
@@ -510,7 +530,7 @@ pub async fn update_role(Path(_path): Path<(String, String)>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "get"}))
     )
 )]
@@ -549,7 +569,7 @@ pub async fn get_role_permissions(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -584,7 +604,7 @@ pub async fn get_all_role_permissions(Path((org_id, role_id)): Path<(String, Str
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -614,7 +634,7 @@ pub async fn get_all_role_permissions(Path(_path): Path<(String, String)>) -> Re
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "get"}))
     )
 )]
@@ -645,7 +665,7 @@ pub async fn get_role_permissions(Path(_path): Path<(String, String, String)>) -
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -680,7 +700,7 @@ pub async fn get_users_with_role(Path((org_id, role_id)): Path<(String, String)>
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -711,7 +731,7 @@ pub async fn get_users_with_role(Path(_path): Path<(String, String)>) -> Respons
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -746,7 +766,7 @@ pub async fn get_roles_for_user(Path((org_id, user_email)): Path<(String, String
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -775,7 +795,7 @@ pub async fn get_roles_for_user(Path(_path): Path<(String, String)>) -> Response
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -806,7 +826,7 @@ pub async fn get_roles_for_all_users(Path(org_id): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -837,7 +857,7 @@ pub async fn get_roles_for_all_users(Path(_path): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -872,7 +892,7 @@ pub async fn get_groups_for_user(Path((org_id, user_email)): Path<(String, Strin
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -899,7 +919,7 @@ pub async fn get_groups_for_user(Path(_path): Path<(String, String)>) -> Respons
     request_body(content = inline(UserGroup), description = "UserGroup", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "Invalid group name or user id", content_type = "application/json", body = ()),
+        (status = 400, description = "Invalid group name, user id or role name", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
@@ -926,8 +946,16 @@ pub async fn create_group(
     {
         return MetaHttpResponse::bad_request("Invalid user id in group users");
     }
+    let roles = user_grp.roles.unwrap_or_default();
+    if !roles
+        .iter()
+        .all(|role| o2_openfga::authorizer::org_scoped_object("role", &org_id, role).is_some())
+    {
+        return MetaHttpResponse::bad_request("Invalid role name in group roles");
+    }
 
-    match o2_openfga::authorizer::groups::create_group(&org_id, &user_grp.name, users).await {
+    match o2_openfga::authorizer::groups::create_group(&org_id, &user_grp.name, users, roles).await
+    {
         Ok(_) => MetaHttpResponse::ok("Group created successfully"),
         Err(e) => failure_response(&e, "Failed to create group"),
     }
@@ -1084,7 +1112,7 @@ pub async fn update_group(Path(_path): Path<(String, String)>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "list"}))
     )
 )]
@@ -1107,7 +1135,7 @@ pub async fn get_groups(
             permitted = list;
         }
         Err(e) => {
-            return common::meta::http::HttpResponse::forbidden(e.to_string());
+            return openobserve_core::authz::unavailable::list_error_response(&e);
         }
     }
     // Get List of allowed objects ends
@@ -1152,7 +1180,7 @@ pub async fn get_groups(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "list"}))
     )
 )]
@@ -1183,7 +1211,7 @@ pub async fn get_groups(Path(_path): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "get"}))
     )
 )]
@@ -1218,7 +1246,7 @@ pub async fn get_group_details(Path((org_id, group_name)): Path<(String, String)
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "get"}))
     )
 )]
@@ -1235,7 +1263,7 @@ pub async fn get_group_details(Path(_path): Path<(String, String)>) -> Response 
     tag = "Resources",
     operation_id = "GetResources",
     summary = "Get available resources",
-    description = "Retrieves a list of all available resource types that can be used in role and permission assignments. Shows the resource hierarchy and available permission levels for fine-grained access control. Requires enterprise features to be enabled.",
+    description = "Retrieves a list of all available resource types that can be used in role and permission assignments. Shows the resource hierarchy and available permission levels for fine-grained access control. Items carry `group` (e.g. `assistant`, `llm_observability`) and a one-sentence `description` when the resource has them. Requires enterprise features to be enabled.",
     security(
         ("Authorization"= [])
     ),
@@ -1383,7 +1411,7 @@ pub async fn delete_group_bulk(
     let user_id = user_email.user_id;
 
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &format!("{org_id}/{name}"),
             &org_id,
             &user_id,
@@ -1394,9 +1422,11 @@ pub async fn delete_group_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -1487,6 +1517,40 @@ fn hide_slack_unless_enabled<'a, 'b>(
         .into_iter()
         .filter(|r| Some(r.key) != slack_key)
         .collect()
+}
+
+#[cfg(feature = "enterprise")]
+async fn list_target_org_roles(org_id: &str, target: &str, user_id: &str) -> Response {
+    if org_id != config::META_ORG_ID {
+        return MetaHttpResponse::forbidden(
+            "Cross-organization roles can only be listed from _meta",
+        );
+    }
+    if !o2_openfga::config::get_config().enabled {
+        return MetaHttpResponse::forbidden("RBAC is disabled");
+    }
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        crate::request::organization::org::may_read_all_organizations(user_id).await,
+        "Cross-organization roles need Organizations Update in _meta",
+    ) {
+        return res;
+    }
+    if target.trim().is_empty() || target.eq_ignore_ascii_case("global_rules") || target == ".*" {
+        return MetaHttpResponse::bad_request("A target organization is required");
+    }
+    match infra::table::organizations::get_status_uncached(target).await {
+        Ok(Some(status)) if status != infra::coordinator::org_status::STATUS_DELETED => {}
+        Ok(_) => return MetaHttpResponse::not_found("Organization not found"),
+        Err(e) => {
+            log::error!("Failed to check target organization: {e}");
+            return MetaHttpResponse::internal_error("Failed to check organization");
+        }
+    }
+    // The route authorizes role reads in _meta regardless of target membership.
+    lookup_response(
+        o2_openfga::authorizer::roles::get_all_roles(target, None).await,
+        "Failed to list roles",
+    )
 }
 
 /// The lookup's result, or a fixed 500 that keeps the OpenFGA error in the server log.
@@ -1662,7 +1726,12 @@ mod tests {
         #[cfg(feature = "enterprise")]
         {
             init_ofga_test();
-            let resp = get_roles(Path("test_org".to_string()), mock_user_email()).await;
+            let resp = get_roles(
+                Path("test_org".to_string()),
+                Query::default(),
+                mock_user_email(),
+            )
+            .await;
             assert_eq!(
                 extract_status_code(&resp),
                 StatusCode::INTERNAL_SERVER_ERROR
@@ -1672,7 +1741,7 @@ mod tests {
 
         #[cfg(not(feature = "enterprise"))]
         {
-            let resp = get_roles(Path("test_org".to_string())).await;
+            let resp = get_roles(Path("test_org".to_string()), Query::default()).await;
             assert_eq!(extract_status_code(&resp), StatusCode::FORBIDDEN);
         }
     }
@@ -2084,22 +2153,24 @@ mod tests {
     #[tokio::test]
     async fn create_group_rejects_invalid_input_with_400() {
         init_ofga_test();
-        for (name, user) in [
-            ("test_group", "*"),
-            ("test_group", "a#b"),
-            ("test_group", ""),
-            ("", "user1"),
+        for (name, user, role) in [
+            ("test_group", "*", "role1"),
+            ("test_group", "a#b", "role1"),
+            ("test_group", "", "role1"),
+            ("", "user1", "role1"),
+            ("test_group", "user1", "a#b"),
+            ("test_group", "user1", ""),
         ] {
             let group = UserGroup {
                 name: name.to_string(),
                 users: Some(HashSet::from([user.to_string()])),
-                roles: None,
+                roles: Some(HashSet::from([role.to_string()])),
             };
             let resp = create_group(Path("test_org".to_string()), Json(group)).await;
             assert_eq!(
                 extract_status_code(&resp),
                 StatusCode::BAD_REQUEST,
-                "{name:?} {user:?}"
+                "{name:?} {user:?} {role:?}"
             );
         }
     }
@@ -2334,6 +2405,39 @@ mod tests {
     }
 
     #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn resources_carry_their_iam_group_and_description() {
+        let resp = get_resources(Path("default".to_string())).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let resources: Vec<serde_json::Value> = serde_json::from_slice(&body).unwrap();
+        let by_key = |key: &str| {
+            resources
+                .iter()
+                .find(|r| r["key"] == key)
+                .unwrap_or_else(|| panic!("{key} missing"))
+                .clone()
+        };
+        let ai = by_key("ai");
+        assert_eq!(ai["display_name"], "Autobot");
+        assert_eq!(ai["group"], "assistant");
+        assert!(ai["description"].as_str().is_some_and(|d| !d.is_empty()));
+        for (key, label) in [
+            ("ai_toolsets", "Toolsets"),
+            ("ai_chat_share", "Chat sharing"),
+            ("mcp", "MCP access"),
+        ] {
+            assert_eq!(by_key(key)["display_name"], label);
+            assert_eq!(by_key(key)["group"], "assistant");
+        }
+        assert_eq!(by_key("dataset")["group"], "llm_observability");
+        // A resource without a group keeps today's shape.
+        assert!(by_key("stream").get("group").is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
     #[test]
     fn slack_resource_is_listed_only_while_slack_is_enabled() {
         use o2_openfga::meta::mapping::{OFGA_MODELS, Resource};
@@ -2342,10 +2446,10 @@ mod tests {
         };
         let all: Vec<&Resource> = OFGA_MODELS.values().collect();
         let off = hide_slack_unless_enabled(all.clone(), false);
-        assert!(!keys(&off).contains(&"slack_integration".to_string()));
+        assert!(!keys(&off).iter().any(|k| k == "slack_integration"));
         assert_eq!(off.len(), all.len() - 1);
         let on = hide_slack_unless_enabled(all.clone(), true);
-        assert!(keys(&on).contains(&"slack_integration".to_string()));
+        assert!(keys(&on).iter().any(|k| k == "slack_integration"));
         assert_eq!(on.len(), all.len());
     }
 

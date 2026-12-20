@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { formatDrillDownCustom } from "@/utils/logs/drillDownUrl";
 import { describe, expect, it, beforeEach, vi, afterEach } from "vitest";
 import { resolveDefaultColumns } from "./useLogs";
 import { flushPromises, mount } from "@vue/test-utils";
@@ -28,6 +29,7 @@ import useStreamFields from "../composables/useLogs/useStreamFields";
 import useSearchBar from "../composables/useLogs/useSearchBar";
 import { useSearchStream } from "../composables/useLogs/useSearchStream";
 import { searchState } from "../composables/useLogs/searchState";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import useNotifications from "../composables/useNotifications";
 
 import store from "../test/unit/helpers/store";
@@ -417,6 +419,174 @@ describe("Use Logs Composable", () => {
       expect(wrapper.vm.searchObj.meta.freeTextScan).toEqual({});
     });
 
+    it("restores a standard-base64 query whose + arrived as a space", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "c3RyX21hdGNoKG1lc3NhZ2UsICc Picp",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("str_match(message, '>>')");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("str_match(message, '>>')");
+    });
+
+    it("opens the stream with an empty editor when the link repeats the query parameter", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: ["Zm9v", "YmFy"],
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+    });
+
+    it("turns SQL mode off and warns when a sql_mode link's query cannot be decoded, and stays silent for a readable one", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      const warned = () =>
+        vi.mocked(toast).mock.calls.some(([opts]: any) => opts?.variant === "warning");
+      vi.mocked(toast).mockClear();
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        sql_mode: "true",
+        query: btoa('SELECT * FROM "stream1"'),
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.sqlMode).toBe(true);
+      expect(warned()).toBe(false);
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        sql_mode: "true",
+        query: "!!!not-base64!!!",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.sqlMode).toBe(false);
+      expect(warned()).toBe(true);
+    });
+
+    it("opens the stream with an empty editor when the link's query cannot be decoded", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: "!!!not-base64!!!",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          variant: "warning",
+          message: t("search.invalidQueryInLink"),
+        }),
+      );
+    });
+
+    it("restores the Drill down filter set from drilldown_dims and clears it when the link has none", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: btoa("timeout"),
+        drilldown_dims: "level,k8s_namespace_name",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual([
+        "level",
+        "k8s_namespace_name",
+      ]);
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: btoa("timeout"),
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toBeNull();
+    });
+
+    it("restores an old link's empty drilldown_dims as no filters", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: btoa("timeout"),
+        drilldown_dims: "",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual([]);
+    });
+
+    it("restores the Drill down selection and preset, dropping malformed values", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_sel: "1000-2000",
+        drilldown_preset: "slow",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownSelection).toEqual({ start: 1000, end: 2000 });
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("slow");
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_preset: "recent",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBe("recent");
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_sel: "2000-1000",
+        drilldown_preset: "bogus",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownSelection).toBeNull();
+      expect(wrapper.vm.searchObj.meta.drillDownPreset).toBeNull();
+    });
+
+    it("restores the Drill down custom selection and baseline, dropping a malformed pick", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      const custom = { field: "a", value: "1", stream: "stream1" };
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_custom: formatDrillDownCustom(custom),
+        drilldown_baseline: "before",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toEqual(custom);
+      expect(wrapper.vm.searchObj.meta.drillDownBaselineMode).toBe("before");
+
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        drilldown_custom: "%%%",
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownCustomSelection).toBeNull();
+      expect(wrapper.vm.searchObj.meta.drillDownBaselineMode).toBe("rest");
+    });
+
+    it("restores a Drill down dimension whose name holds a comma", async () => {
+      const { restoreUrlQueryParams } = wrapper.vm;
+      wrapper.vm.router.currentRoute.value.query = {
+        stream: "stream1",
+        period: "15m",
+        query: btoa("timeout"),
+        drilldown_dims: `${encodeURIComponent("a,b")},level,%E0%A4`,
+      };
+      await restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["a,b", "level", "%E0%A4"]);
+    });
+
     it("should restore stream and datetime parameters", async () => {
       wrapper.vm.router.currentRoute.value.query = {
         stream: "stream1,stream2",
@@ -435,6 +605,14 @@ describe("Use Logs Composable", () => {
         relativeTimePeriod: null,
         type: "absolute",
       });
+    });
+
+    it("keeps the range in force when the link names only a stream", async () => {
+      const kept = { startTime: 1, endTime: 2, relativeTimePeriod: "1h", type: "relative" };
+      wrapper.vm.searchObj.data.datetime = { ...kept };
+      wrapper.vm.router.currentRoute.value.query = { stream: "stream1", stream_type: "logs" };
+      await wrapper.vm.restoreUrlQueryParams();
+      expect(wrapper.vm.searchObj.data.datetime).toEqual(kept);
     });
 
     it("should handle relative time period", async () => {
@@ -852,6 +1030,26 @@ describe("Use Logs Composable", () => {
       expect(global.setInterval).not.toHaveBeenCalled();
 
       expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each(["logs", "drilldown"])("re-runs the search on each tick in the %s view", (view) => {
+      const tick = vi.spyOn(useLogsAutoRun().engine, "tick").mockReturnValue("scheduled");
+      wrapper.vm.router.currentRoute.value.name = "logs";
+      wrapper.vm.searchObj.meta.refreshInterval = 10;
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = view;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app_logs"];
+
+      wrapper.vm.refreshData();
+      const onTick = vi.mocked(global.setInterval).mock.calls.at(-1)?.[0] as () => void;
+      onTick();
+
+      expect(tick).toHaveBeenCalledTimes(1);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "visualize";
+      onTick();
+      expect(tick).toHaveBeenCalledTimes(1);
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+      wrapper.vm.searchObj.meta.refreshInterval = 0;
+      tick.mockRestore();
     });
   });
 

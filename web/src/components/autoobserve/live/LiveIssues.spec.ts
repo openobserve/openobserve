@@ -175,7 +175,7 @@ describe("LiveIssues", () => {
     expect(w.find('[role="alert"]').exists()).toBe(false);
   });
 
-  it("one row reads in the singular, with a short incident id and no finding id", async () => {
+  it("one row reads in the singular, led by what happened, with no raw incident or finding id", async () => {
     api.mockResolvedValue(page([at(0, 1, "V5wPnqa6c0qfMLxGTdrwcF68Xq8")]));
     const w = mountTable();
     await loaded();
@@ -183,8 +183,7 @@ describe("LiveIssues", () => {
     expect(w.find(sel("count")).text()).toBe("1 issue");
     expect(sentences(w)).toEqual(["checkout (logs) stopped sending data"]);
     expect(w.find(sel("stream")).text()).toBe("checkout");
-    expect(w.find(sel("id")).text()).toBe("V5wPnqa6");
-    expect(w.find(sel("id")).attributes("title")).toBe("V5wPnqa6c0qfMLxGTdrwcF68Xq8");
+    expect(w.text()).not.toContain("V5wPnqa6");
     expect(w.text()).not.toContain("f-inc");
   });
 

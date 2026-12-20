@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { useStore } from "vuex";
 
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -39,28 +40,38 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { Channel } from "@/ts/interfaces/oncall";
 import type { I18nText } from "@/types/i18n";
 import { useI18nTyped } from "@/types/i18n";
+import { shownChannels } from "@/utils/oncall";
 
 const props = defineProps<{ channels: readonly Channel[] }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 
-const ORDER: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+const ORDER: Channel[] = ["email", "push", "slack", "sms", "voice", "webhook"];
 
 /// A closed map: an unknown channel must fail to compile, not render a missing glyph.
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "forum",
   sms: "chat",
   voice: "smartphone",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
-const ordered = computed(() => ORDER.filter((channel) => props.channels.includes(channel)));
+const ordered = computed(() =>
+  shownChannels(ORDER, store.state.zoConfig?.oncall_push_on === true).filter((channel) =>
+    props.channels.includes(channel),
+  ),
+);
 
 function channelLabel(channel: Channel): I18nText {
   switch (channel) {
     case "email":
       return t("oncall.channel_email");
+    case "push":
+      return t("oncall.channel_push");
     case "slack":
       return t("oncall.channel_slack");
     case "sms":
@@ -69,6 +80,8 @@ function channelLabel(channel: Channel): I18nText {
       return t("oncall.channel_voice");
     case "webhook":
       return t("oncall.channel_webhook");
+    case "unknown":
+      return t("oncall.channel_unknown");
     default: {
       const never: never = channel;
       return never;

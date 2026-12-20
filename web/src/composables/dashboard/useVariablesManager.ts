@@ -19,10 +19,13 @@ import { ref, computed, reactive, watch, getCurrentScope, onScopeDispose } from 
 import { cloneDeep, isEqual } from "lodash-es";
 import {
   buildScopedDependencyGraph,
+  describeVariableCycle,
   detectCyclesInScopedGraph,
   type ScopedDependencyGraph,
 } from "@/utils/dashboard/variables/variablesDependencyUtils";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import { isCustomQueryVariable } from "@/utils/dashboard/variables/queryVariableUtils";
+import type { DashboardFilterGroup } from "@/components/filterBar/codecs";
 
 export const LIVE_COMMIT_DEBOUNCE_MS = 300;
 
@@ -40,14 +43,19 @@ export interface VariableConfig {
   query_data?: {
     stream_type?: string;
     stream?: string;
-    field: string;
+    field?: string;
     max_record_size?: number;
+    query_type?: "sql" | "promql";
+    query?: string;
+    value_field?: string;
+    label_field?: string;
     filter?: Array<{
       name?: string;
       operator?: string;
       value?: string;
       filter?: string;
     }>;
+    filter_group?: DashboardFilterGroup | null;
   };
   options?: Array<{
     label: I18nText;
@@ -73,6 +81,8 @@ export interface VariableRuntimeState extends VariableConfig {
   tabId?: string;
   panelId?: string;
   error?: string;
+  /** Names the dependency loop this variable is part of; it can never load while the loop stands. */
+  cycleError?: string;
 }
 
 // Helper to generate variable keys
@@ -90,6 +100,23 @@ export const getVariableKey = (
     return `${name}@panel@${panelId}`;
   }
 };
+
+// A custom query variable's "All" stands for the options its query lists, so that default still has to fetch.
+const fetchesForDefault = (variable: VariableConfig): boolean =>
+  variable.loadOptionsWithAllDefault === true ||
+  (isCustomQueryVariable(variable) && variable.selectAllValueForMultiSelect === "all");
+
+// Labels and "All" options of a custom query variable only come from its query, so a value set without a fetch still needs one.
+const needsQueryOptions = (variable: VariableRuntimeState): boolean =>
+  isCustomQueryVariable(variable) &&
+  !variable.isLoading &&
+  !variable.isVariableLoadingPending &&
+  !variable.options?.length;
+
+const holdsSelectAll = (variable: VariableRuntimeState): boolean =>
+  Array.isArray(variable.value)
+    ? variable.value.includes(SELECT_ALL_VALUE)
+    : variable.value === SELECT_ALL_VALUE;
 
 // Helper to expand variables for scopes
 const expandVariablesForScopes = (variables: VariableConfig[]): VariableRuntimeState[] => {
@@ -148,11 +175,15 @@ const expandVariablesForScopes = (variables: VariableConfig[]): VariableRuntimeS
     const hasCustomOrAllDefault =
       variable.type === "query_values" &&
       (variable.selectAllValueForMultiSelect === "custom" ||
-        variable.selectAllValueForMultiSelect === "all");
+        variable.selectAllValueForMultiSelect === "all") &&
+      !(isCustomQueryVariable(variable) && variable.selectAllValueForMultiSelect === "all");
+    // Saved options of a custom query variable are form leftovers; its options always come from the query.
+    const runtimeOverrides = isCustomQueryVariable(variable) ? { options: [] } : {};
 
     if (scope === "global") {
       expanded.push({
         ...variable,
+        ...runtimeOverrides,
         scope: "global",
         value: initialValue,
         isVariableLoadingPending: false,
@@ -165,6 +196,7 @@ const expandVariablesForScopes = (variables: VariableConfig[]): VariableRuntimeS
       variable.tabs.forEach((tabId) => {
         expanded.push({
           ...variable,
+          ...runtimeOverrides,
           scope: "tabs",
           tabId,
           value: initialValue,
@@ -177,6 +209,7 @@ const expandVariablesForScopes = (variables: VariableConfig[]): VariableRuntimeS
       variable.panels.forEach((panelId) => {
         expanded.push({
           ...variable,
+          ...runtimeOverrides,
           scope: "panels",
           panelId,
           value: initialValue,
@@ -466,6 +499,24 @@ export const useVariablesManager = (t: TranslateFn) => {
     return mapping;
   };
 
+  // The search path can lead into the loop, which starts where its closing variable was first visited.
+  const markCycle = (path: string[]) => {
+    const loopKeys = path.slice(path.indexOf(path[path.length - 1]), -1);
+    const byKey = new Map(
+      getAllVariablesFlat().map((v) => [getVariableKey(v.name, v.scope, v.tabId, v.panelId), v]),
+    );
+    const loop = loopKeys.flatMap((key) => byKey.get(key) ?? []);
+    const names = loop.map((v) => v.name);
+    // Shaped so the editor's describer names exactly this loop, closing back on its first variable.
+    const message = describeVariableCycle(
+      { [names[names.length - 1]]: { parentVariables: [names[0]] } },
+      names,
+    );
+    loop.forEach((v) => {
+      v.cycleError = message;
+    });
+  };
+
   // ========== INITIALIZATION ==========
   const initialize = async (
     config: VariableConfig[],
@@ -538,6 +589,7 @@ export const useVariablesManager = (t: TranslateFn) => {
     // Step 4: Detect cycles
     const cycle = detectCyclesInScopedGraph(dependencyGraph.value);
     if (cycle) {
+      markCycle(cycle);
       throw new Error(`Circular dependency detected: ${cycle.join(" → ")}`);
     }
 
@@ -570,7 +622,7 @@ export const useVariablesManager = (t: TranslateFn) => {
         // OPTION list empty, so the picker renders its select-all label over
         // nothing until the user's own interaction refetches it. Opt-in, because
         // every saved dashboard uses the "first" default and never hits this.
-        if (!hasCustomOrAllDefault || v.loadOptionsWithAllDefault === true) {
+        if (!hasCustomOrAllDefault || fetchesForDefault(v)) {
           v.isVariableLoadingPending = true;
         }
       }
@@ -614,7 +666,7 @@ export const useVariablesManager = (t: TranslateFn) => {
             parentVar.type === "date" ||
             parentVar.type === "dynamic_filters" ||
             (parentVar.type === "query_values" &&
-              parentVar.loadOptionsWithAllDefault !== true &&
+              !fetchesForDefault(parentVar) &&
               (parentVar.selectAllValueForMultiSelect === "custom" ||
                 parentVar.selectAllValueForMultiSelect === "all"));
 
@@ -823,6 +875,8 @@ export const useVariablesManager = (t: TranslateFn) => {
                 childVar.options = [];
                 // Mark as pending to trigger load
                 childVar.isVariableLoadingPending = true;
+              } else if (keepsLoadedChild && needsQueryOptions(childVar)) {
+                childVar.isVariableLoadingPending = true;
               }
             } else {
               // Non-query types are immediate
@@ -928,9 +982,11 @@ export const useVariablesManager = (t: TranslateFn) => {
           const hasCustomOrAllDefault =
             v.selectAllValueForMultiSelect === "custom" || v.selectAllValueForMultiSelect === "all";
 
-          if (canVariableLoad(v) && !hasCustomOrAllDefault) {
+          if (canVariableLoad(v) && (!hasCustomOrAllDefault || fetchesForDefault(v))) {
             v.isVariableLoadingPending = true;
           }
+        } else if (needsQueryOptions(v) && canVariableLoad(v)) {
+          v.isVariableLoadingPending = true;
         }
       });
     }
@@ -950,9 +1006,11 @@ export const useVariablesManager = (t: TranslateFn) => {
           const hasCustomOrAllDefault =
             v.selectAllValueForMultiSelect === "custom" || v.selectAllValueForMultiSelect === "all";
 
-          if (canVariableLoad(v) && !hasCustomOrAllDefault) {
+          if (canVariableLoad(v) && (!hasCustomOrAllDefault || fetchesForDefault(v))) {
             v.isVariableLoadingPending = true;
           }
+        } else if (needsQueryOptions(v) && canVariableLoad(v)) {
+          v.isVariableLoadingPending = true;
         }
       });
     }
@@ -1120,7 +1178,24 @@ export const useVariablesManager = (t: TranslateFn) => {
 
     const allVars = getAllVariablesFlat();
     recordLoadedAgainst(restoredKeys.map((key) => findVariableByKey(key, allVars)));
+    hydrateRestoredCustomQueryVariables(restoredKeys, allVars);
     scheduleChildrenOfRestored(restoredKeys);
+  };
+
+  // A restored "All" holds panels until its options load; any restored custom query variable fetches for its labels.
+  const hydrateRestoredCustomQueryVariables = (
+    restoredKeys: string[],
+    allVars: VariableRuntimeState[],
+  ) => {
+    const restored = restoredKeys
+      .map((key) => findVariableByKey(key, allVars))
+      .filter((v): v is VariableRuntimeState => !!v && isCustomQueryVariable(v));
+    restored.forEach((v) => {
+      if (holdsSelectAll(v)) v.isVariablePartialLoaded = false;
+    });
+    restored.forEach((v) => {
+      if (needsQueryOptions(v) && canVariableLoad(v)) v.isVariableLoadingPending = true;
+    });
   };
 
   /** Takes global values another view already loaded, so they are not fetched again, and starts their children's loads. */

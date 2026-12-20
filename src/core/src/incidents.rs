@@ -100,12 +100,15 @@ async fn get_event_metadata(
             metadata.push(("user_id", user_id.into()));
         }
 
-        IncidentEventType::Resolved { user_id } => {
+        IncidentEventType::Resolved { user_id, reason } => {
             metadata.push(("event_type", "resolved".into()));
             metadata.push((
                 "user_id",
                 user_id.unwrap_or_else(|| "system".to_string()).into(),
             ));
+            if let Some(reason) = reason {
+                metadata.push(("reason", reason.into()));
+            }
         }
 
         IncidentEventType::Reopened { user_id, reason } => {
@@ -212,6 +215,91 @@ async fn get_event_metadata(
             metadata.push(("alert_name", alert_name.into()));
             metadata.push(("inferred_by", inferred_by.as_str().to_string().into()));
             metadata.push(("reason", reason.into()));
+        }
+
+        IncidentEventType::ContinuationOf { incident_id } => {
+            metadata.push(("event_type", "continuation_of".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::ContinuedAs { incident_id } => {
+            metadata.push(("event_type", "continued_as".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::RecurrenceOf { incident_id } => {
+            metadata.push(("event_type", "recurrence_of".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::RecurredAs { incident_id } => {
+            metadata.push(("event_type", "recurred_as".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::PromotedFrom { incident_id, .. } => {
+            metadata.push(("event_type", "promoted_from".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::PromotedTo { incident_id, .. } => {
+            metadata.push(("event_type", "promoted_to".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::Overflow {
+            alert_id,
+            alert_name,
+            limit,
+        } => {
+            metadata.push(("event_type", "overflow".into()));
+            metadata.push(("alert_id", alert_id.into()));
+            metadata.push(("alert_name", alert_name.into()));
+            metadata.push(("limit", limit.into()));
+        }
+        IncidentEventType::EntitiesDigest { entities } => {
+            metadata.push(("event_type", "entities_digest".into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+        }
+        IncidentEventType::EntitiesJoined { entities } => {
+            metadata.push(("event_type", "entities_joined".into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+        }
+        IncidentEventType::EntitiesDigestClaimed { until } => {
+            metadata.push(("event_type", "entities_digest_claimed".into()));
+            metadata.push(("until", until.into()));
+        }
+        IncidentEventType::EscalatedTo { incident_id } => {
+            metadata.push(("event_type", "escalated_to".into()));
+            metadata.push(("linked_incident_id", incident_id.into()));
+        }
+        IncidentEventType::EscalatedFrom { case_id, .. } => {
+            metadata.push(("event_type", "escalated_from".into()));
+            metadata.push(("linked_incident_id", case_id.into()));
+        }
+        IncidentEventType::AutoResolveProposed { run_id, entities } => {
+            metadata.push(("event_type", "autoresolve_proposed".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+        }
+        IncidentEventType::AutoResolveDecided {
+            run_id,
+            approved,
+            by,
+            reason,
+        } => {
+            metadata.push(("event_type", "autoresolve_decided".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("approved", approved.into()));
+            metadata.push(("by", by.into()));
+            metadata.push(("reason", reason.unwrap_or_default().into()));
+        }
+        IncidentEventType::AutoResolveEnded {
+            run_id,
+            verdict,
+            entities,
+            allowlist,
+            ..
+        } => {
+            metadata.push(("event_type", "autoresolve_ended".into()));
+            metadata.push(("run_id", run_id.into()));
+            metadata.push(("verdict", verdict.into()));
+            metadata.push(("entities", serde_json::to_value(entities)?));
+            metadata.push(("allowlist", allowlist.unwrap_or_default().into()));
         }
 
         IncidentEventType::AIAnalysisBegin => {

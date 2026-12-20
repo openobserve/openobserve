@@ -18,12 +18,12 @@ use axum::{
     http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use config::meta::search::StreamResponses;
 use db::alerts::{destinations::DestinationError, templates::TemplateError};
 use infra::errors;
 
 use crate::{
     alerts::alert::AlertError,
+    authz::unavailable::{self, unavailable_response},
     common::meta::http::{ERROR_HEADER, HttpResponse as MetaHttpResponse},
     dashboards::{DashboardError, reports::ReportError},
     pipeline::db::PipelineError,
@@ -37,6 +37,9 @@ use crate::{
 pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>) -> Response {
     // the status code mapping lives on `infra::errors::Error` so that other
     // consumers (e.g. audit logging) stay consistent with the HTTP responses
+    if let Some(outage) = unavailable::search_unavailable(err) {
+        return unavailable::authz_unavailable_response(outage);
+    }
     let status =
         StatusCode::from_u16(err.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     match err {
@@ -56,29 +59,6 @@ pub fn map_error_to_http_response(err: &errors::Error, trace_id: Option<String>)
         // `X-Error-Message` header (it should only carry error codes). The full
         // message is still returned in the JSON response body.
         _ => (status, Json(MetaHttpResponse::error(status, err))).into_response(),
-    }
-}
-
-/// The stream `error` event for `code`, plus the hint, suggestions and trace id a one-shot body
-/// built from `suggest_from` carries.
-pub fn error_code_event(
-    code: &errors::ErrorCodes,
-    suggest_from: &errors::ErrorCodes,
-    status: u16,
-    trace_id: &str,
-) -> StreamResponses {
-    let mut guidance =
-        MetaHttpResponse::error_code_with_trace_id(suggest_from, Some(trace_id.to_string()));
-    crate::error_suggest::enrich(&mut guidance, suggest_from);
-    // UI clients render message and detail, so those stay; agents read the hint and suggestions
-    StreamResponses::Error {
-        code: status,
-        message: code.get_message(),
-        error_detail: Some(code.get_error_detail()),
-        hint: guidance.hint,
-        suggestions: guidance.suggestions,
-        trace_id: guidance.trace_id,
-        error_code: Some(code.get_code()),
     }
 }
 
@@ -113,6 +93,7 @@ impl From<AlertError> for Response {
             | AlertError::SqlContainsSelectStar
             | AlertError::PromRuleStreamMissing(_)
             | AlertError::PromqlMissingQuery
+            | AlertError::PromqlMissingCondition
             | AlertError::SqlUnsupportedQueryType { .. }
             | AlertError::PeriodExceedsMaxQueryRange { .. }
             | AlertError::AlertIdMissing
@@ -142,6 +123,17 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::RealtimeAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::BAD_REQUEST, &value)
+            }
+            AlertError::IncidentAlertStartsAutoResolves { .. } => {
+                reasoned(StatusCode::CONFLICT, &value)
+            }
+            AlertError::EditConflict => {
+                let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
+                body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
+                (StatusCode::CONFLICT, Json(body)).into_response()
+            }
             AlertError::CompositeGraphLockUnavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(MetaHttpResponse::error(StatusCode::SERVICE_UNAVAILABLE, value)),
@@ -175,8 +167,21 @@ impl From<AlertError> for Response {
             AlertError::PermissionDenied | AlertError::UserNotFound => {
                 MetaHttpResponse::forbidden("Unauthorized access")
             }
+            AlertError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, *err)
+            }
         }
     }
+}
+
+/// An alert refusal a client tells apart by `reason`, beside the usual code and message.
+fn reasoned(status: StatusCode, refusal: &AlertError) -> Response {
+    let body = serde_json::json!({
+        "code": status.as_u16(),
+        "message": refusal.to_string(),
+        "reason": refusal.reason(),
+    });
+    (status, Json(body)).into_response()
 }
 
 pub fn destination_error_response(value: DestinationError) -> Response {
@@ -219,27 +224,27 @@ impl From<DashboardError> for Response {
         match value {
             DashboardError::InfraError(err) => MetaHttpResponse::internal_error(err),
             DashboardError::DashboardNotFound => MetaHttpResponse::not_found("Dashboard not found"),
-            DashboardError::UpdateMissingHash => MetaHttpResponse::internal_error(
-                "Request to update existing dashboard with missing or invalid hash value. BUG",
+            DashboardError::UpdateMissingHash => MetaHttpResponse::bad_request(
+                "Request to update existing dashboard with missing or invalid hash value",
             ),
             DashboardError::UpdateConflictingHash => MetaHttpResponse::conflict(
                 "Conflict: Failed to save due to concurrent changes. Please refresh the page after backing up your work to avoid losing changes.",
             ),
             DashboardError::PutMissingTitle => {
-                MetaHttpResponse::internal_error("Dashboard should have title")
+                MetaHttpResponse::bad_request("Dashboard should have title")
             }
             DashboardError::MoveMissingFolderParam => MetaHttpResponse::bad_request(
                 "Please specify from & to folder from dashboard movement",
             ),
+            DashboardError::MoveSourceFolderChanged => {
+                MetaHttpResponse::conflict(DashboardError::MoveSourceFolderChanged)
+            }
             DashboardError::MoveDestinationFolderNotFound
             | DashboardError::CreateFolderNotFound => {
                 MetaHttpResponse::not_found("Folder not found")
             }
             DashboardError::CreateDefaultFolder => {
                 MetaHttpResponse::internal_error("Error saving default folder")
-            }
-            DashboardError::DistinctValueError => {
-                MetaHttpResponse::internal_error("Error in updating distinct values")
             }
             DashboardError::MoveDashboardDeleteOld(dashb_id, folder_id, e) => {
                 MetaHttpResponse::internal_error(format!(
@@ -249,6 +254,9 @@ impl From<DashboardError> for Response {
             DashboardError::ListPermittedDashboardsError(err) => MetaHttpResponse::forbidden(err),
             DashboardError::UserNotFound => MetaHttpResponse::unauthorized("User not found"),
             DashboardError::PermissionDenied => MetaHttpResponse::forbidden("Permission denied"),
+            DashboardError::AuthzUnavailable(err) => {
+                unavailable_response(unavailable::SITE_PERMISSION_CHECK, err)
+            }
             DashboardError::PanelUnsupportedVersion => MetaHttpResponse::bad_request(
                 "Panel operations are only supported for v8 dashboards",
             ),
@@ -400,31 +408,61 @@ mod tests {
         assert!(resp.headers().get(ERROR_HEADER).is_none());
     }
 
+    #[tokio::test]
+    async fn an_alert_edit_refused_for_its_autoresolves_names_a_reason() {
+        let names = || "Restart pods, Roll back".to_string();
+        let cases = [
+            (
+                AlertError::RealtimeAlertStartsAutoResolves { names: names() },
+                StatusCode::BAD_REQUEST,
+                "realtime_alert",
+            ),
+            (
+                AlertError::IncidentAlertStartsAutoResolves { names: names() },
+                StatusCode::CONFLICT,
+                "second_automatic",
+            ),
+        ];
+        for (refusal, status, reason) in cases {
+            let message = refusal.to_string();
+            let resp = Response::from(refusal);
+            assert_eq!(resp.status(), status, "{reason}");
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            assert_eq!(body["reason"], reason);
+            assert_eq!(body["message"], message.as_str());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_authz_outage_answers_the_shared_unavailable_response() {
+        let err =
+            errors::Error::ErrorCode(errors::ErrorCodes::AuthzUnavailable("timeout".to_string()));
+        let resp = map_error_to_http_response(&err, Some("trace-1".to_string()));
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()[axum::http::header::RETRY_AFTER], "3");
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error_code"], "authz_unavailable");
+        assert_eq!(body["code"], 503);
+    }
+
     #[test]
-    fn a_stream_error_keeps_its_text_and_suggests_from_the_full_schema() {
-        let engine = errors::ErrorCodes::SearchFieldNotFound(
-            "No field named satus. Valid fields are _timestamp.".to_string(),
-        );
-        let full = errors::ErrorCodes::SearchFieldNotFound(
-            "No field named satus. Valid fields are _timestamp, status.".to_string(),
-        );
-        let StreamResponses::Error {
-            code,
-            message,
-            error_detail,
-            suggestions,
-            trace_id,
-            error_code,
-            ..
-        } = error_code_event(&engine, &full, 400, "t1")
-        else {
-            panic!("not an error event");
-        };
-        assert_eq!(code, 400);
-        assert_eq!(message, engine.get_message());
-        assert_eq!(error_detail, Some(engine.get_error_detail()));
-        assert_eq!(suggestions, Some(vec!["status".to_string()]));
-        assert_eq!(trace_id.as_deref(), Some("t1"));
-        assert_eq!(error_code, Some(engine.get_code()));
+    fn an_alert_or_dashboard_outage_is_a_503_and_a_deny_stays_a_403() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let resp: Response = AlertError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers()["x-o2-authz"], "unavailable");
+        let resp: Response = AlertError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        let resp: Response = DashboardError::AuthzUnavailable(outage).into();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let resp: Response = DashboardError::PermissionDenied.into();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

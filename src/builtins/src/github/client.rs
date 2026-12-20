@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::time::Duration;
+use std::{sync::LazyLock, time::Duration};
 
 use bytes::Bytes;
 
@@ -21,6 +21,9 @@ use super::{
     cache::CacheManager,
     types::{CachedData, GitHubError, GitHubServiceConfig},
 };
+
+/// Process-wide service; its cache only helps callers that share this one instance.
+pub static GITHUB_SERVICE: LazyLock<GitHubDataService> = LazyLock::new(GitHubDataService::new);
 
 /// Generic GitHub Data Service
 ///

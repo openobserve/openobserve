@@ -27,7 +27,7 @@ use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::{
     ider,
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest, Response as SearchResponse},
+        search::{Request as SearchRequest, Response as SearchResponse},
         stream::StreamType,
     },
     utils::{
@@ -48,10 +48,14 @@ use o2_enterprise::enterprise::{
     },
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::alerts::{
-    alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
-    scheduler::{LastRun, last_run},
+use openobserve_core::{
+    alerts::{
+        alert_calibration::{dismissals::DismissalKv, sink::DIGEST_STREAM},
+        scheduler::{LastRun, last_run},
+    },
+    authz::unavailable::{AuthzUnavailable, SITE_LIST_OBJECTS, unavailable_response},
 };
+use search_service::input::SearchInput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -65,7 +69,7 @@ use super::{
     },
 };
 use crate::{
-    request::alert_grants::{AlertVisibility, Probe, live_visibility},
+    request::alert_grants::{AlertVisibility, Probe, VisibilityError, live_visibility},
     service::auth::UserEmail,
 };
 
@@ -183,7 +187,7 @@ impl MarkerColumns {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -242,7 +246,7 @@ pub async fn list_runs(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -274,7 +278,7 @@ pub async fn list_runs_for_alert(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -355,7 +359,7 @@ pub async fn get_run_records(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -392,7 +396,7 @@ pub async fn count_findings_by_rule(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -434,7 +438,7 @@ pub async fn get_status(Path(org_id): Path<String>) -> Response {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "create"}))
     )
 )]
@@ -555,7 +559,7 @@ pub(crate) async fn latest_alert_findings(
     reader: Option<&str>,
     since: i64,
     now: i64,
-) -> Result<Option<DigestRun>, InfraError> {
+) -> Result<Option<DigestRun>, VisibilityError> {
     let schema = alert_schema(org_id).await?;
     let search = |sql, from, size| search_at(org_id, sql, (since, now + 1), from, size);
     let Some((mut run, every)) = alert_findings_with(&schema, search).await? else {
@@ -572,7 +576,11 @@ pub(crate) async fn latest_alert_findings(
 }
 
 /// The reader's destination change on each no-destination finding, as the dashboard offers it.
-pub(crate) async fn offer_reader_changes(org_id: &str, user_id: &str, records: &mut [Value]) {
+pub(crate) async fn offer_reader_changes(
+    org_id: &str,
+    user_id: &str,
+    records: &mut [Value],
+) -> Result<(), AuthzUnavailable> {
     let ids: Vec<String> = records
         .iter()
         .filter(|hit| hit.get("rule_id").and_then(Value::as_str) == Some(NO_DESTINATION_RULE))
@@ -580,17 +588,21 @@ pub(crate) async fn offer_reader_changes(org_id: &str, user_id: &str, records: &
         .map(str::to_string)
         .collect();
     if ids.is_empty() {
-        return;
+        return Ok(());
     }
     let probe = Probe { ids, full: false };
     match live_visibility(org_id, user_id, || ready(Ok(probe))).await {
         Ok(visibility) => {
             offer_destination_suggestions(org_id, user_id, &visibility, records).await
         }
-        Err(e) => log::warn!(
-            "[alert_calibration] could not read alert grants for org={org_id}, so no change is \
-             offered on AutoObserve: {e}"
-        ),
+        Err(VisibilityError::Unavailable(e)) => Err(e),
+        Err(VisibilityError::Infra(e)) => {
+            log::warn!(
+                "[alert_calibration] could not read alert grants for org={org_id}, so no change \
+                 is offered on AutoObserve: {e}"
+            );
+            Ok(())
+        }
     }
 }
 
@@ -613,7 +625,7 @@ pub(crate) async fn finding_change(
     user_id: &str,
     finding_id: &str,
     now: i64,
-) -> Result<Option<SuggestedChange>, InfraError> {
+) -> Result<Option<SuggestedChange>, VisibilityError> {
     let Some(hit) = finding_hit(org_id, finding_id, now).await? else {
         return Ok(None);
     };
@@ -633,7 +645,7 @@ pub(crate) async fn finding_change(
     };
     let visibility = live_visibility(org_id, user_id, || ready(Ok(probe))).await?;
     let mut rows = [hit];
-    offer_destination_suggestions(org_id, user_id, &visibility, &mut rows).await;
+    offer_destination_suggestions(org_id, user_id, &visibility, &mut rows).await?;
     Ok(change_of(&rows[0]))
 }
 
@@ -795,6 +807,19 @@ fn admissible(start_time: i64, end_time: i64) -> Result<(), Response> {
     validate_time_range(start_time, end_time).map_err(MetaHttpResponse::bad_request)
 }
 
+/// A 503 for an OpenFGA outage, else the 500 a failed probe answers.
+pub(crate) fn visibility_error_response(org_id: &str, e: VisibilityError) -> Response {
+    match e {
+        VisibilityError::Unavailable(e) => unavailable_response(SITE_LIST_OBJECTS, e),
+        VisibilityError::Infra(e) => {
+            log::error!(
+                "[alert_calibration] could not resolve alert visibility for org={org_id}: {e}"
+            );
+            MetaHttpResponse::internal_error(e)
+        }
+    }
+}
+
 /// The probe reads the range the read itself searches, so it names every alert the read could.
 async fn visibility_of(
     org_id: &str,
@@ -806,12 +831,7 @@ async fn visibility_of(
     let search = |sql| search_response(org_id, sql, start_time, end_time, PROBE_CAP as i64);
     live_visibility(org_id, user_id, || probe(window, search))
         .await
-        .map_err(|e| {
-            log::error!(
-                "[alert_calibration] could not resolve alert visibility for org={org_id}: {e}"
-            );
-            MetaHttpResponse::internal_error(e)
-        })
+        .map_err(|e| visibility_error_response(org_id, e))
 }
 
 async fn digest_columns(org_id: &str) -> Result<SumColumns, Response> {
@@ -907,23 +927,15 @@ async fn search_at(
     from: i64,
     size: i64,
 ) -> Result<SearchResponse, InfraError> {
-    let request = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from,
-            size,
-            ..Default::default()
-        },
-        use_cache: false,
-        ..Default::default()
-    };
+    let request = SearchRequest::new(sql, start_time, end_time)
+        .with_from(from)
+        .with_size(size);
     let trace_id = ider::generate();
+    let input = SearchInput::internal(&trace_id, org_id, StreamType::Logs, request);
     // Only these reads apply visibility, so search refuses the digest stream to any other caller.
     config::meta::self_reporting::protected_streams::as_reader(
         config::meta::self_reporting::protected_streams::ProtectedReader::AlertCalibration,
-        search_service::search(&trace_id, org_id, StreamType::Logs, None, &request),
+        search_service::search(input),
     )
     .await
 }
@@ -1134,7 +1146,9 @@ async fn with_suggestions(
     if let Err(e) = restamp_finding_counts(org_id, visibility, &mut hits).await {
         log::warn!("[alert_calibration] org={org_id}: run counts keep their hidden findings: {e}");
     }
-    offer_destination_suggestions(org_id, user_id, visibility, &mut hits).await;
+    if let Err(e) = offer_destination_suggestions(org_id, user_id, visibility, &mut hits).await {
+        return Err(unavailable_response(SITE_LIST_OBJECTS, e));
+    }
     if let Err(e) = keep_offers(org_id, user_id, &hits).await {
         log::error!("[alert_calibration] keeping the offers for org={org_id} failed: {e}");
         return Err(MetaHttpResponse::internal_error(e));
@@ -1375,7 +1389,7 @@ mod tests {
     #[test]
     fn digests_stay_gated_while_search_is_blocked() {
         // OTLP ingest accepts customer writes here, so it must never join the allowlist
-        assert!(!search_service::is_operational_stream(DIGEST_STREAM));
+        assert!(!search_service::gate::is_operational_stream(DIGEST_STREAM));
     }
 
     fn schema(columns: &[&str]) -> Schema {
@@ -1837,18 +1851,9 @@ mod tests {
         let read = latest_alert_findings("ops", None, 0, now).await;
         assert!(matches!(read, Ok(None)), "{read:?}");
         let all = |_: &str| true;
-        let request = SearchRequest {
-            query: SearchQuery {
-                sql: alert_run_sql(&all),
-                start_time: 0,
-                end_time: now,
-                size: 1,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let outside =
-            search_service::search("p5b-probe", "ops", StreamType::Logs, None, &request).await;
+        let request = SearchRequest::new(alert_run_sql(&all), 0, now).with_size(1);
+        let input = SearchInput::internal("p5b-probe", "ops", StreamType::Logs, request);
+        let outside = search_service::search(input).await;
         assert!(
             matches!(
                 outside,
@@ -1898,7 +1903,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_det_{}", config::ider::uuid());
+        let org = format!("cal_det_{}", config::ider::ksuid());
         let (detection, plain) = (
             svix_ksuid::Ksuid::new(None, None).to_string(),
             svix_ksuid::Ksuid::new(None, None).to_string(),
@@ -1913,7 +1918,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str| serde_json::json!({"kind": "finding", "alert_id": id});
@@ -1936,7 +1941,7 @@ mod tests {
         use svix_ksuid::KsuidLike;
 
         crate::request::security::tests::meta_store().await;
-        let org = format!("cal_fixed_{}", config::ider::uuid());
+        let org = format!("cal_fixed_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (silent, wired, incident) = (id(), id(), id());
         for (alert_id, destinations, creates_incident) in [
@@ -1954,7 +1959,7 @@ mod tests {
             };
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (folder, alert),
+                (folder, std::sync::Arc::new(alert)),
             );
         }
         let finding = |id: &str, rule: &str| serde_json::json!({"kind": "finding", "rule_id": rule, "alert_id": id});
@@ -2005,7 +2010,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_count_{}", config::ider::uuid());
+        let org = format!("cal_count_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (detection, wired, mine, theirs) = (id(), id(), id(), id());
         for (alert_id, siem, destinations) in [
@@ -2024,7 +2029,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});
@@ -2063,7 +2068,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_tile_{}", config::ider::uuid());
+        let org = format!("cal_tile_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (detection, wired, plain) = (id(), id(), id());
         for (alert_id, siem, destinations) in [
@@ -2081,7 +2086,7 @@ mod tests {
             });
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, alert_id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let finding = |fid: &str, rule: &str, alert: &str| serde_json::json!({"finding_id": fid, "kind": "finding", "rule_id": rule, "alert_id": alert});

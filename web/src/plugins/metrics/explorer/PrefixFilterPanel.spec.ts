@@ -16,6 +16,7 @@
 import { mount, VueWrapper } from "@vue/test-utils";
 import { describe, expect, it, afterEach } from "vitest";
 import PrefixFilterPanel from "./PrefixFilterPanel.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -197,6 +198,77 @@ describe("PrefixFilterPanel", () => {
     it("keeps a SELECTED zero-count facet visible so it stays deselectable", () => {
       wrapper = createWrapper({ selected: new Set(["http_requests"]) });
       expect(renderedIds(wrapper)).toContain("http_requests");
+    });
+  });
+
+  describe("counts still being looked up", () => {
+    // Totals are known from the stream list; the counts of metrics with data are not, yet.
+    const COUNTING = [
+      { id: "kube", label: "kube", count: null, total: 6 },
+      { id: "system_cpu", label: "system_cpu", count: null, total: 3 },
+      { id: "settled", label: "settled", count: 4, total: 4 },
+      { id: "nothing_to_count", label: "nothing_to_count", count: null, total: 0 },
+    ];
+    const chip = (id: string) => wrapper.find(`[data-test="metrics-explorer-prefix-count-${id}"]`);
+
+    it("shows a skeleton in the chip, never a number, and keeps every candidate row listed", () => {
+      wrapper = createWrapper({ facets: COUNTING });
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
+      for (const id of ["kube", "system_cpu"]) {
+        expect(chip(id).find('[role="status"]').exists()).toBe(true);
+        expect(chip(id).text()).not.toMatch(/\d/);
+      }
+      expect(chip("settled").text()).toBe("4");
+    });
+
+    it("keeps rows selectable and in the order given while counting", async () => {
+      wrapper = createWrapper({ facets: COUNTING });
+      await wrapper.find('[data-test="metrics-explorer-prefix-facet-system_cpu"]').trigger("click");
+      expect([...(wrapper.emitted("update:selected")![0][0] as Set<string>)]).toEqual([
+        "system_cpu",
+      ]);
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
+    });
+
+    it("shows an em dash with an explanation when the counts could not be loaded", () => {
+      wrapper = createWrapper({ facets: COUNTING, countsFailed: true });
+      expect(chip("kube").text()).toContain("\u2014");
+      expect(chip("kube").find('[role="status"]').exists()).toBe(false);
+      const tips = wrapper
+        .findAllComponents(OTooltip)
+        .map((tip) => String(tip.props("content") ?? ""));
+      expect(tips).toContain(
+        "Counts could not be loaded. Refresh or change the time range to retry.",
+      );
+      expect(renderedIds(wrapper)).toEqual(["kube", "system_cpu", "settled"]);
+    });
+
+    it("tells screen readers the row is being counted, or that the count failed", () => {
+      const aria = (id: string) =>
+        wrapper
+          .find(`[data-test="metrics-explorer-prefix-facet-${id}"] button[role="checkbox"]`)
+          .attributes("aria-label");
+      wrapper = createWrapper({ facets: COUNTING });
+      expect(aria("kube")).toBe("kube, counting metrics with data");
+      expect(aria("settled")).toBe("settled, 4 metrics");
+      wrapper.unmount();
+      wrapper = createWrapper({ facets: COUNTING, countsFailed: true });
+      expect(aria("kube")).toBe("kube, count unavailable, refresh to retry");
+    });
+
+    it("marks the list busy only while the counts are being looked up", async () => {
+      const list = () => wrapper.find('[data-test="metrics-explorer-prefix-facets"]');
+      wrapper = createWrapper({ facets: COUNTING, countsPending: true });
+      expect(list().attributes("aria-busy")).toBe("true");
+      await wrapper.setProps({ countsPending: false });
+      expect(list().attributes("aria-busy")).toBe("false");
+    });
+
+    it("hides a settled 0 unless it is selected, and says 0", async () => {
+      wrapper = createWrapper({ facets: [{ id: "idle", label: "idle", count: 0, total: 3 }] });
+      expect(renderedIds(wrapper)).toEqual([]);
+      await wrapper.setProps({ selected: new Set(["idle"]) });
+      expect(chip("idle").text()).toBe("0");
     });
   });
 

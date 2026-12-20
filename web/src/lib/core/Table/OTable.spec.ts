@@ -35,7 +35,7 @@ import OTableBody from "./sub-components/OTableBody.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { I18nText } from "@/types/i18n";
-import type { OTableColumnDef } from "./OTable.types";
+import type { OTableColumnDef, OTableExposed } from "./OTable.types";
 import { raw } from "@/types/i18n";
 import { LOADER_DELAY_MS } from "@/lib/styles/motion";
 
@@ -305,6 +305,38 @@ describe("OTable", () => {
       expect(wrapper.findAll('[data-test^="o2-table-row-"]').length).toBe(4);
       expect(footerText()).toMatch(/1 - 4 \S+ 4$/);
     });
+
+    it("applies the active column filters to rows it does not hold", async () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(2), columns: filterableColumns() },
+      });
+      const vm = wrapper.vm as unknown as OTableExposed<TestRow> & {
+        table: { getColumn: (id: string) => { setFilterValue: (v: unknown) => void } };
+      };
+      const outside = rowsWithFourPending();
+
+      expect(vm.filterRows(outside)).toHaveLength(16);
+      vm.table.getColumn("status").setFilterValue(["Pending"]);
+      await nextTick();
+      expect(vm.filterRows(outside).map((r) => r.status)).toEqual(Array(4).fill("Pending"));
+    });
+
+    it("ignores filters the table itself ignores: missing or non-filterable columns", async () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(2), columns: filterableColumns() },
+      });
+      const vm = wrapper.vm as unknown as OTableExposed<TestRow> & {
+        table: { setColumnFilters: (filters: { id: string; value: unknown }[]) => void };
+      };
+      vm.table.setColumnFilters([
+        { id: "gone", value: ["x"] },
+        { id: "name", value: ["User 1"] },
+      ]);
+      await nextTick();
+
+      expect(vm.getRows()).toHaveLength(2);
+      expect(vm.filterRows(rowsWithFourPending())).toHaveLength(16);
+    });
   });
 
   // ── Server-Side Pagination ──────────────────────────────────
@@ -541,6 +573,64 @@ describe("OTable", () => {
       expect(wrapper.find('[data-test="o2-table-th-name"]').classes()).not.toContain(
         "o2-table-th-pinned-first",
       );
+    });
+
+    describe("a left-pinned column beside the expand column", () => {
+      const mountPinned = (extra: Record<string, unknown> = {}) =>
+        mount(OTable, {
+          props: {
+            data: makeRows(2),
+            columns: makeColumns().map((col) =>
+              col.id === "id" ? { ...col, pinned: "left" } : col,
+            ),
+            expansion: "multiple",
+            ...extra,
+          },
+        });
+      const styleOf = (w: ReturnType<typeof mountPinned>, test: string) =>
+        w.find(`[data-test="${test}"]`).attributes("style") ?? "";
+
+      it("pins the expand column and starts the pinned column after it", () => {
+        wrapper = mountPinned();
+        expect(wrapper.find('[data-test="o2-table-th-expand"]').classes()).toEqual(
+          expect.arrayContaining(["sticky", "left-0"]),
+        );
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).toContain(
+          "bg-table-cell-bg",
+        );
+        expect(styleOf(wrapper, "o2-table-expand-cell")).toContain("position: sticky");
+        expect(styleOf(wrapper, "o2-table-th-id")).toContain("left: 24px");
+        expect(styleOf(wrapper, "o2-table-cell-id")).toContain("left: 24px");
+      });
+
+      it("keeps the expand cell sticky inline on a row with a status color", () => {
+        wrapper = mountPinned({ getRowStatusColor: () => "#ff0000" });
+        const style = styleOf(wrapper, "o2-table-expand-cell");
+        expect(style).toContain("position: sticky");
+        expect(style).toContain("left: 0px");
+      });
+
+      it("repeats the keyboard-focus background on the expand cell of a clickable row", () => {
+        wrapper = mountPinned({ onRowClick: vi.fn() });
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).toContain(
+          "group-focus-visible/row:bg-table-row-hover-bg",
+        );
+        wrapper.unmount();
+        wrapper = mountPinned();
+        expect(wrapper.find('[data-test="o2-table-expand-cell"]').classes()).not.toContain(
+          "group-focus-visible/row:bg-table-row-hover-bg",
+        );
+      });
+
+      it("leaves the expand column scrolling when nothing is pinned or nothing expands", () => {
+        wrapper = mount(OTable, {
+          props: { data: makeRows(2), columns: makeColumns(), expansion: "multiple" },
+        });
+        expect(styleOf(wrapper, "o2-table-expand-cell")).not.toContain("sticky");
+        wrapper.unmount();
+        wrapper = mountPinned({ expansion: "none" });
+        expect(styleOf(wrapper, "o2-table-cell-id")).toContain("left: 0px");
+      });
     });
 
     it("should pull the pinned column back to the front when a drop displaces it", async () => {
@@ -836,6 +926,26 @@ describe("OTable", () => {
 
       await wrapper.setProps({ sortOrder: "desc" });
       expect(columnText(wrapper, "id")).toEqual(["5", "3", "1", "2", "4"]);
+    });
+
+    it("sorts with a column's sortingFn and reverses it for desc", async () => {
+      const byIdModThree = (a: TestRow, b: TestRow) => (a.id % 3) - (b.id % 3) || a.id - b.id;
+      const columns: OTableColumnDef<TestRow>[] = makeColumns().map((c) =>
+        c.id === "name" ? { ...c, sortingFn: byIdModThree } : c,
+      );
+      wrapper = mount(OTable, {
+        props: {
+          data: makeRows(5),
+          columns,
+          sorting: "client",
+          sortBy: "name",
+          sortOrder: "asc",
+        },
+      });
+      expect(columnText(wrapper, "id")).toEqual(["3", "1", "4", "2", "5"]);
+
+      await wrapper.setProps({ sortOrder: "desc" });
+      expect(columnText(wrapper, "id")).toEqual(["5", "2", "4", "1", "3"]);
     });
   });
 
@@ -1976,9 +2086,12 @@ describe("OTable", () => {
           props: { data: makeRows(3), columns: makeColumns() },
           slots: { "cell-hover-actions": `<span class="hover-act">A</span>` },
         });
+        vi.useFakeTimers();
         await wrapper
           .find('[data-test="o2-table-cell-id"]')
           .trigger("mouseenter", { clientX, clientY: 999 });
+        vi.advanceTimersByTime(150);
+        vi.useRealTimers();
         await nextTick();
         await nextTick();
         await nextTick();
@@ -3272,6 +3385,18 @@ describe("OTable", () => {
       });
       const scrollContainer = wrapper.find('[data-test="o2-table-scroll-container"]');
       expect(scrollContainer.exists()).toBe(true);
+      expect(scrollContainer.attributes("tabindex")).toBeUndefined();
+    });
+
+    it("makes the scroller a named focusable region when scrollLabel is set", () => {
+      wrapper = mount(OTable, {
+        props: { data: makeRows(2), columns: makeColumns(), scrollLabel: "Table" },
+      });
+      expect(wrapper.get('[data-test="o2-table-scroll-container"]').attributes()).toMatchObject({
+        tabindex: "0",
+        role: "region",
+        "aria-label": "Table",
+      });
     });
   });
 

@@ -53,7 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
         :class="[
           'border-border-default',
-          feature.link
+          openable(feature)
             ? isDark
               ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
               : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
@@ -61,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="feature.link && openFeatureLink(feature.link)"
+        @click="openable(feature) && emit('open', feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -96,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
         :class="[
           'border-border-default',
-          feature.link
+          openable(feature)
             ? isDark
               ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
               : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="feature.link && openFeatureLink(feature.link)"
+        @click="openable(feature) && emit('open', feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -151,7 +151,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="rounded-default flex gap-2.5 border p-[0.5rem_0.75rem] transition-all duration-200"
         :class="[
           'border-border-default',
-          feature.link
+          openable(feature)
             ? isDark
               ? 'hover:border-theme-accent/40 hover:bg-theme-accent/10 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
               : 'hover:border-theme-accent/30 hover:bg-theme-accent/5 cursor-pointer hover:[transform:translateX(0.125rem)] active:[transform:translateX(0)]'
@@ -159,7 +159,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               ? 'hover:bg-[rgba(255,255,255,0.05)]'
               : 'hover:border-[rgba(0,0,0,0.12)] hover:bg-[rgba(0,0,0,0.03)]',
         ]"
-        @click="feature.link && openFeatureLink(feature.link)"
+        @click="openable(feature) && emit('open', feature)"
       >
         <div
           class="rounded-default bg-theme-accent/10 text-theme-accent dark:bg-theme-accent/15 flex h-7.5 w-7.5 shrink-0 items-center justify-center"
@@ -206,6 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import type { RouteLocationRaw } from "vue-router";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -216,6 +217,7 @@ interface OfferFeature {
   note: string;
   icon: string;
   link?: string;
+  to?: RouteLocationRaw;
   requiresHA?: boolean;
   beta?: boolean;
   cloudOnly?: boolean;
@@ -231,9 +233,9 @@ defineProps<{
   isDark: boolean;
 }>();
 
+const emit = defineEmits<{ (e: "open", feature: OfferFeature): void }>();
+
 const { t } = useI18nTyped();
 
-const openFeatureLink = (url: string) => {
-  window.open(url, "_blank");
-};
+const openable = (feature: OfferFeature) => !!(feature.link || feature.to);
 </script>

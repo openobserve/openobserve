@@ -18,6 +18,8 @@ import { mount } from "@vue/test-utils";
 import HomeViewSkeleton from "./HomeViewSkeleton.vue";
 import { createStore } from "vuex";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import i18n from "@/locales";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 
 describe("HomeViewSkeleton", () => {
   let store: any;
@@ -28,6 +30,15 @@ describe("HomeViewSkeleton", () => {
         theme: "light",
       },
     });
+  });
+
+  it("says Loading once for the whole skeleton, not once per placeholder (#34)", () => {
+    const wrapper = mount(HomeViewSkeleton, { global: { plugins: [store, i18n] } });
+    expect(wrapper.findAllComponents(OSkeleton).length).toBeGreaterThan(10);
+    const root = wrapper.get(".home-view-skeleton");
+    const regions = liveRegions(root.element);
+    expect(regions).toHaveLength(1);
+    expect(regions[0].textContent).toBe("Loading");
   });
 
   it("should render the component", () => {

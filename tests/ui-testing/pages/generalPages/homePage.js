@@ -29,7 +29,7 @@ export class HomePage {
         // Use this to deterministically click the freshly-created org instead of
         // relying on `.first()` racing against the OInput debounce + OTable filter.
         this.getOrgMenuItemByIdentifier = (identifier) =>
-            page.locator(`[data-test-org-identifier="${identifier}"]`);
+            page.locator(`[data-test="organization-menu-item-label-item-label"][data-test-org-identifier="${identifier}"]`);
 
         this.slackButton = page.locator('[data-test="menu-link-slack-item"]');
         this.helpButton = page.locator('[data-test="menu-link-help-item"]');
@@ -288,11 +288,19 @@ export class HomePage {
     }
 
     async homePageDefaultOrg() {
-        await this.orgSelector.click();
-        await this.orgMenuList.waitFor({ state: 'visible', timeout: 10000 });
-        // Find the "default" row by its label cell text using a data-test scoped lookup.
-        await this.orgSearchInput.fill('default');
-        await this.clickOrgRow(this.orgMenuItemLabel.first());
+        const defaultRow = this.getOrgMenuItemByIdentifier('default');
+        // A route change still settling can dismiss the popover mid-pick, so reopen it on each try.
+        await expect(async () => {
+            if (!(await this.orgMenuList.isVisible())) {
+                await this.orgSelector.click();
+                await this.orgMenuList.waitFor({ state: 'visible', timeout: 5000 });
+            }
+            await this.orgSearchInput.fill('default', { force: true });
+            await defaultRow.waitFor({ state: 'visible', timeout: 5000 });
+            await defaultRow.click({ force: true, timeout: 5000 });
+            await this.orgMenuList.waitFor({ state: 'hidden', timeout: 3000 });
+            await this.page.waitForURL(/org_identifier=default(&|$)/, { timeout: 5000 });
+        }).toPass({ timeout: 30000 });
     }
 
     async homePageURLValidationDefaultOrg() {
@@ -940,6 +948,56 @@ export class HomePage {
 
     async clickHomeRefresh() {
         await this.homeRefreshButton.click();
+    }
+
+    // The overview is cached for 30 s, so a just-seeded alert shows only after a reload past that window.
+    async openOverviewWithAlertBoxes() {
+        const boxes = this.page.locator('[data-test="overview-alerts-boxes"]');
+        let attempt = 0;
+        await expect(async () => {
+            if (attempt++ > 0) await this.page.reload();
+            await this.openHomeTab('overview');
+            await expect(boxes).toBeVisible({ timeout: 5000 });
+        }, 'the overview shows the seeded alert').toPass({
+            timeout: 90000,
+            intervals: [3000],
+        });
+    }
+
+    /** The Alerts card's count boxes: critical, warning, incidents (enterprise) and failing. */
+    async clickOverviewAlertsBox(key) {
+        const box = this.page.locator(`[data-test="overview-alerts-box-${key}"]`);
+        await expect(box, `${key} box on the Overview alerts card`).toBeVisible({ timeout: 40000 });
+        await box.click();
+    }
+
+    async clickOverviewAlertsViewAll() {
+        const link = this.page.locator('[data-test="overview-alerts-view-all"]');
+        await expect(link).toBeVisible({ timeout: 40000 });
+        await link.click();
+    }
+
+    async expectNoNeedsAttentionLine() {
+        await expect(this.homeOverviewPanel).toBeVisible({ timeout: 40000 });
+        await expect(this.homeOverviewPanel).not.toContainText('Needs attention');
+    }
+
+    async expectOverviewSectionForbidden(section) {
+        const denied = this.page.locator(`[data-test="overview-${section}-forbidden"]`);
+        await expect(denied, `${section} card shows no access`).toBeVisible({ timeout: 30000 });
+        await expect(denied).toContainText("You don't have access");
+    }
+
+    async expectOverviewStreamsAccessible() {
+        await expect(this.page.locator('[data-test="overview-streams-card"]'), 'streams card renders').toBeVisible({ timeout: 40000 });
+        await expect(this.page.locator('[data-test="overview-streams-forbidden"]')).toHaveCount(0);
+    }
+
+    async expectNoOverviewErrorStates() {
+        await expect(this.page.locator('[data-test^="overview-"][data-test$="-error"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-load-error-empty-state"]')).toHaveCount(0);
+        await expect(this.page.locator('[data-test="overview-no-access-empty-state"]')).toHaveCount(0);
+        await expect(this.page.getByText('Something went wrong')).toHaveCount(0);
     }
 
     async openPinnedDashboardTab(title) {

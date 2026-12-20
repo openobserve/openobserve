@@ -33,12 +33,15 @@
  */
 
 import DOMPurify from "dompurify";
+import { useStore } from "vuex";
+import config from "@/aws-exports";
 import { computed, ref, type ComputedRef, type Ref, type MaybeRefOrGetter, toValue } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
 import type { I18nKey } from "@/types/i18n";
 import type { IllustrationName } from "@/lib/core/EmptyState/illustrations/index";
 import { explainQueryError, type QueryErrorExplanation } from "@/utils/query/queryErrorExplain";
 import { useAlertCalibrationEnabled } from "@/composables/alertCalibration/useAlertCalibrationEnabled";
+import { DIGEST_STREAM } from "@/components/alert_calibration/digests";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -91,15 +94,19 @@ export interface QueryErrorResult {
   illustration: ComputedRef<IllustrationName | undefined>;
   /** "error" when the code is a refusal, which the hero title shows in the error colour. */
   tone: ComputedRef<"error" | undefined>;
-  /** Whether a protected-stream refusal may point at the Alert Calibration page. */
-  calibrationEnabled: ComputedRef<boolean>;
+  /** The page a protected-stream refusal points at, picked by the refused stream. */
+  protectedCard: ComputedRef<ProtectedCard | null>;
   /** UI toggle for the expandable detail section. */
   showDetail: Ref<boolean>;
   /** Copy all error detail to the clipboard. */
   copyErrorDetails: () => void;
 }
 
+export type ProtectedCard = "calibration" | "autoresolve";
+
 // ── Constants ──────────────────────────────────────────────────────────────
+
+export const AUTORESOLVE_RUNS_STREAM = "_o2_autoresolve_runs";
 
 /** Error codes where "Fix the query" is the correct recovery action. */
 export const QUERY_ERROR_CODES = new Set([20001, 20004, 20005, 20007, 20008]);
@@ -141,7 +148,7 @@ const ERROR_META: Record<
     titleKey: "queryError.executionError",
     descKey: "queryError.executionErrorDesc",
   },
-  // Search refuses the calibration digest stream to everyone; its records are read on their own page.
+  // A refused stream this build cannot place gets PROTECTED_INTERNAL instead.
   20014: {
     titleKey: "queryError.protectedStream",
     descKey: "queryError.protectedStreamDesc",
@@ -158,6 +165,13 @@ const ERROR_META: Record<
 const PROTECTED_INTERNAL: (typeof ERROR_META)[number] = {
   titleKey: "queryError.protectedStreamInternal",
   descKey: "queryError.protectedStreamInternalDesc",
+  illustration: "lock",
+  tone: "error",
+};
+
+const PROTECTED_AUTORESOLVE: (typeof ERROR_META)[number] = {
+  titleKey: "queryError.protectedStreamAutoResolve",
+  descKey: "queryError.protectedStreamAutoResolveDesc",
   illustration: "lock",
   tone: "error",
 };
@@ -249,8 +263,26 @@ export function useQueryError(input: QueryErrorInput): QueryErrorResult {
   // ── Title / description ────────────────────────────────────────────────
 
   const calibrationEnabled = useAlertCalibrationEnabled();
+  const store = useStore() as { state?: { zoConfig?: Record<string, unknown> } } | undefined;
+  // The nav gate's rule: without it the AutoResolve route does not exist.
+  const autoresolveEnabled = computed(
+    () => config.isEnterprise == "true" && store?.state?.zoConfig?.autoresolve_enabled === true,
+  );
+  // The server's refusal names the stream; Logs keeps it as detail and its picker names another.
+  const refusedStream = computed(() => {
+    const named = [rawMsg.value, rawDetail.value].join(" ");
+    return named.match(/\bStream\s+([\w.-]+)\s+holds internal records/i)?.[1] ?? null;
+  });
+  const protectedCard = computed<ProtectedCard | null>(() => {
+    if (errorCode.value !== 20014) return null;
+    if (refusedStream.value === AUTORESOLVE_RUNS_STREAM) {
+      return autoresolveEnabled.value ? "autoresolve" : null;
+    }
+    return refusedStream.value === DIGEST_STREAM && calibrationEnabled.value ? "calibration" : null;
+  });
   const meta = computed<(typeof ERROR_META)[number]>(() => {
-    if (errorCode.value === 20014 && !calibrationEnabled.value) return PROTECTED_INTERNAL;
+    if (protectedCard.value === "autoresolve") return PROTECTED_AUTORESOLVE;
+    if (errorCode.value === 20014 && !protectedCard.value) return PROTECTED_INTERNAL;
     return (
       ERROR_META[errorCode.value] ?? {
         titleKey: "queryError.generic",
@@ -293,7 +325,7 @@ export function useQueryError(input: QueryErrorInput): QueryErrorResult {
     explanation,
     illustration,
     tone,
-    calibrationEnabled,
+    protectedCard,
     showDetail,
     copyErrorDetails,
   };

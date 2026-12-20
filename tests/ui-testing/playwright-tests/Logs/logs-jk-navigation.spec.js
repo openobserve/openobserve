@@ -74,7 +74,7 @@ async function apiTotal(request) {
     },
   );
   expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 async function openResults(page) {
@@ -127,7 +127,7 @@ async function rowMessage(logs, n) {
 
 async function drawerShows(page, message) {
   await expect(page.locator(jsonContent)).toContainText(
-    new RegExp(`message: ${message}(?!\\d)`),
+    new RegExp(`message: "?${message}(?!\\d)`),
     {
       timeout: 30000,
     },
@@ -346,6 +346,11 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       const pm = new PageManager(page);
       const logs = pm.logsPage;
       const searches = await openResults(page);
+      // With the histogram off the first count covers only the time range page 1 scanned, so page 3 is listed once page 2 loads.
+      await page.locator(`${pager} button`, { hasText: /^2$/ }).click();
+      await expect(logs.logResultsRow(0)).toContainText("jk-79", {
+        timeout: 30000,
+      });
       await page.locator(`${pager} button`, { hasText: /^3$/ }).click();
       await expect(logs.logResultsRow(29)).toBeAttached({ timeout: 30000 });
       await expect(logs.logResultsRow(30)).toHaveCount(0);
@@ -436,6 +441,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await openResults(page);
       await openRow(page, logs, 17);
       await page.keyboard.press("Escape");
+      await expect(page.locator(logs.logDetailDialog)).toBeHidden();
       await logs.expectActiveLogRow(17);
       const schemaReads = [];
       page.on("request", (req) => {
@@ -481,6 +487,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await expect(page.locator(logs.logDetailPreviousBtn)).toBeDisabled();
 
       await page.keyboard.press("Escape");
+      await expect(page.locator(logs.logDetailDialog)).toBeHidden();
       await openRow(page, logs, 49);
       await expect(page.locator(logs.logDetailNextBtn)).toBeEnabled();
       await page.locator(logs.logDetailNextBtn).click();
@@ -535,7 +542,7 @@ test.describe("Logs J/K navigation (item 4a)", () => {
       await page.locator(editor).first().click();
       await page.keyboard.type("jk");
       await expect(page.locator(logs.logDetailDialog)).toBeHidden();
-      await page.keyboard.press("Control+a");
+      await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.press("Backspace");
 
       const before = searches.hits().length;

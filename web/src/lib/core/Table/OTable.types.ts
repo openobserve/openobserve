@@ -79,6 +79,8 @@ export interface OTableCellActionsContext {
   activeCellKey: Readonly<Ref<string | null>>;
   setActiveCell: (key: string | null) => void;
   enabled: ComputedRef<boolean>;
+  /** `cellActionsInRow`: with no room above a cell the toolbar goes beside it, not over the next row. */
+  inRow: ComputedRef<boolean>;
 }
 
 export const OTableCellActionsKey: InjectionKey<OTableCellActionsContext> =
@@ -87,6 +89,26 @@ export const OTableCellActionsKey: InjectionKey<OTableCellActionsContext> =
 // ─── Stale rows context ──────────────────────────────────────────
 /** True while kept rows are dimmed during a refetch; controls that act on those rows read it to disable themselves. */
 export const OTableStaleKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol("OTableStale");
+
+/** `focusToolbar` on: one roving tab stop across the cells, and the cell keyboard focus returns to. */
+export interface OTableFocusToolbarContext {
+  enabled: ComputedRef<boolean>;
+  /** The cell that holds the table's one tab stop; `null` until a cell is focused. */
+  current: Ref<string | null>;
+  /** The first rendered row's first cell: the tab stop while `current` is unset or scrolled away. */
+  fallback: Ref<string | null>;
+  /** Re-reads `fallback` from the rendered rows; cells call it as they mount and unmount. */
+  refresh: (table: Element | null) => void;
+  /** A row's 0-based position across pages, so a checkbox's name follows what the reader sees. */
+  positionOf: (rowId: string) => number | undefined;
+}
+
+export const OTableFocusToolbarKey: InjectionKey<OTableFocusToolbarContext> =
+  Symbol("OTableFocusToolbar");
+
+/** Lets a control inside a cell's toolbar name the cell as where focus goes back to (the toolbar unmounts on blur). */
+export const OTableToolbarOwnerKey: InjectionKey<() => HTMLElement | null> =
+  Symbol("OTableToolbarOwner");
 
 // ─── Cut-off cell tooltip context ────────────────────────────────
 /** A body cell reports hover; OTable shows one shared tooltip, only when that cell's text is cut. */
@@ -118,6 +140,8 @@ export const TABLE_CELL_CLIP_ATTR = "data-o2-cell-clip";
  * style), the same edge line the first data column and toolbar search bar use.
  */
 export const TABLE_CHECKBOX_COL_SIZE = 44;
+/** Width (px) of the expand-chevron column, the left gutter a left-pinned column must clear. */
+export const TABLE_EXPAND_COL_SIZE = 24;
 /**
  * Fixed width (px) of the row-index ("#") column. Fits a 4-digit number at
  * text-xs after the `--spacing-table-edge` left inset (14px) + right padding.
@@ -140,6 +164,8 @@ export const COL = {
   createdAt: 200,
   updatedAt: 200,
   dateAbsolute: 160,
+  // LLM_EVENT_TIME_FORMAT ("MMM d, HH:mm"): its widest value, "May 20, 00:00", plus the cell insets.
+  eventTime: 120,
   duration: 120,
   frequency: 130,
   type: 180,
@@ -281,6 +307,8 @@ export interface OTableColumnDef<TData = any> {
   sortable?: boolean;
   /** Where client sorting puts rows whose value is undefined; "first"/"last" hold in both directions. */
   sortUndefined?: "first" | "last" | false | -1 | 1;
+  /** Ascending row comparator for client sorting; descending reverses it. */
+  sortingFn?: (a: TData, b: TData) => number;
   /** Can the user filter by this column? */
   filterable?: boolean;
   /** Can the user resize this column? */
@@ -550,6 +578,8 @@ export interface OTableProps<TData = any> {
   forbiddenResource?: string;
   /** Text shown when data is empty and not loading */
   emptyMessage?: I18nText;
+  /** Content-sized tables keep a 300px empty-state floor unless false; a one-line empty slot sets false. */
+  emptyFloor?: boolean;
   dense?: boolean;
   /** Short rows (`--table-row-height-compact`) with no cell padding, for small list dialogs; overrides `dense`. */
   compact?: boolean;
@@ -579,6 +609,8 @@ export interface OTableProps<TData = any> {
    * Pair with `wrap=false` for long, unbroken content (e.g. SQL strings).
    */
   horizontalScroll?: boolean;
+  /** Names the scroll container and makes it a focusable region, so a keyboard user can scroll a clipped table. */
+  scrollLabel?: I18nText;
   /** Fixed table width (CSS value) */
   width?: string | number;
 
@@ -619,6 +651,10 @@ export interface OTableProps<TData = any> {
   getCellStyle?: (params: { columnId: string; row: TData; value: any }) => Record<string, any>;
   /** Show hover-visible copy button on each cell */
   enableCellCopy?: boolean;
+  /** `#cell-hover-actions` also opens on focus with a roving tab stop, and the first cell gets a touch kebab. */
+  focusToolbar?: boolean;
+  /** Where the sticky header leaves no room above a cell, its `#cell-hover-actions` sit beside it instead of over the next row. */
+  cellActionsInRow?: boolean;
   /** Fixed row height in px (for virtual scroll accuracy) */
   rowHeight?: number;
 
@@ -727,6 +763,10 @@ export interface OTableSlots<TData = any> {
     column: OTableColumnDef<TData>;
     value: any;
     active?: boolean;
+    /** With `focusToolbar`: rendered once more in the row's first cell as the touch kebab's content. */
+    menu?: boolean;
+    /** Closes the toolbar after an action, handing focus inside it back to the cell as Escape does. */
+    close?: () => void;
   }) => any;
   /** Replaces the `rowActions` buttons on the rows `rowActionsSlot` names. */
   "row-actions"?: (props: { row: TData; index: number }) => any;
@@ -822,4 +862,6 @@ export interface OTableExposed<TData = any> {
   scrollToTop: () => void;
   /** Get all currently visible rows as plain objects */
   getRows: () => TData[];
+  /** Apply the active column filters to rows the table does not hold */
+  filterRows: (rows: TData[]) => TData[];
 }

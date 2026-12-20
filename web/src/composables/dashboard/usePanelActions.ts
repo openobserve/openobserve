@@ -38,18 +38,61 @@ import {
 import { ref } from "vue";
 import { downloadFile } from "@/utils/dom";
 import { getNumberLocale } from "@/locales/numberFormat";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import { ExportCancelledError } from "@/utils/dashboard/tableExport";
+import { categoryAxisLabel } from "@/utils/dashboard/sqlProcessData";
+import { isMissingCell } from "@/utils/dashboard/tableConfigUtils";
+import { guardFormula } from "@/utils/csvFormulaGuard";
 
 const PERIOD_WARNINGS = ["absoluteToRolling", "periodClamped"];
 
+// Upper bound for re-fetching a capped table for download; a download is never unbounded.
+export const TABLE_EXPORT_ROW_LIMIT = 100000;
+
+export interface TableExportColumn {
+  name: string;
+  label?: string;
+  field?: string;
+}
+
+export interface TableExport {
+  columns: TableExportColumn[];
+  rows: Record<string, unknown>[];
+  capped: boolean;
+  /** The server marked a re-fetched result partial, or a capped query could not be fetched again. */
+  partial: boolean;
+  /** Rows asked per query; `capped` means a query had more. */
+  rowLimit: number;
+}
+
+// Identical toasts collapse into one record, so every running table export shares one progress toast.
+const tableExportProgress: { running: number; dismiss: (() => void) | null } = {
+  running: 0,
+  dismiss: null,
+};
+
+/** Whether a shown query stopped at the server's default row limit; hidden queries do not count. */
+export const shownQueriesCapped = (
+  diagnostics: { queries?: { rowsCapped: boolean }[] } | undefined,
+  keptIndexes: number[] | null,
+): boolean =>
+  (diagnostics?.queries ?? []).some(
+    (query, index) => query.rowsCapped && (keptIndexes === null || keptIndexes.includes(index)),
+  );
+
+interface TableDownloader {
+  downloadTableAsCSV: (title: string, table?: TableExport) => number;
+  downloadTableAsJSON: (title: string, table?: TableExport) => number;
+}
+
 // Helper function to properly wrap CSV values
-export const wrapCsvValue = (val: any): string => {
+export const wrapCsvValue = (val: unknown): string => {
   if (val === null || val === undefined) {
     return "";
   }
 
   // Convert to string and escape any quotes
-  const str = String(val).replace(/"/g, '""');
+  const str = guardFormula(val).replace(/"/g, '""');
 
   // Wrap in quotes if the value contains comma, quotes, or newlines
   const needsQuotes =
@@ -372,6 +415,12 @@ export function usePanelDownload({
   tableRendererRef,
   showErrorNotification,
   showPositiveNotification,
+  showWarningNotification,
+  showInfoNotification,
+  isPanelLoading,
+  isTableCapped,
+  exportKey,
+  fetchFullTable,
   t,
 }: {
   panelSchema: any;
@@ -380,12 +429,154 @@ export function usePanelDownload({
   tableRendererRef: any;
   showErrorNotification: any;
   showPositiveNotification: any;
+  showWarningNotification?: (message: I18nText) => unknown;
+  showInfoNotification?: (message: I18nText, options: { timeout: number }) => () => void;
+  isPanelLoading?: () => boolean;
+  isTableCapped?: () => boolean;
+  /** Identifies the panel's current queries, time range and variables; a fetch is shared only within one key. */
+  exportKey?: () => string;
+  fetchFullTable?: () => Promise<TableExport>;
   t: TranslateFn;
 }) {
-  const downloadDataAsCSV = (title: string) => {
+  let fullTableRequest: { key: string; promise: Promise<TableExport> } | null = null;
+  const pendingSaves = new Set<string>();
+
+  // The toast's "loading" variant renders nothing, so a persistent info toast marks the fetch.
+  const showProgress = () => {
+    tableExportProgress.dismiss?.();
+    tableExportProgress.dismiss =
+      showInfoNotification?.(t("dashboard.preparingTableDownload"), { timeout: 0 }) ?? null;
+  };
+
+  const endProgress = () => {
+    tableExportProgress.running -= 1;
+    if (tableExportProgress.running > 0) return;
+    tableExportProgress.dismiss?.();
+    tableExportProgress.dismiss = null;
+  };
+
+  // One re-fetch serves every format requested while it runs, as long as the panel's queries are unchanged.
+  const requestFullTable = (key: string, fetchTable: () => Promise<TableExport>) => {
+    if (fullTableRequest?.key === key) return fullTableRequest.promise;
+    tableExportProgress.running += 1;
+    const request = {
+      key,
+      promise: fetchTable().finally(() => {
+        if (fullTableRequest === request) fullTableRequest = null;
+        endProgress();
+      }),
+    };
+    fullTableRequest = request;
+    return request.promise;
+  };
+
+  // The held rows stop at the server's default limit, so a capped table is fetched again for the file.
+  const downloadTable = async (title: string, format: "csv" | "json") => {
+    const saveWith = (table?: TableExport): number | undefined => {
+      const renderer: TableDownloader | undefined = tableRendererRef?.value ?? undefined;
+      const save = format === "csv" ? renderer?.downloadTableAsCSV : renderer?.downloadTableAsJSON;
+      return table ? save?.(title, table) : save?.(title);
+    };
+    if (!isTableCapped?.() || !fetchFullTable) {
+      saveWith();
+      return;
+    }
+    // The held metadata and rows belong to a run that is being replaced, so they cannot seed a re-fetch.
+    if (isPanelLoading?.()) {
+      showWarningNotification?.(t("dashboard.tableDownloadWaitForLoad"));
+      return;
+    }
+    const key = exportKey?.() ?? "";
+    const saveKey = `${format}:${key}`;
+    // A repeat click re-shows the progress toast in case it was closed, without a second fetch.
+    showProgress();
+    if (pendingSaves.has(saveKey)) return;
+    pendingSaves.add(saveKey);
+    try {
+      const full = await requestFullTable(key, fetchFullTable);
+      if (saveWith(full) === undefined) throw new Error("Table renderer is gone");
+      if (full.capped) {
+        showWarningNotification?.(
+          t("dashboard.tableDownloadPartial", {
+            count: full.rowLimit.toLocaleString(getNumberLocale()),
+          }),
+        );
+      } else if (full.partial) {
+        showWarningNotification?.(t("dashboard.tableDownloadServerPartial"));
+      }
+    } finally {
+      pendingSaves.delete(saveKey);
+    }
+  };
+
+  // A cancelled export ends quietly; a server error payload (not a client Error) carries a reason worth showing.
+  const reportTableDownloadError = (error: unknown, fallbackKey: string) => {
+    if (error instanceof ExportCancelledError) return;
+    const message =
+      error instanceof Error ? null : (error as { message?: unknown } | null)?.message;
+    showErrorNotification(typeof message === "string" && message ? raw(message) : t(fallbackKey));
+  };
+
+  // NULL and "" groups export under the labels the chart draws for them, so the two stay apart.
+  const labelMissingGroups = (datasets: unknown): unknown => {
+    if (!Array.isArray(datasets)) return datasets;
+    const groupKeys: string[] = (panelSchema.value?.queries ?? []).flatMap(
+      (query: { fields?: { x?: { alias?: string }[]; breakdown?: { alias?: string }[] } }) =>
+        [...(query?.fields?.x ?? []), ...(query?.fields?.breakdown ?? [])]
+          .map((field) => field?.alias)
+          .filter((alias): alias is string => typeof alias === "string" && alias !== ""),
+    );
+    if (groupKeys.length === 0) return datasets;
+    return datasets.map((dataset: unknown) => {
+      if (!Array.isArray(dataset)) return dataset;
+      // A key no row of this result carries belongs to another query, so its blank is not a NULL group.
+      const keys = groupKeys.filter((key) =>
+        dataset.some((row: Record<string, unknown> | null) => !!row && key in row),
+      );
+      if (keys.length === 0) return dataset;
+      return dataset.map((row: Record<string, unknown>) => {
+        const labelled = { ...row };
+        keys.forEach((key) => {
+          if (isMissingCell(labelled[key])) labelled[key] = categoryAxisLabel(labelled[key]);
+        });
+        return labelled;
+      });
+    });
+  };
+
+  /** The chart's shown queries as CSV, or null when they hold no rows. */
+  const chartCsvString = (): string | null => {
+    const isPromql = panelSchema.value.queryType === "promql";
+    const { columns, rows } = flattenPanelResult(
+      isPromql ? filteredData?.value : labelMissingGroups(filteredData?.value),
+      panelSchema.value.queryType,
+    );
+    if (rows.length === 0) return null;
+
+    const headers = isPromql
+      ? columns.sort((a, b) => {
+          if (a === "timestamp") return -1;
+          if (b === "timestamp") return 1;
+          if (a === "value") return -1;
+          if (b === "value") return 1;
+          return a.localeCompare(b);
+        })
+      : columns.sort();
+
+    return [
+      headers.map(wrapCsvValue).join(","),
+      ...rows.map((row) => headers.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
+    ].join("\r\n");
+  };
+
+  const downloadDataAsCSV = async (title: string) => {
     // if panel type is table then download data as csv
     if (panelSchema.value.type == "table") {
-      tableRendererRef?.value?.downloadTableAsCSV(title);
+      try {
+        await downloadTable(title, "csv");
+      } catch (error) {
+        reportTableDownloadError(error, "dashboard.failedToDownloadCsv");
+      }
     } else {
       // For non-table charts
       try {
@@ -395,32 +586,11 @@ export function usePanelDownload({
           return;
         }
 
-        const isPromql = panelSchema.value.queryType === "promql";
-        // PromQL reads filteredData so hidden queries stay out of the export.
-        const { columns, rows } = flattenPanelResult(
-          isPromql ? filteredData?.value : data?.value,
-          panelSchema.value.queryType,
-        );
-
-        if (rows.length === 0) {
+        const csvContent = chartCsvString();
+        if (csvContent === null) {
           showErrorNotification(t("dashboard.noDataAvailableToDownload"));
           return;
         }
-
-        const headers = isPromql
-          ? columns.sort((a, b) => {
-              if (a === "timestamp") return -1;
-              if (b === "timestamp") return 1;
-              if (a === "value") return -1;
-              if (b === "value") return 1;
-              return a.localeCompare(b);
-            })
-          : columns.sort();
-
-        const csvContent = [
-          headers.join(","),
-          ...rows.map((row) => headers.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
-        ].join("\r\n");
 
         const status = downloadFile((title ?? "chart-export") + ".csv", csvContent, "text/csv");
 
@@ -437,16 +607,16 @@ export function usePanelDownload({
     }
   };
 
-  const downloadDataAsJSON = (title: string) => {
+  const downloadDataAsJSON = async (title: string) => {
     try {
       // Handle table type charts
       if (panelSchema?.value?.type === "table") {
-        tableRendererRef?.value?.downloadTableAsJSON(title);
+        await downloadTable(title, "json").catch((error: unknown) =>
+          reportTableDownloadError(error, "dashboard.failedToDownloadJson"),
+        );
       } else {
-        // Handle non-table charts
-        // Use filteredData for PromQL to exclude hidden queries, otherwise use data
-        const chartData =
-          panelSchema.value.queryType === "promql" ? filteredData.value : data.value;
+        // Hidden queries stay out of the export, as they stay off the chart.
+        const chartData = filteredData?.value;
 
         if (!chartData || !chartData.length) {
           showErrorNotification(t("dashboard.noDataAvailableToDownload"));
@@ -486,59 +656,7 @@ export function usePanelDownload({
 
     if (!data?.value || data?.value?.length === 0) return null;
 
-    if (panelSchema.value.queryType === "promql") {
-      const flattenedData: any[] = [];
-
-      filteredData?.value?.forEach((promData: any) => {
-        if (!promData?.result || !Array.isArray(promData.result)) return;
-
-        promData.result.forEach((series: any) => {
-          const metricLabels = series.metric || {};
-          series.values.forEach((point: any) => {
-            flattenedData.push({
-              timestamp: point[0],
-              value: point[1],
-              ...metricLabels,
-            });
-          });
-        });
-      });
-
-      if (flattenedData.length === 0) return null;
-
-      const allKeys = new Set<string>();
-      flattenedData.forEach((row) => Object.keys(row).forEach((k) => allKeys.add(k)));
-      const keys = Array.from(allKeys).sort((a, b) => {
-        if (a === "timestamp") return -1;
-        if (b === "timestamp") return 1;
-        if (a === "value") return -1;
-        if (b === "value") return 1;
-        return a.localeCompare(b);
-      });
-
-      return [
-        keys.join(","),
-        ...flattenedData.map((row) => keys.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
-      ].join("\r\n");
-    } else {
-      const flattenedData: any[] = [];
-
-      data?.value?.forEach((dataset: any) => {
-        if (!dataset || !Array.isArray(dataset) || dataset.length === 0) return;
-        dataset.forEach((row: any) => flattenedData.push({ ...row }));
-      });
-
-      if (flattenedData.length === 0) return null;
-
-      const allKeys = new Set<string>();
-      flattenedData.forEach((row) => Object.keys(row).forEach((k) => allKeys.add(k)));
-      const headers = Array.from(allKeys).sort();
-
-      return [
-        headers.join(","),
-        ...flattenedData.map((row) => headers.map((h) => wrapCsvValue(row[h] ?? "")).join(",")),
-      ].join("\r\n");
-    }
+    return chartCsvString();
   };
 
   return {

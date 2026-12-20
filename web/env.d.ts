@@ -4,14 +4,19 @@
 declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
-// en-US.json minus the lazily loaded blocks, and one such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions" {
-  const messages: Omit<typeof import("./src/locales/languages/en-US.json"), "serviceVersions">;
+// Chromium only: true when the user turned on Data Saver, so the app skips idle prefetch.
+interface Navigator {
+  connection?: { saveData?: boolean };
+}
+
+// en-US.json keys the first screen names; the rest merge in as their section chunks load (scripts/localeSplitPlugin.ts).
+declare module "*en-US.json?split" {
+  const messages: typeof import("./src/locales/languages/en-US.json");
   export default messages;
 }
-declare module "*en-US.json?block=serviceVersions" {
-  const block: (typeof import("./src/locales/languages/en-US.json"))["serviceVersions"];
-  export default block;
+declare module "virtual:locale-section-loaders" {
+  const loaders: Record<string, (() => Promise<unknown>) | undefined>;
+  export default loaders;
 }
 
 // Virtual modules provided by unplugin-icons — resolved at build time, never at runtime.

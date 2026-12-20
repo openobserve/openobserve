@@ -1202,7 +1202,10 @@ mod tests {
             "the rollup row is the alert's own state, never a dispatch candidate"
         );
         assert!(
-            !plan.inconsistent.contains(&ROLLUP_GROUP_KEY.to_string()),
+            !plan
+                .inconsistent
+                .iter()
+                .any(|i: &String| i == ROLLUP_GROUP_KEY),
             "and its presence is expected, not an inconsistency"
         );
     }

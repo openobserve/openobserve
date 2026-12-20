@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <!-- Uses the sidebar's correlation service, so it is locked without that license. -->
 <template>
   <div
-    v-if="!access.allowed"
+    v-if="access.visible && !access.allowed"
     class="border-border-default flex h-7 shrink-0 items-center border-t text-xs"
     data-test="trace-lanes-locked"
   >
@@ -28,13 +28,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OIcon name="lock" size="xs" class="text-warning-600" />
       {{ t("requestTimeline.logsAndMetrics") }}
     </div>
-    <button
-      type="button"
-      class="text-text-link min-w-0 flex-1 truncate px-2 text-start hover:underline"
-      @click="openUpgradeDialog"
-    >
-      {{ t("requestTimeline.locked") }}
-    </button>
+    <div class="flex min-w-0 flex-1 px-2">
+      <OButton variant="link" class="min-w-0" @click="openUpgradeDialog">
+        <span class="truncate">{{ t("requestTimeline.locked") }}</span>
+      </OButton>
+    </div>
   </div>
   <div v-else-if="lanes.length" class="shrink-0" data-test="trace-lanes">
     <div
@@ -58,11 +56,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="absolute top-1 bottom-1 w-0.5 -translate-x-1/2 p-0"
             :class="tick.color ? '' : 'bg-text-secondary'"
             :style="{ left: pct(tick.atUs) + '%', backgroundColor: tick.color || undefined }"
-            :title="tick.text"
             :aria-label="tick.text"
             data-test="trace-lane-log-tick"
             @click="emit('open-logs', { spanId: tick.spanId, timestampUs: tick.atUs })"
-          />
+          >
+            <OTooltip :content="raw(tick.text)" />
+          </button>
         </template>
         <template v-else-if="lane.kind === 'pod'">
           <div
@@ -122,7 +121,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import searchService from "@/services/search";
 import type { StreamInfo } from "@/services/service_streams";
@@ -233,7 +234,11 @@ const correlate = (span: any, onFail: () => void) =>
     "traces",
     5,
     props.streamName,
-    correlationWindow(Math.floor(Number(span.start_time) / 1000)),
+    correlationWindow(
+      Math.floor(Number(span.start_time) / 1000),
+      Math.floor(Number(span.end_time) / 1000),
+    ),
+    { orByName: true },
   )
     .then((result) => result?.correlationData ?? null)
     .catch(() => {

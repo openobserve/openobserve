@@ -28,19 +28,61 @@ export class LogsFieldValuesPage {
     return `[data-test="log-search-expand-${field}-field-btn"]`;
   }
 
-  loadMoreButton(field) {
-    return `[data-test="log-search-subfield-load-more-${field}"]`;
+  valuesScroller(field) {
+    return `[data-test="o-field-list-expansion-${field}"] [data-test="field-values-panel-scroll"]`;
   }
 
   valueRowPrefix(field) {
     return `logs-search-subfield-add-${field}-`;
   }
 
-  async openLogs(org, stream) {
+  valueCheckbox(field, key) {
+    return this.page.locator(`[data-test="field-values-panel-checkbox-${field}-${key}"] button[role="checkbox"]`);
+  }
+
+  // The values list keys rows that lack the field as "\u0000null", which the panel's test id renders as __null__.
+  missingValueCheckbox(field) {
+    return this.valueCheckbox(field, '__null__');
+  }
+
+  async expectValueCheckboxVisible(field, key, timeout = 30000) {
+    const box = key === null ? this.missingValueCheckbox(field) : this.valueCheckbox(field, key);
+    await expect(box).toBeVisible({ timeout });
+  }
+
+  /** `key` null targets the row for records that lack the field. */
+  async expectValueChecked(field, key, checked) {
+    const box = key === null ? this.missingValueCheckbox(field) : this.valueCheckbox(field, key);
+    await expect(box).toHaveAttribute('data-state', checked ? 'checked' : 'unchecked');
+  }
+
+  async toggleValue(field, key) {
+    await this.valueCheckbox(field, key).click();
+  }
+
+  async switchToExcludeMode(field) {
+    await this.page
+      .locator(`[data-test="o-field-list-expansion-${field}"] [data-test="field-values-panel-exclude-mode-btn"]`)
+      .click();
+  }
+
+  async openLogs(org, stream, query = "") {
+    const filter = query
+      ? `&query=${encodeURIComponent(Buffer.from(query).toString("base64"))}`
+      : "";
     const url =
       `/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs` +
-      '&period=15m&refresh=0&sql_mode=false&quick_mode=false&show_histogram=true';
+      `&period=15m&refresh=0&sql_mode=false&quick_mode=false&show_histogram=true${filter}`;
     await this.page.goto(url, { waitUntil: 'domcontentloaded' });
+  }
+
+  async expectValueCount(field, value, count) {
+    await expect(
+      this.page.locator(
+        `[data-test="${this.valueRowPrefix(field)}${value}"] [data-test="field-values-panel-value-count"][title="${count}"]`,
+      ),
+      `the ${value} value of ${field} counts ${count} rows`,
+    ).toBeVisible({ timeout: 30000 });
   }
 
   async expandField(field) {
@@ -69,14 +111,30 @@ export class LogsFieldValuesPage {
     return this.valueKeys(field);
   }
 
-  async expectLoadMoreVisible(field) {
-    await expect(this.page.locator(this.loadMoreButton(field))).toBeVisible({ timeout: 30000 });
+  /** Waits until the rendered value count holds still, since pages that do not fill the list load on their own. */
+  async waitForStableValues(field, timeout = 60000) {
+    let previous = -1;
+    await expect
+      .poll(
+        async () => {
+          const count = (await this.valueKeys(field)).length;
+          const stable = count > 0 && count === previous;
+          previous = count;
+          return stable;
+        },
+        { timeout, intervals: [1000] },
+      )
+      .toBe(true);
+    return this.valueKeys(field);
   }
 
-  async clickLoadMore(field) {
-    const button = this.page.locator(this.loadMoreButton(field));
-    await button.waitFor({ state: 'visible', timeout: 30000 });
-    await button.click();
+  /** Scrolls the field's values list to its end, which loads the next page. */
+  async scrollValuesToEnd(field) {
+    const scroller = this.page.locator(this.valuesScroller(field));
+    await scroller.waitFor({ state: 'visible', timeout: 30000 });
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
   }
 
   async waitForMoreThan(field, count, timeout = 60000) {

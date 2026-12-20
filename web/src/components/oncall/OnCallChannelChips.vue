@@ -66,9 +66,11 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { ABSENT } from "@/composables/useSloFormat";
+import { DEFAULT_SLACK_COMMAND } from "@/components/settings/SlackSettings.schema";
 import type { Channel, ChannelReadiness } from "@/ts/interfaces/oncall";
 import type { I18nText } from "@/types/i18n";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { shownChannels } from "@/utils/oncall";
 
 const props = withDefaults(
   defineProps<{
@@ -88,23 +90,27 @@ const router = useRouter();
 const store = useStore();
 
 /// The person channels in the order the chips read; webhook is the team's room, not a person's.
-const PERSON_CHANNELS: Channel[] = ["email", "slack", "sms", "voice"];
+const PERSON_CHANNELS: Channel[] = ["email", "push", "slack", "sms", "voice"];
 const PHONE_CHANNELS = new Set<Channel>(["sms", "voice"]);
 
 /// A closed map rather than a built key: an unknown channel must fail to
 /// compile, not render a missing glyph next to a person's name.
 const CHANNEL_ICON: Record<Channel, IconName> = {
   email: "mail",
+  push: "notifications-active",
   slack: "forum",
   sms: "chat",
   voice: "smartphone",
   webhook: "webhook",
+  unknown: "help-outline",
 };
 
 function channelLabel(channel: Channel): I18nText {
   switch (channel) {
     case "email":
       return t("oncall.channel_email");
+    case "push":
+      return t("oncall.channel_push");
     case "slack":
       return t("oncall.channel_slack");
     case "sms":
@@ -113,6 +119,8 @@ function channelLabel(channel: Channel): I18nText {
       return t("oncall.channel_voice");
     case "webhook":
       return t("oncall.channel_webhook");
+    case "unknown":
+      return t("oncall.channel_unknown");
   }
 }
 
@@ -125,10 +133,12 @@ interface Chip {
 }
 
 const chips = computed<Chip[]>(() =>
-  PERSON_CHANNELS.flatMap((channel) => {
-    const c = props.channels.find((r) => r.channel === channel);
-    return c ? [chipOf(c)] : [];
-  }),
+  shownChannels(PERSON_CHANNELS, store.state.zoConfig?.oncall_push_on === true).flatMap(
+    (channel) => {
+      const c = props.channels.find((r) => r.channel === channel);
+      return c ? [chipOf(c)] : [];
+    },
+  ),
 );
 
 function chipOf(c: ChannelReadiness): Chip {
@@ -167,9 +177,9 @@ function chipOf(c: ChannelReadiness): Chip {
 
 /// DM-7: a person links their own Slack account from Slack, so only their own "not linked" chip says how. [pure]
 function ownFixTip(c: ChannelReadiness, reason: I18nText): I18nText {
-  return props.own && c.channel === "slack" && c.blocked_because === "not linked"
-    ? t("oncall.channelLinkSlack", { reason })
-    : reason;
+  if (!props.own || c.channel !== "slack" || c.blocked_because !== "not linked") return reason;
+  const command = raw(c.slack_command || DEFAULT_SLACK_COMMAND);
+  return t("oncall.channelLinkSlack", { reason, command });
 }
 
 /// One word for the worst blocked state; a cause no word names (no provider, failing sends) stays quiet rather than wrong.

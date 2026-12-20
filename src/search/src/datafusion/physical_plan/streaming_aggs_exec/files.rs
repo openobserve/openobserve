@@ -20,38 +20,22 @@ use std::{
 };
 
 use arrow::{
-    array::{Array, ArrayRef, AsArray, RecordBatch, RecordBatchOptions, StringViewBuilder},
+    array::{ArrayRef, RecordBatch, RecordBatchOptions},
     compute::cast,
     datatypes::{DataType, Field, SchemaRef},
     ipc::{reader::FileReader as ArrowFileReader, writer::FileWriter as ArrowFileWriter},
 };
-use config::{
-    meta::search::SearchPartitionRequest,
-    utils::{
-        record_batch_ext::RecordBatchExt,
-        time::{now_micros, second_micros},
-    },
-};
+use config::utils::record_batch_ext::RecordBatchExt;
+use flight::encoder::ChunkCoalescer;
 use hashbrown::HashMap;
 use infra::cache::file_data::disk;
 use tokio::sync::mpsc;
 
 pub const STREAMING_AGGS_CACHE_DIR: &str = "aggregations";
 
-#[derive(Debug)]
-pub struct RecordBatchCacheRequest {
-    pub streaming_id: String,
-    pub file_path: String,
-    pub schema: SchemaRef,
-    pub records: Vec<Arc<RecordBatch>>,
-    pub overwrite_cache: bool,
-}
-
-// Global queue for cache requests
 static CACHE_QUEUE: LazyLock<mpsc::UnboundedSender<(String, String)>> = LazyLock::new(|| {
     let (sender, mut receiver) = mpsc::unbounded_channel::<(String, String)>();
 
-    // Spawn background task to process cache requests
     tokio::spawn(async move {
         while let Some((streaming_id, file_key)) = receiver.recv().await {
             log::debug!("[streaming_id: {streaming_id}] Received cache request");
@@ -70,23 +54,21 @@ async fn load_record_batches_file_to_disk_cache(
     streaming_id: &str,
     file_key: &str,
 ) -> Result<(), std::io::Error> {
-    // Skip caching if record batch for the time range is already cached
     let Some(file_path) = disk::get_file_path(file_key) else {
-        return Ok(()); // no need to cache, it's not a valid file path
+        return Ok(());
     };
     let Some(file_meta) = config::utils::file::get_file_meta(&file_path).ok() else {
-        return Ok(()); // no need to cache, it's not a valid file path
+        return Ok(());
     };
     let file_size = file_meta.len();
     if file_size == 0 {
-        return Ok(()); // no need to cache, it's not a valid file
+        return Ok(());
     }
 
     log::debug!(
         "load_record_batches_file_to_disk_cache: streaming_id: {streaming_id}, file_key: {file_key}, file_size: {file_size}"
     );
 
-    // set to disk cache
     disk::set_size(file_key, file_size as usize)
         .await
         .map_err(|e| std::io::Error::other(format!("Failed to set size to disk cache: {e}")))?;
@@ -94,22 +76,16 @@ async fn load_record_batches_file_to_disk_cache(
     Ok(())
 }
 
-// Main handler to write record batches to disk
+/// Writes a window's states to `file_key` and registers the file with the disk cache.
 pub fn cache_record_batches_to_disk(
-    request: RecordBatchCacheRequest,
+    streaming_id: &str,
+    file_key: &str,
+    schema: SchemaRef,
+    records: Vec<Arc<RecordBatch>>,
+    overwrite_cache: bool,
 ) -> Result<(), std::io::Error> {
     let start = std::time::Instant::now();
-    let RecordBatchCacheRequest {
-        streaming_id,
-        file_path,
-        schema,
-        records,
-        overwrite_cache,
-    } = request;
-
-    // Skip caching if record batch for the time range is already cached
-    let file_key = file_path.clone();
-    let Some(file_path) = disk::get_file_path(&file_path) else {
+    let Some(file_path) = disk::get_file_path(file_key) else {
         return Err(std::io::Error::other(
             "ZO_DISK_CACHE_ENABLED is not enabled",
         ));
@@ -131,13 +107,7 @@ pub fn cache_record_batches_to_disk(
 
     let batches_num = records.len();
     let rows_num = records.iter().map(|r| r.num_rows()).sum::<usize>();
-    let batches = records
-        .iter()
-        .map(|r| Arc::new(gc_string_view_batch(r)))
-        .collect::<Vec<Arc<RecordBatch>>>();
-
-    // Serialize the record batches into bytes
-    let data = match serialize_record_batches(schema, batches) {
+    let data = match serialize_record_batches(schema, records) {
         Ok(data) => data,
         Err(e) => {
             log::error!("[streaming_id: {streaming_id}] Failed to serialize record batches: {e:?}",);
@@ -145,9 +115,7 @@ pub fn cache_record_batches_to_disk(
         }
     };
 
-    // create the directory if it doesn't exist
     std::fs::create_dir_all(Path::new(&file_path).parent().unwrap())?;
-    // write the data to the file
     match config::utils::file::put_file_contents(&file_path, &data) {
         Ok(_) => {
             log::info!(
@@ -155,9 +123,8 @@ pub fn cache_record_batches_to_disk(
                 start.elapsed().as_millis()
             );
 
-            // add to cache list
-            // Send to background queue (non-blocking)
-            if let Err(e) = CACHE_QUEUE.send((streaming_id.clone(), file_key)) {
+            // Registering the size is async, so a background task does it.
+            if let Err(e) = CACHE_QUEUE.send((streaming_id.to_string(), file_key.to_string())) {
                 log::error!(
                     "[streaming_id: {streaming_id}] Failed to queue cache file to disk: {file_path}, error: {e:?}",
                 );
@@ -174,19 +141,29 @@ pub fn cache_record_batches_to_disk(
     }
 }
 
-// write to arrow ipc format
 fn serialize_record_batches(
     schema: SchemaRef,
     batches: Vec<Arc<RecordBatch>>,
-) -> arrow::error::Result<Vec<u8>> {
+) -> std::io::Result<Vec<u8>> {
     let mut buffer = Cursor::new(Vec::new());
-    let mut writer = ArrowFileWriter::try_new(&mut buffer, &schema)?;
+    let mut writer =
+        ArrowFileWriter::try_new(&mut buffer, &schema).map_err(std::io::Error::other)?;
 
+    // Coalescing also compacts string views that point into large shared buffers (#8280).
+    let mut coalescer = ChunkCoalescer::new();
     for batch in batches {
-        writer.write(&batch)?;
+        for chunk in coalescer
+            .push_batch(Arc::unwrap_or_clone(batch))
+            .map_err(std::io::Error::other)?
+        {
+            writer.write(&chunk).map_err(std::io::Error::other)?;
+        }
+    }
+    for chunk in coalescer.finish().map_err(std::io::Error::other)? {
+        writer.write(&chunk).map_err(std::io::Error::other)?;
     }
 
-    writer.finish()?;
+    writer.finish().map_err(std::io::Error::other)?;
     Ok(buffer.into_inner())
 }
 
@@ -237,7 +214,9 @@ pub fn get_record_batches(
         let mut options = RecordBatchOptions::new();
         options = options.with_row_count(Some(batch.num_rows()));
         let batch = RecordBatch::try_new_with_options(schema.clone(), new_columns, &options)
-            .expect("Failed to re-create the record batch");
+            .map_err(|e| {
+                std::io::Error::other(format!("cached file does not match the schema: {e}"))
+            })?;
 
         batches.push(batch);
     }
@@ -253,21 +232,8 @@ pub fn get_record_batches(
     Ok(batches)
 }
 
-/// Recursively checks if two data types need casting and performs the cast if needed.
-/// This function handles:
-/// - String type conversions (Utf8, LargeUtf8, Utf8View)
-/// - Nested List types (recursively checks inner types)
-/// - Nested Struct types (recursively checks field types)
-/// - Other types (returns None if no cast needed)
-///
-/// # Arguments
-/// * `array` - The array to potentially cast
-/// * `from_type` - The source data type
-/// * `to_type` - The target data type
-///
-/// # Returns
-/// * `Some(ArrayRef)` - If casting was needed and successful
-/// * `None` - If no casting is needed (types are compatible)
+/// Casts a cached column to the type the plan now expects, through lists and structs; `None`
+/// when the types already match.
 fn cast_array_recursive(
     array: &ArrayRef,
     from_type: &DataType,
@@ -349,7 +315,6 @@ fn cast_array_recursive(
     }
 }
 
-/// Helper function to check if two types need recursive casting
 fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
     if from_type == to_type {
         return false;
@@ -387,86 +352,6 @@ fn needs_recursive_cast(from_type: &DataType, to_type: &DataType) -> bool {
     }
 }
 
-/// refer to: https://github.com/apache/datafusion/pull/11587
-/// Heuristically compact `StringViewArray`s to reduce memory usage, if needed
-///
-/// Decides when to consolidate the StringView into a new buffer to reduce
-/// memory usage and improve string locality for better performance.
-///
-/// This differs from `StringViewArray::gc` because:
-/// 1. It may not compact the array depending on a heuristic.
-/// 2. It uses a precise block size to reduce the number of buffers to track.
-///
-/// # Heuristic
-///
-/// If the average size of each view is larger than 32 bytes, we compact the array.
-///
-/// `StringViewArray` include pointers to buffer that hold the underlying data.
-/// One of the great benefits of `StringViewArray` is that many operations
-/// (e.g., `filter`) can be done without copying the underlying data.
-///
-/// However, after a while (e.g., after `FilterExec` or `HashJoinExec`) the
-/// `StringViewArray` may only refer to a small portion of the buffer,
-/// significantly increasing memory usage.
-fn gc_string_view_batch(batch: &RecordBatch) -> RecordBatch {
-    let new_columns: Vec<ArrayRef> = batch
-        .columns()
-        .iter()
-        .map(|c| {
-            // Try to re-create the `StringViewArray` to prevent holding the underlying buffer too
-            // long.
-            let Some(s) = c.as_string_view_opt() else {
-                return Arc::clone(c);
-            };
-
-            // Fast path: if the data buffers are empty, we can return the original array
-            if s.data_buffers().is_empty() {
-                return Arc::clone(c);
-            }
-
-            let ideal_buffer_size: usize = s
-                .views()
-                .iter()
-                .map(|v| {
-                    let len = (*v as u32) as usize;
-                    if len > 12 { len } else { 0 }
-                })
-                .sum();
-
-            // We don't use get_buffer_memory_size here, because gc is for the contents of the
-            // data buffers, not views and nulls.
-            let actual_buffer_size = s.data_buffers().iter().map(|b| b.capacity()).sum::<usize>();
-
-            // Re-creating the array copies data and can be time consuming.
-            // We only do it if the array is sparse
-            if actual_buffer_size > (ideal_buffer_size * 2) {
-                // We set the block size to `ideal_buffer_size` so that the new StringViewArray only
-                // has one buffer, which accelerate later concat_batches. See https://github.com/apache/arrow-rs/issues/6094 for more details.
-                let mut builder = StringViewBuilder::with_capacity(s.len());
-                if ideal_buffer_size > 0 {
-                    builder = builder.with_fixed_block_size(ideal_buffer_size as u32);
-                }
-
-                for v in s.iter() {
-                    builder.append_option(v);
-                }
-
-                let gc_string = builder.finish();
-
-                debug_assert!(gc_string.data_buffers().len() <= 1); // buffer count can be 0 if the `ideal_buffer_size` is 0
-
-                Arc::new(gc_string)
-            } else {
-                Arc::clone(c)
-            }
-        })
-        .collect();
-    let mut options = RecordBatchOptions::new();
-    options = options.with_row_count(Some(batch.num_rows()));
-    RecordBatch::try_new_with_options(batch.schema(), new_columns, &options)
-        .expect("Failed to re-create the gc'ed record batch")
-}
-
 pub fn create_aggregation_cache_file_path(
     org_id: &str,
     stream_type: &str,
@@ -481,50 +366,61 @@ pub fn create_aggregation_cache_file_path(
     format!("{org_id}/{stream_type}/{stream_name}/{hashed_query}")
 }
 
+/// A query-local window carries the search id, so discovery skips it and no other search
+/// overwrites it.
 pub fn generate_aggregation_cache_file_name(
     id: &str,
     start_time: i64,
     end_time: i64,
-    is_complete_partition_window: bool,
+    durable: bool,
 ) -> String {
-    // set cache as tmp if the time range is within the delay window
-    let delay_window_micros = second_micros(config::get_config().limit.cache_delay_secs);
-    let skip_cache = now_micros() - delay_window_micros;
-    let can_be_cached = end_time < skip_cache;
-
-    let is_tmp_file = if is_complete_partition_window && can_be_cached {
-        "".to_string()
+    if durable {
+        format!("{start_time}_{end_time}.arrow")
     } else {
-        format!("_{id}_tmp")
-    };
-    format!("{start_time}_{end_time}{is_tmp_file}.arrow")
+        format!("{start_time}_{end_time}_{id}_tmp.arrow")
+    }
 }
 
 pub fn get_cache_file_path(file_path: &str, file_name: &str) -> String {
     format!("{STREAMING_AGGS_CACHE_DIR}/{file_path}/{file_name}")
 }
 
+/// Deletes a search's query-local windows once the search ends; no other search reads them.
+pub fn remove_query_local_files(files: &[String]) {
+    for file in files {
+        let Some(file_path) = disk::get_file_path(file) else {
+            continue;
+        };
+        if let Err(e) = std::fs::remove_file(&file_path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            log::error!("Error removing query-local aggregation file {file_path}: {e}");
+        }
+    }
+}
+
 /// `redaction_digest` changes with the search-time patterns, since cached results are redacted.
-pub fn get_aggregation_cache_key_from_request(
-    req: &SearchPartitionRequest,
+pub fn get_aggregation_cache_key(
+    sql: &str,
+    regions: &[String],
+    clusters: &[String],
     histogram_interval: Option<i64>,
+    histogram_offset: i64,
     redaction_digest: Option<&str>,
 ) -> u64 {
-    // Keep UTC entries separate from caches written before timezone eligibility was enforced.
-    let mut hash_body = vec!["aggregation-v2".to_string(), req.sql.clone()];
+    // Bump whenever cached partial states can change shape, e.g. on a DataFusion upgrade:
+    // files are read back by column position and an older layout no longer lines up.
+    let mut hash_body = vec!["aggregation-v3".to_string(), sql.to_string()];
     // `histogram(_timestamp)` buckets by the time range, so equal SQL can hold different buckets.
     if let Some(interval) = histogram_interval {
         hash_body.push(format!("histogram_interval={interval}"));
     }
-    if let Some(vrl_function) = &req.query_fn {
-        hash_body.push(vrl_function.to_string());
+    // A request timezone shifts buckets without changing the SQL; UTC keys predate the offset.
+    if histogram_offset != 0 {
+        hash_body.push(format!("histogram_offset={histogram_offset}"));
     }
-    if !req.regions.is_empty() {
-        hash_body.extend(req.regions.clone());
-    }
-    if !req.clusters.is_empty() {
-        hash_body.extend(req.clusters.clone());
-    }
+    hash_body.extend(regions.iter().cloned());
+    hash_body.extend(clusters.iter().cloned());
     if let Some(digest) = redaction_digest {
         hash_body.push(digest.to_string());
     }
@@ -533,77 +429,115 @@ pub fn get_aggregation_cache_key_from_request(
 
 #[cfg(test)]
 mod tests {
-    use arrow::array::StringArray;
+    use arrow::{
+        array::{
+            Array, BinaryArray, Float64Array, Int32Array, ListArray, StringArray, StringViewArray,
+            StructArray,
+        },
+        buffer::OffsetBuffer,
+        datatypes::{Fields, Schema},
+    };
 
     use super::*;
 
     #[test]
+    fn test_serialize_compacts_sparse_string_views() {
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "s",
+            DataType::Utf8View,
+            false,
+        )]));
+        let values = (0..10_000).map(|i| format!("a long string value number {i}"));
+        let column = Arc::new(StringViewArray::from_iter_values(values)) as ArrayRef;
+        let full = RecordBatch::try_new(schema.clone(), vec![column]).unwrap();
+        let tiny = full.slice(0, 10);
+
+        let full_size = serialize_record_batches(schema.clone(), vec![Arc::new(full)])
+            .unwrap()
+            .len();
+        let data = serialize_record_batches(schema.clone(), vec![Arc::new(tiny)]).unwrap();
+        assert!(data.len() * 20 < full_size, "{} vs {full_size}", data.len());
+
+        let reader = ArrowFileReader::try_new(Cursor::new(data), None).unwrap();
+        let rows = reader.map(|batch| batch.unwrap().num_rows()).sum::<usize>();
+        assert_eq!(rows, 10);
+    }
+
+    #[test]
     fn timezone_aggregation_cache_key_excludes_legacy() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT count(*) AS cnt FROM t GROUP BY histogram(_timestamp, '1 day')",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let utc = get_aggregation_cache_key_from_request(&req, None, None);
-        assert_eq!(
-            utc,
-            get_aggregation_cache_key_from_request(&req, None, None)
-        );
+        let sql = "SELECT count(*) AS cnt FROM t GROUP BY histogram(_timestamp, '1 day')";
+        let utc = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
+        assert_eq!(utc, get_aggregation_cache_key(sql, &[], &[], None, 0, None));
         assert_ne!(
             utc,
-            config::utils::hash::sum64(&req.sql),
+            config::utils::hash::sum64(sql),
             "legacy key must not match"
         );
     }
 
     #[test]
     fn aggregation_cache_key_separates_histogram_intervals() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let minute = get_aggregation_cache_key_from_request(&req, Some(60), None);
+        let sql =
+            "SELECT histogram(_timestamp) AS ts, count(*) AS c FROM t GROUP BY ts ORDER BY c DESC";
+        let minute = get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None);
         assert_eq!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(60), None)
+            get_aggregation_cache_key(sql, &[], &[], Some(60), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, Some(30), None)
+            get_aggregation_cache_key(sql, &[], &[], Some(30), 0, None)
         );
         assert_ne!(
             minute,
-            get_aggregation_cache_key_from_request(&req, None, None)
+            get_aggregation_cache_key(sql, &[], &[], None, 0, None)
+        );
+    }
+
+    #[test]
+    fn aggregation_cache_key_separates_histogram_offsets() {
+        let sql = "SELECT histogram(_timestamp, '1 day') AS ts, count(*) AS c FROM t GROUP BY ts";
+        let key = |offset| get_aggregation_cache_key(sql, &[], &[], Some(86_400), offset, None);
+        let utc = key(0);
+        assert_eq!(
+            utc,
+            config::utils::hash::sum64(
+                &["aggregation-v3", sql, "histogram_interval=86400"].join(",")
+            ),
+            "UTC keys must not change"
+        );
+        assert_ne!(utc, key(-14_400_000_000));
+        assert_ne!(key(-14_400_000_000), key(-18_000_000_000));
+    }
+
+    #[test]
+    fn aggregation_cache_key_keeps_its_layout() {
+        let regions = ["r1".to_string()];
+        let clusters = ["c1".to_string(), "c2".to_string()];
+        let key =
+            get_aggregation_cache_key("SELECT 1", &regions, &clusters, Some(60), 5, Some("d"));
+        let body = "aggregation-v3,SELECT 1,histogram_interval=60,histogram_offset=5,r1,c1,c2,d";
+        assert_eq!(
+            key,
+            config::utils::hash::sum64(body),
+            "cached keys must not change"
         );
     }
 
     #[test]
     fn aggregation_cache_key_separates_redaction_digests() {
-        let req: SearchPartitionRequest = serde_json::from_value(serde_json::json!({
-            "sql": "SELECT count(*) AS c FROM t",
-            "start_time": 1,
-            "end_time": 2,
-        }))
-        .unwrap();
-        let plain = get_aggregation_cache_key_from_request(&req, None, None);
-        let first = get_aggregation_cache_key_from_request(&req, None, Some("sdr=a"));
+        let sql = "SELECT count(*) AS c FROM t";
+        let plain = get_aggregation_cache_key(sql, &[], &[], None, 0, None);
+        let first = get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=a"));
         assert_ne!(plain, first);
         assert_ne!(
             first,
-            get_aggregation_cache_key_from_request(&req, None, Some("sdr=b"))
+            get_aggregation_cache_key(sql, &[], &[], None, 0, Some("sdr=b"))
         );
     }
 
     #[test]
     fn test_get_record_batches_rejects_invalid_ipc() {
-        use arrow::{
-            array::{Array, BinaryArray},
-            datatypes::Schema,
-        };
-
         let schema = Arc::new(Schema::new(vec![Field::new("s", DataType::Utf8, true)]));
         let binary = BinaryArray::from_iter_values([b"ok".as_slice(), &[0xff, 0xfe, 0xfd]]);
         // SAFETY: deliberately invalid UTF-8 to exercise the reader's validation
@@ -628,9 +562,31 @@ mod tests {
     }
 
     #[test]
-    fn test_cast_array_recursive_string_types() {
-        use arrow::array::StringArray;
+    fn test_get_record_batches_rejects_older_state_layout() {
+        let old = Arc::new(Schema::new(vec![Field::new("p", DataType::Float64, true)]));
+        let batch = RecordBatch::try_new(
+            old.clone(),
+            vec![Arc::new(Float64Array::from(vec![Some(1.0)]))],
+        )
+        .unwrap();
+        let data = serialize_record_batches(old, vec![Arc::new(batch)]).unwrap();
+        let key = "aggregations/org_a/logs/older_layout/0_1.arrow";
+        let path = disk::get_file_path(key).unwrap();
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let new = Arc::new(Schema::new(vec![
+            Field::new("p", DataType::Float64, true),
+            Field::new("percentile", DataType::Float64, true),
+        ]));
 
+        let ret = get_record_batches("older_layout", key, new);
+
+        let _ = std::fs::remove_file(&path);
+        assert!(ret.is_err(), "a file with fewer state columns was accepted");
+    }
+
+    #[test]
+    fn test_cast_array_recursive_string_types() {
         // Test Utf8 to Utf8View
         let array: ArrayRef = Arc::new(StringArray::from(vec!["hello", "world"]));
         let result = cast_array_recursive(&array, &DataType::Utf8, &DataType::Utf8View);
@@ -651,8 +607,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_identical_types() {
-        use arrow::array::Int32Array;
-
         // Test that identical types return None (no cast needed)
         let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
         let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Int32);
@@ -666,11 +620,9 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_list_with_string() {
-        use arrow::array::{ListArray, StringArray};
-
         // Create a List<Utf8> array
         let values = StringArray::from(vec!["a", "b", "c", "d"]);
-        let offsets = arrow::buffer::OffsetBuffer::new(vec![0, 2, 4].into());
+        let offsets = OffsetBuffer::new(vec![0, 2, 4].into());
         let field = Arc::new(Field::new("item", DataType::Utf8, true));
         let list_array = ListArray::new(field.clone(), offsets, Arc::new(values), None);
         let array: ArrayRef = Arc::new(list_array);
@@ -692,11 +644,9 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_nested_list() {
-        use arrow::array::{ListArray, StringArray};
-
         // Create a List<List<Utf8>> structure
         let inner_values = StringArray::from(vec!["x", "y"]);
-        let inner_offsets = arrow::buffer::OffsetBuffer::new(vec![0, 1, 2].into());
+        let inner_offsets = OffsetBuffer::new(vec![0, 1, 2].into());
         let inner_field = Arc::new(Field::new("item", DataType::Utf8, true));
         let inner_list = ListArray::new(
             inner_field.clone(),
@@ -705,7 +655,7 @@ mod tests {
             None,
         );
 
-        let outer_offsets = arrow::buffer::OffsetBuffer::new(vec![0, 2].into());
+        let outer_offsets = OffsetBuffer::new(vec![0, 2].into());
         let outer_field = Arc::new(Field::new(
             "item",
             DataType::List(inner_field.clone()),
@@ -732,11 +682,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_struct_with_string() {
-        use arrow::{
-            array::{Int32Array, StringArray, StructArray},
-            datatypes::Fields,
-        };
-
         // Create a Struct with (name: Utf8, age: Int32)
         let name_array = Arc::new(StringArray::from(vec!["Alice", "Bob"]));
         let age_array = Arc::new(Int32Array::from(vec![30, 25]));
@@ -800,8 +745,6 @@ mod tests {
 
     #[test]
     fn test_needs_recursive_cast_struct_types() {
-        use arrow::datatypes::Fields;
-
         // Struct with different field types
         let from_fields = Fields::from(vec![Field::new("name", DataType::Utf8, false)]);
         let to_fields = Fields::from(vec![Field::new("name", DataType::Utf8View, false)]);
@@ -817,8 +760,6 @@ mod tests {
 
     #[test]
     fn test_cast_array_recursive_incompatible_types() {
-        use arrow::array::{Int32Array, StringArray};
-
         // Test that incompatible types return None
         let array: ArrayRef = Arc::new(Int32Array::from(vec![1, 2, 3]));
         let result = cast_array_recursive(&array, &DataType::Int32, &DataType::Float64);

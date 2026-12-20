@@ -16,7 +16,7 @@
 use std::{path::Path, sync::Arc};
 
 use arrow::array::{ArrayRef, new_null_array};
-use arrow_schema::{DataType, Field};
+use arrow_schema::{DataType, Field, Metadata};
 use chrono::DateTime;
 use common::infra::wal;
 use config::{
@@ -52,10 +52,9 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::{
     datafusion::{datasource::memtable::NewMemTable, sort_order::FileSortOrder},
-    generate_filter_from_equal_items, generate_search_schema_diff,
+    file_match::{generate_filter_from_equal_items, match_source},
     index::IndexCondition,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    match_source,
 };
 
 /// search in local WAL, which haven't been sync to object storage
@@ -67,7 +66,6 @@ pub async fn search_parquet(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: HashSet<u64>,
 ) -> super::SearchTable {
     let (mut tables, mut scan_stats, ids) = search_parquet_files(
@@ -76,7 +74,6 @@ pub async fn search_parquet(
         search_partition_keys,
         sort_order,
         index_condition.clone(),
-        fst_fields.clone(),
         &memtable_ids,
     )
     .await?;
@@ -89,7 +86,6 @@ pub async fn search_parquet(
         search_partition_keys,
         sort_order,
         index_condition,
-        fst_fields,
         &memtable_ids,
     )
     .await?;
@@ -107,7 +103,6 @@ async fn search_parquet_files(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: &HashSet<u64>,
 ) -> super::SearchTable {
     let load_start = std::time::Instant::now();
@@ -245,7 +240,6 @@ async fn search_parquet_files(
         // WAL files are deleted within minutes; caching their stats only churns the global cache.
         None,
         index_condition,
-        fst_fields,
     )
     .await?;
 
@@ -280,7 +274,6 @@ pub async fn search_memtable(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
 ) -> super::SearchTable {
     let load_start = std::time::Instant::now();
     let mut scan_stats = ScanStats::new();
@@ -388,7 +381,6 @@ pub async fn search_memtable(
         batch_groups,
         sort_order,
         index_condition,
-        fst_fields,
         "mem",
     )
     .await?;
@@ -420,7 +412,6 @@ async fn search_pack_segments(
     search_partition_keys: &[(String, String)],
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     memtable_ids: &HashSet<u64>,
 ) -> Result<(Vec<Arc<dyn TableProvider>>, ScanStats), Error> {
     let load_start = std::time::Instant::now();
@@ -470,7 +461,6 @@ async fn search_pack_segments(
         batch_groups,
         sort_order,
         index_condition,
-        fst_fields,
         "pack",
     )
     .await?;
@@ -511,11 +501,10 @@ async fn create_tables_from_batch_groups(
     batch_groups: HashMap<Arc<Schema>, Vec<RecordBatch>>,
     sort_order: FileSortOrder,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     source: &str,
 ) -> Result<Vec<Arc<dyn TableProvider>>, Error> {
     // construct latest schema map
-    let latest_schema = Arc::new(schema.as_ref().clone().with_metadata(Default::default()));
+    let latest_schema = Arc::new(schema.as_ref().clone().with_metadata(Metadata::default()));
     let mut latest_schema_map = HashMap::with_capacity(latest_schema.fields().len());
     for field in latest_schema.fields() {
         latest_schema_map.insert(field.name(), field);
@@ -565,8 +554,7 @@ async fn create_tables_from_batch_groups(
         let mut group_size = 0;
         for batch in record_batches {
             if group_size > 0 && group_size + batch.num_rows() > group_limit {
-                merge_groupes.push(current_group);
-                current_group = Vec::new();
+                merge_groupes.push(std::mem::take(&mut current_group));
                 group_size = 0;
             }
             group_size += batch.num_rows();
@@ -600,7 +588,6 @@ async fn create_tables_from_batch_groups(
             diff_fields,
             sort_order,
             index_condition.clone(),
-            fst_fields.clone(),
             query.time_range,
         ) {
             Ok(table) => Arc::new(table),
@@ -806,9 +793,28 @@ fn adapt_batch(
     (RecordBatch::try_new(schema, cols).unwrap(), diff_fields)
 }
 
+// generate parquet file search schema
+fn generate_search_schema_diff(
+    schema: &Schema,
+    latest_schema_map: &HashMap<&String, &Arc<Field>>,
+) -> HashMap<String, DataType> {
+    // calculate the diff between latest schema and group schema
+    let mut diff_fields = HashMap::new();
+
+    for field in schema.fields().iter() {
+        if let Some(latest_field) = latest_schema_map.get(field.name())
+            && field.data_type() != latest_field.data_type()
+        {
+            diff_fields.insert(field.name().clone(), latest_field.data_type().clone());
+        }
+    }
+
+    diff_fields
+}
+
 #[cfg(test)]
 mod tests {
-    use arrow::array::{Array, Int64Array, StringArray};
+    use arrow::array::{Array, BooleanArray, Int32Array, Int64Array, StringArray};
     use arrow_schema::Field;
 
     use super::*;
@@ -904,7 +910,7 @@ mod tests {
         let active_col = result_batch
             .column(2)
             .as_any()
-            .downcast_ref::<arrow::array::BooleanArray>()
+            .downcast_ref::<BooleanArray>()
             .unwrap();
         assert_eq!(active_col.null_count(), 3);
     }
@@ -971,7 +977,7 @@ mod tests {
             vec![
                 Arc::new(Int64Array::from(vec![1, 2, 3])),
                 Arc::new(StringArray::from(vec!["a", "b", "c"])),
-                Arc::new(arrow::array::Int32Array::from(vec![10, 20, 30])),
+                Arc::new(Int32Array::from(vec![10, 20, 30])),
             ],
         )
         .unwrap();
@@ -1157,5 +1163,35 @@ mod tests {
         assert_eq!(id_col.value(0), 1);
         assert!(id_col.is_null(1));
         assert_eq!(id_col.value(2), 3);
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_no_diff() {
+        let field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let schema = Schema::new(vec![field.clone()]);
+        let map: HashMap<&String, &Arc<Field>> = [(field.name(), &field)].into_iter().collect();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert!(diff.is_empty());
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_detects_type_change() {
+        let old_field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let new_field = Arc::new(Field::new("col1", DataType::Int64, false));
+        let schema = Schema::new(vec![old_field.clone()]);
+        let map: HashMap<&String, &Arc<Field>> =
+            [(new_field.name(), &new_field)].into_iter().collect();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert_eq!(diff.len(), 1);
+        assert_eq!(diff.get("col1").unwrap(), &DataType::Int64);
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_missing_in_latest() {
+        let field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let schema = Schema::new(vec![field]);
+        let map: HashMap<&String, &Arc<Field>> = HashMap::new();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert!(diff.is_empty());
     }
 }

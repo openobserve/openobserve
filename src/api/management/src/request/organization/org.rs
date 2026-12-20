@@ -26,7 +26,8 @@ use db::user::is_root_user;
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable,
     organization::{self, get_passcode, get_rum_token, update_passcode, update_rum_token},
     overview,
 };
@@ -38,12 +39,13 @@ use {
     common::meta::organization::{
         AllOrgListDetails, AllOrganizationResponse, CreateExternalContractRequest,
         EnableOrgStorageRequest, ExtendExternalContractRequest, ExtendTrialPeriodRequest,
-        OrganizationInviteUserRecord, SetQuotaUsageLimitRequest,
+        SetQuotaUsageLimitRequest,
     },
     o2_enterprise::enterprise::cloud::{
         billings::{MeteringProvider, SubscriptionType},
         list_customer_billings,
     },
+    o2_enterprise::enterprise::support_session::staff_identity,
     svix_ksuid::KsuidLike,
 };
 
@@ -65,6 +67,35 @@ struct CleanupTaskView {
     task: infra::table::org_cleanup_tasks::CleanupTask,
     exhausted: bool,
 }
+
+/// What Accept may send: the proof the invitation email carried, when the browser holds one.
+#[cfg(feature = "cloud")]
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct AcceptInviteBody {
+    #[serde(default)]
+    pub accept_proof: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct OrganizationOption {
+    identifier: String,
+    name: String,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+enum AdminOrganizationList {
+    Simple {
+        data: Vec<OrganizationOption>,
+    },
+    #[cfg(feature = "cloud")]
+    Detailed(AllOrganizationResponse),
+}
+
+#[cfg(feature = "enterprise")]
+config::any_of_schema!(AdminOrganizationResponse, AdminOrganizationList);
 
 /// GetOrganizations
 
@@ -173,9 +204,10 @@ pub async fn organizations(
         #[cfg(feature = "enterprise")]
         let (owner_email, owner_first_name) = {
             use o2_openfga::config::get_config as get_openfga_config;
-            if is_root_user
-                || !get_openfga_config().enabled
-                || check_permissions(
+            let may_read_users = if is_root_user || !get_openfga_config().enabled {
+                true
+            } else {
+                match try_check_permissions(
                     &org.identifier,
                     &org.identifier,
                     user_id,
@@ -187,7 +219,17 @@ pub async fn organizations(
                     false,
                 )
                 .await
-            {
+                {
+                    Ok(allowed) => allowed,
+                    Err(err) => {
+                        return openobserve_core::authz::unavailable::unavailable_response(
+                            openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                            err,
+                        );
+                    }
+                }
+            };
+            if may_read_users {
                 (owner_email, owner_first_name)
             } else {
                 (String::new(), String::new())
@@ -218,7 +260,7 @@ pub async fn organizations(
     MetaHttpResponse::json(org_response)
 }
 
-#[cfg(feature = "cloud")]
+#[cfg(feature = "enterprise")]
 #[utoipa::path(
     get,
     path = "/{org_id}/organizations",
@@ -226,17 +268,18 @@ pub async fn organizations(
     tag = "Organizations",
     operation_id = "GetAllOrganizations",
     summary = "Get all organizations (meta only)",
-    description = "Retrieves a comprehensive list of all organizations in the system with detailed information including subscription types, trial periods, and creation dates. Only accessible through the '_meta' organization, and only to the root user or a member of '_meta'.",
+    description = "Lists organizations for _meta operators with Organizations List and Update in _meta (root or a _meta Admin when RBAC is off). Enterprise returns names and identifiers. Cloud includes billing and trial details unless simple=true.",
     security(
         ("Authorization"= [])
     ),
     params(
         ("org_id" = String, Path, description = "Organization name"),
+        ("simple" = Option<bool>, Query, description = "Return only identifiers and names of non-deleted organizations"),
         ("page_size" = Option<i64>, Query, description = "Maximum number of organizations to return (default 100)"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(AllOrganizationResponse)),
-        (status = 403, description = "The caller is neither the root user nor a member of '_meta'", content_type = "application/json", body = Object),
+        (status = 200, description = "Success", content_type = "application/json", body = inline(AdminOrganizationResponse)),
+        (status = 403, description = "The caller lacks Organizations Update in '_meta'", content_type = "application/json", body = Object),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"})), 
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -247,28 +290,29 @@ pub async fn all_organizations(
     Path(org_id): Path<String>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let org = org_id;
-    if org != "_meta" {
+    if org_id != config::META_ORG_ID {
         return MetaHttpResponse::unauthorized("not authorized to access this resource");
     }
-    let allowed = is_root_user(&user_email.user_id)
-        || openobserve_core::users::get_user(Some(config::META_ORG_ID), &user_email.user_id)
-            .await
-            .is_some();
-    if !allowed {
-        return MetaHttpResponse::forbidden("Not allowed");
+    if let Err(res) = unavailable::require_permission(
+        may_read_all_organizations(&user_email.user_id).await,
+        "Listing all organizations needs Organizations Update in _meta",
+    ) {
+        return res;
     }
 
-    let mut orgs = vec![];
-    let mut org_names = HashSet::new();
     let limit = query
         .get("page_size")
         .map(String::as_str)
         .unwrap_or("100")
         .parse::<i64>()
-        .ok();
+        .ok()
+        .filter(|&n| n > 0);
 
-    let filter = infra::table::organizations::ListFilter::with_limit(limit);
+    let simple = !cfg!(feature = "cloud") || query.get("simple").is_some_and(|v| v == "true");
+    let filter = infra::table::organizations::ListFilter {
+        exclude_deleted: simple,
+        ..infra::table::organizations::ListFilter::with_limit(limit)
+    };
     let all_orgs = match infra::table::organizations::list(filter).await {
         Ok(orgs) => orgs,
         Err(e) => {
@@ -276,84 +320,24 @@ pub async fn all_organizations(
         }
     };
 
-    let all_billings = match list_customer_billings().await {
-        Ok(cbs) => cbs,
-        Err(e) => {
-            return MetaHttpResponse::internal_error(e.to_string());
-        }
-    };
+    #[cfg(feature = "cloud")]
+    if !simple {
+        return detailed_organizations(all_orgs).await;
+    }
 
-    let all_billing_info: HashMap<_, _> = all_billings
-        .iter()
-        .map(|cb| {
-            (
-                cb.org_id.clone(),
-                (cb.subscription_type, cb.end_date, cb.provider.to_string()),
-            )
+    let mut data: Vec<_> = all_orgs
+        .into_iter()
+        .map(|org| OrganizationOption {
+            identifier: org.identifier,
+            name: org.org_name,
         })
         .collect();
-
-    let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
-        all_orgs.iter().map(|org| org.identifier.clone()).collect(),
-    )
-    .await;
-
-    let mut id = 1;
-    for org in all_orgs {
-        let billing_info = all_billing_info.get(&org.identifier);
-        let contract_end_date = billing_info.and_then(|(subscription, end_date, _)| {
-            if *subscription == SubscriptionType::ExternalContract {
-                *end_date
-            } else {
-                None
-            }
-        });
-        let settings = db::organization::get_org_setting(&org.identifier)
-            .await
-            .unwrap_or_default();
-        let synthetics = quota.get(&org.identifier).copied().unwrap_or_default();
-        let org = AllOrgListDetails {
-            id,
-            identifier: org.identifier.clone(),
-            name: org.org_name,
-            org_type: org.org_type.to_string(),
-            plan: billing_info
-                .map(|(st, ..)| i16::from(*st) as i32)
-                .unwrap_or_default(),
-            credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
-            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
-            browser_steps_used: synthetics.browser_used,
-            browser_steps_limit: synthetics.browser_limit,
-            protocol_steps_used: synthetics.protocol_used,
-            protocol_steps_limit: synthetics.protocol_limit,
-            status_steps_used: synthetics.status_used,
-            status_steps_limit: synthetics.status_limit,
-            created_at: org.created_at,
-            updated_at: org.updated_at,
-            trial_expires_at: Some(org.trial_ends_at),
-            contract_end_date,
-            billing_provider: billing_info
-                .map(|(_, _, provider)| provider.clone())
-                .unwrap_or_default(),
-            org_storage_enabled: settings.org_storage_enabled,
-            status: org.status.clone(),
-            deleted_at: org.deleted_at,
-            grace_period_days: if org.status == "pending_deletion" {
-                Some(openobserve_core::org_cleanup::grace_period_days())
-            } else {
-                None
-            },
-        };
-        if !org_names.contains(&org.identifier) {
-            org_names.insert(org.identifier.clone());
-            orgs.push(org);
-            id += 1;
-        }
-    }
-    orgs.sort_by(|a, b| a.name.cmp(&b.name));
-    let org_response = AllOrganizationResponse { data: orgs };
-
-    MetaHttpResponse::json(org_response)
+    data.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.identifier.cmp(&b.identifier))
+    });
+    MetaHttpResponse::json(AdminOrganizationList::Simple { data })
 }
 
 /// GetOrganizationSummary
@@ -377,7 +361,7 @@ pub async fn all_organizations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Summary", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get organization summary", "category": "organizations"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get organization summary", "category": "organizations"}))
     )
 )]
 pub async fn org_summary(Path(org_id): Path<String>) -> impl IntoResponse {
@@ -386,34 +370,6 @@ pub async fn org_summary(Path(org_id): Path<String>) -> impl IntoResponse {
     Json(org_summary)
 }
 
-/// GetOrganizationOverview
-
-#[utoipa::path(
-    get,
-    path = "/{org_id}/overview",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "GetOrganizationOverview",
-    summary = "Get organization overview",
-    description = "Returns the streams, alerts, pipelines and license limits sections the Overview page needs in one call. Each section carries its own status (ok, error, locked or forbidden), so one failing section never fails the response, and results only include objects the caller may see. Responses are cached briefly per caller.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("top" = Option<u32>, Query, description = "Rows per list (top streams per type, firing alerts). Default 5, clamped to 1..20."),
-        ("refresh" = Option<bool>, Query, description = "Set true (or 1) to skip the short-lived cache and rebuild now."),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Failure", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Summary", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn org_overview(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -431,10 +387,19 @@ pub async fn org_overview(
     let scope = match overview::resolve_scope(&org_id, &user_email.user_id).await {
         Ok(scope) => scope,
         Err(e) => {
+            if let Some(outage) = unavailable::list_unavailable(&e) {
+                return unavailable::unavailable_response(
+                    unavailable::SITE_PERMISSION_CHECK,
+                    outage,
+                );
+            }
             log::error!("[overview] failed to resolve permissions for {org_id}: {e}");
             return match overview::scope_unavailable(&org_id, &user_email.user_id, top_n).await {
-                Some(degraded) => Json(degraded).into_response(),
-                None => MetaHttpResponse::forbidden("Forbidden"),
+                Ok(Some(degraded)) => Json(degraded).into_response(),
+                Ok(None) => MetaHttpResponse::forbidden("Forbidden"),
+                Err(outage) => {
+                    unavailable::unavailable_response(unavailable::SITE_PERMISSION_CHECK, outage)
+                }
             };
         }
     };
@@ -689,6 +654,7 @@ pub async fn create_user_rumtoken(
 )]
 pub async fn create_org(
     Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "cloud")] headers: axum::http::HeaderMap,
     Json(req): Json<OrgCreateRequest>,
 ) -> Response {
     // Anyone can create an org on cloud, so the field must not place an account in a new org.
@@ -705,24 +671,36 @@ pub async fn create_org(
     };
 
     if let Some(oid) = req.make_billed_member_of.as_ref()
-        && !check_permissions(
-            oid,
-            oid,
-            &user_email.user_id,
-            "billing_group",
-            "POST",
-            None,
-            true,
-            false,
-            false,
+        && let Err(res) = openobserve_core::authz::unavailable::require_permission(
+            try_check_permissions(
+                oid,
+                oid,
+                &user_email.user_id,
+                "billing_group",
+                "POST",
+                None,
+                true,
+                false,
+                false,
+            )
+            .await,
+            "Forbidden",
         )
-        .await
     {
-        return MetaHttpResponse::forbidden("Forbidden");
+        return res;
     };
 
-    let result =
-        organization::create_org(&mut org, &user_email.user_id, req.make_billed_member_of).await;
+    #[cfg(feature = "cloud")]
+    let free_limit_exempt = staff_identity(&headers).await.is_some();
+    #[cfg(not(feature = "cloud"))]
+    let free_limit_exempt = false;
+    let result = organization::create_org(
+        &mut org,
+        &user_email.user_id,
+        req.make_billed_member_of,
+        free_limit_exempt,
+    )
+    .await;
     match result {
         Ok((created_org, service_account_info)) => {
             use common::meta::organization::OrganizationCreationResponse;
@@ -737,28 +715,6 @@ pub async fn create_org(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/extend_trial_period",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "ExtendTrialPeriod",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Extend organization trial period",
-    description = "Extends the trial period for a specified organization to a new end date. This administrative endpoint allows extending trial periods for organizations, giving them more time to evaluate the service before requiring a paid subscription.",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(ExtendTrialPeriodRequest), description = "Extend free trial request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "text/plain", body = String),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn extend_trial_period(
     Path(org_id): Path<String>,
     Json(req): Json<ExtendTrialPeriodRequest>,
@@ -802,22 +758,105 @@ pub async fn extend_trial_period(
 #[cfg(feature = "cloud")]
 async fn set_pool_limit(
     caller_org: &str,
-    target_org: &str,
     pool: openobserve_core::trial_quota::TrialQuotaPool,
-    limit: u64,
+    req: &SetQuotaUsageLimitRequest,
+    actor: &str,
 ) -> Result<openobserve_core::trial_quota::PoolUsageResponse, Response> {
+    use openobserve_core::trial_quota::{
+        get_limit_for_pool, get_pool_usage, get_pool_used_from_db, set_limit_for_pool,
+    };
+
     if caller_org != "_meta" {
         return Err(MetaHttpResponse::unauthorized(
             "not authorized to access this resource",
         ));
     }
+    let target_org = req.org_id.as_str();
     if infra::table::organizations::get(target_org).await.is_err() {
         return Err(MetaHttpResponse::not_found("organization not found"));
     }
-    openobserve_core::trial_quota::set_limit_for_pool(target_org, pool, limit)
-        .await
-        .map_err(MetaHttpResponse::internal_error)?;
-    Ok(openobserve_core::trial_quota::get_pool_usage(target_org, pool).await)
+    let forced_below = apply_pool_limit(
+        req.limit,
+        req.force,
+        get_limit_for_pool(target_org, pool),
+        || get_pool_used_from_db(target_org, pool),
+        || set_limit_for_pool(target_org, pool, req.limit),
+    )
+    .await?;
+    if let Some(used) = forced_below {
+        log::warn!(
+            "[TRIAL_QUOTA] {actor} forced org={target_org} pool={} limit={} below used={used}",
+            pool.key(),
+            req.limit,
+        );
+    }
+    Ok(get_pool_usage(target_org, pool).await)
+}
+
+/// Writes `limit` unless the floor refuses it; `Some(used)` when a forced write went below usage.
+#[cfg(feature = "cloud")]
+async fn apply_pool_limit<U, UF, W, WF>(
+    limit: u64,
+    force: bool,
+    current_limit: u64,
+    read_used: U,
+    write: W,
+) -> Result<Option<u64>, Response>
+where
+    U: FnOnce() -> UF,
+    UF: std::future::Future<Output = Result<u64, anyhow::Error>>,
+    W: FnOnce() -> WF,
+    WF: std::future::Future<Output = Result<(), anyhow::Error>>,
+{
+    use openobserve_core::trial_quota::limit_is_below_usage;
+
+    // A raise needs no usage read, so a DB hiccup can never block one.
+    let used = if force || limit < current_limit {
+        match read_used().await {
+            Ok(used) => Some(used),
+            // An operator who sent `force` already accepted any usage.
+            Err(error) if force => {
+                log::warn!("[TRIAL_QUOTA] forced limit written without a usage read: {error}");
+                None
+            }
+            Err(error) => return Err(usage_unavailable(error)),
+        }
+    } else {
+        None
+    };
+    if let Some(used) = used
+        && limit_is_below_usage(used, current_limit, limit, force)
+    {
+        return Err(below_usage(used, limit));
+    }
+    write().await.map_err(MetaHttpResponse::internal_error)?;
+    Ok(used.filter(|used| force && limit < *used))
+}
+
+#[cfg(feature = "cloud")]
+fn below_usage(used: u64, limit: u64) -> Response {
+    use crate::request::ai::error::{AiErrorCode, AiErrorEnvelope};
+
+    AiErrorEnvelope::new(
+        AiErrorCode::BelowUsage,
+        format!("limit {limit} is below the {used} already used; send force to confirm"),
+    )
+    .with("used", used)
+    .with("limit", limit)
+    .into_response()
+}
+
+#[cfg(feature = "cloud")]
+fn usage_unavailable(error: anyhow::Error) -> Response {
+    use crate::request::ai::error::{AiErrorAction, AiErrorCode, AiErrorEnvelope};
+
+    log::warn!("[TRIAL_QUOTA] usage read for the allowance floor failed: {error}");
+    AiErrorEnvelope::new(
+        AiErrorCode::AuthorizationUnavailable,
+        "pool usage could not be read; retry, or send force to confirm",
+    )
+    .action(Some(AiErrorAction::Retry))
+    .into_response()
 }
 
 /// SetQuotaUsageLimit — pool-generic replacement for `SetAiUsageLimit`.
@@ -840,11 +879,13 @@ async fn set_pool_limit(
         (status = 400, description = "Unknown pool"),
         (status = 401, description = "Unauthorized"),
         (status = 404, description = "Organization not found"),
+        (status = 409, description = "`below_usage`: the limit is below the pool's current usage and `force` is not set"),
     ),
     extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
 )]
 pub async fn set_quota_usage_limit(
     Path((org_id, pool)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<SetQuotaUsageLimitRequest>,
 ) -> Response {
     use openobserve_core::trial_quota::TrialQuotaPool;
@@ -854,7 +895,7 @@ pub async fn set_quota_usage_limit(
         return MetaHttpResponse::bad_request(unknown_quota_pool_message(&pool));
     };
 
-    match set_pool_limit(&org_id, &req.org_id, pool, req.limit).await {
+    match set_pool_limit(&org_id, pool, &req, &user_email.user_id).await {
         Ok(usage) => MetaHttpResponse::json(usage),
         Err(response) => response,
     }
@@ -865,6 +906,15 @@ pub async fn set_quota_usage_limit(
 #[serde(deny_unknown_fields)]
 pub struct PaidOverageUpdateRequest {
     pub enabled: bool,
+}
+
+/// The 200 body of a consent change; `Revoked` only when a stored revoke's status read failed.
+#[cfg(feature = "cloud")]
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
+#[serde(untagged)]
+pub enum PaidOverageUpdateResponse {
+    Status(Box<openobserve_core::trial_quota::PaidOverageStatus>),
+    Revoked { effective: bool },
 }
 
 #[cfg(feature = "cloud")]
@@ -898,6 +948,49 @@ fn paid_overage_unavailable(error: impl std::fmt::Display) -> Response {
         .into_response()
 }
 
+/// Enabling needs an eligible billing status; revoking never waits on the status read.
+#[cfg(feature = "cloud")]
+async fn apply_paid_overage_change<R, RF, W, WF>(enabled: bool, read: R, write: W) -> Response
+where
+    R: Fn() -> RF,
+    RF: std::future::Future<
+            Output = Result<openobserve_core::trial_quota::PaidOverageStatus, anyhow::Error>,
+        >,
+    W: FnOnce() -> WF,
+    WF: std::future::Future<Output = Result<(), anyhow::Error>>,
+{
+    use openobserve_core::trial_quota::PaidOverageBillingStatus;
+
+    if enabled {
+        match read().await {
+            Ok(status) if status.billing_status != PaidOverageBillingStatus::Eligible => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(MetaHttpResponse::error(
+                        StatusCode::CONFLICT,
+                        "organization is not eligible for paid overage",
+                    )),
+                )
+                    .into_response();
+            }
+            Ok(_) => {}
+            Err(error) => return paid_overage_unavailable(error),
+        }
+    }
+    if let Err(error) = write().await {
+        return paid_overage_unavailable(error);
+    }
+    match read().await {
+        Ok(status) => MetaHttpResponse::json(PaidOverageUpdateResponse::Status(Box::new(status))),
+        Err(error) if enabled => paid_overage_unavailable(error),
+        // The revoke is stored; a degraded read must not make the admin think it failed.
+        Err(error) => {
+            log::warn!("[TRIAL_QUOTA] paid-overage status read failed after revoke: {error}");
+            MetaHttpResponse::json(PaidOverageUpdateResponse::Revoked { effective: false })
+        }
+    }
+}
+
 /// GetPaidOverageStatus
 #[cfg(feature = "cloud")]
 #[utoipa::path(
@@ -917,7 +1010,7 @@ fn paid_overage_unavailable(error: impl std::fmt::Display) -> Response {
         (status = 503, description = "Billing or quota state unavailable"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"}))
     )
 )]
@@ -952,14 +1045,14 @@ pub async fn get_paid_overage_status(
     ),
     request_body(content = PaidOverageUpdateRequest, content_type = "application/json"),
     responses(
-        (status = 200, description = "Updated cumulative paid-overage state", body = openobserve_core::trial_quota::PaidOverageStatus),
+        (status = 200, description = "Updated cumulative paid-overage state; a revoke whose status read fails returns `{\"effective\": false}`", body = PaidOverageUpdateResponse),
         (status = 400, description = "Unknown or unsupported quota feature"),
         (status = 403, description = "Only organization administrators may change consent"),
         (status = 409, description = "Organization is not eligible for paid overage"),
         (status = 503, description = "Billing or quota state unavailable"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "destructiveHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"}))
     )
 )]
@@ -969,7 +1062,6 @@ pub async fn set_paid_overage_status(
     Json(request): Json<PaidOverageUpdateRequest>,
 ) -> Response {
     use config::meta::user::UserRole;
-    use openobserve_core::trial_quota::PaidOverageBillingStatus;
 
     let pool = match paid_overage_pool(&feature) {
         Ok(pool) => pool,
@@ -986,67 +1078,21 @@ pub async fn set_paid_overage_status(
         );
     }
 
-    let current = match openobserve_core::trial_quota::get_paid_overage_status(
-        &org_id,
-        pool,
-        &user_email.user_id,
-    )
-    .await
-    {
-        Ok(status) => status,
-        Err(error) => return paid_overage_unavailable(error),
-    };
-    if request.enabled && current.billing_status != PaidOverageBillingStatus::Eligible {
-        return (
-            StatusCode::CONFLICT,
-            Json(MetaHttpResponse::error(
-                StatusCode::CONFLICT,
-                "organization is not eligible for paid overage",
-            )),
-        )
-            .into_response();
-    }
+    let actor = user_email.user_id.as_str();
+    let read = || openobserve_core::trial_quota::get_paid_overage_status(&org_id, pool, actor);
     // One cumulative flag: the pool owns its backing rows, the API never names them.
-    if let Err(error) = openobserve_core::trial_quota::set_paid_overage_enabled_for_pool(
-        &org_id,
-        pool,
-        request.enabled,
-    )
-    .await
-    {
-        return paid_overage_unavailable(error);
-    }
-    match openobserve_core::trial_quota::get_paid_overage_status(&org_id, pool, &user_email.user_id)
-        .await
-    {
-        Ok(status) => MetaHttpResponse::json(status),
-        Err(error) => paid_overage_unavailable(error),
-    }
+    let write = || {
+        openobserve_core::trial_quota::set_paid_overage_enabled_for_pool(
+            &org_id,
+            pool,
+            request.enabled,
+            actor,
+        )
+    };
+    apply_paid_overage_change(request.enabled, read, write).await
 }
 
-/// CreateExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/external_contract",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "CreateExternalContract",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Create an external contract subscription for an organization",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(CreateExternalContractRequest), description = "Create external contract request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "create"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn create_external_contract(
     Path(org_id): Path<String>,
     Json(req): Json<CreateExternalContractRequest>,
@@ -1145,29 +1191,7 @@ pub async fn create_external_contract(
     MetaHttpResponse::json(serde_json::json!({"status": "ok"}))
 }
 
-/// ExtendExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/external_contract",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "ExtendExternalContract",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Extend an external contract end date",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(ExtendExternalContractRequest), description = "Extend external contract request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn extend_external_contract(
     Path(org_id): Path<String>,
     Json(req): Json<ExtendExternalContractRequest>,
@@ -1217,29 +1241,7 @@ pub async fn extend_external_contract(
     }
 }
 
-/// RevokeExternalContract
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/external_contract/{target_org_id}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RevokeExternalContract",
-    summary = "Revoke an external contract",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Meta organization id"),
-        ("target_org_id" = String, Path, description = "Target organization id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "delete"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn revoke_external_contract(
     Path((org_id, target_org_id)): Path<(String, String)>,
 ) -> Response {
@@ -1282,28 +1284,6 @@ pub async fn revoke_external_contract(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/enable_org_storage",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "EnableOrgStorage",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Enable Org storage for an org",
-    description = "Enables org level storage for an org.",
-    security(
-        ("Authorization"= [])
-    ),
-    request_body(content = inline(EnableOrgStorageRequest), description = "Enable org storage request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-    ),
-    extensions(("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})), 
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn enable_org_storage(
     Path(org_id): Path<String>,
     Json(req): Json<EnableOrgStorageRequest>,
@@ -1381,30 +1361,7 @@ pub async fn rename_org(
     }
 }
 
-/// InviteOrganizationMembers
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    get,
-    path = "/{org_id}/invites",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "GetOrganizationMemberInvites",
-    summary = "Get pending organization invites",
-    description = "Retrieves a list of all pending invitations for the organization. Shows invitations that have been sent but not yet accepted, allowing administrators to track and manage the invitation process for new team members.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(Vec<OrganizationInviteUserRecord>)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_org_invites(Path(path): Path<String>) -> Response {
     use common::meta::user::InviteStatus;
 
@@ -1423,31 +1380,7 @@ pub async fn get_org_invites(Path(path): Path<String>) -> Response {
     }
 }
 
-/// InviteOrganizationMembers
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/invites",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "InviteOrganizationMembers",
-    summary = "Invite users to organization",
-    description = "Sends invitations to one or more users to join the organization. Invited users will receive email invitations with links to accept and join the organization with the specified roles and permissions.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-      ),
-    request_body(content = inline(OrganizationInvites), description = "Emails to invite and the role they join with", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(common::meta::organization::OrganizationInviteResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn generate_org_invite(
     Headers(user_email): Headers<UserEmail>,
     Path(path): Path<String>,
@@ -1462,30 +1395,7 @@ pub async fn generate_org_invite(
     }
 }
 
-/// RemoveOrganizationInvite
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/invites/{token}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RemoveOrganizationInvite",
-    summary = "Delete an organization invite",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("token" = String, Path, description = "invitation token"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = String),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
     let (org_id, token) = path;
 
@@ -1495,41 +1405,46 @@ pub async fn delete_org_invite(Path(path): Path<(String, String)>) -> Response {
         Err(err) => MetaHttpResponse::bad_request(err),
     }
 }
-/// AcceptOrganizationInvite
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    put,
-    path = "/{org_id}/member_subscription/{invite_token}",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "AcceptOrganizationInvite",
-    summary = "Accept organization invitation",
-    description = "Accepts a pending organization invitation using the invitation token received via email. This adds the user to the organization with the roles and permissions specified in the original invitation.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("invite_token" = String, Path, description = "The token sent to the user"),
-      ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn accept_org_invite(
     Headers(user_email): Headers<UserEmail>,
+    real_ip: Option<axum::Extension<config::axum::middlewares::RealIp>>,
+    headers: axum::http::HeaderMap,
     Path(path): Path<(String, String)>,
+    body: axum::body::Bytes,
 ) -> Response {
     let (_org, invite_token) = path;
-
-    let result = organization::accept_invitation(&user_email.user_id, &invite_token).await;
+    // Before the binding check, which emails a code even for a token accepting would refuse.
+    if let Err(err) = organization::pending_invitation(&user_email.user_id, &invite_token).await {
+        return organization::invite_error_response(&err);
+    }
+    let email = &user_email.user_id;
+    let proof = accept_proof(&body);
+    let now = config::utils::time::now_micros();
+    let exempt = staff_identity(&headers).await.is_some();
+    let with_proof = organization::accept_invitation(email, &invite_token, exempt);
+    let proven =
+        db::sso_invite_proof::accept_with(proof.as_deref(), email, &invite_token, now, with_proof);
+    let result = match proven.await {
+        Some(result) => result,
+        None => {
+            if !openobserve_api_common::auth::sso_binding::may_accept_invite(email, &headers).await
+            {
+                let ip = real_ip.map(|axum::Extension(ip)| ip.0.to_string());
+                return crate::request::status::sso_link::invite_link_response(
+                    email,
+                    &invite_token,
+                    ip.as_deref(),
+                    &headers,
+                )
+                .await;
+            }
+            organization::accept_invitation(email, &invite_token, exempt).await
+        }
+    };
     match result {
         Ok(_) => MetaHttpResponse::ok("Invitation accepted successfully"),
-        Err(err) => MetaHttpResponse::bad_request(err),
+        Err(err) => organization::invite_error_response(&err),
     }
 }
 
@@ -1824,6 +1739,54 @@ pub async fn resurrect_org_deletion(
     MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
 }
 
+/// _meta admin action that stops an org's ingestion, queries and logins.
+#[cfg(feature = "cloud")]
+pub async fn block_org(
+    Headers(user_email): Headers<UserEmail>,
+    Path((meta_org, target_org_id)): Path<(String, String)>,
+) -> Response {
+    // The route permission already requires `organizations:CREATE` in `_meta`; this is defense.
+    if meta_org != config::META_ORG_ID {
+        return MetaHttpResponse::forbidden("Not allowed");
+    }
+    match openobserve_core::org_cleanup::block_org(&target_org_id, &user_email.user_id).await {
+        Ok(()) => MetaHttpResponse::ok("Organization blocked"),
+        Err(e) => MetaHttpResponse::bad_request(e),
+    }
+}
+
+#[cfg(not(feature = "cloud"))]
+pub async fn block_org(Path((_meta_org, _target_org_id)): Path<(String, String)>) -> Response {
+    MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
+}
+
+/// _meta admin action that lifts a block and makes the org active again.
+#[cfg(feature = "cloud")]
+pub async fn unblock_org(
+    Headers(user_email): Headers<UserEmail>,
+    Path((meta_org, target_org_id)): Path<(String, String)>,
+) -> Response {
+    // The route permission already requires `organizations:CREATE` in `_meta`; this is defense.
+    if meta_org != config::META_ORG_ID {
+        return MetaHttpResponse::forbidden("Not allowed");
+    }
+    use openobserve_core::org_cleanup::UnblockError;
+    match openobserve_core::org_cleanup::unblock_org(&target_org_id, &user_email.user_id).await {
+        Ok(()) => MetaHttpResponse::ok("Organization unblocked"),
+        Err(e @ (UnblockError::StillBlocked(_) | UnblockError::PartlyUnblocked(_))) => {
+            MetaHttpResponse::service_unavailable(e)
+        }
+        Err(e @ (UnblockError::NotBlocked | UnblockError::Other(_))) => {
+            MetaHttpResponse::bad_request(e)
+        }
+    }
+}
+
+#[cfg(not(feature = "cloud"))]
+pub async fn unblock_org(Path((_meta_org, _target_org_id)): Path<(String, String)>) -> Response {
+    MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
+}
+
 /// ListOrgCleanupTasks - admin endpoint to inspect cleanup task state for an org
 #[utoipa::path(
     get,
@@ -1870,26 +1833,6 @@ pub async fn list_org_cleanup_tasks(
 }
 
 #[cfg(feature = "cloud")]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RetryOrgCleanup",
-    summary = "Retry cleanup of a deleted organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn retry_org_cleanup(
     Headers(user_email): Headers<UserEmail>,
     Path((_org_id, target_org_id)): Path<(String, String)>,
@@ -1904,30 +1847,120 @@ pub async fn retry_org_cleanup(
 }
 
 #[cfg(not(feature = "cloud"))]
-#[utoipa::path(
-    post,
-    path = "/{org_id}/org_cleanup_tasks/{target_org_id}/retry",
-    context_path = "/api",
-    tag = "Organizations",
-    operation_id = "RetryOrgCleanup",
-    summary = "Retry cleanup of a deleted organization",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("target_org_id" = String, Path, description = "Target org id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Organizations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn retry_org_cleanup(
     Path((_org_id, _target_org_id)): Path<(String, String)>,
 ) -> Response {
     MetaHttpResponse::forbidden(NOT_SUPPORTED_HERE)
+}
+
+#[cfg(feature = "cloud")]
+async fn detailed_organizations(
+    all_orgs: Vec<infra::table::organizations::OrganizationRecord>,
+) -> Response {
+    let mut orgs = vec![];
+    let mut org_names = HashSet::new();
+    let all_billings = match list_customer_billings().await {
+        Ok(cbs) => cbs,
+        Err(e) => {
+            return MetaHttpResponse::internal_error(e.to_string());
+        }
+    };
+
+    let all_billing_info: HashMap<_, _> = all_billings
+        .iter()
+        .map(|cb| {
+            (
+                cb.org_id.clone(),
+                (cb.subscription_type, cb.end_date, cb.provider.to_string()),
+            )
+        })
+        .collect();
+
+    let quota = openobserve_core::trial_quota::synthetics_quota_for_orgs(
+        all_orgs.iter().map(|org| org.identifier.clone()).collect(),
+    )
+    .await;
+
+    let mut id = 1;
+    for org in all_orgs {
+        let billing_info = all_billing_info.get(&org.identifier);
+        let contract_end_date = billing_info.and_then(|(subscription, end_date, _)| {
+            if *subscription == SubscriptionType::ExternalContract {
+                *end_date
+            } else {
+                None
+            }
+        });
+        let settings = db::organization::get_org_setting(&org.identifier)
+            .await
+            .unwrap_or_default();
+        let synthetics = quota.get(&org.identifier).copied().unwrap_or_default();
+        let org = AllOrgListDetails {
+            id,
+            identifier: org.identifier.clone(),
+            name: org.org_name,
+            org_type: org.org_type.to_string(),
+            plan: billing_info
+                .map(|(st, ..)| i16::from(*st) as i32)
+                .unwrap_or_default(),
+            credits_used: openobserve_core::trial_quota::get_used(&org.identifier),
+            credits_limit: openobserve_core::trial_quota::get_limit(&org.identifier),
+            browser_steps_used: synthetics.browser_used,
+            browser_steps_limit: synthetics.browser_limit,
+            protocol_steps_used: synthetics.protocol_used,
+            protocol_steps_limit: synthetics.protocol_limit,
+            status_steps_used: synthetics.status_used,
+            status_steps_limit: synthetics.status_limit,
+            created_at: org.created_at,
+            updated_at: org.updated_at,
+            trial_expires_at: Some(org.trial_ends_at),
+            contract_end_date,
+            billing_provider: billing_info
+                .map(|(_, _, provider)| provider.clone())
+                .unwrap_or_default(),
+            org_storage_enabled: settings.org_storage_enabled,
+            status: org.status.clone(),
+            deleted_at: org.deleted_at,
+            grace_period_days: if org.status == "pending_deletion" {
+                Some(openobserve_core::org_cleanup::grace_period_days())
+            } else {
+                None
+            },
+        };
+        if !org_names.contains(&org.identifier) {
+            org_names.insert(org.identifier.clone());
+            orgs.push(org);
+            id += 1;
+        }
+    }
+    orgs.sort_by(|a, b| a.name.cmp(&b.name));
+    let org_response = AllOrganizationResponse { data: orgs };
+
+    MetaHttpResponse::json(AdminOrganizationList::Detailed(org_response))
+}
+
+/// Cross-org reads need Organizations Update in `_meta` on top of the route's LIST.
+/// When OpenFGA does not decide, only root and a `_meta` Admin qualify.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn may_read_all_organizations(
+    user_id: &str,
+) -> Result<bool, unavailable::AuthzUnavailable> {
+    let ofga = o2_openfga::config::get_config();
+    if !ofga.enabled || (cfg!(feature = "cloud") && ofga.cloud_ofga_check_disabled) {
+        return Ok(openobserve_core::users::is_org_admin(config::META_ORG_ID, user_id).await);
+    }
+    try_check_permissions(
+        config::META_ORG_ID,
+        config::META_ORG_ID,
+        user_id,
+        "organizations",
+        "PUT",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await
 }
 
 /// Root, or an Admin of the org being deleted; the path org plays no part.
@@ -1940,6 +1973,15 @@ async fn may_retry_cleanup(user_id: &str, target_org_id: &str) -> bool {
             openobserve_core::users::get_user(Some(target_org_id), user_id).await,
             Some(user) if user.role == UserRole::Admin
         )
+}
+
+/// The invitation email's proof, which stands in for confirming the email; a body without one
+/// (or none at all) leaves the confirmation as before.
+#[cfg(feature = "cloud")]
+fn accept_proof(body: &[u8]) -> Option<String> {
+    config::utils::json::from_slice::<AcceptInviteBody>(body)
+        .ok()
+        .and_then(|body| body.accept_proof)
 }
 
 /// Helper function to collect nodes from the local cluster
@@ -2126,7 +2168,7 @@ mod tests {
         let caller = Headers(UserEmail {
             user_id: "eve@company.com".to_string(),
         });
-        let resp = create_org(caller, Json(req)).await;
+        let resp = create_org(caller, axum::http::HeaderMap::new(), Json(req)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -2268,6 +2310,35 @@ mod tests {
     }
 
     #[cfg(feature = "cloud")]
+    fn overage_status(
+        billing_status: openobserve_core::trial_quota::PaidOverageBillingStatus,
+    ) -> openobserve_core::trial_quota::PaidOverageStatus {
+        use openobserve_core::trial_quota::{PaidOverageOrganizationStatus, PaidOverageStatus};
+
+        PaidOverageStatus {
+            feature: "ai_credits".to_string(),
+            organization: PaidOverageOrganizationStatus {
+                org_id: "acme".to_string(),
+                enabled: false,
+                can_manage: true,
+                enabled_by: None,
+                disabled_by: None,
+            },
+            payer: None,
+            effective: false,
+            billing_status,
+        }
+    }
+
+    #[cfg(feature = "cloud")]
+    async fn body_of(response: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[cfg(feature = "cloud")]
     async fn add_member(org: &str, email: &str, role: config::meta::user::UserRole) {
         use config::meta::user::UserType;
         use infra::table::users::UserRecord;
@@ -2293,6 +2364,235 @@ mod tests {
         infra::table::org_users::add(org, email, role, "lister-token", None)
             .await
             .unwrap();
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn revoke_is_stored_and_answered_when_the_status_read_fails() {
+        let wrote = std::sync::atomic::AtomicBool::new(false);
+        let response = apply_paid_overage_change(
+            false,
+            || async { Err(anyhow::anyhow!("billing database unavailable")) },
+            || async {
+                wrote.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+
+        assert!(wrote.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            body_of(response).await,
+            serde_json::json!({ "effective": false })
+        );
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn revoke_ignores_billing_status() {
+        use openobserve_core::trial_quota::PaidOverageBillingStatus;
+
+        let response = apply_paid_overage_change(
+            false,
+            || async {
+                Ok(overage_status(
+                    PaidOverageBillingStatus::SubscriptionRequired,
+                ))
+            },
+            || async { Ok(()) },
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_of(response).await["effective"], false);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn enabling_still_fails_closed_on_a_degraded_status_read() {
+        let wrote = std::sync::atomic::AtomicBool::new(false);
+        let response = apply_paid_overage_change(
+            true,
+            || async { Err(anyhow::anyhow!("billing database unavailable")) },
+            || async {
+                wrote.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!wrote.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn enabling_an_ineligible_org_is_a_conflict() {
+        use openobserve_core::trial_quota::PaidOverageBillingStatus;
+
+        let response = apply_paid_overage_change(
+            true,
+            || async {
+                Ok(overage_status(
+                    PaidOverageBillingStatus::SubscriptionRequired,
+                ))
+            },
+            || async { panic!("an ineligible org must not be enabled") },
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_failed_revoke_write_is_still_reported() {
+        let response = apply_paid_overage_change(
+            false,
+            || async {
+                Ok(overage_status(
+                    openobserve_core::trial_quota::PaidOverageBillingStatus::Eligible,
+                ))
+            },
+            || async { Err(anyhow::anyhow!("write failed")) },
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn below_usage_is_a_typed_conflict_with_used_and_limit() {
+        let response = below_usage(500, 400);
+
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = body_of(response).await;
+        assert_eq!(body["code"], "below_usage");
+        assert_eq!(body["used"], 500);
+        assert_eq!(body["limit"], 400);
+        assert_eq!(body["retryable"], false);
+        assert_eq!(body["action"], "none");
+    }
+
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn usage_limit_force_defaults_to_false_for_old_clients() {
+        let req: SetQuotaUsageLimitRequest =
+            serde_json::from_value(serde_json::json!({"org_id": "acme", "limit": 10})).unwrap();
+        assert!(!req.force);
+        let req: SetQuotaUsageLimitRequest = serde_json::from_value(
+            serde_json::json!({"org_id": "acme", "limit": 10, "force": true}),
+        )
+        .unwrap();
+        assert!(req.force);
+    }
+
+    #[cfg(feature = "cloud")]
+    async fn floor(
+        limit: u64,
+        force: bool,
+        current_limit: u64,
+        used: Result<u64, &'static str>,
+    ) -> (Result<Option<u64>, Response>, bool) {
+        let wrote = std::sync::atomic::AtomicBool::new(false);
+        let result = apply_pool_limit(
+            limit,
+            force,
+            current_limit,
+            || async move { used.map_err(|e| anyhow::anyhow!(e)) },
+            || async {
+                wrote.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await;
+        (result, wrote.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_limit_below_usage_without_force_is_refused_before_any_write() {
+        let (result, wrote) = floor(400, false, 1000, Ok(500)).await;
+        let body = body_of(result.unwrap_err()).await;
+        assert_eq!(body["code"], "below_usage");
+        assert!(!wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_forced_limit_below_usage_is_written_and_reported() {
+        let (result, wrote) = floor(400, true, 1000, Ok(500)).await;
+        assert_eq!(result.unwrap(), Some(500));
+        assert!(wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_limit_equal_to_usage_is_accepted() {
+        let (result, wrote) = floor(500, false, 1000, Ok(500)).await;
+        assert_eq!(result.unwrap(), None);
+        assert!(wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_raise_still_below_usage_is_accepted_without_reading_usage() {
+        let (result, wrote) = floor(300, false, 100, Err("db down")).await;
+        assert_eq!(result.unwrap(), None);
+        assert!(wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn an_unreadable_usage_refuses_a_lowering_with_a_retryable_error() {
+        let (result, wrote) = floor(400, false, 1000, Err("db down")).await;
+        let response = result.unwrap_err();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = body_of(response).await;
+        assert_eq!(body["code"], "authorization_unavailable");
+        assert_eq!(body["retryable"], true);
+        assert_eq!(body["action"], "retry");
+        assert!(!wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn a_forced_limit_is_written_even_when_usage_is_unreadable() {
+        let (result, wrote) = floor(400, true, 1000, Err("db down")).await;
+        assert_eq!(result.unwrap(), None);
+        assert!(wrote);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[tokio::test]
+    async fn the_usage_limit_route_is_meta_only() {
+        let response = set_quota_usage_limit(
+            Path(("acme".to_string(), "ai_credits".to_string())),
+            Headers(UserEmail {
+                user_id: "admin@acme.io".to_string(),
+            }),
+            Json(SetQuotaUsageLimitRequest {
+                org_id: "acme".to_string(),
+                limit: 0,
+                force: true,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn the_revoke_fallback_body_is_the_documented_variant() {
+        let body =
+            serde_json::to_value(PaidOverageUpdateResponse::Revoked { effective: false }).unwrap();
+        assert_eq!(body, serde_json::json!({ "effective": false }));
+        let schema =
+            serde_json::to_value(<PaidOverageUpdateResponse as utoipa::PartialSchema>::schema())
+                .unwrap();
+        assert!(schema.get("oneOf").is_some(), "{schema}");
     }
 
     #[cfg(feature = "cloud")]

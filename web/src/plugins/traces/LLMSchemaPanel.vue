@@ -21,11 +21,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   `llmPanelSchema.ts → TYPE_MAP`). Inherits dashboard timezone, tooltips,
   axes, legends, units and lazy-loading for free.
 
-  The card chrome (title/subtitle + border) matches LLMTrendPanel so the two
+  The card chrome (title + border) matches LLMTrendPanel so the two
   renderers look identical side by side during the incremental migration.
 -->
 <template>
-  <LLMPanelCard :title="displayTitle" :subtitle="displaySubtitle || undefined">
+  <LLMPanelCard :title="displayTitle">
     <template v-if="panel.alert" #actions>
       <CreateAlertAction
         variant="icon"
@@ -60,7 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch } from "vue";
+import { computed } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import PanelSchemaRenderer from "@/components/dashboards/PanelSchemaRenderer.vue";
@@ -71,7 +71,6 @@ import { getUTCTimestampFromZonedTimestamp } from "@/utils/dashboard/dateTimeUti
 import CreateAlertAction from "@/components/alerts/CreateAlertAction.vue";
 import { buildAiPrefill } from "@/utils/alerts/prefill/fromAi";
 import type { LLMPanelDrill } from "./llmInsightsDrill";
-import { streamHasParentSpan } from "./llmStreamColumns";
 
 interface Props {
   panel: LLMPanelDef;
@@ -100,20 +99,6 @@ const buildAlert = () =>
   buildAiPrefill({ kind: props.panel.alert!, stream: props.streamName, agent: props.alertAgent });
 const store = useStore();
 
-// Usage trends fall back to top-level agents, so they wait to learn whether the stream stores span parents.
-const needsParents = computed(() => props.panel.query.sql.includes("{{agentParents}}"));
-const hasParentSpan = ref<boolean | null>(null);
-watch(
-  () => [props.streamName, needsParents.value] as const,
-  async ([stream, needs]) => {
-    hasParentSpan.value = null;
-    if (!needs || !stream) return;
-    const resolved = await streamHasParentSpan(store.state.selectedOrganization.identifier, stream);
-    if (props.streamName === stream) hasParentSpan.value = resolved;
-  },
-  { immediate: true },
-);
-
 // Chart times are shifted into the viewer's timezone.
 function onChartClick(params: any) {
   if (!props.panel.drill || !params) return;
@@ -136,7 +121,6 @@ const { t } = useI18nTyped();
 
 // Panel defs are a plain config module with no i18n context, so they carry keys.
 const displayTitle = computed(() => t(props.panel.titleKey));
-const displaySubtitle = computed(() => (props.panel.subtitleKey ? t(props.panel.subtitleKey) : ""));
 
 // Fully-rendered SQL: stream substituted, agent predicate spliced. We swap the
 // templated `histogram(_timestamp, '{{interval}}')` for the auto-bucketing
@@ -156,7 +140,6 @@ const sql = computed(() => {
     interval: "",
     agentFilter: props.agentFilter,
     unattributedLabel: t("llmAttribution.unattributed"),
-    hasParentSpan: !!hasParentSpan.value,
   });
 
   // Bar panels declare a top-N cap (the legacy renderer sliced client-side).
@@ -169,7 +152,7 @@ const sql = computed(() => {
 });
 
 const chartData = computed(() =>
-  props.streamName && (!needsParents.value || hasParentSpan.value !== null)
+  props.streamName
     ? buildLLMPanelSchema({
         panel: props.panel,
         sql: sql.value,

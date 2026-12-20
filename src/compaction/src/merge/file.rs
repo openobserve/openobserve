@@ -15,7 +15,10 @@
 
 use std::sync::Arc;
 
-use ::datafusion::{arrow::datatypes::Schema, error::DataFusionError};
+use ::datafusion::{
+    arrow::datatypes::{Metadata, Schema},
+    error::DataFusionError,
+};
 use bytes::Bytes;
 use config::{
     FileFormat, get_config, ider, is_local_disk_storage,
@@ -118,16 +121,15 @@ pub async fn merge_files(
     let bloom_filter_fields = get_stream_setting_bloom_filter_fields(&stream_settings);
     let full_text_search_fields = get_stream_setting_fts_fields(&stream_settings);
     let index_fields = get_stream_setting_index_fields(&stream_settings, stream_type);
-    let (defined_schema_fields, need_original, index_original_data, index_all_values, storage_type) =
+    let (defined_schema_fields, need_original, index_all_values, storage_type) =
         match stream_settings {
             Some(s) => (
                 s.defined_schema_fields,
                 s.store_original_data,
-                s.index_original_data,
                 s.index_all_values,
                 s.storage_type,
             ),
-            None => (Vec::new(), false, false, false, StorageType::Normal),
+            None => (Vec::new(), false, false, StorageType::Normal),
         };
     let latest_schema = if !defined_schema_fields.is_empty() {
         let latest_schema = SchemaCache::new(latest_schema);
@@ -136,7 +138,6 @@ pub async fn merge_files(
             &latest_schema,
             &defined_schema_fields,
             need_original,
-            index_original_data,
             index_all_values,
         );
         latest_schema.schema().clone()
@@ -167,7 +168,7 @@ pub async fn merge_files(
                 return Err(e);
             }
         };
-        let schema = schema.as_ref().clone().with_metadata(Default::default());
+        let schema = schema.as_ref().clone().with_metadata(Metadata::default());
         let schema_key = schema.hash_key();
         if !schemas.contains_key(&schema_key) {
             schemas.insert(schema_key.clone(), schema);
@@ -187,7 +188,7 @@ pub async fn merge_files(
         id: trace_id.to_string(),
         storage_type: config::meta::search::StorageType::Memory,
         work_group: None,
-        target_partitions: 2,
+        target_partitions: config::DATAFUSION_MIN_PARTITIONS,
     };
 
     let input_sort_order = mode.input_sort_order(&files);
@@ -477,6 +478,14 @@ async fn publish_merged_output(
 #[cfg(test)]
 mod tests {
     use config::meta::stream::FileMeta;
+    use datafusion::{
+        arrow::{
+            array::{Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array},
+            datatypes::{DataType, Field, Schema},
+        },
+        datasource::MemTable,
+    };
+    use object_store::memory::InMemory;
 
     use super::*;
 
@@ -487,13 +496,6 @@ mod tests {
     }
 
     async fn produced_metrics_output(format: FileFormat, kind: &str) -> MergedFile {
-        use datafusion::{
-            arrow::{
-                array::{Float64Array, Int64Array, RecordBatch, StringArray, UInt64Array},
-                datatypes::{DataType, Field, Schema},
-            },
-            datasource::MemTable,
-        };
         let schema = Arc::new(Schema::new(vec![
             Field::new("__hash__", DataType::UInt64, false),
             Field::new("_timestamp", DataType::Int64, false),
@@ -544,8 +546,8 @@ mod tests {
     }
 
     async fn memory_storage_account() -> String {
-        let id = ider::uuid();
-        storage::add_account(&id, Box::new(object_store::memory::InMemory::new())).await;
+        let id = ider::ksuid();
+        storage::add_account(&id, Box::new(InMemory::new())).await;
         format!("{id}:default")
     }
 

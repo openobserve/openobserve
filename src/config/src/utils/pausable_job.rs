@@ -55,7 +55,7 @@ pub const PAUSE_SLEEP_DURATION: u64 = 60;
 /// // Basic usage (sleep before, pause when <= 0)
 /// spawn_pausable_job!(
 ///     "memory_cache_gc",
-///     get_config().memory_cache.gc_interval,
+///     get_config().memory.file_cache.gc_interval,
 ///     {
 ///         if let Err(e) = gc().await {
 ///             log::error!("gc error: {}", e);
@@ -103,7 +103,8 @@ macro_rules! spawn_pausable_job {
     // Full syntax with all options
     ($job_name:expr, $interval_expr:expr, $job_logic:block, $sleep_timing:ident, pause_if: $pause_condition:expr) => {{
         let job_name = $job_name.to_string();
-        tokio::task::spawn(async move {
+        let audit_ctx = $crate::meta::audit::AuditCtx::job(job_name.clone(), String::new());
+        tokio::task::spawn($crate::meta::audit::audit_ctx::scope(audit_ctx, async move {
             log::info!("[{}] pausable job started", job_name);
 
             loop {
@@ -121,12 +122,13 @@ macro_rules! spawn_pausable_job {
 
                 // Execute job logic
                 log::debug!("[{}] executing job", job_name);
+                $crate::meta::audit::audit_ctx::new_trace();
                 $job_logic
 
                 // Sleep after job logic (if specified)
                 spawn_pausable_job!(@sleep_after, $sleep_timing, interval);
             }
-        })
+        }))
     }};
 
     // Internal helper for sleep before

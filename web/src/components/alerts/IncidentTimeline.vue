@@ -35,6 +35,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :get-tooltip="getFailureTooltip"
     :get-inline-html="getSanitizedInlineHtml"
     :get-comment-body="getCommentBody"
+    :get-run-key="getRunKey"
+    :get-run-badge-text="getRunBadgeText"
+    :get-run-text="getRunText"
+    :format-span="formatSpan"
+    :show-steps-label="t('alerts.incidents.timeline.showSteps')"
+    :hide-steps-label="t('alerts.incidents.timeline.hideSteps')"
     :current-user-id="getCurrentUserId()"
     :empty-title="t('alerts.incidents.noActivityYet')"
     :empty-subtitle="t('alerts.incidents.eventsAndCommentsAppearHere')"
@@ -84,7 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, watch, nextTick } from "vue";
+import { computed, ref, onMounted, watch, nextTick } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { useTheme } from "@/composables/useTheme";
@@ -94,6 +100,11 @@ import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { getActivityAvatarColor } from "@/utils/activityTimeline";
 import { formatToDateOnly } from "@/utils/date";
+import {
+  RESPONSE_EVENT_TYPES,
+  responseEvent,
+  withoutUnranApprovals,
+} from "@/utils/autoresolve/responseText";
 
 interface Props {
   orgId: string;
@@ -104,6 +115,8 @@ interface Props {
   actorLabel?: (userId: string) => string;
   // Per-page options: absolute times so same-day events keep their order, and names in body ink.
   formatTime?: (timestampUs: number) => string;
+  // How a page writes a run's first-to-last time; without it both times go through the clock.
+  formatSpan?: (fromUs: number, toUs: number) => string;
   plainNames?: boolean;
 }
 
@@ -129,7 +142,7 @@ const fetchEvents = async () => {
   loading.value = true;
   try {
     const response = await incidentsService.getEvents(props.orgId, props.incidentId);
-    events.value = response.data?.events || [];
+    events.value = withoutUnranApprovals(response.data?.events || []);
   } catch (e: any) {
     console.error("[IncidentTimeline] Failed to fetch events:", e);
     events.value = [];
@@ -203,6 +216,7 @@ const splitFromLink = (event: any) => ({
 
 // Get event icon
 const getEventIcon = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return responseEvent(event).icon;
   switch (event.type) {
     case "Created":
       return "add-circle";
@@ -247,7 +261,15 @@ const getEventIcon = (event: any): string => {
 // Event badge color — resolves to a design token (var()) per event type.
 // Semantic reuse: error/warning/success/info map to status primitives; AI +
 // dimension events use the shared AI accent; the rest use categorical hues.
+const RESPONSE_COLOR = {
+  warning: "var(--color-amber-500)",
+  error: "var(--color-error-500)",
+  success: "var(--color-blue-500)",
+  neutral: "var(--color-grey-500)",
+} as const;
+
 const getEventBadgeColor = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return RESPONSE_COLOR[responseEvent(event).tone];
   switch (event.type) {
     case "Created":
     case "SplitFrom":
@@ -288,6 +310,7 @@ const getEventBadgeColor = (event: any): string => {
 
 // Get event badge text
 const getEventBadgeText = (event: any): string => {
+  if (RESPONSE_EVENT_TYPES.has(event.type)) return t("autoresolve.title");
   switch (event.type) {
     case "Created":
       return t("alerts.incidents.timeline.badgeCreated");
@@ -342,6 +365,52 @@ const AI_TYPES = [
   "ai_analysis_needs_input",
 ];
 const SEVERITY_TYPES = ["SeverityUpgrade", "SeverityOverride"];
+const RUN_END_TYPES = ["ai_analysis_complete", "ai_analysis_failed", "ai_analysis_cancelled"];
+
+// Each analysis run, from its begin to its end, folds into one row; a step with no open run starts one.
+// A begin while a run is open marks that run replaced: the server ends it without an end event.
+const runs = computed(() => {
+  const keys = new Map<any, string>();
+  const replaced = new Set<string>();
+  let open: string | null = null;
+  for (const event of events.value) {
+    if (!AI_TYPES.includes(event.type)) continue;
+    if (event.type === "ai_analysis_begin" && open !== null) replaced.add(open);
+    if (event.type === "ai_analysis_begin" || open === null) open = `run-${event.timestamp}`;
+    keys.set(event, open);
+    if (RUN_END_TYPES.includes(event.type)) open = null;
+  }
+  return { keys, replaced };
+});
+
+const getRunKey = (event: any): string | null => runs.value.keys.get(event) ?? null;
+
+const getRunBadgeText = (steps: any[]): I18nText =>
+  t(
+    "alerts.incidents.timeline.runSteps",
+    { badge: t("alerts.incidents.aiSreBadge"), count: steps.length },
+    steps.length,
+  );
+
+// The run reads by how it ended; one still going reads as in progress.
+const RUN_TEXT: Record<string, I18nKey> = {
+  ai_analysis_failed: "alerts.incidents.timeline.analysisFailed",
+  ai_analysis_cancelled: "alerts.incidents.timeline.analysisCancelled",
+  ai_analysis_needs_input: "alerts.incidents.timeline.analysisNeedsInputNoNeed",
+};
+
+const getRunText = (steps: any[], ordinal: number): I18nText => {
+  const last = steps[steps.length - 1]?.type;
+  if (runs.value.replaced.has(getRunKey(steps[0]) ?? ""))
+    return t("alerts.incidents.timeline.runReplaced");
+  if (last === "ai_analysis_complete")
+    return t(
+      ordinal === 0
+        ? "alerts.incidents.timeline.runAnalyzed"
+        : "alerts.incidents.timeline.runAnalyzedAgain",
+    );
+  return t(RUN_TEXT[last] ?? "alerts.incidents.timeline.runAnalyzing");
+};
 
 // P1 is the most urgent; a SeverityUpgrade to a less urgent level is a put-back.
 const severityLowered = (data: any): boolean => {
@@ -349,7 +418,7 @@ const severityLowered = (data: any): boolean => {
   return rank(data?.to) > rank(data?.from);
 };
 
-// True only for the fixed "AI SRE" badge treatment: a system-authored AI
+// True only for the fixed investigation badge treatment: a system-authored AI
 // event. A user-cancelled AI event goes through the normal badge instead.
 const isAiLabelled = (event: any): boolean => {
   return getUserId(event) === "System" && AI_TYPES.includes(event.type);
@@ -403,6 +472,11 @@ const getInlineEventText = (event: any): string => {
     // eslint-disable-next-line local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom
     `<span style="display: inline-flex; align-items: center; padding: 0.125rem 0.5rem; border-radius: 0.25rem; font-size: var(--text-2xs); font-weight: 600; background-color: color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "31%" : "25%"}, transparent); color: ${isDark.value ? "var(--color-grey-0)" : getSeverityColor(severity)}; border: 1px solid color-mix(in srgb, ${getSeverityColor(severity)} ${isDark.value ? "38%" : "25%"}, transparent);">${esc(severity)}</span>`;
   const isSystemEvent = getUserId(event) === SYSTEM_USER_ID;
+  if (RESPONSE_EVENT_TYPES.has(event.type)) {
+    const r = responseEvent(event);
+    const params = Object.fromEntries(Object.entries(r.params).map(([k, v]) => [k, esc(v)]));
+    return r.reason ? t("autoresolve.response.event.declinedWithReason", params) : t(r.key, params);
+  }
 
   // The badge sits next to this text (before it for system events, after the
   // username for user events), so several branches are deliberately sentence

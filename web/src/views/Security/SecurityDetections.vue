@@ -34,6 +34,8 @@ import SecurityRecordDrawer, {
   type RecordTab,
 } from "@/components/security/SecurityRecordDrawer.vue";
 import SecurityKeyValues, { type KeyValueRow } from "@/components/security/SecurityKeyValues.vue";
+import SecurityDetectionCaseGrouping from "@/components/security/SecurityDetectionCaseGrouping.vue";
+import { caseOptionsOf, spanField } from "@/utils/security/caseGrouping";
 import SecurityNewDetectionDialog, {
   type DetectionEditTarget,
   type NewDetectionPreset,
@@ -172,6 +174,17 @@ interface Row {
   schedule: string;
   isSiem: boolean;
   entry: DetectionRow;
+}
+
+/** "Whole detection · 7 days": the row's grouping, in the Case grouping tab's words, and its span. */
+function caseGroupingText(row: Row): string {
+  if (!row.isSiem) return "";
+  const options = caseOptionsOf(row.entry.alert.context_attributes);
+  const span = spanField(options.span_minutes);
+  return t("siem.detections.caseGrouping.summary", {
+    mode: t(`siem.detections.caseGrouping.${options.grouping ?? "default"}`),
+    span: t(`siem.detections.caseGrouping.spanShort.${span.unit}`, { n: span.value }, span.value),
+  });
 }
 
 function scheduleOf(alert: Record<string, any>): string {
@@ -332,6 +345,14 @@ const columns = computed<OTableColumnDef<Row>[]>(() => [
     hideable: true,
   },
   {
+    id: "caseGrouping",
+    header: t("siem.detections.caseGrouping.column"),
+    accessorFn: (r) => caseGroupingText(r),
+    size: 190,
+    hideable: true,
+    meta: { headerTooltip: t("siem.detections.caseGrouping.columnHint") },
+  },
+  {
     id: "firings",
     header: t("siem.detections.column.fired24h"),
     accessorKey: "firings",
@@ -448,8 +469,12 @@ async function runBulk(
       const ok: string[] = (res.data?.successful ?? ids).map(String);
       done.push(...ok);
       failed += ids.length - ok.length;
-    } catch {
-      failed += ids.length;
+    } catch (error: any) {
+      // A 503 mid-batch still lists the alerts it deleted.
+      const partial = error?.response?.data?.successful;
+      const ok: string[] = Array.isArray(partial) ? partial.map(String) : [];
+      done.push(...ok);
+      failed += ids.length - ok.length;
     }
   }
   return { done, failed };
@@ -625,6 +650,15 @@ const drawerTabs = computed<RecordTab[]>(() => [
   { name: "sigma", label: t("siem.detections.tab.sigma"), icon: "rule" },
   { name: "sql", label: t("siem.detections.tab.sql"), icon: "code" },
   { name: "exceptions", label: t("siem.detections.tab.exceptions"), icon: "do-not-disturb-on" },
+  ...(selected.value?.isSiem
+    ? [
+        {
+          name: "caseGrouping",
+          label: t("siem.detections.tab.caseGrouping"),
+          icon: "assignment" as const,
+        },
+      ]
+    : []),
 ]);
 
 const drawerFacts = computed<RecordFact[]>(() => {
@@ -1293,6 +1327,16 @@ watch(orgId, () => void refresh());
           :stream="selected.stream"
           :can-author="canAuthor"
           :can-admin="canAdmin"
+        />
+      </template>
+
+      <template #tab-caseGrouping>
+        <SecurityDetectionCaseGrouping
+          :org-id="orgId"
+          :target="editTargetOf(selected)"
+          :attributes="selected.entry.alert.context_attributes"
+          :can-author="canAuthor"
+          @saved="onUpdated"
         />
       </template>
 

@@ -10,7 +10,7 @@ import {
 } from "vue";
 
 interface Options {
-  /** Reactive enable flag — when false, animation pauses + placeholder resets to empty. */
+  /** Reactive enable flag — false empties the placeholder, true starts a fresh pass. */
   enabled?: Ref<boolean>;
   /** Milliseconds per character while typing. Default 45. */
   typeSpeedMs?: number;
@@ -26,7 +26,8 @@ const prefersReducedMotion = (): boolean =>
   typeof window !== "undefined" &&
   (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ?? false);
 
-/** Types each prompt once and rests on the last; static under reduced motion, paused while offscreen or cached. */
+/** Types each prompt once and rests on the last, starting over when the prompts change or it
+ * is re-enabled; static under reduced motion, paused while offscreen or cached. */
 export function useTypewriterPlaceholder(
   prompts: string[] | Readonly<Ref<string[]>>,
   options: Options = {},
@@ -119,25 +120,27 @@ export function useTypewriterPlaceholder(
     started = true;
   }
 
+  function restart() {
+    clearTimer();
+    index = 0;
+    typed = 0;
+    erasing = false;
+    resting = still;
+    if (!still) placeholder.value = "";
+    resume();
+  }
+
   const onVisibilityChange = () => (document.hidden ? clearTimer() : resume());
 
   function watchInputs() {
-    watch(
-      () => getPrompts().join("\n"),
-      () => {
-        if (resting) showRest();
-        else resume();
-      },
-    );
+    watch(() => getPrompts().join("\n"), restart);
     if (!options.enabled) return;
     watch(options.enabled, (val) => {
       if (val) {
-        resume();
+        restart();
         return;
       }
       clearTimer();
-      typed = 0;
-      erasing = false;
       placeholder.value = "";
     });
   }

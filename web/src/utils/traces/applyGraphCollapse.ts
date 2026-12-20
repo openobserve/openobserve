@@ -40,6 +40,8 @@ export interface CollapseState {
   hiddenKinds: Set<string>;
   /** Total-node count above which `auto` mode collapses dependency kinds. */
   threshold: number;
+  /** Nodes that stay drawn as themselves, such as what an incident sits on. */
+  protectedIds?: ReadonlySet<string>;
 }
 
 export interface GNode {
@@ -75,6 +77,11 @@ const kindOf = (n: GNode) => (n.service_type ? n.service_type : "service");
 /** Per-caller boundary id: `__group_<kind>__<caller>` (caller "" for roots). */
 const groupId = (kind: string, caller: string | null) =>
   `${GROUP_PREFIX}${kind}${GROUP_SEP}${caller ?? ""}`;
+
+// A folded edge copies its first member, so it keeps `no_traffic` only while every member has it.
+export const foldNoTraffic = (into: GEdge, e: GEdge) => {
+  if (into.no_traffic && !e.no_traffic) into.no_traffic = false;
+};
 
 /** Extract the kind from a boundary id (for click→toggle). */
 export function groupKind(id: string): string | null {
@@ -126,9 +133,15 @@ export function applyGraphCollapse(
     expandedGroups.has(gid) || state.expandedKinds.has(kind);
 
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
+  // A dependency with an entity edge is no leaf: folding it would drop that edge and orphan the entity.
+  const hasEntityEdge = new Set(
+    edges.flatMap((e) => (e.edge_kind && e.from != null ? [e.from] : [])),
+  );
   const isDep = (id: string) => {
     const n = nodeById.get(id);
-    return n ? DEP_KINDS.includes(kindOf(n)) : false;
+    return n
+      ? DEP_KINDS.includes(kindOf(n)) && !hasEntityEdge.has(id) && !state.protectedIds?.has(id)
+      : false;
   };
 
   // 3. Walk edges CALLER→dep. Each such edge assigns the dep to the caller's
@@ -179,6 +192,7 @@ export function applyGraphCollapse(
     if (ce) {
       ce.total_requests += e.total_requests || 0;
       ce.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(ce, e);
     } else {
       callerEdge.set(ck, {
         ...e,
@@ -195,6 +209,7 @@ export function applyGraphCollapse(
     if (me) {
       me.total_requests += e.total_requests || 0;
       me.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(me, e);
     } else {
       memberEdge.set(mk, {
         ...e,
@@ -211,11 +226,15 @@ export function applyGraphCollapse(
   for (const [gid, g] of groups) {
     const members = groupMembers.get(gid)!;
     g.member_count = members.size;
+    // What the boundary holds after filtering, for incident badges and link arrows.
+    g.member_ids = [...members];
     for (const mid of members) {
       const m = nodeById.get(mid)!;
       g.requests += m.requests || 0;
       g.errors += m.errors || 0;
     }
+    // Quiet members report zero placeholders, so a boundary of only quiet members is quiet too.
+    if (g.member_ids.every((mid: string) => nodeById.get(mid)!.no_traffic)) g.no_traffic = true;
     const kind = g.service_type!;
     const kindLabel = kind.charAt(0).toUpperCase() + kind.slice(1);
     const isHub = isHubGroup(gid, kind);
@@ -261,6 +280,7 @@ export function applyGraphCollapse(
     if (ex) {
       ex.total_requests += e.total_requests || 0;
       ex.failed_requests += e.failed_requests || 0;
+      foldNoTraffic(ex, e);
     } else {
       edgeMap.set(key, e);
     }

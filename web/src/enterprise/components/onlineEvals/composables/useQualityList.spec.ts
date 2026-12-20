@@ -140,12 +140,16 @@ describe("useQualityList", () => {
   it("reads the list with the window and the agent filter", async () => {
     const api = mountList({ agent_id: "a1", agent_env: "prod" });
     await flushPromises();
-    expect(list).toHaveBeenCalledWith("default", {
-      start_time: 1_000_000_000,
-      end_time: 2_000_000_000,
-      agent_id: "a1",
-      agent_env: "prod",
-    });
+    expect(list).toHaveBeenCalledWith(
+      "default",
+      {
+        start_time: 1_000_000_000,
+        end_time: 2_000_000_000,
+        agent_id: "a1",
+        agent_env: "prod",
+      },
+      expect.any(AbortSignal),
+    );
     expect(api().rows.value.map((row) => row.configId)).toEqual(["hal", "tox", "con", "gro"]);
   });
 

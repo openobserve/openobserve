@@ -21,10 +21,13 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::meta::{alerts::content_spec::ContentSpec, destinations::Module};
-use openobserve_api_common::extractors::Headers;
-#[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use config::meta::{
+    alerts::content_spec::ContentSpec,
+    audit::{ChangeAction, ObjectType},
+    destinations::Module,
+};
+use db::alerts::destinations::DestinationError;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::{
     alerts::{
         destinations,
@@ -38,11 +41,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     common::{meta::http::HttpResponse as MetaHttpResponse, utils::ssrf_guard::SsrfGuard},
     models::destinations::{Destination, DestinationType, DestinationUseResponse},
-    request::{BulkDeleteRequest, BulkDeleteResponse},
+    request::{
+        BulkDeleteRequest, BulkDeleteResponse, OutboundOutcome, OutboundTarget, with_outbound_audit,
+    },
 };
-
-/// Per-destination PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -71,7 +73,6 @@ pub struct TestDestinationRequest {
 pub struct TestDestinationResponse {
     pub success: bool,
     pub status_code: Option<u16>,
-    pub response_body: Option<String>,
     pub error: Option<String>,
 }
 
@@ -109,12 +110,11 @@ pub async fn test_destination(
 ) -> Response {
     match test_req.destination_type {
         DestinationType::Email => test_email_destination(&org_id, &test_req).await,
-        DestinationType::Http => test_http_destination(&test_req).await,
+        DestinationType::Http => test_http_destination(&org_id, &test_req).await,
         DestinationType::SlackApp => test_slack_app_destination(&org_id, &test_req).await,
         other => MetaHttpResponse::json(TestDestinationResponse {
             success: false,
             status_code: None,
-            response_body: None,
             error: Some(format!("Unsupported destination type for testing: {other}")),
         }),
     }
@@ -127,35 +127,42 @@ async fn test_email_destination(org_id: &str, test_req: &TestDestinationRequest)
             return MetaHttpResponse::json(TestDestinationResponse {
                 success: false,
                 status_code: None,
-                response_body: None,
                 error: Some("Email destination requires at least one recipient".to_string()),
             });
         }
     };
 
-    match destinations::test_email(org_id, &recipients, test_req.body.as_deref()).await {
-        Ok(msg) => MetaHttpResponse::json(TestDestinationResponse {
-            success: true,
-            status_code: None,
-            response_body: Some(msg),
-            error: None,
-        }),
-        Err(e) => MetaHttpResponse::json(TestDestinationResponse {
-            success: false,
-            status_code: None,
-            response_body: None,
-            error: Some(e.to_string()),
-        }),
-    }
+    let error = match destinations::test_email(org_id, &recipients, test_req.body.as_deref()).await
+    {
+        Ok(_) => None,
+        Err(
+            e @ (DestinationError::SMTPUnavailable
+            | DestinationError::EmptyEmail
+            | DestinationError::UserNotPermitted(_)),
+        ) => Some(e.to_string()),
+        Err(e @ DestinationError::InfraError(_)) => {
+            log::warn!("[{org_id}] destination test recipient lookup failed: {e}");
+            Some("Couldn't check the recipients. Try again.".to_string())
+        }
+        Err(e) => {
+            log::warn!("[{org_id}] destination test email failed: {e}");
+            Some("Couldn't send the test email. Check the SMTP settings.".to_string())
+        }
+    };
+    MetaHttpResponse::json(TestDestinationResponse {
+        success: error.is_none(),
+        status_code: None,
+        error,
+    })
 }
 
-/// Posts now through the bot, so the form shows Slack's own answer, never a queued "ok".
+/// Posts now through the bot, so a pass means Slack took the message, never a queued "ok".
+/// `send_form_test` errors are our own text, so they pass through.
 async fn test_slack_app_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
     let Some(fields) = test_req.slack_app.clone() else {
         return MetaHttpResponse::json(TestDestinationResponse {
             success: false,
             status_code: None,
-            response_body: None,
             error: Some("A Slack app test needs the slackApp target".to_string()),
         });
     };
@@ -166,23 +173,32 @@ async fn test_slack_app_destination(org_id: &str, test_req: &TestDestinationRequ
         test_req.template.as_deref(),
     )
     .await;
-    MetaHttpResponse::json(match sent {
-        Ok(detail) => TestDestinationResponse {
-            success: true,
-            status_code: None,
-            response_body: Some(detail),
-            error: None,
-        },
-        Err(e) => TestDestinationResponse {
-            success: false,
-            status_code: None,
-            response_body: None,
-            error: Some(e.to_string()),
-        },
+    let error = sent.err().map(|e| e.to_string());
+    MetaHttpResponse::json(TestDestinationResponse {
+        success: error.is_none(),
+        status_code: None,
+        error,
     })
 }
 
-async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
+async fn test_http_destination(org_id: &str, test_req: &TestDestinationRequest) -> Response {
+    if test_req.url.is_empty() {
+        return MetaHttpResponse::json(TestDestinationResponse {
+            success: false,
+            status_code: None,
+            error: Some("HTTP destination must have a url".to_string()),
+        });
+    }
+    let (res, outcome) = send_test_request(org_id, test_req).await;
+    let target = OutboundTarget::new(&test_req.url, outcome);
+    log::info!("[{org_id}] destination test called {target}");
+    with_outbound_audit(MetaHttpResponse::json(res), &[target])
+}
+
+async fn send_test_request(
+    org_id: &str,
+    test_req: &TestDestinationRequest,
+) -> (TestDestinationResponse, OutboundOutcome) {
     let method = test_req
         .method
         .clone()
@@ -192,28 +208,21 @@ async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
     let body = test_req.body.clone().unwrap_or_default();
     let headers = test_req.headers.clone().unwrap_or_default();
     let skip_tls_verify = test_req.skip_tls_verify.unwrap_or(false);
-
-    if url.is_empty() {
-        return MetaHttpResponse::json(TestDestinationResponse {
+    let failed = |error: String, outcome| {
+        let res = TestDestinationResponse {
             success: false,
             status_code: None,
-            response_body: None,
-            error: Some("HTTP destination must have a url".to_string()),
-        });
-    }
+            error: Some(error),
+        };
+        (res, outcome)
+    };
 
-    // The policy real sends use; an allowlist-only target gets no body back.
+    // The policy real sends use.
     if let Err(error_msg) = SsrfGuard::validate_destination_url_with_config_async(url).await {
-        return MetaHttpResponse::json(TestDestinationResponse {
-            success: false,
-            status_code: None,
-            response_body: None,
-            error: Some(error_msg),
-        });
+        return failed(error_msg, OutboundOutcome::Blocked);
     }
 
-    // Build HTTP client through the SSRF-aware factory so redirect targets
-    // and any DNS resolution that happens at connect time are re-validated.
+    // The client real sends use: connect-time DNS is re-checked and a 3xx is not followed.
     let mut client_builder = reqwest::Client::builder().timeout(std::time::Duration::from_secs(30));
 
     if skip_tls_verify {
@@ -223,12 +232,10 @@ async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
     let client = match common::utils::ssrf_guard::build_safe_destination_client(client_builder) {
         Ok(client) => client,
         Err(e) => {
-            return MetaHttpResponse::json(TestDestinationResponse {
-                success: false,
-                status_code: None,
-                response_body: None,
-                error: Some(format!("Failed to build HTTP client: {}", e)),
-            });
+            return failed(
+                format!("Failed to build HTTP client: {}", e),
+                OutboundOutcome::NotSent,
+            );
         }
     };
 
@@ -240,12 +247,10 @@ async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
         "PATCH" => client.patch(url),
         "DELETE" => client.delete(url),
         _ => {
-            return MetaHttpResponse::json(TestDestinationResponse {
-                success: false,
-                status_code: None,
-                response_body: None,
-                error: Some(format!("Unsupported HTTP method: {}", method)),
-            });
+            return failed(
+                format!("Unsupported HTTP method: {}", method),
+                OutboundOutcome::NotSent,
+            );
         }
     };
 
@@ -259,41 +264,45 @@ async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
         request_builder = request_builder.body(body);
     }
 
-    // Send request
+    // The body is never read: the form gets the status only.
     match request_builder.send().await {
         Ok(response) => {
-            let status_code = response.status().as_u16();
-            let success = response.status().is_success();
-            if config::utils::ssrf_guard::admitted_only_by_allowlist(&response) {
-                return MetaHttpResponse::json(TestDestinationResponse {
-                    success,
-                    status_code: Some(status_code),
-                    response_body: None,
-                    error: None,
-                });
-            }
-
-            match response.text().await {
-                Ok(response_body) => MetaHttpResponse::json(TestDestinationResponse {
-                    success,
-                    status_code: Some(status_code),
-                    response_body: Some(response_body),
-                    error: None,
-                }),
-                Err(e) => MetaHttpResponse::json(TestDestinationResponse {
-                    success: false,
-                    status_code: Some(status_code),
-                    response_body: None,
-                    error: Some(format!("Failed to read response body: {}", e)),
-                }),
-            }
+            let status = response.status();
+            let res = TestDestinationResponse {
+                success: status.is_success(),
+                status_code: Some(status.as_u16()),
+                error: (!status.is_success())
+                    .then(|| format!("The destination answered with HTTP {}", status.as_u16())),
+            };
+            (res, OutboundOutcome::Status(status.as_u16()))
         }
-        Err(e) => MetaHttpResponse::json(TestDestinationResponse {
-            success: false,
-            status_code: None,
-            response_body: None,
-            error: Some(format!("HTTP request failed: {}", e)),
-        }),
+        Err(e) => {
+            // A connect-time or redirect refusal surfaces as a plain connect or redirect error.
+            if let Some(refusal) = config::utils::ssrf_guard::find_ssrf_refusal(&e) {
+                return failed(refusal.to_string(), OutboundOutcome::Blocked);
+            }
+            let (error, outcome) = if e.is_timeout() {
+                (
+                    "The destination did not respond in time",
+                    OutboundOutcome::Timeout,
+                )
+            } else if e.is_connect() {
+                (
+                    "Couldn't connect to the destination",
+                    OutboundOutcome::ConnectFailed,
+                )
+            } else {
+                (
+                    "Couldn't complete the request to the destination",
+                    OutboundOutcome::Failed,
+                )
+            };
+            log::warn!(
+                "[{org_id}] destination test request failed: {}",
+                e.without_url()
+            );
+            failed(error.to_string(), outcome)
+        }
     }
 }
 
@@ -321,7 +330,7 @@ async fn test_http_destination(test_req: &TestDestinationRequest) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn jira_setup(
@@ -333,7 +342,7 @@ pub async fn jira_setup(
 
     #[cfg(feature = "enterprise")]
     if let Some(refused) = saved_token_refusal(&req, async |name: &str| {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             name,
             &org_id,
             _user_id,
@@ -361,10 +370,17 @@ pub async fn jira_setup(
 #[cfg(any(feature = "enterprise", test))]
 async fn saved_token_refusal(
     req: &jira::SetupRequest,
-    may_edit: impl AsyncFnOnce(&str) -> bool,
+    may_edit: impl AsyncFnOnce(
+        &str,
+    )
+        -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable>,
 ) -> Option<Response> {
     let name = jira::saved_destination_name(req)?;
-    (!may_edit(name).await).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+    openobserve_core::authz::unavailable::require_permission(
+        may_edit(name).await,
+        "Unauthorized Access",
+    )
+    .err()
 }
 
 /// CreateDestination
@@ -403,7 +419,7 @@ async fn saved_token_refusal(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create alert/pipeline destination, alert destination must have a template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create alert/pipeline destination, alert destination must have a template", "category": "alerts"}))
     )
 )]
 pub async fn save_destination(
@@ -424,11 +440,15 @@ pub async fn save_destination(
         Err(e) => return destination_error_response(e),
     };
     match destinations::save_by("", dest, true, &user_email.user_id).await {
-        Ok(v) => MetaHttpResponse::json(
+        Ok(v) => config::meta::audit::AuditChange::created(
+            config::meta::audit::ObjectType::Destination,
+            &v.name,
+        )
+        .attach(MetaHttpResponse::json(
             MetaHttpResponse::message(StatusCode::OK, "Destination saved")
                 .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
                 .with_name(v.name),
-        ),
+        )),
         Err(e) => destination_error_response(e),
     }
 }
@@ -460,7 +480,7 @@ pub async fn save_destination(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update alert destination", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update alert destination", "category": "alerts"}))
     )
 )]
 pub async fn update_destination(
@@ -510,7 +530,7 @@ pub async fn update_destination(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get destination details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get destination details", "category": "alerts"}))
     )
 )]
 pub async fn get_destination(
@@ -520,8 +540,15 @@ pub async fn get_destination(
     match destinations::get(&org_id, &name).await {
         Ok(data) => {
             let mut dest = Destination::from(data);
-            if !can_write_destination(&org_id, &user_email.user_id, &name).await {
-                dest.redact_secrets();
+            match can_write_destination(&org_id, &user_email.user_id, &name).await {
+                Ok(true) => {}
+                Ok(false) => dest.redact_secrets(),
+                Err(err) => {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        err,
+                    );
+                }
             }
             MetaHttpResponse::json(dest)
         }
@@ -557,6 +584,8 @@ pub async fn get_destination(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alert destinations",
             "category": "alerts",
             "summary_fields": ["name", "type", "template"]
@@ -589,7 +618,7 @@ pub async fn list_destinations(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -598,7 +627,12 @@ pub async fn list_destinations(
     match destinations::list(&org_id, module, _permitted).await {
         Ok(data) => {
             let mut items: Vec<Destination> = data.into_iter().map(Destination::from).collect();
-            redact_unwritable(&org_id, &user_email.user_id, &mut items).await;
+            if let Err(err) = redact_unwritable(&org_id, &user_email.user_id, &mut items).await {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
             if include_usage {
                 // Same all_usage() the delete guard uses, attached only to this response's rows.
                 match destinations::all_usage(&org_id).await {
@@ -650,7 +684,7 @@ pub async fn list_destinations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete alert destination", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete alert destination", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_destination(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -697,7 +731,7 @@ pub async fn delete_destination_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = openobserve_core::auth::try_check_permissions(
             name,
             &org_id,
             &_user_id,
@@ -708,9 +742,11 @@ pub async fn delete_destination_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -730,11 +766,14 @@ pub async fn delete_destination_bulk(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Destination, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// ListPrebuiltDestinations
@@ -846,20 +885,24 @@ pub async fn test_send(
     // must never by itself grant the ability to post into a channel.
     // `use_self_parent` lets an org-wide `_all_` grant count, as in `can_write_destination`.
     #[cfg(feature = "enterprise")]
-    if !check_permissions(
-        &destination_name,
-        &org_id,
-        user_id,
-        "destinations",
-        "PUT",
-        None,
-        false,
-        false,
-        true,
-    )
-    .await
     {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+        let answer = openobserve_core::auth::try_check_permissions(
+            &destination_name,
+            &org_id,
+            user_id,
+            "destinations",
+            "PUT",
+            None,
+            false,
+            false,
+            true,
+        )
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
+        {
+            return res;
+        }
     }
 
     // Exactly one of definition / template_name.
@@ -934,10 +977,14 @@ fn test_send_error_response(e: TestSendError) -> Response {
 }
 
 /// The URL and headers can post as the org, so only a destination writer reads them whole.
-async fn can_write_destination(org_id: &str, user_id: &str, name: &str) -> bool {
+async fn can_write_destination(
+    org_id: &str,
+    user_id: &str,
+    name: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             name,
             org_id,
             user_id,
@@ -953,45 +1000,47 @@ async fn can_write_destination(org_id: &str, user_id: &str, name: &str) -> bool 
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id, name);
-        true
+        Ok(true)
     }
 }
 
 /// Blanks the secrets of each destination the caller may not PUT, with one org-wide check first.
-async fn redact_unwritable(org_id: &str, user_id: &str, items: &mut [Destination]) {
-    use futures::StreamExt;
-
+async fn redact_unwritable(
+    org_id: &str,
+    user_id: &str,
+    items: &mut [Destination],
+) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
     let names: Vec<String> = items
         .iter()
         .filter(|d| d.has_secrets())
         .map(|d| d.name.clone())
         .collect();
-    if names.is_empty() || can_write_every_destination(org_id, user_id).await {
-        return;
-    }
-    let writable: std::collections::HashSet<String> = futures::stream::iter(names)
-        .map(|name| async move {
-            can_write_destination(org_id, user_id, &name)
-                .await
-                .then_some(name)
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .filter_map(|name| async move { name })
-        .collect()
-        .await;
+    let writable = openobserve_core::authz::unavailable::writable_ids(
+        names,
+        can_write_every_destination(org_id, user_id),
+        |name| async move { can_write_destination(org_id, user_id, &name).await },
+    )
+    .await?;
+    let Some(writable) = writable else {
+        return Ok(());
+    };
     for item in items
         .iter_mut()
         .filter(|d| d.has_secrets() && !writable.contains(&d.name))
     {
         item.redact_secrets();
     }
+    Ok(())
 }
 
 /// One check for standard writers and `_all_` grants.
-async fn can_write_every_destination(org_id: &str, user_id: &str) -> bool {
+async fn can_write_every_destination(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     #[cfg(feature = "enterprise")]
     {
-        check_permissions(
+        openobserve_core::auth::try_check_permissions(
             org_id,
             org_id,
             user_id,
@@ -1007,7 +1056,7 @@ async fn can_write_every_destination(org_id: &str, user_id: &str) -> bool {
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, user_id);
-        true
+        Ok(true)
     }
 }
 
@@ -1020,16 +1069,17 @@ mod tests {
     use openobserve_core::http::destination_error_response;
 
     use super::{TestDestinationRequest, jira, saved_token_refusal, test_destination};
-    use crate::models::destinations::DestinationType;
+    use crate::{models::destinations::DestinationType, request::OutboundAudit};
 
     fn status(err: DestinationError) -> StatusCode {
         destination_error_response(err).status()
     }
 
-    /// Runs the test at `path` in a child process, as the SSRF allowlist is read once per process.
+    /// Runs the test at `path` once per env set, each in a child process, as the URL policy is
+    /// read once per process.
     fn isolated<F: Future<Output = ()>>(
         path: &str,
-        envs: &[(&str, &str)],
+        env_sets: &[&[(&str, &str)]],
         task: impl FnOnce() -> F,
     ) {
         let test = path.split_once("::").map_or(path, |(_, test)| test);
@@ -1041,40 +1091,30 @@ mod tests {
                 .block_on(task());
             return;
         }
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
-            command.env_remove(name);
+        for envs in env_sets {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            for (name, _) in std::env::vars().filter(|(name, _)| name.contains("SSRF")) {
+                command.env_remove(name);
+            }
+            let output = command
+                .args(["--exact", test, "--nocapture"])
+                .env("O2_SSRF_ISOLATED_TEST", test)
+                .envs(envs.iter().copied())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{test} failed in its child process with {envs:?}:\n{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         }
-        let output = command
-            .args(["--exact", test, "--nocapture"])
-            .env("O2_SSRF_ISOLATED_TEST", test)
-            .envs(envs.iter().copied())
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{test} failed in its child process:\n{stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
     }
 
-    /// The JSON the destination test returns for a GET to a local server that answers `secret`.
-    async fn tested_secret_server() -> serde_json::Value {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            while let Ok((mut sock, _)) = listener.accept().await {
-                let mut buf = [0u8; 4096];
-                let _ = sock.read(&mut buf).await;
-                let _ = sock
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecret")
-                    .await;
-            }
-        });
+    /// The JSON and audit target a destination test of `url` returns.
+    async fn tested(url: String) -> (serde_json::Value, Option<OutboundAudit>) {
         let req = TestDestinationRequest {
-            url: format!("http://127.0.0.1:{port}/"),
+            url,
             method: Some("GET".to_string()),
             headers: None,
             body: None,
@@ -1084,45 +1124,130 @@ mod tests {
             template: None,
             slack_app: None,
         };
-        let resp = test_destination(Path("default".to_string()), Json(req)).await;
+        let mut resp = test_destination(Path("default".to_string()), Json(req)).await;
+        let target = resp.extensions_mut().remove::<OutboundAudit>();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
-        serde_json::from_slice(&bytes).unwrap()
+        (serde_json::from_slice(&bytes).unwrap(), target)
+    }
+
+    /// The port of a local server that answers every request with `reply`.
+    async fn local_server(reply: String) -> u16 {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let _ = sock.write_all(reply.as_bytes()).await;
+            }
+        });
+        port
+    }
+
+    /// What a destination test returns for a GET to a local server that answers `status_line`
+    /// with the body `secret`, and the server's origin.
+    async fn tested_secret_server(
+        status_line: &str,
+    ) -> (serde_json::Value, Option<OutboundAudit>, String) {
+        let port = local_server(format!(
+            "HTTP/1.1 {status_line}\r\nContent-Length: 6\r\n\r\nsecret"
+        ))
+        .await;
+        let (res, target) = tested(format!("http://user:pw@127.0.0.1:{port}/x?token=abc")).await;
+        (res, target, format!("http://127.0.0.1:{port}"))
     }
 
     #[test]
-    fn test_destination_test_accepts_an_allowlisted_target_and_shows_its_status_only() {
+    fn test_destination_test_returns_status_only() {
         isolated(
             concat!(
                 module_path!(),
-                "::test_destination_test_accepts_an_allowlisted_target_and_shows_its_status_only"
+                "::test_destination_test_returns_status_only"
             ),
-            &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+            &[
+                &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+                &[("ZO_SKIP_SSRF_CHECKS", "true")],
+            ],
             || async {
-                let res = tested_secret_server().await;
-                assert_eq!(res["success"], true, "{res}");
-                assert_eq!(res["statusCode"], 200, "{res}");
-                assert!(res["responseBody"].is_null(), "{res}");
+                for (status_line, code) in [("200 OK", 200), ("503 Service Unavailable", 503)] {
+                    let (res, target, origin) = tested_secret_server(status_line).await;
+                    assert_eq!(
+                        target,
+                        Some(OutboundAudit(format!("{origin} HTTP {code}"))),
+                        "{res}"
+                    );
+                    assert!(!res.to_string().contains("secret"), "{res}");
+                    assert_eq!(res["statusCode"], code, "{res}");
+                    assert_eq!(res["success"], code == 200, "{res}");
+                    let error = res["error"].as_str();
+                    assert_eq!(error.is_none(), code == 200, "{res}");
+                    assert!(error.is_none_or(|e| e.contains("503")), "{res}");
+                }
             },
         );
     }
 
     #[test]
-    fn test_destination_test_shows_the_body_of_a_target_the_strict_policy_admits() {
+    fn a_blocked_destination_test_still_records_where_it_tried_to_go() {
         isolated(
             concat!(
                 module_path!(),
-                "::test_destination_test_shows_the_body_of_a_target_the_strict_policy_admits"
+                "::a_blocked_destination_test_still_records_where_it_tried_to_go"
+            ),
+            &[&[]],
+            || async {
+                let (res, target) =
+                    tested("http://user:pw@169.254.169.254:9/x?token=abc".into()).await;
+                assert_eq!(res["success"], false, "{res}");
+                assert_eq!(
+                    target,
+                    Some(OutboundAudit(
+                        "http://169.254.169.254:9 blocked".to_string()
+                    ))
+                );
+                let (_, target) = tested(String::new()).await;
+                assert_eq!(target, None, "an empty URL calls nothing");
+            },
+        );
+    }
+
+    #[test]
+    fn test_destination_test_reports_a_redirect_without_following_it() {
+        isolated(
+            concat!(
+                module_path!(),
+                "::test_destination_test_reports_a_redirect_without_following_it"
             ),
             &[
-                ("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32"),
-                ("ZO_SSRF_ALLOW_LOOPBACK", "true"),
+                &[("ZO_SSRF_ALLOWED_CIDRS", "127.0.0.1/32")],
+                &[("ZO_SKIP_SSRF_CHECKS", "true")],
+                &[("ZO_SSRF_ALLOW_LOOPBACK", "true")],
             ],
             || async {
-                let res = tested_secret_server().await;
-                assert_eq!(res["statusCode"], 200, "{res}");
-                assert_eq!(res["responseBody"], "secret", "{res}");
+                let ok = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string();
+                let reachable = format!("http://127.0.0.1:{}/", local_server(ok).await);
+                let metadata = "http://169.254.169.254/latest".to_string();
+                for (code, location) in [
+                    (301, &reachable),
+                    (302, &metadata),
+                    (307, &reachable),
+                    (308, &reachable),
+                ] {
+                    let status_line = format!("{code} Redirect\r\nLocation: {location}");
+                    let (res, target, origin) = tested_secret_server(&status_line).await;
+                    assert_eq!(
+                        target,
+                        Some(OutboundAudit(format!("{origin} HTTP {code}"))),
+                        "{res}"
+                    );
+                    assert_eq!(res["statusCode"], code, "{res}");
+                    assert_eq!(res["success"], false, "{res}");
+                    let expected = format!("The destination answered with HTTP {code}");
+                    assert_eq!(res["error"], expected.as_str(), "{res}");
+                }
             },
         );
     }
@@ -1283,18 +1408,26 @@ mod tests {
         };
         let denied = saved_token_refusal(&req(" "), async |name: &str| {
             assert_eq!(name, "Jira OPS");
-            false
+            Ok(false)
         })
         .await;
         assert_eq!(denied.map(|r| r.status()), Some(StatusCode::FORBIDDEN));
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let down = saved_token_refusal(&req(" "), async |_: &str| Err(outage)).await;
+        assert_eq!(
+            down.map(|r| r.status()),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
         assert!(
-            saved_token_refusal(&req(""), async |_: &str| true)
+            saved_token_refusal(&req(""), async |_: &str| Ok(true))
                 .await
                 .is_none()
         );
         // A typed token uses no saved one, so the org-level route check covers it.
         assert!(
-            saved_token_refusal(&req("typed"), async |_: &str| false)
+            saved_token_refusal(&req("typed"), async |_: &str| Ok(false))
                 .await
                 .is_none()
         );

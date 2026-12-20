@@ -15,6 +15,7 @@
 
 import { computed } from "vue";
 import { raw } from "@/types/i18n";
+import { isUnsupportedPanelChoice } from "@/utils/dashboard/panelValidation";
 
 /** Toggle value standing for "no stored choice"; toggle groups drop null values. */
 export const DEFAULT_CHOICE = "__default__";
@@ -51,9 +52,14 @@ export const useHtmlPanelConfig = (dashboardPanelData: any) => {
   const listModel = (key: string) =>
     computed<string[]>(() => (Array.isArray(config.value[key]) ? config.value[key] : []));
   // Default drops the key, so a panel left on it follows whatever the default behaviour is at render time.
+  // An unsupported stored value selects no option, so picking Default is a change and clears it.
   const choiceModel = <T extends string>(key: string, allowed: readonly T[]) =>
     computed({
-      get: (): string => (allowed.includes(config.value[key]) ? config.value[key] : DEFAULT_CHOICE),
+      get: (): string =>
+        allowed.includes(config.value[key]) ||
+        isUnsupportedPanelChoice(dashboardPanelData.data, key)
+          ? config.value[key]
+          : DEFAULT_CHOICE,
       set: (value: string) => {
         if (allowed.includes(value as T)) config.value[key] = value;
         else delete config.value[key];

@@ -42,10 +42,16 @@ use std::{
     sync::LazyLock,
 };
 
-use config::{cluster::LOCAL_NODE, get_config, meta::stream::StreamType, utils::time::now_micros};
+use config::{
+    cluster::LOCAL_NODE,
+    get_config,
+    meta::{search::Request, stream::StreamType},
+    utils::time::now_micros,
+};
 use dashmap::DashMap;
 use futures::StreamExt;
 use infra::cluster::get_node_by_uuid;
+use search_service::{grpc_search::grpc_search, input::SearchInput};
 use serde_json::{Value, json};
 
 use crate::traces::service_graph::v4::{
@@ -257,7 +263,7 @@ struct RecentIngestedTraceStream {
 // **No builder here spells a `_timestamp` bound**, and none elsewhere in DBM
 // does either (`build_stats_sql` in the api-management read layer included).
 // The window travels in the request payload: every string here is executed
-// through [`run_dbm_search`], which puts `(start_time, end_time)` on
+// through `run_rollup_search` or a read-API harness, which puts `(start_time, end_time)` on
 // `config::meta::search::Query`, and the planner pushes that down as a physical
 // `_timestamp >= start AND _timestamp < end` FilterExec attached to EACH scan
 // (`search/src/datafusion/datasource/helpers.rs`) — per table alias, so even
@@ -274,7 +280,7 @@ struct RecentIngestedTraceStream {
 
 /// The shared §5.1 metric block: batch-aware statement count, call/error
 /// counts, total/percentile/max latency (ns — `start_time`/`end_time` are
-/// nanoseconds), distinct traces, and (schema-gated) row-count columns.
+/// nanoseconds), approximate distinct traces, and (schema-gated) row-count columns.
 ///
 /// `db_response_returned_rows` is a user span attribute, so its column type is
 /// whatever ingestion produced. OTLP stores every attribute value as a string,
@@ -289,6 +295,8 @@ fn metric_block(has_rows_col: bool) -> String {
     } else {
         ""
     };
+    // Exact COUNT(DISTINCT trace_id) holds every id per group and partition and
+    // OOM-killed queriers on cold scans (#15736); the HLL is bounded and within ~2%.
     format!(
         "SUM(COALESCE(o2_db_batch_multiplier, 1)) AS statements,\n    \
          COUNT(*) AS calls,\n    \
@@ -298,7 +306,7 @@ fn metric_block(has_rows_col: bool) -> String {
          CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,\n    \
          CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,\n    \
          MAX(end_time - start_time) AS max_ns,\n    \
-         COUNT(DISTINCT trace_id) AS traces{rows}"
+         approx_distinct(trace_id) AS traces{rows}"
     )
 }
 
@@ -1020,7 +1028,7 @@ async fn process_window(
     // `to_record` re-stamps the same value — passing it keeps the row
     // self-consistent between the two.
     let rank_sql = build_rank_sql(stream_name, ROLLUP_TOP_N, has_rows_col, end_time);
-    let stage1_rows = run_dbm_search(org_id, None, rank_sql, start_time, end_time, false)
+    let stage1_rows = run_rollup_search(org_id, rank_sql, start_time, end_time)
         .await
         .map_err(search_failed)?;
     if stage1_rows.is_empty() {
@@ -1034,8 +1042,8 @@ async fn process_window(
     let totals_sql = build_totals_sql(stream_name, has_rows_col, end_time);
     let error_sql = build_error_class_sql(stream_name);
     let (totals_rows, error_rows) = tokio::join!(
-        run_dbm_search(org_id, None, totals_sql, start_time, end_time, false),
-        run_dbm_search(org_id, None, error_sql, start_time, end_time, false)
+        run_rollup_search(org_id, totals_sql, start_time, end_time),
+        run_rollup_search(org_id, error_sql, start_time, end_time)
     );
     let (totals_rows, error_rows) = (
         totals_rows.map_err(search_failed)?,
@@ -1080,86 +1088,33 @@ pub fn dbm_search_request(
     end_time: i64,
     size: i64,
     timeout: i64,
-    use_cache: bool,
-) -> config::meta::search::Request {
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            size,
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout,
-        search_type: None,
-        search_event_context: None,
-        use_cache,
-        use_index: true,
-        clear_cache: false,
-        local_mode: Some(false),
-        agent_options: None,
-    }
+) -> Request {
+    // `local_mode` is part of the rows cache key, so `Some(false)` keeps cached entries valid.
+    Request::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_timeout(timeout)
+        .with_local_mode(false)
 }
 
-/// Run one rollup query through the same search harness as the service-graph
-/// processor (`crate::search::search`, `StreamType::Traces`). Also used by the
-/// read API's live tail, which runs the same bounded two-stage SQL over the
-/// un-rolled-up span tail (design D4).
-pub async fn run_dbm_search(
+/// The rollup writer's search: it runs on a scheduler node, so a Background querier leads it.
+async fn run_rollup_search(
     org_id: &str,
-    user_id: Option<&str>,
     sql: String,
     start_time: i64,
     end_time: i64,
-    use_cache: bool,
 ) -> Result<Vec<Value>, anyhow::Error> {
-    // `user_id` does NOT authorize the read — the search layer performs no
-    // permission check; that is the handler's job. It carries the role-derived
-    // query-range limit and the attribution every search task, cancellation and
-    // audit record is keyed on. `None` is for the two callers with no user to
-    // name: the background rollup WRITER, and the shared/cached delta, whose
-    // one computation answers every viewer of that window.
-
-    let req = dbm_search_request(
-        sql,
-        start_time,
-        end_time,
-        SEARCH_SIZE as i64,
-        300,
-        use_cache,
-    );
-
+    let req = dbm_search_request(sql, start_time, end_time, SEARCH_SIZE as i64, 300);
     let trace_id = config::ider::generate();
-    let resp = if use_cache {
-        search_service::cache::search(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            user_id.map(str::to_string),
-            &req,
-            String::new(),
-            false,
-            None,
-            false,
-        )
-        .await?
-    } else {
-        crate::search::search(
-            &trace_id,
-            org_id,
-            StreamType::Traces,
-            user_id.map(str::to_string),
-            &req,
-        )
-        .await?
-    };
-    // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
-    // This harness feeds the rollup WRITER as well as the read APIs, so a torn
-    // read absorbed here would not merely render a wrong page: it would persist
-    // an under-counted aggregate that every later read trusts.
+    let resp = grpc_search(SearchInput::internal(
+        &trace_id,
+        org_id,
+        StreamType::Traces,
+        req,
+    ))
+    .await
+    .and_then(|output| output.into_response())?;
+
+    // A torn read here would persist an under-counted aggregate that every later read trusts.
     super::hits_or_partial_error(resp, "db_monitoring rollup")
 }
 
@@ -1230,6 +1185,12 @@ where
 
 #[cfg(test)]
 mod tests {
+    use arrow::{
+        array::{Array, ArrayRef, Int64Array, StringArray, StringViewArray},
+        record_batch::RecordBatch,
+    };
+    use arrow_schema::{DataType, Field, Schema};
+    use datafusion::{datasource::MemTable, prelude::SessionContext};
     use serde_json::json;
 
     use super::*;
@@ -1375,7 +1336,7 @@ SELECT
     CAST(approx_percentile_cont(end_time - start_time, 0.95) AS BIGINT) AS p95_ns,
     CAST(approx_percentile_cont(end_time - start_time, 0.99) AS BIGINT) AS p99_ns,
     MAX(end_time - start_time) AS max_ns,
-    COUNT(DISTINCT trace_id) AS traces,
+    approx_distinct(trace_id) AS traces,
     SUM(COALESCE(TRY_CAST(db_response_returned_rows AS BIGINT), 0)) AS rows_returned,
     COUNT(TRY_CAST(db_response_returned_rows AS BIGINT)) AS rows_emitting_calls
 FROM "otel_demo"
@@ -1424,13 +1385,6 @@ GROUP BY o2_db_fingerprint, o2_db_system, o2_db_namespace, o2_db_instance, o2_db
     #[tokio::test]
     async fn test_totals_sql_measures_numeric_and_string_row_columns_alike() {
         use std::sync::Arc;
-
-        use arrow::{
-            array::{Array, ArrayRef, Int64Array, StringArray, StringViewArray},
-            record_batch::RecordBatch,
-        };
-        use arrow_schema::{DataType, Field, Schema};
-        use datafusion::{datasource::MemTable, prelude::SessionContext};
 
         async fn measure(rows: ArrayRef) -> (i64, i64) {
             let n = rows.len();
@@ -1516,7 +1470,7 @@ GROUP BY o2_db_fingerprint, o2_db_system, o2_db_namespace, o2_db_instance, o2_db
         let sql = build_rank_sql("s", 50, false, 0);
         assert!(!sql.contains("db_response_returned_rows"));
         assert!(!sql.contains("rows_returned"));
-        assert!(sql.contains("COUNT(DISTINCT trace_id) AS traces\nFROM \"s\""));
+        assert!(sql.contains("approx_distinct(trace_id) AS traces\nFROM \"s\""));
         assert!(sql.ends_with(") AS ranked WHERE rnk <= 50"));
     }
 

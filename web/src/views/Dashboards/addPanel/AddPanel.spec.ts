@@ -14,10 +14,11 @@ import {
   useRouter,
 } from "vue-router";
 import { isEqual } from "lodash-es";
-import { addPanel, getDashboard, updatePanel } from "@/utils/commons";
+import { addPanel, getDashboard, getPanel, updatePanel } from "@/utils/commons";
 import analytics from "@/services/product_analytics";
 import useDashboardPanel from "@/composables/dashboard/useDashboardPanel";
 import { DEFAULT_SQL_X_FIELD, DEFAULT_SQL_Y_FIELD_COUNT } from "@/utils/dashboard/defaultFields";
+import { validatePanel } from "@/utils/dashboard/panelValidation";
 import config from "@/aws-exports";
 import { createI18n } from "vue-i18n";
 
@@ -139,9 +140,10 @@ vi.mock("@/aws-exports", () => ({
   default: {},
 }));
 
-vi.mock("lodash-es", () => ({
+vi.mock("lodash-es", async () => ({
   debounce: vi.fn((fn) => fn),
   isEqual: vi.fn(),
+  escapeRegExp: (await vi.importActual<typeof import("lodash-es")>("lodash-es")).escapeRegExp,
 }));
 
 const mockOpenConflict = vi.fn();
@@ -184,7 +186,6 @@ vi.mock("vue-router", async () => {
 const createMockStore = () => {
   return createStore({
     state: {
-      isAiChatEnabled: false,
       selectedOrganization: {
         identifier: "test-org",
       },
@@ -1234,6 +1235,106 @@ describe("AddPanel.vue", () => {
     });
   });
 
+  describe("loading a saved panel", () => {
+    afterEach(() => {
+      vi.mocked(useRoute).mockReset();
+    });
+
+    it("keeps a choice value this panel type does not support and lets the panel validate", async () => {
+      const saved = {
+        id: "p1",
+        title: "Logs",
+        type: "logs",
+        config: { logs_order: "sideways", logs_wrap: true },
+        queries: [],
+      };
+      vi.mocked(getPanel).mockResolvedValue(saved as any);
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({ title: "d", tabs: [] });
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.dashboardPanelData.data.config).toEqual({
+        logs_order: "sideways",
+        logs_wrap: true,
+      });
+      const errors: string[] = [];
+      const echo = ((key: string) => key) as any;
+      validatePanel(
+        echo,
+        wrapper.vm.dashboardPanelData,
+        errors,
+        false,
+        [],
+        "dashboard",
+        store,
+        () => true,
+      );
+      expect(errors).not.toContain("dashboard.utils.unsupportedConfigValue");
+    });
+
+    it("gives a cross-type join back the stream type its saved SQL names (#9945)", async () => {
+      const join = (stream: string, streamAlias: string) => ({
+        stream,
+        streamAlias,
+        joinType: "left",
+        conditions: [
+          {
+            leftField: { streamAlias: "", field: "host" },
+            rightField: { streamAlias, field: "host" },
+            logicalOperator: "AND",
+            operation: "=",
+          },
+        ],
+      });
+      // As a save from before the server kept the join's stream type returns it: only the SQL names it.
+      const saved = {
+        id: "p1",
+        title: "Joined",
+        type: "line",
+        queryType: "sql",
+        config: {},
+        queries: [
+          {
+            query:
+              'SELECT avg(stream_0.value) as "y_axis_1" FROM "app_logs" LEFT JOIN metrics."cpu" AS stream_0 ON app_logs.host = stream_0.host LEFT JOIN "more_logs" AS stream_1 ON app_logs.host = stream_1.host',
+            customQuery: false,
+            fields: { stream: "app_logs", stream_type: "logs" },
+            joins: [join("cpu", "stream_0"), join("more_logs", "stream_1")],
+            config: {},
+          },
+        ],
+      };
+      vi.mocked(getPanel).mockResolvedValue(saved as any);
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({ title: "d", tabs: [] });
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await flushPromises();
+
+      const [cpu, sameType] = wrapper.vm.dashboardPanelData.data.queries[0].joins;
+      expect(cpu.streamType).toBe("metrics");
+      expect(sameType).toEqual(join("more_logs", "stream_1"));
+    });
+  });
+
   describe("save conflict", () => {
     const mountEditor = async () => {
       vi.mocked(useRoute).mockReturnValue({
@@ -1293,6 +1394,43 @@ describe("AddPanel.vue", () => {
           query: expect.objectContaining({ dashboard: "d1" }),
         }),
       );
+    });
+  });
+
+  describe("returning to the dashboard view", () => {
+    afterEach(() => {
+      vi.mocked(useRoute).mockReset();
+    });
+
+    it("leaves the edited panel's panelId behind, since on the view it opens View Panel", async () => {
+      vi.mocked(useRoute).mockReturnValue({
+        query: { dashboard: "d1", panelId: "p1", tab: "t1", folder: "f1", period: "1h" },
+        params: {},
+      } as any);
+      vi.mocked(getDashboard).mockResolvedValue({
+        title: "d",
+        tabs: [{ tabId: "t1", panels: [] }],
+      });
+      vi.mocked(updatePanel).mockResolvedValue(undefined as any);
+      wrapper = shallowMount(AddPanel, {
+        global: {
+          plugins: [store, router, i18n],
+          stubs: { PanelEditor: true, DateTimePickerDashboard: true, QueryInspector: true },
+        },
+        props: { metaData: null },
+      });
+      await nextTick();
+      wrapper.vm.dashboardPanelData.data.id = "p1";
+      wrapper.vm.dashboardPanelData.data.title = "Latency";
+      const routerInstance = vi.mocked(useRouter).mock.results.at(-1)!.value;
+
+      await wrapper.vm.savePanelChangesToDashboard("d1");
+
+      const toView = routerInstance.push.mock.calls.find(
+        ([to]: any[]) => to?.path === "/dashboards/view",
+      )?.[0];
+      expect(toView?.query).toMatchObject({ dashboard: "d1", tab: "t1", period: "1h" });
+      expect(toView?.query).not.toHaveProperty("panelId");
     });
   });
 
@@ -1396,6 +1534,39 @@ describe("AddPanel.vue", () => {
       );
       expect(editor.runQuery).not.toHaveBeenCalled();
       expect(editor.initChartData).not.toHaveBeenCalled();
+    });
+
+    it("says a box plot value must be numeric, not that the query it skipped is empty", async () => {
+      wrapper = await mountForValidation();
+      validatePanelMock.mockImplementation(() => {});
+      const editor = { reportValidationErrors: vi.fn(), runQuery: vi.fn(), initChartData: vi.fn() };
+      wrapper.vm.panelEditorRef = editor;
+      const panel = wrapper.vm.dashboardPanelData;
+      panel.data.type = "boxplot";
+      panel.data.queryType = "sql";
+      panel.meta.streamFields = {
+        groupedFields: [{ stream_alias: null, schema: [{ name: "status_text", type: "Utf8" }] }],
+      };
+      const query = panel.data.queries[0];
+      query.customQuery = false;
+      query.fields.y = [
+        {
+          alias: "y_axis_1",
+          column: "status_text",
+          functionName: null,
+          isDerived: false,
+          args: [{ type: "field", value: { field: "status_text" } }],
+        },
+      ];
+      query.query = "";
+
+      wrapper.vm.runQuery();
+
+      expect(editor.reportValidationErrors).toHaveBeenCalledTimes(1);
+      const errors = editor.reportValidationErrors.mock.calls[0][0];
+      expect(errors).toContain("dashboard.utils.boxplotValueNotNumeric");
+      expect(errors).not.toContain("dashboard.utils.queryIsEmpty");
+      expect(editor.runQuery).not.toHaveBeenCalled();
     });
 
     it("runs Apply on an alert list, which reads the alerts API and has no query", async () => {

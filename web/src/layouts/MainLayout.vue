@@ -66,20 +66,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :selected-org="selectedOrg"
         :user-clicked-org="userClickedOrg"
         :organizations="orgOptions"
-        :is-hovered="isHovered"
-        :get-btn-logo="getBtnLogo"
         @update:selected-org="selectedOrg = $event"
-        @update:is-hovered="isHovered = $event"
         @update-organization="updateOrganization"
         @go-to-home="goToHome"
         @go-to-about="goToAbout"
-        @toggleAIChat="toggleAIChat"
         @open-slack="openSlack"
         @navigateToOpenAPI="navigateToOpenAPI"
         @navigate-to-docs="navigateToDocs"
         @change-language="changeLanguage"
         @open-predefined-themes="openPredefinedThemes"
         @open-shortcuts="openShortcutsList"
+        @open-command-palette="commandPaletteOpen = true"
         @toggle-mobile-nav="mobileNavOpen = !mobileNavOpen"
         @signout="signout"
       />
@@ -94,6 +91,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="!menuReady"
         :mini-mode="miniMode"
         @menu-hover="handleMenuHover"
+        @focusin="prefetchMenuTarget"
+        @pointerdown="prefetchMenuTarget"
       />
 
       <!-- Not seamless: the scrim gives tap-outside-to-close a target. -->
@@ -136,44 +135,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :flat="store.state.solutionMode === 'security'"
             :visible="true"
             @menu-hover="handleMenuHover"
+            @focusin="prefetchMenuTarget"
+            @pointerdown="prefetchMenuTarget"
           />
         </div>
       </ODrawer>
 
       <div class="flex h-full min-h-0 min-w-0 flex-1">
+        <AssistantSkipLink />
         <!-- Main Panel -->
         <main
           data-test="main-content"
+          tabindex="-1"
           class="bg-surface-chrome-deeper flex min-h-0 flex-col"
-          :class="
-            store.state.kioskMode
-              ? ''
-              : focusMode
-                ? 'px-2 pb-2 max-md:px-0'
-                : 'pe-2 pb-2 max-md:pe-0'
-          "
-          :style="{
-            width:
-              focusMode || !store.state.isAiChatEnabled || isChatOverlay || store.state.kioskMode
-                ? '100%'
-                : store.state.isAiChatExpanded
-                  ? '50%'
-                  : '75%',
-          }"
+          :class="mainPanelClasses"
         >
-          <!-- Content card — all pages render inside this. The border stays present in both
-               themes (transparent in light) so toggling dark mode can't shift page content by 1px. -->
-          <div
-            class="bg-surface-base flex min-h-0 flex-1 flex-col overflow-hidden"
-            :class="[
-              store.state.kioskMode ? '' : 'rounded-surface border shadow-md',
-              isDark ? 'border-border-default' : 'border-transparent',
-            ]"
-          >
+          <div :class="pageCardClasses(!!store.state.kioskMode, isDark)">
+            <HomeReturnBar v-if="!store.state.kioskMode" />
             <div
               v-if="isLoading && fullConfigSettled && !holdForOnboarding"
               :key="store.state.selectedOrganization?.identifier"
-              class="o2-content-scroll h-full flex-1 overflow-y-auto"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
               <FirstDataNotice
                 v-if="
@@ -188,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @open="firstDataNotice.open"
                 @dismiss="firstDataNotice.dismiss"
               />
-              <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
+              <!-- Enter-only fade, skipped on a return. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
                 <router-view v-else v-slot="{ Component }">
@@ -197,65 +179,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <component
                         :is="Component"
                         :class="[routeEnterClass(Component), 'h-full']"
-                        @sendToAiChat="sendToAiChat"
+                        @sendToAiChat="relayToChat"
                       />
                     </keep-alive>
                   </OAccessBoundary>
                 </router-view>
               </FeatureLockBoundary>
             </div>
+            <!-- Same box and skeleton as a loading page, so the hand-off to the page frame does not jump. -->
             <div
               v-else
               data-test="main-content-pending"
-              aria-busy="true"
-              class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <OSkeleton type="text" class="h-6 w-48" />
-              <OSkeleton class="h-8 w-full" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" />
+              <OPageLayout class="h-full">
+                <template #title>
+                  <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+                </template>
+                <div class="flex flex-col gap-3">
+                  <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+                  <OSkeleton class="h-8 w-full" aria-hidden="true" />
+                  <OSkeleton v-for="n in 6" :key="n" class="h-9 w-full" aria-hidden="true" />
+                </div>
+              </OPageLayout>
             </div>
           </div>
         </main>
 
-        <!-- Right Panel (AI Chat - unified for both general and context-specific usage) -->
-        <aside
-          v-if="!focusMode"
-          v-show="store.state.isAiChatEnabled && isLoading && !store.state.kioskMode"
-          class="o2-sidebar o2-sidebar-right bg-surface-chrome-deeper shrink-0 overflow-y-auto"
-          :class="[
-            isDark ? 'dark-mode-chat-container' : 'light-mode-chat-container',
-            { 'o2-sidebar--expanded': store.state.isAiChatExpanded },
-            // The chat is a floating card in both modes — match the main content
-            // card's right/bottom gap (+ rounded-surface corners) so they read as
-            // the same card. Expanding only widens it; it never overlays the header.
-            'pe-2 pb-2',
-            isChatOverlay
-              ? 'fixed inset-x-0 bottom-0 z-50 ps-2'
-              : 'sticky top-[var(--navbar-height,2.25rem)] self-start',
-          ]"
-          :style="[
-            {
-              height: 'calc(100vh - var(--navbar-height, 2.25rem))',
-              maxWidth: '100%',
-            },
-            isChatOverlay
-              ? { width: '100%', top: 'var(--navbar-height, 2.25rem)' }
-              : // Full-screen just widens the panel (25% → 50%) beside the content —
-                // same top position + height, so the main header stays visible.
-                store.state.isAiChatExpanded
-                ? { width: '50%', minWidth: '18.75rem' }
-                : { width: '25%', minWidth: '4.688rem' },
-          ]"
-        >
-          <O2AIChat
-            :header-height="40"
-            :is-open="store.state.isAiChatEnabled"
-            @close="closeChat"
-            :aiChatInputContext="aiChatInputContext"
-            :appendMode="aiChatAppendMode"
-            :aiChatPayload="aiChatPayload"
-          />
-        </aside>
+        <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
+        <template v-if="!store.state.kioskMode && !focusMode && assistantReady">
+          <AssistantSidebarHost />
+          <AssistantWindowLayer v-if="store.state.printMode !== true" />
+        </template>
       </div>
     </div>
 
@@ -268,11 +223,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
+    <SupportSessionEndedDialog v-if="config.isEnterprise === 'true'" />
     <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
     <CommunitySlackInvite v-if="!focusMode" />
     <PredefinedThemes />
     <ShortcutCheatsheet v-model:open="showShortcuts" />
-    <VersionCompareDrawerHost />
+    <CommandPalette
+      v-model:open="commandPaletteOpen"
+      :links="navLinks"
+      :flat="store.state.solutionMode === 'security'"
+    />
+    <VersionCompareDrawerHost v-if="versionCompareMounted" />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -289,9 +250,17 @@ import { useRouteEnterFade } from "@/layouts/useRouteEnterFade";
 import { PAGE_ENTRANCE_KEY } from "@/lib/core/PageLayout/pageEntrance";
 import type { NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { securityNavLinks as buildSecurityNavLinks } from "@/utils/security/nav";
-import { featureState, menuState, streamTypeFeature, type FeatureState } from "@/utils/featureGate";
+import {
+  featureState,
+  menuState,
+  routeLockedFeature,
+  type FeatureState,
+} from "@/utils/featureGate";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
+import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
+import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
+import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
 import { resetAccess } from "@/composables/useAccessStore";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -305,6 +274,8 @@ import { isPaywalledDestination } from "@/utils/auth";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
 import { notifyTrialBlocked } from "@/utils/trialPaywallNotice";
 import { runBeforeAppReloadHooks } from "@/utils/beforeAppReload";
+import { flushPendingLanding, noteLanding, prune } from "@/composables/useOrgSwitcherPrefs";
+import { applyDocumentTitle } from "@/router";
 
 import {
   ref,
@@ -323,6 +294,7 @@ import {
 } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
+import { pageCardClasses } from "@/layouts/pageCard";
 import { useRoute, useRouter, RouterView } from "vue-router";
 import { solutionModeForPath } from "@/utils/security/solutionMode";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
@@ -331,6 +303,8 @@ import config from "../aws-exports";
 import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
+import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
+import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -356,7 +330,6 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -374,17 +347,19 @@ import {
   useFirstDataNotice,
   type OrgStreamList,
 } from "@/composables/firstEvent/useFirstDataNotice";
-import { openobserveRum } from "@openobserve/browser-rum";
 import { initBrowserRum } from "@/utils/rum/initBrowserRum";
+import { callRum } from "@/utils/rum/rumSdk";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
-import O2AIChat from "@/components/O2AIChat.vue";
 import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue";
 import WebinarBanner from "@/components/WebinarBanner.vue";
 import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
+import SupportSessionEndedDialog from "@/components/supportSession/SupportSessionEndedDialog.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
+import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -393,10 +368,22 @@ import {
   registerFullConfigLoader,
 } from "@/composables/useFullConfigLoad";
 import { useShortcuts, ShortcutCheatsheet } from "@/lib/vue-shortcut-manager";
+import { openPrimaryTimeRangePicker } from "@/utils/timeRangeShortcut";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
+import { isAutoObserveEnabled } from "@/components/autoobserve/autoObserveGate";
 
 // Back from a drill-out (Analytics to Session Viewer, Traces to a trace or its logs) must land on the same results without rerunning them.
 const KEPT_ALIVE_VIEWS = ["AppAnalytics", "AppTraces"];
+const MODAL_OVERLAY =
+  '[data-test="o-dialog-overlay"][data-state="open"], [data-test="o-drawer-overlay"][data-state="open"]';
+
+// The assistant's sheet and floating card write their footprint here, so Tab never lands under them (`95` §6).
+const ASSISTANT_INSET_CLASSES = [
+  // eslint-disable-next-line local/no-hardcoded-px -- unit conversion of the unitless inset the sheet writes
+  "max-lg:pb-[calc(var(--o-assistant-inset-bottom,0)*1px)] max-lg:scroll-pb-[calc(var(--o-assistant-inset-bottom,0)*1px)]",
+  // eslint-disable-next-line local/no-hardcoded-px -- unit conversion of the unitless inset the floating card writes
+  "lg:scroll-pe-[calc(var(--o-assistant-inset-end,0)*1px)]",
+];
 
 let mainLayoutMixin: any = null;
 if (config.isCloud == "true") {
@@ -410,9 +397,11 @@ export default defineComponent({
   mixins: [mainLayoutMixin],
   components: {
     AppHeader,
+    CommandPalette,
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,
+    SupportSessionEndedDialog,
     LicenseSearchBanner,
     LicenseExpiryBanner,
     "keep-alive": KeepAlive,
@@ -423,7 +412,6 @@ export default defineComponent({
     ManagementIcon,
     ThemeSwitcher,
     PredefinedThemes,
-    O2AIChat,
     PaidOverageConsentDialog,
     ShortcutCheatsheet,
     CommunitySlackInvite,
@@ -433,6 +421,7 @@ export default defineComponent({
     SampleDataProgressDock,
     ODrawer,
     OButton,
+    OPageLayout,
     OSkeleton,
     FirstDataNotice,
     EditorDraftSignOutDialog,
@@ -444,6 +433,17 @@ export default defineComponent({
     DashboardSaveConflictDialog: defineAsyncComponent(
       () => import("@/components/dashboards/DashboardSaveConflictDialog.vue"),
     ),
+    // Async, so the layout's chunk does not carry the assistant.
+    AssistantSidebarHost: defineAsyncComponent(
+      () => import("@/components/ai-assistant/shell/AssistantSidebarHost.vue"),
+    ),
+    AssistantWindowLayer: defineAsyncComponent(
+      () => import("@/components/ai-assistant/shell/AssistantWindowLayer.vue"),
+    ),
+    AssistantSkipLink: defineAsyncComponent(
+      () => import("@/components/ai-assistant/shell/AssistantSkipLink.vue"),
+    ),
+    HomeReturnBar: defineAsyncComponent(() => import("@/components/goto/HomeReturnBar.vue")),
   },
   methods: {
     navigateToDocs() {
@@ -466,7 +466,11 @@ export default defineComponent({
       }
       this.performSignout();
     },
-    performSignout() {
+    async performSignout() {
+      const invoker = document.querySelector<HTMLElement>(
+        '[data-test="header-my-account-profile-icon"]',
+      );
+      if ((await assistantSignOut({ invoker })) === "cancel") return;
       void signOutThroughLeaveGuards(this.$router, this.store);
     },
     goToHome() {
@@ -507,8 +511,7 @@ export default defineComponent({
     const miniMode = ref(false);
     const signOutDraftsOpen = ref(false);
     const signOutDraftCount = ref(0);
-    const { isMobile, lgUp } = useBreakpoint();
-    // Below lg no split leaves room for pages with a folder rail, so the chat overlays instead.
+    const { isMobile } = useBreakpoint();
     // Focus-mode routes (e.g. onboarding) keep the header but drop the side menu, the AI panel and the banners.
     const focusMode = computed(() => router.currentRoute.value.meta?.focusMode === true);
     // A first cloud login may be sent to onboarding: show no page until that is decided, so the
@@ -516,7 +519,6 @@ export default defineComponent({
     const holdForOnboarding = ref(
       config.isCloud === "true" && isFirstLoginOf(store.state.userInfo?.email),
     );
-    const isChatOverlay = computed(() => !lgUp.value);
     const zoBackendUrl = store.state.API_ENDPOINT;
     const isLoading = ref(false);
 
@@ -534,18 +536,6 @@ export default defineComponent({
     const { prefetchRoute } = useRoutePrefetch();
 
     const isMonacoEditorLoaded = ref(false);
-    const isHovered = ref(false);
-    const aiChatInputContext = ref("");
-    const aiChatAppendMode = ref(true);
-    const aiChatPayload = ref<{
-      text: string;
-      autoSend: boolean;
-      id: number;
-      chipName?: string;
-      newChat?: boolean;
-      context?: Record<string, unknown> | null;
-      prompt?: string;
-    } | null>(null);
     let customOrganization = Object.prototype.hasOwnProperty.call(
       router.currentRoute.value.query,
       "org_identifier",
@@ -565,13 +555,12 @@ export default defineComponent({
     // Locked and hidden come from the license `features` map; the enabled path keeps the legacy flag for older backends.
     const features = computed(() => store.state.zoConfig?.features);
     // `route.meta` merges every matched record, so a gated parent locks its child pages too.
-    const lockedFeature = computed<string | null>(() => {
-      const { meta, query } = router.currentRoute.value;
-      const key = meta?.licenseFeatureFromStreamType
-        ? streamTypeFeature(query.stream_type as string | undefined)
-        : meta?.licenseFeature;
-      return typeof key === "string" && featureState(features.value, key) === "locked" ? key : null;
-    });
+    const lockedFeature = computed(() =>
+      routeLockedFeature(
+        router.currentRoute.value,
+        (key) => featureState(features.value, key) === "locked",
+      ),
+    );
     const isIncidentsEnabled = computed(
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
     );
@@ -724,6 +713,34 @@ export default defineComponent({
 
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
+
+    // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
+    const assistantReady = ref(false);
+    const assistantRuntime = runtimeHandle();
+    watch(
+      () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
+      (open) => {
+        if (open) assistantReady.value = true;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      const load = () => (assistantReady.value = true);
+      if (typeof window.requestIdleCallback === "function")
+        window.requestIdleCallback(load, { timeout: 3000 });
+      else setTimeout(load, 1500);
+    });
+
+    // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
+    const versionCompareMounted = ref(false);
+    watch(
+      () => route.query.cmp,
+      (cmp) => {
+        if (cmp) versionCompareMounted.value = true;
+      },
+      { immediate: true },
+    );
+
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
@@ -1027,13 +1044,15 @@ export default defineComponent({
       ],
       ([identifier, name, subscriptionType, createdAt, rumEnabled]) => {
         if (!identifier || !rumEnabled) return;
-        openobserveRum.setAccount({
-          id: identifier,
-          name,
-          subscription_type: subscriptionType,
-          // Unix microseconds, the same unit as _timestamp.
-          created_at: createdAt || undefined,
-        });
+        callRum((rum) =>
+          rum.setAccount({
+            id: identifier,
+            name,
+            subscription_type: subscriptionType,
+            // Unix microseconds, the same unit as _timestamp.
+            created_at: createdAt || undefined,
+          }),
+        );
       },
       { immediate: true },
     );
@@ -1042,7 +1061,8 @@ export default defineComponent({
       filterMenus();
 
       // TODO OK : Clean get config functions which sets rum user and functions menu. Move it to common method.
-      if (needsFullConfig()) {
+      // A config left by an earlier layout has no recorded org, so reload it (cached per org) to record one.
+      if (needsFullConfig() || store.state.selectedOrganization?.identifier) {
         getConfig();
       } else {
         if (config.isCloud == "false") {
@@ -1069,12 +1089,8 @@ export default defineComponent({
       linksList.value.splice(at, 0, { ...item, licenseLocked: state === "locked" });
     };
 
-    // Shows the entry — locked, if this edition doesn't unlock `featureKey` —
-    // whenever `enabledByRuntimeFlag` is true OR the edition flat-out doesn't
-    // unlock it (so the locked entry stays discoverable rather than only
-    // appearing once an admin has also flipped the runtime flag on). Hides it
-    // only when the edition allows the feature but the runtime flag is off —
-    // that's a deployment choice, not something to upsell.
+    // Shown when the runtime flag is on or the edition offers it locked; hidden
+    // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
       featureKey: "incidents" | "workflows",
@@ -1090,7 +1106,8 @@ export default defineComponent({
       // The real page renders locked, so a license lock keeps the entry navigable.
       const licenseLocked = license === "locked";
       const lockedMessage = access.message;
-      const shouldShow = license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const shouldShow =
+        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
 
       if (!shouldShow) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
@@ -1124,7 +1141,8 @@ export default defineComponent({
 
     const updateAutoObserveMenu = () => {
       const existingIndex = linksList.value.findIndex((link) => link.name === "autoobserve");
-      if (config.isEnterprise != "true" || !isExperimentalEnabled.value) {
+      const enabled = isAutoObserveEnabled(config.isEnterprise, store.state.zoConfig);
+      if (!enabled) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
         return;
       }
@@ -1341,6 +1359,11 @@ export default defineComponent({
     }
 
     const updateOrganization = async () => {
+      // The assistant settles running answers first; Cancel keeps the current org.
+      if ((await assistantOrgSwitch()) === "cancel") {
+        selectedOrg.value = store.state.selectedOrganization;
+        return;
+      }
       const targetOrg = { ...selectedOrg.value };
       const keepCurrent = () => {
         const current = store.state.selectedOrganization;
@@ -1394,6 +1417,27 @@ export default defineComponent({
         store.state.organizationData.isDataIngested == false
       ) {
         await verifyStreamExist(targetOrg);
+      }
+    };
+
+    const assistantOrgSwitch = async (): Promise<"proceed" | "cancel"> => {
+      const next = selectedOrg.value?.identifier;
+      const email = store.state.userInfo?.email;
+      if (!next || next === store.state.selectedOrganization?.identifier || !email)
+        return "proceed";
+      // A chunk that fails to load after a deploy must not strand the selector on an org the store never took.
+      try {
+        const [{ assistantLifecycle }, { computeUserOrgKey }] = await Promise.all([
+          import("@/composables/assistant"),
+          import("@/utils/userOrgKey"),
+        ]);
+        const userOrgKey = await computeUserOrgKey(email, next);
+        const invoker = document.querySelector<HTMLElement>(
+          '[data-test="navbar-organizations-select-trigger"]',
+        );
+        return await assistantLifecycle.onOrgSwitch({ org: next, userOrgKey }, { invoker });
+      } catch {
+        return "proceed";
       }
     };
 
@@ -1651,6 +1695,7 @@ export default defineComponent({
           org_storage_enabled:
             orgSettings?.data?.data?.org_storage_enabled ?? defaultSettings.org_storage_enabled,
           domain_org_mappings: orgSettings?.data?.data?.domain_org_mappings ?? [],
+          joining_domains: orgSettings?.data?.joining_domains ?? [],
           red_insights_enabled:
             orgSettings?.data?.data?.red_insights_enabled ?? defaultSettings.red_insights_enabled,
           ai_rca_thread_tool_output:
@@ -1658,6 +1703,9 @@ export default defineComponent({
             defaultSettings.ai_rca_thread_tool_output,
           data_retention: orgSettings?.data?.data?.data_retention,
           resolved_data_retention: orgSettings?.data?.resolved_data_retention,
+          // Left unset when absent: General's mobile-app section owns the defaults.
+          oncall_lock_screen: orgSettings?.data?.data?.oncall_lock_screen,
+          oncall_require_unlock: orgSettings?.data?.data?.oncall_require_unlock,
         });
 
         if (
@@ -1740,7 +1788,7 @@ export default defineComponent({
             linksList.value = layoutMixin.leftNavigationLinks(linksList, t);
           }
 
-          // Before setConfig, so watchers that react to rum.enabled find the SDK running.
+          // Before setConfig, so watchers that react to rum.enabled find the SDK started or loading.
           initBrowserRum(res.data.rum, store.state.API_ENDPOINT);
           store.dispatch("setConfig", res.data);
           fullConfigOrg = orgIdentifier;
@@ -1798,14 +1846,16 @@ export default defineComponent({
       if (store.state.zoConfig?.rum?.enabled == true) {
         const userInfo = store.state.userInfo;
         // Set user information first
-        openobserveRum.setUser({
-          id: userInfo.email,
-          name: userInfo.given_name + " " + userInfo.family_name,
-          email: userInfo.email,
+        callRum((rum) => {
+          rum.setUser({
+            id: userInfo.email,
+            name: userInfo.given_name + " " + userInfo.family_name,
+            email: userInfo.email,
+          });
+          // Start session replay recording after user is identified
+          // This handles cases where user refreshes the page or accesses app directly
+          rum.startSessionReplayRecording({ force: true });
         });
-        // Start session replay recording after user is identified
-        // This handles cases where user refreshes the page or accesses app directly
-        openobserveRum.startSessionReplayRecording({ force: true });
       }
     };
 
@@ -1832,99 +1882,19 @@ export default defineComponent({
       window.open(slackURL, "_blank");
     };
 
-    const toggleAIChat = () => {
-      // ai_enabled arrives with the async /config response, so it can't gate registration.
-      if (!store.state.zoConfig.ai_enabled) return;
-      // On the home page, switch to the AI tab instead of opening the side panel
-      if (router.currentRoute.value.name === "home") {
-        window.dispatchEvent(new CustomEvent("o2:home-switch-tab", { detail: "ai" }));
-        return;
-      }
-      if (!store.state.isAiChatEnabled) {
-        // Closed → Open inline sidebar
-        store.dispatch("setIsAiChatEnabled", true);
-        store.dispatch("setIsAiChatExpanded", false);
-      } else if (!store.state.isAiChatExpanded) {
-        // Inline sidebar → Close
-        store.dispatch("setIsAiChatEnabled", false);
-        store.dispatch("setIsAiChatExpanded", false);
-      } else {
-        // Expanded overlay → Back to inline sidebar
-        store.dispatch("setIsAiChatExpanded", false);
-      }
-      window.dispatchEvent(new Event("resize"));
+    // A page's `sendToAiChat` payload goes through the one door as chips and text.
+    const relayToChat = (value: unknown, _append = true, autoSend = false) => {
+      // Read at the click: the user may leave the page while the assistant chunk loads.
+      const origin = askOrigin(router.currentRoute.value);
+      void import("@/composables/assistant").then((m) =>
+        m.openAssistant(m.legacyRelayArgs(value, autoSend, origin)),
+      );
     };
 
-    const closeChat = () => {
-      store.dispatch("setIsAiChatEnabled", false);
-      store.dispatch("setIsAiChatExpanded", false);
-      window.dispatchEvent(new Event("resize"));
-    };
-
-    const getBtnLogo = computed(() => {
-      if (isDark.value) {
-        return getImageURL("images/common/ai_icon_dark.svg");
-      }
-
-      if (isHovered.value) {
-        return getImageURL("images/common/ai_icon_dark.svg");
-      }
-
-      return getImageURL("images/common/ai_icon_gradient.svg");
-    });
-    /** `value` is a query string or `{ query, autoSend?, chipName?, newChat?, context? }`; a chip never auto-sends. */
-    const sendToAiChat = (value: any, append: boolean = true, autoSend: boolean = false) => {
-      const wasOpen = store.state.isAiChatEnabled;
-      if (!wasOpen) {
-        store.dispatch("setIsAiChatEnabled", true);
-      }
-
-      // Support object payload { query, autoSend } from OverviewTab
-      let text = value;
-      let shouldAutoSend = autoSend;
-      let handoff: {
-        chipName: string;
-        newChat: boolean;
-        context: Record<string, unknown> | null;
-        prompt?: string;
-      } | null = null;
-      if (value && typeof value === "object" && "query" in value) {
-        text = value.query;
-        shouldAutoSend = value.autoSend ?? false;
-        if (typeof value.chipName === "string" && value.chipName) {
-          handoff = {
-            chipName: value.chipName,
-            newChat: !!value.newChat,
-            context: value.context && typeof value.context === "object" ? value.context : null,
-            ...(typeof value.prompt === "string" && value.prompt ? { prompt: value.prompt } : {}),
-          };
-        }
-      }
-
-      aiChatAppendMode.value = append;
-
-      if (handoff) {
-        // Named-chip hand-off: O2AIChat builds the chip itself, so the legacy "Log Entry" channel stays silent.
-        const payload = { text, autoSend: false, id: Date.now(), ...handoff };
-        // A chat opened just now mounts on the next render; deliver after it so its watcher sees the change.
-        if (wasOpen) aiChatPayload.value = payload;
-        else nextTick(() => (aiChatPayload.value = payload));
-        return;
-      }
-
-      // Deliver text + autoSend atomically in a single object so O2AIChat
-      // watcher always sees both values together — no timing race.
-      aiChatPayload.value = { text, autoSend: shouldAutoSend, id: Date.now() };
-
-      // Keep legacy aiChatInputContext in sync for other callers
-      aiChatInputContext.value = "";
-      nextTick(() => {
-        aiChatInputContext.value = text;
-        nextTick(() => {
-          aiChatInputContext.value = "";
-        });
-      });
-    };
+    const mainPanelClasses = computed(() => [
+      "min-w-0 flex-1 outline-none",
+      store.state.kioskMode ? "" : "pe-2 pb-2 max-md:pe-0",
+    ]);
 
     const openPredefinedThemes = () => {
       toggleThemes();
@@ -1936,6 +1906,13 @@ export default defineComponent({
      */
     const handleMenuHover = (routePath: string) => {
       prefetchRoute(routePath);
+    };
+
+    // Keyboard focus and the press itself start the download too, ahead of the click.
+    const prefetchMenuTarget = (event: Event) => {
+      const href = (event.target as Element | null)?.closest?.("a[href]")?.getAttribute("href");
+      const base = router.options.history.base;
+      if (href) prefetchRoute(href.startsWith(base) ? href.slice(base.length) || "/" : href);
     };
 
     // Sync the user-clicked org with the selected org
@@ -1950,32 +1927,39 @@ export default defineComponent({
     // Path, not the full route: a query-only change (time range, filters) stays on the same page.
     watch(() => router.currentRoute.value.path, clearLicenseDenials);
 
-    // Home page has its own inline AI tab (see toggleAIChat's home special-case
-    // above), so the sidebar chat panel is redundant there — close it on
-    // arrival so we don't show both the sidebar and the home AI tab at once.
-    watch(
-      () => router.currentRoute.value.name,
-      (routeName) => {
-        if (routeName === "home" && store.state.isAiChatEnabled) {
-          closeChat();
-        }
+    const commandPaletteOpen = ref(false);
+    useRecentlyViewed({
+      deployment: computed(() => store.state.API_ENDPOINT || window.location.origin),
+      subject: computed(() => store.state.userInfo?.email || ""),
+      org: computed(() => store.state.selectedOrganization?.identifier || ""),
+    });
+    usePageVisitHistory();
+    useShortcuts([
+      {
+        id: "commandPalette",
+        handler: () => {
+          // Only a modal owns the keyboard; non-modal drawers and panels render no overlay.
+          if (!commandPaletteOpen.value && document.querySelector(MODAL_OVERLAY)) return;
+          commandPaletteOpen.value = !commandPaletteOpen.value;
+        },
       },
-    );
-
+    ]);
     const showShortcuts = ref(false);
     const openShortcutsList = () => {
       showShortcuts.value = true;
     };
 
-    // ── Global shortcuts: AI Chat ─────────────────────────────────────────
-    // O2 AI is enterprise-only: on OSS the Ctrl+B binding must not exist at all.
-    if (config.isEnterprise == "true") {
-      useShortcuts([{ id: "aiChatToggle", handler: () => toggleAIChat() }]);
-    }
-
+    useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      assistantReady,
+      versionCompareMounted,
+      commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,
+      ASSISTANT_INSET_CLASSES,
+      pageCardClasses,
+      relayToChat,
+      mainPanelClasses,
       isDark,
       t,
       raw,
@@ -1999,7 +1983,6 @@ export default defineComponent({
       isMobile,
       focusMode,
       holdForOnboarding,
-      isChatOverlay,
       miniMode,
       mobileNavOpen,
       user,
@@ -2021,14 +2004,6 @@ export default defineComponent({
       openSlack,
       settings: "settings",
       splitterModel,
-      toggleAIChat,
-      closeChat,
-      getBtnLogo,
-      isHovered,
-      sendToAiChat,
-      aiChatInputContext,
-      aiChatAppendMode,
-      aiChatPayload,
       userClickedOrg,
       verifyStreamExist,
       filterMenus,
@@ -2039,6 +2014,7 @@ export default defineComponent({
       openShortcutsList,
       isPredefinedThemesOpen,
       handleMenuHover,
+      prefetchMenuTarget,
     };
   },
   computed: {
@@ -2066,8 +2042,27 @@ export default defineComponent({
         if (snapshot === this.orgListSnapshot.value) return;
         this.orgListSnapshot.value = snapshot;
         this.setSelectedOrganization();
+        const list = Array.isArray(orgs) ? orgs : [];
+        const ids = list.map((o: { identifier: string }) => o.identifier);
+        flushPendingLanding(ids);
+        prune(ids);
+        applyDocumentTitle(this.router.currentRoute.value, list);
       },
       deep: true,
+      immediate: true,
+    },
+    // A login lands on `/` with no org in the URL, so the router never sees it; the first resolved org is that landing.
+    // With an org in the URL the router already noted it, and the store's first value is the stale localStorage org.
+    "store.state.selectedOrganization.identifier": {
+      handler(identifier: string | undefined, previous: string | undefined) {
+        if (!identifier || previous) return;
+        if (typeof this.router.currentRoute.value.query?.org_identifier === "string") return;
+        const orgs = this.store?.state?.organizations;
+        noteLanding(
+          identifier,
+          (Array.isArray(orgs) ? orgs : []).map((o: { identifier: string }) => o.identifier),
+        );
+      },
       immediate: true,
     },
     async changeOrganizationIdentifier(_next: string, previous: string) {

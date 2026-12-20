@@ -144,7 +144,7 @@ jobs:
           fetch-depth: 1
 
       - name: Analyze bugs with Claude
-        uses: anthropics/claude-code-action@4d75e5f390ee76b2e09c1980ecc99ff3a2e088c8 # v1.0.275
+        uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 

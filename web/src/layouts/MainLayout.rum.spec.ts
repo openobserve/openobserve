@@ -25,6 +25,10 @@ import { useLocalOrganization } from "@/utils/zincutils";
 import configService from "@/services/config";
 import { initBrowserRum } from "@/utils/rum/initBrowserRum";
 
+// No answer is running, so the assistant lets the sign-out through at once.
+vi.mock("@/composables/assistant", () => ({
+  assistantLifecycle: { onSignOut: async () => "proceed" },
+}));
 vi.mock("@/services/config", () => ({
   default: { get_config_full: vi.fn(() => new Promise(() => {})) },
 }));
@@ -47,6 +51,11 @@ vi.mock("@openobserve/browser-rum", () => ({
     startView: vi.fn(),
   },
 }));
+
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
 
 import MainLayout from "./MainLayout.vue";
 

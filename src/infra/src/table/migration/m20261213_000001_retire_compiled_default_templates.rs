@@ -28,9 +28,11 @@ impl MigrationTrait for Migration {
             MIGRATION_SEEDS, record_pending_renames, rename_reserved_collisions,
         };
         // A user row named prebuilt_default moves aside before the retired rows take the name.
-        let renames = rename_reserved_collisions(db, &MIGRATION_SEEDS, true).await?;
+        // The seeds still live in the default org until the `_meta` move migration.
+        let renames =
+            rename_reserved_collisions(db, config::DEFAULT_ORG, &MIGRATION_SEEDS, true).await?;
         record_pending_renames(db, &renames).await?;
-        for r in crate::table::templates::retire_default_templates(db).await? {
+        for r in crate::table::templates::retire_default_templates(db, config::DEFAULT_ORG).await? {
             log::info!("[TEMPLATES] retired template '{}' into '{}'", r.from, r.to);
         }
         Ok(())

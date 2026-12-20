@@ -30,6 +30,8 @@ export interface AddUserSchemaContext {
   organization: string;
   /** The instance policy the server will hold this password to. */
   complexity: PasswordComplexity;
+  /** SSO is set up, so a new user may sign in with SSO and need no password. */
+  ssoChoice: boolean;
 }
 
 // Base fields are optional; the real, mode-dependent requireds are enforced in
@@ -45,6 +47,7 @@ export const addUserBaseSchema = z.object({
   old_password: z.string().optional().default(""),
   new_password: z.string().optional().default(""),
   other_organization: z.string().optional().default(""),
+  auth: z.enum(["native", "sso"]).optional().default("native"),
 });
 
 export type AddUserForm = z.infer<typeof addUserBaseSchema>;
@@ -75,7 +78,7 @@ export const makeAddUserSchema = (getCtx: () => AddUserSchemaContext, t: Transla
     }
 
     // ── Create a brand-new user ──────────────────────────────────────────────
-    if (!ctx.existingUser && !ctx.beingUpdated) {
+    if (!ctx.existingUser && !ctx.beingUpdated && !(ctx.ssoChoice && val.auth === "sso")) {
       if (!val.password) {
         zctx.addIssue({
           code: z.ZodIssueCode.custom,

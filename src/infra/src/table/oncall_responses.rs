@@ -18,8 +18,9 @@
 use config::{
     ider,
     meta::oncall::{
-        Channel, ResolutionCause, ResponderRole, Response, ResponseEvent, ResponseEventKind,
-        ResponseState, SubjectRef, SubjectType, response::FIRST_LADDER_RUN,
+        Channel, HandoffSeen, Moved, ResolutionCause, ResponderRole, Response, ResponseEvent,
+        ResponseEventKind, ResponseState, SubjectRef, SubjectType, handoff_guard,
+        response::FIRST_LADDER_RUN,
     },
     utils::time::now_micros,
 };
@@ -38,6 +39,9 @@ use crate::{
 /// Subject ids per [team_pages_of] query, far below SQLite's and Postgres's bind limits.
 const PAGE_SUBJECTS_PER_QUERY: usize = 500;
 
+/// The handed-over row (`None` when nothing was written), or where a `seen`-guarded page moved to.
+pub type HandedOver = Result<Option<Response>, Moved<HandoffSeen>>;
+
 /// A record read only by the columns that make it a page, so a state this build cannot decode
 /// still counts and can still be named.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +59,12 @@ impl TeamPage {
             .rsplit_once('#')
             .map_or(self.subject_id.as_str(), |(source, _)| source)
     }
+}
+
+/// Where a new record came from: the owner record an impacted one opened beside.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Provenance<'a> {
+    pub origin_response_id: Option<&'a str>,
 }
 
 /// A [TeamPage]'s columns, in the order `into_tuple` reads them.
@@ -105,6 +115,7 @@ fn to_response(m: oncall_responses::Model) -> Option<Response> {
         closed_at: m.closed_at,
         incident_id: m.incident_id,
         exhausted_at: m.exhausted_at,
+        requested_by: m.requested_by,
         updated_at: m.updated_at,
     })
 }
@@ -165,7 +176,7 @@ async fn acknowledge_in(
     id: &str,
     user_email: &str,
     previous_holder: Option<&str>,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let now = now_micros();
     let mut query = oncall_responses::Entity::update_many()
         .col_expr(
@@ -198,11 +209,13 @@ async fn acknowledge_in(
         return Ok(None);
     }
     // Read back whether we won or lost: after a lost race, "who has it now" is somebody else.
+    let written = result.rows_affected == 1;
     Ok(oncall_responses::Entity::find_by_id(id)
         .filter(oncall_responses::Column::OrgId.eq(org_id))
         .one(client)
         .await?
-        .and_then(to_response))
+        .and_then(to_response)
+        .map(|response| (response, written)))
 }
 
 fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
@@ -222,6 +235,10 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
             .templates
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default(),
+        devices: m
+            .devices
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -229,6 +246,13 @@ fn to_event(m: oncall_response_events::Model) -> Option<ResponseEvent> {
 pub(super) fn templates_json(event: &ResponseEvent) -> Option<String> {
     (!event.templates.is_empty())
         .then(|| serde_json::to_string(&event.templates).ok())
+        .flatten()
+}
+
+/// The column value for an event's per-device push answers; null when there are none.
+pub(super) fn devices_json(event: &ResponseEvent) -> Option<String> {
+    (!event.devices.is_empty())
+        .then(|| serde_json::to_string(&event.devices).ok())
         .flatten()
 }
 
@@ -244,11 +268,11 @@ pub async fn open(
     priority: i32,
     title: Option<&str>,
     role: ResponderRole,
-    origin_response_id: Option<&str>,
+    provenance: Provenance<'_>,
 ) -> Result<Response, errors::Error> {
     let client = get_orm_client_rw().await;
     let model = oncall_responses::ActiveModel {
-        id: Set(ider::uuid()),
+        id: Set(ider::ksuid()),
         org_id: Set(org_id.to_string()),
         subject_type: Set(subject.subject_type.to_i32()),
         subject_id: Set(subject.subject_id()),
@@ -260,7 +284,7 @@ pub async fn open(
         ladder_anchor: Set(None),
         ladder_run: Set(Some(FIRST_LADDER_RUN)),
         responder_role: Set(role.to_i32()),
-        origin_response_id: Set(origin_response_id.map(|s| s.to_string())),
+        origin_response_id: Set(provenance.origin_response_id.map(str::to_string)),
         priority: Set(priority),
         state: Set(ResponseState::Triggered.to_i32()),
         opened_at: Set(now_micros()),
@@ -271,6 +295,7 @@ pub async fn open(
         // Copied at open, so the page keeps pointing where the alert pointed when it fired.
         runbook_url: Set(runbook_for(org_id, subject).await),
         exhausted_at: Set(None),
+        requested_by: Set(None),
         updated_at: Set(now_micros()),
     };
     let inserted = model.insert(client).await?;
@@ -289,22 +314,12 @@ pub async fn open_or_get(
     priority: i32,
     title: Option<&str>,
     role: ResponderRole,
-    origin_response_id: Option<&str>,
+    provenance: Provenance<'_>,
 ) -> Result<(Response, bool), errors::Error> {
     if let Some(found) = get_by_subject(org_id, subject).await? {
         return Ok((found, false));
     }
-    match open(
-        org_id,
-        subject,
-        team_id,
-        priority,
-        title,
-        role,
-        origin_response_id,
-    )
-    .await
-    {
+    match open(org_id, subject, team_id, priority, title, role, provenance).await {
         Ok(created) => Ok((created, true)),
         Err(e) => match get_by_subject(org_id, subject).await? {
             Some(found) => Ok((found, false)),
@@ -776,25 +791,30 @@ pub async fn set_priority(
 /// before is history the new team needs — which is why the run number moves
 /// instead. Without that, the first tick after the handoff finds every rung
 /// already sent and the receiving team is never paged at all.
+/// A `seen` the row no longer matches writes nothing and answers where the page is now. [strong]
 pub async fn reassign_team(
     org_id: &str,
     id: &str,
     to_team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, Some(to_team_id), None, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over(org_id, id, Some(to_team_id), None, seen, now).await
 }
 
 /// Hands a record to somebody on the same team, starting its ladder again. Same
 /// transfer semantics as [`reassign_team`], minus the team change: the recipient
 /// is paged from the first rung, and the page keeps climbing if they never
-/// answer.
+/// answer. `None` when the record is gone or no longer on `team_id`, the team the
+/// recipient was checked against. `seen` guards it as in [`reassign_team`]. [strong]
 pub async fn restart_ladder(
     org_id: &str,
     id: &str,
+    team_id: &str,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, None, None, now).await
+) -> Result<HandedOver, errors::Error> {
+    hand_over_on(get_orm_client_rw().await, org_id, id, team_id, seen, now).await
 }
 
 /// [`restart_ladder`] only while `acked_by` still holds the page; `None` when it was not restarted.
@@ -804,7 +824,11 @@ pub async fn restart_ladder_if_acked_by(
     acked_by: &str,
     now: i64,
 ) -> Result<Option<Response>, errors::Error> {
-    hand_over(org_id, id, None, Some(acked_by), now).await
+    // Unguarded by `seen`, so the hand-over is never `Moved`.
+    Ok(hand_over(org_id, id, None, Some(acked_by), None, now)
+        .await?
+        .ok()
+        .flatten())
 }
 
 /// Re-runs an exhausted, unowned page only if its row is still as `seen`, else `None`. [strong]
@@ -974,14 +998,16 @@ async fn hand_over(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<HandedOver, errors::Error> {
     hand_over_in(
         get_orm_client_rw().await,
         org_id,
         id,
         to_team_id,
         acked_by,
+        seen,
         now,
     )
     .await
@@ -993,17 +1019,95 @@ async fn hand_over_in(
     id: &str,
     to_team_id: Option<&str>,
     acked_by: Option<&str>,
+    seen: Option<&HandoffSeen>,
     now: i64,
-) -> Result<Option<Response>, errors::Error> {
-    let Some(existing) = oncall_responses::Entity::find_by_id(id)
+) -> Result<HandedOver, errors::Error> {
+    loop {
+        let Some(existing) = find_in(client, org_id, id).await? else {
+            return Ok(Ok(None));
+        };
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
+        let written = write_hand_over(client, &existing, to_team_id, acked_by, now).await?;
+        // Read back, not from the snapshot: after a lost race the answer is the closed record.
+        let after = find_in(client, org_id, id).await?;
+        if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
+            if after.is_none() {
+                return Ok(Ok(None));
+            }
+            continue;
+        }
+        if acked_by.is_some() && written == 0 {
+            return Ok(Ok(None));
+        }
+        return Ok(Ok(after.and_then(to_response)));
+    }
+}
+
+async fn hand_over_on(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+    team_id: &str,
+    seen: Option<&HandoffSeen>,
+    now: i64,
+) -> Result<HandedOver, errors::Error> {
+    loop {
+        let Some(existing) = find_in(client, org_id, id).await? else {
+            return Ok(Ok(None));
+        };
+        // Before the team check: a page that moved team also moved run, and `Moved` says where.
+        if let Err(moved) = still_as_seen(&existing, seen) {
+            return Ok(Err(moved));
+        }
+        // A recipient checked against one team must not become rung zero of another team's run.
+        if existing.team_id.as_deref() != Some(team_id) {
+            return Ok(Ok(None));
+        }
+        let written = write_hand_over(client, &existing, None, None, now).await?;
+        let after = find_in(client, org_id, id).await?;
+        if written == 0 && after.as_ref().map(|r| r.updated_at) != Some(existing.updated_at) {
+            continue;
+        }
+        return Ok(Ok(after.and_then(to_response)));
+    }
+}
+
+/// Checked on every re-read, so a hand-off that lost the race is refused instead of re-applied.
+fn still_as_seen(
+    existing: &oncall_responses::Model,
+    seen: Option<&HandoffSeen>,
+) -> Result<(), Moved<HandoffSeen>> {
+    match (seen, to_response(existing.clone())) {
+        (Some(seen), Some(current)) => handoff_guard(seen, &current),
+        // A row this build cannot decode is never written by `write_hand_over` either.
+        (None, _) | (_, None) => Ok(()),
+    }
+}
+
+async fn find_in(
+    client: &impl ConnectionTrait,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<oncall_responses::Model>, errors::Error> {
+    Ok(oncall_responses::Entity::find_by_id(id)
         .filter(oncall_responses::Column::OrgId.eq(org_id))
         .one(client)
-        .await?
-    else {
-        return Ok(None);
-    };
+        .await?)
+}
+
+/// Writes the handoff computed from `existing` only while the row still carries its revision, so a
+/// racing handoff's team and requester are never overwritten with the stale ones.
+async fn write_hand_over(
+    client: &impl ConnectionTrait,
+    existing: &oncall_responses::Model,
+    to_team_id: Option<&str>,
+    acked_by: Option<&str>,
+    now: i64,
+) -> Result<u64, errors::Error> {
     let Some(current) = to_response(existing.clone()) else {
-        return Ok(None);
+        return Ok(0);
     };
     // A handoff's effect on a record is decided in `Response::handed_over`; this writes it down.
     let next = current.handed_over(to_team_id, now);
@@ -1042,9 +1146,14 @@ async fn hand_over_in(
             oncall_responses::Column::ExhaustedAt,
             Expr::value(next.exhausted_at),
         )
+        .col_expr(
+            oncall_responses::Column::RequestedBy,
+            Expr::value(next.requested_by.clone()),
+        )
         .col_expr(oncall_responses::Column::UpdatedAt, next_revision(now))
-        .filter(oncall_responses::Column::Id.eq(id))
-        .filter(oncall_responses::Column::OrgId.eq(org_id))
+        .filter(oncall_responses::Column::Id.eq(&existing.id))
+        .filter(oncall_responses::Column::OrgId.eq(&existing.org_id))
+        .filter(oncall_responses::Column::UpdatedAt.eq(existing.updated_at))
         .filter(oncall_responses::Column::ClosedAt.is_null())
         .filter(oncall_responses::Column::State.ne(ResponseState::Resolved.to_i32()));
     if let Some(holder) = acked_by {
@@ -1052,16 +1161,7 @@ async fn hand_over_in(
             .filter(oncall_responses::Column::State.eq(ResponseState::Acknowledged.to_i32()))
             .filter(oncall_responses::Column::AckedBy.eq(holder));
     }
-    let result = query.exec(client).await?;
-    if acked_by.is_some() && result.rows_affected == 0 {
-        return Ok(None);
-    }
-    // Read back, not from the snapshot: after a lost race the answer is the closed record.
-    Ok(oncall_responses::Entity::find_by_id(id)
-        .filter(oncall_responses::Column::OrgId.eq(org_id))
-        .one(client)
-        .await?
-        .and_then(to_response))
+    Ok(query.exec(client).await?.rows_affected)
 }
 
 /// Records opened because `origin_id` fired — the impacted teams.
@@ -1219,8 +1319,8 @@ pub async fn team_page(org_id: &str, id: &str) -> Result<Option<TeamPage>, error
     Ok(row.map(team_page_of_row))
 }
 
-/// Acknowledges a record. Returns `None` if it is gone, and the unchanged record
-/// if somebody already took it.
+/// Acknowledges a record. Returns `None` if it is gone, else the record and whether this call
+/// acknowledged it; `false` with the unchanged record if somebody already took it.
 ///
 /// First ack wins, decided by the database rather than this process: the state
 /// filter is part of the UPDATE, so of two responders clicking at once exactly
@@ -1233,7 +1333,7 @@ pub async fn acknowledge(
     org_id: &str,
     id: &str,
     user_email: &str,
-) -> Result<Option<Response>, errors::Error> {
+) -> Result<Option<(Response, bool)>, errors::Error> {
     let client = get_orm_client_rw().await;
     acknowledge_in(client, org_id, id, user_email, None).await
 }
@@ -1252,6 +1352,7 @@ pub async fn take_over_acknowledgement(
         Some(previous_holder),
     )
     .await
+    .map(|taken| taken.map(|(response, _)| response))
 }
 
 /// The states a record is still climbing its ladder in. Mirrors
@@ -1428,7 +1529,7 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
     event: &ResponseEvent,
 ) -> Result<(), errors::Error> {
     let model = oncall_response_events::ActiveModel {
-        id: Set(ider::uuid()),
+        id: Set(ider::ksuid()),
         response_id: Set(response_id.to_string()),
         kind: Set(event.kind.to_i32()),
         at: Set(event.at),
@@ -1440,6 +1541,7 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         channel: Set(event.channel.map(|c| c.to_i32())),
         delivered: Set(event.delivered),
         templates: Set(templates_json(event)),
+        devices: Set(devices_json(event)),
     };
     let Err(e) = model.insert(conn).await else {
         return Ok(());
@@ -1488,6 +1590,10 @@ pub(super) async fn add_event_in<C: ConnectionTrait>(
         .col_expr(
             oncall_response_events::Column::Templates,
             Expr::value(templates_json(event)),
+        )
+        .col_expr(
+            oncall_response_events::Column::Devices,
+            Expr::value(devices_json(event)),
         )
         .filter(oncall_response_events::Column::ResponseId.eq(response_id))
         .filter(oncall_response_events::Column::LadderRun.eq(event.ladder_run))
@@ -1912,7 +2018,28 @@ async fn delivery_health_in<C: ConnectionTrait>(
     Ok(out)
 }
 
+/// Pages each person was sent in `[from, to)`, and how many at night; pages, not messages.
 pub async fn deliveries_by_person(
+    org_id: &str,
+    team_id: &str,
+    from: i64,
+    to: i64,
+    night_windows: &[(i64, i64)],
+) -> Result<Vec<(String, i64, i64)>, errors::Error> {
+    deliveries_by_person_in(
+        get_orm_client_rw().await,
+        org_id,
+        team_id,
+        from,
+        to,
+        night_windows,
+    )
+    .await
+}
+
+/// [`deliveries_by_person`] against a caller-supplied connection.
+async fn deliveries_by_person_in<C: ConnectionTrait>(
+    client: &C,
     org_id: &str,
     team_id: &str,
     from: i64,
@@ -1922,8 +2049,6 @@ pub async fn deliveries_by_person(
     use std::collections::HashMap;
 
     use sea_orm::sea_query::Query;
-
-    let client = get_orm_client_rw().await;
 
     let base = || {
         oncall_response_events::Entity::find()
@@ -1944,10 +2069,14 @@ pub async fn deliveries_by_person(
             )
     };
 
+    // Distinct records: every rung and every channel writes its own delivery row for one page.
     let totals: Vec<PersonTally> = base()
         .select_only()
         .column_as(oncall_response_events::Column::Recipient, "who")
-        .column_as(oncall_response_events::Column::Id.count(), "count")
+        .column_as(
+            Expr::col(oncall_response_events::Column::ResponseId).count_distinct(),
+            "count",
+        )
         .group_by(oncall_response_events::Column::Recipient)
         .into_model()
         .all(client)
@@ -1967,7 +2096,10 @@ pub async fn deliveries_by_person(
             .filter(nights)
             .select_only()
             .column_as(oncall_response_events::Column::Recipient, "who")
-            .column_as(oncall_response_events::Column::Id.count(), "count")
+            .column_as(
+                Expr::col(oncall_response_events::Column::ResponseId).count_distinct(),
+                "count",
+            )
             .group_by(oncall_response_events::Column::Recipient)
             .into_model()
             .all(client)
@@ -2178,10 +2310,18 @@ mod tests {
                 .insert(&db)
                 .await
                 .unwrap();
-            let restarted =
-                hand_over_in(&db, "default", id, None, Some("alice@example.com"), 2_000)
-                    .await
-                    .unwrap();
+            let restarted = hand_over_in(
+                &db,
+                "default",
+                id,
+                None,
+                Some("alice@example.com"),
+                None,
+                2_000,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             let stored = oncall_responses::Entity::find_by_id(id)
                 .one(&db)
                 .await
@@ -2229,6 +2369,7 @@ mod tests {
             incident_id: None,
             runbook_url: None,
             exhausted_at: None,
+            requested_by: None,
             updated_at: 1_000,
         }
     }
@@ -2292,6 +2433,7 @@ mod tests {
             channel: None,
             delivered: None,
             templates: None,
+            devices: None,
         }
     }
 
@@ -2329,6 +2471,27 @@ mod tests {
         assert_eq!(e.kind, ResponseEventKind::Delivery);
         assert_eq!(e.channel, None);
         assert!(!e.is_delivery_of(1, 0, "ana@o2.ai", Channel::Email));
+    }
+
+    /// A4-R14: an older build leaves out an entry whose kind a newer one added, such as id 14.
+    #[test]
+    fn test_an_unknown_event_kind_is_left_out() {
+        let mut m = event_model(ResponseEventKind::Note);
+        m.kind = 99;
+        assert!(to_event(m).is_none());
+    }
+
+    #[test]
+    fn test_a_stored_id_5_reads_as_push() {
+        let mut m = event_model(ResponseEventKind::Delivery);
+        m.recipient = Some("ana@o2.ai".into());
+        m.channel = Some(5);
+        m.delivered = Some(true);
+        assert!(
+            to_event(m)
+                .unwrap()
+                .is_delivery_of(1, 0, "ana@o2.ai", Channel::Push)
+        );
     }
 
     /// A row written before the ladder could restart belongs to the first
@@ -2404,6 +2567,139 @@ mod tests {
         assert_eq!(next.ladder_run, Some(2));
     }
 
+    /// A team handoff is not a human send: the requester's `use` never covered the new team.
+    #[tokio::test]
+    async fn test_a_team_handoff_drops_the_requester_and_a_person_handoff_keeps_it() {
+        let asked = oncall_responses::Model {
+            requested_by: Some("ana@o2.ai".into()),
+            ..model()
+        };
+        let db = table_with(asked.clone()).await;
+        hand_over_in(&db, "default", "resp_1", None, None, None, 5_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
+        hand_over_in(&db, "default", "resp_1", Some("team_1"), None, None, 6_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row_in(&db).await.requested_by.as_deref(), Some("ana@o2.ai"));
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 7_000)
+            .await
+            .unwrap()
+            .unwrap();
+        let moved = row_in(&db).await;
+        assert_eq!(moved.team_id.as_deref(), Some("team_2"));
+        assert_eq!(
+            moved.requested_by, None,
+            "pages after the handoff are system sends"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_handoff_read_before_a_team_handoff_does_not_restore_the_old_team() {
+        let asked = oncall_responses::Model {
+            requested_by: Some("ana@o2.ai".into()),
+            team_id: Some("team_1".into()),
+            ..model()
+        };
+        let db = table_with(asked.clone()).await;
+        let stale = find_in(&db, "default", "resp_1").await.unwrap().unwrap();
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
+            .await
+            .unwrap()
+            .unwrap();
+        let written = write_hand_over(&db, &stale, None, None, 7_000)
+            .await
+            .unwrap();
+        assert_eq!(written, 0, "a write from a stale revision is refused");
+        let after = hand_over_in(&db, "default", "resp_1", None, None, None, 7_000)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (after.team_id.as_deref(), after.requested_by.as_deref()),
+            (Some("team_2"), None),
+            "the person handoff retries from the moved record"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_person_handoff_checked_on_one_team_does_not_restart_another() {
+        let checked_on_team_1 = oncall_responses::Model {
+            team_id: Some("team_1".into()),
+            ..model()
+        };
+        let db = table_with(checked_on_team_1).await;
+        hand_over_in(&db, "default", "resp_1", Some("team_2"), None, None, 6_000)
+            .await
+            .unwrap()
+            .unwrap();
+        let moved = row_in(&db).await;
+        let refused = hand_over_on(&db, "default", "resp_1", "team_1", None, 7_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(refused.is_none(), "the recipient was checked on team_1");
+        assert_eq!(row_in(&db).await, moved, "team_2's run is left untouched");
+        let restarted = hand_over_on(&db, "default", "resp_1", "team_2", None, 7_000)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(restarted.team_id.as_deref(), Some("team_2"));
+        assert_eq!(restarted.ladder_anchor, Some(7_000));
+    }
+
+    /// A9-R5: a second hand-off with the first's `seen` is refused, and the first one stands.
+    #[tokio::test]
+    async fn test_a_second_hand_off_with_the_first_ones_seen_is_moved() {
+        let held = oncall_responses::Model {
+            state: ResponseState::Acknowledged.to_i32(),
+            acked_by: Some("ana@o2.ai".into()),
+            acked_at: Some(1_200),
+            ..model()
+        };
+        let seen = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN,
+            acked_by: Some("ANA@o2.ai".into()),
+        };
+        let now = HandoffSeen {
+            ladder_run: FIRST_LADDER_RUN + 1,
+            acked_by: None,
+        };
+        let db = table_with(held).await;
+        let first = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 5_000)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.current_run(), FIRST_LADDER_RUN + 1);
+        let moved = Moved {
+            seen: seen.clone(),
+            now: now.clone(),
+        };
+        let person = hand_over_on(&db, "default", "resp_1", "team_1", Some(&seen), 6_000)
+            .await
+            .unwrap();
+        assert_eq!(person, Err(moved.clone()), "person hand-off");
+        let team = hand_over_in(
+            &db,
+            "default",
+            "resp_1",
+            Some("team_2"),
+            None,
+            Some(&seen),
+            6_000,
+        )
+        .await
+        .unwrap();
+        assert_eq!(team, Err(moved), "team hand-off");
+        assert_eq!(row_in(&db).await, first, "the first hand-off stands");
+    }
+
     /// The firing prefix has to be `source#`, not a bare `source` - otherwise
     /// `al_ck` would match every firing of `al_ckt`.
     #[test]
@@ -2448,6 +2744,65 @@ mod tests {
         assert!(events[1].templates.is_empty());
         let json = serde_json::to_value(&events[1]).unwrap();
         assert!(json.get("templates").is_none());
+    }
+
+    /// A3 Q3: device answers survive the insert, the retry's collision update and the read.
+    #[tokio::test]
+    async fn test_a_push_delivery_keeps_its_device_answers() {
+        use config::meta::oncall::PushedDevice;
+        use sea_orm::{ConnectOptions, Database, Schema, sea_query::Index};
+
+        let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
+        opts.max_connections(1);
+        let db = Database::connect(opts).await.unwrap();
+        let backend = db.get_database_backend();
+        let stmt = Schema::new(backend).create_table_from_entity(oncall_response_events::Entity);
+        db.execute(backend.build(&stmt)).await.unwrap();
+        let delivery_key = Index::create()
+            .table(oncall_response_events::Entity)
+            .name("idx_oncall_response_events_delivery")
+            .col(oncall_response_events::Column::ResponseId)
+            .col(oncall_response_events::Column::LadderRun)
+            .col(oncall_response_events::Column::RungMicros)
+            .col(oncall_response_events::Column::Recipient)
+            .col(oncall_response_events::Column::Channel)
+            .unique()
+            .take();
+        db.execute(backend.build(&delivery_key)).await.unwrap();
+
+        let push = |at: i64, delivered: bool, status: &str| ResponseEvent {
+            devices: vec![PushedDevice {
+                registration_id: "d_1".into(),
+                device_name: "Pixel 8".into(),
+                status: status.into(),
+            }],
+            ..ResponseEvent::new(ResponseEventKind::Delivery, at, "o2-engine", "push")
+                .at_rung(0)
+                .in_run(1)
+                .delivered_to("ana@o2.ai", Channel::Push, delivered)
+        };
+        let failed = push(10, false, "unavailable");
+        let retried = push(20, true, "accepted");
+
+        add_event_in(&db, "resp_1", &failed).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![failed]);
+
+        add_event_in(&db, "resp_1", &retried).await.unwrap();
+        let events: Vec<ResponseEvent> = oncall_response_events::Entity::find()
+            .all(&db)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter_map(to_event)
+            .collect();
+        assert_eq!(events, vec![retried]);
     }
 
     /// Reachability judges each channel on its own, so SMS failures must not be
@@ -2503,6 +2858,64 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(health, expected);
+    }
+
+    /// A page sent on two channels, or repeated up the ladder, is still one page carried.
+    #[tokio::test]
+    async fn test_pages_carried_counts_pages_not_messages() {
+        use sea_orm::{Database, Schema};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let backend = db.get_database_backend();
+        let schema = Schema::new(backend);
+        for stmt in [
+            schema.create_table_from_entity(oncall_responses::Entity),
+            schema.create_table_from_entity(oncall_response_events::Entity),
+        ] {
+            db.execute(backend.build(&stmt)).await.unwrap();
+        }
+        for id in ["resp_1", "resp_2"] {
+            let mut row = model();
+            row.id = id.into();
+            oncall_responses::ActiveModel::from(row)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+
+        let rows = [
+            ("resp_1", "ana@o2.ai", Channel::Email, 1_500),
+            ("resp_1", "ana@o2.ai", Channel::Sms, 1_500),
+            ("resp_1", "ana@o2.ai", Channel::Email, 1_600),
+            ("resp_2", "ana@o2.ai", Channel::Email, 5_000),
+            ("resp_1", "bo@o2.ai", Channel::Email, 1_500),
+        ];
+        for (i, (response, who, channel, at)) in rows.into_iter().enumerate() {
+            let mut m = event_model(ResponseEventKind::Delivery);
+            m.id = format!("ev_{i}");
+            m.response_id = response.into();
+            m.recipient = Some(who.into());
+            m.channel = Some(channel.to_i32());
+            m.delivered = Some(true);
+            m.at = at;
+            oncall_response_events::ActiveModel::from(m)
+                .insert(&db)
+                .await
+                .unwrap();
+        }
+
+        let mut carried =
+            deliveries_by_person_in(&db, "default", "team_1", 0, 10_000, &[(0, 2_000)])
+                .await
+                .unwrap();
+        carried.sort();
+        assert_eq!(
+            carried,
+            vec![
+                ("ana@o2.ai".to_string(), 2, 1),
+                ("bo@o2.ai".to_string(), 1, 1),
+            ]
+        );
     }
 
     /// One in-memory table holding `row`, for the compare-and-swap tests.

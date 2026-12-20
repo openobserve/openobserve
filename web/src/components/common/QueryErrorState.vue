@@ -44,9 +44,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   │  20006 Data unavailable → Try wider range card                          │
   │  20007 Type mismatch    → Fix query card  + Ask AI                      │
   │  20008 Execute error    → Fix query card  + Ask AI                      │
-  │  20014 Protected stream → Open Alert Calibration card                   │
+  │  20014 Protected stream → Alert Calibration or AutoResolve Runs card    │
   │  10001 Server error     → (informational)                               │
-  │  0 / other              → (informational) + Ask AI (if aiEnabled)       │
+  │  0 / other              → (informational)                          │
   └─────────────────────────────────────────────────────────────────────────┘
 
   ┌─ Customisation ──────────────────────────────────────────────────────────┐
@@ -63,9 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :error-code="searchObj.data.errorCode"
       :error-msg="searchObj.data.errorMsg"
       :error-detail="searchObj.data.errorDetail"
-      :ai-enabled="isAiEnabled"
       size="hero"
-      @ask-ai="onAskAi"
       @fix-query="onFixQuery"
       @configure-resource="onConfigureStream"
       @widen-range="onWidenRange"
@@ -82,8 +80,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <QueryErrorState
       :error-msg="testResult.error"
       size="block"
-      :ai-enabled="isAiEnabled"
-      @ask-ai="onAskAi"
     />
 -->
 <template>
@@ -161,12 +157,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @click="emit('widen-range')"
           />
           <EmptyStateActionCard
-            v-else-if="errorCode === 20014 && calibrationEnabled"
+            v-else-if="protectedCard === 'calibration'"
             icon="open-in-new"
             :label="t('queryError.openCalibration')"
             :sublabel="t('queryError.openCalibrationDesc')"
             data-test="query-error-open-calibration-card"
             @click="openCalibration"
+          />
+          <EmptyStateActionCard
+            v-else-if="protectedCard === 'autoresolve'"
+            icon="open-in-new"
+            :label="t('queryError.openAutoResolveRuns')"
+            :sublabel="t('queryError.openAutoResolveRunsDesc')"
+            data-test="query-error-open-autoresolve-runs-card"
+            @click="openAutoResolveRuns"
           />
         </slot>
       </template>
@@ -193,41 +197,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ copied ? t("queryError.copied") : t("queryError.copyError") }}
         </OButton>
-        <OButton
-          v-if="aiEnabled && (isQueryError || errorCode === 0)"
-          variant="ghost"
-          size="sm"
-          class="group text-ai-accent! hover:shadow-ai-accent/35 dark:shadow-ai-accent/20 dark:hover:shadow-ai-accent/35 [background:var(--color-gradient-ai-subtle)]! [transition:background_0.3s_ease,box-shadow_0.3s_ease,color_0.3s_ease] hover:text-white! hover:shadow-md hover:[background:var(--color-gradient-ai)]! dark:text-white! dark:shadow-md dark:hover:shadow-md"
-          data-test="query-error-ask-ai-btn"
-          @click="emit('ask-ai')"
-        >
-          <template #icon-left>
-            <img
-              :src="aiIconSrc"
-              class="h-4 w-4 shrink-0 group-hover:brightness-0 group-hover:invert group-hover:[transition:filter_0.3s_ease]"
-              alt=""
-            />
-          </template>
-          {{ t("queryError.askAi") }}
-        </OButton>
+        <slot v-if="showAiDoor" name="ai-door" />
       </div>
     </div>
 
     <!-- AI button when there's nothing to show in the detail panel -->
-    <div
-      v-else-if="aiEnabled && (isQueryError || errorCode === 0)"
-      class="mt-2 flex justify-center"
-    >
-      <OButton
-        variant="ghost"
-        size="sm"
-        icon-left="bolt"
-        class="text-ai-accent! hover:shadow-ai-accent/35 dark:shadow-ai-accent/20 dark:hover:shadow-ai-accent/35 [background:var(--color-gradient-ai-subtle)]! [transition:background_0.3s_ease,box-shadow_0.3s_ease,color_0.3s_ease] hover:text-white! hover:shadow-md hover:[background:var(--color-gradient-ai)]! dark:text-white! dark:shadow-md dark:hover:shadow-md"
-        data-test="query-error-ask-ai-btn"
-        @click="emit('ask-ai')"
-      >
-        {{ t("queryError.askAi") }}
-      </OButton>
+    <div v-else-if="showAiDoor" class="mt-2 flex justify-center">
+      <slot name="ai-door" />
     </div>
 
     <!-- Caller-supplied extra content (below everything) -->
@@ -331,27 +307,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ copied ? t("queryError.copied") : t("queryError.copyError") }}
       </OButton>
-      <OButton
-        v-if="aiEnabled && (isQueryError || errorCode === 0)"
-        variant="ghost"
-        size="sm"
-        icon-left="bolt"
-        class="text-ai-accent! hover:shadow-ai-accent/35 dark:shadow-ai-accent/20 dark:hover:shadow-ai-accent/35 [background:var(--color-gradient-ai-subtle)]! [transition:background_0.3s_ease,box-shadow_0.3s_ease,color_0.3s_ease] hover:text-white! hover:shadow-md hover:[background:var(--color-gradient-ai)]! dark:text-white! dark:shadow-md dark:hover:shadow-md"
-        data-test="query-error-ask-ai-btn"
-        @click="emit('ask-ai')"
-      >
-        {{ t("queryError.askAi") }}
-      </OButton>
+      <slot v-if="showAiDoor" name="ai-door" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import { computed, ref } from "vue";
+import { computed, ref, useSlots } from "vue";
 import { useRouter } from "vue-router";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
-import { useAiIcon } from "@/composables/useAiIcon";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -371,8 +336,6 @@ const props = withDefaults(
     errorMsg?: string;
     /** Raw SQL parse position or DataFusion execution detail. */
     errorDetail?: string;
-    /** Show the "Ask AI" ghost button (enterprise + ai_enabled). */
-    aiEnabled?: boolean;
     /** Resource name (stream, metric) for the 20003 configure CTA. */
     resourceName?: string;
     /**
@@ -391,14 +354,12 @@ const props = withDefaults(
     /** The SQL the error was raised for, so the plain-language reading can name what is missing. */
     query?: string;
   }>(),
-  { size: "hero", aiEnabled: false },
+  { size: "hero" },
 );
 
 // ── Emits ──────────────────────────────────────────────────────────────────
 
 const emit = defineEmits<{
-  /** User clicked "Ask AI to fix my query". */
-  "ask-ai": [];
   /** User clicked "Fix the query" — parent should focus the editor. */
   "fix-query": [];
   /** User clicked "Configure resource" (FTS error 20003). */
@@ -424,7 +385,7 @@ const {
   explanation,
   illustration: codeIllustration,
   tone,
-  calibrationEnabled,
+  protectedCard,
   showDetail,
   copyErrorDetails,
 } = useQueryError({
@@ -434,6 +395,12 @@ const {
   query: () => props.query,
   streamName: () => props.resourceName,
 });
+
+const slots = useSlots();
+// The host's door gates itself, so only its presence matters here.
+const showAiDoor = computed(
+  () => !!slots["ai-door"] && (isQueryError.value || errorCode.value === 0),
+);
 
 // ── Resolved copy ──────────────────────────────────────────────────────────
 
@@ -454,6 +421,8 @@ const router = useRouter();
 const orgId = useOrgId();
 const openCalibration = () =>
   router.push({ name: "alertCalibrationRuns", query: { org_identifier: orgId.value } });
+const openAutoResolveRuns = () =>
+  router.push({ name: "autoresolve", query: { org_identifier: orgId.value, tab: "runs" } });
 
 // ── Copy feedback — show "Copied!" for 2 s after the user clicks ───────────
 
@@ -477,6 +446,4 @@ const slotProps = computed(() => ({
   isQueryError: isQueryError.value,
   emit,
 }));
-
-const { aiIconSrc } = useAiIcon();
 </script>

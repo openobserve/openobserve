@@ -16,6 +16,7 @@
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { createMemoryHistory, createRouter, type RouteRecordRaw } from "vue-router";
 import useRoutes from "./router";
+import { threadHost } from "@/composables/assistant/fullThreadRoute";
 import Login from "@/views/Login.vue";
 import store from "@/stores";
 import { routeGuard } from "@/utils/zincutils";
@@ -25,7 +26,15 @@ import { PA_ROUTES } from "@/utils/rum/productAnalyticsRoutes";
 import config from "@/aws-exports";
 import enLocale from "@/locales/languages/en-US.json";
 import i18n from "@/locales";
+import { ref } from "vue";
 import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
+
+const assistantGate = ref("available");
+
+vi.mock("@/composables/assistant", () => ({
+  useAssistantCapability: () => ({ gate: assistantGate }),
+}));
+vi.mock("@/views/AssistantView.vue", () => ({ default: { name: "AssistantView" } }));
 
 // Routes store an i18n KEY in `meta.titleKey` (src/router/index.ts translates it
 // per navigation), so assert the English copy the key still resolves to — a typo'd
@@ -60,6 +69,11 @@ vi.mock("@/utils/zincutils", () => ({
   useLocalTimezone: vi.fn(),
   invalidateLoginData: vi.fn(),
   getPath: vi.fn(() => "/"),
+}));
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast: vi.fn(),
 }));
 
 vi.mock("@/composables/security/useSecurityAccess", async (importOriginal) => ({
@@ -412,9 +426,7 @@ describe("useRoutes (router.ts)", () => {
       store.commit("setUserInfo", { email: "me@x.io" });
       writeEditorDraft(draftScope, { data: {} });
       const dispatch = vi.spyOn(store, "dispatch");
-      const aborted = vi.fn();
       const prompt = vi.fn();
-      window.addEventListener("o2:abort-ai-streams", aborted);
       window.addEventListener("beforeunload", prompt);
       const originalLocation = window.location;
       Object.defineProperty(window, "location", {
@@ -433,11 +445,9 @@ describe("useRoutes (router.ts)", () => {
       expect(dispatch).toHaveBeenCalledWith("logout");
       expect(dispatch).not.toHaveBeenCalledWith("logout", expect.anything());
       expect(readEditorDraft(draftScope)).not.toBeNull();
-      expect(aborted).toHaveBeenCalledTimes(1);
       expect(prompt).not.toHaveBeenCalled();
       expect(window.location.href).toBe("/login");
 
-      window.removeEventListener("o2:abort-ai-streams", aborted);
       window.removeEventListener("beforeunload", prompt);
       Object.defineProperty(window, "location", {
         configurable: true,
@@ -525,6 +535,19 @@ describe("useRoutes (router.ts)", () => {
       expect(callbackRoute.name).toBe("slackOAuthCallback");
       expect(callbackRoute.component).toBeDefined();
       expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting Slack");
+    });
+  });
+
+  describe("parentRoutes — AI toolset OAuth callback", () => {
+    it("exposes the toolset callback view with localized metadata", () => {
+      const { parentRoutes } = useRoutes();
+      const callbackRoute = parentRoutes.find(
+        (route: any) => route.path === "/ai/toolsets/oauth/callback",
+      );
+
+      expect(callbackRoute.name).toBe("aiToolsetOAuthCallback");
+      expect(callbackRoute.component).toBeDefined();
+      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting toolset");
     });
   });
 
@@ -1041,12 +1064,31 @@ describe("useRoutes (router.ts)", () => {
     const GATED = ["dbmDeadlocks", "dbmBlocking", "dbmTableHealth"] as const;
     const OPEN = ["dbmDatabases", "dbmQueries", "dbmSamples", "dbmActivity"] as const;
 
-    it.each(GATED)("sends %s to the upgrade screen on an OSS build", (name) => {
+    it.each(GATED)("sends %s to the not-found page on an OSS build", (name) => {
       config.isEnterprise = "false";
       const { homeChildRoutes } = useRoutes();
       const next = vi.fn();
       findRoute(homeChildRoutes, name).beforeEnter(
-        { query: { range: "360" }, fullPath: "/x" },
+        { path: "/x", query: { range: "360" }, fullPath: "/x" },
+        {},
+        next,
+      );
+      expect(next).toHaveBeenCalledWith({
+        name: "notFound",
+        params: { catchAll: ["x"] },
+        query: { range: "360" },
+        hash: undefined,
+        replace: true,
+      });
+    });
+
+    it.each(GATED)("sends %s to the locked page on a pure cloud build", (name) => {
+      config.isEnterprise = "false";
+      config.isCloud = "true";
+      const { homeChildRoutes } = useRoutes();
+      const next = vi.fn();
+      findRoute(homeChildRoutes, name).beforeEnter(
+        { path: "/x", query: {}, fullPath: "/x" },
         {},
         next,
       );
@@ -1072,14 +1114,11 @@ describe("useRoutes (router.ts)", () => {
       const { homeChildRoutes } = useRoutes();
       const next = vi.fn();
       findRoute(homeChildRoutes, "dbmDeadlocks").beforeEnter(
-        { query: {}, fullPath: "/x" },
+        { path: "/x", query: {}, fullPath: "/x" },
         {},
         next,
       );
-      expect(next).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "dbmInsights", org_identifier: undefined, redirect: "/x" },
-      });
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
     });
 
     /** The four OSS tabs must stay reachable — the gate is three routes, not the section. */
@@ -1113,6 +1152,23 @@ describe("useRoutes (router.ts)", () => {
       expect(findRoute(homeChildRoutes, "securityOverview")).toBeDefined();
       expect(findRoute(homeChildRoutes, "securityContent")).toBeDefined();
     });
+  });
+
+  describe("homeChildRoutes — Connected apps build gate", () => {
+    it.each([
+      ["false", "false", false],
+      ["true", "false", true],
+      ["false", "true", true],
+      ["true", "true", true],
+    ])(
+      "isEnterprise=%s isCloud=%s registers connectedApps: %s",
+      (enterprise, cloud, registered) => {
+        config.isEnterprise = enterprise;
+        config.isCloud = cloud;
+        const { homeChildRoutes } = useRoutes();
+        expect(findRoute(homeChildRoutes, "connectedApps") !== undefined).toBe(registered);
+      },
+    );
   });
 
   // =========================================================================
@@ -1551,7 +1607,7 @@ describe("useRoutes (router.ts)", () => {
       delete (window as any).store;
     });
 
-    it("should send addAnomalyDetection to the upgrade screen when not enterprise and not cloud", () => {
+    it("should send addAnomalyDetection to the not-found page when not enterprise and not cloud", () => {
       (window as any).store = {
         state: { zoConfig: { build_type: "enterprise" } },
       };
@@ -1563,13 +1619,14 @@ describe("useRoutes (router.ts)", () => {
       const route = findRoute(homeChildRoutes, "addAnomalyDetection");
 
       const mockNext = vi.fn();
-      const mockTo = { query: { org_identifier: "test_org" }, fullPath: "/x" };
+      const mockTo = {
+        path: "/x",
+        query: { org_identifier: "test_org" },
+        fullPath: "/x",
+      };
       route.beforeEnter(mockTo, {}, mockNext);
 
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "test_org", redirect: "/x" },
-      });
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
 
       delete (window as any).store;
     });
@@ -1639,7 +1696,7 @@ describe("useRoutes (router.ts)", () => {
       delete (window as any).store;
     });
 
-    it("should send editAnomalyDetection to the upgrade screen when not enterprise and not cloud", () => {
+    it("should send editAnomalyDetection to the not-found page when not enterprise and not cloud", () => {
       (window as any).store = {
         state: { zoConfig: { build_type: "enterprise" } },
       };
@@ -1651,13 +1708,14 @@ describe("useRoutes (router.ts)", () => {
       const route = findRoute(homeChildRoutes, "editAnomalyDetection");
 
       const mockNext = vi.fn();
-      const mockTo = { query: { org_identifier: "my_org" }, fullPath: "/x" };
+      const mockTo = {
+        path: "/x",
+        query: { org_identifier: "my_org" },
+        fullPath: "/x",
+      };
       route.beforeEnter(mockTo, {}, mockNext);
 
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "my_org", redirect: "/x" },
-      });
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
 
       delete (window as any).store;
     });
@@ -1966,6 +2024,113 @@ describe("useRoutes (router.ts)", () => {
       expect(route.path).toBe("/ai/public/:token");
       expect(route.meta.public).toBe(true);
       expect(route.props({ params: { token: "t2" } })).toEqual({ token: "t2", isPublic: true });
+    });
+  });
+
+  describe("assistant full view route", () => {
+    const resolveIn = (homeChildRoutes: any[], path: string) => {
+      const catchAll = homeChildRoutes.find((r: any) => r.path === "/:catchAll(.*)*");
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          {
+            path: "/",
+            component: { name: "Layout" },
+            children: homeChildRoutes.filter((r: any) => r !== catchAll),
+          },
+          catchAll,
+        ],
+      });
+      return router.resolve(path);
+    };
+
+    afterEach(() => {
+      assistantGate.value = "available";
+    });
+
+    it("redirects /assistant/:chatId? to the thread in Home's AI tab, keeping the query", () => {
+      const { homeChildRoutes } = useRoutes();
+      const route = findRoute(homeChildRoutes, "assistant");
+      expect(route.path).toBe("assistant/:chatId?");
+      expect(route.component).toBeUndefined();
+      expect(
+        route.redirect({
+          params: { chatId: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b" },
+          query: { org_identifier: "acme" },
+        }),
+      ).toEqual({
+        name: "home",
+        params: {},
+        query: {
+          org_identifier: "acme",
+          tab: "ai",
+          thread: "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+        },
+      });
+      expect(route.redirect({ params: {}, query: {} })).toEqual({
+        name: "home",
+        params: {},
+        query: { tab: "ai", thread: "" },
+      });
+    });
+
+    it("lands a pushed /assistant/:id on Home with ?tab=ai&thread=", async () => {
+      const { homeChildRoutes } = useRoutes();
+      const catchAll = homeChildRoutes.find((r: any) => r.path === "/:catchAll(.*)*");
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          {
+            path: "/",
+            component: { name: "Layout", render: () => null },
+            children: homeChildRoutes
+              .filter((r: any) => r !== catchAll)
+              .map((r: any) => ({ ...r, beforeEnter: undefined })),
+          },
+        ],
+      });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      await router.push({ name: "assistant", params: { chatId: "abc" }, query: { a: "1" } });
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("Discarded invalid param"));
+      warn.mockRestore();
+      expect(router.currentRoute.value.name).toBe("home");
+      expect(router.currentRoute.value.query).toEqual({ a: "1", tab: "ai", thread: "abc" });
+    });
+
+    it("leaves the /ai namespace and the share routes untouched", () => {
+      const { homeChildRoutes } = useRoutes();
+      expect(resolveIn(homeChildRoutes, "/ai/shared/t1").name).toBe("sharedChat");
+      const others = homeChildRoutes.filter(
+        (r: any) => r.name !== "assistant" && /^\/?assistant/.test(r.path ?? ""),
+      );
+      expect(others).toEqual([]);
+    });
+
+    it("opens an /assistant chat on the page that hosts its own thread, else on Home", () => {
+      const route: any = useRoutes().homeChildRoutes.find((r: any) => r.name === "assistant");
+      const to = { params: { chatId: "s1" }, query: { org_identifier: "default" } };
+      expect(route.redirect(to)).toEqual({
+        name: "home",
+        params: {},
+        query: { org_identifier: "default", tab: "ai", thread: "s1" },
+      });
+      threadHost.value = "autoInvestigate";
+      try {
+        expect(route.redirect(to)).toEqual({
+          name: "autoInvestigate",
+          params: {},
+          query: { org_identifier: "default", thread: "s1" },
+        });
+      } finally {
+        threadHost.value = "home";
+      }
+    });
+
+    it("registers /close-tab outside the layout, authenticated", () => {
+      const route = useRoutes().parentRoutes.find((r: any) => r.name === "closeTab");
+      expect(route.path).toBe("/close-tab");
+      expect(route.meta.public).toBeUndefined();
+      expect(enTitle(route.meta.titleKey)).toBe("You're signed in");
     });
   });
 
@@ -2377,11 +2542,38 @@ describe("useRoutes (router.ts)", () => {
       const { homeChildRoutes } = useRoutes();
       const route = findRoute(homeChildRoutes, "viewDashboard");
 
-      const mockTo = {};
+      const mockTo = { query: { dashboard: "d1", folder: "default" } };
       const mockFrom = {};
       const mockNext = vi.fn();
       route.beforeEnter(mockTo, mockFrom, mockNext);
-      expect(routeGuard).toHaveBeenCalledWith(mockTo, mockFrom, mockNext);
+      expect(routeGuard).toHaveBeenCalledWith(mockTo, mockFrom, expect.any(Function));
+      expect(mockNext).toHaveBeenCalledWith(undefined);
+    });
+
+    it("sends a dashboard link without a folder to the dashboard list, with an error", async () => {
+      const { routeGuard } = await import("@/utils/zincutils");
+      const { toast } = await import("@/lib/feedback/Toast/useToast");
+      vi.mocked(routeGuard).mockClear();
+      const { homeChildRoutes } = useRoutes();
+      const route = findRoute(homeChildRoutes, "viewDashboard");
+      const next = vi.fn();
+
+      route.beforeEnter(
+        { query: { org_identifier: "acme", dashboard: "d1", tab: "default" } },
+        {},
+        next,
+      );
+
+      expect(next).toHaveBeenCalledWith({
+        path: "/dashboards",
+        query: { org_identifier: "acme", folder: "default" },
+        replace: true,
+      });
+      expect(routeGuard).toHaveBeenCalledTimes(1);
+      expect(toast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Failed to load dashboard. Redirecting to dashboard list.",
+      });
     });
 
     it("sends a playlist link on the dashboard view to the TV player", async () => {
@@ -2412,7 +2604,18 @@ describe("useRoutes (router.ts)", () => {
       const to = { query: { dashboard: "d1", playlist: "d1,d2", tvpage: "1", kiosk: "true" } };
       const next = vi.fn();
       route.beforeEnter(to, {}, next);
-      expect(routeGuard).toHaveBeenCalledWith(to, {}, next);
+      expect(routeGuard).toHaveBeenCalledWith(to, {}, expect.any(Function));
+      expect(next).toHaveBeenCalledWith(undefined);
+    });
+
+    it("leaves a paywall or other route-guard redirect of a folderless link as it is", async () => {
+      const { routeGuard } = await import("@/utils/zincutils");
+      vi.mocked(routeGuard).mockImplementationOnce((_to, _from, next) => next({ name: "plans" }));
+      const { homeChildRoutes } = useRoutes();
+      const route = findRoute(homeChildRoutes, "viewDashboard");
+      const next = vi.fn();
+      route.beforeEnter({ query: { dashboard: "d1" } }, {}, next);
+      expect(next).toHaveBeenCalledExactlyOnceWith({ name: "plans" });
     });
 
     it("registers the TV playlist route behind the route guard", async () => {
@@ -2541,7 +2744,7 @@ describe("useRoutes (router.ts)", () => {
   // 23. Edge cases
   // =========================================================================
   describe("Edge Cases", () => {
-    it("should have exactly these 10 parentRoutes, the anonymous public pages included", () => {
+    it("should have exactly these 14 parentRoutes, the anonymous public pages included", () => {
       const { parentRoutes } = useRoutes();
       expect(parentRoutes.map((r: any) => r.path)).toEqual([
         "/login",
@@ -2549,10 +2752,14 @@ describe("useRoutes (router.ts)", () => {
         "/logout",
         "/cb",
         "/ai/public/:token",
+        "/close-tab",
         "/slack/oauth/callback",
+        "/ai/toolsets/oauth/callback",
         "/slack/link",
         "/slack/link/callback",
         "/slack/connect/callback",
+        "/oauth/consent",
+        "/oauth/error",
         "/public/dashboards/:slug",
       ]);
     });
@@ -2574,14 +2781,21 @@ describe("useRoutes (router.ts)", () => {
       });
     });
 
-    it("should return more homeChildRoutes when isCloud is 'false' (reports injected)", () => {
+    it("should add only the report routes when isCloud is 'false'", () => {
+      // Enterprise on both sides, so routes gated on enterprise-or-cloud do not count.
+      config.isEnterprise = "true";
       config.isCloud = "false";
-      const { homeChildRoutes: nonCloudRoutes } = useRoutes();
+      const nonCloud = useRoutes().homeChildRoutes.map((r: any) => r.name);
 
       config.isCloud = "true";
-      const { homeChildRoutes: cloudRoutes } = useRoutes();
+      const cloud = useRoutes().homeChildRoutes.map((r: any) => r.name);
 
-      expect(nonCloudRoutes.length).toBe(cloudRoutes.length + 3);
+      expect(nonCloud.filter((name: string) => !cloud.includes(name))).toEqual([
+        "reports",
+        "reportDetail",
+        "createReport",
+      ]);
+      expect(cloud.filter((name: string) => !nonCloud.includes(name))).toEqual([]);
     });
 
     /**
@@ -2789,7 +3003,7 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
-  describe("enterprise-only pages land on the upgrade screen on OSS", () => {
+  describe("enterprise-only pages land on the not-found page on OSS", () => {
     const GATED: Array<[string, string]> = [
       ["searchJobInspector", "searchInspector"],
       ["pipelineBackfill", "pipelineBackfill"],
@@ -2811,7 +3025,11 @@ describe("useRoutes (router.ts)", () => {
       ["dbmTableHealth", "dbmInsights"],
       ["sharedChat", "aiAssistant"],
     ];
-    const to = { query: { org_identifier: "acme" }, fullPath: "/x?org_identifier=acme" };
+    const to = {
+      path: "/x",
+      query: { org_identifier: "acme" },
+      fullPath: "/x?org_identifier=acme",
+    };
 
     const enter = (route: any) => {
       const next = vi.fn();
@@ -2819,13 +3037,16 @@ describe("useRoutes (router.ts)", () => {
       return next;
     };
 
-    it.each(GATED)("sends %s to the locked screen for %s on OSS", (name, feature) => {
+    it.each(GATED)("sends %s to the not-found page for %s on OSS", (name) => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const next = enter(findRoute(useRoutes().homeChildRoutes, name));
       expect(next).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature, org_identifier: "acme", redirect: to.fullPath },
+        name: "notFound",
+        params: { catchAll: ["x"] },
+        query: { org_identifier: "acme" },
+        hash: undefined,
+        replace: true,
       });
     });
 
@@ -3335,5 +3556,35 @@ describe("useRoutes lazy loading", () => {
         if (route.children) walk(route.children);
       });
     walk([...parentRoutes, ...homeChildRoutes]);
+  });
+
+  it("loads the sign-in page only when a sign-in route opens", async () => {
+    const { parentRoutes } = useRoutes();
+    for (const path of ["/login", "/cb", "/logout"]) {
+      const component = parentRoutes.find((r: any) => r.path === path).component;
+      expect(typeof component, path).toBe("function");
+      expect((await component()).default, path).toBe(Login);
+    }
+  });
+
+  it("hands a failed sign-in page chunk to the router error handler", async () => {
+    const login = useRoutes().parentRoutes.find((r: any) => r.path === "/login");
+    vi.doMock("@/views/Login.vue", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    try {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }, login],
+      });
+      const onError = vi.fn();
+      router.onError(onError);
+      await router.push("/");
+      await router.push("/login").catch(() => {});
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.path).toBe("/");
+    } finally {
+      vi.doMock("@/views/Login.vue", () => ({ default: Login }));
+    }
   });
 });

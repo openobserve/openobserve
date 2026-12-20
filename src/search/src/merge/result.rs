@@ -55,7 +55,7 @@ pub enum MergedFile {
         data_path: tempfile::TempPath,
         meta: FileMeta,
     },
-    /// Closed-hour output whose schema cannot be indexed.
+    /// Closed-hour output whose schema or series identities cannot be indexed.
     MetricsIndexedNoIndex {
         data_path: tempfile::TempPath,
         meta: FileMeta,

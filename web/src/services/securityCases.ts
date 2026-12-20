@@ -25,14 +25,33 @@ export interface CaseRef {
   severity: string;
 }
 
+/** The server fills an absent field with its default, so a save sends back every field it read. */
 export interface CaseSettings {
-  /** Days without a firing before a case closes on its own; 0 never closes one. */
+  /** Superseded by `auto_close_low_priority_days`; sent back unchanged. */
   auto_close_days: number;
-  /** Minutes in which firings on one host or user join one case; 0 opens one case per detection. */
+  /** Days without an alert before an unowned P3/P4 case closes on its own; 0 never closes one. */
+  auto_close_low_priority_days?: number;
+  /** Superseded by each detection's span; sent back unchanged. */
   group_window_minutes: number;
-  /** P3/P4 firings join one case per detection; absent means true. */
-  roll_up_low_priority?: boolean;
+  /** Hours without an alert before Last seen reads "No new alerts"; display only. */
+  quiet_after_hours?: number;
+  /** Entity cases one detection opens per hour before the rest join one case; 0 is off. */
+  overflow_cases_per_hour?: number;
+  /** Evaluations an entity fires in before it gets its own case; 0 never splits one out. */
+  promote_after_evaluations?: number;
+  /** Hours those evaluations must span, so one burst never splits an entity out. */
+  promote_after_hours?: number;
 }
+
+/** What an escalation did: the incident the case is linked to, and whether it was just opened. */
+export interface EscalateResult {
+  incident_id: string;
+  created: boolean;
+}
+
+/** An open incident to link, or `null` to open one; title and severity apply only to a new incident. */
+export type EscalateRequest =
+  { incident_id: string } | { incident_id: null; title?: string; severity?: CasePriority };
 
 export interface PromoteFiring {
   alert_id: string;
@@ -81,6 +100,8 @@ export interface CaseSearchFilters {
   /** Assignee email, or `none` for unassigned cases. */
   assignee?: string;
   q?: string;
+  /** Only cases whose AutoResolve response waits for a person. */
+  response?: "needs_approval";
 }
 
 export interface CaseSearchParams extends CaseSearchFilters {
@@ -106,6 +127,8 @@ export interface CaseRow extends Incident {
   detections?: number;
   /** When another detection last joined the case while someone worked it, in microseconds. */
   last_detection_at?: number | null;
+  /** Its AutoResolve response waits for approval, runs, or its newest run failed; absent without one. */
+  response?: "needs_approval" | "running" | "failed" | null;
 }
 
 /** A detection with cases matching the current filters, and how many. */
@@ -188,7 +211,7 @@ export function searchQueryOf(params: CaseSearchParams): Record<string, string |
   if (params.status?.length) out.status = params.status.join(",");
   if (params.priority?.length) out.priority = params.priority.join(",");
   if (params.alert_id?.length) out.alert_id = params.alert_id.join(",");
-  for (const key of ["entity", "assignee", "q"] as const) {
+  for (const key of ["entity", "assignee", "q", "response"] as const) {
     const value = params[key]?.trim();
     if (value) out[key] = value;
   }
@@ -248,6 +271,12 @@ const securityCases = {
   getSettings: (org: string) => http().get<CaseSettings>(`/api/${org}/security/cases/settings`),
   updateSettings: (org: string, settings: CaseSettings) =>
     http().put<CaseSettings>(`/api/${org}/security/cases/settings`, settings),
+  escalate: (org: string, caseId: string, body: EscalateRequest) =>
+    http().post<EscalateResult>(
+      `/api/${org}/security/cases/${encodeURIComponent(caseId)}/escalate`,
+      body,
+      { skipAccessToast: true },
+    ),
 };
 
 export default securityCases;

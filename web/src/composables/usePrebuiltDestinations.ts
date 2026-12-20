@@ -367,6 +367,8 @@ export function usePrebuiltDestinations() {
       alert_trigger_time: String(now),
       alert_trigger_time_millis: String(now / 1000),
       alert_trigger_time_seconds: String(Math.floor(now / 1000 / 1000)),
+      // Slack's named red, so a test send shows a firing bar without a UI hex literal.
+      status_color: "danger",
     };
 
     // Override with actual credentials if provided
@@ -475,7 +477,6 @@ export function usePrebuiltDestinations() {
           success: testResult.data.success || false,
           timestamp: Date.now(),
           error: testResult.data.error,
-          responseBody: testResult.data.responseBody,
           genericSample: !template,
         };
         return publishTestResult(requestVersion, result);
@@ -497,7 +498,6 @@ export function usePrebuiltDestinations() {
         timestamp: Date.now(),
         error: testResult.data.error,
         statusCode: testResult.data.statusCode,
-        responseBody: testResult.data.responseBody,
         genericSample: !template,
       };
       return publishTestResult(requestVersion, result);
@@ -602,7 +602,6 @@ export function usePrebuiltDestinations() {
         timestamp: Date.now(),
         error: testResult.data.error,
         statusCode: testResult.data.statusCode,
-        responseBody: testResult.data.responseBody,
       };
       return publishTestResult(requestVersion, result);
     } catch (error: unknown) {

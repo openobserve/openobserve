@@ -190,18 +190,30 @@ export class StreamsPage {
         await searchInput.waitFor({ state: 'visible', timeout: 30000 });
         await searchInput.click();
         await searchInput.fill(streamName);
-        await this.waitForUI(3000);
+        // The list may be served from the query cache with no request, so gate on the rendered rows instead.
+        const table = this.page.locator('[data-test="log-stream-table"]');
+        await expect(table.locator(`[data-test^="log-stream-name-cell-"]:not([data-test*="${streamName}" i])`))
+            .toHaveCount(0, { timeout: 30000 });
+        await expect(table.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 30000 });
     }
 
     async verifyStreamNameVisibility(streamName) {
         await expect(this.page.locator(`[data-test="log-stream-name-cell-${streamName}"]`)).toBeVisible();
     }
 
-    async exploreStream() {
-        const exploreBtn = this.page.locator('[data-test="log-stream-table"] [data-test="log-stream-explore-btn"]').first();
+    async exploreStream(streamName) {
+        const table = this.page.locator('[data-test="log-stream-table"]');
+        const row = streamName
+            ? table.locator('tr[data-test^="o2-table-row-"]', {
+                has: this.page.locator(`[data-test="log-stream-name-cell-${streamName}"]`),
+            })
+            : table;
+        const exploreBtn = row.locator('[data-test="log-stream-explore-btn"]').first();
         await expect(exploreBtn).toBeVisible();
-        await exploreBtn.click({ force: true });
-        await this.waitForUI(1000);
+        // Row actions go inert while the table reloads, so a click then is silently dropped.
+        await expect(table.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 30000 });
+        await exploreBtn.click();
+        await this.page.waitForURL(/\/web\/logs\?/, { timeout: 30000 });
     }
 
     async verifyStreamExploration() {
@@ -1243,6 +1255,69 @@ export class StreamsPage {
         const info = this.page.locator('[data-test="log-stream-table"] [data-test="o2-table-pagination-info"]');
         await expect(info).toBeVisible({ timeout });
         await expect(info).toHaveText(pattern);
+    }
+
+    /** Answers the org summary with `totalRecords` events, since stream stats are computed only every 600 s. */
+    async mockOrgSummaryEventCount(totalRecords) {
+        await this.page.route(/\/api\/[^/]+\/summary(\?.*)?$/, async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => ({}));
+            await route.fulfill({
+                response,
+                json: { ...body, streams: { ...(body.streams || {}), num_streams: 1, total_records: totalRecords } },
+            });
+        });
+    }
+
+    async mockStreamDocTimes(streamName, docTimeMinUs, docTimeMaxUs) {
+        await this.page.route(new RegExp(`/api/[^/]+/streams/${streamName}/schema(\\?.*)?$`), async (route) => {
+            if (route.request().method() !== 'GET') return route.continue();
+            const response = await route.fetch();
+            const body = await response.json().catch(() => ({}));
+            await route.fulfill({
+                response,
+                json: { ...body, stats: { ...(body.stats || {}), doc_time_min: docTimeMinUs, doc_time_max: docTimeMaxUs } },
+            });
+        });
+    }
+
+    summaryEventsTile() {
+        return this.page.locator('[data-test="log-stream-summary-events"]');
+    }
+
+    async openStreamDetailDrawer(streamName) {
+        const row = this.page.locator('[data-test="log-stream-table"] tbody tr').filter({
+            has: this.page.locator(`[data-test="log-stream-name-cell-${streamName}"]`),
+        });
+        await row.locator('[data-test="log-stream-schema-btn"]').click();
+        await expect(this.page.locator('[data-test="schema-title-text"]')).toHaveText(streamName, { timeout: 15000 });
+    }
+
+    async openStreamDetailTab(tabDataTest) {
+        const tab = this.page.locator(`[data-test="schema-drawer"] [data-test="${tabDataTest}"]`);
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 10000 });
+    }
+
+    /** The footer must sit fully inside the viewport, not below the fold of the drawer. */
+    async expectStreamDetailFooterInViewport() {
+        for (const button of ['schema-cancel-button', 'schema-update-settings-button']) {
+            await expect(this.page.locator(`[data-test="schema-drawer"] [data-test="${button}"]`)).toBeInViewport({ ratio: 1 });
+        }
+    }
+
+    async expectStreamDetailFooterInViewportOnEveryTab() {
+        for (const tab of ['schema-settings-tab', 'schema-extended-retention-tab', 'schema-configuration-tab']) {
+            await this.openStreamDetailTab(tab);
+            await this.expectStreamDetailFooterInViewport();
+        }
+    }
+
+    async getStreamDetailTimeRange() {
+        const range = this.page.locator('[data-test="schema-drawer"] div:has(> span:text-is("→"))').first();
+        await expect(range).toBeVisible({ timeout: 15000 });
+        return (await range.innerText()).replace(/\s+/g, ' ').trim();
     }
 
 }

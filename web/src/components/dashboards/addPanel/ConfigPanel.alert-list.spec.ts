@@ -68,6 +68,8 @@ import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { QueryClient, VueQueryPlugin } from "@tanstack/vue-query";
+import { queryClient as appQueryClient } from "@/composables/query/queryClient";
+import { folderKeys } from "@/services/common.querykeys";
 
 const makePanel = (type: string, config: Record<string, unknown> = {}) =>
   reactive<any>({
@@ -220,6 +222,111 @@ describe("ConfigPanel alert list settings", { timeout: 30_000 }, () => {
     expect(panel.data.config.alert_list_sort).toBe("name");
     await emitFrom("OSelect", "dashboard-config-alert_list_sort", "__default__");
     expect("alert_list_sort" in panel.data.config).toBe(false);
+  });
+
+  it("alert list: the time sort is named after the column it orders", async () => {
+    await mountPanel("alert-list");
+    const sort = wrapper!
+      .findAllComponents({ name: "OSelect" })
+      .find(
+        (component: any) =>
+          component.attributes("data-test") === "dashboard-config-alert_list_sort",
+      )!;
+    const time = sort.props("options").find((option: any) => option.value === "time");
+    expect(time.label).toBe("Last satisfied");
+    expect(String(i18n.global.t("alerts.lastSatisfied")).toLowerCase()).toMatch(/^last satisfied/);
+  });
+
+  it("alert list: Maximum alerts shows the range error inline", async () => {
+    await mountPanel("alert-list");
+    const max = () =>
+      wrapper!
+        .findAllComponents({ name: "OInput" })
+        .find(
+          (component: any) =>
+            component.attributes("data-test") === "dashboard-config-alert_list_max",
+        )!;
+    for (const bad of ["0", "5000"]) {
+      await emitFrom("OInput", "dashboard-config-alert_list_max", bad);
+      expect(max().props("error"), bad).toBe(true);
+      expect(max().props("errorMessage"), bad).toBe("Maximum alerts must be between 1 and 1000");
+    }
+    await emitFrom("OInput", "dashboard-config-alert_list_max", "5");
+    expect(max().props("error")).toBe(false);
+  });
+
+  describe("a folder that no longer exists", () => {
+    const deletedId = "7533047830731030528";
+    const folderSelect = () =>
+      wrapper!
+        .findAllComponents({ name: "OSelect" })
+        .find(
+          (component: any) =>
+            component.attributes("data-test") === "dashboard-config-alert_list_folder",
+        )!;
+    const missingOption = () =>
+      folderSelect()
+        .props("options")
+        .find((option: any) => option.value === deletedId);
+
+    it("alert list: a folder missing from the list is named unavailable, not shown bare", async () => {
+      await mountPanel("alert-list", { alert_list_folder: deletedId });
+      expect(missingOption()?.label).toBe(`Unavailable folder (${deletedId})`);
+      expect(isShown("dashboard-config-alert_list_folder-missing")).toBe(true);
+    });
+
+    it("alert list: an existing folder gets no warning", async () => {
+      await mountPanel("alert-list", { alert_list_folder: "payments" });
+      expect(missingOption()).toBeUndefined();
+      expect(has("dashboard-config-alert_list_folder-missing")).toBe(false);
+    });
+
+    it("alert list: asks once more before trusting a cached list that lacks the folder", async () => {
+      const common = (await import("@/services/common")).default;
+      const listFolders = vi.mocked(common.list_Folders);
+      listFolders.mockClear();
+      listFolders.mockImplementation(
+        async (_org: string, type: string) =>
+          ({
+            data: {
+              list: [
+                {
+                  name: type === "alerts" ? "Fresh" : "Board",
+                  folderId: deletedId,
+                  description: "",
+                },
+              ],
+            },
+          }) as any,
+      );
+      // setupTests installs the app's client, so that is the cache the sidebar reads.
+      appQueryClient.setQueryData(
+        folderKeys.optional("test-org", "alerts"),
+        { folders: [{ name: "Payments", folderId: "payments" }], forbidden: false },
+        { updatedAt: Date.now() - 60_000 },
+      );
+      try {
+        await mountPanel("alert-list", { alert_list_folder: deletedId });
+        expect(listFolders.mock.calls.filter(([, type]) => type === "alerts")).toHaveLength(1);
+        expect(String(missingOption()?.label)).toBe("Fresh");
+        expect(has("dashboard-config-alert_list_folder-missing")).toBe(false);
+      } finally {
+        listFolders.mockImplementation(
+          async () =>
+            ({
+              data: { list: [{ name: "Payments", folderId: "payments", description: "" }] },
+            }) as any,
+        );
+      }
+    });
+
+    it("alert list: a user who may not list folders is not told the folder is gone", async () => {
+      const common = (await import("@/services/common")).default;
+      vi.mocked(common.list_Folders).mockRejectedValueOnce({ response: { status: 403 } });
+      await mountPanel("alert-list", { alert_list_folder: deletedId });
+      expect(missingOption()).toBeUndefined();
+      expect(has("dashboard-config-alert_list_folder-missing")).toBe(false);
+    });
   });
 
   it("other charts show none of the alert list controls", async () => {

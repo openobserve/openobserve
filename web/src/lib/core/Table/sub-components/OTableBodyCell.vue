@@ -11,7 +11,11 @@ import {
   computed,
   inject,
   nextTick,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  provide,
   ref,
   useSlots,
   watch,
@@ -21,11 +25,18 @@ import { useSanitizedHtml } from "../composables/useSanitizedHtml";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import { OTableTreeContextKey } from "../composables/useTableTree";
-import { OTableCellActionsKey, OTableOverflowTooltipKey, OTableStaleKey } from "../OTable.types";
+import {
+  OTableCellActionsKey,
+  OTableFocusToolbarKey,
+  OTableOverflowTooltipKey,
+  OTableStaleKey,
+  OTableToolbarOwnerKey,
+} from "../OTable.types";
 import { injectContextMenuRootContext } from "reka-ui";
 import { PIVOT_TABLE_TOTAL_COLUMN_WIDTH } from "@/utils/dashboard/constants";
 import { copyToClipboard } from "@/utils/clipboard";
 import { useI18nTyped } from "@/types/i18n";
+import { LAYER_ROOT_ATTR } from "@/lib/overlay/Drawer/drawerInset";
 
 const slots = useSlots();
 
@@ -68,6 +79,8 @@ const props = defineProps<{
   /** Pivot row-field cell merge: hide the cell's content / inner border so a
    *  group of equal row-field values reads as one merged cell. */
   pivotMerge?: { hideContent: boolean; hideBorder: boolean } | null;
+  /** Opt-in: the hover toolbar also opens on focus, with a roving tab stop and a touch kebab. */
+  focusToolbar?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -119,9 +132,13 @@ const pinnedBgClass = computed(() => {
   ];
 });
 
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+
 const pinOffset = computed(() => {
   if (!isPinned.value) return 0;
-  if (isPinned.value === "left") return props.cell.column.getStart?.("left") ?? 0;
+  if (isPinned.value === "left") {
+    return (props.cell.column.getStart?.("left") ?? 0) + (leftGutter?.value ?? 0);
+  }
   if (isPinned.value === "right") return props.cell.column.getAfter?.("right") ?? 0;
   return 0;
 });
@@ -327,7 +344,19 @@ function handleContextMenu(event: MouseEvent) {
 // keyed by `cell.id` (already `${row.id}_${column.id}`).
 const hasCellActions = computed(() => !!slots["cell-hover-actions"]);
 const cellActionsCtx = inject(OTableCellActionsKey, null);
-const isCellActionActive = computed(() => cellActionsCtx?.activeCellKey.value === props.cell.id);
+// KeepAlive moves the cell off-page but leaves its <body> teleport behind, and no mouseleave fires.
+const cellDeactivated = ref(false);
+onDeactivated(() => {
+  cellDeactivated.value = true;
+  cancelCellActionsOpen();
+  if (cellActionsCtx?.activeCellKey.value === props.cell.id) cellActionsCtx.setActiveCell(null);
+});
+onActivated(() => {
+  cellDeactivated.value = false;
+});
+const isCellActionActive = computed(
+  () => !cellDeactivated.value && cellActionsCtx?.activeCellKey.value === props.cell.id,
+);
 
 // Anchored to the cell's top edge (not the pointer) with an arrow pointing back at
 // the row, so the toolbar can't be read as belonging to the row it is drawn over.
@@ -340,11 +369,19 @@ const cellActionsBelow = ref(false);
 const cellActionsPointerX = ref(0);
 const cellActionsArrowX = ref(0);
 
+const cellActionsBeside = ref(false);
+// Beside the cell only for a keyboard-opened toolbar; a pointer gets the tooltip above the cell with its arrow.
+let openedByKeyboard = false;
+
 const cellActionsStyle = computed(() => ({
   // px because these are viewport coordinates read off getBoundingClientRect.
   left: `${cellActionsX.value}px`,
   top: `${cellActionsY.value}px`,
-  transform: cellActionsBelow.value ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+  transform: cellActionsBeside.value
+    ? "translate(0, -50%)"
+    : cellActionsBelow.value
+      ? "translate(-50%, 0)"
+      : "translate(-50%, -100%)",
 }));
 
 // Clip the rotated square to the half outside the bar plus a ~1.5px sliver that hides
@@ -359,16 +396,39 @@ const cellActionsArrowClass = computed(() =>
 // after the bar is clamped to the window.
 const cellActionsArrowStyle = computed(() => ({ left: `${cellActionsArrowX.value}px` }));
 
+// Long enough that cells passing under the pointer during a scroll do not flash the bar.
+const CELL_ACTIONS_DELAY_MS = 150;
+let cellActionsTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelCellActionsOpen() {
+  if (cellActionsTimer) clearTimeout(cellActionsTimer);
+  cellActionsTimer = null;
+}
+onBeforeUnmount(cancelCellActionsOpen);
 function onCellActionsEnter(event: MouseEvent) {
   if (!hasCellActions.value) return;
+  // Back from the open bar: keep it, or its pending close would fire before a delayed open.
+  if (isCellActionActive.value) {
+    cellActionsCtx?.setActiveCell(props.cell.id);
+    return;
+  }
+  cancelCellActionsOpen();
+  cellActionsTimer = setTimeout(() => openCellActions(event), CELL_ACTIONS_DELAY_MS);
+}
+function openCellActions(event: MouseEvent) {
+  cellActionsTimer = null;
   cellActionsPointerX.value = event.clientX ?? 0;
   cellActionsX.value = cellActionsPointerX.value;
   // Pre-placed so the toolbar doesn't flash at the window origin before measurement.
   cellActionsY.value = cellEl.value?.getBoundingClientRect().top ?? event.clientY ?? 0;
   cellActionsBelow.value = false;
+  openedByKeyboard = false;
+  cellActionsBeside.value = false;
   cellActionsCtx?.setActiveCell(props.cell.id);
 }
 function onCellActionsLeave() {
+  cancelCellActionsOpen();
+  // Keyboard focus inside the cell or its toolbar keeps it open when the pointer drifts away.
+  if (focusToolbarOn.value && focusWithin(document.activeElement)) return;
   if (hasCellActions.value) cellActionsCtx?.setActiveCell(null);
 }
 
@@ -412,6 +472,7 @@ const hasCellActionsContent = computed(() => {
       column: props.cell.column.columnDef,
       value: rawValue.value,
       active: true,
+      close: closeCellActions,
     }),
   );
 });
@@ -427,6 +488,12 @@ function cellActionsSide(): TooltipSide | null {
 // Fixed coordinates don't follow a scrolling row, so drop the toolbar instead of
 // letting it hang over unrelated content.
 function onScrollDismiss() {
+  // Arrow keys scroll the focused cell into view; the toolbar follows it instead of vanishing.
+  if (focusToolbarOn.value && focusWithin(document.activeElement)) {
+    anchorToCell();
+    void placeCellActions();
+    return;
+  }
   cellActionsCtx?.setActiveCell(null);
 }
 
@@ -436,14 +503,30 @@ watch(isCellActionActive, async (active) => {
     return;
   }
   window.addEventListener("scroll", onScrollDismiss, { capture: true, passive: true });
+  await placeCellActions();
+});
+
+async function placeCellActions() {
   await nextTick();
+  placeCellActionsNow();
+}
+
+function placeCellActionsNow() {
   const bar = cellActionsEl.value?.getBoundingClientRect();
   const cellRect = cellEl.value?.getBoundingClientRect();
   if (!bar || !cellRect) return;
+  cellActionsBeside.value = focusToolbarOn.value && openedByKeyboard;
+  if (cellActionsBeside.value) return placeCellActionsBeside(bar, cellRect);
   // The sticky header, not the window edge, is the ceiling: flip below rather than cover it.
   const headerBottom =
     cellEl.value?.closest("table")?.querySelector("thead")?.getBoundingClientRect().bottom ?? 0;
-  cellActionsBelow.value = cellRect.top - bar.height < Math.max(headerBottom, 0);
+  const noRoomAbove = cellRect.top - bar.height < Math.max(headerBottom, 0);
+  if (noRoomAbove && cellActionsCtx?.inRow.value) {
+    cellActionsBeside.value = true;
+    cellActionsBelow.value = false;
+    return placeCellActionsBeside(bar, cellRect);
+  }
+  cellActionsBelow.value = noRoomAbove;
   cellActionsY.value = cellActionsBelow.value ? cellRect.bottom : cellRect.top;
   const half = bar.width / 2;
   cellActionsX.value = Math.min(
@@ -455,9 +538,195 @@ watch(isCellActionActive, async (active) => {
     Math.max(cellActionsPointerX.value - (cellActionsX.value - half), 10),
     Math.max(bar.width - 10, 10),
   );
-});
+}
+
+function placeCellActionsBeside(bar: DOMRect, cellRect: DOMRect) {
+  cellActionsY.value = cellRect.top + cellRect.height / 2;
+  // A wide cell holds the bar at its own end, so the next cell's value stays readable.
+  const inside = cellRect.width >= bar.width * 2;
+  const x =
+    !inside && cellRect.right + bar.width <= window.innerWidth
+      ? cellRect.right
+      : cellRect.right - bar.width;
+  cellActionsX.value = Math.min(Math.max(x, 0), Math.max(window.innerWidth - bar.width, 0));
+}
+
+// The slot's `close`: an action that takes the user elsewhere drops the toolbar, like Escape does.
+function closeCellActions() {
+  if (focusToolbarOn.value && focusWithin(document.activeElement)) focusCell(false);
+  cellActionsCtx?.setActiveCell(null);
+}
 
 onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true));
+
+// Slot content such as the AI buttons renders after the first measure, widening the bar.
+let cellActionsObserver: ResizeObserver | null = null;
+watch(cellActionsEl, (el) => {
+  cellActionsObserver?.disconnect();
+  cellActionsObserver = null;
+  if (!el || typeof ResizeObserver === "undefined") return;
+  cellActionsObserver = new ResizeObserver(() => placeCellActionsNow());
+  cellActionsObserver.observe(el);
+});
+onBeforeUnmount(() => cellActionsObserver?.disconnect());
+
+const TOOLBAR_CONTROLS =
+  "button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex='-1'])";
+
+const focusCtx = inject(OTableFocusToolbarKey, null);
+const focusToolbarOn = computed(() => !!props.focusToolbar || !!focusCtx?.enabled.value);
+const isFirstVisibleCell = computed(() => props.row.getVisibleCells()[0]?.id === props.cell.id);
+// The touch kebab in the row's first cell; a v-for, not a v-if, so an empty list leaves the default render byte-identical.
+const rowMenus = computed(() =>
+  focusToolbarOn.value && hasCellActions.value && isFirstVisibleCell.value ? [props.cell.id] : [],
+);
+const cellTabIndex = computed(() => {
+  if (!focusToolbarOn.value) return undefined;
+  const current = focusCtx?.current.value ?? null;
+  if (current) return current === props.cell.id ? 0 : -1;
+  return focusCtx?.fallback.value === props.cell.id ? 0 : -1;
+});
+let skipFocusOpen = false;
+
+if (focusToolbarOn.value) provide(OTableToolbarOwnerKey, () => cellEl.value);
+
+const tableOf = () => cellEl.value?.closest("table") ?? null;
+
+onMounted(() => {
+  if (focusToolbarOn.value && isFirstVisibleCell.value) focusCtx?.refresh(tableOf());
+});
+
+onBeforeUnmount(() => {
+  if (!focusToolbarOn.value) return;
+  const table = tableOf();
+  if (focusCtx?.current.value === props.cell.id) focusCtx.current.value = null;
+  if (isFirstVisibleCell.value) focusCtx?.refresh(table);
+});
+
+// A popover a toolbar door opened (the locked gate's reason) lives in a portal; focus there is still the toolbar's.
+function focusWithin(target: EventTarget | null): boolean {
+  if (!(target instanceof Node)) return false;
+  if (cellEl.value?.contains(target) || cellActionsEl.value?.contains(target)) return true;
+  return target instanceof Element && !!target.closest("[data-o-popover-content]");
+}
+
+function anchorToCell() {
+  const rect = cellEl.value?.getBoundingClientRect();
+  if (!rect) return;
+  cellActionsPointerX.value = rect.left + rect.width / 2;
+  openedByKeyboard = true;
+  cellActionsBeside.value = true;
+  cellActionsX.value = rect.right;
+  cellActionsY.value = rect.top + rect.height / 2;
+}
+
+function toolbarControls(): HTMLElement[] {
+  return [...(cellActionsEl.value?.querySelectorAll<HTMLElement>(TOOLBAR_CONTROLS) ?? [])];
+}
+
+function focusCell(reopen: boolean) {
+  skipFocusOpen = !reopen;
+  cellEl.value?.focus();
+  skipFocusOpen = false;
+}
+
+function onCellFocusIn(event: FocusEvent) {
+  if (!focusToolbarOn.value) return;
+  if (focusCtx) focusCtx.current.value = props.cell.id;
+  if (event.target !== cellEl.value || skipFocusOpen || !hasCellActions.value) return;
+  cancelCellActionsOpen();
+  anchorToCell();
+  cellActionsBelow.value = false;
+  cellActionsCtx?.setActiveCell(props.cell.id);
+}
+
+function onCellFocusOut(event: FocusEvent) {
+  if (!focusToolbarOn.value || focusWithin(event.relatedTarget)) return;
+  if (isCellActionActive.value) cellActionsCtx?.setActiveCell(null);
+}
+
+// The cell next to this one in a row or column; rows without a focusable cell there (expansions) are skipped.
+function neighbourCell(key: string): HTMLElement | null {
+  const td = cellEl.value;
+  const tr = td?.parentElement;
+  if (!td || !tr) return null;
+  const isCell = (el: Element | null | undefined): el is HTMLElement =>
+    el instanceof HTMLElement && el.hasAttribute("data-o2-focus-cell");
+  if (key === "ArrowRight" || key === "ArrowLeft") {
+    let el = key === "ArrowRight" ? td.nextElementSibling : td.previousElementSibling;
+    while (el && !isCell(el))
+      el = key === "ArrowRight" ? el.nextElementSibling : el.previousElementSibling;
+    return isCell(el) ? el : null;
+  }
+  if (key !== "ArrowUp" && key !== "ArrowDown") return null;
+  const index = Array.prototype.indexOf.call(tr.children, td);
+  let row = key === "ArrowDown" ? tr.nextElementSibling : tr.previousElementSibling;
+  while (row && !isCell(row.children[index]))
+    row = key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+  const next = row?.children[index];
+  return isCell(next) ? next : null;
+}
+
+function onCellKeydown(event: KeyboardEvent) {
+  if (!focusToolbarOn.value || event.target !== cellEl.value) return;
+  if (event.key === "Escape" && isCellActionActive.value) {
+    event.stopPropagation();
+    cellActionsCtx?.setActiveCell(null);
+    return;
+  }
+  if (event.key === "Tab" && !event.shiftKey) {
+    const first = toolbarControls()[0];
+    if (!first) return leaveTable(event);
+    event.preventDefault();
+    first.focus();
+    return;
+  }
+  const next = neighbourCell(event.key);
+  if (!next) return;
+  event.preventDefault();
+  // OTable's container keyboard handler would otherwise move a second step from the new cell.
+  event.stopPropagation();
+  next.focus();
+}
+
+// Tab walks the toolbar in reading order; past its ends focus goes back to the cell, and on out of the table.
+function onToolbarKeydown(event: KeyboardEvent) {
+  if (!focusToolbarOn.value) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    focusCell(false);
+    cellActionsCtx?.setActiveCell(null);
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const controls = toolbarControls();
+  const index = controls.indexOf(document.activeElement as HTMLElement);
+  if (event.shiftKey && index === 0) {
+    event.preventDefault();
+    focusCell(false);
+  } else if (!event.shiftKey && index === controls.length - 1) {
+    leaveTable(event);
+  }
+}
+
+// Tab out of the roving set lands after the table, never on the next row's checkbox or chevron.
+function leaveTable(event: KeyboardEvent): void {
+  const table = tableOf();
+  if (!table) return;
+  const after = Array.from(document.querySelectorAll<HTMLElement>(TOOLBAR_CONTROLS)).find(
+    (el) =>
+      !table.contains(el) &&
+      !cellActionsEl.value?.contains(el) &&
+      el.tabIndex >= 0 &&
+      el.getClientRects().length > 0 &&
+      !!(table.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING),
+  );
+  if (!after) return;
+  event.preventDefault();
+  if (focusCtx) focusCtx.current.value = props.cell.id;
+  after.focus();
+}
 </script>
 
 <template>
@@ -498,7 +767,15 @@ onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true
       isTreeColumn && treeMeta && treeMeta.parentId !== null && !treeMeta.hasChildren
         ? 'o2-tree-leaf'
         : '',
+      focusToolbarOn
+        ? 'focus-visible:outline-focus-ring-accent outline-none focus-visible:outline-2 focus-visible:-outline-offset-2'
+        : '',
+      rowMenus.length ? 'relative max-md:pe-12 pointer-coarse:pe-12' : '',
     ]"
+    :tabindex="cellTabIndex"
+    :data-o2-focus-cell="focusToolbarOn ? '' : undefined"
+    :data-o2-row-first="focusToolbarOn && isFirstVisibleCell ? '' : undefined"
+    :data-o2-cell-id="focusToolbarOn ? cell.id : undefined"
     :style="[
       cellStyle,
       isTreeColumn
@@ -512,6 +789,9 @@ onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true
     @contextmenu="handleContextMenu"
     @mouseenter="onCellEnter"
     @mouseleave="onCellLeave"
+    @focusin="onCellFocusIn"
+    @focusout="onCellFocusOut"
+    @keydown="onCellKeydown"
   >
     <!-- Tree-mode wrapper: indent + chevron + cell content -->
     <div
@@ -619,6 +899,24 @@ onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true
       </span>
     </template>
 
+    <div
+      v-for="menuKey in rowMenus"
+      :key="menuKey"
+      class="absolute inset-y-0 end-0 hidden items-center pe-1 max-md:flex pointer-coarse:flex"
+      data-o2-row-menu
+      @click.stop
+    >
+      <slot
+        name="cell-hover-actions"
+        :row="row.original"
+        :column="cell.column.columnDef"
+        :value="rawValue"
+        :active="false"
+        :menu="true"
+        :close="closeCellActions"
+      />
+    </div>
+
     <!-- Hover-action toolbar, floated clear of the hovered row and teleported out of
          the cell, which is one row tall and clips overflow. The wrapper's padding is
          the gap the user sees AND the hover bridge from the row up to the buttons —
@@ -627,12 +925,18 @@ onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true
     <Teleport v-if="hasCellActions && isCellActionActive && hasCellActionsContent" to="body">
       <div
         ref="cellActionsEl"
+        :[LAYER_ROOT_ATTR]="focusToolbarOn ? '' : undefined"
         class="o2-table-cell-hover-actions fixed z-1000"
-        :class="cellActionsBelow ? 'pt-1.5' : 'pb-1.5'"
+        :class="[
+          cellActionsBeside ? 'ps-1' : cellActionsBelow ? 'pt-1.5' : 'pb-1.5',
+          focusToolbarOn ? 'max-md:hidden pointer-coarse:hidden' : '',
+        ]"
         :style="cellActionsStyle"
         :data-test="`o2-table-cell-hover-actions-${cell.column.id}`"
         @mouseenter="onCellActionsHoverEnter"
         @mouseleave="onCellActionsLeave"
+        @keydown="onToolbarKeydown"
+        @focusout="onCellFocusOut"
       >
         <div class="relative">
           <!-- empty:hidden covers what the vnode walk can't see: slot content that IS a
@@ -646,13 +950,14 @@ onBeforeUnmount(() => window.removeEventListener("scroll", onScrollDismiss, true
               :column="cell.column.columnDef"
               :value="rawValue"
               :active="isCellActionActive"
+              :close="closeCellActions"
             />
           </div>
           <!-- The bar sits clear of the hovered row, so this arrow is the only thing
                tying it to the row it acts on. -->
           <span
             class="bg-surface-overlay border-border-default absolute -ms-1 size-2 rotate-45 border-solid peer-empty:hidden"
-            :class="cellActionsArrowClass"
+            :class="[cellActionsArrowClass, cellActionsBeside ? 'hidden' : '']"
             :style="cellActionsArrowStyle"
             :data-test="`o2-table-cell-hover-arrow-${cell.column.id}`"
             aria-hidden="true"

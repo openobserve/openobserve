@@ -20,6 +20,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OSelectChip from "./OSelectChip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import {
   ListboxFilter,
@@ -159,9 +160,12 @@ const split = computed(() => splitControlAttrs($attrs));
 const wrapperAttrs = computed(() => split.value.wrapperAttrs);
 const controlAttrs = computed(() => split.value.controlAttrs);
 
-const insideLabelName = computed(() =>
-  props.labelPosition === "inside" && props.label ? props.label : undefined,
-);
+// An unlabelled trigger still needs an accessible name; the placeholder is the closest one.
+const insideLabelName = computed(() => {
+  if (props.label) return props.labelPosition === "inside" ? props.label : undefined;
+  if ($attrs["aria-label"] || $attrs["aria-labelledby"]) return undefined;
+  return props.placeholder || undefined;
+});
 onMounted(() =>
   warnIfUnlabelled(
     "OSelect",
@@ -663,20 +667,12 @@ function handleRowClickSingleSelect(rekaStringValue: string) {
 function handleItemClickCapture(event: MouseEvent, rekaStringValue: string) {
   if (!props.rowClickSingleSelect) return;
 
-  // Find the separator line rendered inside this item. Anything clicked at or
-  // to the left of the separator is the "checkbox zone" — let Reka toggle normally.
-  // Anything to the right is the "label zone" — single-select and close.
-  const separator = (event.currentTarget as HTMLElement | null)?.querySelector(
-    "[data-select-separator]",
-  );
-
-  if (separator) {
-    const { right } = separator.getBoundingClientRect();
-    if (event.clientX <= right) return; // checkbox zone — let Reka handle
-  } else {
-    // Fallback: no separator means rowClickSingleSelect isn't active for this item
+  // The checkbox cell, or a click no pointer made (keyboard, script), adds; the rest of the row switches to that one option, in either direction.
+  if (
+    event.detail === 0 ||
+    (event.target as Element | null)?.closest?.("[data-select-checkbox-cell]")
+  )
     return;
-  }
 
   event.stopPropagation();
   handleRowClickSingleSelect(rekaStringValue);
@@ -859,10 +855,22 @@ watch(popoverOpen, (open) => {
 watch(filteredOptions, () => {
   highlightedIndex.value = -1;
 });
+// A consumer resets its pages on open and on a new term, so the end must be reachable again at the same height.
+let reachedEndAtHeight = -1;
 // The list opens scrolled to the current value; a search keeping that offset hides its best matches above the fold.
 watch(searchTerm, () => {
   if (listboxScrollEl.value) listboxScrollEl.value.scrollTop = 0;
+  reachedEndAtHeight = -1;
 });
+
+// Fires a little before the true end, and once per list height, so one scroll never appends several pages.
+function onListboxScroll(event: Event) {
+  const el = event.target as HTMLElement;
+  const nearEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - el.clientHeight / 4;
+  if (!nearEnd || el.scrollHeight === reachedEndAtHeight) return;
+  reachedEndAtHeight = el.scrollHeight;
+  emit("reach-end");
+}
 
 function scrollHighlightedIntoView() {
   if (highlightedIndex.value < 0 || !listboxScrollEl.value) return;
@@ -997,10 +1005,20 @@ function handleDropdownKeydown(e: KeyboardEvent) {
 const virtualizer = useVirtualizer(
   computed(() => ({
     count: filteredOptions.value.length,
+    // Rows sized by the caller keep their cached height per option; all others key by index.
+    getItemKey: (index: number) => {
+      const opt = filteredOptions.value[index];
+      return opt && props.optionSize
+        ? `${opt.header ? "h" : "o"}:${toRekaString(opt.value)}`
+        : index;
+    },
     getScrollElement: () => listboxScrollEl.value,
     estimateSize: (index: number) => {
       const opt = filteredOptions.value[index];
       if (!opt) return 28;
+      const { optionSize } = props;
+      if (typeof optionSize === "number") return optionSize;
+      if (optionSize && opt.source) return optionSize(opt.source);
       // Must equal the min-h-8 of OSelectHeaderRow or the virtual rows drift.
       if (isRichHeader(opt)) return 32;
       const hasSubLabel = !!opt.subLabel;
@@ -1036,6 +1054,9 @@ const heightClasses: Record<NonNullable<SelectProps["size"]>, string> = {
   sm: "h-[2.125rem] text-sm",
   md: "h-[2.125rem] text-sm",
 };
+
+// The value text must follow the size, or an inner text-sm overrides the trigger's text-xs.
+const valueTextClass = computed(() => (props.size === "xs" ? "text-xs" : "text-sm"));
 
 // Open-state tracking. Reka's PopoverTrigger / SelectTrigger expose
 // `data-state="open"`, but Vue can't reach across components with a
@@ -1157,8 +1178,10 @@ function cancelTriggerMoveCheck() {
 
 // Type-ahead, label clicks, focus(), Escape and picks set popoverOpen directly and Reka never reports them.
 watch(popoverOpen, (open, wasOpen) => {
-  if (open && !wasOpen) emit("open");
-  else if (!open && wasOpen) emit("close");
+  if (open && !wasOpen) {
+    reachedEndAtHeight = -1;
+    emit("open");
+  } else if (!open && wasOpen) emit("close");
 });
 
 watch(isOpen, (open) => {
@@ -1444,8 +1467,8 @@ const fieldWidthClass = computed(() => {
                         : 'ps-3',
                     'bg-select-bg',
                     hasError
-                      ? 'border-select-border-error focus:ring-select-border-error/30 data-[state=open]:ring-select-border-error/30 focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]'
-                      : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]',
+                      ? 'border-select-border-error focus:ring-select-border-error data-[state=open]:ring-select-border-error focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]'
+                      : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]',
                     /* Keep the red error border on focus; focus border color applies only when there's no error. */
                     'focus:outline-none',
                     'transition-[color,background-color,border-color,box-shadow] duration-150',
@@ -1483,7 +1506,7 @@ const fieldWidthClass = computed(() => {
 
               <slot name="trigger" :value="modelValue">
                 <template v-if="multiple && allSelectedLabel && allSelected">
-                  <span class="text-select-text flex-1 truncate text-start text-sm">{{
+                  <span :class="['text-select-text flex-1 truncate text-start', valueTextClass]">{{
                     allSelectedLabel
                   }}</span>
                 </template>
@@ -1495,12 +1518,9 @@ const fieldWidthClass = computed(() => {
                       :label="String(labelText ?? '')"
                       :value="selectedValues[idx]"
                     >
-                      <OTruncatedText
-                        :key="`${idx}-${String(labelText ?? '')}`"
-                        class="rounded-default bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 px-2 py-0.5 text-xs leading-none"
-                      >
+                      <OSelectChip :key="`${idx}-${String(labelText ?? '')}`">
                         {{ labelText }}
-                      </OTruncatedText>
+                      </OSelectChip>
                     </slot>
                     <span
                       v-if="overflowSelectedCount > 0"
@@ -1518,7 +1538,9 @@ const fieldWidthClass = computed(() => {
                       // An inline trigger is a word in a sentence: it grows to fit
                       // its value. `truncate` would also zero its min-content
                       // width, letting any ancestor squeeze it to a lone ellipsis.
-                      isInlineAppearance ? 'whitespace-nowrap' : 'flex-1 truncate text-sm',
+                      isInlineAppearance
+                        ? 'whitespace-nowrap'
+                        : ['flex-1 truncate', valueTextClass],
                       labelPosition === 'inside' && label ? 'text-xs leading-4' : '',
                       isDisabled
                         ? 'text-select-disabled-text'
@@ -1713,6 +1735,10 @@ const fieldWidthClass = computed(() => {
                    48px short of the space the popover actually had). -->
                 <div
                   ref="listboxScrollEl"
+                  role="listbox"
+                  @scroll.passive="onListboxScroll"
+                  :aria-multiselectable="multiple || undefined"
+                  :aria-label="($attrs['aria-label'] as string | undefined) || label || undefined"
                   :class="[
                     'overflow-auto',
                     multiple && rowClickSingleSelect ? 'min-h-24 flex-1' : 'max-h-72',
@@ -1754,6 +1780,7 @@ const fieldWidthClass = computed(() => {
                         :action-aria-label="filteredOptions[vRow.index].headerActionAriaLabel"
                         :highlighted="vRow.index === highlightedIndex"
                         :data-test="parentDataTest ? `${parentDataTest}-header` : undefined"
+                        :class="groupHeaderClass"
                         @action="handleHeaderAction(filteredOptions[vRow.index], $event)"
                       />
 
@@ -1768,6 +1795,7 @@ const fieldWidthClass = computed(() => {
                           collapsibleGroups
                             ? 'bg-surface-subtle cursor-pointer items-center gap-1'
                             : 'bg-select-content-bg pointer-events-none',
+                          groupHeaderClass,
                         ]"
                         @click.stop="
                           collapsibleGroups && toggleGroup(filteredOptions[vRow.index].label)
@@ -1864,6 +1892,46 @@ const fieldWidthClass = computed(() => {
                           <!-- Multi-select: always-visible checkbox indicator -->
                           <template v-if="multiple">
                             <span
+                              v-if="rowClickSingleSelect"
+                              class="rounded-default hover:border-checkbox-hover-border -ms-1.5 -me-1 flex size-6 shrink-0 items-center justify-center border border-transparent"
+                              data-select-checkbox-cell
+                            >
+                              <OTooltip
+                                :content="
+                                  selectedValues.includes(filteredOptions[vRow.index].value)
+                                    ? t('components.select.removeFromSelection')
+                                    : t('components.select.addToSelection')
+                                "
+                                side="left"
+                              />
+                              <span
+                                :class="[
+                                  'flex shrink-0 items-center justify-center',
+                                  'rounded-checkbox size-3.5 border transition-colors',
+                                  selectedValues.includes(filteredOptions[vRow.index].value)
+                                    ? 'bg-checkbox-checked-bg border-checkbox-checked-border'
+                                    : 'bg-checkbox-bg border-checkbox-border',
+                                ]"
+                                aria-hidden="true"
+                                data-select-checkbox
+                              >
+                                <svg
+                                  v-if="selectedValues.includes(filteredOptions[vRow.index].value)"
+                                  xmlns="http://www.w3.org/2000/svg"
+                                  viewBox="0 0 12 12"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  stroke-width="2"
+                                  stroke-linecap="round"
+                                  stroke-linejoin="round"
+                                  class="text-checkbox-checked-fg size-full p-0.5"
+                                >
+                                  <polyline points="2,6 5,9 10,3" />
+                                </svg>
+                              </span>
+                            </span>
+                            <span
+                              v-else
                               :class="[
                                 'flex shrink-0 items-center justify-center',
                                 'rounded-checkbox size-3.5 border transition-colors',
@@ -1904,7 +1972,7 @@ const fieldWidthClass = computed(() => {
                               size="sm"
                               class="shrink-0"
                             />
-                            <span class="flex min-w-0 flex-1 items-center">
+                            <span class="flex w-full min-w-0 flex-1 items-center">
                               <slot name="option" :option="filteredOptions[vRow.index].source!" />
                             </span>
                           </template>
@@ -1965,9 +2033,10 @@ const fieldWidthClass = computed(() => {
                                   >{{ filteredOptions[vRow.index].badge }}</span
                                 >
                               </span>
+                              <!-- Line count must match estimateSize, or a long sub-label is cut mid-word by the fixed row. -->
                               <OTruncatedText
                                 v-if="filteredOptions[vRow.index].subLabel"
-                                :lines="2"
+                                :lines="filteredOptions[vRow.index].colorPalette?.length ? 2 : 1"
                                 class="text-text-secondary w-full text-xs leading-snug whitespace-normal"
                                 >{{ filteredOptions[vRow.index].subLabel }}</OTruncatedText
                               >
@@ -2104,6 +2173,14 @@ const fieldWidthClass = computed(() => {
           v-bind="controlAttrs"
           :aria-describedby="mergeDescribedBy(errorDescribedBy, controlAttrs)"
           :data-test="parentDataTest ? `${parentDataTest}-trigger` : undefined"
+          :data-test-selected-value="
+            multiple
+              ? selectedValues.map((v) => String(v)).join(',')
+              : selectedValues[0] !== undefined
+                ? String(selectedValues[0])
+                : ''
+          "
+          :data-test-selected-label="triggerDisplayLabel"
           :class="
             isInlineAppearance
               ? inlineTriggerClasses
@@ -2113,8 +2190,8 @@ const fieldWidthClass = computed(() => {
                   labelPosition === 'inside' && label ? '' : 'ps-3',
                   'bg-select-bg',
                   hasError
-                    ? 'border-select-border-error focus:ring-select-border-error/30 data-[state=open]:ring-select-border-error/30 focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]'
-                    : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.125rem] data-[state=open]:ring-[0.125rem]',
+                    ? 'border-select-border-error focus:ring-select-border-error data-[state=open]:ring-select-border-error focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]'
+                    : 'border-select-border hover:border-select-border-hover focus:border-select-border-focus focus:ring-focus-ring-accent data-[state=open]:border-select-border-focus data-[state=open]:ring-focus-ring-accent focus:ring-[0.0625rem] data-[state=open]:ring-[0.0625rem]',
                   /* Keep the red error border on focus; focus border color applies only when there's no error. */
                   'focus:outline-none',
                   'transition-[color,background-color,border-color,box-shadow] duration-150',
@@ -2149,7 +2226,7 @@ const fieldWidthClass = computed(() => {
             <OTruncatedText
               v-else
               :class="[
-                'flex-1 text-start text-sm',
+                ['flex-1 text-start', valueTextClass],
                 labelPosition === 'inside' && label ? 'text-xs leading-4' : '',
                 triggerTextTone,
               ]"

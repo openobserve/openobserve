@@ -71,6 +71,19 @@ describe("Auth Service", () => {
   });
 
   describe("get_dex_login", () => {
+    it("carries the invitation email's proof the tab holds", async () => {
+      window.sessionStorage.setItem(
+        "o2_invite_accept_proof",
+        JSON.stringify({ proof: "p".repeat(43), invite: "tok" }),
+      );
+      mockHttp.mockReturnValue({ get: vi.fn().mockResolvedValue({ data: "url" }) } as any);
+      await auth.get_dex_login();
+      window.sessionStorage.clear();
+      expect(mockHttp().get).toHaveBeenCalledWith("/config/dex_login", {
+        headers: { "o2-invite-proof": `tok:${"p".repeat(43)}` },
+      });
+    });
+
     it("should fetch dex login configuration", async () => {
       const mockConfig = {
         enabled: true,

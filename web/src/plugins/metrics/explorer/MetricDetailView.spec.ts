@@ -920,6 +920,65 @@ describe("MetricDetailView", () => {
         expect(menu).toContain(`No logs stream for service ${row.display_name}`);
       });
 
+      it.each([
+        {
+          name: "names no service",
+          answer: { service_name: "" },
+          says: ["No logs stream found", "No traces stream found"],
+          header: false,
+        },
+        {
+          name: "fits the service in several places",
+          answer: {
+            service_name: "checkout",
+            ambiguous_locations: [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }],
+          },
+          says: ["Showing checkout in 2 places: c1 and c2."],
+          header: true,
+        },
+      ])("reads like the other views when the answer $name", async ({ answer, says, header }) => {
+        drilldownApi.getSemanticGroups.mockResolvedValue({
+          data: [{ id: "service", display: "Service", fields: ["service_name"] }],
+        });
+        drilldownApi.correlate.mockResolvedValue({
+          data: {
+            ...answer,
+            matched_dimensions: {},
+            additional_dimensions: {},
+            related_streams: { logs: [], traces: [], metrics: [], profiles: [] },
+          },
+        });
+        wrapper = mountView(
+          {
+            filters: [{ label: "service_name", value: "checkout" }],
+            ensureSchemas: () => Promise.resolve(true),
+          },
+          {
+            stubs: {
+              ODropdown: {
+                name: "ODropdown",
+                template: "<div><slot name='trigger' /><slot /></div>",
+              },
+              ODropdownGroup: {
+                name: "ODropdownGroup",
+                props: ["label"],
+                template: "<div><span>{{ label }}</span><slot /></div>",
+              },
+              ODropdownItem: { name: "ODropdownItem", template: "<div><slot /></div>" },
+            },
+          },
+        );
+        await flushPromises();
+        wrapper.findComponent({ name: "ODropdown" }).vm.$emit("update:open", true);
+        await flushPromises();
+
+        const menu = wrapper.get('[data-test="metrics-detail-drilldown-menu"]').text();
+        for (const text of says) expect(menu).toContain(text);
+        expect(wrapper.find('[data-test="metrics-detail-drilldown-service"]').exists()).toBe(
+          header,
+        );
+      });
+
       it("stays disabled, saying it is checking access, until both reads answer", async () => {
         let answer!: (value: any) => void;
         drilldownApi.getSemanticGroups.mockReturnValueOnce(new Promise((r) => (answer = r)));
@@ -985,20 +1044,23 @@ describe("MetricDetailView", () => {
       expect(wrapper.find('[data-test="metrics-detail-more"]').exists()).toBe(false);
     });
 
-    it("prefills the bare metric name and says it came from the Explorer", async () => {
+    it.each([
+      [
+        'sum(rate({__name__="http_requests_total", job="api"}[4m]))',
+        'sum(rate(http_requests_total{job="api"}[4m]))',
+      ],
+      ['avg(m{pod=~"a(1)"})', 'avg(m{pod=~"a(1)"})'],
+      ["sum(a) / sum(b)", "sum(a) / sum(b)"],
+    ])("prefills %s as shown, as one alert", async (expr, promql) => {
       wrapper = mountView({
-        overview: {
-          queries: [{ expr: 'sum(rate({__name__="http_requests_total", job="api"}[4m]))' }],
-          chartType: "line",
-          unit: "",
-          bucketUnit: null,
-        },
+        overview: { queries: [{ expr }], chartType: "line", unit: "", bucketUnit: null },
       });
       await flushPromises();
       await wrapper.find('[data-test="metrics-detail-create-alert"]').trigger("click");
       const prefill = (openAlertCreation.mock.calls[0] as any[])[0];
       expect(prefill.source).toBe("explorer");
-      expect(prefill.promql).toBe('sum(rate(http_requests_total{job="api"}[4m]))');
+      expect(prefill.promql).toBe(promql);
+      expect(prefill.promqlMultiAlert).toBeUndefined();
     });
 
     it("opens the alert form on the overview query from the header", async () => {

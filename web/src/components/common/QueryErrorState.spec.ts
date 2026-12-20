@@ -34,6 +34,25 @@ function mountState(props: Record<string, unknown>) {
   });
 }
 
+describe("QueryErrorState ai-door slot", () => {
+  it("renders the host's door in both layouts and nothing without one", () => {
+    const door = { "ai-door": '<span data-test="the-door" />' };
+    for (const size of ["hero", "block"]) {
+      const withDoor = mount(QueryErrorState, {
+        props: {
+          errorMsg: "Unknown field 'timeout'",
+          errorDetail: "detail",
+          size: size as "hero" | "block",
+        },
+        slots: door,
+        global: { plugins: [store] },
+      });
+      expect(withDoor.find('[data-test="the-door"]').exists()).toBe(true);
+      expect(mountState({ size }).find('[data-test="the-door"]').exists()).toBe(false);
+    }
+  });
+});
+
 describe("QueryErrorState free-text cards", () => {
   beforeAll(() => {
     const global = i18n.global as unknown as {
@@ -173,33 +192,28 @@ describe("QueryErrorState free-text cards", () => {
     expect(wrapper.find(RUN_CARD).exists()).toBe(false);
   });
 
-  it("keeps copy, Ask AI and detail toggling working alongside the new cards (L-28)", async () => {
+  it("keeps copy and detail toggling working alongside the new cards (L-28)", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn();
     Object.assign(navigator, { clipboard: { writeText } });
     try {
-      const hero = mountState({ errorCode: 20001, aiEnabled: true, freeTextCandidate: "status =" });
+      const hero = mountState({ errorCode: 20001, freeTextCandidate: "status =" });
       await hero.find('[data-test="query-error-copy-btn"]').trigger("click");
       expect(writeText).toHaveBeenCalled();
       expect(hero.find('[data-test="query-error-copy-btn"]').text()).toContain("Copied!");
       vi.advanceTimersByTime(2000);
       await hero.vm.$nextTick();
       expect(hero.find('[data-test="query-error-copy-btn"]').text()).not.toContain("Copied!");
-      await hero.find('[data-test="query-error-ask-ai-btn"]').trigger("click");
-      expect(hero.emitted("ask-ai")).toHaveLength(1);
 
       const detail = "line one\n".repeat(30);
       const block = mountState({
         errorCode: 20001,
         size: "block",
-        aiEnabled: true,
         errorDetail: detail,
       });
       await block.find('[data-test="query-error-copy-btn"]').trigger("click");
       expect(block.find('[data-test="query-error-copy-btn"]').text()).toContain("Copied!");
       await block.find('[data-test="query-error-copy-btn"]').trigger("click");
-      await block.find('[data-test="query-error-ask-ai-btn"]').trigger("click");
-      expect(block.emitted("ask-ai")).toHaveLength(1);
       await block.find('[data-test="query-error-fix-query-btn"]').trigger("click");
       expect(block.emitted("fix-query")).toHaveLength(1);
     } finally {
@@ -328,7 +342,6 @@ describe("QueryErrorState protected-stream refusal", () => {
         errorCode: 20014,
         errorMsg:
           "Stream _o2_alert_calibration_digests holds internal records and cannot be searched",
-        aiEnabled: true,
       },
       global: { plugins: [store, router] },
     });
@@ -340,7 +353,6 @@ describe("QueryErrorState protected-stream refusal", () => {
     );
     expect(wrapper.findComponent(OEmptyState).props("illustration")).toBe("lock");
     expect(wrapper.find(FIX_CARD).exists()).toBe(false);
-    expect(wrapper.find('[data-test="query-error-ask-ai-btn"]').exists()).toBe(false);
 
     const card = wrapper.get('[data-test="query-error-open-calibration-card"]');
     expect(card.text()).toContain("Open Alert calibration");
@@ -367,7 +379,7 @@ describe("QueryErrorState protected-stream refusal without Alert Calibration (OS
   withCalibration(false);
 
   it("shows a neutral red refusal with no card to a page the build lacks", () => {
-    const wrapper = mountState({ errorCode: 20014, errorMsg: PROTECTED_MSG, aiEnabled: true });
+    const wrapper = mountState({ errorCode: 20014, errorMsg: PROTECTED_MSG });
     const title = wrapper.get('[data-test="query-error-title"]');
     expect(title.text()).toBe("Internal records can't be searched here");
     expect(title.classes()).toContain("text-status-error-text");
@@ -384,4 +396,109 @@ describe("QueryErrorState protected-stream refusal without Alert Calibration (OS
     );
     expect(wrapper.find('[data-test="query-error-open-calibration-card"]').exists()).toBe(false);
   });
+});
+
+describe("QueryErrorState protected-stream refusal picks its card by the refused stream", () => {
+  withCalibration(true);
+  const before = store.state.zoConfig.autoresolve_enabled;
+  beforeEach(() => {
+    store.state.zoConfig.autoresolve_enabled = true;
+  });
+  afterEach(() => {
+    store.state.zoConfig.autoresolve_enabled = before;
+  });
+
+  const RUNS_CARD = '[data-test="query-error-open-autoresolve-runs-card"]';
+  const CALIBRATION_CARD = '[data-test="query-error-open-calibration-card"]';
+  // Logs swaps the server's message for generic text and keeps the original as detail.
+  const logsRefusal = (stream: string) => ({
+    errorCode: 20014,
+    errorMsg: "Error: This stream holds internal records and can't be searched in Logs.",
+    errorDetail: `Stream ${stream} holds internal records and cannot be searched`,
+    resourceName: stream,
+  });
+
+  it("points the AutoResolve runs stream at AutoResolve > Runs, not Alert calibration", async () => {
+    const page = { template: "<div />" };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", component: page },
+        { path: "/autoresolve", name: "autoresolve", component: page },
+      ],
+    });
+    const push = vi.spyOn(router, "push");
+    const wrapper = mount(QueryErrorState, {
+      props: logsRefusal("_o2_autoresolve_runs"),
+      global: { plugins: [store, router] },
+    });
+    expect(wrapper.get('[data-test="query-error-title"]').text()).toBe(
+      "AutoResolve runs can't be searched here",
+    );
+    expect(wrapper.text()).not.toContain("Alert calibration");
+    expect(wrapper.find(CALIBRATION_CARD).exists()).toBe(false);
+
+    await wrapper.get(RUNS_CARD).trigger("click");
+    await flushPromises();
+    expect(push).toHaveBeenCalledWith({
+      name: "autoresolve",
+      query: { org_identifier: "default", tab: "runs" },
+    });
+  });
+
+  it("keeps the calibration card for the calibration digest stream", () => {
+    const wrapper = mountState(logsRefusal("_o2_alert_calibration_digests"));
+    expect(wrapper.get('[data-test="query-error-title"]').text()).toBe(
+      "Alert calibration records can't be searched here",
+    );
+    expect(wrapper.find(CALIBRATION_CARD).exists()).toBe(true);
+    expect(wrapper.find(RUNS_CARD).exists()).toBe(false);
+  });
+
+  it("names no feature for a refused stream it cannot place", () => {
+    const wrapper = mountState({ errorCode: 20014, errorMsg: "Stream x is protected" });
+    expect(wrapper.get('[data-test="query-error-title"]').text()).toBe(
+      "Internal records can't be searched here",
+    );
+    expect(wrapper.find(CALIBRATION_CARD).exists()).toBe(false);
+    expect(wrapper.find(RUNS_CARD).exists()).toBe(false);
+  });
+
+  it("stays neutral for the runs stream when AutoResolve is off", () => {
+    store.state.zoConfig.autoresolve_enabled = false;
+    const wrapper = mountState(logsRefusal("_o2_autoresolve_runs"));
+    expect(wrapper.get('[data-test="query-error-title"]').text()).toBe(
+      "Internal records can't be searched here",
+    );
+    expect(wrapper.find(RUNS_CARD).exists()).toBe(false);
+    expect(wrapper.find(CALIBRATION_CARD).exists()).toBe(false);
+  });
+
+  it("stays neutral for the AI chat events stream with both features on", () => {
+    const wrapper = mountState(logsRefusal("_o2_ai_chat_events"));
+    expect(wrapper.get('[data-test="query-error-title"]').text()).toBe(
+      "Internal records can't be searched here",
+    );
+    expect(wrapper.find(RUNS_CARD).exists()).toBe(false);
+    expect(wrapper.find(CALIBRATION_CARD).exists()).toBe(false);
+  });
+
+  it.each([
+    ["both features on", true, "_o2_alert_calibration_digests", CALIBRATION_CARD, RUNS_CARD],
+    ["AutoResolve off", false, "_o2_alert_calibration_digests", CALIBRATION_CARD, RUNS_CARD],
+    ["both features on", true, "_o2_autoresolve_runs", RUNS_CARD, CALIBRATION_CARD],
+  ])(
+    "%s: the stream the server refused picks the card, not the Logs picker's first stream",
+    (_case, autoresolveOn, refused, shown, hidden) => {
+      store.state.zoConfig.autoresolve_enabled = autoresolveOn;
+      const picked =
+        refused === "_o2_autoresolve_runs"
+          ? "_o2_alert_calibration_digests"
+          : "_o2_autoresolve_runs";
+      const wrapper = mountState({ ...logsRefusal(refused), resourceName: picked });
+
+      expect(wrapper.find(shown).exists()).toBe(true);
+      expect(wrapper.find(hidden).exists()).toBe(false);
+    },
+  );
 });

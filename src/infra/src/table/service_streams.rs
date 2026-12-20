@@ -200,6 +200,7 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
     // Normalize disambiguation to sorted-key JSON so that text comparisons in SQLite
     // are stable regardless of insertion order of the original object.
     record.disambiguation = normalize_json_object(record.disambiguation);
+    record.org_id = org_id.to_owned();
 
     // Look up the exact row via (org_id, service_name, set_id, disambiguation).
     // Scoping by set_id ensures records from different identity sets never merge.
@@ -231,26 +232,8 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
         // newly configured alias group) never become visible on the row.
         let merged_dims =
             union_dimension_objects(&existing_model.all_dimensions, &record.all_dimensions);
-        let logs = union_stream_array(
-            &existing_model.logs_streams,
-            &record.logs_streams,
-            max_streams_per_type,
-        );
-        let traces = union_stream_array(
-            &existing_model.traces_streams,
-            &record.traces_streams,
-            max_streams_per_type,
-        );
-        let metrics = union_stream_array(
-            &existing_model.metrics_streams,
-            &record.metrics_streams,
-            max_streams_per_type,
-        );
-        let profiles = union_stream_array(
-            &existing_model.profiles_streams,
-            &record.profiles_streams,
-            max_streams_per_type,
-        );
+        let [logs, traces, metrics, profiles] =
+            merge_streams(&existing_model, &record, max_streams_per_type);
 
         let merged_fnm = record.field_name_mapping.map(|incoming| {
             merge_field_name_mapping(existing_model.field_name_mapping.as_ref(), incoming)
@@ -333,26 +316,8 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
         if let Some(existing_model) = upgradeable {
             let kept_id = existing_model.id.clone();
             let previous_disambiguation = existing_model.disambiguation.clone();
-            let logs = union_stream_array(
-                &existing_model.logs_streams,
-                &record.logs_streams,
-                max_streams_per_type,
-            );
-            let traces = union_stream_array(
-                &existing_model.traces_streams,
-                &record.traces_streams,
-                max_streams_per_type,
-            );
-            let metrics = union_stream_array(
-                &existing_model.metrics_streams,
-                &record.metrics_streams,
-                max_streams_per_type,
-            );
-            let profiles = union_stream_array(
-                &existing_model.profiles_streams,
-                &record.profiles_streams,
-                max_streams_per_type,
-            );
+            let [logs, traces, metrics, profiles] =
+                merge_streams(&existing_model, &record, max_streams_per_type);
 
             // Keep whichever disambiguation is richer (more keys wins)
             let existing_map: std::collections::HashMap<String, String> = existing_model
@@ -422,7 +387,6 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
                 replaced_disambiguation,
             })
         } else {
-            record.org_id = org_id.to_owned();
             let active_model = ActiveModel {
                 id: Set(record.id.clone()),
                 org_id: Set(record.org_id.clone()),
@@ -442,6 +406,16 @@ pub async fn put_with<C: sea_orm::ConnectionTrait>(
                 .exec(client)
                 .await
                 .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+
+            for streams in [
+                &record.logs_streams,
+                &record.traces_streams,
+                &record.metrics_streams,
+                &record.profiles_streams,
+            ] {
+                let none = serde_json::Value::Null;
+                warn_at_limit(&record, &none, streams, max_streams_per_type);
+            }
 
             // Plain insert: nothing was orphaned, and a new row is always a mutation.
             Ok(PutOutcome {
@@ -507,7 +481,48 @@ async fn delete_subset_orphans<C: sea_orm::ConnectionTrait>(
 
 /// Default cap on streams tracked per telemetry type, matching the enterprise
 /// `StreamMergePolicy` default. Used by callers that have no config access.
-pub const DEFAULT_MAX_STREAMS_PER_TYPE: usize = 50;
+pub const DEFAULT_MAX_STREAMS_PER_TYPE: usize = 2000;
+
+/// The row's logs, traces, metrics and profiles streams with the record's added.
+fn merge_streams(
+    row: &Model,
+    record: &ServiceRecord,
+    max_streams_per_type: usize,
+) -> [serde_json::Value; 4] {
+    [
+        (&row.logs_streams, &record.logs_streams),
+        (&row.traces_streams, &record.traces_streams),
+        (&row.metrics_streams, &record.metrics_streams),
+        (&row.profiles_streams, &record.profiles_streams),
+    ]
+    .map(|(stored, new)| {
+        let merged = union_stream_array(stored, new, max_streams_per_type);
+        warn_at_limit(record, stored, &merged, max_streams_per_type);
+        merged
+    })
+}
+
+/// Reports a stream list as it fills up, so a service that stays full is not reported again.
+fn warn_at_limit(
+    record: &ServiceRecord,
+    stored: &serde_json::Value,
+    merged: &serde_json::Value,
+    limit: usize,
+) {
+    if fills_up(stored, merged, limit) {
+        log::warn!(
+            "[service_streams] org={} service={} reached the limit of {limit} streams of one type, so correlation misses the rest; raise O2_SERVICE_STREAMS_MAX_STREAMS_PER_SERVICE",
+            record.org_id,
+            record.service_name
+        );
+    }
+}
+
+fn fills_up(stored: &serde_json::Value, merged: &serde_json::Value, limit: usize) -> bool {
+    let is_full =
+        |streams: &serde_json::Value| streams.as_array().is_some_and(|s| s.len() >= limit);
+    !is_full(stored) && is_full(merged)
+}
 
 /// Compares typed values, never serialized text: preserve_order builds would spuriously differ.
 fn set_if_dirty<T: Into<sea_orm::Value> + PartialEq>(
@@ -861,6 +876,11 @@ mod tests {
             .collect();
         // Existing entries win; new entries fill remaining slots in order.
         assert_eq!(strs, vec!["a", "b", "c", "d"]);
+
+        // Reported by the write that fills the list, not by those after it.
+        assert!(fills_up(&existing, &result, 4));
+        assert!(!fills_up(&result, &result, 4));
+        assert!(!fills_up(&existing, &result, 5));
     }
 
     #[test]

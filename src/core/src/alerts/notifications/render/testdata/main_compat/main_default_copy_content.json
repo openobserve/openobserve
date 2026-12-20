@@ -5,7 +5,7 @@
         "type": "section",
         "text": {
           "type": "mrkdwn",
-          "text": "*<https://o2.acme.com/web/logs?stream=web-logs&org_identifier=acme|🔴 error rate on web-logs firing>*"
+          "text": "*<https://o2.acme.com/web/logs?stream=web-logs&org_identifier=acme|error rate on web-logs firing>*"
         }
       },
       {

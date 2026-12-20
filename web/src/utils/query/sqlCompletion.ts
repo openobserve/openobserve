@@ -1320,6 +1320,8 @@ export interface FieldLike {
   /** Raw stream-schema payloads. */
   data_type?: string;
   field_type?: string;
+  /** What picking the field inserts, when that is not its bare name. */
+  insertText?: string;
 }
 
 export const buildFieldEntry = (field: FieldLike): SqlCompletionEntry => {
@@ -1327,7 +1329,7 @@ export const buildFieldEntry = (field: FieldLike): SqlCompletionEntry => {
     name: field.name,
     label: field.name,
     kind: "Field",
-    insertText: field.name,
+    insertText: field.insertText ?? field.name,
     sortText: SORT_LANE.field + field.name,
   };
   // The column type reaches us under four different keys depending on which
@@ -1335,4 +1337,22 @@ export const buildFieldEntry = (field: FieldLike): SqlCompletionEntry => {
   const columnType = field.type || field.dataType || field.data_type || field.field_type;
   if (columnType) entry.detail = columnType;
   return entry;
+};
+
+/** The literal `_timestamp` is always the time column; a deployment may name another. */
+export const isTimestampColumn = (name: unknown, configured?: string | null): boolean =>
+  typeof name === "string" && !!name && (name === "_timestamp" || name === configured);
+
+const fieldNameOf = (entry: unknown): string | undefined => {
+  if (typeof entry === "string") return entry;
+  const e = entry as { kind?: unknown; name?: unknown; label?: unknown } | null;
+  if (!e || e.kind !== "Field") return undefined;
+  const name = typeof e.name === "string" ? e.name : e.label;
+  return typeof name === "string" ? name : undefined;
+};
+
+/** The time column is typed by hand, not suggested; only field entries are dropped. */
+export const withoutTimestampColumn = <T>(entries: T[], configured?: string | null): T[] => {
+  const kept = entries.filter((entry) => !isTimestampColumn(fieldNameOf(entry), configured));
+  return kept.length === entries.length ? entries : kept;
 };

@@ -17,11 +17,13 @@ use config::meta::user::{DBUser, User, UserOrg, UserRole};
 #[cfg(feature = "cloud")]
 use o2_enterprise::enterprise::cloud::OrgInviteStatus;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "enterprise")]
 use strum::IntoEnumIterator;
 use utoipa::ToSchema;
 
 use super::organization::OrgRoleMapping;
+
+/// What adding a user answers when the email already has an SSO account.
+pub const EXISTING_SSO_ACCOUNT_ADDED: &str = "An account with this email already exists and signs in with SSO; it was added to this organization.";
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserRequest {
@@ -86,6 +88,9 @@ pub struct PostUserRequest {
     pub is_external: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// Creates an SSO account with no password, refused for password login; needs SSO set up.
+    #[serde(default)]
+    pub signs_in_with_sso: bool,
 }
 
 impl From<&PostUserRequest> for UserRequest {
@@ -94,9 +99,13 @@ impl From<&PostUserRequest> for UserRequest {
             email: user.email.clone(),
             first_name: user.first_name.clone(),
             last_name: user.last_name.clone(),
-            password: user.password.clone(),
+            password: if user.signs_in_with_sso {
+                String::new()
+            } else {
+                user.password.clone()
+            },
             role: UserOrgRole::from(&user.role),
-            is_external: user.is_external,
+            is_external: user.is_external || user.signs_in_with_sso,
             token: user.token.clone(),
         }
     }
@@ -183,6 +192,14 @@ pub fn get_roles() -> Vec<UserRole> {
     vec![UserRole::Admin, UserRole::Root, UserRole::ServiceAccount]
 }
 
+/// The answer to adding a user whose email already has an SSO account, which gained the membership.
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ExistingSsoAccountAdded {
+    pub code: u16,
+    pub message: String,
+    pub existing_sso_account: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct UserResponse {
     pub email: String,
@@ -213,7 +230,7 @@ pub struct UserList {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InviteStatus {
     #[serde(rename = "pending")]
     Pending,
@@ -238,7 +255,7 @@ impl From<&OrgInviteStatus> for InviteStatus {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInvite {
     pub org_name: String,
     pub org_id: String,
@@ -250,7 +267,7 @@ pub struct UserInvite {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInviteList {
     pub data: Vec<UserInvite>,
 }
@@ -429,9 +446,8 @@ pub struct UserRoleRequest {
 
 impl From<&UserRoleRequest> for UserOrgRole {
     fn from(role: &UserRoleRequest) -> Self {
-        let standard_role = get_roles()
-            .into_iter()
-            .find(|user_role| user_role.to_string().eq_ignore_ascii_case(&role.role));
+        let standard_role =
+            builtin_role(&role.role).filter(|builtin| get_roles().contains(builtin));
 
         let custom_role = if let Some(role) = role.custom.as_ref() {
             Some(role.clone())
@@ -448,6 +464,13 @@ impl From<&UserRoleRequest> for UserOrgRole {
             custom_role,
         }
     }
+}
+
+/// The built-in role a requested name means. Only the comparison trims and ignores case: a name
+/// that matches no built-in role keeps its exact spelling as a custom role.
+pub fn builtin_role(name: &str) -> Option<UserRole> {
+    let name = name.trim();
+    UserRole::iter().find(|role| role.to_string().eq_ignore_ascii_case(name))
 }
 
 #[cfg(feature = "enterprise")]
@@ -470,6 +493,18 @@ pub struct RolesResponse {
 pub struct AuthTokens {
     pub access_token: String,
     pub refresh_token: String,
+    /// Names an SSO login across its refreshes; the server binds it to the cookie's tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_id: Option<String>,
+}
+
+impl AuthTokens {
+    /// The `session <id>` the cookie holds, if any.
+    pub fn session_id(&self) -> Option<&str> {
+        self.access_token
+            .strip_prefix("session ")
+            .filter(|id| !id.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, ToSchema)]
@@ -581,6 +616,7 @@ mod tests {
             },
             is_external: false,
             token: None,
+            signs_in_with_sso: false,
         };
 
         assert_eq!(request.email, "test@example.com");
@@ -606,6 +642,7 @@ mod tests {
             },
             is_external: false,
             token: None,
+            signs_in_with_sso: false,
         };
 
         let user_request = UserRequest::from(&post_request);
@@ -618,6 +655,13 @@ mod tests {
         assert!(user_request.role.custom_role.is_none());
         assert!(!user_request.is_external);
         assert!(user_request.token.is_none());
+
+        let sso = UserRequest::from(&PostUserRequest {
+            signs_in_with_sso: true,
+            ..post_request
+        });
+        assert!(sso.is_external);
+        assert_eq!(sso.password, "");
     }
 
     #[test]
@@ -788,10 +832,45 @@ mod tests {
         let tokens = AuthTokens {
             access_token: "access123".to_string(),
             refresh_token: "refresh123".to_string(),
+            login_id: None,
         };
 
         assert_eq!(tokens.access_token, "access123");
         assert_eq!(tokens.refresh_token, "refresh123");
+        assert_eq!(tokens.session_id(), None, "not a session login");
+        // Malformed session tokens name no session (they used to panic the logout handler).
+        for bad in ["session", "session ", "sessionX", "Session abc"] {
+            let tokens = AuthTokens {
+                access_token: bad.to_string(),
+                ..Default::default()
+            };
+            assert_eq!(tokens.session_id(), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_session_cookie_names_its_session_and_keeps_its_login_id() {
+        let mut tokens = AuthTokens {
+            access_token: "session s-1".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(tokens.session_id(), Some("s-1"));
+        tokens.login_id = Some("login-1".to_string());
+        let text = serde_json::to_string(&tokens).unwrap();
+        let read: AuthTokens = serde_json::from_str(&text).unwrap();
+        assert_eq!(read.login_id.as_deref(), Some("login-1"));
+        // A cookie from before `login_id` existed still reads.
+        let old: AuthTokens =
+            serde_json::from_str(r#"{"access_token":"session s-2","refresh_token":""}"#).unwrap();
+        assert_eq!(
+            (old.session_id(), old.login_id.as_deref()),
+            (Some("s-2"), None)
+        );
+        assert!(
+            !serde_json::to_string(&AuthTokens::default())
+                .unwrap()
+                .contains("login_id")
+        );
     }
 
     #[test]

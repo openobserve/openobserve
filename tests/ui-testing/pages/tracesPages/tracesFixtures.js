@@ -20,6 +20,14 @@ export const hexId = (bytes) => crypto.randomBytes(bytes).toString("hex");
 export const uniqueTraceStream = (tag) =>
   `e2e_${tag}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+// In CI the UI and API share one origin; locally the dev server calls the API cross-origin.
+export function corsHeaders(request) {
+  const origin = request.headers()["origin"];
+  return origin
+    ? { "access-control-allow-origin": origin, "access-control-allow-credentials": "true" }
+    : {};
+}
+
 export const otlpAttr = (key, value) =>
   Number.isInteger(value)
     ? intAttr(key, value)
@@ -97,7 +105,7 @@ export async function deleteTraceStream(request, stream, type = "traces") {
 }
 
 /** One trace of `spanCount` consecutive one-second spans of `serviceName`, ending a second ago; the trace id derives from `rid`. */
-export function simpleTracesPayload(rid, serviceName, spanCount) {
+export function simpleTracesPayload(rid, serviceName, spanCount, resourceAttrs = {}) {
   const nowNs = BigInt(Date.now()) * 1_000_000n;
   const traceId = `${rid}`
     .padEnd(32, "0")
@@ -116,7 +124,7 @@ export function simpleTracesPayload(rid, serviceName, spanCount) {
   return {
     resourceSpans: [
       {
-        resource: { attributes: [stringAttr("service.name", serviceName)] },
+        resource: { attributes: [stringAttr("service.name", serviceName), ...Object.entries(resourceAttrs).map(([k, v]) => stringAttr(k, v))] },
         scopeSpans: [{ scope: { name: "e2e" }, spans }],
       },
     ],
@@ -293,4 +301,31 @@ export function drillDownLogRows(count) {
     msg: `message number ${i % 10}`,
     code: 200 + (i % 5),
   }));
+}
+
+// Baseline is scaled to the brushed window, so a dense burst outside the brush puts every Baseline row above its Selected row.
+export function brushComparisonRows(services) {
+  const nowMs = Date.now();
+  const rows = [];
+  services.forEach((service, rank) => {
+    for (let minute = 40; minute < 270; minute += 10 - rank)
+      rows.push({
+        _timestamp: (nowMs - minute * 60000) * 1000,
+        service,
+        status: 500,
+      });
+    for (let i = 0; i < 60 - rank * 10; i++)
+      rows.push({
+        _timestamp: (nowMs - (5 + (i % 20)) * 60000) * 1000,
+        service,
+        status: 500,
+      });
+  });
+  for (let minute = 40; minute < 270; minute += 5)
+    rows.push({
+      _timestamp: (nowMs - minute * 60000) * 1000,
+      service: "cache",
+      status: 200,
+    });
+  return rows;
 }

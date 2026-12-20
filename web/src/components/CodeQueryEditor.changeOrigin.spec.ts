@@ -21,6 +21,7 @@ import { createStore } from "vuex";
 import CodeQueryEditor from "./CodeQueryEditor.vue";
 
 let contentHandler: ((e: any) => void) | null = null;
+let onContentHandler = () => {};
 let currentValue = "SELECT * FROM logs";
 
 const mockModel = {
@@ -44,12 +45,14 @@ const mockModel = {
 const mockEditorObj = {
   onDidChangeModelContent: vi.fn((cb: (e: any) => void) => {
     contentHandler = cb;
+    onContentHandler();
   }),
   createContextKey: vi.fn(() => ({ set: vi.fn() })),
   addCommand: vi.fn(),
   addAction: vi.fn(),
   onKeyDown: vi.fn(),
   onDidFocusEditorWidget: vi.fn(),
+  onDidChangeCursorSelection: vi.fn(),
   onDidBlurEditorWidget: vi.fn(),
   onDidBlurEditorText: vi.fn(),
   onDidChangeCursorPosition: vi.fn(),
@@ -162,6 +165,8 @@ describe("CodeQueryEditor — update:query reports where the change came from", 
   beforeEach(async () => {
     currentValue = "SELECT * FROM logs";
     contentHandler = null;
+    // Monaco loads through dynamic imports a busy runner resolves late, so wait for the editor itself.
+    const editorReady = new Promise<void>((resolve) => (onContentHandler = resolve));
     attachHost("origin-editor");
     wrapper = mount(CodeQueryEditor, {
       props: {
@@ -172,7 +177,8 @@ describe("CodeQueryEditor — update:query reports where the change came from", 
       },
       global: { plugins: [createStore({ state: { theme: "light" } })] },
     });
-    await settle();
+    await editorReady;
+    await flushPromises();
   });
 
   afterEach(() => {

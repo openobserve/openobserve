@@ -30,7 +30,9 @@ import {
   resetLogsUrlForTests,
   sharedPage,
   sharedPageNotice,
+  shownSearch,
 } from "@/composables/useLogs/useLogsUrl";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 import {
   activePermalink,
   mintInitOrigin,
@@ -57,9 +59,13 @@ const makeRouter = (query: Record<string, unknown>) => {
   };
 };
 
+const hostOptions = vi.hoisted(() => ({
+  goToPage: undefined as undefined | ((page: number) => boolean),
+}));
+
 const Host = defineComponent({
   setup() {
-    useLogsUrlSync();
+    useLogsUrlSync({ goToPage: hostOptions.goToPage });
     return () => h("div");
   },
 });
@@ -84,6 +90,7 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
   };
 
   beforeEach(async () => {
+    hostOptions.goToPage = undefined;
     resetLogsAutoRunForTests(store as any);
     resetLogsUrlForTests();
     resetPermalinkForTests();
@@ -164,6 +171,53 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
     await flushPromises();
     expect(nav.router.currentRoute.value.query).toEqual(before);
     expect(nav.router.currentRoute.value.query.stream).toBe("app");
+  });
+
+  it("a Visualize toggle before the first hits publishes the new query once its chart load completes (o2-enterprise#3701)", async () => {
+    engine().recordChunk(dispatch());
+    await flushPromises();
+    expect(nav.router.currentRoute.value.query.query).toBe(b64EncodeUnicode("level = 'error'"));
+    searchObj.data.query = "level = 'warn'";
+    dispatch();
+    engine().cancelGeneration(null, { cause: "reset" });
+    searchObj.meta.logsVisualizeToggle = "visualize";
+    await flushPromises();
+    expect(nav.router.currentRoute.value.query.query).toBe(b64EncodeUnicode("level = 'error'"));
+
+    const autoRun = useLogsAutoRun();
+    autoRun.setPanelConfigReader(() => ({ type: "bar" }));
+    const panel = autoRun.openPanelRun();
+    autoRun.markPanelDispatched(panel);
+    autoRun.panelLoadingChanged(true, false);
+    autoRun.panelLoadingChanged(false, false);
+    await flushPromises();
+
+    expect(autoRun.hasPanelRun(panel)).toBe(false);
+    expect(shownSearch.visualize?.generation).toBe(panel);
+    expect(shownSearch.visualize?.inputs.query).toBe("level = 'warn'");
+    expect(nav.router.currentRoute.value.query.query).toBe(b64EncodeUnicode("level = 'warn'"));
+    expect(nav.router.currentRoute.value.query.logs_visualize_toggle).toBe("visualize");
+  });
+
+  it("hits that arrived before a Visualize toggle keep the new query in the URL with no panel run open", async () => {
+    searchObj.data.query = "level = 'warn'";
+    const id = dispatch();
+    engine().recordChunk(id);
+    await flushPromises();
+    engine().cancelGeneration(null, { cause: "reset" });
+    searchObj.meta.logsVisualizeToggle = "visualize";
+
+    const autoRun = useLogsAutoRun();
+    autoRun.setPanelConfigReader(() => ({ type: "bar" }));
+    autoRun.panelLoadingChanged(true, false);
+    autoRun.panelLoadingChanged(false, false);
+    await flushPromises();
+
+    expect(engine().currentGeneration("grid")?.id).toBe(id);
+    expect(autoRun.hasPanelRun(id)).toBe(false);
+    expect(shownSearch.visualize).toBeNull();
+    expect(shownSearch.logs?.inputs.query).toBe("level = 'warn'");
+    expect(nav.router.currentRoute.value.query.query).toBe(b64EncodeUnicode("level = 'warn'"));
   });
 
   it("a page of the same query replaces, so Back does not step through pages", async () => {
@@ -249,6 +303,49 @@ describe("useLogsUrlSync (4c C7b URL timing)", () => {
       complete(41);
       expect(sharedPageNotice.value).toEqual({ page: 3, lastPage: null });
       expect(sharedPage.value).toBeNull();
+    });
+
+    it("opens the shared page itself once the link's first run completes", async () => {
+      const goToPage = vi.fn(() => true);
+      hostOptions.goToPage = goToPage;
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 3;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      complete(41);
+      expect(goToPage).toHaveBeenCalledWith(3);
+      expect(sharedPageNotice.value).toBeNull();
+      expect(sharedPage.value).toBeNull();
+    });
+
+    it("offers the notice instead when the grid cannot open the page", async () => {
+      hostOptions.goToPage = vi.fn(() => false);
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 3;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      complete(41);
+      expect(sharedPageNotice.value).toEqual({ page: 3, lastPage: null });
+    });
+
+    it("offers the last page rather than opening a page past the end", async () => {
+      const goToPage = vi.fn(() => true);
+      hostOptions.goToPage = goToPage;
+      wrapper.unmount();
+      wrapper = mount(Host, { global: { provide: { store }, plugins: [i18n] } });
+      const token = mintInitOrigin().token;
+      sharedPage.value = 9;
+      noteGridQuery(token, 41);
+      searchObj.meta.executed = { complete: true } as any;
+      searchObj.communicationMethod = "streaming";
+      searchObj.data.queryResults = { hits: [], pagination: [{}, {}] } as any;
+      complete(41);
+      expect(goToPage).not.toHaveBeenCalled();
+      expect(sharedPageNotice.value).toEqual({ page: 9, lastPage: null });
     });
 
     it("is not offered when that run failed or was partial, nor for another run", () => {

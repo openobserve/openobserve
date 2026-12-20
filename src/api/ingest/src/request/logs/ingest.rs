@@ -104,6 +104,30 @@ fn undelivered_status(resp: &IngestionResponse) -> Option<(StatusCode, String)> 
     ))
 }
 
+/// A body `code` of 500 or more keeps that status and any other error code is a 400; an error is
+/// a 503 that senders retry when it is a `ResourceError`, with the same code in its body.
+fn hec_reply(result: infra::errors::Result<HecResponse>) -> (StatusCode, HecResponse) {
+    match result {
+        Ok(v) if v.code >= 500 => {
+            let status = StatusCode::from_u16(v.code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            (status, v)
+        }
+        Ok(v) if v.code > 299 => (StatusCode::BAD_REQUEST, v),
+        Ok(v) => (StatusCode::OK, v),
+        Err(e) => {
+            let status = if matches!(e, infra::errors::Error::ResourceError(_)) {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            (
+                status,
+                HecResponse::from(HecStatus::Custom(e.to_string(), status.as_u16())),
+            )
+        }
+    }
+}
+
 /// _bulk ES compatible ingestion API
 #[utoipa::path(
     post,
@@ -289,7 +313,7 @@ pub async fn multi(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Ingest logs via JSON array", "category": "logs"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Ingest logs via JSON array", "category": "logs"}))
     )
 )]
 pub async fn json(
@@ -671,7 +695,9 @@ pub async fn otlp_logs_write(
     request_body(content = String, description = "Ingest data (hec)"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = inline(HecResponse), example = json!({"text":"Success","code": 200})),
-        (status = 200, description = "Failure", content_type = "application/json", body = inline(HecResponse), example = json!({"text":"Invalid data format","code": 400})),
+        (status = 400, description = "Request rejected", content_type = "application/json", body = inline(HecResponse), example = json!({"text":"Invalid data format","code": 400})),
+        (status = 500, description = "Write to storage failed, or the stream started deleting mid-write; retry", content_type = "application/json", body = inline(HecResponse), example = json!({"text":"write to storage failed","code": 500})),
+        (status = 503, description = "Ingester overloaded; retry", content_type = "application/json", body = inline(HecResponse), example = json!({"text":"Error# DiskCircuitBreakerError","code": 503})),
     ),
     extensions(
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -693,26 +719,21 @@ pub async fn hec(
     // log start processing time
     let process_time = get_process_time();
 
-    let mut resp = match logs::hec::ingest(thread_id, &org_id, body, user_email).await {
-        Ok(v) => {
-            if v.code > 299 {
-                (StatusCode::BAD_REQUEST, Json(v)).into_response()
-            } else {
-                MetaHttpResponse::json(v)
-            }
+    let result = logs::hec::ingest(thread_id, &org_id, body, user_email).await;
+    if let Err(e) = &result {
+        // an overload refuses every request until it clears, so it is a warn, not an error;
+        // we do not want to log trial period expired errors
+        if matches!(e, infra::errors::Error::ResourceError(_)) {
+            log::warn!("Error processing request {org_id}/_hec: {e}");
+        } else if !matches!(e, infra::errors::Error::TrialPeriodExpired) {
+            log::error!("Error processing request {org_id}/_hec: {e}");
         }
-        Err(e) => {
-            // we do not want to log trial period expired errors
-            if !matches!(e, infra::errors::Error::TrialPeriodExpired) {
-                log::error!("Error processing request {org_id}/_hec: {e}");
-            }
-            let res = HecResponse::from(HecStatus::Custom(e.to_string(), 400));
-            if matches!(e, infra::errors::Error::ResourceError(_)) {
-                (StatusCode::SERVICE_UNAVAILABLE, Json(res)).into_response()
-            } else {
-                (StatusCode::BAD_REQUEST, Json(res)).into_response()
-            }
-        }
+    }
+    let (status, reply) = hec_reply(result);
+    let mut resp = if status.is_success() {
+        MetaHttpResponse::json(reply)
+    } else {
+        (status, Json(reply)).into_response()
     };
 
     insert_process_time_header(process_time, resp.headers_mut());
@@ -831,5 +852,50 @@ mod tests {
         assert_eq!(body["code"], 3);
         let message = body["message"].as_str().unwrap();
         assert!(message.contains(CONTENT_TYPE_JSON) && message.contains(CONTENT_TYPE_PROTO));
+    }
+
+    #[tokio::test]
+    async fn hec_answers_a_blocked_org_with_its_400() {
+        use common::{infra::config::ORG_STATUS_CACHE, meta::organization::OrgStatus};
+        ORG_STATUS_CACHE.insert("hec_blocked_org".to_string(), OrgStatus::Blocked);
+        let user = Headers(UserEmail {
+            user_id: "a@a.com".into(),
+        });
+        let resp = hec(
+            Path("hec_blocked_org".into()),
+            user,
+            Bytes::from_static(br#"{"event":"x"}"#),
+        )
+        .await;
+        ORG_STATUS_CACHE.remove("hec_blocked_org");
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: json::Value = json::from_slice(&body).unwrap();
+        assert_eq!(body, json::json!({"text": "Incorrect index", "code": 400}));
+    }
+
+    #[test]
+    fn hec_reply_keeps_a_5xx_code_and_answers_an_overload_with_503() {
+        use infra::errors::Error;
+        let code = |c| Ok(HecStatus::Custom("x".to_string(), c).into());
+        for (result, status) in [
+            (Ok(HecStatus::Success.into()), StatusCode::OK),
+            (Ok(HecStatus::InvalidIndex.into()), StatusCode::BAD_REQUEST),
+            (code(503), StatusCode::SERVICE_UNAVAILABLE),
+            (code(500), StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                Err(Error::ResourceError("MemoryTableOverflowError".into())),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                Err(Error::IngestionError("not an ingester".into())),
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            let (got, reply) = hec_reply(result);
+            assert_eq!((got, reply.code), (status, status.as_u16()));
+        }
     }
 }

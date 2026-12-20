@@ -12,11 +12,14 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
     test.describe.configure({ mode: 'serial' });
     let pm;
     let dataIngested = false;
+    let crossLinkingOff;
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
         await navigateToBase(page);
         pm = new PageManager(page);
+        crossLinkingOff ??= await pm.crossLinkPage.isCrossLinkingOffByConfig();
+        test.skip(crossLinkingOff, 'ZO_ENABLE_CROSS_LINKING is off on this server');
         await page.waitForTimeout(1000);
 
         if (!dataIngested) {
@@ -79,36 +82,6 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         }
     });
 
-    /**
-     * Helper: Set up a cross-link on a stream via the UI.
-     * Navigates to the stream schema, opens the cross-linking tab,
-     * cleans existing links, adds the new one, and persists.
-     */
-    async function setupStreamCrossLink(page, pm, streamName, crossLink) {
-        await pm.crossLinkPage.navigateToStreams();
-        await pm.crossLinkPage.searchStream(streamName);
-        await pm.crossLinkPage.openStreamDetail();
-
-        const isTabVisible = await pm.crossLinkPage.isCrossLinkingTabVisible();
-        if (!isTabVisible) {
-            return false;
-        }
-
-        await pm.crossLinkPage.clickCrossLinkingTab();
-        await pm.crossLinkPage.deleteAllCrossLinks();
-        await pm.crossLinkPage.addCrossLink(crossLink);
-
-        // Wait for the PUT settings API to confirm the save succeeded
-        const settingsResponse = page.waitForResponse(
-            (resp) => resp.url().includes('/streams/') && resp.url().includes('/settings') && resp.request().method() === 'PUT',
-            { timeout: 15000 }
-        );
-        await pm.crossLinkPage.clickUpdateSettings();
-        const resp = await settingsResponse;
-        testLogger.info(`Cross-link "${crossLink.name}" saved on ${streamName}`, { status: resp.status() });
-        return true;
-    }
-
     // P0: Multi-stream non-SQL mode — cross-links from both streams appear
     test("should show cross-links from both streams when multiple streams are selected in non-SQL mode", {
         tag: ['@crossLinking', '@multiStream', '@smoke', '@P0', '@all']
@@ -119,24 +92,18 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const crossLinkNameB = `CL-StreamB-${Date.now()}`;
 
         // Step 1: Set up cross-link on Stream A
-        const featureEnabledA = await setupStreamCrossLink(page, pm, STREAM_A, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_A, {
             name: crossLinkNameA,
             url: 'https://stream-a.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabledA) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
 
         // Step 2: Set up cross-link on Stream B
-        const featureEnabledB = await setupStreamCrossLink(page, pm, STREAM_B, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_B, {
             name: crossLinkNameB,
             url: 'https://stream-b.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabledB) {
-            test.skip(true, 'Cross-linking feature not enabled on second stream');
-        }
 
         testLogger.info('Both stream cross-links configured', { crossLinkNameA, crossLinkNameB });
 
@@ -211,23 +178,17 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const crossLinkNameB = `CL-UnionB-${Date.now()}`;
 
         // Step 1: Set up cross-links on both streams
-        const featureEnabledA = await setupStreamCrossLink(page, pm, STREAM_A, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_A, {
             name: crossLinkNameA,
             url: 'https://union-a.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabledA) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
 
-        const featureEnabledB = await setupStreamCrossLink(page, pm, STREAM_B, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_B, {
             name: crossLinkNameB,
             url: 'https://union-b.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabledB) {
-            test.skip(true, 'Cross-linking feature not enabled on second stream');
-        }
 
         testLogger.info('Both stream cross-links configured for UNION test', { crossLinkNameA, crossLinkNameB });
 
@@ -328,14 +289,11 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const crossLinkName = `CL-Dash-${Date.now()}`;
 
         // Step 1: Set up cross-link on Stream A
-        const featureEnabled = await setupStreamCrossLink(page, pm, STREAM_A, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_A, {
             name: crossLinkName,
             url: 'https://dashboard-single.example.com/?field=${field.__name}&value=${field.__value}&from=${start_time}&to=${end_time}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabled) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
 
         // Step 2: Create a dashboard with a table panel using Stream A
         const dashboardName = `CL-Multi-Dash-${Date.now()}`;
@@ -419,16 +377,11 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const crossLinkNameA = `CL-DashA-${Date.now()}`;
         const crossLinkNameB = `CL-DashB-${Date.now()}`;
 
-        // Probe the feature gate before building the dashboard so an unsupported build skips instead of failing deep in the panel setup.
-        const featureCheckResult = await (async () => {
-            await pm.crossLinkPage.navigateToStreams();
-            await pm.crossLinkPage.searchStream(STREAM_A);
-            await pm.crossLinkPage.openStreamDetail();
-            return pm.crossLinkPage.isCrossLinkingTabVisible();
-        })();
-        if (!featureCheckResult) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
+        // Checked before the dashboard exists: a tab failure later sits outside the cleanup finally and would leak it.
+        await pm.crossLinkPage.navigateToStreams();
+        await pm.crossLinkPage.searchStream(STREAM_A);
+        await pm.crossLinkPage.openStreamDetail();
+        await pm.crossLinkPage.expectCrossLinkingTabVisible();
 
         // Step 2: Create a dashboard with a table panel using custom UNION ALL SQL.
         // Cross-links are intentionally NOT set up yet.
@@ -476,27 +429,21 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const dashboardViewUrl = page.url();
 
         // Step 3: Set up both cross-links immediately before navigating back so result_schema fires with both present.
-        const featureEnabledB = await setupStreamCrossLink(page, pm, STREAM_B, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_B, {
             name: crossLinkNameB,
             url: 'https://dash-union-b.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabledB) {
-            test.skip(true, 'Cross-linking feature not enabled on second stream');
-        }
 
         // result_schema can be served without a just-saved cross-link, so re-set A and reload rather than failing on the first miss.
         let crossLinkResponseData = null;
         for (let attempt = 1; attempt <= 3; attempt++) {
             // (Re-)set up A's cross-link immediately before navigating back.
-            const featureEnabledA = await setupStreamCrossLink(page, pm, STREAM_A, {
+            await pm.crossLinkPage.setupStreamCrossLink(STREAM_A, {
                 name: crossLinkNameA,
                 url: 'https://dash-union-a.example.com/${field.__value}',
                 fields: ['kubernetes_container_name']
             });
-            if (!featureEnabledA) {
-                test.skip(true, 'Cross-linking feature not enabled');
-            }
 
             testLogger.info(`Attempt ${attempt}: cross-links set up, navigating to dashboard`, {
                 crossLinkNameA, crossLinkNameB
@@ -629,14 +576,11 @@ test.describe("Cross-Linking Multi-Stream testcases", () => {
         const crossLinkName = `CL-Single-${Date.now()}`;
 
         // Step 1: Set up cross-link on Stream A only
-        const featureEnabled = await setupStreamCrossLink(page, pm, STREAM_A, {
+        await pm.crossLinkPage.setupStreamCrossLink(STREAM_A, {
             name: crossLinkName,
             url: 'https://single.example.com/${field.__value}',
             fields: ['kubernetes_container_name']
         });
-        if (!featureEnabled) {
-            test.skip(true, 'Cross-linking feature not enabled');
-        }
 
         // Step 2: Navigate to logs, select only Stream A
         await pm.logsPage.navigateToLogs();

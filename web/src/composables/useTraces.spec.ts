@@ -101,10 +101,6 @@ vi.mock("@/utils/zincutils", async (importOriginal) => {
   };
 });
 
-vi.mock("@/utils/traces/traceColors", () => ({
-  getSpanColorHex: vi.fn((index: number) => `#color-${index}`),
-}));
-
 // navigateToCorrelatedLogs resolves field names through the org's semantic
 // groups; tests drive that lookup by setting mockSemanticGroups.
 const { mockLoadSemanticGroups, mockSemanticGroups } = vi.hoisted(() => {
@@ -138,33 +134,6 @@ vi.mock("@/composables/useNotifications", () => ({
   default: vi.fn(() => ({ showInfoNotification: mockShowInfoNotification })),
 }));
 
-// Mock serviceColorRegistry so the singleton internal registry does not
-// leak state between tests.  The composable imports
-//   `import { getOrSetServiceColor as registryGetOrSetServiceColor }`
-// which we replace with a controlled fn that delegates to the mocked
-// getSpanColorHex.
-const { mockRegistryGetOrSetServiceColor } = vi.hoisted(() => {
-  const localRegistry = new Map<string, string>();
-  let localColorIndex = 0;
-  const mockRegistryGetOrSetServiceColor = vi.fn((name: string) => {
-    if (!name) return "";
-    if (!localRegistry.has(name)) {
-      // Delegate to the mocked getSpanColorHex — but since we can't
-      // reference it inside a hoisted factory, we use a simple formula.
-      localRegistry.set(name, `#color-${localColorIndex}`);
-      localColorIndex++;
-    }
-    return localRegistry.get(name)!;
-  });
-  return { mockRegistryGetOrSetServiceColor };
-});
-
-vi.mock("@/utils/traces/serviceColorRegistry", () => ({
-  getOrSetServiceColor: mockRegistryGetOrSetServiceColor,
-  clearServiceColorRegistry: vi.fn(),
-}));
-
-import { getSpanColorHex } from "@/utils/traces/traceColors";
 import { copyToClipboard } from "@/utils/clipboard";
 import useTraces, { DEFAULT_TRACE_COLUMNS } from "./useTraces";
 import { encodeColumns } from "@/composables/useLogs/useLogsUrl";
@@ -174,19 +143,6 @@ import { encodeColumns } from "@/composables/useLogs/useLogsUrl";
 describe("useTraces", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Re-implement getSpanColorHex after clearAllMocks so it still returns valid colors
-    vi.mocked(getSpanColorHex).mockImplementation((index: number) => `#color-${index}`);
-    // Re-implement registryGetOrSetServiceColor with a fresh internal state
-    const localRegistry = new Map<string, string>();
-    let localColorIndex = 0;
-    mockRegistryGetOrSetServiceColor.mockImplementation((name: string) => {
-      if (!name) return "";
-      if (!localRegistry.has(name)) {
-        localRegistry.set(name, `#color-${localColorIndex}`);
-        localColorIndex++;
-      }
-      return localRegistry.get(name)!;
-    });
     // Reset the in-memory localStorage simulation
     localTraceFilterStore.value = {};
     // Re-wire the mock after clearAllMocks so it still has the implementation
@@ -226,8 +182,6 @@ describe("useTraces", () => {
       expect(inst).toHaveProperty("navigateToLogs");
       expect(inst).toHaveProperty("tracesShareURL");
       expect(inst).toHaveProperty("formatTracesMetaData");
-      expect(inst).toHaveProperty("setServiceColors"); // [auto-generated]
-      expect(inst).toHaveProperty("getOrSetServiceColor");
     });
   });
 
@@ -419,6 +373,65 @@ describe("useTraces", () => {
       } finally {
         mockCurrentRoute.value.query = saved;
       }
+    });
+
+    describe("Drill down in the share link", () => {
+      const drillDownQuery = {
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dur: "500-",
+        drilldown_baseline: "before",
+        drilldown_preset: "errors",
+        drilldown_dims: "service_name",
+      };
+      const withRoute = (
+        route: { name?: string; query: Record<string, unknown> },
+        run: () => void,
+      ) => {
+        const saved = mockCurrentRoute.value;
+        mockCurrentRoute.value = route;
+        try {
+          run();
+        } finally {
+          mockCurrentRoute.value = saved;
+        }
+      };
+
+      it("carries the open Drill down's keys so the link reopens it", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).toMatchObject(drillDownQuery);
+        }));
+
+      it("leaves stray keys out when the link does not open Drill down", () =>
+        withRoute({ name: "traces", query: { drilldown_sel: "1000-2000" } }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
+
+      it("leaves them out of the page's own URL writes", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(false)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out in SQL mode, where Drill down is unavailable", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          searchObj.meta.sqlMode = true;
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out of a link from another route, like trace details", () =>
+        withRoute({ name: "traceDetails", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
     });
 
     it("includes stream from selectedStream.value", () => {
@@ -1345,8 +1358,8 @@ describe("useTraces", () => {
       expect(item.errors).toBe(2);
     });
 
-    it("assigns service colors and populates services map", () => {
-      const { formatTracesMetaData, searchObj, resetSearchObj } = useTraces();
+    it("populates the services map", () => {
+      const { formatTracesMetaData, resetSearchObj } = useTraces();
       resetSearchObj();
 
       const traces = [
@@ -1362,7 +1375,6 @@ describe("useTraces", () => {
       ];
 
       const [item] = formatTracesMetaData(traces);
-      expect(searchObj.meta.serviceColors["frontend"]).toBeDefined();
       expect(item.services["frontend"]).toBeDefined();
     });
 
@@ -1382,44 +1394,6 @@ describe("useTraces", () => {
 
       const [item] = formatTracesMetaData(traces);
       expect(item.services["svc-a"]).toMatchObject({ count: 3, duration: 100 });
-    });
-
-    it("does not assign duplicate colors to same service", () => {
-      const { formatTracesMetaData, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-
-      const traces = [
-        {
-          trace_id: "t1",
-          start_time: 1_000_000,
-          end_time: 2_000_000,
-          duration: 500,
-          service_name: ["shared-service"],
-          spans: [1, 0],
-          first_event: {
-            service_name: "shared-service",
-            operation_name: "GET",
-          },
-        },
-        {
-          trace_id: "t2",
-          start_time: 3_000_000,
-          end_time: 4_000_000,
-          duration: 500,
-          service_name: ["shared-service"],
-          spans: [1, 0],
-          first_event: {
-            service_name: "shared-service",
-            operation_name: "POST",
-          },
-        },
-      ];
-
-      formatTracesMetaData(traces);
-      // Color should be assigned once and reused
-      const colorKeys = Object.keys(searchObj.meta.serviceColors);
-      const uniqueKeys = [...new Set(colorKeys)];
-      expect(colorKeys.length).toBe(uniqueKeys.length);
     });
 
     it("maps LLM usage fields correctly", () => {
@@ -1764,163 +1738,6 @@ describe("useTraces", () => {
   });
 
   // -------------------------------------------------------------------------
-  // setServiceColors
-  // -------------------------------------------------------------------------
-  describe("setServiceColors", () => {
-    it("empty array → no colors assigned", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      setServiceColors([]);
-
-      expect(Object.keys(searchObj.meta.serviceColors)).toHaveLength(0);
-    });
-
-    it("spans mode: string service_name → assigns color", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      setServiceColors([{ service_name: "frontend" }]);
-
-      expect(searchObj.meta.serviceColors["frontend"]).toBeDefined();
-    });
-
-    it("spans mode: hit with no service_name → no crash, no color assigned", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      expect(() => setServiceColors([{ operation_name: "GET" }])).not.toThrow();
-      expect(Object.keys(searchObj.meta.serviceColors)).toHaveLength(0);
-    });
-
-    it("traces mode: array service_name (strings) → assigns colors", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      setServiceColors([{ service_name: ["svc-a", "svc-b"] }]);
-
-      expect(searchObj.meta.serviceColors["svc-a"]).toBeDefined();
-      expect(searchObj.meta.serviceColors["svc-b"]).toBeDefined();
-    });
-
-    it("traces mode: array service_name (objects with service_name property) → assigns colors", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      setServiceColors([
-        {
-          service_name: [
-            { service_name: "obj-svc-a", count: 2, duration: 100 },
-            { service_name: "obj-svc-b", count: 1, duration: 50 },
-          ],
-        },
-      ]);
-
-      expect(searchObj.meta.serviceColors["obj-svc-a"]).toBeDefined();
-      expect(searchObj.meta.serviceColors["obj-svc-b"]).toBeDefined();
-    });
-
-    it("mixed: already-colored service not reassigned; new service gets next color index", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = { "existing-svc": "#color-0" };
-
-      setServiceColors([{ service_name: "existing-svc" }, { service_name: "new-svc" }]);
-
-      // Existing color must remain unchanged
-      expect(searchObj.meta.serviceColors["existing-svc"]).toBe("#color-0");
-      // New service should be assigned the next color
-      expect(searchObj.meta.serviceColors["new-svc"]).toBeDefined();
-    });
-
-    it("color index starts from existing serviceColors count (not 0)", () => {
-      // [auto-generated]
-      const { setServiceColors, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      // Pre-populate 2 colors — registryGetOrSetServiceColor uses its own
-      // internal registry, so the first call for "svc-3" gets index 0.
-      searchObj.meta.serviceColors = {
-        "svc-1": "#color-0",
-        "svc-2": "#color-1",
-      };
-
-      setServiceColors([{ service_name: "svc-3" }]);
-
-      // getSpanColorHex is mocked as (index) => `#color-${index}`
-      // registryGetOrSetServiceColor("svc-3") calls getSpanColorHex(0)
-      expect(searchObj.meta.serviceColors["svc-3"]).toBe("#color-0");
-    });
-  });
-
-  // -------------------------------------------------------------------------
-  // getOrSetServiceColor
-  // -------------------------------------------------------------------------
-  describe("getOrSetServiceColor", () => {
-    it("should return existing color when service already has one", () => {
-      const { getOrSetServiceColor, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = { "my-service": "#ff0000" };
-
-      const color = getOrSetServiceColor("my-service");
-
-      expect(color).toBe("#ff0000");
-      // Verify the existing color was not overwritten
-      expect(searchObj.meta.serviceColors["my-service"]).toBe("#ff0000");
-      // Verify no new keys were added
-      expect(Object.keys(searchObj.meta.serviceColors)).toHaveLength(1);
-    });
-
-    it("should create and return a new color when service is unknown", () => {
-      const { getOrSetServiceColor, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      // registryGetOrSetServiceColor is mocked to return #color-0 for the
-      // first unknown service (fresh beforeEach state).
-      const color = getOrSetServiceColor("new-service");
-
-      expect(color).toBe("#color-0");
-      expect(searchObj.meta.serviceColors["new-service"]).toBe("#color-0");
-    });
-
-    it("should return empty string for empty string input", () => {
-      const { getOrSetServiceColor, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      const color = getOrSetServiceColor("");
-
-      // registryGetOrSetServiceColor("") returns "", and since serviceName
-      // is falsy no entry is added to serviceColors. The fallback returns "".
-      expect(color).toBe("");
-      // Should not have added any color for empty string
-      expect(Object.keys(searchObj.meta.serviceColors)).toHaveLength(0);
-    });
-
-    it("should initialize and assign a color when serviceColors starts empty", () => {
-      const { getOrSetServiceColor, searchObj, resetSearchObj } = useTraces();
-      resetSearchObj();
-      searchObj.meta.serviceColors = {};
-
-      const color = getOrSetServiceColor("valid-service");
-
-      expect(color).toBe("#color-0");
-      expect(searchObj.meta.serviceColors["valid-service"]).toBe("#color-0");
-    });
-  });
-
-  // -------------------------------------------------------------------------
   // serviceGraph state initialization — localStorage-backed fields
   //
   // These fields are read at module evaluation time (module-level singleton),
@@ -1992,6 +1809,8 @@ describe("useTraces", () => {
       inst.searchObj.meta.resultGrid.rowsPerPage = 25;
       inst.searchObj.data.resultGrid.currentPage = 0;
       inst.searchObj.meta.showHistogram = true;
+      inst.searchObj.meta.resultGrid.sortBy = "start_time";
+      inst.searchObj.meta.resultGrid.sortOrder = "desc";
       inst.searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.traces];
       return inst;
     };
@@ -2030,6 +1849,144 @@ describe("useTraces", () => {
       expect(searchObj.meta.resultGrid.rowsPerPage).toBe(100);
       expect(searchObj.meta.showHistogram).toBe(false);
       expect(searchObj.data.stream.selectedFields).toEqual(["service_name", "http.method"]);
+    });
+
+    it("writes the Spans view's scope to the URL only when it is not All spans", () => {
+      const { searchObj, getUrlQueryParams } = freshState();
+      searchObj.meta.searchMode = "spans";
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.spans];
+      expect(getUrlQueryParams()).not.toHaveProperty("scope");
+      searchObj.meta.scope = "root";
+      expect(getUrlQueryParams().scope).toBe("root");
+      searchObj.meta.searchMode = "traces";
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.traces];
+      expect(getUrlQueryParams()).not.toHaveProperty("scope");
+    });
+
+    it("restores the scope from a link, and reads a link without it as All spans", () => {
+      const { searchObj, applyUrlListState } = freshState();
+      applyUrlListState({ tab: "spans", scope: "entrypoint" });
+      expect(searchObj.meta.scope).toBe("entrypoint");
+      applyUrlListState({ tab: "spans" });
+      expect(searchObj.meta.scope).toBe("all");
+    });
+
+    it("writes the Groups view to the URL only in the Spans view with SQL mode off", () => {
+      const { searchObj, getUrlQueryParams } = freshState();
+      searchObj.meta.searchMode = "spans";
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.spans];
+      expect(getUrlQueryParams()).not.toHaveProperty("group_by");
+      searchObj.meta.groupBy = "service_name";
+      searchObj.meta.groupsSort = { by: "p99", order: "desc" };
+      const query = getUrlQueryParams();
+      expect(query.view).toBe("groups");
+      expect(query.group_by).toBe("service_name");
+      expect(query.group_sort).toBe("p99:desc");
+      searchObj.meta.sqlMode = true;
+      expect(getUrlQueryParams()).not.toHaveProperty("group_by");
+      searchObj.meta.sqlMode = false;
+      searchObj.meta.searchMode = "traces";
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.traces];
+      expect(getUrlQueryParams()).not.toHaveProperty("view");
+    });
+
+    it("restores Group by and its sort from a link, and a link without them as the list", () => {
+      const { searchObj, applyUrlListState } = freshState();
+      applyUrlListState({
+        tab: "spans",
+        view: "groups",
+        group_by: "http_method",
+        group_sort: "p50:asc",
+      });
+      expect(searchObj.meta.groupBy).toBe("http_method");
+      expect(searchObj.meta.groupsSort).toEqual({ by: "p50", order: "asc" });
+      applyUrlListState({ tab: "spans" });
+      expect(searchObj.meta.groupBy).toBe("");
+      expect(searchObj.meta.groupsSort).toEqual({ by: "errors", order: "desc" });
+    });
+
+    it("carries the list sort and its columns in the URL and the share link", () => {
+      const { searchObj, getUrlQueryParams } = freshState();
+      searchObj.meta.resultGrid.sortBy = "duration";
+      for (const params of [getUrlQueryParams(), getUrlQueryParams(true)]) {
+        expect(params.sort_by).toBe("duration");
+        expect(params.sort_order).toBe("desc");
+        expect(params.columns).toBe(encodedColumns(DEFAULT_TRACE_COLUMNS.traces));
+      }
+    });
+
+    it("restores the list sort from a link, and a link without one as newest first", () => {
+      const { searchObj, applyUrlListState } = freshState();
+      const grid = searchObj.meta.resultGrid;
+      applyUrlListState({
+        columns: encodedColumns(["service_name", "duration"]),
+        sort_by: "duration",
+        sort_order: "asc",
+      });
+      expect([grid.sortBy, grid.sortOrder]).toEqual(["duration", "asc"]);
+
+      applyUrlListState({ tab: "traces" });
+      expect([grid.sortBy, grid.sortOrder]).toEqual(["start_time", "desc"]);
+    });
+
+    it("restores a sort by any shown column in Spans, but only time or duration in Traces", () => {
+      const { searchObj, applyUrlListState } = freshState();
+      const grid = searchObj.meta.resultGrid;
+      const link = {
+        columns: encodedColumns(["service_name", "operation_name"]),
+        sort_by: "operation_name",
+        sort_order: "asc",
+      };
+      searchObj.meta.searchMode = "spans";
+      applyUrlListState(link);
+      expect([grid.sortBy, grid.sortOrder]).toEqual(["operation_name", "asc"]);
+
+      searchObj.meta.searchMode = "traces";
+      applyUrlListState(link);
+      expect([grid.sortBy, grid.sortOrder]).toEqual(["start_time", "desc"]);
+    });
+
+    it("shows a link's sorted column without saving the link's columns", () => {
+      const { searchObj, applyUrlListState, loadLocalLogFilterField } = freshState();
+      searchObj.organizationIdentifier = "org1";
+      searchObj.data.stream.selectedStream = { label: "s", value: "my-stream" };
+      localTraceFilterStore.value = { "org1_my-stream": { traces: ["operation_name"] } };
+      applyUrlListState({
+        columns: encodedColumns(DEFAULT_TRACE_COLUMNS.traces),
+        sort_by: "duration",
+        sort_order: "desc",
+      });
+
+      loadLocalLogFilterField("traces");
+
+      expect(searchObj.data.stream.selectedFields).toContain("duration");
+      expect(localTraceFilterStore.value["org1_my-stream"].traces).toEqual(["operation_name"]);
+    });
+
+    it("writes a sort change to the URL once it settles, and drops it back at the default", async () => {
+      vi.useFakeTimers();
+      const { searchObj, syncUrlViewState } = freshState();
+      searchObj.data.stream.selectedStream = { label: "s", value: "s" };
+      mockCurrentRoute.value = { name: "traces", query: { stream: "s", query: "b64uni:" } };
+      const stop = syncUrlViewState();
+      try {
+        searchObj.meta.resultGrid.sortOrder = "asc";
+        await nextTick();
+        vi.advanceTimersByTime(300);
+        const written = mockRouterReplace.mock.calls.at(-1)![0].query;
+        expect(written).toMatchObject({ sort_by: "start_time", sort_order: "asc" });
+
+        mockCurrentRoute.value = { name: "traces", query: written };
+        searchObj.meta.resultGrid.sortOrder = "desc";
+        await nextTick();
+        vi.advanceTimersByTime(300);
+        expect(mockRouterReplace).toHaveBeenLastCalledWith({
+          query: { stream: "s", query: "b64uni:" },
+        });
+      } finally {
+        stop();
+        vi.useRealTimers();
+      }
     });
 
     it("opens an old link without list keys unchanged", () => {
@@ -2131,6 +2088,40 @@ describe("useTraces", () => {
       expect(searchObj.data.stream.selectedFields).toEqual(["service_name", "http.method"]);
     });
 
+    it("never pairs the URL stream's columns with a sort picked for another stream", async () => {
+      const { searchObj, patchUrlViewState } = freshState();
+      mockCurrentRoute.value = { name: "traces", query: { stream: "stream-a", query: "b64uni:" } };
+      searchObj.data.stream.selectedStream = { label: "b", value: "stream-b" };
+      searchObj.meta.resultGrid.sortBy = "duration";
+      searchObj.meta.resultGrid.rowsPerPage = 50;
+      await patchUrlViewState();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({
+        query: { stream: "stream-a", query: "b64uni:", rows: 50 },
+      });
+    });
+
+    it("keeps the SQL that ran in the URL while SQL that has not run is in the editor", async () => {
+      const { searchObj, patchUrlViewState } = freshState();
+      searchObj.meta.searchMode = "spans";
+      searchObj.data.stream.selectedStream = { label: "s", value: "s" };
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.spans];
+      mockCurrentRoute.value = {
+        name: "traces",
+        query: { stream: "s", tab: "spans", query: "b64uni:a = 1" },
+      };
+      searchObj.data.appliedEditorValue = "a = 1";
+      searchObj.meta.sqlMode = true;
+      searchObj.data.editorValue = `SELECT * FROM "s"`;
+      await patchUrlViewState();
+      expect(mockRouterReplace).not.toHaveBeenCalled();
+
+      searchObj.data.appliedEditorValue = `SELECT * FROM "s"`;
+      await patchUrlViewState();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({
+        query: { stream: "s", tab: "spans", query: `b64uni:SELECT * FROM "s"`, sql_mode: "true" },
+      });
+    });
+
     it("never writes the one-shot run-query flag back into the URL", async () => {
       const { searchObj, patchUrlViewState } = freshState();
       searchObj.data.stream.selectedStream = { label: "s", value: "s" };
@@ -2229,6 +2220,81 @@ describe("useTraces", () => {
       vi.advanceTimersByTime(300);
       expect(mockRouterReplace).toHaveBeenCalledTimes(1);
       vi.useRealTimers();
+    });
+  });
+
+  describe("SQL mode in the URL", () => {
+    const originalRoute = mockCurrentRoute.value;
+
+    afterEach(() => {
+      mockCurrentRoute.value = originalRoute;
+    });
+
+    const sqlState = (sqlMode: boolean, editorValue: string, view = "spans") => {
+      const inst = useTraces();
+      inst.resetSearchObj();
+      inst.searchObj.meta.searchMode = view as any;
+      inst.searchObj.meta.sqlMode = sqlMode;
+      inst.searchObj.data.editorValue = editorValue;
+      return inst;
+    };
+
+    it("writes sql_mode only in the Spans view, so a Traces link holds the filter only", () => {
+      expect(sqlState(true, `SELECT * FROM "a"`, "traces").getUrlQueryParams()).not.toHaveProperty(
+        "sql_mode",
+      );
+      const { searchObj, normalizeTracesView, getUrlQueryParams } = sqlState(
+        true,
+        `SELECT * FROM "a" WHERE b = 1`,
+      );
+      normalizeTracesView("traces", { kind: "move" });
+      const query = getUrlQueryParams();
+      expect(query).not.toHaveProperty("sql_mode");
+      expect(query.query).toBe("b64uni:");
+      expect(searchObj.data.editorValue).toBe("");
+    });
+
+    it.each(["service-graph", "services-catalog"])(
+      "keeps sql_mode in a %s URL with SQL on, so a reload brings the SQL back",
+      (view) => {
+        const query = sqlState(true, `SELECT * FROM "a"`, view).getUrlQueryParams();
+        expect(query.sql_mode).toBe("true");
+        expect(query.tab).toBe(view);
+      },
+    );
+
+    it("forgets the SQL text kept for Spans on an org change", () => {
+      const { sqlTexts, normalizeTracesView, resetSearchObj } = sqlState(
+        true,
+        `SELECT * FROM "a" WHERE b = 1`,
+      );
+      normalizeTracesView("traces", { kind: "move" });
+      expect(sqlTexts.sql).toBe(`SELECT * FROM "a" WHERE b = 1`);
+      resetSearchObj();
+      expect(sqlTexts.sql).toBe("");
+    });
+
+    it("writes sql_mode only while SQL mode is on with a query", () => {
+      expect(sqlState(true, `SELECT * FROM "a"`).getUrlQueryParams().sql_mode).toBe("true");
+      expect(sqlState(true, `SELECT * FROM "a"`).getUrlQueryParams(true).sql_mode).toBe("true");
+      expect(sqlState(true, "  ").getUrlQueryParams()).not.toHaveProperty("sql_mode");
+      expect(sqlState(false, "a = 1").getUrlQueryParams()).not.toHaveProperty("sql_mode");
+    });
+
+    it("adds and drops sql_mode as the URL follows the mode", async () => {
+      const { searchObj, patchUrlViewState } = sqlState(true, `SELECT * FROM "a"`);
+      searchObj.data.appliedEditorValue = `SELECT * FROM "a"`;
+      mockCurrentRoute.value = { name: "traces", query: { stream: "a", tab: "spans" } };
+      await patchUrlViewState();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({
+        query: expect.objectContaining({ sql_mode: "true" }),
+      });
+
+      mockCurrentRoute.value = { name: "traces", query: { stream: "a", sql_mode: "true" } };
+      searchObj.meta.sqlMode = false;
+      searchObj.data.editorValue = "a = 1";
+      await patchUrlViewState();
+      expect(mockRouterReplace.mock.lastCall?.[0].query).not.toHaveProperty("sql_mode");
     });
   });
 });

@@ -100,8 +100,10 @@ test.describe('Traces Explorer state (#6591)', () => {
     await page.waitForTimeout(4000);
 
     const editorBefore = (await page.locator('.monaco-editor').first().innerText()).trim();
-    const headerBefore = (await page.locator('[data-test="traces-section-header"]').innerText()).trim();
+    const countBadge = page.locator('[data-test="traces-count-badge"]');
+    const countBefore = (await countBadge.innerText()).trim();
     expect(editorBefore, 'precondition: a filter is applied').toContain('service_name');
+    expect(countBefore, 'precondition: the result count is shown').toMatch(/\d/);
 
     await page.locator('table tbody tr').first().locator('td').nth(1).click();
     await expect(page).toHaveURL(/trace-details/, { timeout: 30000 });
@@ -116,8 +118,8 @@ test.describe('Traces Explorer state (#6591)', () => {
 
     // Item 3: the results came back with it.
     await expect(page.locator('table tbody tr').first()).toBeVisible({ timeout: 30000 });
-    const headerAfter = (await page.locator('[data-test="traces-section-header"]').innerText()).trim();
-    expect(headerAfter.split('|')[0]).toBe(headerBefore.split('|')[0]);
+    // Compare the count, not the whole header: its data-age label ticks ("just now" → "6s ago").
+    await expect(countBadge).toHaveText(countBefore, { timeout: 30000 });
 
     // Item 5: and no empty-state was painted over them.
     const saysNoResults = await page.evaluate(() => /no results found/i.test(document.body.innerText));

@@ -20,13 +20,14 @@ import type { RcaRunState, RcaRunSummary, RcaTrigger } from "@/services/incident
 /** The attachment's maximum length, truncation note included (J5). */
 export const RCA_ASK_MAX_CHARS = 24_000;
 
-/** What the incident page emits as `sendToAiChat` for Ask (J5); the context has no RCA keys. */
+/** What the incident page emits as `sendToAiChat` for Ask: an Investigator chat that names the incident. */
 export interface RcaAskPayload {
   query: string;
   chipName: string;
   newChat: true;
   autoSend: false;
-  context: { currentPage: "incidents"; org_id: string };
+  agent: "sre";
+  context: { currentPage: "incidents"; org_id: string; incident_id: string };
 }
 
 export interface RcaAskInput {

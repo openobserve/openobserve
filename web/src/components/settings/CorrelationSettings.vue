@@ -163,6 +163,7 @@ import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import serviceStreamsService from "@/services/service_streams";
 import { serviceStreamKeys } from "@/services/service_streams.querykeys";
+import { clearCorrelationAnswers } from "@/utils/identityConfig";
 import { queryClient } from "@/composables/query/queryClient";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useLicenseLock } from "@/composables/useFeatureLock";
@@ -398,6 +399,7 @@ export default defineComponent({
         const sent = normalizeGroupsForCompare(groups);
         await serviceStreamsService.updateSemanticGroups(orgId, groups);
         // The groups are cached, and dimension analytics is computed from them.
+        clearCorrelationAnswers(orgId);
         void queryClient.invalidateQueries({ queryKey: serviceStreamKeys.all(orgId) });
         semanticGroups.value = groups;
         if (normalizeGroupsForCompare(draftSemanticGroups.value) === sent) {

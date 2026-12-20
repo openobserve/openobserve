@@ -231,7 +231,7 @@ mod tests {
 
         for expected_id in expected_ids {
             assert!(
-                arg_ids.contains(&expected_id.to_string()),
+                arg_ids.iter().any(|i| i == expected_id),
                 "Missing argument: {expected_id}"
             );
         }

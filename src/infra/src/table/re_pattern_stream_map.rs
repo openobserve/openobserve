@@ -370,6 +370,16 @@ pub async fn list_all() -> Result<Vec<PatternAssociationEntry>, errors::Error> {
     Ok(records)
 }
 
+pub async fn list_by_org(org: &str) -> Result<Vec<PatternAssociationEntry>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    let records = Entity::find()
+        .filter(Column::Org.eq(org))
+        .into_model::<Model>()
+        .all(client)
+        .await?;
+    Ok(records.into_iter().map(Into::into).collect())
+}
+
 pub async fn remove_associations_by_stream(
     org: &str,
     stream: &str,
@@ -431,14 +441,16 @@ fn log_unrecognised_policies(records: &[Model]) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use arrow::datatypes::Field;
+
     use super::*;
 
     fn sdr_schema() -> Schema {
         Schema::new(vec![
-            arrow::datatypes::Field::new("msg", DataType::Utf8, true),
-            arrow::datatypes::Field::new("view", DataType::Utf8View, true),
-            arrow::datatypes::Field::new("code", DataType::Int64, true),
-            arrow::datatypes::Field::new("host", DataType::Utf8, true),
+            Field::new("msg", DataType::Utf8, true),
+            Field::new("view", DataType::Utf8View, true),
+            Field::new("code", DataType::Int64, true),
+            Field::new("host", DataType::Utf8, true),
         ])
     }
 

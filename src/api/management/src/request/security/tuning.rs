@@ -25,16 +25,18 @@ use o2_enterprise::enterprise::security::{
         ALL_DETECTIONS, AllowList, AllowListInput, DetectionException, EntityKind, ExceptionView,
         MAX_EXCEPTIONS, MAX_EXCEPTIONS_PER_DETECTION, MAX_LISTS, MAX_SUPPRESSION_MINUTES,
         MAX_SUPPRESSIONS, MAX_TRIAGE_SUPPRESSION_MINUTES, NewException, Suppression,
-        TuningSettings, UnenforcedDetection, unenforceable,
+        TuningSettings, UNBLOCKED_LIST_ID, UnenforcedDetection, unenforceable,
     },
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{
+    auth::UserEmail,
+    authz::unavailable::{SITE_PERMISSION_CHECK, require_permission, unavailable_response},
+};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::{Ksuid, KsuidLike};
-use utoipa::ToSchema;
 
-use super::security_allowed;
+use super::try_security_allowed;
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
 /// Most detections one "suppress similar" covers.
@@ -45,23 +47,23 @@ const MAX_SUPPRESSED_ENTITIES: usize = 20;
 const AUTHOR_SUPPRESSION: &str =
     "Suppressions longer than 7 days or across every detection need the Security write permission";
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct ExceptionsResponse {
     pub exceptions: Vec<ExceptionView>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct AllowListsResponse {
     pub lists: Vec<AllowList>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct SuppressionsResponse {
     pub suppressions: Vec<Suppression>,
 }
 
 /// A suppression on one entity, or "suppress similar" from a case when `case_id` is set.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct NewSuppression {
     #[serde(default)]
     pub alert_id: Option<String>,
@@ -105,32 +107,15 @@ struct ExceptionTarget {
     columns: Vec<String>,
 }
 
-/// ListDetectionExceptions
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListDetectionExceptions",
-    summary = "A detection's exceptions",
-    description = "The exceptions that keep matching rows of a detection from firing; `_all` lists the org-wide ones",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-    ),
-    responses((status = 200, description = "Success", content_type = "application/json", body = ExceptionsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_exceptions(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     let now = now_micros();
     let tuning = match read_tuning(&org_id).await {
@@ -159,40 +144,17 @@ pub async fn list_exceptions(
     })
 }
 
-/// CreateDetectionException
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CreateDetectionException",
-    summary = "Add an exception to a detection",
-    description = "Rows of the detection whose field matches any of the values never fire or open a case. Applied when the detection runs; its stored Sigma and SQL stay as they are. `_all` adds an org-wide exception. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-    ),
-    request_body(content = NewException, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The exception", content_type = "application/json", body = ExceptionView),
-        (status = 400, description = "Invalid exception", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Detection not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_exception(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
     Json(input): Json<NewException>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Exceptions need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Exceptions need the Security write permission",
+    ) {
+        return res;
     }
     let columns = match detection_columns(&org_id, &alert_id).await {
         Ok(columns) => columns,
@@ -244,41 +206,17 @@ pub async fn create_exception(
     }
 }
 
-/// UpdateDetectionException
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "UpdateDetectionException",
-    summary = "Edit a detection's exception",
-    description = "Replaces the exception's field, operator, values, reason and expiry. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-        ("exception_id" = String, Path, description = "Exception id"),
-    ),
-    request_body(content = NewException, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The exception", content_type = "application/json", body = ExceptionView),
-        (status = 400, description = "Invalid exception", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn update_exception(
     Path((org_id, alert_id, exception_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
     Json(input): Json<NewException>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Exceptions need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Exceptions need the Security write permission",
+    ) {
+        return res;
     }
     let columns = match detection_columns(&org_id, &alert_id).await {
         Ok(columns) => columns,
@@ -327,39 +265,15 @@ pub async fn update_exception(
     }
 }
 
-/// DeleteDetectionException
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/detections/{alert_id}/exceptions/{exception_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteDetectionException",
-    summary = "Remove a detection's exception",
-    description = "Rows the exception kept out fire again from the detection's next run. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "Detection id, or `_all`"),
-        ("exception_id" = String, Path, description = "Exception id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_exception(
     Path((org_id, alert_id, exception_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Removing an exception needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Removing an exception needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {
@@ -379,29 +293,15 @@ pub async fn delete_exception(
     }
 }
 
-/// ListSecurityAllowlists
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/allowlists",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecurityAllowlists",
-    summary = "The org's Security allowlists",
-    description = "Known egress addresses, sanctioned scanners, service accounts, privileged accounts and critical hosts that exceptions and case priority read",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses((status = 200, description = "Success", content_type = "application/json", body = AllowListsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_allowlists(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     match read_tuning(&org_id).await {
         Ok(tuning) => MetaHttpResponse::json(AllowListsResponse {
@@ -411,39 +311,17 @@ pub async fn list_allowlists(
     }
 }
 
-/// PutSecurityAllowlist
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/allowlists/{list_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "PutSecurityAllowlist",
-    summary = "Create or replace a Security allowlist",
-    description = "Known egress and scanner lists hold IP addresses or CIDRs. Needs the Security write grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("list_id" = String, Path, description = "List id: 1 to 64 of a-z, 0-9, '_' or '-'"),
-    ),
-    request_body(content = AllowListInput, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The list", content_type = "application/json", body = AllowList),
-        (status = 400, description = "Invalid list", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security write grant", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn put_allowlist(
     Path((org_id, list_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
     Json(input): Json<AllowListInput>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden("Allowlists need the Security write permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Allowlists need the Security write permission",
+    ) {
+        return res;
     }
     let list = match input.into_list(&list_id, &user_id, now_micros()) {
         Ok(list) => list,
@@ -470,39 +348,15 @@ pub async fn put_allowlist(
     }
 }
 
-/// DeleteSecurityAllowlist
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/allowlists/{list_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteSecurityAllowlist",
-    summary = "Remove a Security allowlist",
-    description = "Refused while an exception reads the list. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("list_id" = String, Path, description = "List id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-        (status = 409, description = "An exception reads the list", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_allowlist(
     Path((org_id, list_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Removing an allowlist needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Removing an allowlist needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {
@@ -529,29 +383,15 @@ pub async fn delete_allowlist(
     }
 }
 
-/// ListSecuritySuppressions
-#[utoipa::path(
-    get,
-    path = "/{org_id}/security/suppressions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "ListSecuritySuppressions",
-    summary = "Active suppressions",
-    description = "Detections whose firings on an entity are dropped until a time",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    responses((status = 200, description = "Success", content_type = "application/json", body = SuppressionsResponse)),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn list_suppressions(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Security tuning needs the Security read permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "GET").await,
+        "Security tuning needs the Security read permission",
+    ) {
+        return res;
     }
     let now = now_micros();
     match read_tuning(&org_id).await {
@@ -567,42 +407,32 @@ pub async fn list_suppressions(
     }
 }
 
-/// CreateSecuritySuppression
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/suppressions",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "CreateSecuritySuppression",
-    summary = "Suppress a detection on an entity, or suppress similar from a case",
-    description = "Drops firings of a detection (or every detection when `alert_id` is absent) on one host, user or address for `duration_minutes`. With `case_id` the detections and entities come from the case, and `close_case` closes it as benign. The Security triage grant may suppress one detection on an entity for up to 7 days with a reason; every-detection or longer suppressions need the Security write grant.",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = NewSuppression, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The suppressions", content_type = "application/json", body = SuppressionsResponse),
-        (status = 400, description = "Invalid suppression", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security triage grant, or the write grant for a wider suppression", content_type = "application/json", body = ()),
-        (status = 404, description = "Case not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn create_suppression(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<NewSuppression>,
 ) -> Response {
     let user_id = user_email.user_id;
-    let author = security_allowed(&org_id, &user_id, "POST").await;
-    let triage = author || security_allowed(&org_id, &user_id, "PUT").await;
-    if !triage {
-        return MetaHttpResponse::forbidden("Suppressions need the Security triage permission");
+    let author = match try_security_allowed(&org_id, &user_id, "POST").await {
+        Ok(author) => author,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
+    let triage = if author {
+        Ok(true)
+    } else {
+        try_security_allowed(&org_id, &user_id, "PUT").await
+    };
+    if let Err(res) = require_permission(triage, "Suppressions need the Security triage permission")
+    {
+        return res;
     }
-    if req.close_case && !security_allowed(&org_id, &user_id, "PUT").await {
-        return MetaHttpResponse::forbidden(super::case_refusal("PUT"));
+    if req.close_case
+        && let Err(res) = require_permission(
+            try_security_allowed(&org_id, &user_id, "PUT").await,
+            super::case_refusal("PUT"),
+        )
+    {
+        return res;
     }
     if let Some(refusal) = scope_refusal(&req, author) {
         return MetaHttpResponse::forbidden(refusal);
@@ -629,38 +459,15 @@ pub async fn create_suppression(
     })
 }
 
-/// DeleteSecuritySuppression
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/security/suppressions/{suppression_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "DeleteSecuritySuppression",
-    summary = "End a suppression",
-    description = "Firings it dropped fire again from the detection's next run. Needs the Security admin grant.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("suppression_id" = String, Path, description = "Suppression id"),
-    ),
-    responses(
-        (status = 200, description = "Removed", content_type = "application/json", body = ()),
-        (status = 403, description = "Needs the Security admin grant", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn delete_suppression(
     Path((org_id, suppression_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
 ) -> Response {
-    if !security_allowed(&org_id, &user_email.user_id, "DELETE").await {
-        return MetaHttpResponse::forbidden(
-            "Ending a suppression needs the Security admin permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_email.user_id, "DELETE").await,
+        "Ending a suppression needs the Security admin permission",
+    ) {
+        return res;
     }
     audit::mark();
     match write_tuning(&org_id, move |tuning| {
@@ -729,6 +536,50 @@ pub(super) async fn store_suppressions(
     })
     .await?;
     Ok(created)
+}
+
+/// Puts `value` on the org allowlist "Unblocked by AutoResolve" for a person's Unblock; it needs
+/// the same right as editing allowlists. `true` when this call added it.
+pub(crate) async fn add_unblocked(
+    org_id: &str,
+    user_id: &str,
+    value: &str,
+) -> Result<bool, Response> {
+    require_permission(
+        try_security_allowed(org_id, user_id, "POST").await,
+        "Allowlists need the Security write permission",
+    )?;
+    let (value, author, now) = (value.to_string(), user_id.to_string(), now_micros());
+    write_tuning(org_id, move |tuning| {
+        let held = |t: &TuningSettings| t.list(UNBLOCKED_LIST_ID).map_or(0, |l| l.values.len());
+        let before = held(tuning);
+        tuning
+            .add_unblocked(&value, &author, now)
+            .map_err(Refusal::BadRequest)?;
+        Ok(held(tuning) > before)
+    })
+    .await
+}
+
+/// Takes `value` back off "Unblocked by AutoResolve" when the Unblock that added it did not start.
+pub(crate) async fn drop_unblocked(org_id: &str, value: &str) {
+    let gone = value.trim().to_string();
+    let dropped = write_tuning(org_id, move |tuning| {
+        if let Some(list) = tuning.lists.iter_mut().find(|l| l.id == UNBLOCKED_LIST_ID) {
+            list.values.retain(|v| *v != gone);
+        }
+        tuning
+            .lists
+            .retain(|l| l.id != UNBLOCKED_LIST_ID || !l.values.is_empty());
+        Ok(())
+    })
+    .await;
+    if let Err(res) = dropped {
+        log::error!(
+            "[SECURITY] {org_id}: {value} stays on the Unblock allowlist ({})",
+            res.status()
+        );
+    }
 }
 
 /// Why the triage grant alone may not create `req`; authors may create any suppression.
@@ -925,7 +776,7 @@ async fn exception_targets(org_id: &str, alert_id: &str) -> Vec<ExceptionTarget>
                 && (alert_id == ALL_DETECTIONS
                     || alert.id.is_some_and(|id| id.to_string() == alert_id))
         })
-        .map(|(_, (_, alert))| alert.clone())
+        .map(|(_, (_, alert))| config::meta::alerts::alert::Alert::clone(alert))
         .collect();
     let mut schemas: std::collections::HashMap<(String, String), Vec<String>> =
         std::collections::HashMap::new();
@@ -1181,7 +1032,7 @@ mod tests {
         use o2_enterprise::enterprise::security::tuning::ExceptionOperator;
 
         super::super::tests::meta_store().await;
-        let org = format!("tune{}", &config::ider::uuid().replace('-', "")[..10]);
+        let org = format!("tune{}", &config::ider::ksuid().replace('-', "")[..10]);
         let created = stream::create_stream(
             &org,
             "fw",
@@ -1221,7 +1072,7 @@ mod tests {
         for (id, alert) in [(&joined, join_alert), (&plain, plain_alert)] {
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let exception = |alert_id: &str| {

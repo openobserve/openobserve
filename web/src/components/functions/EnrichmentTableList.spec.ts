@@ -399,6 +399,13 @@ describe("EnrichmentTableList", () => {
   // ── add/update form ────────────────────────────────────────────────────────
 
   describe("add/update form", () => {
+    it("names the header create button like the empty-state action", async () => {
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="enrichment-tables-add-btn"]').text()).toBe("New table");
+    });
+
     it("clicking add button calls showAddUpdateFn and sets showAddJSTransformDialog to true", async () => {
       const wrapper = mountComponent();
       await flushPromises();
@@ -510,6 +517,26 @@ describe("EnrichmentTableList", () => {
 
       expect(vm.showUrlJobsDialogState).toBe(true);
       expect(vm.selectedTableForUrlJobs).toEqual(row);
+    });
+  });
+
+  describe("explore", () => {
+    it("opens Logs with quick mode off so every column of the table is selected", async () => {
+      mockGetStream.mockResolvedValue({ stats: {} });
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      await (wrapper.vm as any).exploreEnrichmentTable(makeTable({ name: "svc_owners" }));
+
+      expect(mockPush).toHaveBeenCalledTimes(1);
+      const { name, query } = mockPush.mock.calls[0][0];
+      expect(name).toBe("logs");
+      expect(query).toMatchObject({
+        stream: "svc_owners",
+        stream_type: "enrichment_tables",
+        type: "stream_explorer",
+        quick_mode: "false",
+      });
     });
   });
 

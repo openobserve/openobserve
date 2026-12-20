@@ -219,7 +219,8 @@ async fn alert_usage(org_id: &str) -> Result<Vec<DestinationUse>, DestinationErr
         let names = alert
             .destinations
             .into_iter()
-            .chain(alert.recovery_destinations);
+            .chain(alert.recovery_destinations)
+            .chain(alert.warning_destinations);
         for destination_name in unique_names(names.collect()) {
             uses.push(DestinationUse {
                 consumer: DestinationConsumer::Alert,
@@ -950,6 +951,7 @@ mod tests {
             enabled: true,
             config: serde_json::json!({}),
             destinations: vec![name.to_string()],
+            oncall_team: None,
             created_by: "test@example.com".to_string(),
             created_at: now,
             updated_at: now,

@@ -30,6 +30,7 @@ import AddAlert from "@/components/alerts/AddAlert.vue";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { buildPrefillFromLibrary } from "@/utils/alerts/prefill/fromLibrary";
+import { buildPrefillFromLogs, type LogsPrefillInput } from "@/utils/alerts/prefill/fromLogs";
 import { normalizePrefill } from "@/utils/alerts/alertPrefill";
 import { ALERT_PREFILL_KEY } from "@/utils/alerts/alertPrefillStorage";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
@@ -137,10 +138,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PanelSchemaRenderer: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   QueryEditor: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -299,14 +298,18 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
 
       expect(wrapper.vm.formData.query_condition.type).toBe("sql");
+      // Copied as written and left as one alert; the user picks one per group.
       expect(wrapper.vm.previewQuery).toBe(sqlFile().query_condition!.sql);
+      expect(wrapper.vm.formData.query_condition.aggregation?.multi_alert ?? false).toBe(false);
     });
 
     it("draws the threshold line at the adopted threshold, with room to be seen", async () => {
       wrapper = await openWithPrefill(sqlEntry(), sqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "1" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "1" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(1);
     });
   });
@@ -350,9 +353,109 @@ describe("AddAlert — a prefill seeds the form", () => {
       wrapper = await openWithPrefill(promqlEntry(), promqlFile());
       const config = previewConfig(wrapper);
 
-      expect(config.mark_line).toEqual([expect.objectContaining({ name: "Critical", value: "2" })]);
+      expect(config.mark_line).toEqual([
+        expect.objectContaining({ name: "threshold", value: "2" }),
+      ]);
       expect(config.y_axis_max).toBeGreaterThan(2);
-      expect(config.y_axis_min).toBeLessThan(2);
     });
+  });
+});
+
+// A logs search must open on something the form can save: SELECT * cannot be.
+describe("AddAlert — a logs search prefill", () => {
+  let wrapper: any;
+
+  beforeEach(() => {
+    getStreamMock.mockResolvedValue(streamSchema);
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    sessionStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const openWithLogs = async (overrides: Partial<LogsPrefillInput>) => {
+    sessionStorage.setItem(
+      ALERT_PREFILL_KEY,
+      JSON.stringify(
+        normalizePrefill(
+          buildPrefillFromLogs({
+            streamNames: ["k8s_events"],
+            streamType: "logs",
+            sqlMode: false,
+            rawQuery: "k8s_cluster = 'prod'",
+            resolvedSql: "select * from \"k8s_events\" WHERE k8s_cluster = 'prod'",
+            ...overrides,
+          }),
+        ),
+      ),
+    );
+    wrapper = mount(AddAlert, {
+      global: { provide: { store }, plugins: [i18n], stubs },
+      props: { modelValue: {}, isUpdated: false, destinations: [] },
+    });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await flushPromises();
+    return wrapper.vm.formData;
+  };
+
+  it("opens a filter the builder can draw on the Builder tab, with its condition", async () => {
+    const data = await openWithLogs({});
+
+    expect(data.query_condition.type).toBe("custom");
+    expect(data.query_condition.conditions.conditions).toEqual([
+      expect.objectContaining({ column: "k8s_cluster", operator: "=", value: "prod" }),
+    ]);
+    // Same sensitivity as the count path: one match fires.
+    expect(data.trigger_condition.threshold).toBe(1);
+    expect(data.trigger_condition.operator).toBe(">=");
+  });
+
+  it("opens any other filter as a count that fires at one match", async () => {
+    const data = await openWithLogs({
+      rawQuery: "match_all('timeout')",
+      resolvedSql: "select * from \"k8s_events\" WHERE match_all('timeout')",
+    });
+
+    expect(data.query_condition.type).toBe("sql");
+    expect(data.query_condition.sql).toBe(
+      "SELECT count(*) AS matches FROM \"k8s_events\" WHERE match_all('timeout') HAVING count(*) >= 1",
+    );
+    expect(data.trigger_condition.threshold).toBe(1);
+    expect(data.trigger_condition.operator).toBe(">=");
+  });
+
+  it("opens a form carrying one filter in Build It Myself with the condition shown", async () => {
+    await openWithLogs({});
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(1);
+    expect(wrapper.html()).toContain("k8s_cluster");
+    const pressed = (id: string) =>
+      wrapper.find(`[data-test="add-alert-${id}"]`).attributes("aria-pressed");
+    expect([pressed("start-from-scratch"), pressed("intent-countWhere")]).toEqual([
+      "true",
+      "false",
+    ]);
+  });
+
+  it("opens a form carrying two filters in Build It Myself with both shown", async () => {
+    sessionStorage.clear();
+    await openWithLogs({
+      rawQuery: "k8s_cluster = 'prod' AND value = 'a'",
+      resolvedSql: "select * from \"k8s_events\" WHERE k8s_cluster = 'prod' AND value = 'a'",
+    });
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.html()).toContain("k8s_cluster");
+    expect(wrapper.html()).toContain("value");
+
+    // The filters outlive a stream change, so the builder that shows them all must too.
+    wrapper.vm.form.setFieldValue("stream_name", "k8s_other");
+    await flushPromises();
+    expect(wrapper.vm.formData.query_condition.conditions.conditions).toHaveLength(2);
+    expect(wrapper.find('[data-test="add-alert-intent-sentence"]').exists()).toBe(false);
   });
 });

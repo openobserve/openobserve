@@ -9,6 +9,7 @@ import OTableSelectCheckbox from "./OTableSelectCheckbox.vue";
 import OTableExpandButton from "./OTableExpandButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { OTableTreeContextKey } from "../composables/useTableTree";
+import { OTableFocusToolbarKey } from "../OTable.types";
 import { TABLE_CHECKBOX_COL_SIZE as TABLE_CHECKBOX_COL_WIDTH } from "../OTable.types";
 
 const props = defineProps<{
@@ -152,6 +153,19 @@ const hasExpansionSlot = computed(() => !!slots.expansion);
 
 // ── Tree mode ────────────────────────────────────────────────────
 const treeCtx = inject(OTableTreeContextKey, null);
+const focusToolbarCtx = inject(OTableFocusToolbarKey, null);
+const leftGutter = inject<{ value: number } | null>("o2TableLeftGutter", null);
+const hasLeftGutter = computed(() => (leftGutter?.value ?? 0) > 0);
+
+// A sticky cell paints its own opaque background over the row's, so it repeats every row state.
+const gutterBgClass = computed(() => {
+  if (props.isRowSelected || props.isActive) return "bg-table-row-selected-bg";
+  return [
+    isStriped.value ? "bg-table-row-striped-bg" : "bg-table-cell-bg",
+    "group-hover/row:bg-table-row-hover-bg",
+    props.clickable ? "group-focus-visible/row:bg-table-row-hover-bg" : "",
+  ];
+});
 const treeMeta = computed(() => {
   if (!treeCtx?.value?.enabled) return null;
   return treeCtx.value.getMeta(props.row.original);
@@ -219,6 +233,10 @@ function onRowMouseenter(e: MouseEvent) {
 function onRowMouseleave() {
   emit("row-mouseleave", props.row.original);
 }
+
+function displayPosition(): number | undefined {
+  return focusToolbarCtx?.positionOf(props.row.id) ?? props.virtualIndex;
+}
 </script>
 
 <template>
@@ -266,7 +284,9 @@ function onRowMouseleave() {
       :class="[
         'w-6 max-w-6 min-w-6 px-0 text-center align-middle',
         bordered ? 'border-table-row-divider border-b' : '',
+        hasLeftGutter ? ['z-1', gutterBgClass] : '',
       ]"
+      :style="hasLeftGutter ? { position: 'sticky', left: '0' } : undefined"
       data-test="o2-table-expand-cell"
     >
       <OTableExpandButton
@@ -298,6 +318,7 @@ function onRowMouseleave() {
         <OTableSelectCheckbox
           :model-value="isRowSelected ?? false"
           :row-id="String(row.index)"
+          v-bind="focusToolbarCtx?.enabled.value ? { position: displayPosition() } : {}"
           :label="selectLabel"
           :disabled="isRowSelectable ? !isRowSelectable(row.original) : false"
           @update:model-value="emit('toggle-selection', row.original)"

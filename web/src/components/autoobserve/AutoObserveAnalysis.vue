@@ -43,11 +43,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="autoobserve-analysis-confidence"
         />
         <div class="flex flex-wrap items-center gap-1.5" data-test="autoobserve-analysis-impact">
+          <!-- Impact is a statement, often "no customer impact", so it stays neutral; severity lives on the bar. -->
           <OTag
             v-for="(chip, i) in issue.analysis.impact"
             :key="i"
-            :variant="verdictTone.tag"
+            variant="default-soft"
             size="sm"
+            icon="info-outline"
             :label="chip"
           />
           <OTag
@@ -106,7 +108,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     t(`autoobserve.analysis.verdicts.${h.verdict}`)
                   }}</span>
                 </div>
-                <p class="text-text-secondary text-xs">{{ h.reason }}</p>
+                <p class="text-xs" :class="VERDICT[h.verdict].reason">{{ h.reason }}</p>
               </div>
             </li>
           </ul>
@@ -340,7 +342,6 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { copyToClipboard } from "@/utils/clipboard";
-import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import DrawerSection from "./v2/DrawerSection.vue";
 import AoConfidenceMeter from "./live/AoConfidenceMeter.vue";
@@ -406,28 +407,35 @@ const { t, locale } = useI18nTyped();
 const CARD =
   "bg-surface-base border-border-default rounded-surface flex flex-col border p-4 shadow-xs";
 
-const SEVERITY_TONE: Record<Severity, { bar: string; ink: string; tag: BadgeVariant }> = {
-  p1: { bar: "bg-status-error-text", ink: "text-status-error-text", tag: "error-soft" },
-  p2: { bar: "bg-status-error-text", ink: "text-status-error-text", tag: "error-soft" },
-  p3: { bar: "bg-status-warning-text", ink: "text-status-warning-text", tag: "warning-soft" },
-  p4: { bar: "bg-border-strong", ink: "text-text-heading", tag: "default-soft" },
+const SEVERITY_TONE: Record<Severity, { bar: string; ink: string }> = {
+  p1: { bar: "bg-status-error-text", ink: "text-status-error-text" },
+  p2: { bar: "bg-status-error-text", ink: "text-status-error-text" },
+  p3: { bar: "bg-status-warning-text", ink: "text-status-warning-text" },
+  p4: { bar: "bg-border-strong", ink: "text-text-heading" },
 };
 
-const VERDICT: Record<HypothesisVerdict, { icon: IconName; circle: string; ink: string }> = {
+// A confirmed check sits on a tinted box, where secondary ink loses contrast in dark mode.
+const VERDICT: Record<
+  HypothesisVerdict,
+  { icon: IconName; circle: string; ink: string; reason: string }
+> = {
   confirmed: {
     icon: "check",
     circle: "bg-status-positive text-text-inverse",
     ink: "text-status-success-text",
+    reason: "text-text-body",
   },
   ruled_out: {
     icon: "close",
     circle: "bg-surface-tint-neutral text-text-secondary",
     ink: "text-text-secondary",
+    reason: "text-text-secondary",
   },
   open: {
     icon: "help-outline",
     circle: "bg-status-warning-bg text-status-warning-text",
     ink: "text-status-warning-text",
+    reason: "text-text-secondary",
   },
 };
 
@@ -442,7 +450,6 @@ const KIND_ICON: Record<StepKind, IconName> = {
 const RESOLVED_TONE = {
   bar: "bg-status-positive",
   ink: "text-text-heading",
-  tag: "default-soft",
 } as const;
 
 const tone = computed(() => SEVERITY_TONE[props.issue.severity]);

@@ -18,11 +18,11 @@ use std::sync::Arc;
 use ::datafusion::{datasource::TableProvider, prelude::SessionContext};
 use arrow_schema::DataType;
 use config::{
+    ALL_VALUES_COL_NAME,
     cluster::LOCAL_NODE,
-    datafusion::request::FlightSearchRequest,
     meta::{
         inverted_index::IndexOptimizeMode,
-        search::ScanStats,
+        search::{RawStreams, ScanStats},
         sql::TableReferenceExt,
         stream::{FileKey, StreamSettings, StreamType},
     },
@@ -37,15 +37,14 @@ use infra::{
     },
 };
 use itertools::Itertools;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::search::sampling::execution::apply_sampling_to_files;
 use rayon::slice::ParallelSliceMut;
 
-use super::{index::IndexPlan, plan::StreamSource};
+use super::{index::IndexPlan, plan::StreamSource, redaction::ScanRedaction};
 use crate::{
+    datafusion::request::FlightSearchRequest,
+    file_match::match_file,
     grpc::{QueryParams, storage, wal},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    match_file,
     tantivy::aggregate::{IndexAggregate, prepare_aggregate},
 };
 
@@ -59,6 +58,7 @@ pub(super) struct StreamSearchSettings {
     pub(super) bloom_fields: Vec<String>,
     /// The request's `equal_keys` filters, not the stream's partition key settings.
     pub(super) search_partition_keys: Vec<(String, String)>,
+    pub(super) redaction: ScanRedaction,
     /// Columns redacted at the scan: their index terms hold raw values.
     pub(super) redacted: HashSet<String>,
     /// An FTS field is redacted, so `_all` holds raw values and cannot answer a filter.
@@ -66,20 +66,34 @@ pub(super) struct StreamSearchSettings {
 }
 
 impl StreamSearchSettings {
-    pub(super) async fn load(req: &FlightSearchRequest, source: &StreamSource) -> Self {
+    /// Keeps the index and partition pruning off every redacted column: both match raw values.
+    pub(super) async fn load(
+        req: &FlightSearchRequest,
+        source: &StreamSource,
+    ) -> Result<Self, Error> {
+        let org_id = &req.query_identifier.org_id;
+        let stream_name = source.stream.stream_name();
+        // A missing list, e.g. from an older leader, leaves the stream redacted.
+        let raw =
+            RawStreams::from(req.raw_streams.clone()).contains(source.stream_type, &stream_name);
+        let redaction = ScanRedaction::load(
+            org_id,
+            source.stream_type,
+            &stream_name,
+            &source.schema,
+            raw,
+        )
+        .await?;
+        let redacted: HashSet<String> = redaction.redacted_columns().into_iter().collect();
         let schema_fields: HashMap<_, _> = source
             .schema
             .fields()
             .iter()
             .map(|field| (field.name(), field))
             .collect();
-        let db_schema = infra::schema::get(
-            &req.query_identifier.org_id,
-            &source.stream.stream_name(),
-            source.stream_type,
-        )
-        .await
-        .unwrap_or_else(|_| arrow_schema::Schema::empty());
+        let db_schema = infra::schema::get(org_id, &stream_name, source.stream_type)
+            .await
+            .unwrap_or_else(|_| arrow_schema::Schema::empty());
         let settings = unwrap_stream_settings(&db_schema);
         let fts_fields = get_stream_setting_fts_fields(&settings)
             .into_iter()
@@ -95,7 +109,7 @@ impl StreamSearchSettings {
             .collect_vec();
         let index_fields = get_stream_setting_index_fields(&settings, source.stream_type)
             .into_iter()
-            .filter(|v| schema_fields.contains_key(v))
+            .filter(|v| schema_fields.contains_key(v) && !redacted.contains(v))
             .collect_vec();
         let bloom_fields = get_stream_setting_bloom_filter_fields(&settings)
             .into_iter()
@@ -105,28 +119,21 @@ impl StreamSearchSettings {
             .index_info
             .equal_keys
             .iter()
-            .filter(|v| schema_fields.contains_key(&v.key))
+            .filter(|v| schema_fields.contains_key(&v.key) && !redacted.contains(&v.key))
             .map(|v| (v.key.to_string(), v.value.to_string()))
             .collect();
-        Self {
+        let fts_index_disabled = fts_fields.iter().any(|f| redacted.contains(f));
+        Ok(Self {
             settings,
             stream_type: source.stream_type,
             fts_fields,
             index_fields,
             bloom_fields,
             search_partition_keys,
-            redacted: HashSet::new(),
-            fts_index_disabled: false,
-        }
-    }
-
-    /// Keeps the index and partition pruning off every redacted column: both match raw values.
-    pub(super) fn exclude_redacted(&mut self, redacted: HashSet<String>) {
-        self.index_fields.retain(|field| !redacted.contains(field));
-        self.search_partition_keys
-            .retain(|(key, _)| !redacted.contains(key));
-        self.fts_index_disabled = self.fts_fields.iter().any(|f| redacted.contains(f));
-        self.redacted = redacted;
+            redaction,
+            redacted,
+            fts_index_disabled,
+        })
     }
 
     /// An index shortcut returning terms of a redacted field would return raw values.
@@ -163,9 +170,22 @@ impl StreamSearchSettings {
         index_updated_at
     }
 
+    /// FTS fields `match_all` searches: `_all_values` alone once it covers `start_time`.
+    pub(super) fn match_all_fts_fields(&self, start_time: i64) -> &[String] {
+        if !self.fts_index_disabled
+            && let Some(field) = self.fts_fields.iter().find(|f| *f == ALL_VALUES_COL_NAME)
+            && self.fts_field_indexed_since(field, start_time)
+        {
+            std::slice::from_ref(field)
+        } else {
+            &self.fts_fields
+        }
+    }
+
     /// FTS fields whose terms are in `_all` for every row at or after `start_time`.
     pub(super) fn fts_fields_indexed_since(&self, start_time: i64) -> HashSet<String> {
-        if self.fts_index_disabled {
+        // `_all` built from `_all_values` alone omits long strings, so it cannot prune LIKE
+        if self.fts_index_disabled || self.fts_fields.iter().any(|f| f == ALL_VALUES_COL_NAME) {
             return HashSet::new();
         }
         self.fts_fields
@@ -173,15 +193,19 @@ impl StreamSearchSettings {
             .filter(|field| {
                 // a field that is also a secondary index keeps its terms out of `_all`
                 !self.index_fields.contains(*field)
-                    && get_stream_setting_index_updated_at_for_fields(
-                        &self.settings,
-                        self.stream_type,
-                        std::slice::from_ref(*field),
-                        0,
-                    ) <= start_time
+                    && self.fts_field_indexed_since(field, start_time)
             })
             .cloned()
             .collect()
+    }
+
+    fn fts_field_indexed_since(&self, field: &String, start_time: i64) -> bool {
+        get_stream_setting_index_updated_at_for_fields(
+            &self.settings,
+            self.stream_type,
+            std::slice::from_ref(field),
+            0,
+        ) <= start_time
     }
 }
 
@@ -289,18 +313,6 @@ pub(super) async fn split_scan_files(
         }
     }
 
-    // Apply sampling if configured (enterprise feature)
-    #[cfg(feature = "enterprise")]
-    if let Some(sampling_config) = &req.search_info.sampling_config {
-        apply_sampling_to_files(
-            &mut scan_files,
-            sampling_config,
-            Some(query.time_range),
-            req.search_info.histogram_interval,
-            trace_id,
-        );
-    }
-
     let aggregates = PrecomputedAggregates {
         metadata_count_files,
         index_aggregate,
@@ -329,8 +341,7 @@ pub(super) async fn collect_table_providers(
             &files,
             source.sort_order,
             file_stats_cache,
-            index.condition.clone(),
-            settings.fts_fields.clone(),
+            index.scan_condition(),
             settings.bloom_fields.clone(),
             index.scan_mode(),
         )
@@ -368,8 +379,7 @@ pub(super) async fn collect_table_providers(
         source.schema.clone(),
         &settings.search_partition_keys,
         source.sort_order,
-        index.condition.clone(),
-        settings.fts_fields.clone(),
+        index.scan_condition(),
     )
     .await
     .inspect_err(|e| {
@@ -384,8 +394,7 @@ pub(super) async fn collect_table_providers(
         source.schema.clone(),
         &settings.search_partition_keys,
         source.sort_order,
-        index.condition.clone(),
-        settings.fts_fields.clone(),
+        index.scan_condition(),
         memtable_ids,
     )
     .await

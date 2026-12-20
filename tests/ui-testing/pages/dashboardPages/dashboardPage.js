@@ -59,9 +59,7 @@ export class DashboardPage {
     this.shareButton = page.locator('[data-test="dashboard-share-btn"]');
 
     // Stream & field selection locators
-    // `index-dropdown-stream` is an OSelect (PanelFieldList.vue) — clicking the
-    // wrapper opens a popover that exposes `${parent}-popover`, `${parent}-search`
-    // (the filter input), and `${parent}-option` (with `data-test-value="<value>"`).
+    // `index-dropdown-stream` is the OSelect in StreamPicker.vue; its popover exposes `-popover`, `-search` and `-option` ids.
     this.streamDropdown = page.locator('[data-test="index-dropdown-stream"]');
     // OSelect popover surface — wait for visibility before interacting with the
     // search input or option list.
@@ -79,11 +77,7 @@ export class DashboardPage {
     this.streamOptionE2eAutomate = page
       .locator('[data-test="index-dropdown-stream-option"][data-test-value="e2e_automate"]')
       .first();
-    // OFieldList (PanelFieldList.vue → OFieldList.vue) exposes its search box via an
-    // OInput wrapper: `o-field-list-search` is the wrapper, `o-field-list-search-field`
-    // is the inner native <input> (auto-derived `-field` suffix per AGENT_RULES §4 —
-    // always fill the `-field` variant). The legacy `index-field-search-input`
-    // / `data-cy` Cypress attribute no longer exists post-revamp.
+    // `o-field-list-search` is the OInput wrapper in OFieldList.vue; fill its inner `-field` input.
     this.fieldSearchInput = page.locator('[data-test="o-field-list-search-field"]');
     // Field-list "add to Y-axis / breakdown" buttons resolved by per-field
     // `data-test` prefix/suffix patterns (no element/text predicates).
@@ -120,9 +114,8 @@ export class DashboardPage {
     this.dateTimePickerDayOne = page
       .locator('[data-test^="daterangecalendar-cell-"][data-test$="-01"]')
       .first();
-    // OTime exposes its trigger via `data-test="datetime-start-time"` /
-    // `data-test="datetime-end-time"` (forwarded onto the PopoverTrigger in
-    // OTime.vue and wired into DateTime.vue's two <OTime> instances).
+    // DateTime.vue's Start/End OTime fields: the data-test sits on the field
+    // wrapper, and the 24-hour HH:MM:SS text input is inside it.
     this.dateTimePickerStartTime = page.locator(
       '[data-test="datetime-start-time"]',
     );
@@ -141,7 +134,7 @@ export class DashboardPage {
       '[data-test="navbar-organizations-select-trigger"]',
     );
     this.orgOptionDefaultTestMulti = page.locator(
-      '[data-test-org-identifier="defaulttestmulti"]',
+      '[data-test="organization-menu-item-label-item-label"][data-test-org-identifier="defaulttestmulti"]',
     );
 
     // Custom chart locators
@@ -518,18 +511,10 @@ export class DashboardPage {
     await this.page.waitForTimeout(2000);
   }
   async fillTimeRange(startTime, endTime) {
-    // Day cells and OTime triggers are now selected via data-test only
-    // (`daterangecalendar-cell-*` for the calendar, `datetime-start-time` /
-    // `datetime-end-time` for the OTime triggers). The new OTime renders a
-    // clock-face popover (not a text input), so we click the trigger to
-    // open the picker — full clock-face time entry is performed by callers
-    // via the clock-face helpers when a precise time is required.
     await this.dateTimePickerDayOne.click();
-    await this.dateTimePickerStartTime.click();
-    await this.page.keyboard.type(startTime);
+    await this.dateTimePickerStartTime.locator('input').fill(startTime);
     await this.dateTimePickerDayOne.click();
-    await this.dateTimePickerEndTime.click();
-    await this.page.keyboard.type(endTime);
+    await this.dateTimePickerEndTime.locator('input').fill(endTime);
   }
   async verifyDateTime(startTime, endTime) {
     await expect(this.dateTimeButton).toContainText(`${startTime} - ${endTime}`);

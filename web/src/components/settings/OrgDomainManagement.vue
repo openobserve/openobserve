@@ -42,6 +42,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="settings-org-domain-management-mappings-tab"
         />
         <OTab
+          name="signin"
+          :label="t('settings.orgDomainMapping.signInTab')"
+          data-test="settings-org-domain-management-signin-tab"
+        />
+        <OTab
           name="access"
           :label="t('settings.orgDomainMapping.accessTab')"
           data-test="settings-org-domain-management-access-tab"
@@ -85,6 +90,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :org-id="orgId"
         :mappings="settingsData.domain_org_mappings ?? []"
         :settings-ready="settings.isSuccess.value"
+      />
+      <SignInMethods
+        v-else-if="activeTab === 'signin'"
+        :key="`signin-${orgId}`"
+        :org-id="orgId"
+        can-set-method
+        @go-to-linked="setTab('linked')"
       />
       <template v-else-if="activeTab === 'requests' && isMetaOrg">
         <OrgDomainRequests :key="`requests-${orgId}`" :org-id="orgId" />
@@ -137,9 +149,10 @@ import OrgDomainMappings from "./OrgDomainMappings.vue";
 import OrgDomainRequests from "./OrgDomainRequests.vue";
 import OrgDomainRestrictions from "./OrgDomainRestrictions.vue";
 import OrgLinkedDomains from "./OrgLinkedDomains.vue";
+import SignInMethods from "./SignInMethods.vue";
 
-type DomainTab = "linked" | "mappings" | "access" | "requests";
-const TABS: readonly DomainTab[] = ["linked", "mappings", "access", "requests"];
+type DomainTab = "linked" | "mappings" | "signin" | "access" | "requests";
+const TABS: readonly DomainTab[] = ["linked", "mappings", "signin", "access", "requests"];
 
 const { t } = useI18nTyped();
 const route = useRoute();

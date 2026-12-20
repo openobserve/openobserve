@@ -22,6 +22,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     id="logPage"
     data-test="logs-page-container"
   >
+    <h1 class="sr-only">{{ t("menu.search") }}</h1>
     <FirstDataPanel
       v-if="firstDataArrival"
       signal="logs"
@@ -30,7 +31,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="mx-2.5 mt-2.5 shrink-0"
       @dismiss="firstDataArrival = null"
     />
-    <AnomalyOriginBanner class="mx-2.5 mt-2.5 shrink-0" data-test="logs-anomaly-origin-banner" />
+    <OEmptyState
+      v-if="openedFromAnomaly && anomalyBannerFailed"
+      class="mx-2.5 mt-2.5 shrink-0"
+      size="block"
+      preset="load-error"
+      data-test="logs-anomaly-origin-load-error"
+      @action="retryPart('anomalyBanner')"
+    />
+    <AnomalyOriginBanner
+      v-else-if="openedFromAnomaly"
+      class="mx-2.5 mt-2.5 shrink-0"
+      data-test="logs-anomaly-origin-banner"
+    />
     <div id="secondLevel" class="h-full max-h-full min-h-0 flex-1 overflow-hidden">
       <OSplitter
         class="h-full max-h-full overflow-hidden"
@@ -61,12 +74,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @onChangeTimezone="refreshTimezone"
               @handleQuickModeChange="handleQuickModeChange"
               :buildRunBlocked="buildRunBlocked"
+              :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="noStreamsInOrg"
+              @cancel-drill-down="cancelDrillDownAnalysis"
               @handleRunQueryFn="handleRunQueryFn"
               @on-auto-interval-trigger="onAutoIntervalTrigger"
               @showSearchHistory="showSearchHistoryfn"
               @extractPatterns="extractPatternsForCurrentQuery"
               @buildModeToggle="onBuildModeToggle"
-              @sendToAiChat="sendToAiChat"
               @filter-builder-growth="filterBuilderGrowth = $event"
             />
           </div>
@@ -86,30 +101,63 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :limits="isMobile ? [0, 0] : searchObj.config.splitterLimit"
               class="logs-splitter-smooth h-full max-h-full w-full overflow-hidden"
               separatorClass="field-list-separator"
-              :separatorStyle="{
-                width: '0.625rem',
-                marginLeft: '-0.3125rem',
-                marginRight: '-0.3125rem',
-                zIndex: '10',
-              }"
+              :separatorStyle="RAIL_SEPARATOR_STYLE"
               @update:model-value="onSplitterUpdate"
             >
               <template #before>
-                <!-- 10px on top (matching the search bar's 4+6 above it).
-                     No right/bottom gutter here: the field list runs into the
-                     divider so its scrollbar sits on the panel edge, and scrolls
-                     into the panel foot. The form controls (stream selector, field
-                     search) carry their own matching px-1.5 gutter (see IndexList /
-                     OFieldList) so they line up — they're controls, not scrolling
-                     surfaces. -->
                 <div
                   class="relative-position border-border-default bg-surface-panel h-full border-e pt-2.5"
                 >
-                  <IndexList
+                  <StreamFieldPanel
                     v-if="searchObj.meta.showFields && !isMobile"
+                    :capabilities="logsFieldPanelCapabilities"
+                    :source="fieldSource"
+                    test-id-prefix="logs-page"
+                    skeleton-test-id="logs-indexlist-fieldlist-loading-skeleton"
+                    empty-test-id="logs-search-no-field-found-text"
+                    :empty-text="t('search.noFieldFoundInStream')"
                     data-test="logs-search-index-list"
-                    @setInterestingFieldInSQLQuery="setInterestingFieldInSQLQuery"
-                  />
+                    class="h-full"
+                  >
+                    <template v-if="fieldSource.showBackToLogs.value" #picker-before>
+                      <FeatureLockExempt class="shrink-0">
+                        <OButton
+                          data-test="log-search-index-list-back-to-logs-btn"
+                          variant="outline"
+                          size="icon-sm"
+                          class="border-border-default rounded-default h-8 w-8 shrink-0 border p-0"
+                          @click="fieldSource.backToLogs()"
+                        >
+                          <OIcon name="swap-horiz" size="sm" />
+                          <OTooltip
+                            :content="t('search.switchToLogs')"
+                            side="bottom"
+                            align="center"
+                          />
+                        </OButton>
+                      </FeatureLockExempt>
+                    </template>
+                    <template #no-stream>
+                      <!-- No "pick a stream" card before the stream list has answered. -->
+                      <div
+                        v-if="streamListPending"
+                        data-test="logs-stream-list-skeleton"
+                        class="flex w-full flex-col gap-2 p-3"
+                      >
+                        <span role="status" class="sr-only">{{
+                          t("components.skeleton.loading")
+                        }}</span>
+                        <OSkeleton
+                          v-for="n in 6"
+                          :key="n"
+                          type="text"
+                          class="w-full"
+                          aria-hidden="true"
+                        />
+                      </div>
+                      <LogsStreamQuickPicks v-else :source="fieldSource" />
+                    </template>
+                  </StreamFieldPanel>
                 </div>
               </template>
               <template #after>
@@ -117,9 +165,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="bg-card-glass-bg relative-position h-full w-full">
                     <div
                       v-if="
+                        !streamListPending &&
                         !searchObj.loadingStream &&
-                        searchObj.data.stream.streamLists.length == 0 &&
-                        searchObj.loading == false
+                        noUserStreamsInOrg &&
+                        searchObj.loading === false
                       "
                       class="h-full max-lg:overflow-y-auto"
                     >
@@ -129,7 +178,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @show-in-context="onPermalinkShowInContext"
                         @go-to-page="onSharedPageGo"
                       />
+                      <OEmptyState
+                        v-if="firstDataPanelFailed"
+                        size="block"
+                        preset="load-error"
+                        data-test="logs-first-data-load-error"
+                        @action="retryPart('firstData')"
+                      />
                       <FirstDataPanel
+                        v-else
                         v-slot="{ layout, statusLine }"
                         signal="logs"
                         variant="full"
@@ -137,13 +194,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @detected="onFirstDataDetected"
                       >
                         <LogsNoDataState
-                          :ai-enabled="isAiEnabled"
                           :alternatives-only="layout === 'panel'"
                           data-test="logs-search-no-streams-in-org-text"
-                          @ask-ai="onAskAiFixQuery"
                         >
                           <template v-if="layout === 'status'" #status>
                             <component :is="statusLine" />
+                          </template>
+                          <template #ai-door>
+                            <AiEntryButton v-bind="noStreamDoor" appearance="chip" />
                           </template>
                         </LogsNoDataState>
                       </FirstDataPanel>
@@ -167,8 +225,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     -->
                     <div
                       v-else-if="
-                        searchObj.data.stream.streamLists.length > 0 &&
-                        searchObj.data.stream.selectedStream.length == 0 &&
+                        !noUserStreamsInOrg &&
+                        searchObj.data.stream.selectedStream.length === 0 &&
                         searchObj.data.filterErrMsg === ''
                       "
                       class="h-full max-lg:overflow-y-auto"
@@ -186,10 +244,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="logs-search-no-stream-selected-text"
                         @select-stream="onSelectStream"
                         @pick-stream="onPickStream"
+                        @search-field="onSearchField"
                       />
                     </div>
                     <div
-                      v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
+                      v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
                       data-test="logs-search-filter-error-message"
                     >
                       <LogsPermalinkBanner
@@ -201,12 +260,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <LogsErrorState
                         :error-code="0"
                         :error-msg="searchObj.data.filterErrMsg"
-                        :ai-enabled="isAiEnabled"
-                        @ask-ai="onAskAiFixQuery"
                         @fix-query="onFixQuery"
                         @configure-stream="onConfigureStream"
                         @widen-range="onWidenRange"
-                      />
+                      >
+                        <template #ai-door>
+                          <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                        </template>
+                      </LogsErrorState>
                     </div>
                     <div
                       v-else-if="searchObj.data.freeTextBlocked && searchObj.loading === false"
@@ -231,7 +292,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <!-- A run clears errorMsg as it starts, so the re-run keeps the last shown error until rows or a new error land. -->
                     <div
                       v-else-if="
-                        (searchObj.data.errorMsg !== '' && searchObj.loading == false) ||
+                        (!streamListPending &&
+                          searchObj.data.errorMsg !== '' &&
+                          searchObj.loading === false) ||
                         (searchObj.loading &&
                           !searchObj.data.queryResults?.hits?.length &&
                           shownError.msg !== '')
@@ -248,19 +311,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :error-code="shownError.code"
                         :error-msg="shownError.msg"
                         :error-detail="shownError.detail"
-                        :ai-enabled="isAiEnabled"
                         :stream-name="searchObj.data.stream.selectedStream[0]"
                         :free-text-candidate="recoveryCards.freeTextCandidate"
                         :run-suggestion="recoveryCards.runSuggestion"
                         :filter-mode="!searchObj.meta.sqlMode"
                         :query="shownError.query"
-                        @ask-ai="onAskAiFixQuery"
                         @fix-query="onFixQuery"
                         @configure-stream="onConfigureStream"
                         @widen-range="onWidenRange"
                         @search-text="onSearchText"
                         @run-suggestion="onRunSuggestion"
-                      />
+                      >
+                        <template #ai-door>
+                          <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                        </template>
+                      </LogsErrorState>
                     </div>
                     <div v-else-if="showGuardEmptyState" class="h-full max-lg:overflow-y-auto">
                       <LogsPermalinkBanner
@@ -303,7 +368,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == true
                       "
                       class="flex h-full flex-col"
@@ -331,21 +396,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :query="shownResultsQuery.query"
                         :relative-time-period="searchObj.data.datetime.relativeTimePeriod || ''"
                         :date-type="searchObj.data.datetime.type || 'relative'"
-                        :ai-enabled="isAiEnabled"
                         :stream-doc-time-range="streamDocTimeRange"
                         :query-window-us="queryWindowUs"
                         :timezone="store.state.timezone"
+                        :function-error="searchObj.data.functionError"
                         @jump-to-stream-data="onJumpToStreamData"
                         @open-history="openSearchHistory"
-                        @ask-ai="onAskAiFixQuery"
-                      />
+                      >
+                        <template #ai-door>
+                          <AiEntryButton v-bind="emptyResultDoor" appearance="chip" />
+                        </template>
+                      </LogsNoEventsState>
                     </div>
                     <SearchResultSkeleton
                       v-else-if="
                         streamSwitchPending &&
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         !searchObj.data.queryResults.hits?.length &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == false
                       "
                     />
@@ -354,7 +422,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'logs' &&
                         searchObj.data.queryResults.hasOwnProperty('hits') &&
                         searchObj.data.queryResults.hits.length == 0 &&
-                        searchObj.loading == false &&
+                        searchObj.loading === false &&
                         searchObj.meta.searchApplied == false
                       "
                     >
@@ -376,7 +444,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         searchObj.meta.logsVisualizeToggle === 'patterns' &&
                         patternsState?.patterns?.patterns?.length == 0 &&
                         searchObj.meta.searchApplied == false &&
-                        searchObj.loading == false
+                        searchObj.loading === false
                       "
                     >
                       <OEmptyState
@@ -430,7 +498,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           @update:scroll="getMoreData"
                           @update:recordsPerPage="getMoreDataRecordsPerPage"
                           @expandlog="toggleExpandLog"
-                          @send-to-ai-chat="sendToAiChat"
                           @run-query="searchData"
                           @jump-to-stream-data="onJumpToStreamData"
                           @open-mobile-fields="mobileFieldsOpen = true"
@@ -470,7 +537,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @field-search="onNoFtsFieldSearch"
               @configure="onConfigureFreeTextStream"
             />
+            <OEmptyState
+              v-if="visualizeFailed"
+              v-show="!searchObj.data.freeTextBlocked"
+              class="min-h-0 flex-1"
+              size="block"
+              preset="load-error"
+              data-test="logs-visualize-load-error"
+              @action="retryPart('visualize')"
+            />
             <VisualizeLogsQuery
+              v-else-if="visualizeMounted"
               v-show="!searchObj.data.freeTextBlocked"
               class="min-h-0 flex-1"
               :visualizeChartData="visualizeChartData"
@@ -479,6 +556,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :is_ui_histogram="shouldUseHistogramQuery"
               :shouldRefreshWithoutCache="shouldRefreshWithoutCache"
               :histogramQuery="storedHistogramQuery"
+              @loadEndedWithoutFetch="onVisualizeLoadEndedWithoutFetch"
             >
             </VisualizeLogsQuery>
           </div>
@@ -487,146 +565,217 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             class="border-border-default flex h-full flex-col overflow-hidden border-t"
             data-test="logs-drill-down-page"
           >
-            <div
-              v-if="!drillDownShowsDashboard"
-              class="border-card-glass-border px-page-edge flex shrink-0 items-center border-b py-1.5"
-              data-test="logs-drill-down-stream-row"
-            >
+            <DrilldownStreamRow v-if="!drillDownShowsDashboard && !drillDownIdleRail">
               <LogsDrillDownStreamSelect
                 ref="drillDownStreamSelectRef"
                 :streams="drillDownPickerStreams"
-                :model-value="searchObj.data.stream.selectedStream[0] ?? null"
+                :model-value="drillDownStream || null"
                 @update:model-value="onDrillDownStreamChange"
               />
-              <span
-                class="text-text-heading ms-3 shrink-0 text-sm font-semibold"
-                data-test="logs-drill-down-stream-row-title"
-              >
-                {{ t("volumeInsights.title") }}
-              </span>
-            </div>
-            <div class="min-h-0 flex-1">
-              <!-- Same no-stream / error / no-events states as the results pane. -->
-              <OEmptyState
-                v-if="searchObj.meta.sqlMode"
-                size="hero"
-                :title="t('search.drillDownUnavailableInSqlMode')"
-                data-test="logs-drill-down-sql-mode-text"
-              />
-              <LogsNoDataState
-                v-else-if="
-                  !searchObj.loadingStream &&
-                  searchObj.data.stream.streamLists.length == 0 &&
-                  searchObj.loading == false
-                "
-                :ai-enabled="isAiEnabled"
-                data-test="logs-drill-down-no-streams-in-org-text"
-                @ask-ai="onAskAiFixQuery"
-              />
-              <LogsNoStreamState
-                v-else-if="
-                  searchObj.data.stream.streamLists.length > 0 &&
-                  searchObj.data.stream.selectedStream.length == 0 &&
-                  searchObj.data.filterErrMsg === ''
-                "
-                :org-id="store.state.selectedOrganization.identifier"
-                :stream-type="searchObj.data.stream.streamType"
-                :auto-run="isAutoRunOn"
-                data-test="logs-drill-down-no-stream-selected-text"
-                @select-stream="onSelectStream"
-                @pick-stream="onPickStream"
-              />
-              <LogsErrorState
-                v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading == false"
-                data-test="logs-drill-down-filter-error-message"
-                :error-code="0"
-                :error-msg="searchObj.data.filterErrMsg"
-                :ai-enabled="isAiEnabled"
-                @ask-ai="onAskAiFixQuery"
-                @fix-query="onFixQuery"
-                @configure-stream="onConfigureStream"
-                @widen-range="onWidenRange"
-              />
-              <LogsErrorState
-                v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading == false"
-                data-test="logs-drill-down-error-state"
-                :error-code="parseInt(searchObj.data.errorCode) || 0"
-                :error-msg="searchObj.data.errorMsg"
-                :error-detail="searchObj.data.errorDetail"
-                :ai-enabled="isAiEnabled"
-                :stream-name="searchObj.data.stream.selectedStream[0]"
-                @ask-ai="onAskAiFixQuery"
-                @fix-query="onFixQuery"
-                @configure-stream="onConfigureStream"
-                @widen-range="onWidenRange"
-              />
-              <div v-else-if="searchObj.loading" class="flex h-full items-center justify-center">
-                <OSpinner size="lg" />
-              </div>
-              <LogsAutoRunGuard
-                v-else-if="
-                  searchObj.meta.autoRunBlocked && !searchObj.data.queryResults.hits?.length
-                "
-                :blocked="searchObj.meta.autoRunBlocked"
-                :auto-run-on="isAutoRunOn"
-                :show-search-job="showGuardSearchJob"
-                @run="onGuardRunAnyway"
-                @narrow="onGuardNarrow"
-                @search-job="onGuardSearchJob"
-                @select-stream="onSelectStream"
-              />
-              <!-- Mounted only once a search settles, so each search rebuilds it from the new results. -->
-              <TracesAnalysisDashboard
-                v-else-if="drillDownShowsDashboard"
-                embedded
-                :streamName="searchObj.data.stream.selectedStream[0]"
-                :streamType="searchObj.data.stream.streamType || 'logs'"
-                :timeRange="drillDownTimeRange"
-                :rateFilter="drillDownRateFilter"
-                :baseFilter="drillDownBaseFilter"
-                :streamFields="
-                  searchObj.data.stream.userDefinedSchema?.length > 0
-                    ? searchObj.data.stream.userDefinedSchema
-                    : searchObj.data.stream.selectedStreamFields
-                "
-                :logSamples="searchObj.data.queryResults.hits"
-                analysisType="volume"
-              >
-                <template #header-start>
-                  <LogsDrillDownStreamSelect
-                    ref="drillDownStreamSelectRef"
-                    class="me-3"
-                    :streams="drillDownPickerStreams"
-                    :model-value="searchObj.data.stream.selectedStream[0] ?? null"
-                    @update:model-value="onDrillDownStreamChange"
+            </DrilldownStreamRow>
+            <OSplitter
+              :model-value="drillDownIdleRail ? drillDownSidebarWidth : 0"
+              :limits="drillDownIdleRail ? RAIL_LIMITS : [0, 0]"
+              :disable="!drillDownIdleRail"
+              class="min-h-0 flex-1"
+              separator-class="field-list-separator"
+              :separator-style="RAIL_SEPARATOR_STYLE"
+              @update:model-value="searchObj.config.splitterModel = $event"
+            >
+              <template #before>
+                <DrilldownDimensionList
+                  v-if="drillDownIdleRail"
+                  :items="drillDownIdleItems"
+                  :selected-count="(searchObj.meta.drillDownDimensions ?? []).length"
+                  :comparing="false"
+                  @toggle="onDrillDownIdleToggle"
+                  @clear="onDrillDownDimensionsChange([])"
+                >
+                  <template #top>
+                    <div class="pt-2.5">
+                      <LogsDrillDownStreamSelect
+                        ref="drillDownStreamSelectRef"
+                        :streams="drillDownPickerStreams"
+                        :model-value="drillDownStream || null"
+                        @update:model-value="onDrillDownStreamChange"
+                      />
+                    </div>
+                  </template>
+                </DrilldownDimensionList>
+              </template>
+              <template #after>
+                <div class="h-full min-h-0">
+                  <!-- Same no-stream / error / no-events states as the results pane. -->
+                  <OEmptyState
+                    v-if="searchObj.meta.sqlMode"
+                    size="hero"
+                    :title="t('search.drillDownUnavailableInSqlMode')"
+                    :description="t('search.drillDownSqlModeDescription')"
+                    :action-label="t('search.drillDownTurnOffSqlMode')"
+                    action-id="turn-off-sql-mode"
+                    data-test="logs-drill-down-sql-mode-text"
+                    @action="searchBarRef?.setSqlMode?.(false)"
                   />
-                </template>
-              </TracesAnalysisDashboard>
-              <LogsNoEventsState
-                v-else-if="searchObj.meta.searchApplied == true"
-                data-test="logs-drill-down-no-events-found-text"
-                :sql-mode="shownResultsQuery.sqlMode"
-                :query="shownResultsQuery.query"
-                :relative-time-period="searchObj.data.datetime.relativeTimePeriod || ''"
-                :date-type="searchObj.data.datetime.type || 'relative'"
-                :ai-enabled="isAiEnabled"
-                :stream-doc-time-range="streamDocTimeRange"
-                :query-window-us="queryWindowUs"
-                :timezone="store.state.timezone"
-                @jump-to-stream-data="onJumpToStreamData"
-                @open-history="openSearchHistory"
-                @ask-ai="onAskAiFixQuery"
-              />
-              <OEmptyState
-                v-else
-                preset="no-query-applied"
-                size="hero"
-                :title="t('search.drillDownRunTitle')"
-                :description="t('search.drillDownRunDescription')"
-                data-test="logs-drill-down-apply-search-text"
-                @action="() => searchBarRef?.handleRunQueryFn?.()"
-              />
-            </div>
+                  <LogsNoDataState
+                    v-else-if="
+                      !streamListPending &&
+                      !searchObj.loadingStream &&
+                      noUserStreamsInOrg &&
+                      searchObj.loading === false
+                    "
+                    data-test="logs-drill-down-no-streams-in-org-text"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="noStreamDoor" appearance="chip" />
+                    </template>
+                  </LogsNoDataState>
+                  <LogsNoStreamState
+                    v-else-if="
+                      !noUserStreamsInOrg &&
+                      searchObj.data.stream.selectedStream.length === 0 &&
+                      searchObj.data.filterErrMsg === ''
+                    "
+                    :org-id="store.state.selectedOrganization.identifier"
+                    :stream-type="searchObj.data.stream.streamType"
+                    :auto-run="isAutoRunOn"
+                    data-test="logs-drill-down-no-stream-selected-text"
+                    @select-stream="onSelectStream"
+                    @pick-stream="onPickStream"
+                    @search-field="onSearchField"
+                  />
+                  <LogsErrorState
+                    v-else-if="searchObj.data.filterErrMsg !== '' && searchObj.loading === false"
+                    data-test="logs-drill-down-filter-error-message"
+                    :error-code="0"
+                    :error-msg="searchObj.data.filterErrMsg"
+                    @fix-query="onFixQuery"
+                    @configure-stream="onConfigureStream"
+                    @widen-range="onWidenRange"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                    </template>
+                  </LogsErrorState>
+                  <LogsErrorState
+                    v-else-if="searchObj.data.errorMsg !== '' && searchObj.loading === false"
+                    data-test="logs-drill-down-error-state"
+                    :error-code="parseInt(searchObj.data.errorCode) || 0"
+                    :error-msg="searchObj.data.errorMsg"
+                    :error-detail="searchObj.data.errorDetail"
+                    :stream-name="searchObj.data.stream.selectedStream[0]"
+                    @fix-query="onFixQuery"
+                    @configure-stream="onConfigureStream"
+                    @widen-range="onWidenRange"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="queryErrorDoor" appearance="chip" />
+                    </template>
+                  </LogsErrorState>
+                  <!-- Stays mounted across re-runs (incl. auto-refresh) and re-analyses on each runKey bump. -->
+                  <LogsDrillDown
+                    v-else-if="drillDownShowsDashboard"
+                    ref="drillDownRef"
+                    :stream-name="drillDownStream"
+                    :stream-type="searchObj.data.stream.streamType || 'logs'"
+                    :range="drillDownRange"
+                    :base-filter="drillDownBaseFilter ?? ''"
+                    :fields="drillDownFields"
+                    :samples="drillDownStreamSamples"
+                    :pinned="searchObj.meta.drillDownDimensions ?? []"
+                    :selection="searchObj.meta.drillDownSelection"
+                    :preset="searchObj.meta.drillDownPreset"
+                    :custom-selection="drillDownCustomSelection"
+                    :baseline-mode="searchObj.meta.drillDownBaselineMode"
+                    :hide-group-by="drillDownMultiStream"
+                    :sidebar-width="
+                      searchObj.config.splitterModel ||
+                      searchObj.config.lastSplitterPosition ||
+                      undefined
+                    "
+                    :histogram-breakdown="drillDownHistogramBreakdown"
+                    :page-histogram="drillDownPageHistogram"
+                    :page-histogram-pending="drillDownPageHistogramPending"
+                    :run-key="drillDownRunKey"
+                    @update:selection="onDrillDownSelectionChange"
+                    @update:preset="onDrillDownPresetChange"
+                    @update:custom-selection="onDrillDownCustomSelectionChange"
+                    @update:baseline-mode="onDrillDownBaselineModeChange"
+                    @update:sidebar-width="searchObj.config.splitterModel = $event"
+                    @update:pinned="onDrillDownDimensionsChange"
+                    @action="onDrillDownAction"
+                    @summary="onDrillDownSummary"
+                    @sides="onDrillDownSides"
+                    @update:analyzing="drillDownAnalyzing = $event"
+                  >
+                    <template #sidebar-top>
+                      <div class="pt-2.5">
+                        <LogsDrillDownStreamSelect
+                          ref="drillDownStreamSelectRef"
+                          :streams="drillDownPickerStreams"
+                          :model-value="drillDownStream || null"
+                          @update:model-value="onDrillDownStreamChange"
+                        />
+                      </div>
+                    </template>
+                    <template v-if="drillDownSummary" #header-end>
+                      <AiEntryButton v-bind="drillDownExplainDoor" />
+                    </template>
+                  </LogsDrillDown>
+                  <div
+                    v-else-if="searchObj.loading"
+                    class="flex h-full items-center justify-center"
+                  >
+                    <OSpinner size="lg" />
+                  </div>
+                  <LogsAutoRunGuard
+                    v-else-if="
+                      searchObj.meta.autoRunBlocked && !searchObj.data.queryResults.hits?.length
+                    "
+                    :blocked="searchObj.meta.autoRunBlocked"
+                    :auto-run-on="isAutoRunOn"
+                    :show-search-job="showGuardSearchJob"
+                    @run="onGuardRunAnyway"
+                    @narrow="onGuardNarrow"
+                    @search-job="onGuardSearchJob"
+                    @select-stream="onSelectStream"
+                  />
+                  <OEmptyState
+                    v-else-if="drillDownRunCancelled"
+                    preset="search-cancelled"
+                    size="hero"
+                    data-test="logs-drill-down-search-cancelled"
+                    @action="() => searchBarRef?.handleRunQueryFn?.()"
+                  />
+                  <LogsNoEventsState
+                    v-else-if="searchObj.meta.searchApplied === true && !drillDownCleared"
+                    data-test="logs-drill-down-no-events-found-text"
+                    :sql-mode="shownResultsQuery.sqlMode"
+                    :query="shownResultsQuery.query"
+                    :relative-time-period="searchObj.data.datetime.relativeTimePeriod || ''"
+                    :date-type="searchObj.data.datetime.type || 'relative'"
+                    :stream-doc-time-range="streamDocTimeRange"
+                    :query-window-us="queryWindowUs"
+                    :timezone="store.state.timezone"
+                    :function-error="searchObj.data.functionError"
+                    @jump-to-stream-data="onJumpToStreamData"
+                    @open-history="openSearchHistory"
+                  >
+                    <template #ai-door>
+                      <AiEntryButton v-bind="emptyResultDoor" appearance="chip" />
+                    </template>
+                  </LogsNoEventsState>
+                  <OEmptyState
+                    v-else
+                    preset="no-query-applied"
+                    size="hero"
+                    :title="t('search.drillDownRunTitle')"
+                    :description="t('search.drillDownRunDescription')"
+                    data-test="logs-drill-down-apply-search-text"
+                    @action="() => searchBarRef?.handleRunQueryFn?.()"
+                  />
+                </div>
+              </template>
+            </OSplitter>
           </div>
           <div
             v-if="searchObj.meta.logsVisualizeToggle == 'build'"
@@ -666,10 +815,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="logs-mobile-fields-drawer"
     >
       <div class="flex h-full flex-col overflow-hidden pt-2.5">
-        <IndexList
+        <StreamFieldPanel
+          :capabilities="logsFieldPanelCapabilities"
+          :source="fieldSource"
+          test-id-prefix="logs-page"
+          skeleton-test-id="logs-indexlist-fieldlist-loading-skeleton"
+          empty-test-id="logs-search-no-field-found-text"
+          :empty-text="t('search.noFieldFoundInStream')"
           data-test="logs-search-index-list-mobile"
-          @setInterestingFieldInSQLQuery="setInterestingFieldInSQLQuery"
-        />
+          class="h-full"
+        >
+          <template v-if="fieldSource.showBackToLogs.value" #picker-before>
+            <FeatureLockExempt class="shrink-0">
+              <OButton
+                data-test="log-search-index-list-back-to-logs-btn"
+                variant="outline"
+                size="icon-sm"
+                class="border-border-default rounded-default h-8 w-8 shrink-0 border p-0"
+                @click="fieldSource.backToLogs()"
+              >
+                <OIcon name="swap-horiz" size="sm" />
+                <OTooltip :content="t('search.switchToLogs')" side="bottom" align="center" />
+              </OButton>
+            </FeatureLockExempt>
+          </template>
+          <template #no-stream>
+            <LogsStreamQuickPicks :source="fieldSource" />
+          </template>
+        </StreamFieldPanel>
       </div>
     </ODrawer>
     <div class="sr-only" aria-live="polite" aria-atomic="true" data-test="logs-row-nav-live">
@@ -678,7 +851,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <LogsPermalinkDrawer
       @search-around="runSearchAround"
       @add-search-term="onPermalinkAddSearchTerm"
-      @send-to-ai-chat="sendToAiChat"
     />
   </div>
 </template>
@@ -700,6 +872,7 @@ import {
   onMounted,
   onBeforeUnmount,
   onUnmounted,
+  onErrorCaptured,
 } from "vue";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
@@ -716,23 +889,31 @@ import { resolveUrlViewToggle } from "@/composables/useLogs/logsViewToggle";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import { featureState, streamTypeFeature } from "@/utils/featureGate";
 import { inheritedRetentionDays } from "@/utils/dataRetention";
+import { isUserDataStream } from "@/utils/internalStreams";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
-import { verifyOrganizationStatus, deepCopy, addSpacesToOperators } from "@/utils/zincutils";
+import { verifyOrganizationStatus, deepCopy, b64EncodeUnicode } from "@/utils/zincutils";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 import useLogs from "@/composables/useLogs";
 import useStreamFields from "@/composables/useLogs/useStreamFields";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
 import { reactive } from "vue";
 import { getConsumableRelativeTime } from "@/utils/date";
-import { describePeriod } from "@/utils/dashboard/calendarPeriods";
 import { cloneDeep, debounce } from "lodash-es";
 import {
   isSimpleSelectAllQuery,
   getStreamFromQuery,
   extractWhereClause,
 } from "@/utils/query/sqlUtils";
-import { buildColumnIdentifierAst, quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { replaceSelectFieldList } from "@/utils/query/quickModeFieldList";
+import {
+  buildColumnIdentifierAst,
+  quoteSqlIdentifierIfNeeded,
+  requoteFilterFieldNames,
+} from "@/utils/query/sqlIdentifiers";
+import {
+  armSelectList,
+  fieldNamesOfStream,
+  replaceSelectFieldList,
+} from "@/utils/query/quickModeFieldList";
 import { hasLineComment } from "@/utils/query/sqlComments";
 import { quoteIdent } from "@/utils/security/sql";
 import useNotifications from "@/composables/useNotifications";
@@ -745,6 +926,7 @@ import { shouldReloadStreamFieldsForVisualize } from "@/utils/logs/visualizeStre
 import { pruneInterestingFields } from "@/utils/logs/interestingFields";
 import useAiChat from "@/composables/useAiChat";
 import { logsUtils } from "@/composables/useLogs/logsUtils";
+import { addLogsCellFilter } from "@/components/common/fieldPanel/logs/logsValueFilters";
 import { onBeforeAppReload } from "@/utils/beforeAppReload";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
@@ -761,7 +943,14 @@ import { useHistogram } from "@/composables/useLogs/useHistogram";
 import useStreams from "@/composables/useStreams";
 import { contextRegistry } from "@/composables/contextProviders";
 import { createLogsContextProvider } from "@/composables/contextProviders/logsContextProvider";
-import IndexList from "@/plugins/logs/IndexList.vue";
+import StreamFieldPanel from "@/components/common/fieldPanel/StreamFieldPanel.vue";
+import useLogsFieldSource from "@/components/common/fieldPanel/useLogsFieldSource";
+import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
+import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -772,15 +961,27 @@ import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/log
 import { useLogsHistoryRestore } from "@/composables/useLogs/useLogsHistoryRestore";
 import { takeRecentLanding } from "@/utils/queryHistory/routes";
 import LogsNoDataState from "@/plugins/logs/LogsNoDataState.vue";
-import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
-import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
+import PanelChartPlaceholder from "@/components/dashboards/PanelChartPlaceholder.vue";
+import { parseAnomalyLink } from "@/utils/alerts/anomalyLinkParams";
+import { lazyPartRetry } from "@/utils/lazyPartRetry";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
 import LogsNoStreamState from "@/plugins/logs/LogsNoStreamState.vue";
+import { buildConditionsFilter, type FieldFirstSearch } from "@/utils/logs/fieldFirstSearch";
 import LogsErrorState from "@/plugins/logs/LogsErrorState.vue";
 import LogsNoFtsPanel from "@/plugins/logs/LogsNoFtsPanel.vue";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
 import LogsAutoRunGuard from "@/plugins/logs/LogsAutoRunGuard.vue";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
+import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
+import DrilldownDimensionList, {
+  type DrilldownDimensionItem,
+} from "@/plugins/logs/drilldown/DrilldownDimensionList.vue";
+import {
+  RAIL_DEFAULT_WIDTH,
+  RAIL_LIMITS,
+  RAIL_SEPARATOR_STYLE,
+  railFieldNames,
+} from "@/plugins/logs/drilldown/drilldownRail";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import LogsPermalinkBanner from "@/plugins/logs/LogsPermalinkBanner.vue";
 import LogsPermalinkDrawer from "@/plugins/logs/LogsPermalinkDrawer.vue";
@@ -812,11 +1013,7 @@ import {
 import { useLogsUrlSync } from "@/composables/useLogs/useLogsUrlSync";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
-import {
-  saveLogsSelectedStreams,
-  saveLogsStreamType,
-  restoreLogsStreamType,
-} from "@/utils/streamPersist";
+import { saveLogsSelectedStreams, restoreLogsStreamType } from "@/utils/streamPersist";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { fieldSearchPredicate, type NoFtsFieldSubmission } from "./LogsNoFtsFieldSearch.schema";
 import {
@@ -848,27 +1045,81 @@ import {
   resetRowSelection,
 } from "@/composables/useLogs/logsRowNav";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import { useAssistantPanelWidth } from "@/composables/assistant/pure";
+import {
+  drillDownExplainBuild,
+  emptyResultBuild,
+  logsDoorBase,
+  noStreamBuild,
+  queryErrorBuild,
+  type DrillDownSummary,
+} from "@/plugins/logs/logsDoors";
+import type {
+  DrillDownAction,
+  DrillDownBaselineMode,
+  DrillDownCustomSelection,
+  DrillDownHistogramBucket,
+  DrillDownPageHistogram,
+  DrillDownPreset,
+  DrillDownRange,
+  DrillDownSides,
+  DrillDownStreamField,
+} from "@/plugins/logs/drilldown/types";
+import type { HistogramData } from "@/composables/useLogs/searchState";
+import { detectErrorPredicate, selectionInRange } from "@/plugins/logs/drilldown/drilldownSql";
+import {
+  buildValueSelection,
+  type DrillDownValueCustomSelection,
+  type DrillDownValueSelection,
+} from "@/plugins/logs/drilldown/drilldownValueSelection";
+
+// Shows only for an org with no logs yet or when first data arrives; it carries code highlighting and setup cards.
+const FirstDataPanel = defineAsyncComponent(
+  () => import("@/components/ingestion/FirstDataPanel.vue"),
+);
+// The chart editor loads when Visualize is first opened; the blank chart box holds its place meanwhile.
+let visualizeLoaded = false;
+const VisualizeLogsQuery = defineAsyncComponent({
+  loader: () =>
+    import("@/plugins/logs/VisualizeLogsQuery.vue").then((module) => {
+      visualizeLoaded = true;
+      return module;
+    }),
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+});
+// Shows only on a page opened from an anomaly link.
+const AnomalyOriginBanner = defineAsyncComponent(
+  () => import("@/components/alerts/AnomalyOriginBanner.vue"),
+);
 
 export default defineComponent({
   name: "PageSearch",
   components: {
     SearchBar,
-    IndexList,
+    OSkeleton,
+    StreamFieldPanel,
+    LogsStreamQuickPicks,
+    FeatureLockExempt,
+    OButton,
+    OIcon,
+    OTooltip,
     SearchResult: defineAsyncComponent({
       loader: () => import("@/plugins/logs/SearchResult.vue"),
       loadingComponent: SearchResultSkeleton,
       delay: 0,
     }),
-    VisualizeLogsQuery: defineAsyncComponent(() => import("@/plugins/logs/VisualizeLogsQuery.vue")),
+    VisualizeLogsQuery,
     BuildQueryPage: defineAsyncComponent(() => import("@/plugins/logs/BuildQueryPage.vue")),
     LogsNoFtsPanel,
     LogsMissingStreamBanner,
     LogsPermalinkBanner,
     SearchResultSkeleton,
     LogsPermalinkDrawer,
-    TracesAnalysisDashboard: defineAsyncComponent(
-      () => import("@/plugins/traces/metrics/TracesAnalysisDashboard.vue"),
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
+    LogsDrillDown: defineAsyncComponent(() => import("@/plugins/logs/drilldown/LogsDrillDown.vue")),
     OSplitter,
     ODrawer,
     OEmptyState,
@@ -879,12 +1130,13 @@ export default defineComponent({
     AnomalyOriginBanner,
     LogsNoStreamState,
     LogsDrillDownStreamSelect,
+    DrilldownStreamRow,
+    DrilldownDimensionList,
     LogsErrorState,
     LogsAutoRunGuard,
     OBadge,
   },
   mixins: [MainLayoutCloudMixin],
-  emits: ["sendToAiChat"],
   methods: {
     setHistogramDate(date: any) {
       this.searchBarRef?.markZoom?.(date);
@@ -976,7 +1228,7 @@ export default defineComponent({
       }
     },
   },
-  setup(props: any, { emit }: any) {
+  setup() {
     const { t } = useI18nTyped();
     const store = useStore();
     const router = useRouter();
@@ -1036,6 +1288,7 @@ export default defineComponent({
       buildSearch,
       initializeSearchConnection,
       resolveFilterForStreams,
+      resolveWhereForStream,
     } = useSearchStream(t);
 
     // Initialize patterns composable (completely separate from logs)
@@ -1044,34 +1297,139 @@ export default defineComponent({
     const searchResultRef = ref(null);
     const searchBarRef = ref(null);
 
-    // Uses SearchResult's histogram brush; SearchResult stays mounted (hidden) in Drill down.
-    const drillDownTimeRange = computed(
-      () =>
-        searchResultRef.value?.originalTimeRangeBeforeSelection ||
-        searchResultRef.value?.volumeAnalysisTimeRange || {
-          startTime: searchObj.data.datetime.startTime,
-          endTime: searchObj.data.datetime.endTime,
-        },
+    const currentDrillDownRange = (): DrillDownRange => ({
+      start: Number(searchObj.data.datetime.startTime) || 0,
+      end: Number(searchObj.data.datetime.endTime) || 0,
+    });
+    // A multi-stream search skips streams that cannot run its filter, so Drill down analyses one that can.
+    const runnableDrillDownStream = (raw: string): string => {
+      const selected: string[] = searchObj.data.stream.selectedStream;
+      if (searchObj.meta.sqlMode || selected.length < 2) return selected[0] ?? "";
+      const filter = String(raw ?? "");
+      return (
+        selected.find((stream) => resolveWhereForStream(filter, stream) !== null) ?? selected[0]
+      );
+    };
+    // The stream the last finished search was analysed for.
+    const drillDownSearchStream = ref<string>(runnableDrillDownStream(searchObj.data.editorValue));
+    // The search's own WHERE for the analysed stream (free text rendered, comments stripped); null when it cannot run there.
+    const resolveDrillDownFilter = (raw: string): string | null => {
+      const stream = drillDownSearchStream.value;
+      if (!stream || searchObj.meta.sqlMode) return "";
+      return resolveWhereForStream(String(raw ?? ""), stream);
+    };
+    // Drill down reads the last finished search, not unrun edits to the editor or the picker.
+    const drillDownBaseFilter = ref<string | null>(
+      resolveDrillDownFilter(searchObj.data.editorValue),
     );
-    const drillDownRateFilter = computed(() =>
-      searchResultRef.value?.hasHistogramSelection
-        ? searchResultRef.value.histogramSelectionRange
-        : undefined,
+    const drillDownRange = ref<DrillDownRange>(currentDrillDownRange());
+    // Re-runs clear the hits, so Drill down keeps the last ones to stay mounted while a search runs.
+    const drillDownSamples = ref<Record<string, unknown>[]>(
+      searchObj.data.queryResults?.hits ?? [],
     );
-    // The last run filter: the editor stays editable in Drill down and may hold unrun typing.
-    const drillDownBaseFilter = ref(searchObj.data.editorValue);
+    const drillDownRunKey = ref(0);
+    // Set when the query is cleared, so Drill down waits for the next run instead of showing the old search.
+    const drillDownCleared = ref(false);
+    // Identifies a page histogram request, so Drill down only reuses one built from the search it analyses.
+    const histogramQueryKey = (): string | null => {
+      const query = searchObj.data.histogramQuery?.query;
+      // A VRL function may drop or reshape rows, so its histogram is not Drill down's.
+      if (!query || query.query_fn) return null;
+      return JSON.stringify([query.sql, query.start_time, query.end_time]);
+    };
+    const drillDownHistogramKey = ref<string | null>(null);
+    // The page's WHERE for the analysed stream, resolved from the query the page actually sent.
+    const drillDownPageFilter = ref<string | null>(null);
+    // Checked against the range a search actually ran over: the picker emits interim ranges while a URL restores.
+    const clearSelectionOutside = (range: DrillDownRange) => {
+      const selection = searchObj.meta.drillDownSelection;
+      if (!selection || !(range.end > range.start)) return;
+      const inside = selectionInRange(selection, range);
+      if (inside?.start === selection.start && inside.end === selection.end) return;
+      searchObj.meta.drillDownSelection = inside;
+      // The window had replaced any preset, so losing it lands on All events as clearing it does.
+      if (!inside) searchObj.meta.drillDownPreset = null;
+      if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
+    };
     let runningSearchFilter = searchObj.data.editorValue;
+    let runningSearchQuery = searchObj.data.query;
+    // Searches finished while Drill down was closed are read once it opens, not on every search.
+    let drillDownOutOfDate = false;
+    const syncDrillDownToSearch = () => {
+      drillDownOutOfDate = false;
+      drillDownSearchStream.value = runnableDrillDownStream(runningSearchFilter);
+      // A value pick belongs to the stream it was made on; once another is analysed it must not come back later.
+      const custom = searchObj.meta.drillDownCustomSelection;
+      if (custom && custom.stream !== drillDownSearchStream.value) {
+        searchObj.meta.drillDownCustomSelection = null;
+      }
+      drillDownBaseFilter.value = resolveDrillDownFilter(runningSearchFilter);
+      drillDownPageFilter.value = resolveDrillDownFilter(runningSearchQuery);
+      drillDownHistogramKey.value = histogramQueryKey();
+      drillDownRange.value = currentDrillDownRange();
+      drillDownSamples.value = searchObj.data.queryResults?.hits ?? [];
+      clearSelectionOutside(drillDownRange.value);
+      drillDownRunKey.value++;
+    };
+    // A clear supersedes a search that finished off-tab but was never shown.
+    const clearDrillDownForClearedQuery = () => {
+      drillDownCleared.value = true;
+      drillDownOutOfDate = false;
+    };
     watch(
       () => searchObj.loading,
       (loading) => {
-        if (loading) runningSearchFilter = searchObj.data.editorValue;
-        else drillDownBaseFilter.value = runningSearchFilter;
+        if (loading) {
+          runningSearchFilter = searchObj.data.editorValue;
+          runningSearchQuery = searchObj.data.query;
+          return;
+        }
+        drillDownCleared.value = false;
+        if (searchObj.meta.logsVisualizeToggle !== "drilldown") {
+          drillDownOutOfDate = true;
+          return;
+        }
+        syncDrillDownToSearch();
+      },
+    );
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "drilldown" && drillDownOutOfDate && !searchObj.loading) {
+          syncDrillDownToSearch();
+        }
+      },
+    );
+    watch(
+      () => searchObj.data.stream.selectedStream.join(","),
+      () => {
+        drillDownSamples.value = [];
+        const custom = searchObj.meta.drillDownCustomSelection;
+        const selected: string[] = searchObj.data.stream.selectedStream;
+        // An empty pick is a transient while a link restores; dropping its stream invalidates the predicate.
+        if (custom && selected.length > 0 && !selected.includes(custom.stream)) {
+          searchObj.meta.drillDownCustomSelection = null;
+          if (searchObj.meta.logsVisualizeToggle === "drilldown") patchUrlViewState();
+        }
       },
     );
     const buildQueryPageRef = ref(null);
     const showJobScheduler = ref(false);
 
     const isLogsMounted = ref(false);
+    // True until the first stream list answers, so no empty state shows for an org that has streams.
+    const streamListSettled = ref(false);
+    const streamListPending = computed(
+      () => !streamListSettled.value && !Array.isArray(searchObj.data.streamResults?.list),
+    );
+    // searchObj outlives the page, so only a list that arrives after mount can prove the org empty.
+    const streamListLoaded = ref(false);
+    watch(
+      () => searchObj.data.streamResults,
+      (results) => {
+        if (Array.isArray(results?.list)) streamListLoaded.value = true;
+      },
+    );
 
     const expandedLogs = ref([]);
     const splitterModel = ref(90);
@@ -1115,7 +1473,47 @@ export default defineComponent({
       useNotifications();
 
     provide("dashboardPanelDataPageKey", "logs");
+    // A part chunk that failed to load (offline, or removed by a deploy) shows the load error with Retry, not a blank gap.
+    const firstDataPanelFailed = ref(false);
+    const anomalyBannerFailed = ref(false);
+    const visualizeFailed = ref(false);
+    const partRetry = lazyPartRetry();
+    onErrorCaptured((_err, instance) => {
+      const type = instance?.$.type;
+      if (type === FirstDataPanel) firstDataPanelFailed.value = true;
+      if (type === AnomalyOriginBanner) anomalyBannerFailed.value = true;
+      if (type === VisualizeLogsQuery) {
+        visualizeFailed.value = true;
+        // No chart will start a query, so the toolbar must go back from Cancel to Run.
+        cancelFieldExtraction();
+      }
+      partRetry.failed(type);
+    });
+    const retryPart = (part: "firstData" | "anomalyBanner" | "visualize") => {
+      if (part === "firstData") {
+        partRetry.retry(FirstDataPanel);
+        firstDataPanelFailed.value = false;
+      } else if (part === "anomalyBanner") {
+        partRetry.retry(AnomalyOriginBanner);
+        anomalyBannerFailed.value = false;
+      } else {
+        partRetry.retry(VisualizeLogsQuery);
+        visualizeFailed.value = false;
+        // The failure stopped the field extraction, so the view has no query until a new run.
+        void handleRunQueryFn();
+      }
+    };
+    const openedFromAnomaly = computed(() => !!parseAnomalyLink(router.currentRoute.value.query));
     const visualizeChartData = ref({});
+    // The Visualize view mounts on first entry (a deep link enters at once), then stays mounted so its chart is kept.
+    const visualizeMounted = ref(false);
+    watch(
+      () => searchObj.meta.logsVisualizeToggle,
+      (toggle) => {
+        if (toggle === "visualize") visualizeMounted.value = true;
+      },
+      { immediate: true },
+    );
     const {
       dashboardPanelData,
       validatePanel,
@@ -1226,6 +1624,11 @@ export default defineComponent({
       ) {
         delete query.type;
       }
+      // The URL describes the last run; text typed since then would be lost with the page.
+      if (searchObj.data.query?.trim()) {
+        query.sql_mode = searchObj.meta.sqlMode;
+        query.query = b64EncodeUnicode(searchObj.data.query);
+      }
       await router.replace({ query });
     };
 
@@ -1243,10 +1646,14 @@ export default defineComponent({
     let stopHistoryRestore: (() => void) | undefined;
     onMounted(() => {
       registerBeforeAppReload();
-      stopHistoryRestore = useLogsHistoryRestore(router, () => {
-        replaceNextLogsWrite();
-        requestLogsReapply(true, "url");
-      });
+      stopHistoryRestore = useLogsHistoryRestore(
+        router,
+        () => {
+          replaceNextLogsWrite();
+          requestLogsReapply(true, "url");
+        },
+        () => searchObj.data.stream.selectedStream.join(","),
+      );
     });
 
     onActivated(() => {
@@ -1284,13 +1691,23 @@ export default defineComponent({
         }
       },
     );
-    // Two primitive sources, so other route changes never re-apply; a recent-searches restore bumps seq to restore one row twice.
+    // The assistant's nonce `t` re-applies a second link whose `type` did not change.
+    // Primitive sources, so other route changes never re-apply; a recent-searches restore bumps seq to restore one row twice.
     watch(
-      [() => router.currentRoute.value.query.type, () => logsReapplyRequest.value.seq],
-      async ([type, seq], [, prevSeq]) => {
+      [
+        () => router.currentRoute.value.query.type,
+        () => logsReapplyRequest.value.seq,
+        () => router.currentRoute.value.query.t,
+      ],
+      async ([type, seq, nonce], [prevType, prevSeq, prevNonce]) => {
         const requested = seq !== prevSeq;
         const runRequested = requested && logsReapplyRequest.value.run;
-        if (requested || type === "search_history_re_apply" || type === "ai_chat_query") {
+        // The run's own URL rewrite keeps the page type but drops `t`; only a new link re-applies.
+        const newLink = type !== prevType || (nonce !== undefined && nonce !== prevNonce);
+        if (
+          requested ||
+          (newLink && (type === "search_history_re_apply" || type === "ai_chat_query"))
+        ) {
           searchObj.meta.jobId = "";
           resetRunStateForReapply();
 
@@ -1306,7 +1723,7 @@ export default defineComponent({
               router.currentRoute.value.query.to,
             );
             searchObj.data.datetime.type = "absolute";
-          } else {
+          } else if (router.currentRoute.value.query.period) {
             // As when redirecting from search history to logs page, date type was getting set as absolute, so forcefully keeping it relative.
             searchBarRef.value.dateTimeRef.setRelativeTime(router.currentRoute.value.query.period);
             searchObj.data.datetime.type = "relative";
@@ -1489,6 +1906,7 @@ export default defineComponent({
         if (generationId !== null && generationId !== undefined && !engine.isCurrent(generationId))
           return;
         searchObj.loading = false;
+        searchObj.meta.searchApplied = true;
         if (generationId !== null && generationId !== undefined)
           engine.recordPatternsComplete(generationId);
 
@@ -1496,7 +1914,10 @@ export default defineComponent({
       } catch (error) {
         console.error("[Index] Error extracting patterns:", error);
         searchObj.loading = false;
-        showErrorNotification(t("logs.index.errorExtractingPatterns"));
+        // The Patterns list shows the stored error itself; a toast would repeat it generically.
+        if (!patternsState.value?.error) {
+          showErrorNotification(t("logs.index.errorExtractingPatterns"));
+        }
         if (generationId !== null && generationId !== undefined)
           engine.recordPatternsFailure(generationId);
         settle();
@@ -1666,6 +2087,7 @@ export default defineComponent({
             await getRegionInfo();
           }
 
+          let landingLoadPending = false;
           // Drill down is built from the logs results, so it loads them too.
           if (isLogsTab() || searchObj.meta.logsVisualizeToggle === "drilldown") {
             if (RE_APPLY_QUERY_TYPES.includes(arrivalType)) {
@@ -1674,7 +2096,11 @@ export default defineComponent({
               else endLogsArrival();
             } else {
               searchObj.loading = true;
-              loadLogsData("landing", { origin: currentInitOrigin() ?? undefined });
+              landingLoadPending = true;
+              // Not awaited; settle when the first load ends, even if the stream fetch fails.
+              Promise.resolve(
+                loadLogsData("landing", { origin: currentInitOrigin() ?? undefined }),
+              ).finally(() => (streamListSettled.value = true));
             }
           } else if (searchObj.meta.logsVisualizeToggle === "patterns") {
             await loadPatternsData();
@@ -1704,6 +2130,7 @@ export default defineComponent({
           }
 
           store.dispatch("logs/setIsInitialized", true);
+          if (!landingLoadPending) streamListSettled.value = true;
         } else {
           await initialLogsState();
           const savedAutoRun = localStorage.getItem("oo_toggle_auto_run");
@@ -1711,7 +2138,7 @@ export default defineComponent({
             searchObj.meta.liveMode = savedAutoRun === "true";
           }
           await nextTick();
-          await getStreamList(false);
+          await getStreamList(false).finally(() => (streamListSettled.value = true));
           await nextTick();
           await updateGridColumns();
           await nextTick();
@@ -1720,6 +2147,7 @@ export default defineComponent({
         isLogsMounted.value = true;
       } catch (error) {
         console.error("Failed to setup logs tab:", error);
+        streamListSettled.value = true;
         searchObj.loading = false;
         searchObj.loadingStream = false;
       }
@@ -1863,6 +2291,7 @@ export default defineComponent({
       endSharedLinkSession();
       searchObj.meta.freeTextScan = {};
       searchObj.loading = true;
+      streamListLoaded.value = false;
       resetStreamData();
       loadLogsData("landing", { ignoreUrl: true });
     }
@@ -1960,20 +2389,10 @@ export default defineComponent({
           if (!hasSelect) {
             if (currentQuery != "") {
               if (currentQuery.trim() != "") {
-                const parsedFilterQuery = addSpacesToOperators(currentQuery)
-                  .split(" ")
-                  .map((token: string) => token.replaceAll('"', ""));
-                const streamFieldNames = new Set(
+                const streamFieldNames = new Set<string>(
                   searchObj.data.stream.selectedStreamFields.map((item: any) => item.name),
                 );
-
-                for (const [index, token] of parsedFilterQuery.entries()) {
-                  if (streamFieldNames.has(token)) {
-                    parsedFilterQuery[index] = quoteSqlIdentifierIfNeeded(token);
-                  }
-                }
-
-                whereClause = "WHERE " + parsedFilterQuery.join(" ");
+                whereClause = "WHERE " + requoteFilterFieldNames(currentQuery, streamFieldNames);
               }
             }
 
@@ -1987,6 +2406,19 @@ export default defineComponent({
             const skipped = missing.length < streams.length ? missing : [];
             if (skipped.length) showInfoNotification(searchObj.data.missingStreamMessage);
             let arms = 0;
+
+            const fieldRows = searchObj.data.stream?.selectedStreamFields ?? [];
+            if (fieldRows.length > 0) {
+              pruneInterestingFields(searchObj.data.stream.interestingFieldList, fieldRows);
+            }
+            const quickFields = searchObj.meta.quickMode
+              ? searchObj.data.stream.interestingFieldList
+              : [];
+            // An arm that names a field its stream lacks fails the whole UNION; one stream owns every row.
+            const armFields = (stream: string): Set<string> =>
+              streams.length > 1
+                ? fieldNamesOfStream(fieldRows, stream)
+                : new Set(fieldRows.map((row: { name: string }) => row.name));
 
             streams.forEach((stream: string, index: number) => {
               if (skipped.includes(stream)) return;
@@ -2003,45 +2435,9 @@ export default defineComponent({
                 : rewrite
                   ? `WHERE ${rewrite}`
                   : whereClause;
-              searchObj.data.query += `SELECT [FIELD_LIST]${selectFields} FROM "${stream}" ${armWhere}`;
+              const fieldList = armSelectList(quickFields, armFields(stream));
+              searchObj.data.query += `SELECT ${fieldList}${selectFields} FROM "${stream}" ${armWhere}`;
             });
-
-            if (
-              !searchObj.data.stream?.selectedStreamFields?.length &&
-              searchObj.data?.stream?.selectedStream?.[0]
-            ) {
-              const streamData: any = getStream(
-                searchObj.data.stream.selectedStream[0],
-                searchObj.data.stream.streamType || "logs",
-                true,
-              );
-              if (streamData.schema) searchObj.data.stream.selectedStreamFields = streamData.schema;
-            }
-
-            if (searchObj.data.stream?.selectedStreamFields?.length > 0) {
-              pruneInterestingFields(
-                searchObj.data.stream.interestingFieldList,
-                searchObj.data.stream.selectedStreamFields,
-              );
-
-              if (
-                searchObj.data.stream.interestingFieldList.length > 0 &&
-                searchObj.meta.quickMode
-              ) {
-                searchObj.data.query = searchObj.data.query.replace(
-                  /\[FIELD_LIST\]/g,
-                  searchObj.data.stream.interestingFieldList
-                    .map((field: string) => quoteSqlIdentifierIfNeeded(field))
-                    .join(","),
-                );
-              } else {
-                searchObj.data.query = searchObj.data.query.replace(/\[FIELD_LIST\]/g, "*");
-              }
-            } else {
-              // Schema not yet loaded — fall back to SELECT * to avoid leaving
-              // the [FIELD_LIST] placeholder literal in the query
-              searchObj.data.query = searchObj.data.query.replace(/\[FIELD_LIST\]/g, "*");
-            }
           }
 
           searchObj.data.editorValue = searchObj.data.query;
@@ -2071,6 +2467,20 @@ export default defineComponent({
     const areStreamsPresent = computed(() => {
       return !!searchObj.data.stream.streamLists.length;
     });
+
+    // A picked internal stream still shows its results; "logs" keeps enrichment-table lists counted as user data.
+    const noUserStreamsInOrg = computed(() => {
+      const stream = searchObj.data.stream;
+      return !stream.streamLists.some(
+        (row: { value: string; internal?: boolean }) =>
+          stream.selectedStream.includes(row.value) ||
+          isUserDataStream({ name: row.value, is_internal: row.internal === true }, "logs"),
+      );
+    });
+
+    const noStreamsInOrg = computed(
+      () => streamListLoaded.value && !searchObj.loadingStream && noUserStreamsInOrg.value,
+    );
 
     const toggleExpandLog = (index: number) => {
       if (expandedLogs.value.includes(index))
@@ -2152,21 +2562,66 @@ export default defineComponent({
       ),
     );
 
-    // Mirrors the drill-down template's state chain, so the stream select sits in the dashboard header only while it is mounted.
+    // Mirrors the drill-down template's state chain, so the stream select sits in the Drill down header only while it is mounted.
     const drillDownShowsDashboard = computed(() => {
       const stream = searchObj.data.stream;
-      const noStreamsInOrg = !searchObj.loadingStream && stream.streamLists.length == 0;
-      const noStreamSelected = stream.streamLists.length > 0 && stream.selectedStream.length == 0;
+      const noStreamsInOrg = !searchObj.loadingStream && noUserStreamsInOrg.value;
+      const noStreamSelected = !noUserStreamsInOrg.value && stream.selectedStream.length === 0;
+      const hasRows = searchObj.loading
+        ? drillDownSamples.value.length > 0
+        : searchObj.data.queryResults.hits?.length > 0;
       return (
         !searchObj.meta.sqlMode &&
-        !searchObj.loading &&
+        !drillDownCleared.value &&
+        drillDownBaseFilter.value !== null &&
         !noStreamsInOrg &&
         !noStreamSelected &&
         searchObj.data.filterErrMsg === "" &&
         searchObj.data.errorMsg === "" &&
-        searchObj.data.queryResults.hits?.length > 0
+        hasRows
       );
     });
+
+    // Drill down compares within one stream; until a search runs on a new pick it reads the first selected.
+    const drillDownStream = computed<string>(() => {
+      const selected: string[] = searchObj.data.stream.selectedStream;
+      return selected.includes(drillDownSearchStream.value)
+        ? drillDownSearchStream.value
+        : (selected[0] ?? "");
+    });
+    const drillDownMultiStream = computed(() => searchObj.data.stream.selectedStream.length > 1);
+
+    // The fields sidebar keeps the schema type as `dataType`; stream schemas use `type`.
+    const withFieldType = (
+      fields: (DrillDownStreamField & { dataType?: string })[],
+    ): DrillDownStreamField[] =>
+      fields
+        .filter((field) => typeof field?.name === "string")
+        .map((field) => ({ ...field, type: field.type || field.dataType || "" }));
+
+    const drillDownFields = computed<DrillDownStreamField[]>(() => {
+      if (drillDownMultiStream.value) {
+        const own = (searchObj.data.streamResults?.list ?? []).find(
+          (stream: { name: string }) => stream.name === drillDownStream.value,
+        )?.schema;
+        if (own?.length > 0) return withFieldType(own);
+      }
+      const fields = searchObj.data.stream.selectedStreamFields ?? [];
+      // A defined schema is a list of names; only those fields are columns, the rest sit in _all.
+      const defined = new Set(
+        (searchObj.data.stream.userDefinedSchema ?? []).filter(
+          (name: unknown): name is string => typeof name === "string",
+        ),
+      );
+      const definedFields = fields.filter((field: { name: string }) => defined.has(field.name));
+      return withFieldType(definedFields.length > 0 ? definedFields : fields);
+    });
+
+    const drillDownStreamSamples = computed<Record<string, unknown>[]>(() =>
+      drillDownMultiStream.value
+        ? drillDownSamples.value.filter((row) => row._stream_name === drillDownStream.value)
+        : drillDownSamples.value,
+    );
 
     const onDrillDownStreamChange = (stream: string) => {
       searchObj.data.stream.selectedStream = [stream];
@@ -2174,8 +2629,383 @@ export default defineComponent({
       onStreamChange("", { origin: "selector" });
     };
 
+    const onDrillDownDimensionsChange = (dimensions: string[]) => {
+      searchObj.meta.drillDownDimensions = dimensions;
+      patchUrlViewState();
+    };
+
+    // Before the analysis mounts, the field rail stays put so the page keeps the Search tab's layout.
+    const drillDownIdleRail = computed(
+      () =>
+        !drillDownShowsDashboard.value &&
+        !isMobile.value &&
+        searchObj.meta.showFields &&
+        !searchObj.meta.sqlMode &&
+        searchObj.data.stream.selectedStream.length > 0,
+    );
+
+    const drillDownSidebarWidth = computed<number>(
+      () =>
+        searchObj.config.splitterModel ||
+        searchObj.config.lastSplitterPosition ||
+        RAIL_DEFAULT_WIDTH,
+    );
+
+    const drillDownIdleItems = computed<DrilldownDimensionItem[]>(() => {
+      const ts = store.state.zoConfig?.timestamp_column || "_timestamp";
+      const pinned = new Set<string>(searchObj.meta.drillDownDimensions ?? []);
+      return railFieldNames(drillDownFields.value, ts)
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({ field: name, label: raw(name), checked: pinned.has(name), metric: "—" }));
+    });
+
+    const onDrillDownIdleToggle = (field: string) => {
+      const pinned: string[] = searchObj.meta.drillDownDimensions ?? [];
+      onDrillDownDimensionsChange(
+        pinned.includes(field) ? pinned.filter((name) => name !== field) : [...pinned, field],
+      );
+    };
+
+    const onDrillDownSelectionChange = (selection: DrillDownRange | null) => {
+      searchObj.meta.drillDownSelection = selection;
+      patchUrlViewState();
+    };
+
+    const onDrillDownPresetChange = (preset: DrillDownPreset | null) => {
+      searchObj.meta.drillDownPreset = preset;
+      patchUrlViewState();
+    };
+
+    const drillDownFieldType = (field: string) =>
+      drillDownFields.value.find((f) => f.name === field)?.type;
+    const drillDownCustomSelection = computed<DrillDownValueCustomSelection | null>(() => {
+      const custom = searchObj.meta.drillDownCustomSelection;
+      if (!custom || custom.stream !== drillDownStream.value) return null;
+      return buildValueSelection(custom, drillDownFieldType(custom.field), (field, value) =>
+        t("drillDown.fieldEquals", { field, value }),
+      );
+    });
+    // Only the picked field and value are kept, so the predicate is always rebuilt with proper quoting.
+    const onDrillDownCustomSelectionChange = (
+      selection: (DrillDownCustomSelection & Partial<DrillDownValueSelection>) | null,
+    ) => {
+      searchObj.meta.drillDownCustomSelection =
+        selection && typeof selection.field === "string" && typeof selection.value === "string"
+          ? { field: selection.field, value: selection.value, stream: drillDownStream.value }
+          : null;
+      patchUrlViewState();
+    };
+
+    const onDrillDownBaselineModeChange = (mode: DrillDownBaselineMode) => {
+      searchObj.meta.drillDownBaselineMode = mode;
+      patchUrlViewState();
+    };
+
+    // The request the histogram on screen came from; a reset or restored histogram has none.
+    let histogramRequestKey: string | null = null;
+    const histogramDataKey = ref<string | null>(null);
+    const histogramFromRequest = ref(false);
+    watch(
+      () => searchObj.loadingHistogram,
+      (loading) => {
+        if (loading) histogramRequestKey = histogramQueryKey();
+      },
+      { flush: "sync" },
+    );
+    watch(
+      () => searchObj.data.histogram,
+      () => {
+        histogramFromRequest.value = searchObj.loadingHistogram;
+        histogramDataKey.value = searchObj.loadingHistogram ? histogramRequestKey : null;
+      },
+      { flush: "sync" },
+    );
+
+    // Histogram keys are UTC without a zone suffix.
+    const histogramKeyToMicros = (key: unknown): number | null => {
+      if (typeof key !== "string" || key === "") return null;
+      const ms = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/i.test(key) ? key : `${key}Z`);
+      return Number.isFinite(ms) ? ms * 1000 : null;
+    };
+
+    const toPageHistogram = (
+      histogram: HistogramData,
+      base: Omit<DrillDownPageHistogram, "buckets" | "breakdownField" | "series">,
+    ): DrillDownPageHistogram => {
+      const breakdownField = histogram.breakdownField || null;
+      const series = breakdownField === null ? null : histogram.breakdownSeries;
+      const names = series ? [...series.keys()] : [];
+      const buckets: DrillDownHistogramBucket[] = [];
+      histogram.chartParams.unparsed_x_data.forEach((key, i) => {
+        const ts = histogramKeyToMicros(key);
+        if (ts === null) return;
+        const bucket: DrillDownHistogramBucket = { ts, count: Number(histogram.yData[i]) || 0 };
+        if (series) {
+          bucket.series = Object.fromEntries(
+            names.map((name) => [name, Number(series.get(name)?.[i]) || 0]),
+          );
+        }
+        buckets.push(bucket);
+      });
+      buckets.sort((a, b) => a.ts - b.ts);
+      return series
+        ? { ...base, buckets, breakdownField, series: names }
+        : { ...base, buckets, breakdownField: null };
+    };
+
+    // Handed over only when it is exactly the histogram Drill down would query; null while loading, failed or different.
+    const drillDownPageHistogram = computed<DrillDownPageHistogram | null>(() => {
+      if (searchObj.loading || searchObj.loadingHistogram) return null;
+      const key = histogramDataKey.value;
+      if (key === null || key !== drillDownHistogramKey.value) return null;
+      const filter = drillDownBaseFilter.value;
+      if (filter === null || filter !== drillDownPageFilter.value) return null;
+      if (searchObj.data.stream.selectedStream.length !== 1 || searchObj.meta.sqlMode) return null;
+      const histogram: HistogramData | undefined = searchObj.data.histogram;
+      if (!histogram || histogram.errorMsg) return null;
+      const range = drillDownRange.value;
+      const query = searchObj.data.histogramQuery?.query;
+      if (Number(query?.start_time) !== range.start || Number(query?.end_time) !== range.end) {
+        return null;
+      }
+      const seconds = Number(searchObj.data.queryResults?.histogram_interval);
+      return toPageHistogram(histogram, {
+        streamName: drillDownStream.value,
+        range: { start: range.start, end: range.end },
+        filter,
+        interval: seconds > 0 ? seconds * 1_000_000 : null,
+      });
+    });
+
+    // The page draws its own histogram for this search, so Drill down waits for it rather than querying the same one.
+    const drillDownPageHistogramPending = computed(
+      () =>
+        (searchObj.loading || searchObj.loadingHistogram) &&
+        searchObj.meta.showHistogram === true &&
+        !searchObj.meta.sqlMode &&
+        searchObj.data.stream.selectedStream.length === 1,
+    );
+
+    // Follows the histogram a page request produced, so the reset at a run's start never refetches Drill down's strip.
+    const drillDownHistogramBreakdown = ref<{ field: string } | null>(
+      !searchObj.loading && !searchObj.loadingHistogram && searchObj.data.histogram?.breakdownField
+        ? { field: searchObj.data.histogram.breakdownField }
+        : null,
+    );
+    watch(
+      () =>
+        searchObj.loading || searchObj.loadingHistogram || !histogramFromRequest.value
+          ? undefined
+          : (searchObj.data.histogram?.breakdownField ?? null),
+      (field) => {
+        if (field === undefined || field === (drillDownHistogramBreakdown.value?.field ?? null)) {
+          return;
+        }
+        drillDownHistogramBreakdown.value = field ? { field } : null;
+      },
+    );
+
+    const drillDownRef = ref<{ cancel: () => void } | null>(null);
+    const drillDownAnalyzing = ref(false);
+    // An unmounted Drill down never reports its analysis ending, so the run button would stay on Cancel.
+    watch(drillDownRef, (instance) => {
+      if (!instance) drillDownAnalyzing.value = false;
+    });
+    // A refresh tick mid-analysis would restart it, so a slow analysis could never finish under auto-refresh.
+    const drillDownAnalysisHoldsRefresh = () =>
+      searchObj.meta.logsVisualizeToggle === "drilldown" && drillDownAnalyzing.value;
+    // Replaying a held tick would start a new search the moment the analysis of the last one ends.
+    const releaseDrillDownRefreshPause = autoRun.engine.registerRefreshPause(
+      drillDownAnalysisHoldsRefresh,
+      { replay: false },
+    );
+    onBeforeUnmount(releaseDrillDownRefreshPause);
+    watch(drillDownAnalysisHoldsRefresh, (holds) => {
+      if (!holds) autoRun.engine.checkRefreshResume();
+    });
+    const cancelDrillDownAnalysis = () => {
+      drillDownRef.value?.cancel();
+      drillDownAnalyzing.value = false;
+    };
+
+    const drillDownSummary = ref<DrillDownSummary | null>(null);
+    const onDrillDownSummary = (summary: DrillDownSummary) => {
+      drillDownSummary.value = summary;
+    };
+    // Kept apart from the summary so Show logs names the compared slice before the run ends and while a re-run scores.
+    const drillDownLastSides = ref<DrillDownSides | null>(null);
+    const onDrillDownSides = (sides: DrillDownSides) => {
+      drillDownLastSides.value = sides;
+    };
+    // Explain must never pair findings with a context they were not scored for.
+    watch(
+      () => [
+        drillDownRunKey.value,
+        searchObj.meta.drillDownSelection,
+        searchObj.meta.drillDownPreset,
+        searchObj.meta.drillDownCustomSelection,
+        searchObj.meta.drillDownBaselineMode,
+        searchObj.data.stream.selectedStream.join(","),
+      ],
+      () => {
+        drillDownSummary.value = null;
+      },
+    );
+    watch(
+      () => [
+        searchObj.meta.drillDownSelection,
+        searchObj.meta.drillDownPreset,
+        searchObj.meta.drillDownCustomSelection,
+        searchObj.data.stream.selectedStream.join(","),
+      ],
+      () => {
+        drillDownLastSides.value = null;
+      },
+    );
+
+    const drillDownExplainDoor = computed(() => ({
+      verb: "explain" as const,
+      entryKind: "object_verb" as const,
+      objectKind: "log_field" as const,
+      appearance: "button" as const,
+      size: "sm" as const,
+      label: t("assistant.entry.explain"),
+      tooltip: t("drillDownPage.explainTooltip"),
+      dataTest: "ai-entry-log-drilldown-explain" as const,
+      build: drillDownExplainBuild(
+        doorBase,
+        () => drillDownSummary.value,
+        () => drillDownRange.value,
+        () => searchObj.meta.drillDownSelection,
+        () => drillDownBaseFilter.value ?? "",
+      ),
+    }));
+
+    const drillDownFilterTerm = (
+      field: string,
+      raw: string | null,
+      action: "include" | "exclude",
+    ) => getFilterExpressionByFieldType(field, raw, action);
+
+    const isIntegerField = (field: string) =>
+      /^u?int/i.test(drillDownFields.value.find((f) => f.name === field)?.type ?? "");
+
+    // Bin edges come from float maths; print them as the user would type them.
+    const drillDownNumber = (field: string, value: number): string =>
+      isIntegerField(field) ? String(Math.round(value)) : String(Number(value.toPrecision(12)));
+
+    const drillDownCompareTerm = (field: string, op: "<" | ">" | ">=", value: number) =>
+      `${searchObj.meta.sqlMode ? quoteSqlIdentifierIfNeeded(field) : field} ${op} ${drillDownNumber(field, value)}`;
+
+    // Preset modes compare a slice of the search, so its logs need that slice's predicate too.
+    const presetSliceTerm = (): string | null => {
+      if (drillDownCustomSelection.value) return `(${drillDownCustomSelection.value.sql})`;
+      const preset = searchObj.meta.drillDownPreset;
+      if (searchObj.meta.drillDownSelection || !preset || preset === "filter") return null;
+      const sides = drillDownLastSides.value;
+      if (sides && sides.mode === preset && sides.selection) return sides.selection;
+      if (preset !== "errors") return null;
+      const predicate = detectErrorPredicate(drillDownFields.value);
+      return predicate ? `(${predicate})` : null;
+    };
+
+    // Each term goes through the editor's add-filter watcher, which reads one term per flush.
+    const addDrillDownTerms = async (terms: string[]) => {
+      for (const term of terms) {
+        searchObj.data.stream.addToFilterMode = "append";
+        searchObj.data.stream.addToFilter = term;
+        await nextTick();
+      }
+    };
+
+    const runDrillDownTerms = async (terms: string[]) => {
+      await addDrillDownTerms(terms);
+      // A compared window must stay inside the re-run, so a relative range is pinned to the one analysed.
+      if (searchObj.meta.drillDownSelection && searchObj.data.datetime.type === "relative") {
+        onJumpToStreamData(drillDownRange.value.start, drillDownRange.value.end);
+        return;
+      }
+      autoRun.engine.requestRun("run");
+    };
+
+    const drillDownGroupBySql = (field: string): string => {
+      const stream = quoteIdent(drillDownStream.value);
+      const filter = drillDownBaseFilter.value?.trim();
+      const where = filter ? ` WHERE ${filter}` : "";
+      return `SELECT ${quoteIdent(field)} AS x_axis_1, count(*) AS y_axis_1 FROM ${stream}${where} GROUP BY x_axis_1 ORDER BY y_axis_1 DESC LIMIT 20`;
+    };
+
+    // The Visualize toggle watcher reads this once to keep the group-by chart a bar chart.
+    let pendingVisualizeChartType: string | null = null;
+
+    // The toggle validates the run query, so the group-by SQL replaces it only once Visualize is on.
+    const groupByInVisualize = (field: string) => {
+      const sql = drillDownGroupBySql(field);
+      pendingVisualizeChartType = "bar";
+      void searchBarRef.value?.onLogsVisualizeToggleUpdate?.("visualize");
+      if (searchObj.meta.logsVisualizeToggle !== "visualize") {
+        pendingVisualizeChartType = null;
+        return;
+      }
+      searchObj.meta.sqlModeManualTrigger = true;
+      searchObj.meta.sqlMode = true;
+      searchObj.data.query = sql;
+      searchObj.data.editorValue = sql;
+      searchBarRef.value?.showRanQuery?.(sql);
+    };
+
+    const showLogsFromDrillDown = async (valueTerms: string[]) => {
+      const slice = presetSliceTerm();
+      const terms = slice ? [slice, ...valueTerms] : valueTerms;
+      await searchBarRef.value?.onLogsVisualizeToggleUpdate?.("logs");
+      const selection = searchObj.meta.drillDownSelection;
+      if (!selection && terms.length === 0) return;
+      await addDrillDownTerms(terms);
+      if (!selection) {
+        autoRun.engine.requestRun("run");
+        return;
+      }
+      onJumpToStreamData(Math.round(selection.start), Math.round(selection.end));
+      // The page range is now the selection, which leaves no baseline to compare against.
+      searchObj.meta.drillDownSelection = null;
+    };
+
+    const onDrillDownAction = (action: DrillDownAction) => {
+      switch (action.type) {
+        case "include":
+        case "exclude":
+          void runDrillDownTerms([drillDownFilterTerm(action.field, action.raw, action.type)]);
+          return;
+        case "includeAll":
+          void runDrillDownTerms(
+            action.pairs.map((pair) => drillDownFilterTerm(pair.field, pair.raw, "include")),
+          );
+          return;
+        case "lessThan":
+          void runDrillDownTerms([drillDownCompareTerm(action.field, "<", action.value)]);
+          return;
+        case "greaterThan":
+          void runDrillDownTerms([drillDownCompareTerm(action.field, ">", action.value)]);
+          return;
+        case "groupBy":
+          groupByInVisualize(action.field);
+          return;
+        case "showLogs":
+          void showLogsFromDrillDown(
+            action.field ? [drillDownFilterTerm(action.field, action.raw ?? null, "include")] : [],
+          );
+          return;
+        case "showLogsRange":
+          void showLogsFromDrillDown([
+            ...(action.openStart ? [] : [drillDownCompareTerm(action.field, ">=", action.from)]),
+            ...(action.openEnd ? [] : [drillDownCompareTerm(action.field, "<", action.to)]),
+          ]);
+          return;
+      }
+    };
+
     const onSelectStream = () => {
-      // The fields panel holding the IndexList selector is hidden in drill down.
+      // The fields panel holding the stream selector is hidden in drill down.
       if (searchObj.meta.logsVisualizeToggle === "drilldown") {
         drillDownStreamSelectRef.value?.open();
         return;
@@ -2202,6 +3032,65 @@ export default defineComponent({
       onStreamChange("", { origin: "selector" });
     };
 
+    // Fires when the run ends without an error, with whether it found rows, so the funnel can tell useful searches from empty ones.
+    const trackFieldSearch = (request: FieldFirstSearch, mode: "sql" | "builder") => {
+      let started = searchObj.loading === true;
+      const stop = watch(
+        () => searchObj.loading,
+        (loading) => {
+          if (loading) {
+            started = true;
+            return;
+          }
+          if (!started) return;
+          stop();
+          if (searchObj.data.errorMsg) return;
+          analytics.track("logs_field_search_run", {
+            mode,
+            has_results: (searchObj.data.queryResults?.hits?.length ?? 0) > 0,
+            conditions: request.conditions.length,
+            streams: request.streams.length,
+          });
+        },
+      );
+    };
+
+    const onSearchField = async (request: FieldFirstSearch) => {
+      const sameStreams = (names: string[]) => [...names].sort().join();
+      // Drill down cannot run SQL and Patterns takes one stream, while this search can span several.
+      if (searchObj.meta.logsVisualizeToggle !== "logs")
+        await searchBarRef.value?.onLogsVisualizeToggleUpdate?.("logs");
+      searchObj.data.stream.selectedStream = request.streams;
+      if (request.sql) {
+        // Marked manual, so the SQL-mode watcher does not rewrite the query this search is about to set.
+        searchObj.meta.sqlModeManualTrigger = true;
+        searchBarRef.value?.setSqlMode?.(true);
+      }
+      if (request.sql && searchObj.meta.sqlMode === true) {
+        await nextTick();
+        await onStreamChange(request.sql, { origin: "selector" });
+        if (sameStreams(searchObj.data.stream.selectedStream) !== sameStreams(request.streams))
+          return;
+        trackFieldSearch(request, "sql");
+        // Without query_on_stream_selection the switch above has already run it.
+        if (store.state.zoConfig.query_on_stream_selection)
+          searchBarRef.value?.handleRunQueryFn?.();
+        return;
+      }
+      // The filter goes in after the stream switch, which rebuilds the query from scratch.
+      await onStreamChange("", { origin: "selector" });
+      // A pick made while the schemas loaded wins over this one.
+      if (sameStreams(searchObj.data.stream.selectedStream) !== sameStreams(request.streams))
+        return;
+      searchObj.data.stream.addToFilter = buildConditionsFilter(
+        request.conditions,
+        searchObj.meta.sqlMode === true,
+      );
+      await nextTick();
+      trackFieldSearch(request, "builder");
+      searchBarRef.value?.handleRunQueryFn?.();
+    };
+
     const firstDataArrival = ref<FirstEventResult | null>(null);
     // query_on_stream_selection leaves the selection empty, so the arrival names the stream and its range itself
     const onFirstDataDetected = async (result: FirstEventResult) => {
@@ -2212,9 +3101,41 @@ export default defineComponent({
       onJumpToStreamData(result.rangeStart, result.rangeEnd);
     };
 
-    const isAiEnabled = computed(
-      () => config.isEnterprise === "true" && !!store.state.zoConfig.ai_enabled,
-    );
+    // Empty and error states get their own honest door.
+    const doorBase = () => logsDoorBase(searchObj, store.state);
+    const doorStreams = () => [...(searchObj.data.stream.selectedStream ?? [])];
+    const noStreamDoor = computed(() => ({
+      verb: "troubleshoot" as const,
+      entryKind: "empty_state" as const,
+      objectKind: "empty_result" as const,
+      label: t("assistant.entry.setUpIngestion"),
+      tooltip: t("assistant.entry.tooltip.noStream"),
+      dataTest: "ai-entry-no-stream-troubleshoot" as const,
+      build: noStreamBuild(
+        () => store.state.selectedOrganization?.identifier ?? "",
+        () => searchObj.data.stream.streamType || "logs",
+      ),
+    }));
+    const emptyResultDoor = computed(() => ({
+      verb: "troubleshoot" as const,
+      entryKind: "empty_state" as const,
+      objectKind: "empty_result" as const,
+      label: t("assistant.entry.troubleshootNoResults"),
+      tooltip: t("assistant.entry.tooltip.emptyResult"),
+      dataTest: "ai-entry-empty-result-troubleshoot" as const,
+      build: emptyResultBuild(doorBase, doorStreams),
+    }));
+    const queryErrorDoor = computed(() => ({
+      verb: "troubleshoot" as const,
+      entryKind: "empty_state" as const,
+      objectKind: "query_error" as const,
+      label: t("assistant.entry.troubleshootQuery"),
+      tooltip: t("assistant.entry.tooltip.troubleshootQuery"),
+      dataTest: "ai-entry-query-error-troubleshoot" as const,
+      build: queryErrorBuild(doorBase, doorStreams, () =>
+        String(searchObj.data.errorMsg || searchObj.data.filterErrMsg || ""),
+      ),
+    }));
 
     const onWidenRange = (period: string) => {
       searchBarRef.value?.dateTimeRef?.setRelativeTime(period);
@@ -2279,6 +3200,8 @@ export default defineComponent({
       searchObj.data.datetime.startTime = fromUs;
       searchObj.data.datetime.endTime = toUs;
       searchObj.data.datetime.type = "absolute";
+      // setAbsoluteTime only moves the picker's fields; without this it still holds the old relative range as applied.
+      searchBarRef.value?.dateTimeRef?.setDateType("absolute");
       // The `runQuery` flag only drives the logs table search. Patterns are
       // extracted through handleRunQueryFn (the same path as the Run query
       // button), so a jump from the patterns empty state must route there —
@@ -2293,36 +3216,6 @@ export default defineComponent({
       searchObj.data.query = "";
       searchBarRef.value?.updateQuery?.();
       autoRun.engine.requestRun("run");
-    };
-
-    const onAskAiFixQuery = () => {
-      const sqlMode = searchObj.meta.sqlMode;
-      const queryContext = sqlMode ? searchObj.data.editorValue : searchObj.data.query;
-      const errorContext = searchObj.data.errorMsg
-        ? (() => {
-            const el = document.createElement("div");
-            el.innerHTML = searchObj.data.errorMsg;
-            const text = (el.textContent ?? "").trim();
-            return text ? ` Error: ${text}.` : "";
-          })()
-        : "";
-      // The prompt is model input, not screen copy — it stays English so the
-      // assistant reads the same wording regardless of the user's locale.
-      const modeContext = sqlMode
-        ? raw(`I am using SQL mode. Full query: ${queryContext || "(none)"}.`)
-        : raw(
-            `I am using filter mode (not SQL). The filter expression is: ${queryContext || "(none)"}. This is a WHERE-clause filter — not a full SQL query.`,
-          );
-      const outcome = errorContext
-        ? raw(`The query produced an error.${errorContext}`)
-        : raw(`The query ran successfully but returned no results.`);
-      emit(
-        "sendToAiChat",
-        raw(
-          `${outcome} ${modeContext} Stream: ${searchObj.data.stream.selectedStream?.[0] || "unknown"}. Time range: ${searchObj.data.datetime.relativeTimePeriod ? describePeriod(searchObj.data.datetime.relativeTimePeriod) : "custom"}. Can you help me adjust the filter to get results?`,
-        ),
-        false,
-      );
     };
 
     const onFixQuery = () => {
@@ -2441,6 +3334,19 @@ export default defineComponent({
       }
     };
 
+    const fieldSource = useLogsFieldSource({
+      onInterestingFieldChange: (field, isFieldExistInSQL) =>
+        setInterestingFieldInSQLQuery(field, isFieldExistInSQL),
+    });
+
+    // A hidden panel shows no values, so its open lists close and their fetches stop.
+    watch(
+      () => (isMobile.value ? mobileFieldsOpen.value : searchObj.meta.showFields),
+      (visible) => {
+        if (!visible) fieldSource.closeAllValues();
+      },
+    );
+
     const processInterestingFiledInSQLQuery = (parsedSQL, field, isFieldExistInSQL) => {
       let fieldTable = null;
       if (parsedSQL) {
@@ -2514,7 +3420,6 @@ export default defineComponent({
 
     const handleQuickModeChange = () => {
       if (searchObj.meta.quickMode == true) {
-        let field_list: string = "*";
         // Guarded: pruning before the fields load would wipe the user's interesting fields.
         if (searchObj.data.stream.selectedStreamFields?.length > 0) {
           pruneInterestingFields(
@@ -2522,13 +3427,16 @@ export default defineComponent({
             searchObj.data.stream.selectedStreamFields,
           );
         }
-        if (searchObj.data.stream.interestingFieldList.length > 0) {
-          field_list = searchObj.data.stream.interestingFieldList
-            .map((field: string) => quoteSqlIdentifierIfNeeded(field))
-            .join(",");
-        }
         if (searchObj.meta.sqlMode == true) {
-          searchObj.data.query = replaceSelectFieldList(searchObj.data.query, field_list);
+          const rows = searchObj.data.stream.selectedStreamFields;
+          const interesting = searchObj.data.stream.interestingFieldList;
+          // An arm that names a field its stream lacks fails the whole UNION, so each arm gets its own list.
+          const fieldList =
+            searchObj.data.stream.selectedStream.length > 1
+              ? (stream: string) => armSelectList(interesting, fieldNamesOfStream(rows, stream))
+              : interesting.map((field: string) => quoteSqlIdentifierIfNeeded(field)).join(",") ||
+                "*";
+          searchObj.data.query = replaceSelectFieldList(searchObj.data.query, fieldList);
           setQuery(searchObj.meta.quickMode);
         }
       }
@@ -2576,15 +3484,6 @@ export default defineComponent({
         }
       },
       { deep: true },
-    );
-
-    watch(
-      () => searchObj.data.stream.streamType,
-      (streamType: string) => {
-        if (store.state.zoConfig?.auto_query_enabled && streamType) {
-          saveLogsStreamType(store.state.selectedOrganization.identifier, streamType);
-        }
-      },
     );
 
     // Watch for histogram query in search results and store it immediately
@@ -2721,7 +3620,9 @@ export default defineComponent({
     watch(
       () => [searchObj?.meta?.logsVisualizeToggle],
       async () => {
+        let togglePanelRun: number | null = null;
         try {
+          if (searchObj.meta.logsVisualizeToggle !== "visualize") autoRun.cancelUnstartedPanelRun();
           // Reset buildModeQueryEditorDisabled when not in build mode
           if (searchObj.meta.logsVisualizeToggle !== "build") {
             searchObj.meta.buildModeQueryEditorDisabled = false;
@@ -2802,6 +3703,12 @@ export default defineComponent({
             // Mark that we've processed the first toggle
             if (isFirstVisualizationToggle.value) {
               isFirstVisualizationToggle.value = false;
+            }
+
+            if (pendingVisualizeChartType) {
+              dashboardPanelData.data.type = pendingVisualizeChartType;
+              shouldAutoSelectChartType = false;
+              pendingVisualizeChartType = null;
             }
 
             // Ensure stream fields are loaded before building the query.
@@ -3014,9 +3921,14 @@ export default defineComponent({
               dashboardPanelData.data.config.table_dynamic_columns = true;
             }
 
+            // A chart load outside a panel run never reports an executed run, so the URL keeps the last shown query.
+            togglePanelRun = autoRun.openToggleChartRun(hasReusableData, () =>
+              searchBarRef.value?.cancelVisualizeQueries?.(),
+            );
             autoRun.notePanelScopeApplied();
             // run query
-            await copyDashboardDataToVisualize();
+            await copyDashboardDataToVisualize(togglePanelRun);
+            if (togglePanelRun === null && hasReusableData) autoRun.noteReusedPanelResult();
 
             // Clear the restoration flag after all operations are complete
             await nextTick();
@@ -3044,6 +3956,8 @@ export default defineComponent({
             resetDashboardPanelData();
           }
         } catch (err: any) {
+          if (togglePanelRun !== null && autoRun.hasPanelRun(togglePanelRun))
+            autoRun.endPanelRun(false);
           // this will clear dummy trace id
           cancelFieldExtraction();
 
@@ -3248,6 +4162,8 @@ export default defineComponent({
     watch(() => dashboardPanelData.data, debouncedUpdateChartConfig, {
       deep: true,
     });
+    // The panel data is shared with the next logs page, so a queued copy must not land on it.
+    onBeforeUnmount(() => debouncedUpdateChartConfig.cancel());
 
     // Sync searchObj.data.query to build page's dashboardPanelData when in custom query mode
     // This ensures edited queries are reflected in the panel schema immediately
@@ -3293,8 +4209,9 @@ export default defineComponent({
 
     // Watch AI chat state and adjust splitter to give more space when chat is open
     const originalSplitterValue = ref(searchObj.config.splitterModel);
+    const { panelWidthRem: assistantPanelRem } = useAssistantPanelWidth();
     watch(
-      () => store.state.isAiChatEnabled,
+      () => assistantPanelRem.value > 0,
       (isEnabled) => {
         // Only adjust splitter if field list is shown
         if (searchObj.meta.showFields) {
@@ -3407,9 +4324,7 @@ export default defineComponent({
           end_time: new Date(dateTime.endTime),
         };
 
-        await copyDashboardDataToVisualize();
-        if (generationId !== null && generationId !== undefined)
-          autoRun.markPanelDispatched(generationId);
+        await copyDashboardDataToVisualize(generationId ?? null);
 
         // Sync visualization config to URL parameters
         patchUrlViewState(dashboardPanelData);
@@ -3640,7 +4555,7 @@ export default defineComponent({
     };
 
     // Helper function to copy dashboardPanelData while preserving stream info
-    const copyDashboardDataToVisualize = async () => {
+    const copyDashboardDataToVisualize = async (panelRunId: number | null = null) => {
       // Extract and assign stream info BEFORE copying
       const currentQueryIndex = dashboardPanelData.layout.currentQueryIndex;
       const currentQuery = dashboardPanelData.data.queries[currentQueryIndex];
@@ -3666,6 +4581,8 @@ export default defineComponent({
 
       // Now copy dashboardPanelData with updated stream info
       visualizeChartData.value = JSON.parse(JSON.stringify(dashboardPanelData.data));
+      // The chart reacts on the next flush, before an awaiting caller resumes, so the run must hold this config now.
+      if (panelRunId !== null) autoRun.markPanelDispatched(panelRunId);
     };
 
     const extractVisualizationFields = async (autoSelectChartType: boolean = true) => {
@@ -3837,6 +4754,7 @@ export default defineComponent({
 
         await copyDashboardDataToVisualize();
 
+        if (visualizeFailed.value) cancelFieldExtraction();
         // Don't clear fieldsExtractionLoading here - let the watcher handle it.
         // The watcher will clear it when:
         // 1. Trace IDs appear (API call started) - existing watcher at line ~2630
@@ -3860,7 +4778,11 @@ export default defineComponent({
     };
 
     // Listen to global cancelQuery event (fired by useCancelQuery composable)
-    const cancelPanelLoad = () => autoRun.cancelPanelLoad();
+    const cancelPanelLoad = () => {
+      autoRun.cancelPanelLoad();
+      // No chart listens for Cancel while its code downloads, so take its query away or it runs on arrival.
+      if (!visualizeLoaded) visualizeChartData.value = {};
+    };
     onMounted(() => {
       window.addEventListener("cancelQuery", cancelFieldExtraction);
       window.addEventListener("cancelQuery", cancelPanelLoad);
@@ -3874,6 +4796,12 @@ export default defineComponent({
     // provide variablesAndPanelsDataLoadingState to share data between components
     provide("variablesAndPanelsDataLoadingState", variablesAndPanelsDataLoadingState);
 
+    // The Visualize chart stays mounted while hidden, so its loads must not end another surface's run.
+    const onVisualizeLoadEndedWithoutFetch = (shown: boolean) => {
+      if (searchObj.meta.logsVisualizeToggle === "visualize")
+        autoRun.panelLoadEndedWithoutFetch(shown);
+    };
+
     const panelsLoading = computed(() =>
       Object.values(variablesAndPanelsDataLoadingState.panels ?? {}).some(Boolean),
     );
@@ -3885,8 +4813,14 @@ export default defineComponent({
       autoRun.panelLoadingChanged(loading, surfaceErrors.length > 0);
     });
 
-    autoRun.setPanelConfigReader((surface) => {
-      const data = surface === "build" ? buildDashboardPanelData.data : dashboardPanelData.data;
+    autoRun.setPanelConfigReader((surface, drawn = false) => {
+      const data = drawn
+        ? surface === "build"
+          ? buildQueryPageRef.value?.panelEditorRef?.chartData
+          : visualizeChartData.value
+        : surface === "build"
+          ? buildDashboardPanelData.data
+          : dashboardPanelData.data;
       return {
         type: data?.type,
         config: data?.config,
@@ -3920,7 +4854,7 @@ export default defineComponent({
 
     // [END] cancel running queries
 
-    // [START] O2 AI Context Handler
+    // [START] AI Context Handler
 
     const registerAiContextHandler = () => {
       registerAiChatHandler(getContext);
@@ -3999,7 +4933,7 @@ export default defineComponent({
       removeAiChatHandler();
     };
 
-    // [END] O2 AI Context Handler
+    // [END] AI Context Handler
 
     // [START] Context Provider Setup
 
@@ -4032,10 +4966,6 @@ export default defineComponent({
 
     // [END] Context Provider Setup
 
-    const sendToAiChat = (value: any, append: boolean = true) => {
-      emit("sendToAiChat", value, append);
-    };
-
     const clearAllTimeouts = () => {
       if (chartRedrawTimeout.value) {
         clearTimeout(chartRedrawTimeout.value);
@@ -4061,6 +4991,14 @@ export default defineComponent({
         searchObj.meta.logsVisualizeToggle === "logs" &&
         searchObj.meta.runCancelled?.logs === true &&
         !searchObj.loading,
+    );
+    // A cancelled run clears the hits, which would otherwise read as an empty window.
+    const drillDownRunCancelled = computed(
+      () =>
+        searchObj.meta.logsVisualizeToggle === "drilldown" &&
+        searchObj.meta.runCancelled?.logs === true &&
+        !searchObj.loading &&
+        !searchObj.data.queryResults?.hits?.length,
     );
     const showSearchCancelledState = computed(
       () => gridRunCancelled.value && !searchObj.data.queryResults?.hits?.length,
@@ -4195,8 +5133,14 @@ export default defineComponent({
       value: string | number | boolean,
       action: string,
     ) => {
-      searchObj.data.stream.addToFilterMode = "append";
-      searchObj.data.stream.addToFilter = getFilterExpressionByFieldType(field, value, action);
+      addLogsCellFilter(
+        searchObj,
+        fnParsedSQL,
+        getFilterExpressionByFieldType,
+        field,
+        value,
+        action === "exclude" ? "exclude" : "include",
+      );
     };
 
     const onSharedPageGo = (page: number) => {
@@ -4205,6 +5149,7 @@ export default defineComponent({
     };
 
     useLogsUrlSync({
+      goToPage: (page) => searchResultRef.value?.changePage?.(page) ?? false,
       panelData: (surface) =>
         surface === "visualize"
           ? dashboardPanelData
@@ -4300,11 +5245,13 @@ export default defineComponent({
     ]);
 
     return {
+      streamListPending,
       autoRun,
       rowNavAnnouncement: logsRowNavAnnouncement,
       isAutoRunOn,
       isResultsStale,
       showSearchCancelledState,
+      drillDownRunCancelled,
       showSearchCancelledNotice,
       showGuardEmptyState,
       streamSwitchPending,
@@ -4338,12 +5285,35 @@ export default defineComponent({
       getQueryData,
       getJobData,
       searchResultRef,
-      drillDownTimeRange,
-      drillDownRateFilter,
       drillDownBaseFilter,
+      drillDownRange,
+      drillDownStream,
+      drillDownStreamSamples,
+      drillDownRunKey,
+      drillDownCleared,
+      clearDrillDownForClearedQuery,
+      drillDownFields,
+      drillDownSummary,
+      drillDownExplainDoor,
+      onDrillDownSelectionChange,
+      onDrillDownPresetChange,
+      onDrillDownCustomSelectionChange,
+      onDrillDownBaselineModeChange,
+      drillDownCustomSelection,
+      drillDownHistogramBreakdown,
+      drillDownPageHistogram,
+      drillDownPageHistogramPending,
+      drillDownMultiStream,
+      onDrillDownSummary,
+      onDrillDownSides,
+      onDrillDownAction,
       handleActivation,
       runQueryFn,
       firstDataArrival,
+      firstDataPanelFailed,
+      anomalyBannerFailed,
+      visualizeFailed,
+      retryPart,
       onFirstDataDetected,
       refreshData,
       setQuery,
@@ -4351,6 +5321,8 @@ export default defineComponent({
       verifyOrganizationStatus,
       collapseFieldList,
       areStreamsPresent,
+      noUserStreamsInOrg,
+      noStreamsInOrg,
       toggleExpandLog,
       expandedLogs,
       fieldValues,
@@ -4369,16 +5341,28 @@ export default defineComponent({
       onAutoIntervalTrigger,
       showSearchHistoryfn,
       openSearchHistory,
-      isAiEnabled,
+      noStreamDoor,
+      emptyResultDoor,
+      queryErrorDoor,
       onSelectStream,
       onPickStream,
+      onSearchField,
       drillDownStreamSelectRef,
+      drillDownIdleRail,
+      drillDownSidebarWidth,
+      RAIL_LIMITS,
+      RAIL_SEPARATOR_STYLE,
+      drillDownIdleItems,
+      onDrillDownIdleToggle,
+      drillDownRef,
+      drillDownAnalyzing,
+      cancelDrillDownAnalysis,
       drillDownPickerStreams,
       drillDownShowsDashboard,
       onDrillDownStreamChange,
+      onDrillDownDimensionsChange,
       onWidenRange,
       onRemoveFilter,
-      onAskAiFixQuery,
       streamDocTimeRange,
       queryWindowUs,
       shownResultsQuery,
@@ -4390,10 +5374,15 @@ export default defineComponent({
       getHistogramQueryData,
       generateHistogramSkeleton,
       setInterestingFieldInSQLQuery,
+      fieldSource,
+      logsFieldPanelCapabilities: fieldSource.capabilities,
       handleQuickModeChange,
       handleRunQueryFn,
       visualizeChartData,
+      visualizeMounted,
+      openedFromAnomaly,
       handleChartApiError,
+      onVisualizeLoadEndedWithoutFetch,
       visualizeErrorData,
       resetHistogramWithError,
       fnParsedSQL,
@@ -4407,7 +5396,6 @@ export default defineComponent({
       isWithQuery,
       isStreamingEnabled,
       setCommunicationMethod,
-      sendToAiChat,
       processInterestingFiledInSQLQuery,
       removeFieldByName,
       dashboardPanelData,
@@ -4615,16 +5603,14 @@ export default defineComponent({
           // Mode turned off because user edited away the SELECT prefix — keep
           // whatever they typed so it becomes a filter expression in non-SQL mode.
           this.searchObj.meta.sqlModeEditTransition = false;
-        } else if (!this.searchObj.meta.nlpMode) {
-          // IMPORTANT: Don't clear query when switching from SQL mode to NLP mode
-          // User may want to refine/fix their existing SQL query using AI
-          // Only clear when not in NLP mode (i.e., switching to Quick mode or other modes)
+        } else {
           this.searchObj.data.query = "";
           this.searchObj.data.editorValue = "";
+          this.clearDrillDownForClearedQuery();
         }
 
         if (
-          this.searchObj.loading == false &&
+          this.searchObj.loading === false &&
           this.searchObj.shouldIgnoreWatcher == false &&
           this.store.state.zoConfig.query_on_stream_selection == false
         ) {
@@ -4649,12 +5635,3 @@ export default defineComponent({
   },
 }) as any;
 </script>
-
-<style scoped>
-/* keep(complex-state): the field label is rendered deep inside the IndexList /
-   FieldRow child components, so this reaches it with :deep() rather than a
-   template utility. Mirrors the identical rule in plugins/traces/Index.vue. */
-.logPage :deep(.index-menu .field_list .field_overlay .field_label) {
-  font-size: var(--text-xs) !important;
-}
-</style>

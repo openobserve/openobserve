@@ -22,8 +22,8 @@ import createRouter from "./router";
 import i18n, {
   applyDocumentLocale,
   getLocale,
-  loadLazyLocaleBlocks,
   loadLocaleMessages,
+  warmLocaleSections,
 } from "./locales";
 import "./styles/tailwind.css";
 import "./styles/rtl.css";
@@ -42,8 +42,12 @@ import { bootstrapTheme } from "@/utils/themeManager";
 import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
+import { captureInviteProof } from "@/utils/inviteProof";
+import { loadAICardContent } from "@/components/ingestion/ai/content";
 
 installFetchLicenseReceiver();
+// Before the router, whose sign-in redirect saves the current URL.
+captureInviteProof();
 
 // Apply the resolved theme synchronously before the app mounts so the first
 // paint already uses the correct colors (no flash of the base stylesheet theme).
@@ -51,6 +55,14 @@ bootstrapTheme();
 
 const activeLocale = getLocale();
 applyDocumentLocale(activeLocale);
+
+// The assistant's sheet needs the on-screen keyboard to resize the layout.
+document
+  .querySelector('meta[name="viewport"]')
+  ?.setAttribute(
+    "content",
+    "width=device-width, initial-scale=1.0, interactive-widget=resizes-content",
+  );
 
 const app = createApp(App);
 const router = createRouter(store);
@@ -106,8 +118,69 @@ const getConfig = async () => {
     if (res.data.commit_hash) {
       buildVersionChecker.setInitialVersion(res.data.commit_hash);
     }
+    startAssistantOffPublicShare(res.data.commit_hash?.slice(0, 12) ?? "unknown");
   });
 };
+
+const PUBLIC_SHARE_PATH = /(?:^|\/)ai\/public\//;
+
+let assistantStarted = false;
+
+// A public shared page never loads the runtime; leaving it for the app starts it then.
+function startAssistantOffPublicShare(uiVersion: string) {
+  const start = () => {
+    if (assistantStarted) return;
+    assistantStarted = true;
+    // A failed chunk load leaves the assistant off; the rest of the app is unaffected.
+    initAssistant(uiVersion).catch((err) => console.error("Assistant runtime failed to load", err));
+  };
+  if (!PUBLIC_SHARE_PATH.test(window.location.pathname)) return start();
+  const stop = router.afterEach((to) => {
+    if (PUBLIC_SHARE_PATH.test(to.path)) return;
+    stop();
+    start();
+  });
+}
+
+// Dynamic imports keep the assistant runtime out of the entry chunk.
+async function initAssistant(uiVersion: string) {
+  const [{ assistantStore }, { setAssistantTelemetryContext }, share] = await Promise.all([
+    import("@/composables/assistant"),
+    import("@/services/assistantAnalytics"),
+    import("@/components/ai-assistant/share/chatShare"),
+  ]);
+  assistantStore.init({
+    getOrg: () => {
+      const org = store.state.selectedOrganization;
+      return org?.identifier ? { identifier: org.identifier, name: org.label ?? "" } : null;
+    },
+    getUser: () => {
+      const email = (store.state.userInfo as { email?: string })?.email;
+      const role = (store.state.currentuser as { role?: string })?.role ?? "";
+      return email ? { email, role } : null;
+    },
+    getConfig: () => {
+      const zo = store.state.zoConfig;
+      if (typeof zo?.ai_enabled !== "boolean") return null;
+      return {
+        aiEnabled: zo.ai_enabled,
+        rbacEnabled: zo.rbac_enabled !== false,
+        persistence: share.isChatPersistenceEnabled(zo),
+        sharing: share.isChatSharingEnabled(zo),
+        publicLinks: share.isPublicChatEnabled(zo),
+        publicMaxExpiryDays: share.publicMaxExpirySecs(zo) / 86_400,
+        rcaEnabled: zo.rca_enabled === true,
+      };
+    },
+    isOrgAdmin: () => share.orgAdminFlag(store.state),
+    getOrganizations: () =>
+      (store.state.organizations as { identifier?: string }[])
+        .map((org) => org.identifier)
+        .filter((id): id is string => !!id),
+    router,
+  });
+  setAssistantTelemetryContext(assistantStore.telemetryContext(uiVersion));
+}
 
 getConfig();
 
@@ -202,12 +275,17 @@ window.addEventListener("vite:preloadError", async (event) => {
   }
 });
 
-// Load the active locale and the lazy en-US blocks before the first render; a failed
-// chunk falls back to the bundled en-us messages (no console noise) and the app still mounts.
-Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
+// Load the active locale before the first render; a failed chunk falls back to the
+// bundled en-us messages (no console noise) and the app still mounts.
+Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
+  warmLocaleSections();
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
-  const startReo = () => void reoInit();
+  const startReo = () => {
+    void reoInit();
+    // Folder pickers and detections share the card logos and js-yaml; fetch them now, not on the first click.
+    loadAICardContent().catch(() => {});
+  };
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();
   else if (typeof requestIdleCallback !== "undefined")
     requestIdleCallback(startReo, { timeout: 5000 });

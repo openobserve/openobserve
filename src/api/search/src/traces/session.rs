@@ -16,14 +16,17 @@
 use axum::{extract::Path, http::HeaderMap, response::Response};
 use config::{
     TIMESTAMP_COL_NAME, get_config,
-    meta::{search::PaginatedResponse, stream::StreamType},
+    meta::{
+        search::{PaginatedResponse, Request},
+        stream::StreamType,
+    },
     metrics,
     utils::json,
 };
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
-use search_service as SearchService;
+use search_service::input::{CacheMode, RangeLimit, SearchInput};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 
@@ -108,7 +111,7 @@ struct LatestSessionsResponse {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, error count. An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent LLM sessions from a trace stream: session_id, trace count, token usage, cost, error count. An optional keyword narrows the list by matching either the user id or conversation text; user_id keeps only one user's sessions.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -124,25 +127,24 @@ pub async fn get_latest_sessions(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/session",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = super::check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -261,33 +263,19 @@ pub async fn get_latest_sessions(
     }
     let user_id_opt = Some(user_id.to_string());
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: query_sql,
-            from,
-            // Fetch one extra grouped session to determine whether a next page
-            // exists without running a full distinct-session count query.
-            size: size.saturating_add(1),
-            start_time,
-            end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache: get_use_cache_from_request(&query),
-        ..Default::default()
-    };
+    let mut req = Request::new(query_sql, start_time, end_time)
+        .with_from(from)
+        // Fetch one extra grouped session to determine whether a next page
+        // exists without running a full distinct-session count query.
+        .with_size(size.saturating_add(1))
+        .with_timeout(timeout);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
-    let resp_page = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt.clone(),
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp_page = match search_service::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_cache(cache)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .instrument(http_span.clone())
     .await
@@ -344,16 +332,11 @@ pub async fn get_latest_sessions(
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match SearchService::cache::search(
-        &trace_id,
-        &org_id,
-        stream_type,
-        user_id_opt,
-        &req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp_summary = match search_service::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_cache(cache)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .instrument(http_span.clone())
     .await
@@ -461,7 +444,7 @@ const SESSION_TRACE_ID_LIMIT: i64 = 50_000;
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Get per-turn trace summaries for a single LLM session by session_id.", "category": "traces"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get per-turn trace summaries for a single LLM session by session_id.", "category": "traces"})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -476,27 +459,27 @@ pub async fn get_session_details(
 
     #[cfg(feature = "enterprise")]
     {
-        if let Err(e) =
-            search_service::check_search_allowed(&org_id, Some((&stream_name, StreamType::Traces)))
-        {
+        if let Err(e) = search_service::gate::check_search_allowed(
+            &org_id,
+            Some((&stream_name, StreamType::Traces)),
+        ) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/session/details",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     let session_id = match query.get("session_id") {
@@ -568,7 +551,7 @@ pub async fn get_session_details(
             (validated, session_id_columns)
         }
     };
-    let use_cache = get_use_cache_from_request(&query);
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
     let user_id_opt = Some(user_id.to_string());
 
     // Resolve the session through the time index first: it yields the
@@ -617,20 +600,13 @@ pub async fn get_session_details(
         }
     };
 
-    let mut req = config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql: String::new(),
-            from: 0,
-            size,
-            start_time: effective_range.start_time,
-            end_time: effective_range.end_time,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        timeout,
-        use_cache,
-        ..Default::default()
-    };
+    let mut req = Request::new(
+        String::new(),
+        effective_range.start_time,
+        effective_range.end_time,
+    )
+    .with_size(size)
+    .with_timeout(timeout);
 
     // trace_id → sort timestamp, ordered like the legacy
     // "ORDER BY zo_sql_timestamp DESC, trace_id ASC". The index timestamp is
@@ -651,16 +627,11 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match SearchService::cache::search(
-            &trace_id,
-            &org_id,
-            stream_type,
-            user_id_opt.clone(),
-            &req,
-            "".to_string(),
-            false,
-            None,
-            false,
+        let resp_search = match search_service::search(
+            SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+                .with_cache(cache)
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
         )
         .instrument(http_span.clone())
         .await
@@ -733,6 +704,7 @@ pub async fn get_session_details(
     let hits = match fetch_session_trace_hits(
         &trace_ids,
         &mut req,
+        cache,
         &trace_id,
         &org_id,
         stream_type,
@@ -832,7 +804,8 @@ fn session_trace_page(
 #[allow(clippy::too_many_arguments)]
 async fn fetch_session_trace_hits(
     trace_ids: &[String],
-    req: &mut config::meta::search::Request,
+    req: &mut Request,
+    cache: CacheMode,
     req_trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
@@ -862,16 +835,11 @@ async fn fetch_session_trace_hits(
     req.query.start_time = start_time;
     req.query.end_time = end_time;
 
-    let resp = SearchService::cache::search(
-        req_trace_id,
-        org_id,
-        stream_type,
-        user_id_opt.clone(),
-        req,
-        "".to_string(),
-        false,
-        None,
-        false,
+    let resp = search_service::search(
+        SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+            .with_cache(cache)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
 
@@ -910,16 +878,11 @@ async fn fetch_session_trace_hits(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
 
-        let svc_res = SearchService::cache::search(
-            req_trace_id,
-            org_id,
-            stream_type,
-            user_id_opt,
-            req,
-            "".to_string(),
-            false,
-            None,
-            false,
+        let svc_res = search_service::search(
+            SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+                .with_cache(cache)
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
         )
         .await?;
 
@@ -993,7 +956,7 @@ fn build_session_trace_details_sql(
         "count(*) AS span_count, \
          sum(CASE WHEN span_status = 'ERROR' THEN 1 ELSE 0 END) AS error_count, \
          max(duration) AS max_duration, \
-         count(DISTINCT {service_key_expr}) AS service_count, \
+         approx_distinct({service_key_expr}) AS service_count, \
          {root_service_name_expr} AS root_service_name, \
          {root_operation_name_expr} AS root_operation_name, \
          first_value(service_name ORDER BY {TIMESTAMP_COL_NAME} ASC) AS first_service_name, \
@@ -1056,8 +1019,6 @@ fn build_session_trace_details_sql(
             "gen_ai_usage_cost_net_cache_impact",
         );
         let unpriced_selects = validated.unpriced_selects();
-        let agent_parents =
-            agent_parents_join(&stream_ident, validated.layout(), Some(trace_id_predicate));
         format!(
             "SELECT trace_id, min({TIMESTAMP_COL_NAME}) as zo_sql_timestamp, \
             min(start_time) as trace_start_time, max(end_time) as trace_end_time, \
@@ -1078,7 +1039,7 @@ fn build_session_trace_details_sql(
             {first_msg_clause} as gen_ai_input_messages, \
             {agent_clause}\
             {trace_selects} \
-            FROM {stream_ident}{agent_parents} \
+            FROM {stream_ident} \
             WHERE {trace_id_predicate} \
             GROUP BY trace_id"
         )
@@ -1282,48 +1243,19 @@ fn optional_usage_expr(has_field: bool, sum_expr: &str, alias: &str) -> String {
     }
 }
 
-/// Falls back to top-level agent spans so nested agents repeating child usage count once.
+/// A trace's usage: the sum over its LLM-call spans, or over its agent spans when those
+/// calls report none. One aggregate over the trace's spans, so it runs where they are
+/// stored. An agent that reports the usage of the agents it calls is counted with them.
 pub(super) fn usage_rule(column: &str, has_operation_name: bool) -> String {
     let llm_sum = super::schema_compat::usage_sum_expr(column, has_operation_name);
     if !has_operation_name {
         return llm_sum;
     }
-    format!(
-        "COALESCE(NULLIF({llm_sum}, 0), sum(CASE WHEN {AGENT_SPAN} AND {AGENT_PARENT_SPAN} IS NULL \
-         THEN {column} END), 0)"
-    )
+    format!("COALESCE(NULLIF({llm_sum}, 0), sum(CASE WHEN {AGENT_SPAN} THEN {column} END), 0)")
 }
 
 /// The spans the usage rule falls back to.
 const AGENT_SPAN: &str = "gen_ai_operation_name = 'invoke_agent'";
-
-const AGENT_PARENT_SPAN: &str = "agent_parent_span";
-
-/// Joins each span to its agent parent; a stream without the parent column holds only roots.
-pub(super) fn agent_parents_join(
-    stream_ident: &str,
-    layout: super::schema_compat::StreamLlmLayout,
-    scope: Option<&str>,
-) -> String {
-    if !layout.has_operation_name {
-        return String::new();
-    }
-    let agents = format!(
-        "SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS {AGENT_PARENT_SPAN} \
-         FROM {stream_ident}"
-    );
-    if !layout.has_parent_span {
-        return format!(
-            " LEFT JOIN ({agents} WHERE false) AS agent_parents ON trace_id = agent_parent_trace"
-        );
-    }
-    let scope = scope.map(|p| format!(" AND ({p})")).unwrap_or_default();
-    format!(
-        " LEFT JOIN ({agents} WHERE {AGENT_SPAN}{scope}) AS agent_parents \
-         ON trace_id = agent_parent_trace AND {} = {AGENT_PARENT_SPAN}",
-        super::schema_compat::PARENT_SPAN_ID_COLUMN
-    )
-}
 
 /// Older clients wrapped the agent predicate in a same-stream session
 /// membership subquery. Inside the grouped page query that becomes an
@@ -1594,19 +1526,12 @@ fn build_latest_session_page_sql(
         ),
     };
     let stream_ident = traces::session::quote_identifier(stream_name);
-    // Only a Tokens/Cost sort applies the usage rule here.
-    let agent_parents = if latest_session_usage_sort_column(sort.field, validated).is_some() {
-        agent_parents_join(&stream_ident, validated.layout(), None)
-    } else {
-        String::new()
-    };
-
     // Grouping all traces then dropping sessionless ones beats a `trace_id IN (SELECT ...)`.
     format!(
         "SELECT session_id, max(trace_last_activity) as session_last_activity{sort_projection} \
          FROM (SELECT max({session_id_col}) as session_id, trace_id, \
          max(end_time) as trace_last_activity{trace_sort_projection}{match_columns} \
-         FROM {stream_ident}{agent_parents} \
+         FROM {stream_ident} \
          GROUP BY trace_id) \
          WHERE session_id IS NOT NULL AND session_id != '' \
          GROUP BY session_id{membership_filter} \
@@ -1783,7 +1708,6 @@ fn build_latest_sessions_sql(
     .map(|alias| format!("sum({alias}) as {alias}, "))
     .collect();
     let stream_ident = traces::session::quote_identifier(stream_name);
-    let agent_parents = agent_parents_join(&stream_ident, validated.layout(), None);
     // Picks the agent's harness patterns when the session is read.
     let (agent_name_expr, session_agent_name_expr) = if validated.has_gen_ai
         && validated.has_input_messages
@@ -1801,13 +1725,14 @@ fn build_latest_sessions_sql(
     };
 
     // Grouping every trace beats a membership semi-join, as in the page query.
+    // Each inner row is one trace, so count(*) is the trace count.
     format!(
         "SELECT session_id, {session_agent_name_expr}\
          min(start_time) as start_time, \
          max(end_time) as end_time, \
          CASE WHEN max(end_time) > min(start_time) \
               THEN max(end_time) - min(start_time) ELSE 0 END as duration, \
-         count(DISTINCT trace_id) as trace_count, \
+         count(*) as trace_count, \
          {session_usage}\
          {session_unpriced_models}\
          sum(error_count) as error_count, \
@@ -1832,7 +1757,7 @@ fn build_latest_sessions_sql(
          array_agg(DISTINCT {user_id_col}) \
              FILTER (WHERE {user_id_col} IS NOT NULL AND {user_id_col} != '') as user_ids, \
          {first_message_expr} \
-         FROM {stream_ident}{agent_parents} \
+         FROM {stream_ident} \
          GROUP BY trace_id) \
          WHERE session_id IN ({session_ids_sql}) \
          GROUP BY session_id"
@@ -2347,7 +2272,7 @@ mod tests {
         assert!(page_sql.contains("HAVING max(session_match_0) = 1"));
         assert!(page_sql.contains("ORDER BY session_last_activity DESC, session_id DESC"));
         assert!(!page_sql.contains("min(start_time) as session_start_time"));
-        assert!(sql.contains("count(DISTINCT trace_id) as trace_count"));
+        assert!(sql.contains("count(*) as trace_count"));
         assert!(sql.contains("GROUP BY session_id"));
         assert!(sql.contains("WHERE session_id IN ('session-1','session''2') GROUP BY session_id"));
         assert!(sql.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
@@ -2593,7 +2518,7 @@ mod tests {
         }
         // The other session aggregates roll up from the traces.
         for rollup in [
-            "count(DISTINCT trace_id) as trace_count",
+            "count(*) as trace_count",
             "min(start_time) as start_time",
             "max(end_time) as end_time",
             "sum(error_count) as error_count",
@@ -2649,7 +2574,6 @@ mod tests {
         let mut validated = gen_ai_with_messages();
         validated.has_total_tokens = true;
         validated.has_operation_name = true;
-        validated.has_parent_span = true;
         for field in [
             LatestSessionSortField::TotalTokens,
             LatestSessionSortField::Cost,
@@ -2668,12 +2592,9 @@ mod tests {
                  sum(trace_sort_value) as session_sort_value"
             );
             assert!(per_trace.contains(
-                "sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' AND agent_parent_span IS NULL"
+                "sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage"
             ));
-            assert!(per_trace.contains(&format!(
-                "FROM \"bench_traces\"{}",
-                agent_parents_join("\"bench_traces\"", validated.layout(), None)
-            )));
+            assert!(per_trace.ends_with(" FROM \"bench_traces\""), "{sql}");
             assert!(per_trace.contains(&format!(
                 "max(CASE WHEN {filter} THEN 1 ELSE 0 END) as session_match_0"
             )));
@@ -2694,7 +2615,6 @@ mod tests {
         let mut validated = gen_ai_with_messages();
         validated.has_total_tokens = true;
         validated.has_operation_name = true;
-        validated.has_parent_span = true;
         let any_session = "WHERE session_id IS NOT NULL AND session_id != '' GROUP BY session_id";
         let page_sorts = [
             LatestSessionSortField::EndTime,
@@ -2737,10 +2657,7 @@ mod tests {
                 per_trace.starts_with("max(gen_ai_conversation_id) as session_id, trace_id, "),
                 "{sql}"
             );
-            // The usage rule's agent-parent join narrows no span either.
-            let agent_parents = agent_parents_join("\"bench_traces\"", validated.layout(), None);
-            let spans = per_trace.trim_end_matches(agent_parents.as_str());
-            assert!(spans.ends_with(" FROM \"bench_traces\""), "{sql}");
+            assert!(per_trace.ends_with(" FROM \"bench_traces\""), "{sql}");
             assert!(tail.starts_with(sessions), "{sql}");
             assert!(!tail.contains("gen_ai_conversation_id"), "{sql}");
             // Per-trace flags let the keyword and the user sit on different spans.
@@ -2775,52 +2692,19 @@ mod tests {
         validated.has_total_tokens = true;
         validated.has_cache_read_input_tokens = true;
         validated.has_operation_name = true;
-        validated.has_parent_span = true;
         validated
     }
 
     #[test]
-    fn usage_rule_sums_top_level_agents_found_through_their_parents() {
+    fn usage_rule_falls_back_to_every_agent_span_of_the_trace() {
         assert_eq!(
             usage_rule("gen_ai_usage_cost", true),
             format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {LLM_CALL} THEN gen_ai_usage_cost ELSE 0 END), 0), \
-                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' AND agent_parent_span IS NULL \
-                 THEN gen_ai_usage_cost END), 0)"
+                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN gen_ai_usage_cost END), 0)"
             )
         );
-        let layout = with_operation_name().layout();
-        // Agent ids are distinct, so the parent join duplicates no span.
-        let agents = "SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS agent_parent_span \
-                      FROM \"s\" WHERE gen_ai_operation_name = 'invoke_agent'";
-        let on =
-            "ON trace_id = agent_parent_trace AND reference_parent_span_id = agent_parent_span";
-        assert_eq!(
-            agent_parents_join("\"s\"", layout, None),
-            format!(" LEFT JOIN ({agents}) AS agent_parents {on}")
-        );
-        // Bounded to the traces the outer query reads.
-        assert_eq!(
-            agent_parents_join("\"s\"", layout, Some("trace_id IN ('t1')")),
-            format!(" LEFT JOIN ({agents} AND (trace_id IN ('t1'))) AS agent_parents {on}")
-        );
-        let flat = super::super::schema_compat::StreamLlmLayout {
-            has_parent_span: false,
-            ..layout
-        };
-        let no_parents = agent_parents_join("\"s\"", flat, Some("trace_id IN ('t1')"));
-        assert_eq!(
-            no_parents,
-            " LEFT JOIN (SELECT DISTINCT trace_id AS agent_parent_trace, span_id AS agent_parent_span \
-             FROM \"s\" WHERE false) AS agent_parents ON trace_id = agent_parent_trace"
-        );
-        assert!(!no_parents.contains("reference_parent_span_id"));
         // Without the operation name the rule is a plain sum and reads no agent span.
-        let legacy = super::super::schema_compat::StreamLlmLayout {
-            has_operation_name: false,
-            ..layout
-        };
-        assert_eq!(agent_parents_join("\"s\"", legacy, None), "");
         assert_eq!(
             usage_rule("gen_ai_usage_cost", false),
             "sum(gen_ai_usage_cost)"
@@ -2828,9 +2712,8 @@ mod tests {
     }
 
     #[test]
-    fn session_queries_join_agent_parents_wherever_they_apply_the_usage_rule() {
+    fn session_queries_read_usage_in_one_aggregate_without_a_join() {
         let validated = with_operation_name();
-        let join = |scope: Option<&str>| agent_parents_join("\"s\"", validated.layout(), scope);
         let details = build_session_trace_details_sql(
             "s",
             &validated,
@@ -2839,42 +2722,33 @@ mod tests {
             "trace_id IN ('t1')",
         );
         assert!(
-            details.contains(&format!(
-                "FROM \"s\"{} WHERE trace_id IN ('t1') GROUP BY trace_id",
-                join(Some("trace_id IN ('t1')"))
-            )),
+            details.ends_with("FROM \"s\" WHERE trace_id IN ('t1') GROUP BY trace_id"),
+            "{details}"
+        );
+        assert!(
+            details.contains("approx_distinct(service_name) AS service_count"),
             "{details}"
         );
         let sessions = build_latest_sessions_sql("s", &["s1".to_string()], &validated);
         assert!(
-            sessions.contains(&format!("FROM \"s\"{} GROUP BY trace_id)", join(None))),
+            sessions.contains("FROM \"s\" GROUP BY trace_id)"),
             "{sessions}"
         );
-        let page = |field| {
-            build_latest_session_page_sql(
+        for field in [
+            LatestSessionSortField::TotalTokens,
+            LatestSessionSortField::Cost,
+        ] {
+            let sql = build_latest_session_page_sql(
                 "s",
                 "",
                 &LatestSessionSearch::default(),
                 &sort(field, LatestSessionSortOrder::Desc),
                 &validated,
-            )
-        };
-        for field in [
-            LatestSessionSortField::TotalTokens,
-            LatestSessionSortField::Cost,
-        ] {
-            let sql = page(field);
-            assert!(
-                sql.contains(&format!("FROM \"s\"{} GROUP BY trace_id)", join(None))),
-                "{sql}"
             );
+            assert!(sql.contains("FROM \"s\" GROUP BY trace_id)"), "{sql}");
         }
-        // Sorts that read no usage scan the stream alone.
-        for field in [
-            LatestSessionSortField::EndTime,
-            LatestSessionSortField::TraceCount,
-        ] {
-            assert!(!page(field).contains("agent_parents"));
+        for sql in [&details, &sessions] {
+            assert!(!sql.contains(" JOIN "), "{sql}");
         }
     }
 
@@ -2884,8 +2758,7 @@ mod tests {
         let llm_sum = |column: &str| {
             format!(
                 "COALESCE(NULLIF(sum(CASE WHEN {LLM_CALL} THEN {column} ELSE 0 END), 0), \
-                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' AND agent_parent_span IS NULL \
-                 THEN {column} END), 0)"
+                 sum(CASE WHEN gen_ai_operation_name = 'invoke_agent' THEN {column} END), 0)"
             )
         };
         let details = build_session_trace_details_sql(
@@ -2963,7 +2836,6 @@ mod tests {
         );
         for sql in [&sessions, &details, &page] {
             assert!(!sql.contains("gen_ai_operation_name"), "{sql}");
-            assert!(!sql.contains("agent_parents"), "{sql}");
         }
         assert!(sessions.contains("sum(gen_ai_usage_input_tokens) as gen_ai_usage_input_tokens"));
         assert!(sessions.contains("WHERE session_id IN ('session-1')"));

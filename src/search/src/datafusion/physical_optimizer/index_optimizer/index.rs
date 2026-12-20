@@ -43,9 +43,7 @@ use parking_lot::Mutex;
 
 use crate::{
     datafusion::{
-        physical_optimizer::utils::{
-            extract_string_literal, get_column_name, is_column, is_only_timestamp_filter, is_value,
-        },
+        physical_optimizer::utils::{extract_string_literal, get_column_name, is_column, is_value},
         udf::{
             MATCH_FIELD_IGNORE_CASE_UDF_NAME, MATCH_FIELD_UDF_NAME, STR_MATCH_UDF_IGNORE_CASE_NAME,
             STR_MATCH_UDF_NAME,
@@ -58,10 +56,12 @@ use crate::{
 #[derive(Default, Debug)]
 pub struct IndexRule {
     index_fields: HashSet<String>,
-    fts_fields: HashSet<String>,
+    /// FTS fields whose terms `_all` holds for every file, so their LIKE can use the index.
+    like_fts_fields: HashSet<String>,
+    /// FTS fields `match_all` searches; the conditions this rule builds carry them.
+    fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
-    // this set to true when all filter can be extract to
-    // index condition(except _timestamp filter)
+    // this set to true when all filter can be extract to index condition
     pub can_optimize: Arc<AtomicBool>,
     match_all: bool,
 }
@@ -69,11 +69,13 @@ pub struct IndexRule {
 impl IndexRule {
     pub fn new(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
+        fts_fields: Vec<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
+            like_fts_fields,
             fts_fields,
             index_condition,
             can_optimize: Arc::new(AtomicBool::new(false)),
@@ -104,6 +106,7 @@ impl PhysicalOptimizerRule for IndexRule {
 
         let mut rewriter = IndexOptimizer::new(
             self.index_fields.clone(),
+            self.like_fts_fields.clone(),
             self.fts_fields.clone(),
             self.index_condition.clone(),
         );
@@ -121,6 +124,7 @@ impl PhysicalOptimizerRule for IndexRule {
         if self.index_condition.lock().is_none() && rewriter.can_optimize {
             *self.index_condition.lock() = Some(IndexCondition {
                 conditions: vec![Condition::All()],
+                fts_fields: self.fts_fields.clone(),
             });
         }
 
@@ -142,9 +146,10 @@ impl PhysicalOptimizerRule for IndexRule {
 
 struct IndexOptimizer {
     index_fields: HashSet<String>,
-    fts_fields: HashSet<String>,
+    like_fts_fields: HashSet<String>,
+    fts_fields: Vec<String>,
     index_condition: Arc<Mutex<Option<IndexCondition>>>,
-    // set to true when the filter only have _timestamp filter
+    // set to true when all filter can be extract to index condition
     can_optimize: bool,
     // set to true when the plan contains a FilterExec
     has_filter: bool,
@@ -156,11 +161,13 @@ struct IndexOptimizer {
 impl IndexOptimizer {
     pub fn new(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
+        fts_fields: Vec<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
     ) -> Self {
         Self {
             index_fields,
+            like_fts_fields,
             fts_fields,
             index_condition,
             can_optimize: false,
@@ -178,14 +185,15 @@ impl IndexOptimizer {
     #[cfg(test)]
     fn new_with_config(
         index_fields: HashSet<String>,
-        fts_fields: HashSet<String>,
+        like_fts_fields: HashSet<String>,
         index_condition: Arc<Mutex<Option<IndexCondition>>>,
         is_remove_filter: bool,
         optimizer_enabled: bool,
     ) -> Self {
         Self {
             index_fields,
-            fts_fields,
+            like_fts_fields,
+            fts_fields: Vec::new(),
             index_condition,
             can_optimize: false,
             has_filter: false,
@@ -202,13 +210,13 @@ impl TreeNodeRewriter for IndexOptimizer {
     fn f_up(&mut self, node: Self::Node) -> Result<Transformed<Self::Node>> {
         if let Some(filter) = node.downcast_ref::<FilterExec>() {
             self.has_filter = true;
-            let mut index_conditions = IndexCondition::new();
+            let mut index_conditions = IndexCondition::new(self.fts_fields.clone());
             let mut other_conditions = Vec::new();
             for expr in split_conjunction(filter.predicate()) {
                 if is_expr_valid_for_index(expr, &self.index_fields, self.match_all) {
                     let condition = Condition::from_physical_expr(expr);
                     index_conditions.add_condition(condition);
-                } else if let Some(condition) = fts_like_condition(expr, &self.fts_fields) {
+                } else if let Some(condition) = fts_like_condition(expr, &self.like_fts_fields) {
                     // `_all` only narrows the candidates, so the LIKE has to stay in the plan
                     other_conditions.push(expr.clone());
                     index_conditions.add_condition(condition);
@@ -226,11 +234,8 @@ impl TreeNodeRewriter for IndexOptimizer {
             }
 
             if is_remove_filter {
-                // if all filter can be used in index, we can
-                // use index optimizer rule to optimize the query
-                if self.optimizer_enabled
-                    && is_only_timestamp_filter(&other_conditions.iter().collect::<Vec<_>>())
-                {
+                // the scan applies the request range, so a filter left here came from the SQL
+                if self.optimizer_enabled && other_conditions.is_empty() {
                     self.can_optimize = true;
                 }
                 let plan = construct_filter_exec(filter, other_conditions)?;
@@ -331,7 +336,10 @@ fn is_expr_valid_for_index(
             | STR_MATCH_UDF_IGNORE_CASE_NAME
             | MATCH_FIELD_UDF_NAME
             | MATCH_FIELD_IGNORE_CASE_UDF_NAME => {
-                expr.args().len() == 2 && index_fields.contains(get_column_name(&expr.args()[0]))
+                // building the index condition panics on a needle that is not a non-null string
+                expr.args().len() == 2
+                    && index_fields.contains(get_column_name(&expr.args()[0]))
+                    && extract_string_literal(&expr.args()[1]).is_ok()
             }
             _ => false,
         };
@@ -382,18 +390,16 @@ mod tests {
             expressions::{BinaryExpr, Column, Literal},
         },
         physical_optimizer::PhysicalOptimizerRule,
+        physical_plan::displayable,
         prelude::SessionContext,
         scalar::ScalarValue,
     };
 
     use super::{is_expr_valid_for_index, *};
     use crate::{
-        datafusion::{
-            physical_optimizer::utils::is_only_timestamp_filter,
-            udf::fulltext::{
-                match_all::{self, MATCH_ALL_UDF},
-                str_match::{self, STR_MATCH_UDF},
-            },
+        datafusion::udf::fulltext::{
+            match_all::{self, MATCH_ALL_UDF},
+            str_match::{self, STR_MATCH_UDF},
         },
         index::Condition,
     };
@@ -408,10 +414,6 @@ mod tests {
 
     fn gt(left: Arc<dyn PhysicalExpr>, right: Arc<dyn PhysicalExpr>) -> Arc<dyn PhysicalExpr> {
         Arc::new(BinaryExpr::new(left, Operator::Gt, right))
-    }
-
-    fn lt(left: Arc<dyn PhysicalExpr>, right: Arc<dyn PhysicalExpr>) -> Arc<dyn PhysicalExpr> {
-        Arc::new(BinaryExpr::new(left, Operator::Lt, right))
     }
 
     fn column(name: &str) -> Arc<dyn PhysicalExpr> {
@@ -473,26 +475,6 @@ mod tests {
             )
             .unwrap(),
         )
-    }
-
-    #[test]
-    fn test_is_only_timestamp_filter() {
-        // Create timestamp filter expressions
-        let timestamp_col = column("_timestamp");
-        let timestamp_literal = Arc::new(Literal::new(ScalarValue::Int64(Some(1234567890))));
-        let timestamp_gt = gt(timestamp_col.clone(), timestamp_literal.clone());
-        let timestamp_lt = lt(timestamp_col, timestamp_literal);
-
-        let timestamp_filters = vec![&timestamp_gt, &timestamp_lt];
-        assert!(is_only_timestamp_filter(&timestamp_filters));
-
-        // Create non-timestamp filter
-        let name_col = column("name");
-        let name_literal = Arc::new(Literal::new(ScalarValue::Utf8(Some("test".to_string()))));
-        let name_eq = eq(name_col, name_literal);
-
-        let mixed_filters = vec![&timestamp_gt, &name_eq];
-        assert!(!is_only_timestamp_filter(&mixed_filters));
     }
 
     #[test]
@@ -739,9 +721,7 @@ mod tests {
                     true,
                 );
                 let plan = physical_plan.rewrite(&mut rewriter).unwrap().data;
-                let plan = datafusion::physical_plan::displayable(plan.as_ref())
-                    .indent(false)
-                    .to_string();
+                let plan = displayable(plan.as_ref()).indent(false).to_string();
 
                 assert_eq!(
                     index_condition.lock().clone().map(|c| c.conditions),
@@ -759,6 +739,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert_eq!(rule.name(), "IndexConditionRule");
@@ -769,6 +750,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert!(rule.schema_check());
@@ -779,6 +761,7 @@ mod tests {
         let rule = IndexRule::new(
             HashSet::new(),
             HashSet::new(),
+            Vec::new(),
             Arc::new(parking_lot::Mutex::new(None)),
         );
         assert!(!rule.can_optimize());
@@ -813,29 +796,43 @@ mod tests {
         // sql, can_optimizer, except_condition
         let cases = vec![
             (
-                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve'",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Equal(
                         "name".to_string(),
                         "openobserve".to_string(),
                     )],
+                    ..Default::default()
                 }),
             ),
             (
-                "SELECT count(*) from t where (name = 'openobserve' or match_all('error')) and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve' or match_all('error')",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Or(vec![
                         Condition::Equal("name".to_string(), "openobserve".to_string()),
                         Condition::MatchAll("error".to_string()),
                     ])],
+                    ..Default::default()
                 }),
             ),
             (
                 "SELECT count(*) from t where status = 'openobserve' or match_all('error') and _timestamp > 1715395200000",
                 false,
                 None,
+            ),
+            // a _timestamp bound in the SQL stays in the plan, so the index can't answer alone
+            (
+                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                false,
+                Some(IndexCondition {
+                    conditions: vec![Condition::Equal(
+                        "name".to_string(),
+                        "openobserve".to_string(),
+                    )],
+                    ..Default::default()
+                }),
             ),
         ];
 
@@ -889,28 +886,30 @@ mod tests {
         // sql, can_optimizer, except_condition
         let cases = vec![
             (
-                "SELECT count(*) from t where name = 'openobserve' and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve'",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Equal(
                         "name".to_string(),
                         "openobserve".to_string(),
                     )],
+                    ..Default::default()
                 }),
             ),
             (
-                "SELECT count(*) from t where (name = 'openobserve' or match_all('error')) and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name = 'openobserve' or match_all('error')",
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::Or(vec![
                         Condition::Equal("name".to_string(), "openobserve".to_string()),
                         Condition::MatchAll("error".to_string()),
                     ])],
+                    ..Default::default()
                 }),
             ),
             (
                 "SELECT count(*) from t where _timestamp > 1715395200000",
-                true,
+                false,
                 None,
             ),
             (
@@ -918,6 +917,7 @@ mod tests {
                 false,
                 Some(IndexCondition {
                     conditions: vec![Condition::MatchAll("response node".to_string())],
+                    ..Default::default()
                 }),
             ),
         ];
@@ -976,6 +976,7 @@ mod tests {
                 true,
                 Some(IndexCondition {
                     conditions: vec![Condition::All()],
+                    ..Default::default()
                 }),
             ),
             // SELECT count(*) with no filter but optimizer disabled
@@ -1003,6 +1004,7 @@ mod tests {
             if index_condition.lock().is_none() && rewriter.can_optimize {
                 *index_condition.lock() = Some(IndexCondition {
                     conditions: vec![Condition::All()],
+                    ..Default::default()
                 });
             }
 
@@ -1017,6 +1019,50 @@ mod tests {
                 "Failed for sql: {}",
                 sql
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_index_optimizer_skips_str_match_without_a_string_literal_needle() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, true),
+            Field::new("id", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(Int64Array::from(vec![1])),
+                Arc::new(StringArray::from(vec!["openobserve"])),
+                Arc::new(StringArray::from(vec!["open"])),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(str_match::STR_MATCH_UDF.clone());
+        ctx.register_udf(str_match::STR_MATCH_IGNORE_CASE_UDF.clone());
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        for sql in [
+            "SELECT count(*) FROM t WHERE str_match(name, NULL)",
+            "SELECT count(*) FROM t WHERE str_match_ignore_case(name, NULL)",
+            "SELECT count(*) FROM t WHERE str_match(name, id)",
+        ] {
+            let plan = ctx.state().create_logical_plan(sql).await.unwrap();
+            let physical_plan = ctx.state().create_physical_plan(&plan).await.unwrap();
+            let index_condition = Arc::new(Mutex::new(None));
+            let mut rewriter = IndexOptimizer::new_with_config(
+                HashSet::from(["name".to_string(), "id".to_string()]),
+                HashSet::new(),
+                index_condition.clone(),
+                true,
+                true,
+            );
+            let _physical_plan = physical_plan.rewrite(&mut rewriter).unwrap().data;
+
+            assert_eq!(index_condition.lock().clone(), None, "{sql}");
+            assert!(!rewriter.can_optimize, "{sql}");
         }
     }
 }

@@ -46,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-for="box in boxes"
           :key="box.key"
           :class="[
-            'rounded-default relative flex border transition-colors motion-reduce:transition-none',
+            'group/box rounded-default relative flex border transition-colors motion-reduce:transition-none',
             box.count > 0 && box.tint
               ? box.tint
               : 'border-border-default hover:border-border-strong',
@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :item-key="box.key"
             :label="box.label"
             :show="box.count > 0"
-            class="absolute end-1 top-1"
+            :class="['absolute end-1 top-1', ASK_ON_HOVER.box]"
             @ask="
               emit('askAi', {
                 kind: 'count',
@@ -115,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <li
             v-for="(row, index) in rows"
             :key="`${row.stream}-${row.name}-${row.since}-${index}`"
-            class="border-border-default flex items-center border-t"
+            class="group/row border-border-default flex items-center border-t"
           >
             <OverviewRowButton
               compact
@@ -142,7 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </span>
               <span class="text-text-secondary shrink-0 text-xs tabular-nums">{{ row.age }}</span>
             </OverviewRowButton>
-            <span v-if="askVisible" class="flex w-9 shrink-0 justify-center">
+            <span v-if="askVisible" :class="['flex w-9 shrink-0 justify-center', ASK_ON_HOVER.row]">
               <OverviewAskAiButton
                 kind="alert"
                 :item-key="row.name"
@@ -193,7 +193,7 @@ import {
   microsToMs,
   sectionView,
 } from "./overviewFormat";
-import type { OverviewAskAiTarget } from "./overviewAskAi";
+import { ASK_ON_HOVER, type OverviewAskAiTarget } from "./overviewAskAi";
 import { useOverviewAskAi } from "./useOverviewAskAi";
 import { useOverviewTime } from "./useOverviewTime";
 

@@ -19,6 +19,18 @@ import { reactive, defineComponent, h } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
+vi.mock("@/components/ai-assistant/entry/AiEntryButton.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      name: "AiEntryButton",
+      props: { dataTest: String, label: String, build: Function },
+      setup: (props) => () => h("button", { "data-test": props.dataTest }, props.label),
+    }),
+  };
+});
+
 // ---------------------------------------------------------------------------
 // Reactive mock — mutated directly in tests; vi.mock factory closes over it.
 // ---------------------------------------------------------------------------
@@ -42,6 +54,9 @@ const mockSearchObj = reactive({
     },
   },
 });
+
+const buildTracingQueryPrompt = vi.hoisted(() => vi.fn((input: unknown) => input));
+vi.mock("@/utils/assistant/prompts", () => ({ buildTracingQueryPrompt }));
 
 // vi.mock() is hoisted by Vitest — the component receives the mock before
 // the real useTraces module is ever imported.
@@ -110,8 +125,7 @@ function mountComponent() {
 }
 
 /** Used by jump-to-stream-data and ask-ai tests: the store is required because
- *  jumpTargetSublabel reads store.state.timezone and useAiIcon reads
- *  store.state.theme via useStore(). */
+ *  jumpTargetSublabel reads store.state.timezone. */
 function mountComponentWithStore(props: Record<string, unknown> = {}) {
   return mount(TracesNoEventsState, {
     props,
@@ -184,34 +198,20 @@ describe("TracesNoEventsState", () => {
   });
 
   // -------------------------------------------------------------------------
-  // 2. Ask AI button (gated by aiEnabled)
+  // 2. Ask AI door
   // -------------------------------------------------------------------------
-  describe("ask-ai button", () => {
-    it("should NOT render the Ask AI button when aiEnabled is false", () => {
-      const localWrapper = mountComponentWithStore({ aiEnabled: false });
+  describe("ask-ai door", () => {
+    const DOOR = '[data-test="ai-entry-empty-result-troubleshoot"]';
 
-      expect(localWrapper.find('[data-test="traces-no-events-ask-ai-btn"]').exists()).toBe(false);
-
-      localWrapper.unmount();
-    });
-
-    it("should render the Ask AI button when aiEnabled is true and the window overlaps data", () => {
-      // streamResults.list is empty → streamDocTimeRange undefined →
-      // windowHasStreamData true and jumpTarget null, so the button shows.
-      const localWrapper = mountComponentWithStore({ aiEnabled: true });
-
-      expect(localWrapper.find('[data-test="traces-no-events-ask-ai-btn"]').exists()).toBe(true);
-
-      localWrapper.unmount();
-    });
-
-    it("should emit ask-ai with no payload when the Ask AI button is clicked", async () => {
-      const localWrapper = mountComponentWithStore({ aiEnabled: true });
-
-      await localWrapper.find('[data-test="traces-no-events-ask-ai-btn"]').trigger("click");
-
-      expect(localWrapper.emitted("ask-ai")).toBeTruthy();
-      expect(localWrapper.emitted("ask-ai")![0]).toEqual([]);
+    it("should render the door when the window overlaps data", async () => {
+      // streamResults.list is empty -> streamDocTimeRange undefined ->
+      // windowHasStreamData true and jumpTarget null, so the door shows.
+      const localWrapper = mountComponentWithStore();
+      for (let i = 0; i < 3; i++) {
+        await vi.dynamicImportSettled();
+        await flushPromises();
+      }
+      expect(localWrapper.find(DOOR).exists()).toBe(true);
 
       localWrapper.unmount();
     });
@@ -229,13 +229,13 @@ describe("TracesNoEventsState", () => {
         endTime: 200_000_000,
         relativeTimePeriod: "",
       };
-      const localWrapper = mountComponentWithStore({ aiEnabled: true });
+      const localWrapper = mountComponentWithStore();
       await flushPromises();
 
       expect(localWrapper.find('[data-test="traces-no-events-jump-to-data-card"]').exists()).toBe(
         true,
       );
-      expect(localWrapper.find('[data-test="traces-no-events-ask-ai-btn"]').exists()).toBe(false);
+      expect(localWrapper.find(DOOR).exists()).toBe(false);
 
       localWrapper.unmount();
     });
@@ -318,6 +318,49 @@ describe("TracesNoEventsState", () => {
       );
 
       localWrapper.unmount();
+    });
+  });
+
+  describe("query execution warning", () => {
+    it("shows the Logs warning banner with the server text above the empty state", () => {
+      const local = mountComponentWithStore({
+        functionError: "Arrow error: Divide by zero error",
+      });
+      const banner = local.find('[data-test="traces-no-events-query-error"]');
+      expect(banner.exists()).toBe(true);
+      expect(banner.text()).toContain(i18n.global.t("logs.noEvents.queryWarning"));
+      expect(banner.text()).toContain("Divide by zero");
+      expect(local.find('[data-test="o-empty-state"]').text()).toContain(
+        i18n.global.t("traces.noEvents.title"),
+      );
+      local.unmount();
+    });
+
+    it("troubleshoots the function error under the banner, even with a jump to data", async () => {
+      const local = mountComponentWithStore({
+        functionError: "Arrow error: Divide by zero error",
+        streamDocTimeRange: { min: 1_000_000, max: 10_000_000 },
+        queryWindowUs: { start: 100_000_000, end: 200_000_000 },
+      });
+      for (let i = 0; i < 3; i++) {
+        await vi.dynamicImportSettled();
+        await flushPromises();
+      }
+      const door = local.find('[data-test="ai-entry-query-error-troubleshoot"]');
+      expect(door.text()).toBe(i18n.global.t("assistant.entry.troubleshootQuery"));
+      expect(local.find('[data-test="ai-entry-empty-result-troubleshoot"]').exists()).toBe(false);
+      await local.findComponent({ name: "AiEntryButton" }).props("build")();
+      expect(buildTracingQueryPrompt).toHaveBeenLastCalledWith(
+        expect.objectContaining({ error: "Arrow error: Divide by zero error" }),
+      );
+      local.unmount();
+    });
+
+    it("shows no banner without a function error", () => {
+      expect(wrapper.find('[data-test="traces-no-events-query-error"]').exists()).toBe(false);
+      const local = mountComponentWithStore({ functionError: "" });
+      expect(local.find('[data-test="traces-no-events-query-error"]').exists()).toBe(false);
+      local.unmount();
     });
   });
 });

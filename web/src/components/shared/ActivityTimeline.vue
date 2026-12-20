@@ -63,19 +63,98 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div class="bg-border-default absolute top-0 bottom-0 left-3 my-2 w-0.5"></div>
 
           <div class="relative space-y-3">
-            <div v-for="(event, index) in events" :key="index" class="relative">
+            <div v-for="(row, index) in rows" :key="index" class="relative">
+              <div
+                v-if="row.kind === 'run'"
+                class="flex items-start gap-3"
+                data-test="activity-run"
+              >
+                <div class="flex-shrink-0">
+                  <div
+                    class="bg-surface-subtle border-border-default relative z-10 flex h-6 w-6 items-center justify-center rounded-full border"
+                  >
+                    <OIcon
+                      :name="getEventIcon(row.steps[0])"
+                      size="sm"
+                      :style="{ color: getEventBadgeColor(lastStep(row)) }"
+                    />
+                  </div>
+                </div>
+                <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div class="flex min-h-6 flex-wrap items-center gap-2">
+                    <span
+                      class="rounded-default inline-flex items-center px-2 py-0.5 text-xs font-semibold"
+                      :style="badgeStyle(getEventBadgeColor(lastStep(row)))"
+                      data-test="activity-run-badge"
+                    >
+                      {{ getRunBadgeText?.(row.steps) }}
+                    </span>
+                    <span class="text-text-body text-sm" data-test="activity-run-text">{{
+                      getRunText?.(row.steps, row.ordinal)
+                    }}</span>
+                    <span class="text-text-secondary text-xs" data-test="activity-run-time">{{
+                      runSpan(row)
+                    }}</span>
+                    <OButton
+                      variant="ghost-primary"
+                      size="xs"
+                      :icon-right="openRuns.has(row.key) ? 'expand-less' : 'expand-more'"
+                      :aria-expanded="openRuns.has(row.key)"
+                      data-test="activity-run-toggle"
+                      @click="toggleRun(row.key)"
+                    >
+                      {{ openRuns.has(row.key) ? hideStepsLabel : showStepsLabel }}
+                    </OButton>
+                  </div>
+                  <ol
+                    v-if="openRuns.has(row.key)"
+                    class="border-border-default ms-0.5 flex flex-col gap-1.5 border-s ps-3.5"
+                    data-test="activity-run-steps"
+                  >
+                    <li
+                      v-for="(step, i) in row.steps"
+                      :key="i"
+                      class="flex flex-wrap items-center gap-2"
+                    >
+                      <template v-if="getUserId(step) !== systemLabel">
+                        <span class="text-text-body text-sm font-semibold">{{
+                          getUserId(step)
+                        }}</span>
+                        <span
+                          class="rounded-default inline-flex items-center px-2 py-0.5 text-xs font-semibold"
+                          :style="badgeStyle(getEventBadgeColor(step))"
+                          >{{ getEventBadgeText(step) }}</span
+                        >
+                      </template>
+                      <slot name="inline-text" :event="step" :html="getInlineHtml(step)">
+                        <span class="text-text-body text-sm" v-html="getInlineHtml(step)"></span>
+                      </slot>
+                      <span class="text-text-secondary text-xs">
+                        {{ formatRelativeTime(getTimestamp(step)) }}
+                        <OTooltip
+                          v-if="getTooltip && getTooltip(step)"
+                          side="bottom"
+                          align="start"
+                          :max-width="'24rem'"
+                          :content="getTooltip(step) ?? undefined"
+                        />
+                      </span>
+                    </li>
+                  </ol>
+                </div>
+              </div>
               <!-- INLINE EVENTS -->
-              <template v-if="!isCommentEvent(event)">
+              <template v-else-if="!isCommentEvent(row.event)">
                 <div class="flex items-center gap-3">
                   <div class="flex-shrink-0">
                     <div
-                      v-if="getUserId(event) !== systemLabel"
+                      v-if="getUserId(row.event) !== systemLabel"
                       class="bg-surface-base border-border-default relative z-10 flex h-6 w-6 items-center justify-center rounded-full border"
                     >
                       <OIcon
                         name="person"
                         size="xs"
-                        :style="{ color: getAvatarColor(getUserId(event)) }"
+                        :style="{ color: getAvatarColor(getUserId(row.event)) }"
                       />
                     </div>
                     <div
@@ -83,9 +162,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="bg-surface-subtle border-border-default relative z-10 flex h-6 w-6 items-center justify-center rounded-full border"
                     >
                       <OIcon
-                        :name="getEventIcon(event)"
+                        :name="getEventIcon(row.event)"
                         size="sm"
-                        :style="{ color: getEventBadgeColor(event) }"
+                        :style="{ color: getEventBadgeColor(row.event) }"
                       />
                     </div>
                   </div>
@@ -93,46 +172,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="flex-1">
                     <div class="flex flex-wrap items-center gap-2">
                       <span
-                        v-if="getUserId(event) !== systemLabel"
+                        v-if="getUserId(row.event) !== systemLabel"
                         class="text-sm font-semibold"
                         :class="'text-text-body'"
                       >
-                        {{ getUserId(event) }}
+                        {{ getUserId(row.event) }}
                       </span>
 
                       <span
-                        v-if="getEventLayout(event) === 'before'"
+                        v-if="getEventLayout(row.event) === 'before'"
                         class="rounded-default inline-flex items-center px-2 py-0.5 text-xs font-semibold"
-                        :style="badgeStyle(getEventBadgeColor(event))"
+                        :style="badgeStyle(getEventBadgeColor(row.event))"
                       >
-                        {{ isAiLabelledOf(event) ? aiSreBadgeText : getEventBadgeText(event) }}
+                        {{
+                          isAiLabelledOf(row.event) ? aiSreBadgeText : getEventBadgeText(row.event)
+                        }}
                         <OTooltip
-                          v-if="getTooltip && getTooltip(event)"
+                          v-if="getTooltip && getTooltip(row.event)"
                           side="bottom"
                           align="start"
                           :max-width="'24rem'"
-                          :content="getTooltip(event) ?? undefined"
+                          :content="getTooltip(row.event) ?? undefined"
                         />
                       </span>
 
-                      <slot name="inline-text" :event="event" :html="getInlineHtml(event)">
+                      <slot name="inline-text" :event="row.event" :html="getInlineHtml(row.event)">
                         <span
                           class="text-sm"
                           :class="'text-text-body'"
-                          v-html="getInlineHtml(event)"
+                          v-html="getInlineHtml(row.event)"
                         ></span>
                       </slot>
 
                       <span
-                        v-if="getEventLayout(event) === 'after'"
+                        v-if="getEventLayout(row.event) === 'after'"
                         class="rounded-default inline-flex items-center px-2 py-0.5 text-xs font-semibold"
-                        :style="badgeStyle(getEventBadgeColor(event))"
+                        :style="badgeStyle(getEventBadgeColor(row.event))"
                       >
-                        {{ getEventBadgeText(event) }}
+                        {{ getEventBadgeText(row.event) }}
                       </span>
 
                       <span class="text-xs" :class="'text-text-secondary'">
-                        {{ formatRelativeTime(getTimestamp(event)) }}
+                        {{ formatRelativeTime(getTimestamp(row.event)) }}
                       </span>
                     </div>
                   </div>
@@ -149,7 +230,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <OIcon
                         name="person"
                         size="xs"
-                        :style="{ color: getAvatarColor(getUserId(event)) }"
+                        :style="{ color: getAvatarColor(getUserId(row.event)) }"
                       />
                     </div>
                   </div>
@@ -162,10 +243,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         class="bg-surface-subtle border-b-border-default flex items-center gap-2 border-b px-3 py-1.5"
                       >
                         <span class="text-sm font-semibold" :class="'text-text-body'">
-                          {{ getUserId(event) }}
+                          {{ getUserId(row.event) }}
                         </span>
                         <span class="text-xs" :class="'text-text-secondary'">
-                          {{ commentedPrefix }} {{ formatRelativeTime(getTimestamp(event)) }}
+                          {{ commentedPrefix }} {{ formatRelativeTime(getTimestamp(row.event)) }}
                         </span>
                       </div>
 
@@ -174,7 +255,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           class="text-sm leading-relaxed break-words whitespace-pre-wrap"
                           :class="'text-text-body'"
                         >
-                          {{ getCommentBody(event) }}
+                          {{ getCommentBody(row.event) }}
                         </div>
                       </div>
                     </div>
@@ -227,7 +308,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { useTheme } from "@/composables/useTheme";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -235,6 +316,7 @@ import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import { raw, type I18nText } from "@/types/i18n";
+import { activityRows, type ActivityRow } from "@/utils/activityTimeline";
 
 type EventLayout = "no-badge" | "before" | "after";
 
@@ -258,7 +340,7 @@ interface Props {
   getEventBadgeColor: (event: any) => string;
   getEventBadgeText: (event: any) => string;
   getEventLayout: (event: any) => EventLayout;
-  /** True only for the fixed-label "AI SRE"-style badge (uses aiSreBadgeText
+  /** True only for the fixed-label investigation badge (uses aiSreBadgeText
    * instead of getEventBadgeText). Optional — most domains don't need it. */
   isAiLabelled?: (event: any) => boolean;
   aiSreBadgeText?: I18nText;
@@ -267,6 +349,16 @@ interface Props {
   getInlineHtml: (event: any) => string;
 
   getCommentBody: (event: any) => string;
+
+  /** Events sharing a key fold into one run row whose steps open on demand; null keeps an event on its own. */
+  getRunKey?: (event: any) => string | null;
+  getRunBadgeText?: (steps: any[]) => I18nText;
+  /** `ordinal` is the run's place among the feed's runs, so a later run can read "again". */
+  getRunText?: (steps: any[], ordinal: number) => I18nText;
+  /** A run's first-to-last time; defaults to both times through formatRelativeTime. */
+  formatSpan?: (fromTimestamp: number, toTimestamp: number) => string;
+  showStepsLabel?: I18nText;
+  hideStepsLabel?: I18nText;
 
   currentUserId: string;
   emptyTitle: I18nText;
@@ -292,6 +384,12 @@ const props = withDefaults(defineProps<Props>(), {
   isAiLabelled: undefined,
   aiSreBadgeText: () => raw(""),
   getTooltip: undefined,
+  getRunKey: undefined,
+  getRunBadgeText: undefined,
+  getRunText: undefined,
+  formatSpan: undefined,
+  showStepsLabel: () => raw(""),
+  hideStepsLabel: () => raw(""),
   composerClass: "",
 });
 
@@ -303,6 +401,24 @@ const emit = defineEmits<{
 const { isDark } = useTheme();
 
 const timelineContainer = ref<HTMLElement | null>(null);
+
+const rows = computed(() => activityRows(props.events, props.getRunKey));
+const openRuns = ref(new Set<string>());
+type RunRow = Extract<ActivityRow<any>, { kind: "run" }>;
+const lastStep = (row: RunRow) => row.steps[row.steps.length - 1];
+const toggleRun = (key: string) => {
+  const next = new Set(openRuns.value);
+  if (!next.delete(key)) next.add(key);
+  openRuns.value = next;
+};
+const runSpan = (row: RunRow) => {
+  const from = props.getTimestamp(row.steps[0]);
+  const to = props.getTimestamp(lastStep(row));
+  if (from === to) return props.formatRelativeTime(from);
+  return props.formatSpan
+    ? props.formatSpan(from, to)
+    : `${props.formatRelativeTime(from)} → ${props.formatRelativeTime(to)}`;
+};
 
 const scrollToTop = () => {
   if (timelineContainer.value) timelineContainer.value.scrollTop = 0;

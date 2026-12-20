@@ -115,7 +115,7 @@ export const useLocalTraceFilterField = (val = "", isDelete = false) => {
   return useLocalStorage("traceFilterField", val, isDelete, true);
 };
 
-export const useLocalInterestingFields = (val = "", isDelete = false) => {
+export const useLocalInterestingFields = (val: unknown = "", isDelete = false) => {
   return useLocalStorage("interestingFields", val, isDelete, true);
 };
 
@@ -164,3 +164,7 @@ export const useLocalWrapTracesContent = (val = "", isDelete = false) => {
 /** Reads (no `val`) or writes the hide-internal-streams flag under `key`; the ref follows other tabs' writes, `undefined` when storage is unavailable. */
 export const useLocalHideInternalStreams = (key: string, val: "" | "true" | "false" = "") =>
   useLocalStorage(key, val) as Ref<string | null> | undefined;
+
+/** Reads (no `ids`) or writes the MCPs a person last chose for an alert's AutoResolve, under `key`. */
+export const useLocalAutoResolveMcps = (key: string, ids: readonly string[] | "" = "") =>
+  useLocalStorage(key, ids, false, true) as Ref<string[] | null> | undefined;

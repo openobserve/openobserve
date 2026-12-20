@@ -19,7 +19,7 @@ use chrono::{Duration, Utc};
 use config::{
     get_config,
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::usage::{TRIGGERS_STREAM, TriggerData, TriggerDataType, normalize_outcome},
         stream::StreamType,
     },
@@ -35,8 +35,7 @@ use openobserve_core::{
     dashboards::reports::{TRIGGER_SOURCE_MANUAL, TRIGGER_SOURCE_SCHEDULED},
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -616,7 +615,7 @@ async fn permitted_report_ids(
                 }
                 Err(e) => return Err(MetaHttpResponse::internal_error(e)),
             };
-        if !o2_openfga::authorizer::authz::is_allowed(
+        let answer = o2_openfga::authorizer::authz::try_is_allowed(
             org_id,
             user_id,
             "GET",
@@ -628,13 +627,15 @@ async fn permitted_report_ids(
             false,
         )
         .await
-        {
-            return Err(MetaHttpResponse::forbidden("Access denied to this report"));
-        }
+        .map_err(openobserve_core::authz::unavailable::AuthzUnavailable::from);
+        openobserve_core::authz::unavailable::require_permission(
+            answer,
+            "Access denied to this report",
+        )?;
         return Ok(None);
     }
     if matches!(role.as_str(), "admin" | "editor" | "viewer") {
-        if o2_openfga::authorizer::authz::is_allowed(
+        let answer = o2_openfga::authorizer::authz::try_is_allowed(
             org_id,
             user_id,
             "GET",
@@ -646,16 +647,18 @@ async fn permitted_report_ids(
             false,
         )
         .await
-        {
-            return Ok(None);
-        }
-        return Err(MetaHttpResponse::forbidden("Access denied to reports"));
+        .map_err(openobserve_core::authz::unavailable::AuthzUnavailable::from);
+        openobserve_core::authz::unavailable::require_permission(
+            answer,
+            "Access denied to reports",
+        )?;
+        return Ok(None);
     }
     // History is an authorization boundary independent of list visibility preferences.
     let permitted =
         o2_openfga::authorizer::authz::list_objects(user_id, "GET", "report", org_id, &role)
             .await
-            .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+            .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     let reports = if permitted.iter().any(|entry| {
         entry
             .strip_prefix("report:")
@@ -771,31 +774,14 @@ async fn run_search(
     size: i64,
     track_total_hits: bool,
 ) -> Result<Option<config::meta::search::Response>, String> {
-    let req = SearchRequest {
-        query: SearchQuery {
-            sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
-    match SearchService::search(
-        trace_id,
-        org_id,
-        StreamType::Logs,
-        Some(user_id.to_string()),
-        &req,
-    )
-    .instrument(Span::current())
-    .await
+    let req = SearchRequest::new(sql, start_time, end_time)
+        .with_size(size)
+        .with_track_total_hits(track_total_hits);
+    let input =
+        SearchInput::internal(trace_id, org_id, StreamType::Logs, req).with_user_id(Some(user_id));
+    match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(r) => Ok(Some(r)),
         Err(e) if e.to_string().to_lowercase().contains("not found") => Ok(None),
@@ -808,6 +794,7 @@ async fn run_search(
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field, Schema};
     use svix_ksuid::KsuidLike;
 
     use super::*;
@@ -938,8 +925,6 @@ mod tests {
 
     #[test]
     fn a_stream_without_trigger_source_reads_every_run_as_scheduled() {
-        use arrow_schema::{DataType, Field, Schema};
-
         let mut scheduled = HistoryFilter {
             trigger_source: Some(TRIGGER_SOURCE_SCHEDULED),
             ..filter()

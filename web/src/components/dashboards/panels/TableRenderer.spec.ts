@@ -77,10 +77,6 @@ vi.mock("@/plugins/logs/data-table/CellActions.vue", () => ({
   default: { template: "<div />" },
 }));
 
-vi.mock("@/components/common/O2AIContextAddBtn.vue", () => ({
-  default: { template: "<div />" },
-}));
-
 vi.mock("@/utils/logs/statusParser", () => ({
   extractStatusFromLog: () => ({ color: "" }),
 }));
@@ -814,9 +810,6 @@ describe("TableRenderer", () => {
       };
       wrapper = createWrapper({ data });
 
-      // Override tableRef so getRows() returns controlled data
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
-
       wrapper.vm.downloadTableAsCSV("test");
 
       // Headers should use label
@@ -834,7 +827,6 @@ describe("TableRenderer", () => {
         rows: [{ _timestamp: "2023-01-01T00:00:00Z" }],
       };
       wrapper = createWrapper({ data });
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
 
       wrapper.vm.downloadTableAsCSV("test");
 
@@ -849,12 +841,95 @@ describe("TableRenderer", () => {
         rows: [{ count: 42 }],
       };
       wrapper = createWrapper({ data });
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
 
       wrapper.vm.downloadTableAsCSV("test");
 
       expect(capturedCsv).toContain("Count");
       expect(capturedCsv).toContain('"42"');
+    });
+
+    it("exports missing cells with the column's text so NULL and empty string differ", () => {
+      const format = (v: unknown) => (v === null ? "(null)" : v === "" ? "(empty)" : v);
+      const data = {
+        columns: [
+          { name: "k", label: "K", field: "k", format },
+          { name: "v", label: "V", field: "v", format: (v: unknown) => `${v} ms` },
+        ],
+        rows: [
+          { k: null, v: 429 },
+          { k: "", v: 234 },
+        ],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      const lines = capturedCsv.split("\n");
+      expect(lines[1]).toBe('"(null)","429"');
+      expect(lines[2]).toBe('"(empty)","234"');
+    });
+
+    it("exports missing cells of a re-fetched table with the displayed column's text", () => {
+      const format = (v: unknown) => (v === null ? "(null)" : v === "" ? "(empty)" : v);
+      const data = { columns: [{ name: "k", label: "K", field: "k", format }], rows: [] };
+      wrapper = createWrapper({ data });
+      const full = {
+        columns: [{ name: "k", label: "K", field: "k" }],
+        rows: [{ k: null }, { k: "" }, { k: "alpha" }],
+        capped: false,
+        partial: false,
+        rowLimit: 100000,
+      };
+
+      wrapper.vm.downloadTableAsCSV("test", full);
+
+      expect(capturedCsv.split("\n").slice(1)).toEqual(['"(null)"', '"(empty)"', '"alpha"']);
+    });
+
+    it("guards formula cells and keeps numbers and missing-cell labels as they are", () => {
+      const format = (v: unknown) => (v === null ? "(null)" : v === "" ? "(empty)" : v);
+      const data = {
+        columns: [{ name: "k", label: "K", field: "k", format }],
+        rows: [{ k: "=SUM(1)" }, { k: -5 }, { k: "-5" }, { k: null }, { k: "" }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n").slice(1)).toEqual([
+        `"'=SUM(1)"`,
+        '"-5"',
+        '"-5"',
+        '"(null)"',
+        '"(empty)"',
+      ]);
+    });
+
+    it("guards an array cell whose text is a formula", () => {
+      const data = {
+        columns: [{ name: "links", label: "Links", field: "links" }],
+        rows: [{ links: ['=HYPERLINK("http://x")'] }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[1]).toBe('"\'=HYPERLINK(""http://x"")"');
+    });
+
+    it("guards a column header a spreadsheet would run as a formula", () => {
+      const data = {
+        columns: [
+          { name: "link", label: '=HYPERLINK("http://x","y")', field: "link" },
+          { name: "count", label: "Count", field: "count" },
+        ],
+        rows: [{ link: "a", count: 1 }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[0]).toBe('"\'=HYPERLINK(""http://x"",""y"")",Count');
     });
 
     it("should fall back to name when field is not defined", () => {
@@ -865,11 +940,50 @@ describe("TableRenderer", () => {
         rows: [{ status: "active" }],
       };
       wrapper = createWrapper({ data });
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
 
       wrapper.vm.downloadTableAsCSV("test");
 
       expect(capturedCsv).toContain('"active"');
+    });
+
+    it("exports every row of a paginated table, not just the page on screen", async () => {
+      const data = {
+        columns: [{ name: "id", label: "Id", field: "id", align: "left" }],
+        rows: Array.from({ length: 25 }, (_, i) => ({ id: i })),
+      };
+      wrapper = createWrapper({ data, showPagination: true, rowsPerPage: 10 });
+      await flushPromises();
+      expect(
+        (wrapper.vm as unknown as { tableRef: { getRows: () => unknown[] } }).tableRef.getRows(),
+      ).toHaveLength(10);
+
+      const count = wrapper.vm.downloadTableAsCSV("test");
+
+      expect(count).toBe(25);
+      expect(capturedCsv.split("\n")).toHaveLength(26);
+    });
+
+    it("exports a re-fetched full table, filtered by the table's column filters", () => {
+      const data = {
+        columns: [{ name: "id", label: "Id", field: "id", align: "left" }],
+        rows: [{ id: 1 }],
+      };
+      wrapper = createWrapper({ data });
+      (wrapper.vm as unknown as { tableRef: unknown }).tableRef = {
+        filterRows: (rows: { id: number }[]) => rows.filter((r) => r.id !== 2),
+      };
+      const full = {
+        columns: data.columns,
+        rows: [{ id: 1 }, { id: 2 }, { id: 3 }],
+        capped: false,
+        partial: false,
+        rowLimit: 100000,
+      };
+
+      const count = wrapper.vm.downloadTableAsCSV("test", full);
+
+      expect(count).toBe(2);
+      expect(capturedCsv.split("\n")).toEqual(["Id", '"1"', '"3"']);
     });
 
     it("should properly escape double quotes in CSV values", () => {
@@ -878,7 +992,6 @@ describe("TableRenderer", () => {
         rows: [{ msg: 'He said "hello"' }],
       };
       wrapper = createWrapper({ data });
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
 
       wrapper.vm.downloadTableAsCSV("test");
 
@@ -894,7 +1007,6 @@ describe("TableRenderer", () => {
         rows: [{ a: null, b: undefined }],
       };
       wrapper = createWrapper({ data });
-      (wrapper.vm as any).tableRef = { getRows: () => data.rows };
 
       wrapper.vm.downloadTableAsCSV("test");
 

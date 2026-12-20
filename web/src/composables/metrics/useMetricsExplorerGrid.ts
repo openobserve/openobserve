@@ -22,6 +22,10 @@ import {
   type LabelMatchOp,
 } from "@/components/promql/labelBoolean";
 import { useStore } from "vuex";
+import {
+  captureRecentVisitScope,
+  recordLoadedStream,
+} from "@/components/commandPalette/useRecentlyViewed";
 import useStreams from "@/composables/useStreams";
 import useHttpStreamingSearch from "@/composables/useStreamingSearch";
 import { createPromQLChunkProcessor } from "@/composables/dashboard/promqlChunkProcessor";
@@ -74,6 +78,7 @@ import {
 } from "./useMetricsPreviewQueue";
 import { useMetricsExplorerExemplars } from "./useMetricsExplorerExemplars";
 import { exportIntervalCache } from "./metricExportInterval";
+import { useMetricDataNames } from "./useMetricDataNames";
 
 export interface LabelFilter {
   label: I18nText;
@@ -105,6 +110,14 @@ export type ExplorerSort = "a-z" | "z-a" | "dashboards" | "alerts";
 
 /** Narrows the grid to metrics that some object of this kind reads. */
 export type UsageFilter = "dashboards" | "alerts" | "slos";
+
+/** A facet row: `total` is every metric in it, `count` those with data, or `null` while that is not known. */
+export interface FacetTally {
+  id: string;
+  label: I18nText;
+  count: number | null;
+  total: number;
+}
 
 /** The org's usage counts, fetched at most once per org in a session: a full scan of the org. */
 const orgUsageCache = new Map<string, Promise<Record<string, MetricUsageCounts>>>();
@@ -405,6 +418,12 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
   });
   const refreshIntervalSec = ref(0);
 
+  const dataNames = useMetricDataNames({
+    org,
+    range: () => timeRange.value,
+    enabled: () => hideEmptyPanels.value,
+  });
+
   const previews = ref<Record<string, CardPreview>>({});
   const queue = createPreviewQueue();
 
@@ -526,6 +545,8 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
       cards.value = buildMetricCards(streams.value);
       loadLocalState();
       pruneLocalState();
+      // Not awaited: the counts follow the first paint and never gate it.
+      dataNames.schedule();
     } catch (error: any) {
       if (generation !== orgGeneration || requestedOrg !== org.value) return;
       loadError.value =
@@ -610,6 +631,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
   /** One stream's labels from its own schema; a failure leaves it unknown, so readers fail open. */
   const loadStreamSchema = (name: string): Promise<void> => {
     const generation = orgGeneration;
+    const recentScope = captureRecentVisitScope();
     // Keyed by org generation: a request still pending for the previous org must not stand in for this one.
     const key = `${generation}:${name}`;
     const pending = streamSchemaInFlight.get(key);
@@ -619,6 +641,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
         if (generation !== orgGeneration) return;
         const labels = labelsOf({ ...(response?.data ?? {}), name } as MetricStream);
         if (labels) labelsByStream.value = { ...labelsByStream.value, [name]: labels };
+        recordLoadedStream(recentScope, "metrics", name);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -630,8 +653,17 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
 
   /** Labels for just these streams, without the org-wide schema sweep `ensureSchemas` runs. */
   const ensureStreamSchemas = async (names: string[]): Promise<void> => {
+    const recentScope = captureRecentVisitScope();
+    const uniqueNames = [...new Set(names)];
+    for (const name of uniqueNames) {
+      if (
+        labelsByStream.value[name] ||
+        (schemaLoaded.value && cards.value.some((card) => card.name === name))
+      )
+        recordLoadedStream(recentScope, "metrics", name);
+    }
     if (schemaLoaded.value) return;
-    const missing = [...new Set(names)].filter((name) => !labelsByStream.value[name]);
+    const missing = uniqueNames.filter((name) => !labelsByStream.value[name]);
     await Promise.all(missing.map(loadStreamSchema));
   };
 
@@ -965,27 +997,59 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
    * Facet counts answer "how many more would this add", so each is recomputed
    * against every OTHER active filter.
    */
-  const prefixFacets = computed<PrefixGroup[]>(() => {
-    const eligible = cards.value.filter((c) => passesExcept(c, "prefix"));
-    const counts = new Map<string, number>();
+  const prefixEligible = computed(() => cards.value.filter((c) => passesExcept(c, "prefix")));
+  const suffixEligible = computed(() => cards.value.filter((c) => passesExcept(c, "suffix")));
+
+  // With "With data" on, no count shows until the name lookup answers: unknown is never a zero.
+  const countsState = computed<"pending" | "failed" | "ready">(() => {
+    if (!hideEmptyPanels.value) return "ready";
+    const state = dataNames.status.value;
+    return state === "ready" || state === "failed" ? state : "pending";
+  });
+  const countsPending = computed(() => countsState.value === "pending");
+  const countsFailed = computed(() => countsState.value === "failed");
+
+  const tallyFacet = (eligible: MetricCard[], groupOf: (name: string) => string) => {
+    const listed = hideEmptyPanels.value ? dataNames.names.value : null;
+    const counts = new Map<string, { count: number; total: number }>();
     for (const card of eligible) {
-      const id = prefixOf(card.name);
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      const id = groupOf(card.name);
+      const entry = counts.get(id) ?? { count: 0, total: 0 };
+      entry.total++;
+      if (!listed || listed.has(card.name)) entry.count++;
+      counts.set(id, entry);
     }
+    return counts;
+  };
+
+  const facetRow = <G extends { id: string; label: I18nText }>(
+    group: G,
+    tally: { count: number; total: number } | undefined,
+  ) => ({
+    ...group,
+    count: countsState.value === "ready" ? (tally?.count ?? 0) : null,
+    total: tally?.total ?? 0,
+  });
+
+  // Rank by total until counts are known, so rows hold still while they load; then by count.
+  const facetOrder = (a: FacetTally, b: FacetTally): number =>
+    (b.count ?? b.total) - (a.count ?? a.total) || a.label.localeCompare(b.label);
+
+  const prefixFacets = computed<(Omit<PrefixGroup, "count"> & FacetTally)[]>(() => {
+    const counts = tallyFacet(prefixEligible.value, prefixOf);
     return prefixAssignment.value.groups
-      .map((g) => ({ ...g, count: counts.get(g.id) ?? 0 }))
+      .map((g) => facetRow(g, counts.get(g.id)))
       .sort((a, b) =>
-        a.id === "misc"
-          ? 1
-          : b.id === "misc"
-            ? -1
-            : b.count - a.count || a.label.localeCompare(b.label),
+        a.id === MISC_GROUP_ID ? 1 : b.id === MISC_GROUP_ID ? -1 : facetOrder(a, b),
       );
   });
 
-  const suffixFacets = computed<SuffixGroup[]>(() => {
-    const eligible = cards.value.filter((c) => passesExcept(c, "suffix"));
-    return computeSuffixGroups(eligible.map((c) => c.name));
+  const suffixFacets = computed<(Omit<SuffixGroup, "count"> & FacetTally)[]>(() => {
+    const eligible = suffixEligible.value;
+    const counts = tallyFacet(eligible, suffixOf);
+    return computeSuffixGroups(eligible.map((c) => c.name))
+      .map((g) => facetRow(g, counts.get(g.id)))
+      .sort(facetOrder);
   });
 
   const typeFacets = computed(() => {
@@ -1184,7 +1248,10 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
 
   watch(hideEmptyPanels, (on) => {
     // Turning it back on then finds this generation unwalked, so the same list earns a fresh auto-advance.
-    if (!on) pageGeneration++;
+    if (!on) {
+      pageGeneration++;
+      dataNames.cancel();
+    } else if (cards.value.length) dataNames.schedule();
   });
 
   // After the page-one reset (watchers flush in creation order); `showingMore` re-runs it so an aborted walk is retried.
@@ -2769,6 +2836,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
 
   onScopeDispose(() => {
     if (sweepTimer) clearTimeout(sweepTimer);
+    dataNames.cancel();
   });
 
   /** Keeps each drawn chart, pinned to the window it describes, until its new window lands. */
@@ -2804,6 +2872,10 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     timeRange.value = range;
     queue.cancelAll();
     if (opts?.keepPreviews && !opts.windowChanged) return;
+
+    // The names describe the old window; the stream list is still good, so only the lookup is redone.
+    dataNames.reset();
+    if (cards.value.length) dataNames.schedule();
 
     if (opts?.keepPreviews) {
       keepPreviewsAsStale(previous);
@@ -2854,6 +2926,9 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     labelNamesLoading.value = false;
   };
 
+  /** A manual refresh re-asks which metrics have data, even for a window already answered. */
+  const refreshFacetCounts = () => dataNames.schedule({ force: true });
+
   const setRefreshInterval = (seconds: number) => {
     refreshIntervalSec.value = seconds;
     queue.setTtl(seconds > 0 ? seconds * 1000 : 60_000);
@@ -2864,6 +2939,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     // every one of those responses land on the floor instead of in this org.
     orgGeneration++;
     previewsEpoch++;
+    dataNames.reset();
     queue.cancelAll();
     queue.clearCache();
     previews.value = {};
@@ -2946,6 +3022,9 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     prefixFacets,
     suffixFacets,
     typeFacets,
+    countsPending,
+    countsFailed,
+    refreshFacetCounts,
 
     // label filtering
     labelNames,

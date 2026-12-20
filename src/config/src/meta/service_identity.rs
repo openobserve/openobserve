@@ -154,7 +154,7 @@ impl FromStr for EnvSource {
 }
 
 /// What an env override targets; precedence is service > where > cluster.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum OverrideScope {
     Service,
@@ -492,7 +492,7 @@ impl WhereSummaryRecord {
 }
 
 /// One `service_identity_rules` row: an env override, or its tombstone.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Override {
     pub rule_key: String,
     pub org_id: String,
@@ -514,7 +514,7 @@ pub struct Override {
 }
 
 /// The body of `PUT /service_identity/overrides`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, utoipa::ToSchema)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct OverrideWrite {
     pub scope: OverrideScope,
     #[serde(default)]
@@ -609,6 +609,15 @@ pub struct NotServingPods {
 }
 
 impl NotServingPods {
+    /// A list with no typed source cannot be authorized, so it fails closed.
+    pub fn shows_pods(&self, verdict: &serde_json::Value) -> bool {
+        !self.source_streams.is_empty()
+            && verdict["verdict"] == "not_serving"
+            && (verdict["reason_code"] == NOT_SERVING_K8S_REASON
+                || verdict["reason"] == NOT_SERVING_K8S_REASON)
+            && verdict["restricted"] == false
+    }
+
     /// Adds `pods`/`pods_total` to a readable K8s not_serving summary; returns whether it did.
     pub fn attach(
         &self,
@@ -616,15 +625,7 @@ impl NotServingPods {
         sources_readable: bool,
         status_readable: bool,
     ) -> bool {
-        let k8s_not_serving = verdict["verdict"] == "not_serving"
-            && (verdict["reason_code"] == NOT_SERVING_K8S_REASON
-                || verdict["reason"] == NOT_SERVING_K8S_REASON);
-        // A list with no typed source cannot be authorized, so it fails closed.
-        if !sources_readable
-            || self.source_streams.is_empty()
-            || !k8s_not_serving
-            || verdict["restricted"] != false
-        {
+        if !sources_readable || !self.shows_pods(verdict) {
             return false;
         }
         let Some(object) = verdict.as_object_mut() else {
@@ -983,7 +984,11 @@ mod tests {
                 "checkout.slice"
             ]
         );
-        assert!(service_key_spellings(".service").contains(&".service".to_string()));
+        assert!(
+            service_key_spellings(".service")
+                .iter()
+                .any(|i| i == ".service")
+        );
         for key in ["checkout", "a.service", ".service"] {
             let spellings = service_key_spellings(key);
             assert!(!spellings.is_empty(), "{key:?}");

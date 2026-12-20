@@ -1,4 +1,5 @@
 import { getColorPalette } from "./colorPalette";
+import { seriesSettingNames } from "./seriesOverrides";
 
 /**
  * Applies user-configured series-to-color mappings to the given series list and
@@ -30,6 +31,10 @@ export const applySeriesColorMappings = (
   if (configuredSeriesToColor.size === 0) return;
 
   const usedColors = new Set<string>(configuredColors);
+  const mappedColor = (s: any): string | undefined =>
+    seriesSettingNames(s)
+      .map((name) => configuredSeriesToColor.get(name))
+      .find(Boolean);
 
   const getSeriesColor = (s: any): string | undefined => s?.color ?? s?.itemStyle?.color;
   const setSeriesColor = (s: any, clr: string) => {
@@ -40,7 +45,7 @@ export const applySeriesColorMappings = (
 
   // Enforce configured colors and collect currently used colors
   series.forEach((s: any) => {
-    const mapped = configuredSeriesToColor.get(s?.name);
+    const mapped = mappedColor(s);
     if (mapped) {
       setSeriesColor(s, mapped);
       usedColors.add(mapped);
@@ -64,7 +69,7 @@ export const applySeriesColorMappings = (
 
   // Reassign auto-generated colors that collide with configured colors
   series.forEach((s: any) => {
-    if (configuredSeriesToColor.has(s?.name)) return;
+    if (mappedColor(s)) return;
     const current = getSeriesColor(s);
     if (current && configuredColors.has(current)) {
       const next = generateUniqueColor(usedColors, theme);

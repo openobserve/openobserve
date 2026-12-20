@@ -29,6 +29,15 @@
             t("dashboard.addJoinPopUp.joiningStream")
           }}</label>
           <OSelect
+            v-if="isDashboard"
+            :model-value="currentStreamType"
+            :options="streamTypeOptions"
+            disabled
+            :label="t('dashboard.addJoinPopUp.streamType')"
+            label-position="inside"
+            data-test="dashboard-config-panel-join-from-stream-type"
+          />
+          <OSelect
             :model-value="mainStream"
             :options="[]"
             disabled
@@ -75,8 +84,18 @@
             t("dashboard.addJoinPopUp.onStream")
           }}</label>
           <OSelect
+            v-if="isDashboard"
+            :model-value="listType ?? joinStreamType"
+            :options="streamTypeOptions"
+            :label="t('dashboard.addJoinPopUp.streamType')"
+            label-position="inside"
+            data-test="dashboard-config-panel-join-stream-type"
+            @update:model-value="handleStreamTypeChange"
+          />
+          <OSelect
             v-model="modelValueModel.stream"
             :options="streamOptions"
+            :loading="streamsLoading"
             searchable
             data-test="dashboard-config-panel-join-to"
           />
@@ -114,7 +133,7 @@
         <div class="min-h-0 flex-1 overflow-y-auto" data-test="dashboard-join-clause-list">
           <div
             v-for="(arg, argIndex) in modelValue.conditions"
-            :key="argIndex + JSON.stringify(arg)"
+            :key="argIndex"
             class="rounded-default border-border-default bg-surface-panel mb-2 border p-2.5"
           >
             <div class="text-2xs text-text-secondary mb-1.5 font-semibold tracking-wider uppercase">
@@ -180,12 +199,25 @@
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import { defineComponent, watch, onMounted, inject, ref, computed, markRaw, PropType } from "vue";
+import {
+  defineComponent,
+  watch,
+  onMounted,
+  onBeforeUnmount,
+  inject,
+  ref,
+  computed,
+  markRaw,
+  toRaw,
+  PropType,
+} from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import { useStore } from "vuex";
-import { useLoading } from "@/composables/useLoading";
 import useStreams from "@/composables/useStreams";
 import useDashboardPanelData from "@/composables/dashboard/useDashboardPanel";
+import { joinStreamTypeOf } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import { dropJoinAliasFields } from "@/utils/dashboard/joinFieldRefs";
 import StreamFieldSelect from "@/components/dashboards/addPanel/StreamFieldSelect.vue";
 import LeftJoinSvg from "@/components/icons/LeftJoinSvg.vue";
 import LeftJoinTypeSvg from "@/components/icons/LeftJoinTypeSvg.vue";
@@ -226,14 +258,19 @@ export interface JoinConfig {
   streamAlias: string;
   joinType: "inner" | "left" | "right";
   conditions: JoinCondition[];
+  /** Absent when the joined stream has the panel's own stream type. */
+  streamType?: string;
 }
 
 export interface StreamReference {
   stream: string;
   streamAlias?: string;
+  streamType?: string;
 }
 
 const JOIN_OPERATIONS = ["=", "!=", ">", "<", ">=", "<="] as const;
+
+const JOIN_STREAM_TYPES = ["logs", "metrics", "traces", "enrichment_tables"] as const;
 
 const JOIN_LOGICAL_OPERATORS = {
   AND: "AND",
@@ -299,11 +336,17 @@ export default defineComponent({
     const dashboardPanelDataPageKey = inject<string>("dashboardPanelDataPageKey", "dashboard");
 
     const { dashboardPanelData } = useDashboardPanelData(dashboardPanelDataPageKey, t);
+    // Logs Build reads joins back from SQL without their schema, so only dashboards offer a type.
+    const isDashboard = dashboardPanelDataPageKey === "dashboard";
 
     // Same reference as props.modelValue; mutation targets its nested fields only.
     const modelValueModel = computed(() => props.modelValue);
 
     const streamOptions = ref<StreamOption[]>([]);
+    const listType = ref<string>();
+    const streamsLoading = ref(false);
+    let streamsRequest = 0;
+    const streamTypeOptions = JOIN_STREAM_TYPES.map((type) => ({ label: raw(type), value: type }));
     const operationOptions = [...JOIN_OPERATIONS];
     const operationSelectOptions = operationOptions.map((op) => ({
       label: raw(op),
@@ -343,6 +386,7 @@ export default defineComponent({
         {
           stream: props.modelValue.stream,
           streamAlias: props.modelValue.streamAlias,
+          streamType: props.modelValue.streamType,
         },
       ];
     });
@@ -359,6 +403,10 @@ export default defineComponent({
         return undefined;
       }
     });
+
+    const joinStreamType = computed(() =>
+      joinStreamTypeOf(props.modelValue, currentStreamType.value),
+    );
 
     /**
      * Creates a default join condition
@@ -422,6 +470,7 @@ export default defineComponent({
           currentQuery.joins?.slice(0, props.joinIndex)?.map((join: any): StreamReference => ({
             stream: join.stream,
             streamAlias: join.streamAlias,
+            streamType: join.streamType,
           })) ?? [];
 
         return [mainStream, ...previousJoins];
@@ -432,47 +481,56 @@ export default defineComponent({
     }
 
     /**
-     * Fetches stream list from API
+     * Lists the streams of `streamType`; null when a later call superseded this one.
      */
-    async function fetchStreamList(streamType: string): Promise<void> {
+    async function loadStreamOptions(streamType: string): Promise<string[] | null> {
+      const request = ++streamsRequest;
+      listType.value = streamType;
+      streamOptions.value = [];
+      streamsLoading.value = true;
       try {
         const response = (await getStreams(streamType, false)) as GetStreamsResponse;
-
-        streamOptions.value = response.list.map((stream: StreamListEntry): StreamOption => ({
-          label: raw(stream.name),
-          value: stream.name,
+        if (request !== streamsRequest) return null;
+        const names = response.list.map((stream: StreamListEntry) => stream.name);
+        streamOptions.value = names.map((name): StreamOption => ({
+          label: raw(name),
+          value: name,
         }));
-
-        // Select first stream if no stream is selected or current stream is invalid
-        if (streamOptions.value.length > 0) {
-          if (!props.modelValue.stream) {
-            // No stream selected, select first one
-            modelValueModel.value.stream = streamOptions.value[0].value;
-          } else {
-            // Check if current stream is valid
-            const isCurrentStreamValid = streamOptions.value.some(
-              (option) => option.value === props.modelValue.stream,
-            );
-
-            if (!isCurrentStreamValid) {
-              modelValueModel.value.stream = streamOptions.value[0].value;
-            }
-          }
-        }
+        return names;
       } catch (error) {
         console.error("Error fetching stream list:", error);
-        streamOptions.value = [];
+        return request === streamsRequest ? [] : null;
+      } finally {
+        if (request === streamsRequest) streamsLoading.value = false;
       }
     }
 
-    /**
-     * Loads stream list based on current query's stream type
-     */
-    async function loadStreamsListBasedOnType(): Promise<void> {
-      const streamType = currentStreamType.value;
-      if (streamType) {
-        await streamDataLoading.execute(streamType);
+    async function loadInitialStreams(): Promise<void> {
+      const streamType = joinStreamType.value;
+      if (!streamType) return;
+      const names = await loadStreamOptions(streamType);
+      if (!names?.length) return;
+      if (!names.includes(props.modelValue.stream)) {
+        modelValueModel.value.stream = names[0];
       }
+    }
+
+    // The join changes only once the new list lands, so the live preview never runs a half-switched join.
+    async function switchStreamType(streamType: string): Promise<void> {
+      const names = await loadStreamOptions(streamType);
+      if (!names) return;
+      if (joinStreamType.value !== streamType) {
+        if (streamType === currentStreamType.value) delete modelValueModel.value.streamType;
+        else modelValueModel.value.streamType = streamType;
+      }
+      if (!names.includes(props.modelValue.stream)) {
+        modelValueModel.value.stream = names[0] ?? "";
+      }
+    }
+
+    function handleStreamTypeChange(type: SelectModelValue): void {
+      if (typeof type !== "string" || type === (listType.value ?? joinStreamType.value)) return;
+      switchStreamType(type);
     }
 
     /**
@@ -519,18 +577,28 @@ export default defineComponent({
       }
     }
 
-    const streamDataLoading = useLoading(fetchStreamList);
-
     onMounted(() => {
-      loadStreamsListBasedOnType();
+      loadInitialStreams();
     });
 
-    /**
-     * Watch stream type changes and reload stream list
-     */
-    watch(currentStreamType, async () => {
-      await loadStreamsListBasedOnType();
+    // A list landing after the popup closed would switch the join unseen, with no watcher left to clear its clauses.
+    onBeforeUnmount(() => streamsRequest++);
+
+    watch(joinStreamType, (streamType) => {
+      if (streamType && streamType !== listType.value) switchStreamType(streamType);
     });
+
+    // Chart and clause fields name this stream by alias and may read columns the new one lacks.
+    // Its schema lands only after this change, so they all go, as when the join is removed.
+    watch(
+      () => [toRaw(props.modelValue), props.modelValue.stream, joinStreamType.value] as const,
+      ([join], [previousJoin]) => {
+        const alias = props.modelValue.streamAlias;
+        if (join !== previousJoin || !alias) return;
+        const query = dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex];
+        dropJoinAliasFields(query, alias);
+      },
+    );
 
     return {
       t,
@@ -539,6 +607,12 @@ export default defineComponent({
       operationOptions,
       operationSelectOptions,
       streamOptions,
+      streamTypeOptions,
+      isDashboard,
+      currentStreamType,
+      listType,
+      streamsLoading,
+      joinStreamType,
       showJoinSummary,
       joinTypeLabel,
       localJoinType,
@@ -546,6 +620,7 @@ export default defineComponent({
       joinTypeOptions,
       getStreamsBasedJoinIndex,
       handleJoinTypeChange,
+      handleStreamTypeChange,
       handleAddCondition,
       handleRemoveCondition,
     };

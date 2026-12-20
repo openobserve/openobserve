@@ -182,7 +182,7 @@ pub async fn create(
     let client = get_orm_client_rw().await;
     let now = now_micros();
     let model = oncall_teams::ActiveModel {
-        id: Set(ider::uuid()),
+        id: Set(ider::ksuid()),
         org_id: Set(org_id.to_string()),
         name: Set(name.to_string()),
         timezone: Set(timezone.to_string()),
@@ -402,7 +402,7 @@ pub async fn delete(org_id: &str, id: &str) -> Result<bool, errors::Error> {
 pub async fn add_member(team_id: &str, user_email: &str) -> Result<TeamMember, errors::Error> {
     let client = get_orm_client_rw().await;
     let model = oncall_team_members::ActiveModel {
-        id: Set(ider::uuid()),
+        id: Set(ider::ksuid()),
         team_id: Set(team_id.to_string()),
         user_email: Set(user_email.to_string()),
         created_at: Set(now_micros()),
@@ -419,7 +419,7 @@ pub async fn add_member(team_id: &str, user_email: &str) -> Result<TeamMember, e
 /// form's preview of the handover and the handover the team actually got
 /// disagreed, with nothing on either screen explaining why.
 ///
-/// Ordered on `created_at` rather than `id`: `ider::uuid()` is a KSUID whose
+/// Ordered on `created_at` rather than `id`: `ider::ksuid()` is a KSUID whose
 /// timestamp prefix has one-second resolution, so a bulk add lands several rows
 /// in one second and their relative id order is random. `id` breaks the tie so
 /// the answer is stable across nodes.
@@ -661,6 +661,8 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
         .exec(&txn)
         .await?;
     super::oncall_user_contacts::delete_by_org(&txn, org_id).await?;
+    super::oncall_push_devices::delete_by_org(&txn, org_id).await?;
+    super::mobile_pairing_codes::delete_by_org(&txn, org_id).await?;
     let teams = oncall_teams::Entity::delete_many().filter(oncall_teams::Column::OrgId.eq(org_id));
     let removed: Vec<String> =
         super::delete_returning(&txn, teams, &[oncall_teams::Column::Id]).await?;
@@ -766,7 +768,7 @@ mod tests {
     /// ordering sorts on an explicit timestamp with the id as a tiebreak.
     #[test]
     fn test_generated_ids_are_unique_and_fixed_width() {
-        let ids: std::collections::HashSet<String> = (0..64).map(|_| ider::uuid()).collect();
+        let ids: std::collections::HashSet<String> = (0..64).map(|_| ider::ksuid()).collect();
         assert_eq!(ids.len(), 64, "ksuids must be unique");
         assert!(
             ids.iter().all(|i| i.len() == 27),
@@ -918,5 +920,86 @@ mod tests {
         let stored = get(&org, &team.id).await.unwrap().unwrap();
         assert_eq!(stored.slack_channel_id, None);
         assert_eq!(stored.updated_at, team.updated_at);
+    }
+
+    #[tokio::test]
+    async fn test_org_delete_removes_the_orgs_push_devices() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_org_delete_devices");
+        let other = format!("{org}_other");
+        for (id, org_id) in [(format!("{org}_d1"), &org), (format!("{org}_d2"), &other)] {
+            let device = config::meta::oncall::PushDevice {
+                id,
+                org_id: org_id.clone(),
+                user_email: "ana@o2.ai".into(),
+                install_id: "i_1".into(),
+                session_id: None,
+                platform: 1,
+                device_type: "phone".into(),
+                push_token: "tok".into(),
+                payload_key: "plain:k".into(),
+                device_public_key: "pk".into(),
+                device_name: "Pixel 8".into(),
+                os_version: None,
+                app_version: None,
+                sound: "default".into(),
+                ring_through: 1,
+                critical_alerts: true,
+                health: None,
+                enabled: true,
+                verified_at: None,
+                disabled_reason: None,
+                last_seen_at: None,
+                created_at: 1,
+                updated_at: 1,
+            };
+            super::super::oncall_push_devices::put_replica(&device)
+                .await
+                .unwrap();
+        }
+
+        delete_by_org(&org).await.unwrap();
+
+        let devices = super::super::oncall_push_devices::list_for;
+        assert!(devices(&org, "ana@o2.ai").await.unwrap().is_empty());
+        assert_eq!(devices(&other, "ana@o2.ai").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_org_delete_removes_the_orgs_pairing_codes() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_org_delete_codes");
+        let other = format!("{org}_other");
+        for org_id in [&org, &other] {
+            let code = config::meta::oncall::pairing::PairingRow {
+                id: format!("{org_id}_c"),
+                org_id: org_id.clone(),
+                code_hash: format!("{org_id}_h"),
+                user_email: "ana@o2.ai".into(),
+                created_at: 1,
+                expires_at: 2,
+                claim: None,
+                match_number: None,
+                approved_at: None,
+                burned_at: None,
+                spent_at: None,
+                spent_by_session: None,
+            };
+            let created = super::super::mobile_pairing_codes::create_capped(&code, 1).await;
+            assert_eq!(
+                created.unwrap(),
+                super::super::mobile_pairing_codes::CreateOutcome::Created
+            );
+        }
+
+        delete_by_org(&org).await.unwrap();
+
+        let code = super::super::mobile_pairing_codes::get_by_hash;
+        assert!(code(&format!("{org}_h")).await.unwrap().is_none());
+        assert!(code(&format!("{other}_h")).await.unwrap().is_some());
     }
 }

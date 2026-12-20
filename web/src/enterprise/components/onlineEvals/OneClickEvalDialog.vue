@@ -22,12 +22,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title="
       agentLabel ? t('oneClickEval.title', { agent: agentLabel }) : t('oneClickEval.titleAll')
     "
-    :sub-title="t('oneClickEval.subtitle')"
     :primary-button-label="t('oneClickEval.start')"
     :primary-button-disabled="!canStart"
     :primary-button-loading="creating"
     primary-button-data-test="one-click-eval-start"
     :neutral-button-label="t('oneClickEval.fullForm')"
+    neutral-button-variant="outline"
     data-test="one-click-eval-dialog"
     @update:open="(v: boolean) => emit('update:open', v)"
     @click:primary="start"
@@ -119,7 +119,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           }}
         </template>
         <template v-if="!judgeUnpriced">
-          {{ t("evalSpend.oneClick.budget", { amount: formatUsd(DEFAULT_DAILY_BUDGET_USD) }) }}
+          {{ tracesPerDay ? " " : ""
+          }}{{ t("evalSpend.oneClick.budget", { amount: formatUsd(DEFAULT_DAILY_BUDGET_USD) }) }}
         </template>
       </span>
       <!-- An unpriced judge call costs nothing the budget can see, so the budget never pauses the job. -->
@@ -151,21 +152,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OBanner>
 
       <section class="flex flex-col gap-0.5">
-        <span class="text-compact text-text-heading font-medium">{{
-          t("oneClickEval.mapping")
-        }}</span>
-        <span class="text-2xs text-text-secondary"
-          ><code>{{ MAPPING.input }}</code> · {{ t("oneClickEval.mappingInput") }}</span
-        >
-        <span class="text-2xs text-text-secondary"
-          ><code>{{ MAPPING.output }}</code> · {{ t("oneClickEval.mappingOutput") }}</span
-        >
+        <span class="text-compact text-text-heading inline-flex items-center gap-1 font-medium">
+          {{ t("oneClickEval.mapping") }}
+          <span
+            tabindex="0"
+            role="img"
+            class="text-text-secondary inline-flex items-center"
+            :aria-label="t('oneClickEval.mapping')"
+            aria-describedby="one-click-eval-mapping-desc"
+          >
+            <OIcon name="info-outline" size="sm" />
+            <OTooltip max-width="20rem">
+              <template #content>
+                <p>{{ MAPPING.input }} · {{ t("oneClickEval.mappingInput") }}</p>
+                <p class="mt-1">{{ MAPPING.output }} · {{ t("oneClickEval.mappingOutput") }}</p>
+              </template>
+            </OTooltip>
+            <span id="one-click-eval-mapping-desc" class="sr-only">
+              <span>{{ MAPPING.input }} · {{ t("oneClickEval.mappingInput") }}</span>
+              <span>{{ MAPPING.output }} · {{ t("oneClickEval.mappingOutput") }}</span>
+            </span>
+          </span>
+        </span>
+        <code class="text-2xs text-text-secondary">{{ MAPPING.input }}</code>
+        <code class="text-2xs text-text-secondary">{{ MAPPING.output }}</code>
       </section>
     </div>
   </ODialog>
 </template>
 
 <script lang="ts" setup>
+import { isUserStream } from "@/enterprise/composables/aiScopeOptions";
+import {
+  busiestAgentStream,
+  lastTrafficByStream,
+} from "@/enterprise/composables/useLlmTraceStreams";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -177,6 +198,8 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import modelPricing from "@/services/model_pricing";
 import { exactModelPattern } from "@/components/settings/unpricedModelPricing";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -244,7 +267,7 @@ const streams = ref<string[]>([]);
 const selectedStream = ref("");
 const rate = ref(0.1);
 
-const agentLabel = computed(() => props.agent || selectedStream.value);
+const agentLabel = computed(() => props.agent || "");
 const streamOptions = computed(() => streams.value.map((s) => ({ value: s, label: raw(s) })));
 // Traces a day on the selected stream at the job's filter, as the job form estimates it.
 const { estimate } = useJobSpendEstimate({
@@ -292,6 +315,12 @@ async function testProvider(p: Provider) {
   }
 }
 
+type TraceStreamItem = {
+  name: string;
+  settings?: { is_llm_stream?: boolean };
+  stats?: { doc_time_max?: number };
+};
+
 async function load() {
   loading.value = true;
   judgeUnpriced.value = false;
@@ -305,13 +334,14 @@ async function load() {
       catalog.scorers.find((s: CatalogScorer) => s.name === name),
     ).filter((s): s is CatalogScorer => !!s);
     catalogConfigs.value = catalog.scoreConfigs;
-    streams.value = ((traceStreams as any)?.list ?? [])
-      .filter((s: any) => s?.settings?.is_llm_stream !== false && !s.name.startsWith("_"))
-      .map((s: any) => s.name);
+    const llmStreams = ((traceStreams as { list?: TraceStreamItem[] } | null)?.list ?? []).filter(
+      (s) => s?.settings?.is_llm_stream !== false && isUserStream(s.name),
+    );
+    streams.value = llmStreams.map((s) => s.name);
     selectedStream.value =
       props.stream && streams.value.includes(props.stream)
         ? props.stream
-        : (streams.value[0] ?? "");
+        : await busiestAgentStream(org(), streams.value, lastTrafficByStream(llmStreams));
     provider.value =
       providers.find((p: any) => p.isDefault || p.is_default) ?? providers[0] ?? null;
   } finally {

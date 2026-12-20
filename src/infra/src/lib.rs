@@ -18,6 +18,7 @@
 pub mod bloom;
 pub mod cache;
 pub mod client;
+pub mod cloud_auth;
 pub mod cluster;
 pub mod coordinator;
 pub mod db;
@@ -26,6 +27,7 @@ pub mod errors;
 pub mod file_list;
 pub mod idempotency;
 pub mod local_lock;
+pub mod mcp_oauth;
 pub mod org_lifecycle;
 pub mod outbound_http;
 pub mod pipeline;

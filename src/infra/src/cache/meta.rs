@@ -19,7 +19,6 @@ use serde::{Deserialize, Serialize};
 pub struct ResultCacheMeta {
     pub start_time: i64,
     pub end_time: i64,
-    pub is_aggregate: bool,
     pub is_descending: bool,
 }
 
@@ -32,12 +31,10 @@ mod tests {
         let m = ResultCacheMeta {
             start_time: 1000,
             end_time: 2000,
-            is_aggregate: true,
             is_descending: false,
         };
         assert_eq!(m.start_time, 1000);
         assert_eq!(m.end_time, 2000);
-        assert!(m.is_aggregate);
         assert!(!m.is_descending);
     }
 
@@ -46,7 +43,6 @@ mod tests {
         let m = ResultCacheMeta {
             start_time: 10,
             end_time: 20,
-            is_aggregate: false,
             is_descending: true,
         };
         let c = m.clone();
@@ -58,7 +54,6 @@ mod tests {
         let a = ResultCacheMeta {
             start_time: 0,
             end_time: 0,
-            is_aggregate: false,
             is_descending: false,
         };
         let b = a.clone();

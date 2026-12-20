@@ -15,7 +15,7 @@
 
 // Validation schema for the New Dataset dialog (DatasetsPage.vue). Same
 // useOForm + co-located Zod pattern as ScoreConfigDialog / QueuesPage: every
-// field is a name-bound OForm* input, so no setFieldValue bridge is needed.
+// field is a name-bound OForm* input.
 
 import { z } from "zod";
 
@@ -26,6 +26,8 @@ export type DatasetForm = {
   name: string;
   description: string;
   tags: string[];
+  /** The CSV to import; null outside the Import Dataset flow. */
+  file: File | null;
 };
 
 /** A blank form. Always pass these to `form.reset(...)` when opening in CREATE
@@ -35,12 +37,17 @@ export const datasetFormDefaults = (): DatasetForm => ({
   name: "",
   description: "",
   tags: [],
+  file: null,
 });
 
-/** i18n-driven Zod schema. `t` keeps validation messages localized. */
-export const makeDatasetFormSchema = (t: (_key: string) => string) =>
+/** i18n-driven Zod schema. `t` keeps validation messages localized; `importing`
+ *  is read at validation time, since one form serves create, edit and import. */
+export const makeDatasetFormSchema = (t: (_key: string) => string, importing: () => boolean) =>
   z.object({
     name: z.string().trim().min(1, t("aiObservability.datasets.create.errors.name")),
     description: z.string(),
     tags: z.array(z.string()),
+    file: z
+      .custom<File | null>()
+      .refine((file) => !importing() || !!file, t("aiObservability.datasets.import.errors.file")),
   });

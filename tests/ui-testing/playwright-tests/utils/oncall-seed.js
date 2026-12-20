@@ -232,7 +232,7 @@ async function isOnCallAvailable(page) {
 // -------------------------------------------------------------------- teams
 
 /**
- * Create a team.
+ * Create a team; it needs a member, so `members` defaults to the signed-in root user.
  *
  * A new team is auto-staffed with a `source: "default"` rotation covering the
  * whole roster weekly, so `GET /schedule` does NOT return null afterwards.
@@ -240,8 +240,10 @@ async function isOnCallAvailable(page) {
  *
  * @returns {Promise<{id: string, name: string}>}
  */
-async function createTeam(page, { name, timezone = 'UTC', description = null } = {}) {
-  const payload = { name, timezone, description };
+async function createTeam(page, {
+  name, timezone = 'UTC', description = null, members = [process.env.ZO_ROOT_USER_EMAIL],
+} = {}) {
+  const payload = { name, timezone, description, members };
   const res = await api(page, 'post', `${baseUrl()}/api/${orgId()}/oncall/teams`, payload);
   const body = await must(res, `On-call team create "${name}"`, payload);
   const id = body?.id ?? body?.data?.id;
@@ -479,7 +481,7 @@ function rungEscalatingToTeam(priority, rotationId, { channels = ['email'] } = {
  *
  * `l0` is deliberately omitted unless a caller passes it: absent means
  * unchanged, and sending it on an ordinary rung edit would silently
- * un-configure the AI-SRE gate.
+ * un-configure the investigation gate.
  */
 async function setTeamPolicy(page, teamId, {
   rungs,
@@ -737,6 +739,8 @@ async function createPagingAlert(page, {
   frequencyMinutes = 1,
   periodMinutes = 10,
   folder = 'default',
+  enabled = true,
+  runbookUrl = undefined,
 } = {}) {
   const payload = {
     name,
@@ -773,9 +777,10 @@ async function createPagingAlert(page, {
     destinations,
     context_attributes: {},
     row_template: '',
-    enabled: true,
+    enabled,
   };
   if (teamId) payload.oncall_team = teamId;
+  if (runbookUrl) payload.runbook_url = runbookUrl;
   // An alert with no priority opens its page at the server's default, not P1, so a
   // severity-specific assertion has to name one or it silently tests another rung.
   if (priority !== undefined) payload.priority = priority;
@@ -1026,6 +1031,15 @@ async function deleteOnCallFixturesByPrefix(page, prefix) {
   } catch { /* best effort */ }
 
   for (const teamId of doomedTeamIds) {
+    // A team still holding an open page refuses the delete, so close its pages first.
+    try {
+      for (const record of await listResponses(page, { teamId })) {
+        await page.request.post(
+          `${base}/api/${org}/oncall/responses/${encodeURIComponent(record.id)}/resolve`,
+          { headers, data: {} },
+        );
+      }
+    } catch { /* best effort */ }
     await tryDelete(`${base}/api/${org}/oncall/teams/${encodeURIComponent(teamId)}`);
   }
 

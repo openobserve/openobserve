@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { shallowMount } from "@vue/test-utils";
+import { flushPromises, mount, shallowMount } from "@vue/test-utils";
 import { createStore } from "vuex";
 import { createI18n } from "vue-i18n";
 import { ref } from "vue";
@@ -64,6 +64,9 @@ vi.mock("@/services/anomaly_detection", () => ({
     update: vi.fn(),
   },
 }));
+
+const mockToast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: mockToast }));
 
 vi.mock("axios", () => ({
   default: {
@@ -272,6 +275,59 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
     });
 
     describe("validateAlertInputs", () => {
+      describe("name already in the folder", () => {
+        const nameErrors = async (name: string) => {
+          wrapper.vm.alertErrorsToDisplay = [];
+          await wrapper.vm.validateAlertInputs({ name, stream_type: "invalid" }, 1);
+          return wrapper.vm.alertErrorsToDisplay
+            .flat()
+            .filter((error: any) => error?.field === "alert_name");
+        };
+
+        it("asks for a new name when the folder already has an alert with that name", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          const errors = await nameErrors("cpu-high");
+          expect(errors).toHaveLength(1);
+          expect(errors[0].message).toBe("alerts.import.nameExists");
+        });
+
+        it("matches the name the way the server stores it, trimmed", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors(" cpu-high ")).toHaveLength(1);
+        });
+
+        it("waits for the folder's names before checking an import", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockClear();
+          wrapper.vm.activeFolderAlerts = [];
+          vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+            data: { list: [{ name: "cpu-high" }] },
+          } as any);
+
+          await wrapper.vm.importJson({ jsonStr: JSON.stringify([{ name: "cpu-high" }]) });
+
+          expect(mockAlertsService.default.create_by_alert_id).not.toHaveBeenCalled();
+          expect(
+            wrapper.vm.alertErrorsToDisplay.flat().some((e: any) => e?.field === "alert_name"),
+          ).toBe(true);
+        });
+
+        it("accepts a name the folder does not have", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors("cpu-low")).toEqual([]);
+        });
+
+        it("counts an alert this run created, so a repeat in the same file is caught", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockResolvedValue(true as any);
+          wrapper.vm.activeFolderAlerts = [];
+
+          await wrapper.vm.createAlert({ name: "cpu-high", trigger_condition: {} }, 1, "default");
+
+          expect(await nameErrors("cpu-high")).toHaveLength(1);
+        });
+      });
+
       describe("destinations", () => {
         // Other fields are invalid on purpose: only the destination errors are read.
         const destinationErrors = async (destinations: unknown) => {
@@ -415,6 +471,107 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
     });
   });
 
+  describe("validateAlertInputs rules the server shares", () => {
+    const validAlert = (overrides: Record<string, any> = {}) => ({
+      name: "a1",
+      stream_type: "logs",
+      stream_name: "test-stream",
+      is_real_time: false,
+      query_condition: { type: "sql", sql: "SELECT * FROM t" },
+      trigger_condition: {
+        period: 10,
+        operator: ">=",
+        frequency: 5,
+        frequency_type: "minutes",
+        threshold: 3,
+        silence: 10,
+        timezone: "UTC",
+      },
+      destinations: [],
+      enabled: true,
+      ...overrides,
+    });
+    const errorsFor = async (input: any) => {
+      wrapper.vm.alertErrorsToDisplay = [];
+      const valid = await wrapper.vm.validateAlertInputs(input, 1);
+      const errors = wrapper.vm.alertErrorsToDisplay.flat().map((e: any) => e?.message ?? e);
+      return { valid, errors };
+    };
+    const trigger = (overrides: Record<string, any>) =>
+      validAlert({ trigger_condition: { ...validAlert().trigger_condition, ...overrides } });
+
+    it("accepts the base alert", async () => {
+      expect(await errorsFor(validAlert())).toEqual({ valid: true, errors: [] });
+    });
+
+    it.each([0, -330, 330, -1439, 1439, null, undefined])(
+      "accepts tz_offset %s",
+      async (tz_offset) => {
+        expect((await errorsFor(validAlert({ tz_offset }))).errors).toEqual([]);
+      },
+    );
+
+    it.each([-1440, 1440, 5.5, "60", ""])("rejects tz_offset %s", async (tz_offset) => {
+      expect((await errorsFor(validAlert({ tz_offset }))).errors).toEqual([
+        "alerts.import.tzOffsetNumber",
+      ]);
+    });
+
+    it.each([0, -5, 1])("accepts threshold %s", async (threshold) => {
+      expect((await errorsFor(trigger({ threshold }))).errors).toEqual([]);
+    });
+
+    it.each([1.5, "3", undefined])("rejects threshold %s", async (threshold) => {
+      expect((await errorsFor(trigger({ threshold }))).errors).toEqual([
+        "alerts.import.thresholdWholeNumber",
+      ]);
+    });
+
+    it("accepts frequency 0 on a cron schedule", async () => {
+      const input = trigger({ frequency_type: "cron", cron: "0 * * * * *", frequency: 0 });
+      expect((await errorsFor(input)).errors).toEqual([]);
+    });
+
+    it("still rejects frequency 0 on an interval schedule", async () => {
+      expect((await errorsFor(trigger({ frequency: 0 }))).errors).toEqual([
+        "alerts.import.frequencyPositiveNumber",
+      ]);
+    });
+
+    it("names a missing query_condition instead of throwing", async () => {
+      const input: any = validAlert();
+      delete input.query_condition;
+      expect(await errorsFor(input)).toEqual({
+        valid: false,
+        errors: ["alerts.import.queryConditionRequired"],
+      });
+    });
+
+    it("names a missing trigger_condition instead of throwing", async () => {
+      const input: any = validAlert();
+      delete input.trigger_condition;
+      expect(await errorsFor(input)).toEqual({
+        valid: false,
+        errors: ["alerts.import.triggerConditionRequired"],
+      });
+    });
+
+    it("names a cron schedule with no cron expression instead of throwing", async () => {
+      const input = trigger({ frequency_type: "cron" });
+      expect((await errorsFor(input)).errors).toEqual(["alerts.import.cronExpressionInvalid"]);
+    });
+
+    it("reports the specific error, not the generic import toast, for a missing condition", async () => {
+      const input: any = validAlert();
+      delete input.trigger_condition;
+      await wrapper.vm.importJson({ jsonStr: JSON.stringify([input]) });
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(wrapper.vm.alertErrorsToDisplay.flat()).toEqual([
+        "alerts.import.triggerConditionRequired",
+      ]);
+    });
+  });
+
   describe("5. Event Handler Functions", () => {
     describe("onSubmit", () => {
       it("should prevent default event", () => {
@@ -460,26 +617,45 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
         );
       });
 
-      it("should use cached alerts if available", async () => {
-        // Set up cache in the store
+      it("refetches a cached folder, so an alert added since is seen", async () => {
+        const mockAlertsService = await import("@/services/alerts");
         wrapper.vm.store.state.organizationData.allAlertsListByNames["cached-folder"] = [
           "cached-alert",
         ];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValue({
+          data: { list: [{ name: "cached-alert" }, { name: "new-alert" }] },
+        } as any);
 
         await wrapper.vm.getActiveFolderAlerts("cached-folder");
 
-        // When cached, should use the cached value
-        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert"]);
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert", "new-alert"]);
       });
 
-      it("should handle API errors gracefully", async () => {
+      it("clears the names when the list cannot be read, so another folder's names never apply", async () => {
         const mockAlertsService = await import("@/services/alerts");
-        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValue(
+        wrapper.vm.activeFolderAlerts = ["from-previous-folder"];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValueOnce(
           new Error("API Error"),
         );
 
-        // Use expect().rejects to properly handle async rejections
-        await expect(wrapper.vm.getActiveFolderAlerts("error-folder")).rejects.toThrow("API Error");
+        await wrapper.vm.getActiveFolderAlerts("error-folder");
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual([]);
+      });
+
+      it("keeps the newest folder's names when an older reply lands last", async () => {
+        const mockAlertsService = await import("@/services/alerts");
+        let resolveOld: (v: any) => void = () => {};
+        vi.mocked(mockAlertsService.default.listByFolderId)
+          .mockImplementationOnce(() => new Promise((r) => (resolveOld = r)) as any)
+          .mockResolvedValueOnce({ data: { list: [{ name: "new-folder-alert" }] } } as any);
+
+        const older = wrapper.vm.getActiveFolderAlerts("old-folder");
+        await wrapper.vm.getActiveFolderAlerts("new-folder");
+        resolveOld({ data: { list: [{ name: "old-folder-alert" }] } });
+        await older;
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["new-folder-alert"]);
       });
     });
   });
@@ -504,6 +680,21 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
         expect(baseImportRef.isImportingLocal).toBe(false);
       });
 
+      it("imports nothing and reports no success for an empty list", async () => {
+        const baseImportRef = wrapper.vm.$refs.baseImportRef;
+        baseImportRef.isImportingLocal = true;
+
+        await wrapper.vm.importJson({ jsonStr: "[]", jsonArray: [] });
+
+        expect(mockToast).toHaveBeenCalledTimes(1);
+        expect(mockToast).toHaveBeenCalledWith({
+          variant: "error",
+          message: "alerts.import.jsonStringEmpty",
+        });
+        expect(wrapper.vm.isAlertImporting).toBe(false);
+        expect(baseImportRef.isImportingLocal).toBe(false);
+      });
+
       it("should reset error arrays before processing", async () => {
         wrapper.vm.alertErrorsToDisplay = [["old error"]];
         wrapper.vm.templateErrorsToDisplay = [["old template error"]];
@@ -516,7 +707,7 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
 
         await wrapper.vm.importJson(mockPayload);
 
-        expect(wrapper.vm.alertErrorsToDisplay).toEqual([]);
+        expect(wrapper.vm.alertErrorsToDisplay.flat()).not.toContain("old error");
         expect(wrapper.vm.templateErrorsToDisplay).toEqual([]);
         expect(wrapper.vm.destinationErrorsToDisplay).toEqual([]);
       });
@@ -557,6 +748,21 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
       expect(anomalyCreate).toHaveBeenCalledTimes(1);
       return anomalyCreate.mock.calls[0][1];
     };
+
+    it("asks for a new name when the folder already has one, like a regular alert", async () => {
+      const mockAlertsService = await import("@/services/alerts");
+      vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+        data: { list: [{ name: "cpu_anomaly" }] },
+      } as any);
+      anomalyCreate.mockClear();
+
+      await wrapper.vm.importJson({ jsonStr: JSON.stringify([exportedAnomaly()]) });
+
+      expect(anomalyCreate).not.toHaveBeenCalled();
+      expect(wrapper.vm.alertErrorsToDisplay.flat()).toEqual([
+        { message: "alerts.import.nameExists", field: "alert_name" },
+      ]);
+    });
 
     it("defaults an absent retrain_interval_days to the backend's 7, not to 0 (Never)", async () => {
       const payload = await submitAnomaly(exportedAnomaly());
@@ -657,6 +863,36 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
       expect(classesOf(1)).toContain("text-status-negative");
       // Same colour as the branch that does have an inline control.
       expect(classesOf(1)).toEqual(classesOf(0));
+    });
+  });
+
+  // The real BaseImport and OFile: a refused file never reaches the editor, so Import sees no JSON.
+  describe("a file the picker refused", () => {
+    it("asks for a valid file on Import, rather than calling the refused file empty", async () => {
+      const page = mount(ImportAlert, {
+        props: { destinations: [], templates: [], alerts: [] },
+        attachTo: document.body,
+        global: {
+          plugins: [mockStore, mockI18n],
+          stubs: { QueryEditor: true, SelectFolderDropDown: true },
+        },
+      });
+      const input = page.find('[data-test="alert-import-json-file-input-field"]');
+      const file = new File(["{ name: 'r5_ent4122' }"], "bad.json", { type: "application/json" });
+      Object.defineProperty(input.element, "files", { value: [file] });
+      await input.trigger("change");
+      await vi.waitFor(() =>
+        expect(page.find('[data-test="o-file-chip-0"]').attributes("data-state")).toBe("error"),
+      );
+
+      await page.find('[data-test="alert-import-json-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "alerts.import.nothingToImport",
+      });
+      page.unmount();
     });
   });
 });

@@ -45,11 +45,11 @@ describe("OTimeCell", () => {
   });
 
   it("tells a relative time in the largest unit it reaches", () => {
-    expect(relative(30_000)).toBe("30 seconds ago");
-    expect(relative(24 * MIN)).toBe("24 minutes ago");
-    expect(relative(3 * 60 * MIN)).toBe("3 hours ago");
-    expect(relative(2 * 24 * 60 * MIN)).toBe("2 days ago");
-    expect(relative(-5 * MIN)).toBe("in 5 minutes");
+    expect(relative(30_000)).toBe("30s ago");
+    expect(relative(24 * MIN)).toBe("24m ago");
+    expect(relative(3 * 60 * MIN)).toBe("3h ago");
+    expect(relative(2 * 24 * 60 * MIN)).toBe("2d ago");
+    expect(relative(-5 * MIN)).toBe("in 5m");
   });
 
   it("speaks the active UI language", () => {
@@ -67,6 +67,11 @@ describe("OTimeCell", () => {
     const w = mountCell({ format: "MMM d, HH:mm" });
     expect(w.find("span").text()).toBe("Oct 21, 09:39");
     expect(w.find(".tip").text()).toBe("2026-10-21 09:39:02");
+  });
+
+  it("tooltipText wraps the full datetime in the caller's sentence", () => {
+    const w = mountCell({ format: "MMM d, HH:mm", tooltipText: (abs: string) => `${abs} by ann` });
+    expect(w.find(".tip").text()).toBe("2026-10-21 09:39:02 by ann");
   });
 
   it("an empty value still shows the empty label with a format", () => {

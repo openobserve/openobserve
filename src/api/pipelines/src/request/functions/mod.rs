@@ -19,13 +19,19 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::meta::function::{FunctionList, TestVRLRequest, Transform};
-use openobserve_api_common::extractors::Headers;
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    function::{FunctionList, TestVRLRequest, Transform},
+};
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
-#[cfg(feature = "enterprise")]
 use openobserve_core::background_access::StreamReadCheck;
+#[cfg(feature = "enterprise")]
+use openobserve_core::{
+    auth::try_check_permissions,
+    authz::unavailable::{list_error_response, require_permission},
+};
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -69,7 +75,7 @@ config::any_of_schema!(UpdateFunctionAnswer, UpdateFunctionVariants);
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a VRL (Vector Remap Language) function", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a VRL (Vector Remap Language) function", "category": "functions"}))
     )
 )]
 pub async fn save_function(
@@ -80,6 +86,10 @@ pub async fn save_function(
     let mut transform = func;
     transform.name = transform.name.trim().to_string();
     transform.function = transform.function.trim().to_string();
+    let change = config::meta::audit::AuditChange::created(
+        config::meta::audit::ObjectType::Function,
+        &transform.name,
+    );
     #[cfg(feature = "enterprise")]
     let saved = {
         let org = org_id.clone();
@@ -92,7 +102,7 @@ pub async fn save_function(
     #[cfg(not(feature = "enterprise"))]
     let saved = openobserve_core::functions::save_function(org_id, transform).await;
     match saved {
-        Ok(resp) => resp,
+        Ok(resp) => change.attach(resp),
         Err(e) => MetaHttpResponse::internal_error(e.to_string()),
     }
 }
@@ -122,6 +132,8 @@ pub async fn save_function(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all functions",
             "category": "functions",
             "summary_fields": ["name", "transType", "streams"]
@@ -148,7 +160,7 @@ pub async fn list_functions(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -187,7 +199,7 @@ pub async fn list_functions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a function", "category": "functions", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a function", "category": "functions", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_function(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -259,7 +271,7 @@ pub async fn delete_function_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             name,
             &org_id,
             &_user_id,
@@ -270,21 +282,24 @@ pub async fn delete_function_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    let mut deleted = Vec::new();
 
     for name in req.ids {
         match openobserve_core::functions::delete_function(&org_id, &name).await {
-            Ok(_) | Err(FunctionDeleteError::NotFound) => {
+            Ok(_) => {
+                deleted.push(name.clone());
                 successful.push(name);
             }
+            Err(FunctionDeleteError::NotFound) => successful.push(name),
             Err(FunctionDeleteError::FunctionInUse(e))
             | Err(FunctionDeleteError::PipelineDependencies(e)) => {
                 log::error!("error in deleting function {org_id}/{name} : {e}");
@@ -294,11 +309,14 @@ pub async fn delete_function_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Function, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// UpdateFunction
@@ -328,7 +346,7 @@ pub async fn delete_function_bulk(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a VRL function", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a VRL function", "category": "functions"}))
     )
 )]
 pub async fn update_function(
@@ -388,7 +406,7 @@ pub async fn update_function(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Check function dependencies", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Check function dependencies", "category": "functions"}))
     )
 )]
 pub async fn list_pipeline_dependencies(
@@ -424,12 +442,13 @@ pub async fn list_pipeline_dependencies(
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"category": "functions"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "functions"})),
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "create"}))
     )
 )]
 pub async fn test_function(
     Path(org_id): Path<String>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
     Json(req_body): Json<TestVRLRequest>,
 ) -> Response {
     let TestVRLRequest {
@@ -437,6 +456,16 @@ pub async fn test_function(
         events,
         trans_type,
     } = req_body;
+    #[cfg(feature = "enterprise")]
+    if let Err(refused) = openobserve_core::background_access::guard_vrl_function(
+        &org_id,
+        &user_email.user_id,
+        &function,
+    )
+    .await
+    {
+        return refused;
+    }
 
     // test_run_function will auto-detect VRL vs JS if trans_type is None
     match openobserve_core::functions::test_run_function(&org_id, function, events, trans_type)
@@ -494,7 +523,7 @@ mod tests {
         }
 
         fn user() -> String {
-            format!("{}@example.com", config::ider::uuid())
+            format!("{}@example.com", config::ider::ksuid())
         }
 
         fn add_table(org: &str, name: &str) -> String {
@@ -598,6 +627,69 @@ mod tests {
             );
             ENRICHMENT_TABLES.remove(&shared);
             ENRICHMENT_TABLES.remove(&own);
+        }
+
+        #[tokio::test]
+        async fn test_run_of_a_denied_enrichment_table_is_refused() {
+            fake_checker();
+            let key = add_table("sf_org4", "sf_test_table");
+            let caller = user();
+            let run = |user_id: String| {
+                test_function(
+                    Path("sf_org4".to_string()),
+                    Headers(UserEmail { user_id }),
+                    Json(TestVRLRequest {
+                        function: vrl("sf_test_table").function,
+                        events: vec![serde_json::json!({"k": "v"})],
+                        trans_type: Some(0),
+                    }),
+                )
+            };
+            let resp = run(caller.clone()).await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                message(resp).await,
+                "Unauthorized Access: no read permission on enrichment_tables/sf_test_table"
+            );
+
+            fake_checker().grant_read(&caller, &table("sf_org4", "sf_test_table"));
+            assert_eq!(run(caller).await.status(), StatusCode::OK);
+            ENRICHMENT_TABLES.remove(&key);
+        }
+
+        #[tokio::test]
+        async fn a_test_run_that_compiles_only_once_suffixed_is_refused() {
+            fake_checker();
+            let key = add_table("sf_org5", "sf_rt_table");
+            let function = format!("{}\n.r = row ==", vrl("sf_rt_table").function);
+            let resp = test_function(
+                Path("sf_org5".to_string()),
+                Headers(UserEmail { user_id: user() }),
+                Json(TestVRLRequest {
+                    function,
+                    events: vec![serde_json::json!({"k": "v"})],
+                    trans_type: Some(0),
+                }),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            ENRICHMENT_TABLES.remove(&key);
+        }
+
+        #[tokio::test]
+        async fn saving_a_skip_vrl_marked_function_checks_it_without_its_marker() {
+            fake_checker();
+            let key = add_table("sf_org6", "sf_skip_table");
+            let mut skip_vrl = vrl("sf_skip_table");
+            skip_vrl.function = format!("#ResultArray#SkipVRL#{}", skip_vrl.function);
+            let resp = save_function(
+                Path("sf_org6".to_string()),
+                Headers(UserEmail { user_id: user() }),
+                Json(skip_vrl),
+            )
+            .await;
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+            ENRICHMENT_TABLES.remove(&key);
         }
 
         #[tokio::test]

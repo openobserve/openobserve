@@ -41,6 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <SelectFolderDropdown
         v-if="showFolderSelection"
         :active-folder-id="selectedFolder.value"
+        :loading="foldersLoading"
         @folder-selected="selectedFolder = $event"
       />
       <span>&nbsp;</span>
@@ -49,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { defineComponent, ref } from "vue";
+import { defineComponent, onBeforeUnmount, ref, watch } from "vue";
 import dashboardService from "../../services/dashboards";
 import analytics from "@/services/product_analytics";
 import { useI18nTyped, raw } from "@/types/i18n";
@@ -57,7 +58,7 @@ import { useStore } from "vuex";
 import { getImageURL } from "../../utils/zincutils";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
 import SelectFolderDropdown from "./SelectFolderDropdown.vue";
-import { getAllDashboards } from "@/utils/commons";
+import { getAllDashboards, getFoldersList } from "@/utils/commons";
 import useNotifications from "@/composables/useNotifications";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
@@ -92,13 +93,34 @@ export default defineComponent({
     const addDashboardSchema = makeAddDashboardSchema(t);
     const { showPositiveNotification, showErrorNotification } = useNotifications();
 
-    const activeFolder: any = store.state.organizationData.folders.find(
-      (item: any) => item.folderId === props.activeFolderId,
+    // A pseudo-folder such as Favorites holds no dashboards, so creating from one lands in default.
+    const resolveFolder = () => {
+      const folders: { folderId: string; name: string }[] = store.state.organizationData.folders;
+      const folder =
+        folders.find((item) => item.folderId === props.activeFolderId) ??
+        folders.find((item) => item.folderId === "default");
+      return { label: folder?.name, value: folder?.folderId ?? "default" };
+    };
+    const selectedFolder = ref(resolveFolder());
+    // Opened before the folder list loads, the dialog follows the page's folder while its selection is still the one it followed.
+    let autoFolder = selectedFolder.value.value;
+    const followPageFolder = () => {
+      if (selectedFolder.value.value !== autoFolder) return;
+      selectedFolder.value = resolveFolder();
+      autoFolder = selectedFolder.value.value;
+    };
+    watch(
+      [() => props.activeFolderId, () => store.state.organizationData.folders],
+      followPageFolder,
     );
-    const selectedFolder = ref({
-      label: activeFolder?.name,
-      value: activeFolder?.folderId,
-    });
+    // Save waits for a folder list still on its way; if it fails, the folder shown is the one used.
+    const foldersReady = store.state.organizationData.folders.length
+      ? null
+      : getFoldersList(store).catch(() => undefined);
+    const foldersLoading = ref(!!foldersReady);
+    foldersReady?.finally(() => (foldersLoading.value = false));
+    let closed = false;
+    onBeforeUnmount(() => (closed = true));
 
     //generate random integer number for dashboard Id
     function getRandInteger() {
@@ -146,18 +168,25 @@ export default defineComponent({
       };
 
       try {
+        if (foldersReady) {
+          await foldersReady;
+          // Closing the dialog while it waited cancels the save.
+          if (closed) return;
+          followPageFolder();
+        }
+        const folderId = selectedFolder.value.value;
         const res = await dashboardService.create(
           store.state.selectedOrganization.identifier,
           baseObj,
-          selectedFolder.value.value ?? "default",
+          folderId,
         );
         analytics.track("dashboard_created");
 
         const data = convertDashboardSchemaVersion(res?.data["v" + res?.data?.version]);
 
         //update store
-        await getAllDashboards(store, selectedFolder.value.value, true);
-        emit("updated", data.dashboardId, selectedFolder.value.value);
+        await getAllDashboards(store, folderId, true);
+        emit("updated", data.dashboardId, folderId);
 
         showPositiveNotification(t("dashboard.addDashboardPage.addedSuccessfully"));
       } catch (err: any) {
@@ -178,6 +207,7 @@ export default defineComponent({
       isValidIdentifier,
       getImageURL,
       selectedFolder,
+      foldersLoading,
       onSubmit,
       // Submit through the form so the Zod schema gates it (validate() does not
       // run a form-level schema). Used by external callers / tests.

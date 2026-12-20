@@ -292,7 +292,7 @@ describe("IngestionTokens — analytics", () => {
 const OTableRowsStub = {
   name: "OTable",
   props: ["data", "rowActions"],
-  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
+  template: `<div><div v-for="row in data" :key="row.name" :data-test="'row-' + row.name"><slot name="cell-name" :row="row" /><slot name="cell-token" :row="row" /><slot name="cell-splunk_token" :row="row" /><template v-for="action in rowActions" :key="action.id"><i v-if="!action.visible || action.visible(row)" :data-test="action.dataTest(row)" /></template></div></div>`,
 };
 
 function mountRows(rows: Record<string, unknown>[], table: unknown = OTableRowsStub) {
@@ -413,6 +413,31 @@ describe("IngestionTokens — system tokens", () => {
     wrapper.unmount();
   });
 
+  it("masks both credential columns and gives each its own eye", async () => {
+    const row = { ...USER, splunk_token: "7b3d9f2c-4a11-4e55-9c8b-2f6a01c34d90" };
+    const wrapper = mountRows([row]);
+    await flushPromises();
+    const text = rowOf(wrapper, row.name).text();
+    expect(text).toContain("Basic ••••••••••••");
+    expect(text).not.toContain(btoa(`${row.name}:${row.token}`));
+    expect(text).not.toContain(row.splunk_token);
+    expect(rowOf(wrapper, row.name).findAll('[data-test="o-code-cell-reveal"]')).toHaveLength(2);
+    wrapper.unmount();
+  });
+
+  it("re-masks a revealed credential when a refresh returns the same value", async () => {
+    const row = { ...USER, splunk_token: "7b3d9f2c-4a11-4e55-9c8b-2f6a01c34d90" };
+    const wrapper = mountRows([row]);
+    await flushPromises();
+    const rowEl = () => rowOf(wrapper, row.name);
+    await rowEl().findAll('[data-test="o-code-cell-reveal"]')[1].trigger("click");
+    expect(rowEl().text()).toContain(row.splunk_token);
+    await (wrapper.vm as any).refreshTokens();
+    await flushPromises();
+    expect(rowEl().text()).not.toContain(row.splunk_token);
+    wrapper.unmount();
+  });
+
   it("publishes no _o2_ token to the snippet picker after a token is disabled", async () => {
     vi.mocked(organizationsService.enable_disable_org_ingestion_token).mockResolvedValue({
       data: {},
@@ -458,6 +483,63 @@ describe("IngestionTokens — column budget", () => {
 
     expect(table.allowHorizontalScroll).toBe(false);
     expect(wrapper.find('[data-test="o2-table-th-created_by"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe("IngestionTokens — description column (#12950)", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    queryClient.clear();
+  });
+
+  it("shows a Description column with each token's description", async () => {
+    const wrapper = mountRows(
+      [
+        {
+          name: "ci-collector",
+          token: "o2oi_ci",
+          description: "Token for the CI collector",
+          enabled: true,
+          created_by: "admin@demo-org",
+        },
+      ],
+      false,
+    );
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="o2-table-th-description"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="o2-table-th-description"]').text()).toContain("Description");
+    expect(wrapper.find('[data-test="ingestion-token-ci-collector-description"]').text()).toBe(
+      "Token for the CI collector",
+    );
+    wrapper.unmount();
+  });
+
+  it("shows a dash when a token has no description", async () => {
+    const wrapper = mountRows(
+      [
+        {
+          name: "no-desc",
+          token: "o2oi_nd",
+          description: "",
+          enabled: true,
+          created_by: "admin@demo-org",
+        },
+      ],
+      false,
+    );
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="ingestion-token-no-desc-description"]').text()).toBe("—");
+    wrapper.unmount();
+  });
+
+  it("places Description right after Name", async () => {
+    const wrapper = mountRows([], false);
+    await flushPromises();
+    const ids = ((wrapper.vm as any).columns as { id: string }[]).map((c) => c.id);
+    expect(ids.indexOf("description")).toBe(ids.indexOf("name") + 1);
     wrapper.unmount();
   });
 });

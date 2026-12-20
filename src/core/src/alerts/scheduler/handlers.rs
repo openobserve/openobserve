@@ -21,6 +21,7 @@ use config::{
     get_config, ider,
     meta::{
         alerts::{TriggerCondition, cron_fires_between, level::DeliveryDecision, next_cron_after},
+        audit::ObjectType,
         dashboards::reports::{ReportFrequency, ReportFrequencyType},
         pipeline::components::{DerivedStream, NodeData, PipelineSource},
         self_reporting::{
@@ -28,12 +29,12 @@ use config::{
             usage::{RunOutcome, TriggerData, TriggerDataType},
         },
         stream::{StreamParams, StreamType},
-        triggers::ScheduledTriggerData,
+        triggers::{ScheduledTriggerData, WindowLedger},
     },
     utils::{
         json,
         rand::get_rand_num_within,
-        time::{hour_micros, now_micros, second_micros},
+        time::{now_micros, second_micros},
     },
 };
 use cron::Schedule;
@@ -41,13 +42,9 @@ use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     scheduler::get_scheduler_max_retries,
 };
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::recommendations::service::QueryRecommendationService;
 use proto::cluster_rpc;
 use usage_reporting::publish_triggers_usage;
 
-#[cfg(feature = "enterprise")]
-use crate::alerts::scheduler::query_optimization_recommendation::QueryOptimizerContext;
 #[cfg(feature = "cloud")]
 use crate::organization::is_org_in_free_trial_period;
 use crate::{
@@ -275,7 +272,7 @@ async fn persist_alert_run_state_deferred(
                 episode
                     .episode_id
                     .clone()
-                    .unwrap_or_else(config::ider::uuid)
+                    .unwrap_or_else(config::ider::ksuid)
             });
         config::meta::alerts::recovery::hold_firing_cycle(prev.as_ref(), state);
         closed
@@ -458,44 +455,46 @@ fn closes_single_row_cycle(query: &config::meta::alerts::QueryCondition) -> bool
     !query.multi_alert_enabled()
 }
 
-/// The cycle a single-row clear closes, and whether that close resolves a delivered episode. [pure]
+/// The cycle a single-row clear closes, and whether that close resolves a delivered episode.
+/// A run that returned rows still fires even when it matched no level, so it closes nothing. [pure]
 fn single_row_close(
     prev: Option<&config::meta::alerts::state::AlertState>,
+    fired: bool,
     level: Option<config::meta::alerts::level::AlertLevel>,
     keep_firing_for_secs: i64,
     now: i64,
 ) -> Option<(config::meta::alerts::recovery::FiringCycleClose, bool)> {
+    if fired {
+        return None;
+    }
     let close =
         config::meta::alerts::recovery::single_row_clear(prev, level, keep_firing_for_secs, now)?;
     Some((close, prev.is_some_and(|p| p.episode_id.is_some())))
 }
 
-/// Ends the single-row firing cycle a clear run closes; true when it resolved a delivered episode.
+/// Ends the single-row firing cycle a clear run closes: the cycle's start, and whether the close
+/// resolved a delivered episode.
 async fn close_single_row_cycle(
     alert: &config::meta::alerts::alert::Alert,
+    fired: bool,
     level: Option<config::meta::alerts::level::AlertLevel>,
     now: i64,
-) -> bool {
+) -> Option<(i64, bool)> {
     use config::meta::alerts::state::ROLLUP_GROUP_KEY;
 
     if !closes_single_row_cycle(&alert.query_condition) {
-        return false;
+        return None;
     }
-    let Some(alert_id) = alert.id.as_ref().map(|id| id.to_string()) else {
-        return false;
-    };
+    let alert_id = alert.id.as_ref()?.to_string();
     let prev = match infra::table::alert_states::get(&alert_id, ROLLUP_GROUP_KEY).await {
         Ok(prev) => prev,
         Err(e) => {
             log::warn!("[SCHEDULER] could not read alert state for {alert_id}: {e}");
-            return false;
+            return None;
         }
     };
-    let Some((close, ends_episode)) =
-        single_row_close(prev.as_ref(), level, alert.keep_firing_for, now)
-    else {
-        return false;
-    };
+    let (close, ends_episode) =
+        single_row_close(prev.as_ref(), fired, level, alert.keep_firing_for, now)?;
     crate::alerts::lifecycle::on_cleared(
         &alert.org_id,
         &alert_id,
@@ -505,7 +504,7 @@ async fn close_single_row_cycle(
         crate::alerts::lifecycle::ClearKind::Recovered,
     )
     .await;
-    ends_episode
+    Some((close.firing_started_at, ends_episode))
 }
 
 /// Every state row this alert currently tracks, keyed by `group_key` — the
@@ -836,7 +835,7 @@ async fn dispatch_per_group(
             states
                 .get(&item.group_key)
                 .and_then(|state| state.episode_id.clone())
-                .unwrap_or_else(config::ider::uuid)
+                .unwrap_or_else(config::ider::ksuid)
         });
         // The group's OWN row, level and value — never the worst group's
         // (MN-3). One send per group is what makes host-a and host-b page
@@ -1002,6 +1001,11 @@ pub async fn handle_triggers(
     trace_id: &str,
     trigger: db::scheduler::Trigger,
 ) -> Result<(), anyhow::Error> {
+    let ctx = config::meta::audit::AuditCtx::job(trigger.module.to_string(), trace_id);
+    config::meta::audit::audit_ctx::scope(ctx, run_trigger(trace_id, trigger)).await
+}
+
+async fn run_trigger(trace_id: &str, trigger: db::scheduler::Trigger) -> Result<(), anyhow::Error> {
     // Parked, not fired: a blocked org sends nothing, and a resurrect still finds the trigger.
     if crate::db::org_status::is_blocked(&trigger.org)
         && park_while_blocked(trace_id, &trigger).await?
@@ -1022,7 +1026,8 @@ pub async fn handle_triggers(
             handle_derived_stream_triggers(trace_id, trigger).await
         }
         db::scheduler::TriggerModule::QueryRecommendations => {
-            handle_query_recommendations_triggers(trace_id, trigger).await
+            infra::scheduler::delete(&trigger.org, trigger.module, &trigger.module_key).await?;
+            Ok(())
         }
         db::scheduler::TriggerModule::Backfill => handle_backfill_triggers(trace_id, trigger).await,
         db::scheduler::TriggerModule::AnomalyDetection => {
@@ -1044,7 +1049,44 @@ pub async fn handle_triggers(
             handle_oncall_slack_sync_triggers(trigger).await
         }
         db::scheduler::TriggerModule::AutoObserve => handle_autoobserve_triggers(trigger).await,
+        db::scheduler::TriggerModule::TelemetryAdvisor => {
+            super::telemetry_advisor::handle_triggers(trace_id, trigger).await
+        }
     }
+}
+
+/// The change row of a scheduler pausing what it runs.
+#[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+fn record_pause(org_id: &str, object_type: ObjectType, object_id: &str, reason: &str) {
+    #[cfg(feature = "enterprise")]
+    audit::record_change(audit::Change {
+        reason: Some(reason.to_string()),
+        ..audit::Change::new(
+            org_id,
+            object_type,
+            object_id,
+            config::meta::audit::ChangeAction::Pause,
+        )
+    });
+}
+
+async fn pause_alert(
+    org: &str,
+    alert_id: &str,
+    mut alert: config::meta::alerts::alert::Alert,
+    reason: &str,
+) -> Result<(), anyhow::Error> {
+    alert.enabled = false;
+    set_without_updating_trigger(org, alert).await?;
+    record_pause(org, ObjectType::Alert, alert_id, reason);
+    Ok(())
+}
+
+#[cfg_attr(not(feature = "cloud"), allow(dead_code))]
+async fn pause_pipeline(org: &str, pipeline_id: &str, reason: &str) -> Result<(), anyhow::Error> {
+    crate::pipeline::enable_pipeline(org, pipeline_id, false, false).await?;
+    record_pause(org, ObjectType::Pipeline, pipeline_id, reason);
+    Ok(())
 }
 
 /// Runs one Slack sync pass of the page; the pass ends its own row (C11).
@@ -1358,6 +1400,12 @@ async fn pause_if_nested(
         child.child_alert_id
     );
     crate::alerts::composite::set_composite_enabled(&definition.org, &definition.id, false).await?;
+    record_pause(
+        &definition.org,
+        ObjectType::CompositeAlert,
+        &definition.id,
+        "references another composite, which can no longer run",
+    );
     Ok(true)
 }
 
@@ -1833,6 +1881,8 @@ async fn handle_composite_alert_trigger(
         start_time: now,
         end_time: now,
         next_run_at: trigger.next_run_at,
+        #[cfg(feature = "enterprise")]
+        siem: composite_history_siem(&definition.definition),
         ..Default::default()
     });
 
@@ -1917,6 +1967,7 @@ fn composite_downtime(
         &definition.id,
         &definition.folder_id,
         &dims,
+        &tags,
         now,
     )
 }
@@ -1941,6 +1992,16 @@ fn composite_suppressed_by<'a>(
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
+}
+
+/// A marked composite's run rows carry the SIEM flag, so alert history hides them like a
+/// detection's.
+#[cfg(feature = "enterprise")]
+fn composite_history_siem(
+    definition: &infra::table::entity::alert_composites::Model,
+) -> Option<bool> {
+    infra::table::alert_composites::marks_siem(definition.context_attributes.as_ref())
+        .then_some(true)
 }
 
 /// Why a composite's send, or its incident's notification, left a destination unnotified.
@@ -2434,20 +2495,6 @@ fn skipped_cron_timestamps(
     Some((skipped, next.timestamp_micros()))
 }
 
-/// Returns maximum considerable delay in microseconds - minimum of 1 hour or 20% of the frequency.
-fn _get_max_considerable_delay(frequency: i64) -> i64 {
-    // Calculate the maximum delay that can be considered for the alert evaluation.
-    // If the delay is more than this, the alert will be skipped.
-    // The maximum delay is the lowest of 1 hour or 20% of the frequency.
-    // E.g. if the frequency is 5 mins, the maximum delay is 1 min.
-    let frequency = second_micros(frequency);
-    let max_delay = hour_micros(1);
-    // limit.alert_considerable_delay is in percentage, convert into float
-    let considerable_delay = get_config().limit.alert_considerable_delay as f64 * 0.01;
-    let max_considerable_delay = (frequency as f64 * considerable_delay) as i64;
-    std::cmp::min(max_delay, max_considerable_delay)
-}
-
 /// Merge this attempt's successful destinations into the retry ledger
 /// (templates-v2 §6.1).
 ///
@@ -2916,7 +2963,7 @@ async fn downtime_decision_in(
         active_in(
             cached,
             TargetModule::Alerts,
-            &item(&alert_id, folder_id, dims, &[]),
+            &item(&alert_id, folder_id, dims, &alert.tags),
             now,
         )
     })
@@ -2934,13 +2981,14 @@ pub(crate) async fn downtime_decision_except(
         return None;
     }
     let alert_id = alert.id.as_ref()?.to_string();
-    let identity = downtime_identity(alert, &[]).await;
+    let identity = definition_identity(alert).await;
     muted_in_every_group(&identity, |dims| {
         crate::alerts::downtimes::active_for_alert_except(
             &alert.org_id,
             &alert_id,
             folder_id,
             dims,
+            &alert.tags,
             now,
             except,
         )
@@ -2957,6 +3005,22 @@ async fn downtime_identity(
         Some(slo_id) => vec![slo_dimensions(&alert.org_id, slo_id).await],
         None => downtime_identities(alert, rows).await,
     }
+}
+
+/// [downtime_identity] with no rows: the stored definition alone, so no service-discovery search.
+#[cfg(feature = "enterprise")]
+async fn definition_identity(
+    alert: &config::meta::alerts::alert::Alert,
+) -> Vec<HashMap<String, String>> {
+    if let Some(slo_id) = identity_slo(alert) {
+        return vec![slo_dimensions(&alert.org_id, slo_id).await];
+    }
+    let semantic_groups =
+        crate::db::system_settings::get_semantic_field_groups(&alert.org_id).await;
+    identities_by_key(alert, &[], &semantic_groups)
+        .into_iter()
+        .map(|(_, dims)| dims)
+        .collect()
 }
 
 /// Every group's downtimes merged when each group has one; else `dispatch_per_group` decides.
@@ -3109,6 +3173,7 @@ pub(crate) async fn group_downtimes(
                 &alert_id,
                 folder_id,
                 &dims,
+                &alert.tags,
                 multi.then_some(key.as_str()),
                 now,
             )
@@ -3146,6 +3211,7 @@ async fn unmuted_identity(
             &alert_id,
             folder_id,
             dims,
+            &alert.tags,
             multi.then_some(key.as_str()),
             now,
         )
@@ -3255,6 +3321,7 @@ pub(crate) async fn correlate_muted_incident(
 }
 
 /// A repeat still correlates, or a continuous firing lets its incident go stale and auto-resolve.
+/// Returns the cases it touched: a withheld firing still brings new entities to them.
 #[cfg(feature = "enterprise")]
 async fn correlate_repeated_incident(
     trace_id: &str,
@@ -3264,16 +3331,16 @@ async fn correlate_repeated_incident(
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     actual_value: Option<f64>,
     history_before: Option<i64>,
-) {
+) -> Vec<crate::alerts::incidents::CaseOutcome> {
     let Some(first_row) = rows.first() else {
-        return;
+        return Vec::new();
     };
     let incidents_enabled = crate::alerts::incidents::incidents_enabled();
     if !correlates_repeated_firing(alert.creates_incident, incidents_enabled) {
-        return;
+        return Vec::new();
     }
     // Correlation itself stays silent on a repeat and only notifies a new or escalated incident.
-    if let Err(e) = crate::alerts::incidents::correlate_alert_to_incident(
+    match crate::alerts::incidents::correlate_alert_to_incident(
         alert,
         first_row,
         rows,
@@ -3285,16 +3352,20 @@ async fn correlate_repeated_incident(
     )
     .await
     {
-        log::error!(
-            "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
-            alert.org_id,
-            alert.name
-        );
+        Ok(correlated) => correlated.map(|c| c.cases).unwrap_or_default(),
+        Err(e) => {
+            log::error!(
+                "[SCHEDULER trace_id {trace_id}] repeat incident correlation failed for {}/{}: {e}",
+                alert.org_id,
+                alert.name
+            );
+            Vec::new()
+        }
     }
 }
 
 /// Whether a matched single-series run is still inside its pending period.
-fn holds_pending(
+pub(crate) fn holds_pending(
     alert: &config::meta::alerts::alert::Alert,
     last: Option<&config::meta::alerts::state::AlertState>,
     rows: Option<&[config::utils::json::Map<String, config::utils::json::Value>]>,
@@ -3410,7 +3481,7 @@ async fn single_row_ack(
 }
 
 /// D6: only a delivered firing opens the silence, so the run after a downtime delivers.
-fn starts_silence_window(
+pub(crate) fn starts_silence_window(
     condition_matched: bool,
     suppressed_by_downtime: bool,
     silence_minutes: i64,
@@ -3443,7 +3514,7 @@ fn records_delivery_state(alert_level_delivery: bool, delivery: &DeliveryDecisio
 }
 
 /// Whether a single-row firing at `level` repeats what its open recovery episode already sent.
-fn single_row_repeats(
+pub(crate) fn single_row_repeats(
     alert: &config::meta::alerts::alert::Alert,
     level: Option<config::meta::alerts::level::AlertLevel>,
     rollup: Option<&config::meta::alerts::state::AlertState>,
@@ -3688,16 +3759,21 @@ async fn handle_alert_triggers(
     #[cfg(feature = "cloud")]
     {
         if !is_org_in_free_trial_period(&trigger.org).await? {
-            let mut alert = alert;
             log::info!(
                 "pausing alert {} id {} in org {} because free trial expiry",
                 alert.name,
                 trigger.module_key,
                 trigger.org
             );
-            alert.enabled = false;
             // Update the trigger job to the next expected trigger time to check again
-            if let Err(e) = set_without_updating_trigger(&trigger.org, alert).await {
+            let paused = pause_alert(
+                &trigger.org,
+                &trigger.module_key,
+                alert,
+                "free trial expired",
+            )
+            .await;
+            if let Err(e) = paused {
                 log::error!(
                     "[SCHEDULER trace_id {scheduler_trace_id}] Failed to pause alert due to trial expiry: {}/{} : {e}",
                     trigger.org,
@@ -3764,6 +3840,8 @@ async fn handle_alert_triggers(
             last_notified_level: None,
             backfill_job: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
+            written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
             siem: None,
@@ -3976,9 +4054,10 @@ async fn handle_alert_triggers(
             if get_config().limit.pause_alerts_on_retries {
                 // It has been tried the maximum time, just disable the alert
                 // and show the error.
-                let mut alert_curr = get_by_id_db(&trigger.org, alert.id.unwrap()).await?;
-                alert_curr.enabled = false;
-                if let Err(e) = set_without_updating_trigger(&trigger.org, alert_curr).await {
+                let alert_curr = get_by_id_db(&trigger.org, alert.id.unwrap()).await?;
+                let reason = format!("evaluation failed {max_retries} times");
+                let paused = pause_alert(&trigger.org, &trigger.module_key, alert_curr, &reason);
+                if let Err(e) = paused.await {
                     log::error!(
                         "[SCHEDULER trace_id {scheduler_trace_id}] Failed to update alert: {}/{} after trigger: {e}",
                         trigger.org,
@@ -4088,8 +4167,14 @@ async fn handle_alert_triggers(
     );
 
     // The clear hook runs before anything reads downtimes for this clear (§6.3).
-    if matched_level.is_none() && close_single_row_cycle(&alert, eval_level, now).await {
-        trigger_data.clear_delivery();
+    if matched_level.is_none()
+        && let Some((firing_started_at, ends_episode)) =
+            close_single_row_cycle(&alert, trigger_results.data.is_some(), eval_level, now).await
+    {
+        trigger_data_stream.cleared_firing_started_at = Some(firing_started_at);
+        if ends_episode {
+            trigger_data.clear_delivery();
+        }
     }
 
     // Every clear run: on-call pages BEFORE the send, so an undelivered page leaves it open.
@@ -4376,7 +4461,7 @@ async fn handle_alert_triggers(
             && o2_enterprise::enterprise::security::detection::attaches_withheld_firing(&delivery)))
         && let Some(rows) = trigger_results.data.as_deref()
     {
-        correlate_repeated_incident(
+        let cases = correlate_repeated_incident(
             &scheduler_trace_id,
             &alert,
             rows,
@@ -4386,6 +4471,8 @@ async fn handle_alert_triggers(
             siem_history_before,
         )
         .await;
+        // These decisions never deliver, so the branch below cannot dispatch this firing again.
+        crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &cases);
     }
 
     // What this evaluation DELIVERED, not what it decided to: the episode opens on a landed send.
@@ -4409,7 +4496,7 @@ async fn handle_alert_triggers(
         .ok()
         .flatten()
         .and_then(|state| state.episode_id);
-        Some(open.unwrap_or_else(config::ider::uuid))
+        Some(open.unwrap_or_else(config::ider::ksuid))
     } else {
         None
     };
@@ -4420,6 +4507,11 @@ async fn handle_alert_triggers(
         // notification is skipped.
         && delivery.should_deliver()
     {
+        // AutoResolve waits for correlation: a firing that opens an incident links its run to it.
+        #[cfg(feature = "enterprise")]
+        let mut fired_into = crate::autoresolve::triggers::FiredInto::NoIncident;
+        #[cfg(feature = "enterprise")]
+        let mut siem_cases = Vec::new();
         #[cfg(feature = "enterprise")]
         let unmuted_rows = unmuted_group_rows(&alert, &folder_id, &data, now).await;
         #[cfg(feature = "enterprise")]
@@ -4453,6 +4545,16 @@ async fn handle_alert_triggers(
                     // (sent for new incidents/alert types, suppressed for repeats).
                     // The incident owns the resolve too, so the episode records it.
                     episode_incident_id = Some(correlated.outcome.incident_id().to_string());
+                    fired_into = match &correlated.outcome {
+                        config::meta::alerts::incidents::IncidentCorrelationOutcome::NewIncidentCreated {
+                            incident_id,
+                            ..
+                        } => {
+                            crate::autoresolve::triggers::FiredInto::Opened(incident_id.clone())
+                        }
+                        _ => crate::autoresolve::triggers::FiredInto::Joined,
+                    };
+                    siem_cases = correlated.cases;
                     trigger_data_stream.delivery_attempted = Some(correlated.notify_attempted);
                     (true, correlated.notify_error)
                 }
@@ -4476,6 +4578,11 @@ async fn handle_alert_triggers(
         } else {
             (false, None)
         };
+
+        #[cfg(feature = "enterprise")]
+        if !crate::autoresolve::siem_followup::on_siem_fired(&alert, triggered_at, &siem_cases) {
+            crate::autoresolve::triggers::on_alert_fired(&alert, triggered_at, fired_into);
+        }
 
         #[cfg(not(feature = "enterprise"))]
         let incident_handled_notification = false;
@@ -4637,9 +4744,9 @@ async fn handle_alert_triggers(
             // dispatched only here. Skip destinations already handled by the
             // incident path so the same firing cannot page them twice.
             let skip_destinations: &[String] = if incident_handled_notification {
-                &alert.destinations
+                alert.destinations_for_level(eval_level)
             } else {
-                &trigger_data.notified_destinations
+                ledger_for_level(&alert, &trigger_data, eval_level)
             };
             let sent = alert
                 .send_notification(
@@ -4714,8 +4821,12 @@ async fn handle_alert_triggers(
                         // retry must re-evaluate the SAME window so the
                         // re-rendered content matches what the succeeded
                         // destinations already received.
-                        trigger_data.notified_destinations =
-                            merge_ledger(&trigger_data.notified_destinations, &succeeded);
+                        trigger_data.notified_destinations = merge_ledger(
+                            ledger_for_level(&alert, &trigger_data, eval_level),
+                            &succeeded,
+                        );
+                        trigger_data.notified_destinations_level =
+                            eval_level.map(|level| level.to_i32());
                         log::warn!(
                             "[SCHEDULER trace_id {scheduler_trace_id}] Alert {}/{}: {} of {} \
                              destinations failed, retrying only those; ledger now {:?}",
@@ -4984,86 +5095,6 @@ async fn handle_alert_triggers(
     );
     // publish the triggers as stream
     publish_triggers_usage(trigger_data_stream);
-
-    Ok(())
-}
-
-#[cfg(not(feature = "enterprise"))]
-async fn handle_query_recommendations_triggers(
-    _trace_id: &str,
-    _trigger: db::scheduler::Trigger,
-) -> Result<(), anyhow::Error> {
-    Ok(())
-}
-
-#[cfg(feature = "enterprise")]
-async fn handle_query_recommendations_triggers(
-    trace_id: &str,
-    trigger: db::scheduler::Trigger,
-) -> Result<(), anyhow::Error> {
-    use std::{
-        sync::Arc,
-        time::{SystemTime, UNIX_EPOCH},
-    };
-
-    use config::meta::triggers::TriggerStatus;
-
-    let cfg = get_config();
-    let query_recommendation_analysis_interval = cfg.limit.query_recommendation_analysis_interval;
-    let next_run_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("Basic relative time")
-        .as_micros() as i64
-        + query_recommendation_analysis_interval * 1_000_000;
-
-    log::info!("[QUERY_RECOMMENDATIONS] Generating Query Recommendations. trace_id={trace_id}");
-
-    let query_recommendation_service = QueryRecommendationService {
-        ctx: Arc::new(QueryOptimizerContext),
-        query_recommendation_analysis_interval: cfg.limit.query_recommendation_analysis_interval,
-        query_recommendation_duration: cfg.limit.query_recommendation_duration,
-        query_recommendation_top_k: cfg.limit.query_recommendation_top_k,
-    };
-
-    let result = query_recommendation_service
-        .run()
-        .await
-        .inspect_err(|e| {
-            log::error!(
-                "[QUERY_RECOMMENDATIONS] Recommendation service stopped with an error: Error={:?}",
-                e
-            );
-        })
-        .inspect(|_| {
-            log::info!("[QUERY_RECOMMENDATIONS] Recommendation job completed successfully. trace_id={trace_id}");
-        });
-
-    // Always queue the next run, regardless of success or failure
-    let new_trigger = db::scheduler::Trigger {
-        status: TriggerStatus::Waiting,
-        retries: 3,
-        next_run_at,
-        ..trigger
-    };
-
-    db::scheduler::update_trigger(new_trigger, false, trace_id)
-        .await
-        .inspect_err(|e| {
-            log::error!(
-                "[QUERY_RECOMMENDATIONS] Failed to update QueryRecommendations trigger. e={:?}",
-                e
-            )
-        })?;
-
-    // If there was an error during generation, log it but don't prevent the next run from being
-    // queued
-    if let Err(e) = result {
-        log::error!(
-            "[QUERY_RECOMMENDATIONS] Query Recommendations Job operation encountered an error: e={:?}",
-            e
-        );
-        // Return Ok since the next run has been successfully queued
-    }
 
     Ok(())
 }
@@ -5614,8 +5645,7 @@ async fn handle_derived_stream_triggers(
                 trigger.org
             );
 
-            if let Err(e) =
-                crate::pipeline::enable_pipeline(&pipeline.org, &pipeline.id, false, false).await
+            if let Err(e) = pause_pipeline(&pipeline.org, &pipeline.id, "free trial expired").await
             {
                 log::error!(
                     "[SCHEDULER trace_id {scheduler_trace_id}] Failed to pause pipeline due to trial expiry: {}/{} : {e}",
@@ -5825,6 +5855,7 @@ async fn handle_derived_stream_triggers(
     }
     trigger_data_stream.end_time = end;
 
+    let mut written_now = Vec::new();
     // evaluate trigger and configure trigger next run time
     match derived_stream
         .evaluate(
@@ -5930,64 +5961,18 @@ async fn handle_derived_stream_triggers(
                     },
                 };
 
-                // Ingest result into destination stream
                 if ingestion_error_msg.is_none() {
-                    for (dest_stream, records) in json_data_by_stream {
-                        // need to get the metadata from the destination node with the same
-                        // stream_params since this is a scheduled
-                        // pipeline, only the destination node can be of stream node.
-                        let mut request_metadata = pipeline
-                            .get_metadata_by_stream_params(&dest_stream)
-                            .map(|meta| {
-                                let mut meta = meta;
-                                meta.insert("is_derived".to_string(), "true".to_string());
-                                cluster_rpc::IngestRequestMetadata { data: meta }
-                            });
-                        if request_metadata.is_none() {
-                            let mut metadata = HashMap::new();
-                            metadata.insert("is_derived".to_string(), "true".to_string());
-                            request_metadata =
-                                Some(cluster_rpc::IngestRequestMetadata { data: metadata });
-                        }
-                        let (org_id, stream_name, stream_type): (String, String, String) = {
-                            (
-                                dest_stream.org_id.into(),
-                                dest_stream.stream_name.into(),
-                                dest_stream.stream_type.to_string(),
-                            )
-                        };
-                        let records_len = records.len();
-
-                        let req = cluster_rpc::IngestionRequest {
-                            org_id: org_id.clone(),
-                            stream_name: stream_name.clone(),
-                            stream_type: stream_type.clone(),
-                            data: Some(cluster_rpc::IngestionData::from(records)),
-                            ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
-                            metadata: request_metadata,
-                        };
-                        match ingestion_service::ingest(req).await {
-                            Ok(resp) if resp.status_code == 200 => {
-                                log::info!(
-                                    "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream result ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}"
-                                );
-                            }
-                            error => {
-                                let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
-                                log::error!(
-                                    "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({}/{}) failed to ingest processed results to destination {}/{}/{}, caused by {}",
-                                    pipeline.org,
-                                    pipeline.name,
-                                    org_id,
-                                    stream_name,
-                                    stream_type,
-                                    err
-                                );
-                                ingestion_error_msg = Some(err);
-                                break;
-                            }
-                        };
-                    }
+                    let written =
+                        written_for_window(new_trigger_data.written_destinations.as_ref(), end);
+                    let (error, wrote) = ingest_derived_stream_results(
+                        &pipeline,
+                        json_data_by_stream,
+                        written,
+                        &scheduler_trace_id,
+                    )
+                    .await;
+                    ingestion_error_msg = error;
+                    written_now = wrote;
                 }
 
                 if let Some(err) = ingestion_error_msg {
@@ -6034,15 +6019,26 @@ async fn handle_derived_stream_triggers(
         }
     };
 
+    let advanced = trigger_data_stream.status != RunOutcome::Error;
+    let ledger = next_window_ledger(
+        new_trigger_data.written_destinations.as_ref(),
+        end,
+        &written_now,
+        advanced,
+    );
     // configure next run time before exiting the loop
     // Store the last used derived stream period end time
     if let Some(start_time) = start {
         new_trigger.data = json::to_string(&ScheduledTriggerData {
             // updated start_time as end_time
             period_end_time: Some(start_time),
+            written_destinations: ledger,
             ..Default::default()
         })
         .unwrap();
+    } else if ledger != new_trigger_data.written_destinations {
+        new_trigger_data.written_destinations = ledger;
+        new_trigger.data = new_trigger_data.to_json_string();
     }
 
     // If the trigger has failed and is not at the max retries, no need to update the next
@@ -6226,6 +6222,122 @@ fn next_run_after(
             Some(next_run_at),
         ),
     }
+}
+
+/// Writes destinations not in `written`. [weak: earlier writes stay; a window retry skips them]
+async fn ingest_derived_stream_results(
+    pipeline: &config::meta::pipeline::Pipeline,
+    json_data_by_stream: HashMap<StreamParams, Vec<json::Value>>,
+    written: &[String],
+    scheduler_trace_id: &str,
+) -> (Option<String>, Vec<String>) {
+    let mut first_error = None;
+    let mut wrote = Vec::new();
+    for (dest_stream, records) in json_data_by_stream {
+        let key = destination_key(&dest_stream);
+        if written.contains(&key) {
+            log::info!(
+                "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream destination {key} already written for this window, skipped"
+            );
+            continue;
+        }
+        // need to get the metadata from the destination node with the same
+        // stream_params since this is a scheduled
+        // pipeline, only the destination node can be of stream node.
+        let mut request_metadata =
+            pipeline
+                .get_metadata_by_stream_params(&dest_stream)
+                .map(|meta| {
+                    let mut meta = meta;
+                    meta.insert("is_derived".to_string(), "true".to_string());
+                    cluster_rpc::IngestRequestMetadata { data: meta }
+                });
+        if request_metadata.is_none() {
+            let mut metadata = HashMap::new();
+            metadata.insert("is_derived".to_string(), "true".to_string());
+            request_metadata = Some(cluster_rpc::IngestRequestMetadata { data: metadata });
+        }
+        let (org_id, stream_name, stream_type): (String, String, String) = (
+            dest_stream.org_id.into(),
+            dest_stream.stream_name.into(),
+            dest_stream.stream_type.to_string(),
+        );
+        let records_len = records.len();
+
+        let req = cluster_rpc::IngestionRequest {
+            org_id: org_id.clone(),
+            stream_name: stream_name.clone(),
+            stream_type: stream_type.clone(),
+            data: Some(cluster_rpc::IngestionData::from(records)),
+            ingestion_type: Some(cluster_rpc::IngestionType::Json.into()),
+            metadata: request_metadata,
+        };
+        match ingestion_service::ingest(req).await {
+            Ok(resp) if resp.status_code == 200 => {
+                log::info!(
+                    "[SCHEDULER trace_id {scheduler_trace_id}] DerivedStream result ingested to destination {org_id}/{stream_name}/{stream_type}, records: {records_len}"
+                );
+                wrote.push(key);
+            }
+            error => {
+                let err = error.map_or_else(|e| e.to_string(), |resp| resp.message);
+                log::error!(
+                    "[SCHEDULER trace_id {scheduler_trace_id}] Pipeline org/name({}/{}) failed to ingest processed results to destination {}/{}/{}, caused by {}",
+                    pipeline.org,
+                    pipeline.name,
+                    org_id,
+                    stream_name,
+                    stream_type,
+                    err
+                );
+                first_error.get_or_insert(err);
+            }
+        };
+    }
+    (first_error, wrote)
+}
+
+/// The retry ledger a send at `level` honours; one filled for another route is void. [pure]
+fn ledger_for_level<'a>(
+    alert: &config::meta::alerts::alert::Alert,
+    data: &'a ScheduledTriggerData,
+    level: Option<config::meta::alerts::level::AlertLevel>,
+) -> &'a [String] {
+    let filled_at = data
+        .notified_destinations_level
+        .and_then(config::meta::alerts::level::AlertLevel::from_i32);
+    if alert.destinations_for_level(filled_at) == alert.destinations_for_level(level) {
+        &data.notified_destinations
+    } else {
+        &[]
+    }
+}
+
+/// The ledger key of a scheduled pipeline's destination stream. [pure]
+fn destination_key(stream: &StreamParams) -> String {
+    format!("{}/{}", stream.stream_type, stream.stream_name)
+}
+
+/// The destinations already written for the window ending at `end`; none for another window. [pure]
+fn written_for_window(ledger: Option<&WindowLedger>, end: i64) -> &[String] {
+    match ledger {
+        Some(ledger) if ledger.end == end => &ledger.destinations,
+        _ => &[],
+    }
+}
+
+/// The ledger a run of the window ending at `end` leaves: none once the window advances. [pure]
+fn next_window_ledger(
+    prior: Option<&WindowLedger>,
+    end: i64,
+    written: &[String],
+    advanced: bool,
+) -> Option<WindowLedger> {
+    if advanced {
+        return None;
+    }
+    let destinations = merge_ledger(written_for_window(prior, end), written);
+    (!destinations.is_empty()).then_some(WindowLedger { end, destinations })
 }
 
 /// Compares full keys, because a parsed key holds only the first part of a name with a slash.
@@ -7625,7 +7737,7 @@ async fn initiate_stream_deletion(
 
     // Create a job in the compact manual jobs table
     let job = infra::table::compactor_manual_jobs::CompactorManualJob {
-        id: config::ider::uuid(),
+        id: config::ider::ksuid(),
         key: key.clone(),
         status: infra::table::compactor_manual_jobs::Status::Pending,
         created_at: Utc::now().timestamp_micros(),
@@ -8353,6 +8465,7 @@ mod tests {
             priority: 2,
             responder_role: ResponderRole::Owner,
             exhausted_at: None,
+            requested_by: None,
             origin_response_id: None,
             state,
             opened_at: 0,
@@ -8563,7 +8676,7 @@ mod tests {
             "the failed destination must be retried, and only it"
         );
         assert!(
-            !delivered2.contains(&"slack".to_string()),
+            !delivered2.iter().any(|i: &String| i == "slack"),
             "slack already landed — re-sending would double-page"
         );
         // Cycle complete: ledger cleared, delivery state now stamped.
@@ -8630,12 +8743,17 @@ mod tests {
             3,
         );
         // No double-send: the destination that landed is skipped next attempt.
-        assert!(data.notified_destinations.contains(&"slack".to_string()));
+        assert!(
+            data.notified_destinations
+                .iter()
+                .any(|i: &String| i == "slack")
+        );
         // No silent loss: the failed destination is NOT skipped, so it retries.
         assert!(
             !data
                 .notified_destinations
-                .contains(&"pagerduty".to_string())
+                .iter()
+                .any(|i: &String| i == "pagerduty")
         );
     }
 
@@ -9734,6 +9852,17 @@ mod tests {
         assert!(no_state.is_none());
     }
 
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_marked_composites_history_rows_carry_the_siem_flag() {
+        let mut definition = infra::table::entity::alert_composites::Model::default();
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "false"}));
+        assert_eq!(composite_history_siem(&definition), None);
+        definition.context_attributes = Some(serde_json::json!({"siem": "true"}));
+        assert_eq!(composite_history_siem(&definition), Some(true));
+    }
+
     #[test]
     fn test_composite_history_quotes_a_license_denial() {
         let denied = Err(crate::alerts::alert::all_workflows_failed_error(
@@ -9793,6 +9922,33 @@ mod tests {
         assert_eq!(
             composite_delivery_error(&workflow_failed, incident_error()).as_deref(),
             Some("slack: http 500; workflow timed out")
+        );
+    }
+
+    #[test]
+    fn ledger_for_level_voids_a_ledger_filled_for_another_route() {
+        use config::meta::alerts::level::AlertLevel;
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.destinations = names(&["slack", "pager"]);
+        alert.warning_destinations = names(&["slack", "email"]);
+        let data = ScheduledTriggerData {
+            notified_destinations: names(&["slack"]),
+            notified_destinations_level: Some(AlertLevel::Warning.to_i32()),
+            ..Default::default()
+        };
+        // Same level: the landed destination is skipped on retry.
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Warning)),
+            ["slack"]
+        );
+        // Escalated to critical: slack only got the warning, so it is owed the critical.
+        assert!(ledger_for_level(&alert, &data, Some(AlertLevel::Critical)).is_empty());
+        // One route for every level: a level change keeps the ledger.
+        alert.warning_destinations.clear();
+        assert_eq!(
+            ledger_for_level(&alert, &data, Some(AlertLevel::Critical)),
+            ["slack"]
         );
     }
 
@@ -10029,7 +10185,7 @@ mod tests {
 
         let delivered = firing(true);
         let (_, ends_episode) =
-            single_row_close(Some(&delivered), Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
+            single_row_close(Some(&delivered), false, Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
         assert!(ends_episode, "the clear resolves the delivered episode");
         data.clear_delivery();
         let refire = delivery_decision(
@@ -10042,12 +10198,77 @@ mod tests {
         assert!(refire.should_deliver(), "got {refire:?}");
 
         let undelivered = firing(false);
-        let (_, ends_episode) =
-            single_row_close(Some(&undelivered), Some(AlertLevel::Ok), 0, 5 * MINUTE).unwrap();
+        let (_, ends_episode) = single_row_close(
+            Some(&undelivered),
+            false,
+            Some(AlertLevel::Ok),
+            0,
+            5 * MINUTE,
+        )
+        .unwrap();
         assert!(!ends_episode, "nothing was resolved, so the silence holds");
 
-        let held = single_row_close(Some(&delivered), Some(AlertLevel::Ok), 600, 5 * MINUTE);
+        let held = single_row_close(
+            Some(&delivered),
+            false,
+            Some(AlertLevel::Ok),
+            600,
+            5 * MINUTE,
+        );
         assert_eq!(held, None, "a keep_firing_for hold has not resolved yet");
+    }
+
+    /// The trigger row's `cleared_firing_started_at` comes from this close and nothing else.
+    #[test]
+    fn only_the_run_that_clears_a_firing_cycle_names_the_cycles_start() {
+        use config::meta::alerts::{
+            level::AlertLevel,
+            recovery::{EpisodeInput, apply_episode},
+            state::apply_outcome,
+        };
+
+        const MINUTE: i64 = 60_000_000;
+        let mut firing = apply_outcome(
+            "alert_1",
+            "",
+            None,
+            RunOutcome::Firing,
+            Some(AlertLevel::Critical),
+            2 * MINUTE,
+        )
+        .state
+        .unwrap();
+        let delivered = EpisodeInput {
+            delivered: true,
+            ..EpisodeInput::undelivered(0)
+        };
+        apply_episode(&mut firing, true, &delivered, 2 * MINUTE, || "ep_1".into());
+        let mut cleared = firing.clone();
+        cleared.firing_started_at = None;
+        let start = |prev: Option<_>, fired: bool, keep_firing_for: i64| {
+            single_row_close(
+                prev,
+                fired,
+                Some(AlertLevel::Ok),
+                keep_firing_for,
+                5 * MINUTE,
+            )
+            .map(|(close, _)| close.firing_started_at)
+        };
+        assert_eq!(start(Some(&firing), false, 0), firing.firing_started_at);
+        assert!(firing.firing_started_at.is_some());
+        assert_eq!(
+            start(Some(&firing), true, 0),
+            None,
+            "rows but no matched level is still firing"
+        );
+        assert_eq!(
+            start(Some(&firing), false, 600),
+            None,
+            "held by keep_firing_for"
+        );
+        assert_eq!(start(Some(&cleared), false, 0), None, "no cycle was open");
+        assert_eq!(start(None, false, 0), None, "never fired");
     }
 
     #[cfg(feature = "enterprise")]
@@ -10148,6 +10369,50 @@ mod tests {
         assert!(correlates_repeated_firing(true, true));
         assert!(!correlates_repeated_firing(false, true));
         assert!(!correlates_repeated_firing(true, false));
+    }
+
+    /// The cases drive the SIEM follow-up runs, so a repeat's new entity must come back.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_repeat_hands_back_the_entity_it_brought_to_its_case() {
+        const HOUR: i64 = 3_600_000_000;
+        let _db = crate::alerts::rca_runs::tests::db().await;
+        let mut alert = config::meta::alerts::alert::Alert::default();
+        alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+            None, None,
+        ));
+        alert.org_id = format!("repeat_case_{}", now_micros());
+        alert.name = "kerberoasting".to_string();
+        alert.creates_incident = true;
+        alert.context_attributes = Some(
+            [
+                ("siem", "true"),
+                ("sigma_title", "Kerberoasting"),
+                ("sigma_level", "high"),
+            ]
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .into(),
+        );
+        let mut joined = Vec::new();
+        for (ip, at) in [("198.51.100.7", HOUR), ("198.51.100.9", 2 * HOUR)] {
+            let row = serde_json::json!({ "src_ip": ip, "_timestamp": at });
+            let rows = [row.as_object().unwrap().clone()];
+            let cases = correlate_repeated_incident("t", &alert, &rows, at, None, None, None).await;
+            joined.extend(cases.into_iter().map(|c| {
+                (
+                    c.outcome.incident_id().to_string(),
+                    c.entity.map(|e| e.value),
+                )
+            }));
+        }
+        let case = joined[0].0.clone();
+        assert_eq!(
+            joined,
+            [
+                (case.clone(), Some("198.51.100.7".to_string())),
+                (case, Some("198.51.100.9".to_string())),
+            ]
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -10352,6 +10617,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }]
     }
 
@@ -10903,6 +11169,15 @@ mod tests {
         let child = alert.id.unwrap().to_string();
         let new_id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (plain, legacy) = (new_id(), new_id());
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
+        #[cfg(feature = "enterprise")]
+        let pauses = || {
+            let rows = capture.take().into_iter().map(|row| row.v2);
+            rows.filter(|row| row.action == Some(config::meta::audit::ChangeAction::Pause))
+                .filter_map(|row| Some((row.object_type?, row.object_id?, row.reason?)))
+                .collect::<Vec<_>>()
+        };
 
         let job = claimed_composite(
             org,
@@ -10914,6 +11189,8 @@ mod tests {
         handle_composite_alert_trigger("t", job).await.unwrap();
         let rollup = infra::table::alert_states::get(&plain, ROLLUP_GROUP_KEY).await;
         assert!(rollup.unwrap().is_some(), "an ordinary composite evaluates");
+        #[cfg(feature = "enterprise")]
+        assert_eq!(pauses(), [], "an ordinary composite is not paused");
 
         let job = claimed_composite(
             org,
@@ -10932,11 +11209,76 @@ mod tests {
         .unwrap()
         .expect("a paused composite is kept");
         assert!(!stored.definition.enabled, "a nested composite is paused");
+        #[cfg(feature = "enterprise")]
+        assert_eq!(
+            pauses(),
+            [(
+                "composite_alert".to_string(),
+                legacy.clone(),
+                "references another composite, which can no longer run".to_string()
+            )]
+        );
         let module = db::scheduler::TriggerModule::CompositeAlert;
         let job = infra::scheduler::get(org, module, &legacy).await;
         assert!(job.is_err(), "a paused composite is never scheduled again");
         let rollup = infra::table::alert_states::get(&legacy, ROLLUP_GROUP_KEY).await;
         assert!(rollup.unwrap().is_none(), "a paused run writes no state");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_scheduler_pause_is_recorded_only_when_its_write_landed() {
+        use config::meta::{audit::ChangeAction, pipeline::Pipeline};
+        use svix_ksuid::KsuidLike;
+
+        let Some(alert) = stored_host_alert("scheduler_pause", &[], 0).await else {
+            return;
+        };
+        let org = alert.org_id.clone();
+        let alert_id = alert.id.unwrap().to_string();
+        let mut gone = alert.clone();
+        gone.id = Some(svix_ksuid::Ksuid::new(None, None));
+        let pipeline = Pipeline {
+            id: format!("pause_{}", now_micros()),
+            version: 1,
+            enabled: true,
+            org: org.clone(),
+            name: "pause".to_string(),
+            description: String::new(),
+            source: PipelineSource::Scheduled(DerivedStream::default()),
+            nodes: vec![],
+            edges: vec![],
+            kind: config::meta::pipeline::PipelineKind::User,
+        };
+        infra::pipeline::put(&pipeline).await.unwrap();
+
+        let capture = audit::capture_changes();
+        let retries = "evaluation failed 3 times";
+        let trial = "free trial expired";
+        assert!(pause_alert(&org, &alert_id, alert, retries).await.is_ok());
+        assert!(pause_alert(&org, "gone", gone, trial).await.is_err());
+        assert!(pause_pipeline(&org, &pipeline.id, trial).await.is_ok());
+        assert!(pause_pipeline(&org, "gone", trial).await.is_err());
+        let rows: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| row.v2)
+            .map(|row| (row.object_type, row.object_id, row.action, row.reason))
+            .collect();
+        let pause = |kind: &str, id: &str, reason: &str| {
+            let (kind, id, reason) = (kind.into(), id.into(), reason.into());
+            (
+                Some(kind),
+                Some(id),
+                Some(ChangeAction::Pause),
+                Some(reason),
+            )
+        };
+        let want = [
+            pause("alert", &alert_id, retries),
+            pause("pipeline", &pipeline.id, trial),
+        ];
+        assert_eq!(rows, want);
     }
 
     /// 2026-11-16 at `h:m:s` UTC, in microseconds.

@@ -10,6 +10,7 @@ import {
   extractVariantVars,
   extractVars,
   hasReference,
+  markPromptSource,
   moveMessage,
   nextMessageRole,
   playgroundId,
@@ -21,6 +22,7 @@ import {
   seedModel,
   snapshotPayload,
   starterDraft,
+  unchangedPromptSource,
   variantLabel,
   variantSettingsFromPrompt,
   withFieldInserted,
@@ -478,5 +480,46 @@ describe("adoptIds", () => {
     const draft = starterDraft("p1", "m");
     draft.variants[0].id = "9f2c1b6e-a4d3-4f10-8f21-0c9d2e7b5a44";
     expect(() => adoptIds(draft)).not.toThrow();
+  });
+});
+
+describe("prompt source of a variant", () => {
+  const config: PromptConfig = {
+    model: null,
+    params: { temperature: 0.3 },
+    tools: [{ type: "function", function: { name: "lookup", description: "", parameters: {} } }],
+    responseFormat: { type: "json_object" },
+  };
+  function loaded(): PlaygroundVariant {
+    const variant = variantWith(["Be brief.", "{{ input }}"]);
+    variant.model = "";
+    Object.assign(variant, variantSettingsFromPrompt(config));
+    markPromptSource(variant, "prompt-1", 4);
+    return variant;
+  }
+
+  it("keeps the prompt reference while the variant is untouched, a seeded model included", () => {
+    const variant = loaded();
+    seedModel(variant, "gpt-4o-mini");
+
+    expect(unchangedPromptSource(variant)).toEqual({ id: "prompt-1", version: 4 });
+  });
+
+  it("drops the reference once a message, tool or schema changes", () => {
+    const edited = loaded();
+    edited.messages[1].content = "Answer: {{ input }}";
+    expect(unchangedPromptSource(edited)).toBeNull();
+
+    const toolEdited = loaded();
+    toolEdited.tools[0].description = "Look it up";
+    expect(unchangedPromptSource(toolEdited)).toBeNull();
+
+    const schemaEdited = loaded();
+    schemaEdited.responseSchema = null;
+    expect(unchangedPromptSource(schemaEdited)).toBeNull();
+  });
+
+  it("has no reference for a variant that never came from a prompt", () => {
+    expect(unchangedPromptSource(variantWith(["", "hi"]))).toBeNull();
   });
 });

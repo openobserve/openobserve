@@ -23,15 +23,12 @@ use datafusion::{catalog::SchemaProvider, datasource::TableProvider, error::Resu
 
 #[derive(Debug)]
 pub struct StreamTypeProvider {
-    #[allow(dead_code)]
-    name: String,
     tables: RwLock<HashMap<String, Arc<dyn TableProvider>>>,
 }
 
 impl StreamTypeProvider {
-    pub async fn create(name: &str) -> Result<Arc<Self>> {
+    pub async fn create() -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            name: name.to_string(),
             tables: RwLock::new(HashMap::new()),
         }))
     }
@@ -76,9 +73,10 @@ mod tests {
     use arrow_schema::{DataType, Field, Schema, SchemaRef};
     use async_trait::async_trait;
     use datafusion::{
-        catalog::SchemaProvider,
+        catalog::{SchemaProvider, Session},
         datasource::{TableProvider, TableType},
         logical_expr::TableProviderFilterPushDown,
+        physical_plan::ExecutionPlan,
         prelude::Expr,
     };
 
@@ -107,36 +105,36 @@ mod tests {
         }
         async fn scan(
             &self,
-            _: &dyn datafusion::catalog::Session,
-            _: Option<&Vec<usize>>,
+            _: &dyn Session,
+            _: Option<&[usize]>,
             _: &[Expr],
             _: Option<usize>,
-        ) -> datafusion::common::Result<Arc<dyn datafusion::physical_plan::ExecutionPlan>> {
+        ) -> Result<Arc<dyn ExecutionPlan>> {
             unimplemented!()
         }
         fn supports_filters_pushdown(
             &self,
             filters: &[&Expr],
-        ) -> datafusion::common::Result<Vec<TableProviderFilterPushDown>> {
+        ) -> Result<Vec<TableProviderFilterPushDown>> {
             Ok(vec![TableProviderFilterPushDown::Inexact; filters.len()])
         }
     }
 
     #[tokio::test]
     async fn test_table_names_empty() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         assert!(provider.table_names().is_empty());
     }
 
     #[tokio::test]
     async fn test_table_exist_false_when_not_registered() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         assert!(!provider.table_exist("default"));
     }
 
     #[tokio::test]
     async fn test_register_then_exist() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         provider
             .register_table("default".to_string(), DummyTable::new())
             .unwrap();
@@ -145,7 +143,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_table_names_after_register() {
-        let provider = StreamTypeProvider::create("logs").await.unwrap();
+        let provider = StreamTypeProvider::create().await.unwrap();
         provider
             .register_table("stream_a".to_string(), DummyTable::new())
             .unwrap();

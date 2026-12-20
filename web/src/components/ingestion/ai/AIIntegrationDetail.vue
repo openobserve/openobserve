@@ -15,16 +15,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, inject, provide, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
 import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
+import { useOrgCredential } from "@/composables/useOrgCredential";
+import type { IngestTokenState } from "@/components/ingestion/setupCard/types";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
-import { getAICardRaw } from "./content";
+import { aiCardContentReady, getAICardRaw, loadAICardContent } from "./content";
 import { safeHttpUrl, type CardSubstitutions } from "./content/renderMarkdown";
 import { getRichCardContent } from "./content/richCard/registry";
 import AIIntegrationCard from "./content/AIIntegrationCard.vue";
@@ -34,17 +37,27 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import CodingAgentSetup from "./CodingAgentSetup.vue";
 import { CODING_AGENT_TAB, STEP_BY_STEP_TAB } from "./codingAgentPrompt";
+import { FIRST_EVENT_OPENS_AI } from "@/composables/firstEvent/firstEventReporter";
+import { PAGE_HEADING_OWNED_KEY } from "@/lib/core/PageHeader/pageHeading";
 
 const props = defineProps<{
   categorySlug: string;
   integrationSlug: string;
 }>();
 
+// On a failed load, settle on the legacy snippet instead of a skeleton that never clears.
+const contentFailed = ref(false);
+const contentSettled = computed(() => aiCardContentReady.value || contentFailed.value);
+loadAICardContent().catch(() => {
+  contentFailed.value = true;
+});
+
 const { t } = useI18nTyped();
 const store = useStore();
 const { aiContent, endpoint } = useIngestion();
 const route = useRoute();
 const router = useRouter();
+provide(FIRST_EVENT_OPENS_AI, true);
 
 const category = computed<AICategory | undefined>(() =>
   aiCategories.find((c) => c.slug === props.categorySlug),
@@ -75,6 +88,14 @@ const subs = computed<CardSubstitutions>(() => {
   };
 });
 
+const credential = useOrgCredential();
+
+// a settled read can still carry no token, so readiness alone does not make the commands usable
+const tokenState = computed<IngestTokenState>(() => {
+  if (!credential.ready.value) return "loading";
+  return store.state.organizationData?.organizationPasscode ? "ready" : "unavailable";
+});
+
 const passcodeForbidden = computed(
   () => !!store.state.organizationData?.organizationPasscodeForbidden,
 );
@@ -94,7 +115,7 @@ const richContent = computed(() =>
 
 // Only a user's tab switch writes `?tab=`: a watcher would also fire on navigation away and stamp the next route.
 const tabFromQuery = (tab: unknown) =>
-  tab === CODING_AGENT_TAB ? CODING_AGENT_TAB : STEP_BY_STEP_TAB;
+  tab === STEP_BY_STEP_TAB ? STEP_BY_STEP_TAB : CODING_AGENT_TAB;
 const activeTab = ref<string | number>(tabFromQuery(route?.query?.tab));
 watch(
   () => route?.query?.tab,
@@ -115,6 +136,18 @@ const agentDefaultStream = computed(
 );
 const agentGuideName = computed(
   () => richContent.value?.provider.name ?? String(integration.value?.name ?? ""),
+);
+
+// Without a host title (onboarding), only the rich card's hero names the provider, so every other view does.
+const pageHeadingOwned = inject(PAGE_HEADING_OWNED_KEY, null);
+const showHeading = computed(
+  () =>
+    !pageHeadingOwned?.value &&
+    !(
+      activeTab.value === STEP_BY_STEP_TAB &&
+      richContent.value &&
+      !(passcodeForbidden.value && richContentNeedsPasscode.value)
+    ),
 );
 </script>
 
@@ -138,8 +171,15 @@ const agentGuideName = computed(
         data-test="ai-integration-tab-step-by-step"
       />
     </OTabs>
+    <h1
+      v-if="showHeading"
+      class="text-text-heading mt-4 px-1 text-2xl leading-tight font-semibold text-balance"
+      data-test="ai-integration-detail-title"
+    >
+      {{ agentGuideName }}
+    </h1>
     <CodingAgentSetup
-      v-if="activeTab === CODING_AGENT_TAB"
+      v-if="contentSettled && activeTab === CODING_AGENT_TAB"
       :key="`agent-${integrationSlug}`"
       :subs="subs"
       :default-stream="agentDefaultStream"
@@ -147,6 +187,7 @@ const agentGuideName = computed(
       :guide-name="agentGuideName"
       :doc-url="richContent?.docUrl ?? docURL"
       :passcode-forbidden="passcodeForbidden"
+      :token-state="tokenState"
     />
     <OBanner
       v-else-if="passcodeForbidden && richContent && richContentNeedsPasscode"
@@ -154,15 +195,28 @@ const agentGuideName = computed(
       data-test="ai-integration-detail-passcode-forbidden"
       :content="t('ingestion.passcodeForbiddenMessage')"
     />
-    <AIRichSetupCard
-      v-else-if="richContent"
-      :key="integrationSlug"
-      :content="richContent"
-      :subs="subs"
-      :logo-url="integration.logo"
-      :logo-url-dark="integration.logoDark"
-    />
+    <template v-else-if="richContent">
+      <OBanner
+        v-if="tokenState === 'unavailable' && richContentNeedsPasscode"
+        variant="warning"
+        class="mb-2"
+        data-test="ai-integration-detail-passcode-unavailable"
+        :content="t('ingestion.passcodeUnavailableMessage')"
+      />
+      <AIRichSetupCard
+        :key="integrationSlug"
+        :content="richContent"
+        :subs="subs"
+        :token-state="tokenState"
+        :logo-url="integration.logo"
+        :logo-url-dark="integration.logoDark"
+      />
+    </template>
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
+    <div v-else-if="!contentSettled" data-test="ai-integration-detail-skeleton">
+      <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+      <OSkeleton type="rect" class="my-3 h-60 w-full" aria-hidden="true" />
+    </div>
     <div v-else class="text-base">
       <CredentialCodeBlock slug="ai-integration" :content="aiContent" />
       <div class="pt-6 pb-2 font-bold">

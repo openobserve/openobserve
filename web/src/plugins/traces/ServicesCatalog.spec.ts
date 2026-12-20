@@ -80,7 +80,6 @@ const mockSearchObj = reactive({
     showTraceDetails: false,
     sqlMode: false,
     searchMode: "services-catalog" as string,
-    serviceColors: {} as Record<string, string>,
     redirectedFromLogs: false,
     searchApplied: false,
     metricsRangeFilters: new Map<string, { panelTitle: string; start: number; end: number }>(),
@@ -161,14 +160,9 @@ const mockSearchObj = reactive({
 // ---------------------------------------------------------------------------
 // Mock useTraces composable
 // ---------------------------------------------------------------------------
-const mockGetOrSetServiceColor = vi.fn(
-  (serviceName: string) => mockSearchObj.meta.serviceColors[serviceName] ?? "#9e9e9e",
-);
-
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({
     searchObj: mockSearchObj,
-    getOrSetServiceColor: mockGetOrSetServiceColor,
   }),
 }));
 
@@ -229,7 +223,12 @@ vi.mock("vue-router", async () => {
 import ServicesCatalog from "./ServicesCatalog.vue";
 import config from "@/aws-exports";
 import serviceVersionsService from "@/services/service_versions";
-import { catalogFilterEmptyText, healthWithheld } from "./servicesCatalogVersions";
+import { NO_ENV } from "@/services/service_versions.envs";
+import {
+  catalogEnvKeySql,
+  catalogFilterEmptyText,
+  healthWithheld,
+} from "./servicesCatalogVersions";
 import { serviceKeySql } from "@/utils/serviceCount";
 import { gt } from "@/types/i18n";
 
@@ -350,6 +349,7 @@ function mountServicesCatalog(
   options: {
     storeOverrides?: Record<string, any>;
     stubs?: Record<string, any>;
+    props?: Record<string, any>;
     attachTo?: HTMLElement;
   } = {},
 ) {
@@ -358,6 +358,7 @@ function mountServicesCatalog(
     : createMockStore();
 
   return mount(ServicesCatalog, {
+    props: options.props ?? {},
     attachTo: options.attachTo,
     global: {
       plugins: [i18n, mockStore],
@@ -431,7 +432,14 @@ function mountServicesCatalog(
         },
         ServiceGraphNodeSidePanel: {
           template: '<div data-test="services-catalog-node-side-panel" />',
-          props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
+          props: [
+            "selectedNode",
+            "graphData",
+            "timeRange",
+            "visible",
+            "streamFilter",
+            "catalogEnv",
+          ],
           emits: ["close", "view-traces"],
         },
         OIcon: false,
@@ -463,7 +471,6 @@ describe("ServicesCatalog", () => {
       value: "default",
     };
     mockSearchObj.meta.searchMode = "services-catalog";
-    mockSearchObj.meta.serviceColors = {};
     mockGetStreams.mockResolvedValue({
       list: [{ name: "default" }, { name: "production" }],
     });
@@ -1503,6 +1510,73 @@ describe("ServicesCatalog", () => {
   // -----------------------------------------------------------------------
   // loadServicesCatalog
   // -----------------------------------------------------------------------
+  describe("refresh (driven by the traces toolbar)", () => {
+    it("has no refresh button of its own", async () => {
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="services-catalog-refresh-btn"]').exists()).toBe(false);
+    });
+
+    it("reloads the rows and the version registry", async () => {
+      config.isEnterprise = "true";
+      const registry = vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: { services: [], envs: [], verdict_status: "ok", registry_status: "ok" },
+      } as any);
+      try {
+        wrapper = mountServicesCatalog();
+        await flushPromises();
+        mockFetchQueryDataWithHttpStream.mockClear();
+        registry.mockClear();
+
+        await wrapper.vm.refresh();
+        await flushPromises();
+
+        expect(mockFetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+        expect(registry).toHaveBeenCalledTimes(1);
+      } finally {
+        registry.mockRestore();
+        config.isEnterprise = "false";
+      }
+    });
+
+    it("keeps the last successful run time when a reload fails", async () => {
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.complete(null, {});
+      });
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      const lastGood = wrapper.vm.lastRunAt;
+      expect(lastGood).toEqual(expect.any(Number));
+
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.error(null, { type: "error", content: { message: "boom" } });
+      });
+      const now = vi.spyOn(Date, "now").mockReturnValue(lastGood + 60_000);
+      try {
+        await wrapper.vm.refresh();
+        await flushPromises();
+        expect(wrapper.vm.loadError).toBeTruthy();
+        expect(wrapper.vm.lastRunAt).toBe(lastGood);
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    it("reports loading while a reload runs behind rows already on screen", async () => {
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.isLoading = false;
+      wrapper.vm.isSearching = true;
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(true);
+
+      wrapper.vm.isSearching = false;
+      await flushPromises();
+      expect(wrapper.vm.loading).toBe(false);
+    });
+  });
+
   describe("loadServicesCatalog", () => {
     it("should call fetch with default stream when both selectedStream and localStorage are empty", async () => {
       localStorage.removeItem("servicesCatalog_streamFilter");
@@ -2389,6 +2463,36 @@ describe("ServicesCatalog", () => {
       }
       expect(selectItem(sql, "avg_duration_ns")).toMatch(/^\s*AVG\(CASE WHEN/);
       expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
+    });
+
+    it("keeps unweighted SQL when the stream has no sampling adjusted count", async () => {
+      const sql = await loadWithSchema(schemaWith("reference_parent_span_id"));
+      expect(sql).not.toContain("o2_sampling_adjusted_count");
+      expect(sql).not.toContain("approx_percentile_cont_with_weight");
+    });
+
+    it("weights requests, errors, mean and percentiles by the sampling adjusted count", async () => {
+      const sql = await loadWithSchema(
+        schemaWith("reference_parent_span_id", "o2_sampling_adjusted_count"),
+      );
+      const weight = "COALESCE(o2_sampling_adjusted_count, 1)";
+      const requests = selectItem(sql, "total_requests");
+      expect(requests).toContain(`COALESCE(SUM(${weight}) FILTER (WHERE`);
+      expect(requests).toContain(KIND_PRED);
+      expect(requests).toMatch(/^\s*CAST\(ROUND\(/);
+      expect(requests).not.toContain("COUNT(*)");
+      const errors = selectItem(sql, "error_count");
+      expect(errors).toContain(`SUM(${weight}) FILTER (WHERE`);
+      expect(errors).toContain("span_status = 'ERROR'");
+      expect(selectItem(sql, "avg_duration_ns")).toContain(
+        `SUM(CAST(duration AS DOUBLE) * ${weight})`,
+      );
+      for (const alias of ["p50_latency_ns", "p95_latency_ns", "p99_latency_ns"]) {
+        expect(selectItem(sql, alias)).toContain(`approx_percentile_cont_with_weight(CASE WHEN`);
+        expect(selectItem(sql, alias)).toContain(`THEN duration END, ${weight},`);
+      }
+      expect(selectItem(sql, "max_duration_ns")).toMatch(/^\s*MAX\(CASE WHEN/);
+      expect(sql.replace(/FILTER \(WHERE/g, "")).not.toContain("WHERE");
     });
 
     it("still renders a service with zero request spans, at 0 requests and 0% errors", async () => {
@@ -3486,41 +3590,90 @@ describe("ServicesCatalog", () => {
       });
     };
 
-    it("resolves a relative range against the time the panel opens", async () => {
+    const fifteenMinutesEndingAt = (ms: number) => ({
+      startTime: (ms - 15 * 60 * 1000) * 1000,
+      endTime: ms * 1000,
+    });
+    const panelRange = () =>
+      wrapper.findComponent('[data-test="services-catalog-node-side-panel"]').props("timeRange");
+
+    it("gives the panel the window the rows were loaded with, even after time has passed", async () => {
       mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
       wrapper = mountServicesCatalog();
       await flushPromises();
-      const openedAt = Date.UTC(2026, 0, 1, 12);
-      vi.setSystemTime(openedAt);
 
+      vi.setSystemTime(loadedAt + 10 * 60 * 1000);
       wrapper.vm.handleRowClick(wrapper.vm.services[0]);
       await flushPromises();
 
-      const panel = wrapper.findComponent('[data-test="services-catalog-node-side-panel"]');
-      expect(panel.props("timeRange")).toEqual({
-        startTime: (openedAt - 15 * 60 * 1000) * 1000,
-        endTime: openedAt * 1000,
+      expect(panelRange()).toEqual(fifteenMinutesEndingAt(loadedAt));
+    });
+
+    it("moves the open panel with the rows on a refresh", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      await flushPromises();
+
+      const refreshedAt = loadedAt + 10 * 60 * 1000;
+      vi.setSystemTime(refreshedAt);
+      await wrapper.vm.refresh();
+      await flushPromises();
+
+      expect(panelRange()).toEqual(fifteenMinutesEndingAt(refreshedAt));
+    });
+
+    it("moves the open panel with the rows on a range change", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
+      await flushPromises();
+      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      await flushPromises();
+
+      const changedAt = loadedAt + 10 * 60 * 1000;
+      vi.setSystemTime(changedAt);
+      mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+      await flushPromises();
+
+      expect(panelRange()).toEqual({
+        startTime: (changedAt - 60 * 60 * 1000) * 1000,
+        endTime: changedAt * 1000,
       });
     });
 
-    it("re-resolves when the panel opens again later", async () => {
+    it("keeps the last loaded window when a reload fails", async () => {
       mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
       wrapper = mountServicesCatalog();
       await flushPromises();
-      const firstOpen = Date.UTC(2026, 0, 1, 12);
-      vi.setSystemTime(firstOpen);
-      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
-      await flushPromises();
-      wrapper.vm.handleCloseSidePanel();
+
+      mockFetchQueryDataWithHttpStream.mockImplementationOnce((_req: any, callbacks: any) => {
+        callbacks?.error?.(null, { message: "boom" });
+      });
+      vi.setSystemTime(loadedAt + 10 * 60 * 1000);
+      await wrapper.vm.refresh();
       await flushPromises();
 
-      const secondOpen = firstOpen + 10 * 60 * 1000;
-      vi.setSystemTime(secondOpen);
-      wrapper.vm.handleRowClick(wrapper.vm.services[0]);
+      expect(wrapper.vm.loadError).toBeTruthy();
+      expect(wrapper.vm.timeRange).toEqual(fifteenMinutesEndingAt(loadedAt));
+    });
+
+    it("reports when the rows last loaded to the toolbar refresh control", async () => {
+      mockOneService();
+      const loadedAt = Date.UTC(2026, 0, 1, 12);
+      vi.setSystemTime(loadedAt);
+      wrapper = mountServicesCatalog();
       await flushPromises();
 
-      const panel = wrapper.findComponent('[data-test="services-catalog-node-side-panel"]');
-      expect(panel.props("timeRange").endTime).toBe(secondOpen * 1000);
+      expect(wrapper.vm.lastRunAt).toBe(loadedAt);
     });
   });
 
@@ -3582,6 +3735,153 @@ describe("ServicesCatalog", () => {
       const saved: any = useListViewState("servicesCatalog", {});
       expect(saved.filterText).toBe("auth");
       expect(saved.sortBy).toBe("service_name");
+    });
+  });
+  describe("initial service", () => {
+    const feed = (rows: Record<string, unknown>[]) =>
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        callbacks.data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: rows } },
+        });
+        callbacks.complete(null, {});
+      });
+    const hit = (service_name: string, extra: Record<string, unknown> = {}) => ({
+      service_name,
+      total_requests: 10,
+      error_count: 0,
+      error_rate: 0,
+      ...extra,
+    });
+
+    it("filters to the service and opens its panel on the first load", async () => {
+      feed([hit("checkout-api", { _is_real_service: 1 }), hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("prefers the instrumented service over an inferred row of the same name", async () => {
+      feed([
+        hit("payments", { _infer_service_name: "payments", _infer_service_type: "external" }),
+        hit("payments", { _is_real_service: 1 }),
+      ]);
+      wrapper = mountServicesCatalog({ props: { initialService: "payments" } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.is_real_service).toBe(1);
+    });
+
+    it("keeps the filtered list and opens nothing when no name matches exactly", async () => {
+      feed([hit("checkout-api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.selectedServiceRow).toBeNull();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+    });
+
+    it("applies a second link's service on a reused catalog and keeps the user's saved filter", async () => {
+      useListViewState("servicesCatalog", { filterText: "" }).filterText = "auth";
+      feed([hit("api", { _is_real_service: 1 }), hit("payments", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("payments");
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("auth");
+    });
+
+    it("reopens the same service on a new link after the user closed it and edited the filter", async () => {
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      wrapper.vm.showSidePanel = false;
+      const input = wrapper.findComponent('[data-test="services-catalog-filter-input"]' as any);
+      input.vm.$emit("update:modelValue", "billing");
+      await flushPromises();
+      await wrapper.setProps({ serviceHandoff: 2 });
+      await flushPromises();
+      expect(wrapper.vm.filterText).toBe("api");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("billing");
+    });
+
+    it("waits for the second link's own load when it also changes the stream", async () => {
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "production" }] });
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("api");
+      let pending: any = null;
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        pending = callbacks;
+      });
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      wrapper.vm.streamFilter = "production";
+      await flushPromises();
+      expect(pending).not.toBeNull();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+      pending.data(null, {
+        type: "search_response_hits",
+        content: { results: { hits: [hit("payments", { _is_real_service: 1 })] } },
+      });
+      pending.complete(null, {});
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("keeps waiting when a load started before the link answers without the service", async () => {
+      mockGetStreams.mockResolvedValue({ list: [{ name: "default" }, { name: "production" }] });
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api", serviceHandoff: 1 } });
+      await flushPromises();
+      const calls: any[] = [];
+      mockFetchQueryDataWithHttpStream.mockImplementation((_req: any, callbacks: any) => {
+        calls.push(callbacks);
+      });
+      const answer = (callbacks: any, rows: Record<string, unknown>[]) => {
+        callbacks.data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: rows } },
+        });
+        callbacks.complete(null, {});
+      };
+      wrapper.vm.streamFilter = "production";
+      await flushPromises();
+      await wrapper.setProps({ initialService: "payments", serviceHandoff: 2 });
+      answer(calls[0], [hit("api", { _is_real_service: 1 })]);
+      await flushPromises();
+      expect(wrapper.vm.showSidePanel).toBe(false);
+      wrapper.vm.streamFilter = "default";
+      await flushPromises();
+      answer(calls[1], [hit("payments", { _is_real_service: 1 })]);
+      await flushPromises();
+      expect(wrapper.vm.selectedServiceRow?.service_name).toBe("payments");
+      expect(wrapper.vm.showSidePanel).toBe(true);
+    });
+
+    it("persists the user's earlier filter while the link's service shows, and the user's edit after", async () => {
+      useListViewState("servicesCatalog", { filterText: "" }).filterText = "auth";
+      feed([hit("api", { _is_real_service: 1 })]);
+      wrapper = mountServicesCatalog({ props: { initialService: "api" } });
+      await flushPromises();
+      wrapper.vm.sortBy = "service_name";
+      await flushPromises();
+      const saved: any = useListViewState("servicesCatalog", {});
+      expect(saved.filterText).toBe("auth");
+      expect(saved.sortBy).toBe("service_name");
+      const input = wrapper.findComponent('[data-test="services-catalog-filter-input"]' as any);
+      input.vm.$emit("update:modelValue", "api");
+      await flushPromises();
+      expect(saved.filterText).toBe("api");
     });
   });
 });
@@ -3787,6 +4087,129 @@ describe("ServicesCatalog Env and Deploy verdict filters", () => {
     mockSearchObj.data.stream.selectedStream = { label: "default", value: "default" };
     await flushPromises();
     expect(controls().attributes("data-env")).toBe("");
+  });
+
+  describe("row numbers per env", () => {
+    const where = "k8s:c1/apps";
+    const orders = {
+      ...scope,
+      service: "orders",
+      where_key: where,
+      envs: ["prod", "staging", "default"],
+    };
+    const group = (env: string | undefined, requests: number, errors: number, p95: number) => ({
+      where_key: where,
+      service_name: "orders",
+      _is_real_service: 1,
+      ...(env === undefined ? {} : { _env: env }),
+      total_requests: requests,
+      error_count: errors,
+      error_rate: (errors / requests) * 100,
+      avg_duration_ns: p95 / 2,
+      max_duration_ns: p95 * 2,
+      p50_latency_ns: p95 / 3,
+      p95_latency_ns: p95,
+      p99_latency_ns: p95 * 1.5,
+    });
+    // The whole place's p95 is not any env's, so only the unsplit query can give it.
+    const serveEnvs = (envGroups: any[], whole = group(undefined, 99, 9, 250)) =>
+      mockFetchQueryDataWithHttpStream.mockImplementation((req: any, callbacks: any) => {
+        const hits = sqlOf(req).includes("AS _env") ? envGroups : [whole];
+        callbacks.data(null, { type: "search_response_hits", content: { results: { hits } } });
+        callbacks.complete(null, {});
+      });
+    const statsSqls = () => mockFetchQueryDataWithHttpStream.mock.calls.map(([req]) => sqlOf(req));
+    const shown = () =>
+      (view!.vm as any).filteredServices.find((r: any) => r.service_name === "orders");
+    const mountWith = async (scopes: any[], fields = ["o2_service_where", "o2_service_env"]) => {
+      vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: { services: scopes, envs: [], verdict_status: "ok", registry_status: "ok" },
+      } as any);
+      mockStreamSchema.mockResolvedValue({ data: { schema: fields.map((name) => ({ name })) } });
+      mockFetchQueryDataWithHttpStream.mockClear();
+      view = mountServicesCatalog({ stubs });
+      await flushPromises();
+    };
+    const pick = async (env: string) => {
+      (view!.vm as any).versionEnv = env;
+      await flushPromises();
+    };
+    const PROD = group("prod", 70, 7, 100);
+    const STAGING = group("staging", 24, 2, 300);
+    const NONE = group(undefined, 5, 0, 40);
+
+    it("groups the stats query by the No env key, and reads one group per pick without searching again", async () => {
+      serveEnvs([PROD, STAGING, NONE]);
+      await mountWith([orders]);
+      const [split, whole] = statsSqls();
+      expect(statsSqls()).toHaveLength(2);
+      expect(split).toContain(`${catalogEnvKeySql()} AS _env`);
+      expect(split).toMatch(/GROUP BY\n {2}o2_service_where,\n {2}CASE WHEN/);
+      expect(whole).not.toContain("o2_service_env");
+      // No pick: the whole place, as the unsplit query counts it.
+      expect(shown()).toMatchObject({ total_requests: 99, error_count: 9, p95_latency_ns: 250 });
+      const loads = statsSqls().length;
+      await pick("staging");
+      expect(shown()).toMatchObject({
+        total_requests: 24,
+        error_count: 2,
+        error_rate: (2 / 24) * 100,
+        p95_latency_ns: 300,
+        max_duration_ns: 600,
+      });
+      expect(view!.get('[data-test="services-catalog-requests-orders"]').text()).toBe("24");
+      await pick("prod");
+      expect(shown()).toMatchObject({ total_requests: 70, p95_latency_ns: 100 });
+      await pick(NO_ENV);
+      expect(shown()).toMatchObject({ total_requests: 5, p95_latency_ns: 40 });
+      await pick("");
+      expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+      expect(statsSqls().length).toBe(loads);
+    });
+
+    it("keeps a single env group's numbers as they are and sends no whole-place query", async () => {
+      serveEnvs([PROD]);
+      await mountWith([orders]);
+      expect(statsSqls()).toHaveLength(1);
+      expect(shown()).toMatchObject({ total_requests: 70, p95_latency_ns: 100 });
+      await pick("staging");
+      // The registry places orders in staging, but no staging span is in the range.
+      expect(shown()).toMatchObject({ total_requests: 0, error_count: 0, p95_latency_ns: 0 });
+    });
+
+    it.each([
+      ["an env override", { ...orders, override_key: "rule-1" }],
+      ["no registry scope", undefined],
+    ])("keeps the whole place's numbers for a row with %s", async (_case, rowScope) => {
+      serveEnvs([PROD, STAGING, NONE]);
+      await mountWith(rowScope ? [rowScope] : []);
+      await pick(rowScope ? "staging" : NO_ENV);
+      expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+    });
+
+    it("reads every row from the whole-place query once the split hits its cap", async () => {
+      // Past the cap, orders' staging group never came back, so its one group is not the whole place.
+      const others = Array.from({ length: 9_999 }, (_, i) => ({
+        ...group(`env-${i}`, 1, 0, 1),
+        service_name: "other",
+      }));
+      serveEnvs([PROD, ...others]);
+      await mountWith([orders]);
+      expect(statsSqls()).toHaveLength(2);
+      expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+      for (const env of ["staging", "prod"]) {
+        await pick(env);
+        expect(shown()).toMatchObject({ total_requests: 99, p95_latency_ns: 250 });
+      }
+    });
+
+    it("sends today's single query when the stream has no env field", async () => {
+      serveEnvs([PROD, STAGING], group(undefined, 94, 9, 250));
+      await mountWith([orders], ["o2_service_where"]);
+      expect(statsSqls()).toHaveLength(1);
+      expect(statsSqls()[0]).not.toContain("o2_service_env");
+      expect(shown()).toMatchObject({ total_requests: 94 });
+    });
   });
 
   it("holds a filter write while a stream switch navigates, then writes it on the new stream", async () => {
@@ -4014,6 +4437,147 @@ describe("ServicesCatalog Health of the version serving now", () => {
     await flushPromises();
     const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
     expect(panel.props("selectedNode").health_status).toBe("healthy");
+  });
+
+  describe("under an Env pick", () => {
+    const hit = (env: string, requests: number, errors: number) => ({
+      where_key: where,
+      service_name: "rollback-api",
+      _is_real_service: 1,
+      _env: env,
+      total_requests: requests,
+      error_count: errors,
+      error_rate: (errors / requests) * 100,
+    });
+    const splitInto = async (groups: any[]) => {
+      mockStreamSchema.mockResolvedValue({
+        data: {
+          schema: ["o2_service_where", "o2_service_version", "o2_service_env"].map((name) => ({
+            name,
+          })),
+        },
+      });
+      vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: {
+          services: [{ ...rollback, envs: ["prod", "staging"] }],
+          envs: [],
+          verdict_status: "ok",
+          registry_status: "ok",
+        },
+      } as any);
+      const base = mockFetchQueryDataWithHttpStream.getMockImplementation()!;
+      mockFetchQueryDataWithHttpStream.mockImplementation(async (req: any, callbacks: any) => {
+        const sql = String(req?.queryReq?.query?.sql);
+        const stats =
+          req?.queryReq?.encoding === "base64"
+            ? atob(sql.replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "="))
+            : sql;
+        if (isTraffic(sql) || !stats.includes("AS _env")) return base(req, callbacks);
+        callbacks.data(null, {
+          type: "search_response_hits",
+          content: { results: { hits: groups } },
+        });
+        callbacks.complete(null, {});
+      });
+      view = mountServicesCatalog();
+      await flushPromises();
+      await flushPromises();
+    };
+    const statusAt = async (env: string) => {
+      (view!.vm as any).versionEnv = env;
+      await flushPromises();
+      return view!
+        .get('[data-test="services-catalog-status-rollback-api"]')
+        .attributes("data-status");
+    };
+
+    it("keeps the serving version's Health when the picked env is all of the place's spans", async () => {
+      await splitInto([hit("prod", 4200, 525)]);
+      expect(await statusAt("prod")).toBe("healthy");
+    });
+
+    it("rates a picked env by its own errors when the place mixes envs", async () => {
+      await splitInto([hit("prod", 2400, 0), hit("staging", 1800, 525)]);
+      expect(await statusAt("")).toBe("healthy");
+      expect(await statusAt("staging")).toBe("critical");
+      expect(view!.get('[data-test="services-catalog-error-rate-rollback-api"]').text()).toBe(
+        String((525 / 1800) * 100),
+      );
+    });
+  });
+
+  it.each([
+    { versions: "true", env: "prod", passed: "prod", scope: {} },
+    { versions: "true", env: NO_ENV, passed: NO_ENV, scope: { env: "", no_env: true } },
+    { versions: "true", env: "", passed: "", scope: {} },
+    { versions: "false", env: "prod", passed: "", scope: {} },
+  ])(
+    "gives the panel the env pick $env as $passed when versions are $versions",
+    async ({ versions, env, passed, scope }) => {
+      config.isEnterprise = versions;
+      vi.spyOn(serviceVersionsService, "services").mockResolvedValue({
+        data: {
+          services: [{ ...rollback, ...scope }],
+          envs: [],
+          verdict_status: "ok",
+          registry_status: "ok",
+        },
+      } as any);
+      view = mountServicesCatalog();
+      await flushPromises();
+      await flushPromises();
+      (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+      (view.vm as any).versionEnv = env;
+      await flushPromises();
+      const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+      expect(panel.props("catalogEnv")).toBe(passed);
+    },
+  );
+
+  it("gives the panel no env for a row without a registry scope, even under No env", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = {
+      ...(view.vm as any).services[0],
+      id: "unscoped",
+      versionScope: undefined,
+    };
+    (view.vm as any).versionEnv = NO_ENV;
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
+  });
+
+  it("drops the env from the panel when a registry reread fails, though the rows keep their scopes", async () => {
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = () => view!.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel().props("catalogEnv")).toBe("prod");
+    vi.spyOn(serviceVersionsService, "services").mockRejectedValue(new Error("registry down"));
+    await (view.vm as any).registry.refetch();
+    await flushPromises();
+    expect((view.vm as any).registryState).toBe("error");
+    expect(panel().props("catalogEnv")).toBe("");
+  });
+
+  it.each([
+    ["loading", () => new Promise(() => {})],
+    ["failed", () => Promise.reject(new Error("registry down"))],
+  ])("gives the panel no env while the registry is %s", async (_state, read) => {
+    vi.spyOn(serviceVersionsService, "services").mockImplementation(read as never);
+    view = mountServicesCatalog();
+    await flushPromises();
+    await flushPromises();
+    (view.vm as any).selectedServiceRow = (view.vm as any).services[0];
+    (view.vm as any).versionEnv = "prod";
+    await flushPromises();
+    const panel = view.findComponent('[data-test="services-catalog-node-side-panel"]');
+    expect(panel.props("catalogEnv")).toBe("");
   });
 
   it.each([

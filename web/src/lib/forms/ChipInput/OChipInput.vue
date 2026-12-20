@@ -55,6 +55,7 @@ const props = withDefaults(defineProps<ChipInputProps>(), {
   inlineCaret: false,
   resting: false,
   maxRows: undefined,
+  rowTooltipSide: undefined,
   dataTest: undefined,
 });
 const emit = defineEmits<ChipInputEmits>();
@@ -87,7 +88,7 @@ const fieldClasses = computed(() => [
   props.disabled
     ? "bg-input-disabled-bg border-input-disabled-border border-dashed"
     : "bg-input-bg border-input-border hover:border-input-border-hover",
-  showList.value ? "border-input-border-focus ring-focus-ring-accent ring-[0.125rem]" : "",
+  showList.value ? "border-input-border-focus ring-focus-ring-accent ring-[0.0625rem]" : "",
 ]);
 
 const sizeClasses = computed(() => {
@@ -100,10 +101,13 @@ const testId = (suffix: string) => (props.dataTest ? `${props.dataTest}-${suffix
 
 // A row the user moved to stays highlighted when ticking it turns auto-highlight off.
 let navigated = false;
+// A row only hovered by the mouse is not a keyboard choice, so Enter must not re-tick it.
+let hoverOnly = false;
 watch(
   [() => props.suggestions.map((s) => s.key).join("\u0000"), () => props.open],
   () => {
     navigated = false;
+    hoverOnly = false;
     highlighted.value = props.autoHighlight && props.suggestions.length ? 0 : -1;
   },
   { immediate: true },
@@ -383,10 +387,16 @@ const capStyle = computed(() =>
 
 defineExpose<ChipInputExpose>({ focus });
 
+function onRowHover(index: number) {
+  highlighted.value = index;
+  hoverOnly = !navigated;
+}
+
 function move(step: number) {
   const count = props.suggestions.length;
   if (!count) return;
   navigated = true;
+  hoverOnly = false;
   highlighted.value = (highlighted.value + step + count) % count;
 }
 
@@ -395,6 +405,12 @@ function onEnter(event: KeyboardEvent) {
   if (event.metaKey || event.ctrlKey) {
     emit("apply");
     return;
+  }
+  if (props.multiple && hoverOnly && props.modelValue === "") {
+    if (props.suggestions.some((suggestion) => suggestion.selected)) {
+      emit("apply");
+      return;
+    }
   }
   const active = props.suggestions[highlighted.value];
   if (!active) {
@@ -650,7 +666,7 @@ function onFieldFocusOut() {
               :data-test="testId(`suggest-item-${suggestion.key}`)"
               class="rounded-default text-select-item-text data-active:bg-select-item-hover-bg flex cursor-pointer items-center gap-2 px-2 py-1 text-xs select-none"
               @mousedown.prevent
-              @pointermove="highlighted = index"
+              @pointermove="onRowHover(index)"
               @click="emit('select', suggestion.key, $event)"
             >
               <slot name="suggestion" :suggestion="suggestion" :active="index === highlighted">
@@ -672,9 +688,11 @@ function onFieldFocusOut() {
                   size="xs"
                   class="text-text-secondary shrink-0"
                 />
-                <OTruncatedText :class="['min-w-0 flex-1', suggestion.mono ? 'font-mono' : '']">{{
-                  suggestion.label
-                }}</OTruncatedText>
+                <OTruncatedText
+                  :class="['min-w-0 flex-1', suggestion.mono ? 'font-mono' : '']"
+                  :tooltip-side="rowTooltipSide"
+                  >{{ suggestion.label }}</OTruncatedText
+                >
                 <span v-if="suggestion.detail" class="text-text-secondary ms-3 shrink-0">{{
                   suggestion.detail
                 }}</span>

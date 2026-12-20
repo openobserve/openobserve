@@ -100,7 +100,17 @@ const makeComposable = (
   showColors = computed(() => false),
   isPivot = computed(() => false),
   pageKey: string = "dashboard",
-) => useConfigPanel(panelData, promqlMode, pageKey, showTrellis, showColors, isPivot);
+  showTooltipTimeFormat = computed(() => false),
+) =>
+  useConfigPanel(
+    panelData,
+    promqlMode,
+    pageKey,
+    showTrellis,
+    showColors,
+    isPivot,
+    showTooltipTimeFormat,
+  );
 
 // ---------------------------------------------------------------------------
 // filterOption — pure helper
@@ -1177,6 +1187,20 @@ describe("useConfigPanel – layout section", () => {
     );
     expect(c.isConfigOptionVisible("layout", "trellis-group-by")).toBe(false);
   });
+
+  it.each([
+    ["auto", true],
+    [null, false],
+    [undefined, false],
+    ["", false],
+  ])("trellis-y-axis-scale shows only for a set trellis layout (%s)", (layout, visible) => {
+    const c = makeComposable(
+      makePanelData("bar", { trellis: { layout } }),
+      ref(false),
+      computed(() => true),
+    );
+    expect(c.isConfigOptionVisible("layout", "trellis-y-axis-scale")).toBe(visible);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1605,19 @@ describe("cartesian series options", () => {
     vi.mocked(utils[helper]).mockReturnValue(true);
     expect(makeComposable().isConfigOptionVisible(section, option)).toBe(true);
     vi.mocked(utils[helper]).mockReturnValue(false);
+  });
+
+  it.each([true, false])("the tooltip time format follows its host's flag %s", (shown) => {
+    const panel = makeComposable(
+      makePanelData("line"),
+      ref(false),
+      computed(() => false),
+      computed(() => false),
+      computed(() => false),
+      "dashboard",
+      computed(() => shown),
+    );
+    expect(panel.isConfigOptionVisible("legend", "tooltip-time-format")).toBe(shown);
   });
 });
 

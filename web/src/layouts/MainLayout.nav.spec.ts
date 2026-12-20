@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import config from "@/aws-exports";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, h } from "vue";
@@ -38,7 +38,6 @@ vi.mock("@openobserve/browser-rum", () => ({
 import MainLayout from "./MainLayout.vue";
 
 const StubDiv = defineComponent({ setup: () => () => h("div") });
-const RoutedPage = defineComponent({ setup: () => () => h("div", { "data-test": "routed-page" }) });
 const NavbarStub = defineComponent({
   name: "ONavbar",
   props: { linksList: { type: Array, default: () => [] }, loading: Boolean },
@@ -216,6 +215,8 @@ describe("MainLayout — Product Analytics menu entry", () => {
   describe("license-gated entries", () => {
     // The license map only applies on an enterprise or cloud build, and CI runs with neither set.
     const edition = config.isEnterprise;
+    // These tests end on `/`, whose lazy Home page is heavy enough on first import to outlast the test timeout.
+    beforeAll(() => import("@/views/HomeView.vue"), 60_000);
     beforeEach(() => {
       config.isEnterprise = "true";
     });
@@ -408,6 +409,18 @@ describe("MainLayout — Product Analytics menu entry", () => {
       const profiles = (await railItems()).find((l) => l.name === "profiles");
       expect(profiles).toMatchObject({ link: "/profiles", licenseLocked: true });
       delete store.state.zoConfig.profiling_enabled;
+    });
+
+    it("leaves Incidents and Workflows off the rail of an OSS build, even with their flags on", async () => {
+      config.isEnterprise = "false";
+      store.state.zoConfig.incidents_enabled = true;
+      store.state.zoConfig.workflows_enabled = true;
+      const names = (await railItems()).map((l) => l.name);
+      expect(names).toContain("alertList");
+      expect(names).not.toContain("incidentList");
+      expect(names).not.toContain("workflows");
+      delete store.state.zoConfig.incidents_enabled;
+      delete store.state.zoConfig.workflows_enabled;
     });
 
     it("leaves a hidden or unsent feature off the rail", async () => {

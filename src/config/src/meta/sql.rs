@@ -762,9 +762,9 @@ mod tests {
     fn test_sql_reserved_keywords() {
         let reserved = sql_reserved_keywords();
         assert!(!reserved.is_empty());
-        assert!(reserved.contains(&"from".to_string()));
-        assert!(reserved.contains(&"user".to_string()));
-        assert!(!reserved.contains(&"message".to_string()));
+        assert!(reserved.iter().any(|i| i == "from"));
+        assert!(reserved.iter().any(|i| i == "user"));
+        assert!(!reserved.iter().any(|i| i == "message"));
     }
 
     #[test]
@@ -790,8 +790,8 @@ mod tests {
         let sql = "select a.x, b.y from \"logs\".events a join \"logs\".alerts b on a.id = b.id";
         let names = resolve_stream_names(sql).unwrap();
         assert_eq!(names.len(), 2);
-        assert!(names.contains(&"events".to_string()));
-        assert!(names.contains(&"alerts".to_string()));
+        assert!(names.iter().any(|i| i == "events"));
+        assert!(names.iter().any(|i| i == "alerts"));
     }
 
     /// The truth table `guaranteed_equalities` exists to satisfy. Every row here

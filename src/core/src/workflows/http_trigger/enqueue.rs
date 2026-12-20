@@ -104,8 +104,10 @@ pub fn hook_audit_message(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     }
 }
 
@@ -134,8 +136,10 @@ pub fn reveal_audit_message(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
+        v2: Default::default(),
     }
 }
 

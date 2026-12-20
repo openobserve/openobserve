@@ -137,7 +137,7 @@ async fn run_org_domain_ownership_validation() {
             let original_state = record.verification_state;
             let org_id = record.org_id.clone();
             let domain = record.domain.clone();
-            let updated_record = match org_domain_ownership::verify(record).await {
+            let updated_record = match org_domain_ownership::reverify(record).await {
                 Ok(v) => v,
                 Err(e) => {
                     log::error!(
@@ -151,14 +151,6 @@ async fn run_org_domain_ownership_validation() {
                 log::info!(
                     "org domain ownership state for {org_id} domain {domain} changed from {original_state} to {new_state}"
                 );
-                if let Err(e) =
-                    org_domain_ownership::update_state(&org_id, &domain, new_state).await
-                {
-                    log::error!(
-                        "error updating in memory org domain ownership state for org {org_id} domain {domain} : {e}"
-                    );
-                    continue;
-                }
             }
         }
     }

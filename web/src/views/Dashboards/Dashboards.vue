@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="outline"
             size="sm"
             data-test="dashboard-import"
-            icon-left="upload-file"
+            icon-left="file-import"
             icon-right="expand-more"
           >
             {{ t(`dashboard.import`) }}
@@ -336,6 +336,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="max-md:hidden"
                     data-test="dashboard-delete"
                     data-row-action="delete"
+                    :loading="deleteLoadingId === row.id"
                     @click.stop="showDeleteDialogFn({ row })"
                   >
                     <OTooltip side="bottom" :content="t('dashboard.delete')" />
@@ -401,21 +402,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       activeFolderId !== 'default' ? 'no-dashboards-in-folder' : 'no-dashboards'
                     "
                     :title="
-                      showFavoritesOnly && !filterQuery
+                      showFavoritesOnly && !dynamicQueryModel
                         ? t('dashboard.noFavoritesTitle')
                         : undefined
                     "
                     :description="
-                      showFavoritesOnly && !filterQuery
+                      showFavoritesOnly && !dynamicQueryModel
                         ? t('dashboard.noFavoritesMessage')
                         : undefined
                     "
-                    :hide-action="showFavoritesOnly && !filterQuery"
-                    :filtered="!!filterQuery"
+                    :hide-action="showFavoritesOnly && !dynamicQueryModel"
+                    :filtered="!!dynamicQueryModel"
                     @action="
                       (id) =>
                         id === 'clear-filters'
-                          ? (filterQuery = '')
+                          ? (dynamicQueryModel = '')
                           : id === 'import'
                             ? importDashboard()
                             : id === 'templates'
@@ -430,7 +431,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :active-folder-id="
                       showFavoritesOnly ? '__favorites__' : (activeFolderId ?? 'default')
                     "
-                    :filter-query="filterQuery"
+                    :filter-query="dynamicQueryModel"
                     @open-drawer="showAddDashboardFromGitHub = true"
                     @imported="refreshDashboards"
                   />
@@ -497,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="addDashboardRef"
         @close="showAddDashboardDialog = false"
         @updated="updateDashboardList"
-        :activeFolderId="listFolderId ?? undefined"
+        :activeFolderId="newDashboardFolderId"
       />
     </ODialog>
 
@@ -542,6 +543,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           : 'dashboard.deleteDashboardConfirmMsg'
       "
       :message-name="selectedDelete?.name"
+      :warning-message="singleDeleteReportsWarning"
       ok-variant="destructive"
       @update:ok="deleteDashboard"
       @update:cancel="confirmDeleteDialog = false"
@@ -571,6 +573,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           selectedIds.length,
         )
       "
+      :warning-message="bulkDeleteReportsWarning"
       ok-variant="destructive"
       @update:ok="bulkDeleteDashboards"
       @update:cancel="confirmBulkDelete = false"
@@ -637,6 +640,7 @@ import {
   getFoldersList,
 } from "../../utils/commons";
 import { dashboardsByFolderQuery } from "@/services/dashboards.queries";
+import { reportsQuery } from "@/services/reports.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import AddFolder from "../../components/dashboards/AddFolder.vue";
 import TemplateSuggestionCards from "@/components/dashboards/TemplateSuggestionCards.vue";
@@ -644,7 +648,6 @@ import FolderList from "@/components/common/sidebar/FolderList.vue";
 import useNotifications from "@/composables/useNotifications";
 import { debounce } from "lodash-es";
 import { convertDashboardSchemaVersion } from "@/utils/dashboard/convertDashboardSchemaVersion";
-import { useLoading } from "@/composables/useLoading";
 import { useListViewState } from "@/composables/useListViewState";
 import { useReo } from "@/services/reodotdev_analytics";
 import { useAiDashboardEvents } from "@/composables/useAiDashboardEvents";
@@ -757,6 +760,7 @@ export default defineComponent({
     const route = useRoute();
     const orgData: any = ref(store.state.selectedOrganization);
     const confirmDeleteDialog = ref<boolean>(false);
+    const deleteLoadingId = ref<string | null>(null);
     const selectedDelete = ref<DashboardRow | null>(null);
     const activeFolderId = ref<string | null>(null);
     // Set once the onMounted landing decision has run; folder-selection events
@@ -844,6 +848,11 @@ export default defineComponent({
     );
     // Null on the public view, which lists no dashboards folder.
     const listFolderId = computed(() => (showPublicLinks.value ? null : activeFolderId.value));
+    // Until the landing folder is decided, a new dashboard goes to the folder in the URL.
+    const newDashboardFolderId = computed(() => {
+      if (activeFolderId.value !== null) return listFolderId.value ?? undefined;
+      return typeof route.query.folder === "string" ? route.query.folder : undefined;
+    });
     const publicLinksTableRef = ref<{ refreshLinks: () => Promise<unknown> } | null>(null);
     // A pushed entry here would bring Back to the disabled public id, which bounces forward again.
     let replaceFolderRoute = false;
@@ -934,6 +943,7 @@ export default defineComponent({
     // Listen for AI assistant dashboard mutations to auto-refresh the list
     const { on: onDashboardEvent, off: offDashboardEvent } = useAiDashboardEvents();
     const handleAiDashboardEvent = async (event: AiDashboardEvent) => {
+      if (event.type === "alerts_changed") return;
       const folderId = event.folderId || listFolderId.value;
       if (folderId) {
         // The AI agent just changed this folder, so refetch rather than serving
@@ -957,7 +967,8 @@ export default defineComponent({
       offDashboardEvent(handleAiDashboardEvent);
     });
 
-    let currentSearchAbortController: AbortController | null = null;
+    // Only the newest across-folders search may write the results or end the loading state.
+    let acrossFoldersSearch: { query: string; controller: AbortController } | null = null;
     const columns = computed(() => {
       const baseColumns: OTableColumnDef[] = [
         {
@@ -1077,7 +1088,8 @@ export default defineComponent({
         selectedIds.value = [];
         // A folder switch starts a new list (page 1 in table and URL alike); the landing run has no previous folder and is the Back restore, which keeps the page.
         const switching = previousFolder !== null;
-        const navigate = replaceFolderRoute ? router.replace : router.push;
+        // The landing stamp is not a user move, so it takes the entry the user arrived on instead of adding one.
+        const navigate = replaceFolderRoute || !switching ? router.replace : router.push;
         replaceFolderRoute = false;
         if (switching) currentPage.value = 1;
         const { page: _page, ...carriedQuery } = route.query;
@@ -1144,7 +1156,8 @@ export default defineComponent({
           loading.value = false;
           // The landing run is the return-from-detail restore, which keeps the saved cross-folder search.
           if (switching) searchAcrossFolders.value = false;
-          else if (searchAcrossFolders.value && searchQuery.value) void runAcrossFoldersSearch();
+          else if (searchAcrossFolders.value && searchQuery.value)
+            void runAcrossFoldersSearch(searchQuery.value);
           showFolder(baseQuery);
         }
       },
@@ -1155,38 +1168,35 @@ export default defineComponent({
       if (!enabled && activeFolderId.value === PUBLIC_LINKS_FOLDER_ID) leavePublicLinks();
     });
 
-    watch(searchQuery, async (newQuery) => {
-      if (newQuery) {
-        loading.value = true;
-      } else {
-        // Query cleared — reset state and stop the skeleton.
+    watch(searchQuery, (newQuery) => {
+      // Switching to All folders starts its search before this watcher runs; a second one would repeat it.
+      if (newQuery && newQuery === acrossFoldersSearch?.query) return;
+      cancelAcrossFoldersSearch();
+      if (!newQuery) {
+        debouncedSearch.cancel();
         filteredResults.value = [];
         loading.value = false;
+        return;
       }
-      await debouncedSearch(newQuery);
-      if (searchQuery.value == "") {
-        filteredResults.value = [];
-      }
+      loading.value = true;
+      debouncedSearch(newQuery);
     });
 
-    const runAcrossFoldersSearch = async () => {
+    const cancelAcrossFoldersSearch = () => {
+      acrossFoldersSearch?.controller.abort();
+      acrossFoldersSearch = null;
+    };
+
+    const runAcrossFoldersSearch = async (query: string) => {
+      cancelAcrossFoldersSearch();
+      const search = { query, controller: new AbortController() };
+      acrossFoldersSearch = search;
       loading.value = true;
-      try {
-        // Cancel any in-flight search
-        if (currentSearchAbortController) {
-          currentSearchAbortController.abort();
-        }
-        currentSearchAbortController = new AbortController();
-        const searchResults = await fetchSearchResults.execute(searchQuery.value);
-        // fetchSearchResults resolves undefined when the request fails.
-        filteredResults.value = toRaw(searchResults ?? []);
-      } catch (error) {
-        if (asCaughtError(error).name !== "AbortError") {
-          filteredResults.value = [];
-        }
-      } finally {
-        loading.value = false;
-      }
+      const results = await fetchSearchResults(query, search.controller.signal);
+      if (acrossFoldersSearch !== search) return;
+      acrossFoldersSearch = null;
+      filteredResults.value = results;
+      loading.value = false;
     };
 
     watch(searchAcrossFolders, async (newVal) => {
@@ -1197,7 +1207,7 @@ export default defineComponent({
           filterQuery.value = "";
         }
         if (searchQuery.value) {
-          await runAcrossFoldersSearch();
+          await runAcrossFoldersSearch(searchQuery.value);
         } else {
           // If no search query, clear filtered results
           filteredResults.value = [];
@@ -1224,11 +1234,7 @@ export default defineComponent({
         debouncedSearch.cancel();
       }
 
-      // Cancel any in-flight search requests
-      if (currentSearchAbortController) {
-        currentSearchAbortController.abort();
-        currentSearchAbortController = null;
-      }
+      cancelAcrossFoldersSearch();
 
       // Clear reactive refs to prevent memory leaks
       if (oTableRef.value) {
@@ -1263,6 +1269,30 @@ export default defineComponent({
         page: "Dashboards",
       });
     };
+    let handledDashboardIntent = "";
+    watch(
+      () => [
+        router.currentRoute.value.query.palette_intent,
+        router.currentRoute.value.query.action,
+      ],
+      ([intent, action]) => {
+        if (
+          action !== "add" ||
+          typeof intent !== "string" ||
+          intent === handledDashboardIntent ||
+          showAddDashboardDialog.value
+        )
+          return;
+        handledDashboardIntent = intent;
+        addDashboard();
+        const query = { ...router.currentRoute.value.query };
+        delete query.action;
+        delete query.palette_intent;
+        void router.replace({ query });
+      },
+      { immediate: true },
+    );
+
     const addFolder = () => {
       isFolderEditMode.value = false;
       showAddFolderDialog.value = true;
@@ -1276,7 +1306,7 @@ export default defineComponent({
         path: "/dashboards/import",
         query: {
           org_identifier: store.state.selectedOrganization.identifier,
-          folder: listFolderId.value || "default",
+          folder: newDashboardFolderId.value ?? "default",
         },
       });
     };
@@ -1592,8 +1622,12 @@ export default defineComponent({
       }
     };
 
-    const showDeleteDialogFn = (props: any) => {
+    const showDeleteDialogFn = async (props: any) => {
+      if (deleteLoadingId.value !== null) return;
       selectedDelete.value = props.row;
+      deleteLoadingId.value = props.row.id;
+      await loadReportsForDelete();
+      deleteLoadingId.value = null;
       confirmDeleteDialog.value = true;
     };
 
@@ -1665,10 +1699,11 @@ export default defineComponent({
       },
     });
 
-    const fetchSearchResults = useLoading(async (query: string) => {
-      //this is used for showing search msg when user tries to toggle every time before searching across folders
+    const fetchSearchResults = async (
+      query: string,
+      signal: AbortSignal,
+    ): Promise<DashboardSearchResult[]> => {
       try {
-        //here we are directly calling the dashboard service to get the search results
         const response = await dashboardService.list(
           0,
           1000,
@@ -1678,38 +1713,26 @@ export default defineComponent({
           store.state.selectedOrganization.identifier,
           "",
           query,
+          { signal },
         );
-        if (response.config.params.title != searchQuery.value) {
-          return [];
-        }
-
-        const migratedDashboards = response.data.dashboards.map((dashboard: any) => ({
+        return response.data.dashboards.map((dashboard: any) => ({
           dashboard: convertDashboardSchemaVersion(dashboard["v" + dashboard.version]),
           hash: dashboard.hash.toString(),
           folder_id: dashboard.folder_id,
           folder_name: dashboard.folder_name,
         }));
-
-        return migratedDashboards;
       } catch (error) {
-        if (asCaughtError(error).response?.status === 403) return;
-        showErrorNotification(
-          raw(asCaughtError(error).message ?? t("dashboard.dashboards.errorFetchingSearch")),
-        );
+        // An aborted search was replaced, and the newer one reports its own outcome.
+        if (!signal.aborted && asCaughtError(error).response?.status !== 403) {
+          showErrorNotification(
+            raw(asCaughtError(error).message ?? t("dashboard.dashboards.errorFetchingSearch")),
+          );
+        }
+        return [];
       }
-    });
-    //this debounce search only makes the search call after 600ms of user input
+    };
 
-    const debouncedSearch = debounce(async (query) => {
-      if (!query) return;
-      loading.value = true;
-      try {
-        const results = await fetchSearchResults.execute(query);
-        filteredResults.value = toRaw(results ?? []);
-      } finally {
-        loading.value = false;
-      }
-    }, 600);
+    const debouncedSearch = debounce((query: string) => void runAcrossFoldersSearch(query), 600);
 
     const activeFolderToMove = computed(() => {
       return selectedDashboardToMove.value?.folder_id
@@ -1786,6 +1809,77 @@ export default defineComponent({
     const confirmBulkDelete = ref<boolean>(false);
     const bulkDeleteLoading = ref(false);
 
+    type ReportForDelete = {
+      report_id: string;
+      name: string;
+      dashboards?: { dashboard: string }[];
+    };
+    const reportsForDelete = ref<ReportForDelete[]>([]);
+    const REPORTS_FOR_DELETE_TIMEOUT_MS = 5000;
+
+    // Fetched fresh before the dialog opens, so a report created elsewhere is never missed or shown late.
+    const loadReportsForDelete = async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // A hung request must not block the delete, so the dialog opens without the warning.
+      const timedOut = new Promise<ReportForDelete[]>((resolve) => {
+        timer = setTimeout(() => resolve([]), REPORTS_FOR_DELETE_TIMEOUT_MS);
+      });
+      try {
+        reportsForDelete.value = await Promise.race([
+          queryClient.fetchQuery({
+            ...reportsQuery(
+              store.state.selectedOrganization.identifier,
+              { folder: undefined, isCache: undefined },
+              { silentForbidden: true },
+            ),
+            staleTime: 0,
+          }),
+          timedOut,
+        ]);
+      } catch {
+        reportsForDelete.value = [];
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    // A dashboard can feed dozens of reports; naming them all would push the dialog buttons off screen.
+    const REPORT_NAMES_SHOWN = 5;
+
+    const deleteReportsWarning = (dashboardIds: string[]): I18nText | undefined => {
+      const reports = new Map<string, { name: string; dashboards: string[] }>();
+      for (const report of reportsForDelete.value) {
+        const entry = reports.get(report.report_id) ?? { name: report.name, dashboards: [] };
+        entry.dashboards.push(...(report.dashboards ?? []).map((d) => d.dashboard));
+        reports.set(report.report_id, entry);
+      }
+      // The server deletes a report only when every dashboard it covers is deleted; others just lose the link.
+      const names = [...reports.values()]
+        .filter((r) => r.dashboards.length && r.dashboards.every((d) => dashboardIds.includes(d)))
+        .map((r) => r.name)
+        .sort((a, b) => a.localeCompare(b));
+      if (!names.length) return undefined;
+      const shown = names.slice(0, REPORT_NAMES_SHOWN).join(", ");
+      const more = names.length - REPORT_NAMES_SHOWN;
+      if (more > 0) {
+        return t("dashboard.deleteDashboardReportsWarningMore", {
+          count: names.length,
+          names: shown,
+          more,
+        });
+      }
+      return t(
+        "dashboard.deleteDashboardReportsWarning",
+        { count: names.length, names: shown },
+        names.length,
+      );
+    };
+
+    const singleDeleteReportsWarning = computed(() =>
+      selectedDelete.value ? deleteReportsWarning([selectedDelete.value.id]) : undefined,
+    );
+    const bulkDeleteReportsWarning = computed(() => deleteReportsWarning(selectedIds.value));
+
     const showPlaylistDialog = ref(false);
     const playlistEntries = ref<PlaylistDialogEntry[]>([]);
 
@@ -1831,7 +1925,11 @@ export default defineComponent({
       window.open(href, "_blank", "noopener");
     };
 
-    const openBulkDeleteDialog = () => {
+    const openBulkDeleteDialog = async () => {
+      if (bulkDeleteLoading.value) return;
+      bulkDeleteLoading.value = true;
+      await loadReportsForDelete();
+      bulkDeleteLoading.value = false;
       confirmBulkDelete.value = true;
     };
 
@@ -2048,9 +2146,12 @@ export default defineComponent({
       routeToViewD,
       showDeleteDialogFn,
       confirmDeleteDialog,
+      deleteLoadingId,
       filterQuery,
 
       deleteDashboard,
+      singleDeleteReportsWarning,
+      bulkDeleteReportsWarning,
       duplicateDashboard,
       getDashboards,
       refreshDashboards,
@@ -2075,7 +2176,6 @@ export default defineComponent({
       handleDashboardMoved,
       searchAcrossFolders,
       searchQuery,
-      fetchSearchResults,
       debouncedSearch,
       filteredResults,
       activeFolderToMove,
@@ -2110,6 +2210,7 @@ export default defineComponent({
       publicLinksEnabled,
       showPublicLinks,
       listFolderId,
+      newDashboardFolderId,
       publicLinksTableRef,
     };
   },

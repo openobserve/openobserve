@@ -40,18 +40,19 @@ use infra::table::{
     rca_steering::{self as steering_table, RateCounts, SteerPatch},
 };
 use o2_enterprise::enterprise::{
-    ai::client::{SteerRelay, SteerRelayResult, get_agent_client},
+    ai::client::{AiCaller, SteerRelay, SteerRelayResult, get_agent_client},
     alerts::rca_service,
 };
 use serde::Serialize;
-use utoipa::ToSchema;
 
 use super::{
     rca_runs::{self, count_run_end},
     rca_turn::{self, RcaPrompt, RcaTurnError, TurnStarted},
 };
 use crate::ai_chat::{
-    rca_ledger::{RunTranscript, TranscriptAck, TranscriptSteer, decode_run},
+    rca_ledger::{
+        RunTranscript, TranscriptAck, TranscriptSteer, decode_run_with, run_tool_classes,
+    },
     read_committed_events,
 };
 
@@ -73,14 +74,14 @@ pub struct SteerRequest {
 }
 
 /// The steer route's 201 body; `steer.status` may be `rejected`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SteerOutcome {
     pub steer: SteerRecord,
     pub run_state: RunState,
 }
 
 /// The question a paused run waits on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenQuestion {
     pub question_id: String,
     pub question: String,
@@ -91,7 +92,7 @@ pub struct OpenQuestion {
 }
 
 /// The steering route's body.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SteeringView {
     /// The run's rows in `created_at` order, merged with what the transcript shows.
     pub items: Vec<SteerRecord>,
@@ -301,7 +302,7 @@ pub(crate) trait SteerDeps: Sync {
         &self,
         session_id: &str,
         org_id: &str,
-        auth: &str,
+        caller: &AiCaller,
         body: &SteerRelay,
     ) -> impl Future<Output = SteerRelayResult> + Send;
 
@@ -333,18 +334,18 @@ impl SteerDeps for LiveDeps {
             return Ok(None);
         };
         let events = read_committed_events(&session, -1).await?;
-        Ok(Some(decode_run(&events)))
+        Ok(Some(decode_run_with(&events, &run_tool_classes(run).await)))
     }
 
     async fn relay(
         &self,
         session_id: &str,
         org_id: &str,
-        auth: &str,
+        caller: &AiCaller,
         body: &SteerRelay,
     ) -> SteerRelayResult {
         match get_agent_client() {
-            Some(client) => client.steer_session(session_id, org_id, auth, body).await,
+            Some(client) => client.steer_session(session_id, org_id, caller, body).await,
             None => SteerRelayResult::Unreachable,
         }
     }
@@ -692,12 +693,15 @@ async fn on_delivered(row: &SteerRecord) {
     }
 }
 
-async fn sys_rca_auth(org_id: &str) -> String {
+async fn sys_rca_auth(org_id: &str) -> AiCaller {
     match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         Err(e) => {
             log::warn!("[RCA_STEERING] no SysRcaAgent credentials for {org_id}: {e}");
-            String::new()
+            AiCaller::system(org_id, "", "")
         }
     }
 }
@@ -742,6 +746,7 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
     let body = SteerRelay {
         steer_id: row.steer_id.clone(),
         text: render_row(row),
+        turn_id: None,
     };
     // µs of the first `no_active_turn` answer; the retries end TURN_CONNECT_WINDOW_US after it.
     let mut first_no_turn: Option<i64> = None;
@@ -808,7 +813,12 @@ async fn relay(deps: &impl SteerDeps, row: &mut SteerRecord) {
                 reject(row, SteerStatusReason::Finalizing).await;
                 return;
             }
-            SteerRelayResult::OwnerUnavailable | SteerRelayResult::Unreachable => {
+            // o2-ai caps chat steers only, so an RCA relay never meets the limit.
+            SteerRelayResult::OwnerUnavailable
+            | SteerRelayResult::Unreachable
+            | SteerRelayResult::SteerLimit
+            | SteerRelayResult::Forbidden
+            | SteerRelayResult::NotFound => {
                 reject(row, SteerStatusReason::AgentUnreachable).await;
                 return;
             }
@@ -1497,7 +1507,7 @@ mod tests {
     use crate::{
         ai_chat::{
             rca_ledger::{
-                split_steers,
+                decode_run, split_steers,
                 tests::{H1, H2, ack, ask, hypothesis, user_message},
             },
             rca_thread::tests::{Session, T},
@@ -1576,7 +1586,7 @@ mod tests {
             &self,
             session_id: &str,
             _org_id: &str,
-            _auth: &str,
+            _caller: &AiCaller,
             body: &SteerRelay,
         ) -> SteerRelayResult {
             assert_eq!(session_id, SESSION);

@@ -18,7 +18,65 @@ import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
 import logsUtils from "@/composables/useLogs/logsUtils";
-import { detectChunkingDirection, shouldPrependChunk } from "@/utils/dashboard/chunkingDirection";
+import { detectChunkingDirection, mergeHitsChunk } from "@/utils/dashboard/chunkingDirection";
+import { ExportCancelledError } from "@/utils/dashboard/tableExport";
+import { summarizeQueryDiagnostics } from "@/utils/dashboard/panelDiagnostics";
+import { hostmapRowLimit } from "@/utils/dashboard/convertHostmapData";
+import { createActivityTimer } from "@/utils/activityTimer";
+import type { StreamEnd } from "@/composables/useStreamingSearch";
+
+// ZO_QUERY_TIMEOUT's server default, used while the UI config does not carry the deployment's value.
+export const SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS = 600;
+const EXPORT_STALL_MARGIN_MS = 30_000;
+
+type ExportRow = Record<string, unknown>;
+
+interface ExportQueryResult {
+  hits: ExportRow[];
+  partial: boolean;
+  /** The query had no stored request, so its on-screen rows stand in for a re-fetch. */
+  held: boolean;
+}
+
+export interface ExportRowsResult {
+  data: ExportRow[][];
+  capped: boolean;
+  partial: boolean;
+  heldIndexes: number[];
+  rowLimit: number;
+}
+
+interface ExportQueryMeta {
+  query: string;
+  startTime: number;
+  endTime: number;
+  panelQueryIndex?: number;
+}
+
+interface ExportStreamContent {
+  time_offset?: { start_time?: number; end_time?: number };
+  is_partial?: boolean;
+  function_error?: unknown;
+  streaming_aggs?: boolean;
+  order_by?: string;
+  hits?: ExportRow[];
+}
+
+interface ExportStreamResponse {
+  type?: string;
+  content?: ExportStreamContent & { results?: ExportStreamContent };
+}
+
+// resultMetaData holds one entry per partition; the latest one carries the order of the hits now arriving.
+const isLastPartitionAsc = (partitions: unknown): boolean =>
+  Array.isArray(partitions) &&
+  String(
+    (partitions.at(-1) as { order_by?: unknown } | undefined)?.order_by ?? "",
+  ).toLowerCase() === "asc";
+
+const isExportQueryMeta = (value: unknown): value is ExportQueryMeta =>
+  typeof (value as ExportQueryMeta | undefined)?.query === "string" &&
+  (value as ExportQueryMeta).query !== "";
 
 const adjustTimestampByTimeRangeGap = (timestamp: number, timeRangeGapSeconds: number) => {
   return timestamp - timeRangeGapSeconds * 1000;
@@ -55,6 +113,7 @@ export const usePanelSQLExecutor = (ctx: {
   refreshAnnotations: (start: any, end: any) => Promise<any>;
   log: (...args: any[]) => void;
   getRegionClusterParams: () => Record<string, any>;
+  cancelExportStreams?: (traceIds: string[]) => void;
 }) => {
   const {
     state,
@@ -105,6 +164,10 @@ export const usePanelSQLExecutor = (ctx: {
     return null;
   };
 
+  // A host map draws up to its cell cap, which can pass the server's default row limit.
+  const panelRowLimit = () =>
+    panelSchema.value?.type === "hostmap" ? hostmapRowLimit(store?.state?.zoConfig) : -1;
+
   const getHistogramSearchRequest = async (
     query: string,
     it: any,
@@ -118,10 +181,16 @@ export const usePanelSQLExecutor = (ctx: {
       // if i == 0 ? then do gap of 7 days
       start_time: startISOTimestamp,
       end_time: endISOTimestamp,
-      size: -1,
+      size: panelRowLimit(),
       histogram_interval: histogramInterval ?? undefined,
     };
   };
+
+  // A query without its own stream type runs against the first query's stream type.
+  const streamTypeOfQuery = (panelQueryIndex: number): string =>
+    panelSchema.value.queries?.[panelQueryIndex]?.fields?.stream_type ||
+    panelSchema.value.queries?.[0]?.fields?.stream_type ||
+    "logs";
 
   const getDataThroughStreaming = async (
     query: string,
@@ -243,7 +312,7 @@ export const usePanelSQLExecutor = (ctx: {
     it: any,
     startISOTimestamp: string,
     endISOTimestamp: string,
-    pageType: string,
+    pageType: string | undefined,
     currentQueryIndex: number,
     abortControllerRef: any,
     runToken: number,
@@ -350,15 +419,14 @@ export const usePanelSQLExecutor = (ctx: {
       state.annotations = [];
       state.isOperationCancelled = false;
 
-      // Get the page type from the first query in the panel schema
-      const pageType = panelSchema.value.queries[0]?.fields?.stream_type;
-
       // Handle each query sequentially
       for (const [panelQueryIndex, it] of panelSchema.value.queries.entries()) {
         // Skip empty queries (e.g. a query slot the user hasn't filled in)
         if (!it.query?.trim()) {
           continue;
         }
+
+        const pageType = streamTypeOfQuery(panelQueryIndex);
 
         state.loading = true;
 
@@ -480,7 +548,7 @@ export const usePanelSQLExecutor = (ctx: {
                   start_time: startISOTimestamp,
                   end_time: endISOTimestamp,
                   per_query_response: true,
-                  size: -1,
+                  size: panelRowLimit(),
                 },
                 ...getRegionClusterParams(),
               },
@@ -576,33 +644,14 @@ export const usePanelSQLExecutor = (ctx: {
                       Array.isArray(hits) &&
                       hits.length > 0
                     ) {
-                      // Check if streaming_aggs is enabled
-                      const streaming_aggs =
-                        state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false;
-
-                      // If streaming_aggs, replace the data (aggregation query)
-                      if (streaming_aggs) {
-                        state.data[queryIndex] = markRaw([...hits]);
-                      }
-                      // Otherwise, append/prepend based on chunking direction and order_by
-                      else {
-                        const orderAsc =
-                          state.resultMetaData[queryIndex]?.order_by?.toLowerCase() === "asc";
-                        const isLTR = chunkingLeftToRight.get(queryIndex) ?? false;
-                        const shouldPrepend = shouldPrependChunk(isLTR, orderAsc);
-
-                        if (shouldPrepend) {
-                          state.data[queryIndex] = markRaw([
-                            ...hits,
-                            ...toRaw(state.data[queryIndex] ?? []),
-                          ]);
-                        } else {
-                          state.data[queryIndex] = markRaw([
-                            ...toRaw(state.data[queryIndex] ?? []),
-                            ...hits,
-                          ]);
-                        }
-                      }
+                      state.data[queryIndex] = markRaw(
+                        mergeHitsChunk(toRaw(state.data[queryIndex] ?? []), hits, {
+                          streamingAggs:
+                            state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false,
+                          isLTR: chunkingLeftToRight.get(queryIndex) ?? false,
+                          orderAsc: isLastPartitionAsc(state.resultMetaData[queryIndex]),
+                        }),
+                      );
 
                       if (state.resultMetaData[queryIndex]) {
                         state.resultMetaData[queryIndex].hits = state.data[queryIndex];
@@ -643,10 +692,11 @@ export const usePanelSQLExecutor = (ctx: {
                   }
                 },
                 error: handleSearchError,
-                complete: async () => {
+                complete: async (_payload: unknown, end?: StreamEnd) => {
                   state.loading = false;
-                  state.isPartialData = false;
-                  saveCurrentStateToCache();
+                  // A stream cut before `[[DONE]]` holds only part of the result, so it stays partial and uncached.
+                  state.isPartialData = end?.partial === true;
+                  if (!state.isPartialData) saveCurrentStateToCache();
                   removeTraceId(traceId);
                 },
                 reset: handleSearchReset,
@@ -846,7 +896,6 @@ export const usePanelSQLExecutor = (ctx: {
     startISOTimestamp: any,
     endISOTimestamp: any,
     abortControllerRef: any,
-    pageType: string,
   ) => {
     // Bumped before the pre-fetch early return so it also supersedes in-flight streams.
     const runToken = ++sqlRunToken;
@@ -908,6 +957,7 @@ export const usePanelSQLExecutor = (ctx: {
     // Phase 1: Process all queries and build flat arrays
     const allSearchRequests: any[] = [];
     const allMetadata: any[] = [];
+    const allStreamTypes: string[] = [];
 
     for (const [panelQueryIndex, it] of panelSchema.value.queries.entries()) {
       // Skip empty queries (e.g. a query slot the user hasn't filled in).
@@ -916,6 +966,7 @@ export const usePanelSQLExecutor = (ctx: {
       if (!it.query?.trim()) {
         continue;
       }
+      const queryStreamType = streamTypeOfQuery(panelQueryIndex);
 
       if (it.config?.time_shift && it.config?.time_shift?.length > 0) {
         // Expand time-shift query into N+1 entries (original + N shifts)
@@ -958,6 +1009,7 @@ export const usePanelSQLExecutor = (ctx: {
             continue;
           }
 
+          allStreamTypes.push(queryStreamType);
           allSearchRequests.push({
             sql: query,
             start_time: adjustTimestampByTimeRangeGap(startISOTimestamp, timeRangeGap.seconds),
@@ -1008,6 +1060,7 @@ export const usePanelSQLExecutor = (ctx: {
           continue;
         }
 
+        allStreamTypes.push(queryStreamType);
         allSearchRequests.push({
           sql: query,
           start_time: startISOTimestamp,
@@ -1054,7 +1107,7 @@ export const usePanelSQLExecutor = (ctx: {
           it,
           allSearchRequests[i].start_time,
           allSearchRequests[i].end_time,
-          pageType,
+          allStreamTypes[i],
           i,
           abortControllerRef,
           runToken,
@@ -1062,9 +1115,15 @@ export const usePanelSQLExecutor = (ctx: {
       }
     }
 
-    // Phase 3: Send single multi-stream call
-    const { traceId } = generateTraceContext();
-    addTraceId(traceId);
+    // Phase 3: one multi-stream call per stream type, since the endpoint applies its type to every query.
+    const groups: { streamType: string; indexes: number[] }[] = [];
+    allStreamTypes.forEach((streamType, index) => {
+      const group = groups.find((existing) => existing.streamType === streamType);
+      if (group) group.indexes.push(index);
+      else groups.push({ streamType, indexes: [index] });
+    });
+    const traceIds = groups.map(() => generateTraceContext().traceId);
+    for (const traceId of traceIds) addTraceId(traceId);
 
     if (abortControllerRef?.signal?.aborted) {
       state.isPartialData = true;
@@ -1086,172 +1145,203 @@ export const usePanelSQLExecutor = (ctx: {
       }
     })();
 
-    let currentQueryIndexInStream: number | null = null;
-    // Track chunking direction per query index
-    const chunkingLeftToRight: Map<number, boolean> = new Map();
-
-    const payload: any = {
-      queryReq: {
-        query: {
-          sql: allSearchRequests,
-          per_query_response: true,
-          start_time: startISOTimestamp,
-          end_time: endISOTimestamp,
-          size: -1,
-        },
-        ...getRegionClusterParams(),
-      },
-      type: "histogram" as const,
-      isPagination: false,
-      traceId,
-      org_id: store?.state?.selectedOrganization?.identifier,
-      pageType,
-      searchType: searchType.value ?? "dashboards",
-      meta: {
-        dashboard_id: dashboardId?.value,
-        dashboard_name: dashboardName?.value,
-        folder_id: folderId?.value,
-        folder_name: folderName?.value,
-        panel_id: panelSchema.value.id,
-        panel_name: panelSchema.value.title,
-        run_id: runId?.value,
-        tab_id: tabId?.value,
-        tab_name: tabName?.value,
-        fallback_order_by_col: getFallbackOrderByCol(),
-        is_ui_histogram: is_ui_histogram.value,
-        is_refresh_cache: shouldRefreshWithoutCache?.value || false,
-      },
+    let pendingGroups = groups.length;
+    // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
+    let anyGroupCutShort = false;
+    // A failed stream's error must outlive the other streams' results, and a panel missing one stream's data is never cached.
+    let anyGroupFailed = false;
+    const groupProgress: number[] = groups.map(() => 0);
+    const showCombinedProgress = () => {
+      state.loadingProgressPercentage =
+        groupProgress.reduce((sum, percent) => sum + percent, 0) / groupProgress.length;
     };
 
-    fetchQueryDataWithHttpStream(
-      payload,
-      dropSupersededRunEvents(runToken, {
-        data: (_payload: any, response: any) => {
-          if (response.type === "search_response_metadata") {
-            const results = response?.content?.results;
-            const queryIndex = results?.query_index ?? 0;
+    groups.forEach((group, groupIndex) => {
+      const traceId = traceIds[groupIndex];
+      // The backend numbers query_index within this request, so map it back to the panel-wide slot.
+      const toStateIndex = (localIndex: number) => group.indexes[localIndex] ?? localIndex;
+      let currentQueryIndexInStream: number | null = null;
+      const chunkingLeftToRight: Map<number, boolean> = new Map();
+      let groupFinished = false;
+      const markGroupFinished = () => {
+        if (groupFinished) return;
+        groupFinished = true;
+        pendingGroups--;
+        // A failed or cut stream sends no final progress, which would hold the combined bar back.
+        groupProgress[groupIndex] = 100;
+        if (pendingGroups > 0) showCombinedProgress();
+      };
+      const finishRunIfLastGroup = (cutShort = false) => {
+        if (cutShort && !groupFinished) anyGroupCutShort = true;
+        markGroupFinished();
+        if (pendingGroups > 0) return;
+        state.loading = false;
+        state.isPartialData = anyGroupCutShort;
+        if (!anyGroupCutShort && !anyGroupFailed) saveCurrentStateToCache();
+      };
 
-            currentQueryIndexInStream = queryIndex;
+      const payload: any = {
+        queryReq: {
+          query: {
+            sql: group.indexes.map((index) => allSearchRequests[index]),
+            per_query_response: true,
+            start_time: startISOTimestamp,
+            end_time: endISOTimestamp,
+            size: panelRowLimit(),
+          },
+          ...getRegionClusterParams(),
+        },
+        type: "histogram" as const,
+        isPagination: false,
+        traceId,
+        org_id: store?.state?.selectedOrganization?.identifier,
+        pageType: group.streamType,
+        searchType: searchType.value ?? "dashboards",
+        meta: {
+          dashboard_id: dashboardId?.value,
+          dashboard_name: dashboardName?.value,
+          folder_id: folderId?.value,
+          folder_name: folderName?.value,
+          panel_id: panelSchema.value.id,
+          panel_name: panelSchema.value.title,
+          run_id: runId?.value,
+          tab_id: tabId?.value,
+          tab_name: tabName?.value,
+          fallback_order_by_col: getFallbackOrderByCol(),
+          is_ui_histogram: is_ui_histogram.value,
+          is_refresh_cache: shouldRefreshWithoutCache?.value || false,
+        },
+      };
 
-            if (!state.resultMetaData[queryIndex]) {
-              state.resultMetaData[queryIndex] = [];
-            }
+      fetchQueryDataWithHttpStream(
+        payload,
+        dropSupersededRunEvents(runToken, {
+          data: (_payload: any, response: any) => {
+            if (response.type === "search_response_metadata") {
+              const results = response?.content?.results;
+              const queryIndex = toStateIndex(results?.query_index ?? 0);
 
-            // Detect chunking direction from first metadata entry
-            if (state.resultMetaData[queryIndex].length === 0) {
-              const metaContent = {
-                ...(response?.content ?? {}),
-                ...(response?.content?.results ?? {}),
-              };
-              const direction = detectChunkingDirection(
-                metaContent?.time_offset?.start_time ?? 0,
-                metaContent?.time_offset?.end_time ?? 0,
-                state.metadata?.queries?.[queryIndex]?.startTime ??
-                  state.metadata?.queries?.[0]?.startTime ??
-                  0,
-                state.metadata?.queries?.[queryIndex]?.endTime ??
-                  state.metadata?.queries?.[0]?.endTime ??
-                  0,
-              );
-              if (direction !== null) {
-                chunkingLeftToRight.set(queryIndex, direction);
+              currentQueryIndexInStream = queryIndex;
+
+              if (!state.resultMetaData[queryIndex]) {
+                state.resultMetaData[queryIndex] = [];
               }
-            }
 
-            state.resultMetaData[queryIndex].push({
-              ...(response?.content ?? {}),
-              ...(response?.content?.results ?? {}),
-            });
-          }
-
-          if (response.type === "search_response_hits") {
-            const hits = response?.content?.results?.hits ?? response?.content?.hits;
-            const results = response?.content?.results;
-
-            let queryIndex = results?.query_index ?? currentQueryIndexInStream;
-
-            if (queryIndex === undefined || queryIndex === null) {
-              queryIndex = state.resultMetaData.findIndex(
-                (_meta: any, idx: number) => !state.data[idx] || state.data[idx].length === 0,
-              );
-            }
-
-            if (
-              queryIndex >= 0 &&
-              queryIndex < state.data.length &&
-              Array.isArray(hits) &&
-              hits.length > 0
-            ) {
-              const streaming_aggs = state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false;
-
-              if (streaming_aggs) {
-                state.data[queryIndex] = markRaw([...hits]);
-              } else {
-                const orderAsc =
-                  state.resultMetaData[queryIndex]?.order_by?.toLowerCase() === "asc";
-                const isLTR = chunkingLeftToRight.get(queryIndex) ?? false;
-                const shouldPrepend = shouldPrependChunk(isLTR, orderAsc);
-
-                if (shouldPrepend) {
-                  state.data[queryIndex] = markRaw([
-                    ...hits,
-                    ...toRaw(state.data[queryIndex] ?? []),
-                  ]);
-                } else {
-                  state.data[queryIndex] = markRaw([
-                    ...toRaw(state.data[queryIndex] ?? []),
-                    ...hits,
-                  ]);
+              if (state.resultMetaData[queryIndex].length === 0) {
+                const metaContent = {
+                  ...(response?.content ?? {}),
+                  ...(response?.content?.results ?? {}),
+                };
+                const direction = detectChunkingDirection(
+                  metaContent?.time_offset?.start_time ?? 0,
+                  metaContent?.time_offset?.end_time ?? 0,
+                  state.metadata?.queries?.[queryIndex]?.startTime ??
+                    state.metadata?.queries?.[0]?.startTime ??
+                    0,
+                  state.metadata?.queries?.[queryIndex]?.endTime ??
+                    state.metadata?.queries?.[0]?.endTime ??
+                    0,
+                );
+                if (direction !== null) {
+                  chunkingLeftToRight.set(queryIndex, direction);
                 }
               }
 
-              if (state.resultMetaData[queryIndex]) {
-                state.resultMetaData[queryIndex].hits = state.data[queryIndex];
+              state.resultMetaData[queryIndex].push({
+                ...(response?.content ?? {}),
+                ...(response?.content?.results ?? {}),
+              });
+            }
+
+            if (response.type === "search_response_hits") {
+              const hits = response?.content?.results?.hits ?? response?.content?.hits;
+              const results = response?.content?.results;
+
+              let queryIndex =
+                results?.query_index !== undefined && results?.query_index !== null
+                  ? toStateIndex(results.query_index)
+                  : currentQueryIndexInStream;
+
+              if (queryIndex === undefined || queryIndex === null) {
+                queryIndex =
+                  group.indexes.find(
+                    (idx: number) => !state.data[idx] || state.data[idx].length === 0,
+                  ) ?? -1;
               }
+
+              if (
+                queryIndex >= 0 &&
+                queryIndex < state.data.length &&
+                Array.isArray(hits) &&
+                hits.length > 0
+              ) {
+                state.data[queryIndex] = markRaw(
+                  mergeHitsChunk(toRaw(state.data[queryIndex] ?? []), hits, {
+                    streamingAggs: state.resultMetaData[queryIndex]?.[0]?.streaming_aggs ?? false,
+                    isLTR: chunkingLeftToRight.get(queryIndex) ?? false,
+                    orderAsc: isLastPartitionAsc(state.resultMetaData[queryIndex]),
+                  }),
+                );
+
+                if (state.resultMetaData[queryIndex]) {
+                  state.resultMetaData[queryIndex].hits = state.data[queryIndex];
+                }
+              }
+              if (!anyGroupFailed) state.errorDetail = { message: "", code: "" };
             }
-            state.errorDetail = { message: "", code: "" };
-          }
 
-          if (response.type === "search_response") {
-            const results = response?.content?.results;
-            const queryIndex = results?.query_index ?? 0;
+            if (response.type === "search_response") {
+              const results = response?.content?.results;
+              const queryIndex = toStateIndex(results?.query_index ?? 0);
 
-            if (results?.hits && Array.isArray(results.hits)) {
-              state.data[queryIndex] = markRaw([...results.hits]);
-              state.resultMetaData[queryIndex] = {
-                ...(state.resultMetaData[queryIndex] ?? {}),
-                ...results,
-              };
+              if (results?.hits && Array.isArray(results.hits)) {
+                state.data[queryIndex] = markRaw([...results.hits]);
+                state.resultMetaData[queryIndex] = {
+                  ...(state.resultMetaData[queryIndex] ?? {}),
+                  ...results,
+                };
+              }
+              if (!anyGroupFailed) state.errorDetail = { message: "", code: "" };
             }
-            state.errorDetail = { message: "", code: "" };
-          }
 
-          if (response.type === "error") {
-            processApiError(response?.content, "sql");
-          }
+            if (response.type === "error") {
+              processApiError(response?.content, "sql");
+            }
 
-          // The multi-query stream already averages progress across its queries server-side.
-          if (response.type === "event_progress") {
-            state.loadingProgressPercentage = response?.content?.percent ?? 0;
-            state.isPartialData = true;
-          }
+            // Each multi-query stream averages its own queries server-side; average across the streams too.
+            if (response.type === "event_progress") {
+              groupProgress[groupIndex] = response?.content?.percent ?? 0;
+              showCombinedProgress();
+              state.isPartialData = true;
+            }
 
-          if (response.type === "end") {
-            state.loading = false;
-            state.isPartialData = false;
-            saveCurrentStateToCache();
-          }
-        },
-        error: handleSearchError,
-        complete: async () => {
-          state.loading = false;
-          state.isPartialData = false;
-          saveCurrentStateToCache();
-          removeTraceId(traceId);
-        },
-        reset: handleSearchReset,
-      }),
-    );
+            if (response.type === "end") {
+              finishRunIfLastGroup();
+            }
+          },
+          error: (errorPayload: unknown, errorResponse: unknown) => {
+            anyGroupFailed = true;
+            markGroupFinished();
+            const wasPartial = state.isPartialData;
+            // handleSearchError resets the whole panel's loading, progress and partial state.
+            handleSearchError(errorPayload, errorResponse);
+            if (pendingGroups > 0) {
+              // Another stream type is still streaming into this panel.
+              state.loading = true;
+              state.isPartialData = wasPartial;
+              showCombinedProgress();
+            } else {
+              state.isPartialData = anyGroupCutShort;
+            }
+          },
+          complete: async (_payload: unknown, end?: StreamEnd) => {
+            finishRunIfLastGroup(end?.partial === true);
+            removeTraceId(traceId);
+          },
+          reset: handleSearchReset,
+        }),
+      );
+    });
 
     // Wait for annotations to complete (started in parallel)
     state.annotations = await annotationsPromise;
@@ -1263,5 +1353,187 @@ export const usePanelSQLExecutor = (ctx: {
     clearHitsBuffer();
   };
 
-  return { executeSQL, executeMultiSQL, invalidateRun };
+  // Kept apart from the run's trace ids so a panel refresh does not kill a download.
+  const pendingExports = new Map<string, { reject: (reason: Error) => void; stop: () => void }>();
+
+  const cancelExportTraces = (traceIds: string[]): string[] => {
+    const cancelled: string[] = [];
+    const exports: { reject: (reason: Error) => void; stop: () => void }[] = [];
+    for (const traceId of traceIds) {
+      const pending = pendingExports.get(traceId);
+      if (!pending) continue;
+      pendingExports.delete(traceId);
+      cancelled.push(traceId);
+      exports.push(pending);
+    }
+    if (cancelled.length) ctx.cancelExportStreams?.(cancelled);
+    for (const { reject, stop } of exports) {
+      stop();
+      reject(new ExportCancelledError());
+    }
+    return cancelled;
+  };
+
+  // Stops and rejects every running export; returns their trace ids for the server-side cleanup.
+  const cancelExports = (): string[] => cancelExportTraces([...pendingExports.keys()]);
+
+  const exportStallTimeoutMs = () => {
+    const querySeconds = Number(store?.state?.zoConfig?.query_timeout);
+    const seconds = querySeconds > 0 ? querySeconds : SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS;
+    return seconds * 1000 + EXPORT_STALL_MARGIN_MS;
+  };
+
+  // Runs one executed query again with an explicit size; no panel state is touched.
+  const streamExportQuery = (
+    queryMeta: ExportQueryMeta,
+    queryIndex: number,
+    rowLimit: number,
+    group: string[],
+  ) =>
+    new Promise<ExportQueryResult>((resolve, reject) => {
+      const { traceId } = generateTraceContext();
+      let hits: ExportRow[] = [];
+      const partitions: ExportStreamContent[] = [];
+      let isLTR: boolean | null = null;
+      let orderAsc = false;
+      let streamingAggs = false;
+      const settle = (finish: () => void) => {
+        timer.clear();
+        if (pendingExports.delete(traceId)) finish();
+        hits = [];
+      };
+      // Progress arrives only per partition, so silence counts as stalled only past the server's own query timeout.
+      const timeoutMs = exportStallTimeoutMs();
+      const timer = createActivityTimer(
+        () =>
+          settle(() => {
+            reject(new Error("Table export stream timed out"));
+            ctx.cancelExportStreams?.([traceId]);
+          }),
+        timeoutMs,
+        timeoutMs,
+      );
+      const payload = {
+        queryReq: {
+          query: {
+            sql: queryMeta.query,
+            query_fn: buildQueryFn(panelSchema.value.queries?.[queryMeta.panelQueryIndex ?? 0]),
+            start_time: queryMeta.startTime,
+            end_time: queryMeta.endTime,
+            size: rowLimit + 1,
+          },
+          ...getRegionClusterParams(),
+        },
+        type: "histogram" as const,
+        isPagination: false,
+        traceId,
+        org_id: store?.state?.selectedOrganization?.identifier,
+        pageType: streamTypeOfQuery(queryMeta.panelQueryIndex ?? 0),
+        searchType: searchType.value ?? "dashboards",
+        meta: {
+          currentQueryIndex: queryIndex,
+          dashboard_id: dashboardId?.value,
+          dashboard_name: dashboardName?.value,
+          folder_id: folderId?.value,
+          folder_name: folderName?.value,
+          panel_id: panelSchema.value.id,
+          panel_name: panelSchema.value.title,
+          run_id: runId?.value,
+          tab_id: tabId?.value,
+          tab_name: tabName?.value,
+          fallback_order_by_col: getFallbackOrderByCol(),
+          is_ui_histogram: is_ui_histogram?.value,
+        },
+        clear_cache: false,
+      };
+      group.push(traceId);
+      pendingExports.set(traceId, {
+        reject,
+        stop: () => {
+          timer.clear();
+          hits = [];
+        },
+      });
+      fetchQueryDataWithHttpStream(payload, {
+        data: (_payload: unknown, response: ExportStreamResponse) => {
+          const results = response?.content?.results;
+          if (response?.type === "search_response_metadata") {
+            const timeOffset = results?.time_offset ?? response.content?.time_offset;
+            isLTR ??= detectChunkingDirection(
+              timeOffset?.start_time ?? 0,
+              timeOffset?.end_time ?? 0,
+              queryMeta.startTime,
+              queryMeta.endTime,
+            );
+            streamingAggs = results?.streaming_aggs ?? response.content?.streaming_aggs ?? false;
+            orderAsc = (results?.order_by ?? response.content?.order_by)?.toLowerCase() === "asc";
+            partitions.push({ ...(response.content ?? {}), ...(results ?? {}) });
+          } else if (response?.type === "search_response_hits") {
+            hits = mergeHitsChunk(hits, results?.hits ?? [], {
+              streamingAggs,
+              isLTR: isLTR ?? false,
+              orderAsc,
+            });
+          } else if (response?.type === "error") {
+            settle(() => reject(response.content));
+          }
+        },
+        error: (_payload: unknown, error: { content?: unknown } | undefined) =>
+          settle(() => reject(error?.content ?? error)),
+        complete: (_payload: unknown, end?: StreamEnd) =>
+          settle(() => {
+            const queryFn = panelSchema.value.queries?.[queryMeta.panelQueryIndex ?? 0];
+            const { serverPartial } = summarizeQueryDiagnostics(partitions, {
+              queryHasFunction: !!queryFn?.vrlFunctionQuery?.trim(),
+            });
+            resolve({ hits, partial: serverPartial || end?.partial === true, held: false });
+          }),
+        onActivity: () => timer.touch(),
+      });
+    });
+
+  // Re-fetches the held result with an explicit row bound; hidden queries are skipped, unexecuted ones keep their rows.
+  const fetchExportRows = async (
+    metadataQueries: unknown[],
+    heldData: unknown[],
+    rowLimit: number,
+    keptIndexes: number[] | null,
+  ): Promise<ExportRowsResult> => {
+    const isKept = (index: number) => keptIndexes === null || keptIndexes.includes(index);
+    // A server whose default limit is above the bound already holds more rows than the bound would fetch.
+    const bound = heldData.reduce<number>(
+      (most, rows, index) =>
+        isKept(index) && Array.isArray(rows) ? Math.max(most, rows.length) : most,
+      rowLimit,
+    );
+    const group: string[] = [];
+    try {
+      const results = await Promise.all(
+        heldData.map((rows, index): Promise<ExportQueryResult> => {
+          const held = { hits: [] as ExportRow[], partial: false, held: false };
+          if (!isKept(index)) return Promise.resolve(held);
+          const queryMeta = metadataQueries?.[index];
+          if (!isExportQueryMeta(queryMeta)) {
+            if (Array.isArray(rows)) held.hits = toRaw(rows) as ExportRow[];
+            return Promise.resolve({ ...held, held: true });
+          }
+          return streamExportQuery(queryMeta, index, bound, group);
+        }),
+      );
+      // One row past the bound is asked for, so only a longer result means rows were left behind.
+      return {
+        data: results.map((result) => (result.held ? result.hits : result.hits.slice(0, bound))),
+        capped: results.some((result) => !result.held && result.hits.length > bound),
+        partial: results.some((result) => result.partial),
+        heldIndexes: results.flatMap((result, index) => (result.held ? [index] : [])),
+        rowLimit: bound,
+      };
+    } catch (error) {
+      // One failed query fails its own file only; a concurrent download for other inputs keeps running.
+      cancelExportTraces(group);
+      throw error;
+    }
+  };
+
+  return { executeSQL, executeMultiSQL, invalidateRun, fetchExportRows, cancelExports };
 };

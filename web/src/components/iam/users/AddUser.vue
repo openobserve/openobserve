@@ -24,6 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="add-user-dialog"
     :open="open"
     size="md"
+    :step="existingUser ? 'email' : 'details'"
     :title="beingUpdated ? t('user.editUser') : t('user.add')"
     :primaryButtonLabel="t('user.save')"
     primary-button-data-test="add-user-submit-btn"
@@ -58,31 +59,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="user-email-field"
         />
 
-        <div v-if="!beingUpdated && !existingUser" class="mt-2">
-          <OFormInput
-            :type="isPwd ? 'password' : 'text'"
-            name="password"
-            :label="t('user.password')"
-            required
-            class="showLabelOnTop"
-            data-test="user-password-field"
-          >
-            <template #icon-right>
-              <OIcon
-                :name="isPwd ? 'visibility-off' : 'visibility'"
-                size="sm"
-                class="cursor-pointer"
-                @click="isPwd = !isPwd"
-              />
-            </template>
-          </OFormInput>
-          <PasswordRequirementList
-            :requirements="passwordRequirements"
-            :password="formPassword || ''"
-            data-test="user-password-requirements"
-          />
-        </div>
-
         <OFormInput
           v-if="!existingUser && !isCloud"
           name="first_name"
@@ -98,6 +74,84 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="showLabelOnTop mt-2"
           data-test="user-last-name-field"
         />
+
+        <div v-if="!beingUpdated && !existingUser && ssoChoice" class="mt-4 flex flex-col gap-2">
+          <span class="text-text-label text-compact font-medium">{{ t("user.authType") }}</span>
+          <OFormRadioGroup
+            name="auth"
+            class="grid grid-cols-1 gap-3"
+            :label="t('user.authType')"
+            orientation="vertical"
+            data-test="user-auth-field"
+          >
+            <ORadio value="native" variant="card" data-test="user-auth-native">
+              <template #label>
+                <span class="flex flex-col gap-1">
+                  <span>{{ t("user.authNative") }}</span>
+                  <span class="text-text-secondary text-xs font-normal">
+                    {{ t("user.authNativeHelp") }}
+                  </span>
+                </span>
+              </template>
+            </ORadio>
+            <ORadio value="sso" variant="card" data-test="user-auth-sso">
+              <template #label>
+                <span class="flex flex-col gap-1">
+                  <span>{{ t("user.authSso") }}</span>
+                  <span class="text-text-secondary text-xs font-normal">
+                    {{ t("user.authSsoHelp") }}
+                  </span>
+                </span>
+              </template>
+            </ORadio>
+          </OFormRadioGroup>
+        </div>
+
+        <!-- Both choices share one grid cell, so the area keeps the password block's height. -->
+        <div v-if="!beingUpdated && !existingUser" class="mt-2 grid">
+          <div
+            :class="['col-start-1 row-start-1', ssoPicked ? 'invisible' : '']"
+            :inert="ssoPicked || undefined"
+          >
+            <OFormInput
+              :type="isPwd ? 'password' : 'text'"
+              name="password"
+              :label="t('user.password')"
+              required
+              class="showLabelOnTop"
+              data-test="user-password-field"
+            >
+              <template #icon-right>
+                <OIcon
+                  :name="isPwd ? 'visibility-off' : 'visibility'"
+                  size="sm"
+                  class="cursor-pointer"
+                  @click="isPwd = !isPwd"
+                />
+              </template>
+            </OFormInput>
+            <PasswordRequirementList
+              :requirements="passwordRequirements"
+              :password="formPassword || ''"
+              data-test="user-password-requirements"
+            />
+          </div>
+          <OBanner
+            v-if="ssoPicked"
+            variant="info"
+            icon="info"
+            dense
+            class="col-start-1 row-start-1 self-start"
+            data-test="user-sso-no-password-note"
+          >
+            {{
+              t("user.ssoNoPasswordNote", {
+                name: raw(formFirstName || formEmail),
+                email: raw(formEmail),
+              })
+            }}
+          </OBanner>
+        </div>
         <OFormSelect
           v-if="
             (existingUser || beingUpdated) &&
@@ -152,7 +206,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
           </OFormSelect>
         </OTooltip>
-        <div v-if="beingUpdated && !isCloud" class="mt-2">
+        <div v-if="beingUpdated && !isCloud && !isExternalUser" class="mt-2">
           <OFormSwitch
             name="change_password"
             :label="t('user.changePassword')"
@@ -299,6 +353,8 @@ import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeAddUserSchema, type AddUserForm } from "./AddUser.schema";
@@ -307,6 +363,7 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import PasswordRequirementList from "@/components/common/PasswordRequirementList.vue";
 import { durationFormatter } from "@/utils/formatters";
 import { reuseRejection } from "@/utils/passwordComplexity";
+import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
 import { featureState } from "@/utils/featureGate";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -337,6 +394,8 @@ export default defineComponent({
     OFormInput,
     OFormSelect,
     OFormSwitch,
+    OFormRadioGroup,
+    ORadio,
     OTruncatedText,
     OTooltip,
     PasswordRequirementList,
@@ -427,7 +486,11 @@ export default defineComponent({
       old_password: "",
       new_password: "",
       other_organization: "",
+      auth: "native",
     });
+
+    // An SSO account needs SSO set up, so the choice shows only then; Cloud invites instead.
+    const ssoChoice = computed(() => !props.isCloud && !!store.state.zoConfig?.sso_enabled);
 
     // `custom_role` is an Enterprise/Cloud-only concept — the field is rendered
     // and hydrated (getUserRoles) ONLY under this flag.
@@ -545,6 +608,8 @@ export default defineComponent({
             // schema reads existingUser live, so it enforces the password policy
             // without a remount.
             existingUser.value = false;
+            // The second step starts unsaved, so its errors wait for its own Save.
+            form.reset(form.state.values, { keepDefaultValues: true });
           } else {
             if (err.response?.status !== 403 && err?.status !== 403) {
               toast({
@@ -557,11 +622,15 @@ export default defineComponent({
         track("Button Click", { button: "Update User", page: "Add User" });
       } else {
         try {
+          const sso = ssoChoice.value && value.auth === "sso";
           const payload: any = {
             ...value,
+            password: sso ? "" : value.password,
+            signs_in_with_sso: sso,
             org_member_id: "",
             organization: selectedOrg,
           };
+          delete payload.auth;
           // create-new has no populated custom_role (the select is hidden in
           // create mode) unless it was carried over from add-existing.
           if (!includeCustomRole(value)) {
@@ -603,6 +672,7 @@ export default defineComponent({
         modelEmail: props.modelValue?.email ?? "",
         organization: organization.value,
         complexity: passwordComplexity.value,
+        ssoChoice: ssoChoice.value,
       }),
       t,
     );
@@ -625,6 +695,9 @@ export default defineComponent({
     // Read live so the requirement rows tick while typing, the same way the reset dialog does.
     const formPassword = form.useStore((s: any) => s.values.password);
     const formNewPassword = form.useStore((s: any) => s.values.new_password);
+    const formFirstName = form.useStore((s: any) => s.values.first_name);
+    const formAuth = form.useStore((s: any) => s.values.auth);
+    const ssoPicked = computed(() => ssoChoice.value && formAuth.value === "sso");
 
     // A server error is not re-validated on change, so it would block every later submit unless cleared.
     const clearServerErrors = () => {
@@ -771,6 +844,9 @@ export default defineComponent({
       formCustomRole,
       formPassword,
       formNewPassword,
+      formFirstName,
+      ssoChoice,
+      ssoPicked,
       passwordRequirements,
       clearServerErrors,
       lockout,
@@ -805,7 +881,9 @@ export default defineComponent({
     };
   },
   methods: {
-    signout() {
+    async signout() {
+      // The changed password ends this session either way, so the assistant asks nothing and still cancels and purges.
+      await assistantSignOut({ forced: true });
       // The user's own password changed, so the old session is over whatever an open editor answers.
       void signOutThroughLeaveGuards(this.$router, this.store, { forced: true });
     },

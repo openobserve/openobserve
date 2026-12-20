@@ -20,6 +20,7 @@ use std::{
 
 use async_trait::async_trait;
 use config::{
+    memory::{MemoryConsumer, memory_budget},
     meta::{
         promql::value,
         search::{ScanStats, SearchEventType},
@@ -193,7 +194,7 @@ pub async fn search(
         } else {
             None
         };
-        let memory_limit = cfg.memory_cache.datafusion_max_size; // bytes
+        let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
         let group_step = grouping_step(step, query.query_exemplars);
         let group = match generate_search_groups(
             memory_limit,
@@ -262,7 +263,6 @@ pub async fn data(
     query_tracker: &QueryTracker,
     tx: mpsc::Sender<Result<cluster_rpc::MetricsQueryResponse, tonic::Status>>,
 ) -> Result<()> {
-    let cfg = config::get_config();
     let query = req.query.as_ref().unwrap();
 
     let start = query.start;
@@ -342,7 +342,7 @@ pub async fn data(
 
     // 2. generate search group with max records stream
     let start_ts = std::time::Instant::now();
-    let memory_limit = cfg.memory_cache.datafusion_max_size; // bytes
+    let memory_limit = memory_budget().quota(MemoryConsumer::DataFusionPool);
     let group_step = grouping_step(step, query.query_exemplars);
     let group = match generate_search_group(memory_limit, plan.files, start, end, group_step).await
     {
@@ -805,6 +805,7 @@ pub(crate) fn add_value(resp: &mut cluster_rpc::MetricsQueryResponse, value: val
 #[cfg(test)]
 mod tests {
     use config::meta::stream::FileMeta;
+    use datafusion::arrow::datatypes::{DataType, Field};
 
     use super::*;
 
@@ -1107,8 +1108,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_matches_nothing_on_a_label_the_stream_lacks() {
-        use datafusion::arrow::datatypes::{DataType, Field, Schema};
-
         let (org_id, stream_name) = ("test_org_absent_label", "absent_label_metric");
         {
             let mut w = infra::schema::STREAM_SCHEMAS_LATEST.write().await;

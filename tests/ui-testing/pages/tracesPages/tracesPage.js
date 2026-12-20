@@ -8,6 +8,8 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
+const { orgId } = require('../../playwright-tests/utils/traces-api.js');
+const { decodeSearchSql } = require('../../playwright-tests/utils/auto-run-helpers.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -30,11 +32,17 @@ export function decodedSqlOf(request) {
   };
 }
 
-// The comparison sends its own counts and LIMIT 4000 samples; nothing else does.
-export const isComparison = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql) || /LIMIT 4000$/.test(q.sql);
-export const isCount = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql);
 // The table search: spans mode posts a base64 `SELECT *` SQL.
 export const isTableSearch = (q) => /^SELECT \* FROM/.test(q.sql);
+
+// Shapes only Drill down sends: per-field value counts, its histogram strip, and a selection/baseline split.
+export const DRILL_DOWN_SHAPES = [
+  /COALESCE\(CAST\(.+ AS VARCHAR\), '.*'\) AS value\b/i,
+  /\bhistogram\("[^"]+"\) AS t, /i,
+  /'(selection|baseline)' AS series\b/i,
+];
+export const isDrillDownQuery = (q) =>
+  !isTableSearch(q) && /\bFROM "default"/.test(q.sql) && DRILL_DOWN_SHAPES.some((shape) => shape.test(q.sql));
 
 // The band's bounds in µs as the SQL writes them; a missing side is absent.
 export function bandSql(editorBand) {
@@ -158,7 +166,7 @@ export class TracesPage {
     this.serviceGraphRefreshButton = '[data-test="service-graph-refresh-btn"]';
 
     // ===== DRILL DOWN AND RED CHART SELECTORS (VERIFIED against Vue source) =====
-    this.insightsButton = '[data-test="insights-button"]';
+    this.insightsButton = '[data-test="traces-search-mode-drilldown-btn"]';
     // SearchResult.vue: error-count badge doubles as the error-only toggle
     this.errorOnlyToggle = '[data-test="traces-error-count-badge"]';
     this.metricsToggle = '[data-test="traces-search-bar-show-metrics-toggle-btn"]';
@@ -179,24 +187,30 @@ export class TracesPage {
     // Auto Run (live mode) toggle in the Run Query dropdown — source: web/src/plugins/traces/SearchBar.vue
     this.liveModeToggleItem = '[data-test="traces-search-bar-live-mode-toggle-btn"]';
 
-    // ===== DRILL DOWN COMPARISON (web/src/plugins/traces/metrics/TracesComparison.vue) =====
-    this.comparisonPage = '[data-test="traces-comparison"]';
-    this.comparisonNoSelection = '[data-test="traces-comparison-no-selection"]';
-    this.comparisonError = '[data-test="traces-comparison-error"]';
-    this.comparisonEmptySelection = '[data-test="traces-comparison-empty-selection"]';
-    this.comparisonEmptyBaseline = '[data-test="traces-comparison-empty-baseline"]';
-    this.comparisonSummary = '[data-test="traces-comparison-summary"]';
-    this.comparisonSampleNote = '[data-test="traces-comparison-sample-note"]';
-    this.comparisonBaselineBefore = '[data-test="traces-comparison-baseline-toggle-before"]';
-    this.comparisonBaselineOutside = '[data-test="traces-comparison-baseline-toggle-outside"]';
-    this.comparisonFieldCards = '[data-test^="traces-comparison-field-"]';
-    this.drillDownPage = '[data-test="traces-drill-down-page"]';
-    this.drillDownBackButton = '[data-test="traces-drill-down-back-btn"]';
+    // ===== DRILL DOWN (web/src/plugins/traces/metrics/TracesDrillDown.vue wraps the shared LogsDrillDown) =====
+    this.comparisonPage = '[data-test="traces-drill-down"] [data-test="logs-drilldown-rows"]';
+    this.comparisonError =
+      '[data-test="traces-drill-down"] [data-test="logs-drilldown-error"], [data-test="traces-drill-down-schema-error"]';
+    // One notice covers both an empty selection and an empty baseline.
+    this.comparisonSideEmpty = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selection-empty"]';
+    this.comparisonNoFields = '[data-test="traces-drill-down"] [data-test="logs-drilldown-empty"]';
+    this.drillDownSelectedChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selected-chip"]';
+    this.drillDownBaselineChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-baseline-chip"]';
+    this.drillDownPresetButton = '[data-test="traces-drill-down"] [data-test="logs-drilldown-preset"]';
+    this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
+    this.drillDownBaselineOption = (mode) => `[data-test="logs-drilldown-baseline-mode-${mode}"]`;
+    this.comparisonFieldCards = '[data-test="traces-drill-down"] [data-test="logs-drilldown-card"]';
+    this.drillDownCardFor = (field) => `[data-test="traces-drill-down"] [data-test="logs-drilldown-card"][data-field="${field}"]`;
+    this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
+    this.drillDownValueEntry = '[data-test="logs-drilldown-entry"]';
+    // A ⋮ entry opens the same compact action menu a bar click opens.
+    this.drillDownInclude = '[data-test="logs-drilldown-point-include"]';
+    this.drillDownPage = '[data-test="traces-drill-down"]';
 
     // Index List / Field List
     this.streamSelect = '[data-test="log-search-index-list-select-stream"]';
     this.fieldSearchInput = '[data-test="log-search-index-list-field-search-input"]';
-    this.fieldsTable = '[data-test="log-search-index-list-fields-table"]';
+    this.fieldsTable = '[data-test="traces-search-index-list"]';
 
     // Span Components
     this.spanBlock = '[data-test="span-block"]';
@@ -250,6 +264,7 @@ export class TracesPage {
 
     this.moreMenuButton = '[data-test="traces-search-bar-more-menu-btn"]';
     this.openDropdownMenu = page.getByRole('menu');
+    this.sqlModeSwitch = '[data-test="traces-search-bar-sql-mode-toggle-btn"]';
     this.menuPinSavedViewsButton = '[data-test="traces-search-bar-menu-pin-saved-views-btn"]';
     this.menuListSavedViewsButton = '[data-test="traces-search-bar-menu-list-saved-views-btn"]';
     this.menuCreateSavedViewButton = '[data-test="traces-search-bar-menu-create-saved-view-btn"]';
@@ -269,7 +284,7 @@ export class TracesPage {
     this.sidebarAttributesViewTable = '[data-test="trace-details-sidebar-attributes-view-table"]';
     this.sidebarAttributesTable = '[data-test="trace-details-sidebar-attributes-tenstack-table"]';
     this.sidebarAttributesJson = '[data-test="trace-details-sidebar-attributes-table"]';
-    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service-name"]';
+    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service"]';
     this.sidebarAttributeFieldCell = '[data-test="o2-table-cell-field"]';
     this.sidebarAttributeRow = '[data-test^="o2-table-row-"]';
     this.attributeValueDropdownBtn = '[data-test="attribute-value-cell-dropdown-btn"]';
@@ -486,8 +501,8 @@ export class TracesPage {
     await expect(this.page.locator(this.resultNotFoundText)).toBeVisible();
   }
 
-  async expectTraceDetailsVisible() {
-    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout: 15000 });
+  async expectTraceDetailsVisible(timeout = 15000) {
+    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout });
   }
 
   /** `fromUs` / `toUs` are microsecond epoch bounds (traceDetails.utils.ts resolveUrlTimeRange). */
@@ -1164,18 +1179,20 @@ export class TracesPage {
 
   /**
    * Expand field in field list.
-   * Source: web/src/components/common/FieldExpansion.vue
+   * Source: web/src/components/common/fieldPanel/FieldPanelRow.vue
    *   data-test="log-search-expand-{field.name}-field-btn"
    * @param {string} fieldName - Name of field to expand
-   * @returns {boolean} True if expanded successfully
+   * @param {number} [timeout] - How long to wait for the field row to show up
+   * @returns {boolean} True once the field's expansion is open
    */
-  async expandTraceField(fieldName) {
+  async expandTraceField(fieldName, timeout = 3000) {
     const expandButton = this.page.locator(`[data-test="log-search-expand-${fieldName}-field-btn"]`);
+    const expansion = this.page.locator(`[data-test="o-field-list-expansion-${fieldName}"]`);
 
     try {
-      await expect(expandButton).toBeVisible({ timeout: 3000 });
+      await expect(expandButton).toBeVisible({ timeout });
       await expandButton.click();
-      await this.page.waitForTimeout(1000);
+      await expect(expansion).toBeVisible({ timeout: 10000 });
       return true;
     } catch {
       return false;
@@ -1183,19 +1200,34 @@ export class TracesPage {
   }
 
   /**
-   * Add a field=value filter to the query via the field expansion's
-   * "Add to filter" button. Source: FieldExpansion.vue
-   *   data-test="log-search-index-list-add-{field.name}-field-btn"
-   * @param {string} fieldName - Name of field
-   * @returns {boolean} True if added successfully
+   * Wait until the field list has rendered a given field row.
+   * @param {string} fieldName - A field every traces stream lists
+   * @param {number} [timeout] - CI-sized wait for the stream's fields to load
    */
-  async selectFieldValue(fieldName) {
-    const addBtn = this.page.locator(`[data-test="log-search-index-list-add-${fieldName}-field-btn"]`).first();
+  async waitForTraceFieldList(fieldName = 'service_name', timeout = 20000) {
+    await expect(
+      this.page.locator(`[data-test="log-search-expand-${fieldName}-field-btn"]`),
+    ).toBeVisible({ timeout });
+  }
+
+  /**
+   * Include a value of an expanded field as a filter by ticking it in the field's values list.
+   * Source: web/src/components/common/FieldValuesPanel.vue
+   *   data-test="field-values-panel-checkbox-{fieldName}-{value}"
+   * @param {string} fieldName - Name of a field already expanded with expandTraceField
+   * @param {string} [value] - Value to include; the first listed value when omitted
+   * @param {number} [timeout] - CI-sized wait for the values stream to list the value
+   * @returns {boolean} True if the value was ticked
+   */
+  async selectFieldValue(fieldName, value, timeout = 20000) {
+    const prefix = `field-values-panel-checkbox-${fieldName}-`;
+    const checkbox = value === undefined
+      ? this.page.locator(`[data-test^="${prefix}"]`).first()
+      : this.page.locator(`[data-test="${prefix}${value}"]`);
 
     try {
-      await expect(addBtn).toBeVisible({ timeout: 3000 });
-      await addBtn.click();
-      await this.page.waitForTimeout(1000);
+      await expect(checkbox).toBeVisible({ timeout });
+      await checkbox.click();
       return true;
     } catch {
       return false;
@@ -2135,11 +2167,11 @@ export class TracesPage {
   // ===== ANALYZE DIMENSIONS POM METHODS =====
   // Selectors verified against actual Vue source code
 
-  // --- Drill down button (Traces SearchBar.vue) ---
+  // --- Drill down tab (Traces SearchBar.vue view toggle) ---
 
   /**
-   * Check if the Drill down button is visible.
-   * It shows in Spans/Traces mode once a search is applied without error.
+   * Check if the Drill down tab is visible.
+   * It shows whenever the org has a trace stream; it is enabled once a search is applied.
    * @returns {Promise<boolean>}
    */
   async isInsightsButtonVisible() {
@@ -2151,44 +2183,47 @@ export class TracesPage {
     return await this.waitForComparisonState();
   }
 
-  // Returns the data-test of the terminal state reached, loaded or empty, so callers branch instead of timing out.
-  async waitForComparisonState() {
-    const states = [
-      this.comparisonPage,
-      this.comparisonNoSelection,
-      this.comparisonError,
-      this.comparisonEmptySelection,
-      this.comparisonEmptyBaseline,
-    ];
+  // Returns the selector of the terminal state reached, loaded or empty, so callers branch instead of timing out.
+  async waitForComparisonState(expected = null) {
+    const states = [this.comparisonPage, this.comparisonError, this.comparisonSideEmpty, this.comparisonNoFields];
+    // After a comparison change the previous run's state can still be on screen, so wait for the one the caller expects.
+    if (expected) {
+      await this.page.locator(expected).first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
+    }
     await this.page.locator(states.join(', ')).first().waitFor({ state: 'visible', timeout: 120000 });
     for (const state of states) {
-      if (await this.page.locator(state).isVisible().catch(() => false)) return state;
+      if (await this.page.locator(state).first().isVisible().catch(() => false)) return state;
     }
     return '';
   }
 
-  /** Leave the Drill down page with its back button and wait for it to close. */
+  /** Leave the Drill down tab for the Spans view and wait for it to hide. */
   async closeComparison() {
-    await this.page.locator(this.drillDownBackButton).click();
+    await this.page.locator(this.spansToggle).click();
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 
-  /** @returns {Promise<{ name: string, score: number }[]>} the comparison cards in render order */
+  /** @returns {Promise<{ name: string, kind: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
+    // Panels draw just after the grid appears, so read them once the first one is there.
+    await this.page.locator(this.comparisonFieldCards).first().waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
-      cards.map((c) => ({
-        name: (c.getAttribute('data-test') || '').replace('traces-comparison-field-', ''),
-        score: Number(c.getAttribute('data-score')),
-      })),
+      cards.map((c) => ({ name: c.getAttribute('data-field') || '', kind: c.getAttribute('data-kind') || '' })),
     );
   }
 
-  /** Click "Filter to this value" on the first value of a comparison card. */
+  /** Include the first value listed in a field panel's menu. */
   async includeFirstComparisonValue(field) {
-    await this.page.locator(`[data-test="traces-comparison-include-${field}-0"]`).click();
+    await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+    await this.page.locator(this.drillDownValueEntry).first().click();
+    await this.page.locator(this.drillDownInclude).click();
   }
 
-  // --- Analysis Dashboard (TracesAnalysisDashboard.vue) ---
+  /** Pick the baseline: "rest" of the range or the window "before" the selection. */
+  async pickDrillDownBaseline(mode) {
+    await this.page.locator(this.drillDownPresetButton).click();
+    await this.page.locator(this.drillDownBaselineOption(mode)).click();
+  }
 
   // --- Error Only Toggle (SearchResult.vue — error-count badge) ---
 
@@ -2634,11 +2669,6 @@ export class TracesPage {
     return true;
   }
 
-  // --- Dimension Selector Sidebar (TracesAnalysisDashboard.vue) ---
-
-  // --- Tab Navigation (TracesAnalysisDashboard.vue) ---
-  // Tab labels from i18n: "Rate" (volume), "Latency" (latency), "Errors" (error)
-
   // --- Percentile Refresh (Latency tab only) ---
 
   // --- Composite Helper Methods ---
@@ -2646,6 +2676,19 @@ export class TracesPage {
   /**
    * Wait for trace search results to load after running search.
    */
+  // Charts re-render after a search, and a drag landing mid-render is dropped; wait until no search has gone out for a while.
+  async waitForQuietSearches(list) {
+    await this.page.waitForLoadState('networkidle');
+    let seen = -1;
+    await expect
+      .poll(() => {
+        const quiet = list.length === seen;
+        seen = list.length;
+        return quiet;
+      }, { intervals: [1000], timeout: 30000 })
+      .toBe(true);
+  }
+
   async waitForTraceSearchResults() {
     try {
       await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -2933,19 +2976,10 @@ export class TracesPage {
 
   /**
    * Get field expansion headers in the traces field list
-   * (.field-expansion-item is a framework component class, not a data-test hook)
    * @returns {Locator}
    */
   getFieldExpansionHeaders() {
-    return this.page.locator('.field-expansion-item .field-expansion-header');
-  }
-
-  /**
-   * Get field expansion items anywhere on the page (fallback locator)
-   * @returns {Locator}
-   */
-  getFieldExpansionItems() {
-    return this.page.locator('.field-expansion-item');
+    return this.page.locator(`${this.fieldsTable} [data-test^="log-search-expand-"][data-test$="-field-btn"]`);
   }
 
   /**
@@ -2987,6 +3021,23 @@ export class TracesPage {
    */
   getLlmOutputPane() {
     return this.page.locator(this.llmIoSection).nth(1);
+  }
+
+  getLlmInputJsonMessages() {
+    return this.getLlmInputPane().locator('.message-content-json');
+  }
+
+  /** Monaco editors mounted inside `scope` (default: the whole LLM Input pane). */
+  getLlmInputEditors(scope = this.getLlmInputPane()) {
+    return scope.locator('.monaco-editor');
+  }
+
+  getLlmInputJsonPlaceholders() {
+    return this.getLlmInputPane().locator('[data-test="traces-llm-content-renderer-json-placeholder"]');
+  }
+
+  getLlmInputScriptTags() {
+    return this.getLlmInputPane().locator('script');
   }
 
   /**
@@ -3222,6 +3273,22 @@ export class TracesPage {
 
   // ----- Search windows, saved views and the shared error state (#15130) -----
 
+  // Traces sends its SQL base64-encoded, so a request body is only searchable once decoded.
+  trackSearchSql() {
+    const sent = [];
+    this.page.on('request', (request) => {
+      if (request.method() !== 'POST' || !/\/_search/.test(request.url())) return;
+      let body = null;
+      try {
+        body = JSON.parse(request.postData() || '{}');
+      } catch {
+        body = null;
+      }
+      if (body?.query?.sql) sent.push(decodeSearchSql(body));
+    });
+    return sent;
+  }
+
   // Records every traces search the page sends; `panel` is the RED chart name or 'results'.
   captureSearchRequests() {
     const requests = [];
@@ -3240,6 +3307,37 @@ export class TracesPage {
     };
     this.page.on('request', onRequest);
     return { requests, stop: () => this.page.off('request', onRequest) };
+  }
+
+  // Only a catalog load totals requests per service without filtering on one service; all its queries share one window.
+  servicesCatalogWindow(capture, service) {
+    const loads = capture.requests.filter((r) => /\bAS total_requests\b/.test(r.sql) && !r.sql.includes(`'${service}'`));
+    expect(loads.length, 'the catalog must have loaded its rows').toBeGreaterThan(0);
+    const { startTime, endTime } = loads[loads.length - 1];
+    return { startTime, endTime };
+  }
+
+  sidePanelRequests(capture, service) {
+    return capture.requests.filter((r) => r.sql.includes(`'${service}'`));
+  }
+
+  /** Distinct windows the side panel has queried, oldest first. */
+  serviceSidePanelWindows(capture, service) {
+    const windows = this.sidePanelRequests(capture, service)
+      .map(({ startTime, endTime }) => JSON.stringify({ startTime, endTime }));
+    return [...new Set(windows)].map((w) => JSON.parse(w));
+  }
+
+  /** Waits until the operations search and the RED charts of the side panel last queried `window`. */
+  async expectServiceSidePanelWindow(capture, service, window, message) {
+    // On its default Operations tab the table is the panel's only UI search; panel names stay URL-encoded in the request.
+    const names = ['results', 'Rate', 'Errors', 'Duration%20p95'];
+    const lastWindows = () => Object.fromEntries(names.map((name) => {
+      const last = this.sidePanelRequests(capture, service).filter((r) => r.panel === name).pop();
+      return [name, last ? { startTime: last.startTime, endTime: last.endTime } : null];
+    }));
+    await expect.poll(lastWindows, { timeout: 30000, message })
+      .toEqual(Object.fromEntries(names.map((name) => [name, window])));
   }
 
   // Traces searches are a span-list SQL POST or a traces/latest GET whose `filter` param carries the editor text.
@@ -3291,6 +3389,28 @@ export class TracesPage {
       .toHaveAttribute('data-state', 'on', { timeout: 10000 });
   }
 
+  // The switch runs a search; its count query follows the list and the RED charts follow on their own timer.
+  async switchToTracesModeAndSettle() {
+    let lastSent = Date.now();
+    const onRequest = (request) => {
+      if (this.isTracesSearchRequest(request)) lastSent = Date.now();
+    };
+    this.page.on('request', onRequest);
+    try {
+      await this.switchToTracesMode();
+      await expect(this.page.locator(this.tracesCountBadge))
+        .toHaveText(/[1-9][\d.,]*\s*[KMB]?\s+traces?/i, { timeout: 60000 });
+      await expect.poll(() => Date.now() - lastSent, { timeout: 15000 }).toBeGreaterThan(1000);
+    } finally {
+      this.page.off('request', onRequest);
+    }
+  }
+
+  // The Traces view lists through latest_stream; the other list, count and chart searches use _search_stream.
+  isTracesSearchRequest(request) {
+    return /_search_stream|\/traces\/latest_stream/.test(request.url());
+  }
+
   async expectGenericQueryError() {
     const errorState = this.page.locator(this.errorMessage);
     await expect(errorState).toBeVisible({ timeout: 15000 });
@@ -3327,6 +3447,10 @@ export class TracesPage {
     await this.servicesCatalogServiceLink(serviceName).click();
   }
 
+  async refreshServicesCatalog() {
+    await this.page.locator(this.servicesCatalogRefreshButton).click();
+  }
+
   async expectServiceSidePanelVisible() {
     await expect(this.page.locator('[data-test="service-graph-side-panel"]')).toBeVisible({ timeout: 15000 });
   }
@@ -3340,6 +3464,15 @@ export class TracesPage {
     // A nested submenu consumes the first Escape, so repeat until no menu is left.
     await expect(async () => {
       if (await this.openDropdownMenu.count()) await this.page.keyboard.press('Escape');
+      await expect(this.openDropdownMenu).toHaveCount(0, { timeout: 1000 });
+    }).toPass({ timeout: 10000 });
+  }
+
+  // closeMoreMenu presses Escape, which closes every open toast too.
+  async closeMoreMenuKeepingToasts() {
+    const trigger = this.page.locator(this.moreMenuButton);
+    await expect(async () => {
+      if ((await trigger.getAttribute('aria-expanded')) === 'true') await trigger.click();
       await expect(this.openDropdownMenu).toHaveCount(0, { timeout: 1000 });
     }).toPass({ timeout: 10000 });
   }
@@ -3366,7 +3499,7 @@ export class TracesPage {
   }
 
   async expectSavedViewsPinTitle(title) {
-    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('title', title);
+    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('aria-label', title);
   }
 
   async expectPinnedSavedViewsInToolbar() {
@@ -3468,7 +3601,7 @@ export class TracesPage {
 
   async expectTraceDetailsSelectedSpan(spanId) {
     await expect(this.page.locator(this.traceDetailsHeader)).toBeVisible({ timeout: 30000 });
-    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toContainText(spanId, { timeout: 30000 });
+    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toHaveAttribute('aria-label', new RegExp(spanId), { timeout: 30000 });
   }
 
   // The typewriter types each example once and rests on the last, so recording must start before navigation.
@@ -3533,6 +3666,45 @@ export class TracesPage {
     await this.page.locator('[data-test="panel-explore-create-alert"]').click();
   }
 
+  /** The panel's assistant menu shows only while the gate is open, so the env's AI setup and licence are pinned open. */
+  async pinAssistantAvailable() {
+    await this.page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const body = await response.json().catch(() => ({}));
+      await route.fulfill({ response, json: { ...body, ai_enabled: true } });
+    });
+    await this.page.route(/\/api\/[^/]+\/ai\/capabilities(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({ json: { gate: 'available', can_chat: true } });
+    });
+  }
+
+  async expectSinglePanelMenuTrigger(title) {
+    const panel = this.metricsPanelLocator(title);
+    await expect(panel.locator('[data-test="panel-explore-actions-btn"]'), `${title}: one explore menu`)
+      .toHaveCount(1, { timeout: 15000 });
+    await expect(panel.locator('[data-test$="-ai-menu"]'), `${title}: no second assistant menu`)
+      .toHaveCount(0);
+  }
+
+  async expectPanelMenuItems(title) {
+    const actionsBtn = this.metricsPanelLocator(title).locator('[data-test="panel-explore-actions-btn"]');
+    await actionsBtn.hover();
+    await actionsBtn.click();
+    // The assistant items prove the gate was open, so a passing count is not a vacuous one.
+    for (const item of [
+      'ai-entry-panel-explain',
+      'ai-entry-panel-add',
+      'panel-explore-create-alert',
+      'panel-explore-add-to-dashboard',
+    ]) {
+      await expect(this.page.locator(`[data-test="${item}"]`), `${title} menu: ${item}`).toBeVisible();
+    }
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.locator('[data-test="panel-explore-create-alert"]')).toBeHidden();
+  }
+
   async expectAddToDashboardPanels(count) {
     const dialog = this.page.locator('[data-test="add-to-dashboard-dialog"]');
     await expect(dialog).toBeVisible({ timeout: 15000 });
@@ -3559,13 +3731,14 @@ export class TracesPage {
     await expect(this.page).toHaveURL(/prefill=traces/, { timeout: 30000 });
     await expect(
       this.page.locator('[data-test="add-alert-stream-type-select-dropdown"]').first()
-    ).toContainText('traces', { timeout: 30000 });
+    ).toContainText(/traces/i, { timeout: 30000 });
     await expect(
       this.page.locator('[data-test="alert-trigger-threshold-input-field"]').first()
     ).toHaveValue('1');
+    // The operator shows as words ("at least"), so check the stored value, not the label.
     await expect(
-      this.page.locator('[data-test="alert-trigger-operator-select"]').first()
-    ).toContainText('>=');
+      this.page.locator('[data-test="alert-trigger-operator-select"] select').first()
+    ).toHaveValue('>=');
   }
 
   /** Open the explorer for `streamName` on `tab`; the `stream` param makes the page search on load. */
@@ -3972,5 +4145,330 @@ export class TracesPage {
     const notice = this.page.locator('[data-test="traces-span-drawer-no-logs-notice"]');
     await expect(notice).toBeVisible({ timeout: 30000 });
     await expect(notice).toContainText(message);
+  }
+
+  // ===== SQL MODE =====
+
+  getSqlModePinnedSwitch() {
+    return this.page.locator('[data-test="traces-search-bar-sql-mode-pinned-btn"] [role="switch"]');
+  }
+
+  // SQL Mode is unpinned by default, so it is toggled from the More menu unless the user pinned it.
+  async toggleSqlModeFromToolbar() {
+    const pinned = this.page.locator('[data-test="traces-search-bar-sql-mode-pinned-btn"]');
+    if (await pinned.isVisible()) {
+      await pinned.click();
+      return;
+    }
+    await this.page.locator(this.moreMenuButton).click();
+    await this.page.locator(this.sqlModeSwitch).click();
+    await this.closeMoreMenuKeepingToasts();
+  }
+
+  async expectSqlMode(on) {
+    const pinned = this.page.locator('[data-test="traces-search-bar-sql-mode-pinned-btn"]');
+    if (await pinned.isVisible()) {
+      await expect(this.getSqlModePinnedSwitch()).toHaveAttribute('aria-checked', String(on), {
+        timeout: 10000,
+      });
+      return;
+    }
+    await this.page.locator(this.moreMenuButton).click();
+    await expect(this.page.locator(this.sqlModeSwitch))
+      .toHaveAttribute('aria-checked', String(on), { timeout: 10000 });
+    await this.closeMoreMenuKeepingToasts();
+  }
+
+  // Monaco auto-closes quotes and brackets on typed input, so SQL is set through its API.
+  async setQueryEditorValue(text) {
+    await expect(this.page.locator(this.queryEditor)).toBeVisible({ timeout: 10000 });
+    await expect
+      .poll(() => this.page.evaluate(() => !!(/** @type {any} */ (window)).monaco?.editor), {
+        timeout: 10000,
+      })
+      .toBe(true);
+    await this.page.evaluate((value) => {
+      const editors = /** @type {any} */ (window).monaco.editor.getEditors();
+      const target =
+        editors.find((e) => e.getDomNode?.()?.closest('#traces-query-editor')) || editors[0];
+      target.setValue(value);
+    }, text);
+    await this.expectQueryEditorValue(text);
+    // The app reads the editor after a 100 ms debounce that only a text blur flushes, and its state has no DOM signal in production builds.
+    await this.page.waitForTimeout(400);
+  }
+
+  async expectQueryEditorValue(text) {
+    await expect.poll(() => this.getQueryEditorContent(), { timeout: 10000 }).toBe(text);
+  }
+
+  getSqlModeConfirmDialog() {
+    return this.page.locator('[data-test="confirm-dialog-provider"]');
+  }
+
+  getSqlResultTable() {
+    return this.page.locator('[data-test="traces-sql-result-table"]');
+  }
+
+  getSqlResultFirstCell() {
+    return this.getSqlResultTable().locator('[data-test^="o2-table-row-"]').first().locator('td').first();
+  }
+
+  // The caption lives in the tooltip of the info icon after the Rate chart title.
+  async openRedRateCaption() {
+    await this.page.locator('[data-test="traces-red-caption-info-rate"]').hover({ timeout: 20000 });
+    return this.page.locator('[data-test="traces-red-caption-rate"]');
+  }
+
+  getRedMetricsDashboard() {
+    return this.page.locator('[data-test="traces-metrics-dashboard"]');
+  }
+
+  getSqlResultCap() {
+    return this.page.locator('[data-test="traces-sql-result-cap"]');
+  }
+
+  async openFirstSqlResultRow() {
+    await this.getSqlResultTable().locator('[data-test^="o2-table-row-"]').first().click();
+  }
+
+  getSqlAwaitingRun() {
+    return this.page.locator('[data-test="traces-sql-awaiting-run"]');
+  }
+
+  /** The card a Run shows for a SELECT typed in the Traces view filter. */
+  getStatementInTracesCard() {
+    return this.page.locator('[data-test="traces-statement-in-traces"]');
+  }
+
+  getSidebarValueRows(field) {
+    return this.page.locator(`[data-test^="logs-search-subfield-add-${field}-"]`);
+  }
+
+  // Ticks or unticks a sidebar value of an expanded field, by row index or by value, and returns its value.
+  async toggleSidebarValue(field, indexOrValue) {
+    const row =
+      typeof indexOrValue === 'number'
+        ? this.getSidebarValueRows(field).nth(indexOrValue)
+        : this.page.locator(`[data-test="logs-search-subfield-add-${field}-${indexOrValue}"]`);
+    await expect(row).toBeVisible({ timeout: 15000 });
+    const dataTest = (await row.getAttribute('data-test')) ?? '';
+    await row.getByRole('checkbox').click();
+    return dataTest.replace(`logs-search-subfield-add-${field}-`, '');
+  }
+
+  // Counts search requests sent while `action` runs, until `settled` sees the page at rest and 1.5 s after.
+  async countSearchStreams(action, settled) {
+    let searches = 0;
+    const onRequest = (request) => {
+      if (this.isTracesSearchRequest(request)) searches++;
+    };
+    this.page.on('request', onRequest);
+    try {
+      await action();
+      await settled();
+      // A search the action set off can start after the prompt shows, so counting goes on a little longer.
+      await this.page.waitForTimeout(1500);
+    } finally {
+      this.page.off('request', onRequest);
+    }
+    return searches;
+  }
+
+  async openStatementInSpans() {
+    await this.getStatementInTracesCard().getByRole('button').click();
+  }
+
+  getToastMessage(text) {
+    return this.page.locator('[data-test="o-toast-message"]', { hasText: text });
+  }
+
+  async clickToastAction(label) {
+    await this.page.locator('[data-test="o-toast-action-btn"]', { hasText: label }).click();
+  }
+
+  getTraceResultRows() {
+    return this.page.locator(this.searchResultItem);
+  }
+
+  getSqlErrorState() {
+    return this.page.locator('[data-test="traces-sql-error-state"]');
+  }
+
+  getSqlSuggestionFixCard() {
+    return this.page.locator('[data-test="traces-sql-fix-suggestion-card"]');
+  }
+
+  // ===== SCOPE SWITCH (results bar; the e2e viewport is wide enough for the switch) =====
+
+  getScopeSelect() {
+    return this.page.locator('[data-test="traces-scope-switch"]');
+  }
+
+  getScopeValue() {
+    return this.page.locator('[data-test^="traces-scope-option-"][data-state="on"]');
+  }
+
+  // scope: all | root | entrypoint
+  async pickScope(scope) {
+    await this.page.locator(`[data-test="traces-scope-option-${scope}"]`).click();
+  }
+
+  getListHeaderCell(columnId) {
+    return this.page.locator(`${this.searchResultList} [data-test="o2-table-th-${columnId}"]`);
+  }
+
+  // ===== GROUP BY AND GROUPS TABLE =====
+
+  getGroupBySelect() {
+    return this.page.locator('[data-test="traces-group-by-chip-trigger"]');
+  }
+
+  // "Group by" when ungrouped, "Grouped by <field> · N groups" when grouped
+  getGroupByValue() {
+    return this.page.locator('[data-test="traces-group-by-chip-value"]');
+  }
+
+  // field: a stream field name, or null to clear Group by
+  async pickGroupBy(field) {
+    if (field === null) {
+      await this.page.locator('[data-test="traces-group-by-clear"]').click();
+      return;
+    }
+    await this.getGroupBySelect().click();
+    await this.page.locator('[data-test="traces-group-by-chip-search"]').fill(field);
+    await this.page
+      .locator(`[data-test="traces-group-by-chip-option"][data-test-value="${field}"]`)
+      .click();
+  }
+
+  getGroupsTable() {
+    return this.page.locator('[data-test="traces-groups"]');
+  }
+
+  getSearchResultList() {
+    return this.page.locator(this.searchResultList);
+  }
+
+  getResultPagination() {
+    return this.page.locator('[data-test="traces-search-result-pagination"]');
+  }
+
+  getGroupsValues() {
+    return this.page.locator('[data-test="traces-groups"] [data-test="traces-groups-value"]');
+  }
+
+  getGroupsRowByValue(value) {
+    return this.page
+      .locator('[data-test="traces-groups"] tr[data-test^="o2-table-row-"]')
+      .filter({ has: this.page.locator('[data-test="traces-groups-value"]', { hasText: value }) })
+      .first();
+  }
+
+  async openGroupsRowMenu(value) {
+    await this.getGroupsRowByValue(value)
+      .locator('td[data-test="o2-table-cell-spans"]')
+      .click({ button: 'right' });
+  }
+
+  getGroupsMenuItem(item) {
+    // item: include-term | exclude-term | open-traces
+    return this.page.locator(`[data-test="traces-groups-context-${item}"]`);
+  }
+
+  // ===== QUERY FAILURE NOTICES =====
+
+  // Starts a run without waiting, so a test can hold or watch the routed answer.
+  async clickRunQuery() {
+    await this.page.locator(this.refreshButton).click();
+  }
+
+  // A direct link skips the nav rail, whose hover flyout can cover the stream picker.
+  async openSpansTab(streamName, period = '15m') {
+    await this.page.goto(
+      `${process.env.ZO_BASE_URL}/web/traces?org_identifier=${orgId()}&stream=${encodeURIComponent(streamName)}&period=${period}&tab=spans`,
+    );
+    // A cold dev server can take longer than the 10 s toggle check to mount the page.
+    await expect(this.page.locator(this.queryEditor)).toBeVisible({ timeout: 30000 });
+    await this.expectSpansModeActive();
+    await expect(this.page.locator('[data-test="log-search-index-list-select-stream-trigger"]')).toHaveAttribute(
+      'data-test-selected-value',
+      streamName,
+      { timeout: 20000 },
+    );
+    this.sqlModeOn = false;
+  }
+
+  // A null range keeps the picker as it is.
+  async runSqlQuery(sql, range = '1h') {
+    if (!this.sqlModeOn) {
+      await this.toggleSqlModeFromToolbar();
+      await this.expectSqlMode(true);
+      this.sqlModeOn = true;
+    }
+    await this.setQueryEditorValue(sql);
+    if (range) await this.setTimeRange(range);
+    await this.clickRunQuery();
+  }
+
+  getDateTimeButton() {
+    return this.page.locator(this.dateTimeDropdown);
+  }
+
+  getNoEventsQueryError() {
+    return this.page.locator('[data-test="traces-no-events-query-error"]');
+  }
+
+  getNoEventsState() {
+    return this.page.locator('[data-test="traces-no-events-state"]');
+  }
+
+  getFunctionErrorStrip() {
+    return this.page.locator('[data-test="traces-search-result-function-error"]');
+  }
+
+  getFunctionErrorToggle() {
+    return this.page.locator('[data-test="traces-function-error-toggle"]');
+  }
+
+  getSqlPartialIcon() {
+    return this.page.locator('[data-test="traces-sql-partial-icon"]');
+  }
+
+  getSearchErrorMessage() {
+    return this.page.locator(this.errorMessage);
+  }
+
+  getSearchErrorAlert() {
+    return this.page.locator('[data-test="traces-search-error-alert"]');
+  }
+
+  getQueryErrorTitle() {
+    return this.page.locator('[data-test="query-error-title"]');
+  }
+
+  getLastHourFixCard() {
+    return this.page.locator('[data-test="traces-sql-fix-last-hour-card"]');
+  }
+
+  getSectionHeader() {
+    return this.page.locator('[data-test="traces-section-header"]');
+  }
+
+  getCountUnavailableNote() {
+    return this.page.locator('[data-test="traces-count-unavailable-note"]');
+  }
+
+  getPaginationPage(pageNumber) {
+    return this.page.locator(`[data-test="traces-search-result-pagination-page-${pageNumber}"]`);
+  }
+
+  // The app-wide polite live region that speaks "N rows found" after a run.
+  getRegionAnnouncer() {
+    return this.page.locator('[data-test="region-announcer"]');
+  }
+
+  getQueryErrorTroubleshootDoor() {
+    return this.page.locator('[data-test="ai-entry-query-error-troubleshoot"]');
   }
 }

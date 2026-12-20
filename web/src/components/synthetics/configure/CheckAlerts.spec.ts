@@ -96,7 +96,9 @@ vi.mock("vue-router", () => ({
   })),
 }));
 
-vi.mock("vuex", () => ({
+// Partial: the alert destination picker's import chain loads the real store module (createStore).
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: vi.fn(() => ({
     state: {
       selectedOrganization: {

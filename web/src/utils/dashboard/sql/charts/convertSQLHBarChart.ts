@@ -16,8 +16,16 @@
 import { calculateWidthText } from "../../chartDimensionUtils";
 import { getAxisLabel } from "../../fieldLabel";
 import { largestLabel } from "../shared/contextBuilder";
+import { breakdownValueLabel } from "../../sqlProcessData";
 import { type SQLContext } from "../shared/types";
-import { barStyleSeriesProps, barTrackMax, pinBarTrackAxis, seriesDataMax } from "../../barTrack";
+import {
+  barStyleSeriesProps,
+  barTrackMax,
+  pinBarTrackAxesPerCell,
+  pinBarTrackAxis,
+  seriesDataMax,
+} from "../../barTrack";
+import { isIndependentTrellisYAxis } from "../../trellisValueAxis";
 
 /**
  * Applies chart-specific options for: h-bar
@@ -43,7 +51,8 @@ export function applyHBarChart(ctx: SQLContext): void {
     ...barStyleSeriesProps(config, { withTrack: true }),
   });
 
-  if (panelSchema.config.trellis?.layout && breakDownKeys.length) {
+  const isTrellis = Boolean(panelSchema.config.trellis?.layout && breakDownKeys.length);
+  if (isTrellis) {
     updateTrellisConfig();
   }
 
@@ -53,9 +62,13 @@ export function applyHBarChart(ctx: SQLContext): void {
   options.yAxis = temp;
 
   if (config.show_bar_track) {
-    const max = barTrackMax(config.y_axis_max, seriesDataMax(options.series));
-    // Replaces the max that grows past y_axis_max, so the track always spans the same range.
-    if (max !== undefined) pinBarTrackAxis(options.xAxis, max);
+    if (isTrellis && isIndependentTrellisYAxis(config)) {
+      pinBarTrackAxesPerCell([options.xAxis].flat(), options.series, config.y_axis_max);
+    } else {
+      const max = barTrackMax(config.y_axis_max, seriesDataMax(options.series));
+      // Replaces the max that grows past y_axis_max, so the track always spans the same range.
+      if (max !== undefined) pinBarTrackAxis(options.xAxis, max);
+    }
     const dataZoom = options.toolbox?.feature?.dataZoom;
     // The brush zoom filters out bars past the axis max by default; a track clips them instead.
     if (dataZoom) dataZoom.filterMode = "none";
@@ -71,7 +84,10 @@ export function applyHBarChart(ctx: SQLContext): void {
     // breakDownKeys will be 0 or 1
     const breakDownMaxLabel =
       calculateWidthText(
-        breakDownKeys.reduce((str: any, it: any) => largestLabel(getAxisDataFromKey(it)), ""),
+        breakDownKeys.reduce(
+          (str: any, it: any) => largestLabel(getAxisDataFromKey(it).map(breakdownValueLabel)),
+          "",
+        ),
       ) + 16;
 
     options.yAxis.forEach((it: any) => {

@@ -1103,7 +1103,7 @@ describe("OnCallTeamDetail", () => {
         -1,
       );
       expect(message?.textContent?.trim()).toMatch(
-        /^Clear ana@corp\.com's away, .+\? It applies on every team\.$/,
+        /^Clear ana@corp\.com's away, .+\? It applies on every team in this org\.$/,
       );
 
       confirm.vm.$emit("click:primary");
@@ -1637,6 +1637,25 @@ describe("OnCallTeamDetail", () => {
     await flushPromises();
 
     expect(focusMemberPicker).toHaveBeenCalled();
+  });
+
+  // R5: removing the last member deleted the team, so the page leaves for the teams list.
+  it("leaves for the teams list when the members tab deletes the team", async () => {
+    // An empty roster lands on the Members tab, which is where the delete happens.
+    service.listMembers.mockResolvedValue(ok([]));
+    const wrapper = mount(OnCallTeamDetail, {
+      global: {
+        plugins: [i18n, store],
+        stubs: { ...stubs, OnCallMembers: { name: "OnCallMembers", template: "<div />" } },
+      },
+    });
+    await flushPromises();
+    router.push.mockClear();
+
+    wrapper.findComponent({ name: "OnCallMembers" }).vm.$emit("team-deleted");
+    await flushPromises();
+
+    expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ name: "onCallTeams" }));
   });
 
   /// The panel and the overview list both read this team's own pages; asking

@@ -19,16 +19,13 @@
 
 #[cfg(feature = "tokio-console")]
 use std::net::SocketAddr;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use common::{infra::cluster, meta};
-use config::{
-    META_ORG_ID, get_config,
-    meta::triggers::{Trigger, TriggerModule, TriggerStatus},
-    utils::size::bytes_to_human_readable,
+use config::{get_config, memory, utils::size::bytes_to_human_readable};
+use infra::runtime::{
+    THREAD_STACK_SIZE, create_grpc_runtime, create_job_runtime, create_main_runtime,
 };
-use db::{self, scheduler::TriggerModule::QueryRecommendations};
-use infra::runtime::{create_grpc_runtime, create_job_runtime, create_main_runtime};
 use openobserve::{
     cli::basic::cli,
     migration,
@@ -61,11 +58,24 @@ pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0
 #[unsafe(export_name = "malloc_conf")]
 pub static malloc_conf: &[u8] = b"prof:true,prof_active:true,lg_prof_sample:16\0";
 
-async fn flush_reporting() {
+/// Runs before the WAL flush and the cluster leave: usage and audit rows go to this node's WAL.
+async fn flush_usage_and_audit() {
+    let deadline = usage_reporting::SHUTDOWN_FLUSH_DEADLINE;
     #[cfg(feature = "enterprise")]
-    audit::flush().await;
-
-    usage_reporting::flush().await;
+    {
+        let buffered = audit::buffered_len().await;
+        // Spawned so the deadline never cancels it: a dropped flush loses the batch it had taken.
+        let audit_flush = tokio::time::timeout(deadline, tokio::spawn(audit::flush()));
+        let ((), audit_flush) = tokio::join!(usage_reporting::flush(deadline), audit_flush);
+        if audit_flush.is_err() {
+            log::warn!(
+                "[AUDIT] shutdown flush did not finish in {}s, up to {buffered} audit rows may be unpublished",
+                deadline.as_secs()
+            );
+        }
+    }
+    #[cfg(not(feature = "enterprise"))]
+    usage_reporting::flush(deadline).await;
 }
 
 fn main() -> Result<(), anyhow::Error> {
@@ -137,6 +147,14 @@ async fn run() -> Result<(), anyhow::Error> {
 
     log::info!("Starting OpenObserve {}", config::VERSION);
     log::info!(
+        "TLS key exchange: {}",
+        if cfg.common.tls_post_quantum_enabled {
+            "post-quantum hybrid"
+        } else {
+            "classical only"
+        }
+    );
+    log::info!(
         "System info: CPU cores {}, MEM total {}, Disk total {}, free {}",
         cfg.limit.real_cpu_num,
         bytes_to_human_readable(cfg.limit.mem_total as f64),
@@ -144,24 +162,24 @@ async fn run() -> Result<(), anyhow::Error> {
         bytes_to_human_readable(cfg.limit.disk_free as f64),
     );
     log::info!(
-        "Caches info: Disk max size {}, MEM max size {}, Datafusion pool size: {}",
+        "Disk cache max size {}",
         bytes_to_human_readable((cfg.disk_cache.max_size * cfg.disk_cache.bucket_num) as f64),
-        bytes_to_human_readable((cfg.memory_cache.max_size * cfg.memory_cache.bucket_num) as f64),
-        bytes_to_human_readable(cfg.memory_cache.datafusion_max_size as f64),
     );
-
-    // install ring as the default crypto provider if TLS is enabled
-    if cfg.http.tls_enabled || cfg.grpc.tls_enabled {
-        rustls::crypto::ring::default_provider()
-            .install_default()
-            .expect("Failed to install rustls crypto provider");
+    let budget = memory::memory_budget();
+    log::info!("{}", budget.report());
+    for warning in budget.warnings() {
+        log::warn!("{warning}");
     }
 
     // init backend jobs
     let (job_init_tx, job_init_rx) = oneshot::channel();
     let (job_shutudown_tx, job_shutdown_rx) = oneshot::channel();
     let (job_stopped_tx, job_stopped_rx) = oneshot::channel();
-    let job_rt_handle = std::thread::spawn(move || {
+    // The init future runs on this thread, not a runtime worker, so it needs their stack size.
+    let job_init_thread = std::thread::Builder::new()
+        .name("job_init".to_string())
+        .stack_size(THREAD_STACK_SIZE);
+    let job_rt_handle = job_init_thread.spawn(move || {
         let Ok(rt) = create_job_runtime() else {
             job_init_tx.send(false).ok();
             panic!("job runtime init failed")
@@ -210,16 +228,24 @@ async fn run() -> Result<(), anyhow::Error> {
                 job_init_tx.send(false).ok();
                 panic!("cipher master key boot failed: {e}");
             }
+            if let Err(e) = infra::db::remove_old_secret_store_keys().await {
+                log::warn!("removing old secret store coordinator keys failed: {e}");
+            }
 
             if let Err(e) = bootstrap::init().await {
                 job_init_tx.send(false).ok();
                 panic!("common infra init failed: {e}");
             }
 
-            // Initialize MCP tools from the OpenAPI spec for all editions.
-            // Deriving the registry materialises the whole OpenAPI spec plus a
-            // tool (with its JSON schema) per operation, all retained for the
-            // process lifetime, so a node that serves no MCP client can skip it.
+            #[cfg(feature = "enterprise")]
+            if o2_enterprise::enterprise::common::config::get_config()
+                .mcp_oauth
+                .enabled
+            {
+                tokio::spawn(openobserve_core::mcp_oauth::keys::preload());
+            }
+
+            // The MCP registry retains tool schemas for the process lifetime.
             if get_config().common.mcp_enabled {
                 let api = openapi::ApiDoc::openapi();
                 if let Err(e) = openobserve_mcp::tools::init_mcp_tools(&api) {
@@ -229,6 +255,28 @@ async fn run() -> Result<(), anyhow::Error> {
                 }
             } else {
                 log::info!("MCP is disabled, skipping MCP tool registry");
+            }
+            // The assistant's MCP changes reach the action ledger only through this recorder.
+            #[cfg(feature = "enterprise")]
+            openobserve_api_management::request::ai::activity::register_recorder();
+            #[cfg(feature = "enterprise")]
+            openobserve_core::ai_chat::live::init();
+            #[cfg(feature = "enterprise")]
+            {
+                let ai = &o2_enterprise::enterprise::common::config::get_config().ai;
+                if !openobserve_mcp::approval::set_secret(&ai.internal_secret) && ai.enabled {
+                    log::warn!(
+                        "[AI] O2_AI_INTERNAL_SECRET is unset: every change the assistant attempts is refused. Set it to the same value as the assistant service's internal secret, e.g. from `openssl rand -hex 32`"
+                    );
+                }
+                let passthrough = &ai.passthrough_headers;
+                if let Some(warning) =
+                    o2_enterprise::enterprise::common::config::Ai::passthrough_warning(passthrough)
+                {
+                    log::warn!("[AI] {warning}");
+                }
+                openobserve_api_management::request::ai::grants::register_grant_check();
+                openobserve_api_common::auth::support_session::register();
             }
 
             // init enterprise
@@ -261,12 +309,29 @@ async fn run() -> Result<(), anyhow::Error> {
             db::service_versions::wait_for_active_flushes().await;
             job_stopped_tx.send(()).ok();
 
+            flush_usage_and_audit().await;
             // flush WAL cache to disk
             _ = ingester::flush_all().await;
+            #[cfg(feature = "enterprise")]
+            if let Err(e) =
+                openobserve_core::pipeline::batch_execution::flush_all_buffers(true).await
+            {
+                log::error!(
+                    "[Pipeline] failed to flush remote destination buffers on shutdown: {e}"
+                );
+            }
             // flush compact offset cache to disk disk
             _ = db::compact::files::sync_cache_to_db().await;
+
+            // the NATS connection task lives on this runtime, so leave before it is dropped
+            if let Err(e) = cluster::leave().await {
+                log::error!("Failed to leave cluster: {e}");
+            } else {
+                log::info!("Node left cluster");
+            }
         });
     });
+    let job_rt_handle = job_rt_handle.expect("failed to spawn the job init thread");
 
     // wait for job init
     match job_init_rx.await {
@@ -283,6 +348,8 @@ async fn run() -> Result<(), anyhow::Error> {
     let (grpc_init_tx, grpc_init_rx) = oneshot::channel();
     let (grpc_shutudown_tx, grpc_shutdown_rx) = oneshot::channel();
     let (grpc_stopped_tx, grpc_stopped_rx) = oneshot::channel();
+    let (grpc_force_tx, grpc_force_rx) = oneshot::channel::<()>();
+    let grpc_drain = Duration::from_secs(cfg.limit.http_shutdown_timeout.max(1));
     let grpc_rt_handle = std::thread::spawn(move || {
         let Ok(rt) = create_grpc_runtime() else {
             panic!("grpc runtime init failed");
@@ -294,18 +361,25 @@ async fn run() -> Result<(), anyhow::Error> {
             rt.handle().clone(),
         );
 
-        let _guard = rt.enter();
+        let guard = rt.enter();
         rt.block_on(async move {
-            let ret =
-                openobserve_api_grpc::server::run(grpc_init_tx, grpc_shutdown_rx, grpc_stopped_tx)
-                    .await;
-            if let Err(e) = ret {
-                log::error!("gRPC server init failed: {e}");
-                std::process::exit(1);
+            let server =
+                openobserve_api_grpc::server::run(grpc_init_tx, grpc_shutdown_rx, grpc_stopped_tx);
+            tokio::select! {
+                ret = server => {
+                    if let Err(e) = ret {
+                        log::error!("gRPC server init failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+                Ok(()) = grpc_force_rx => {}
             }
             #[cfg(feature = "enterprise")]
             db::service_versions::wait_for_active_flushes().await;
         });
+        // Dropping the runtime waits without limit for blocking work a cut-off call left running.
+        drop(guard);
+        rt.shutdown_timeout(grpc_drain);
     });
 
     // wait for gRPC init
@@ -355,48 +429,6 @@ async fn run() -> Result<(), anyhow::Error> {
         return Err(anyhow::anyhow!("set node schedulable failed"));
     }
 
-    // Check for query recommendations trigger and create one
-    match db::scheduler::list(Some(QueryRecommendations)).await {
-        Ok(list) if list.len() == 1 => {}
-        _ => {
-            let _ = db::scheduler::delete(
-                META_ORG_ID,
-                TriggerModule::QueryRecommendations,
-                "QueryRecommendations",
-            )
-            .await
-            .inspect_err(|e| {
-                log::error!("Error while purging recommendations triggers. e={:?}", e);
-            });
-            let now = SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("Time went backwards")
-                .as_micros() as i64;
-            // Get the next minute on the clock (e.g., if now is 10:37:25am, next_minute is
-            // 10:38:00am)
-            let minute_micros = 60 * 1_000_000; // 60 seconds in microseconds
-            let next_minute = (now / minute_micros + 1) * minute_micros;
-            let trigger = Trigger {
-                org: META_ORG_ID.to_string(),
-                module: TriggerModule::QueryRecommendations,
-                module_key: "QueryRecommendations".to_string(),
-                next_run_at: next_minute,
-                status: TriggerStatus::Waiting,
-                start_time: Some(next_minute),
-                end_time: None,
-                retries: 3,
-                ..Default::default()
-            };
-            let _ = db::scheduler::push(trigger).await.inspect_err(|e| {
-                log::error!(
-                    "Failed to setup the initial trigger for recommendations. e={:?}",
-                    e
-                )
-            });
-            log::info!("[QUERY_RECOMMENDATIONS] Setup the initial trigger.");
-        }
-    };
-
     // init http server
     if let Err(e) = openobserve_api_http::server::run(web::ui_routes).await {
         log::error!("HTTP server runs failed: {e}");
@@ -405,10 +437,22 @@ async fn run() -> Result<(), anyhow::Error> {
 
     #[cfg(feature = "enterprise")]
     db::service_versions::begin_shutdown();
+    #[cfg(feature = "enterprise")]
+    o2_enterprise::enterprise::autoobserve::listener::shutdown().await;
 
     // stop gRPC server
     grpc_shutudown_tx.send(()).ok();
-    grpc_stopped_rx.await.ok();
+    // tonic waits for every open call; one that never ends would hold back the WAL flush below.
+    if tokio::time::timeout(grpc_drain, grpc_stopped_rx)
+        .await
+        .is_err()
+    {
+        log::warn!(
+            "gRPC server did not stop within ZO_HTTP_SHUTDOWN_TIMEOUT ({}s), forcing it down",
+            grpc_drain.as_secs()
+        );
+        grpc_force_tx.send(()).ok();
+    }
     #[cfg(feature = "enterprise")]
     db::service_versions::wait_for_active_flushes().await;
     grpc_rt_handle.join().ok();
@@ -425,9 +469,6 @@ async fn run() -> Result<(), anyhow::Error> {
         let result = tracer_provider.shutdown();
         log::info!("Tracer provider shutdown result: {result:?}");
     }
-
-    // flush usage report
-    flush_reporting().await;
 
     // flush service discovery
     #[cfg(feature = "enterprise")]
@@ -454,10 +495,6 @@ async fn run() -> Result<(), anyhow::Error> {
 
     let db = infra::db::get_db().await;
     _ = db.close().await;
-
-    // leave the cluster
-    _ = cluster::leave().await;
-    log::info!("Node left cluster");
 
     // stop telemetry
     if cfg.common.telemetry_enabled {

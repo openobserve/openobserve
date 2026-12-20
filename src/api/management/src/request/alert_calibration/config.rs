@@ -23,7 +23,7 @@ use openobserve_api_common::extractors::Headers;
 use serde::Serialize;
 
 use super::{deployment_disabled, error_response};
-use crate::{request::alert_grants::org_wide_allows, service::auth::UserEmail};
+use crate::{request::alert_grants::try_org_wide_allows, service::auth::UserEmail};
 
 /// The config and what this caller may do with it, so the page offers only what will be allowed.
 #[derive(Serialize)]
@@ -53,7 +53,7 @@ struct ConfigView {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -69,10 +69,18 @@ pub async fn get_alert_calibration_config(
         Err(error) => return error_response(&error),
     };
     // The PUT config and POST run routes check these grants on `alert_calibration:{org}`.
-    let (can_edit, can_run) = tokio::join!(
-        org_wide_allows(&org_id, &user.user_id, "alert_calibration", "PUT"),
-        org_wide_allows(&org_id, &user.user_id, "alert_calibration", "POST"),
-    );
+    let (can_edit, can_run) = match tokio::join!(
+        try_org_wide_allows(&org_id, &user.user_id, "alert_calibration", "PUT"),
+        try_org_wide_allows(&org_id, &user.user_id, "alert_calibration", "POST"),
+    ) {
+        (Ok(can_edit), Ok(can_run)) => (can_edit, can_run),
+        (Err(e), _) | (_, Err(e)) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                e,
+            );
+        }
+    };
     MetaHttpResponse::json(ConfigView {
         config,
         can_edit,
@@ -101,7 +109,7 @@ pub async fn get_alert_calibration_config(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "update"}))
     )
 )]

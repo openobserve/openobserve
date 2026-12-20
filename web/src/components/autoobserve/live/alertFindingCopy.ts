@@ -51,6 +51,44 @@ const SENTENCE: Record<string, Sentence> = {
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** An alert's own name, quoted, so a headline never reads a wrapped disk_low_space as two things. */
+export const quotedName = (t: TranslateFn, name: string): I18nText =>
+  name ? t("autoobserveLive.suggestions.body.quotedName", { name: raw(name) }) : raw("");
+
+/** Splits text around the names `quotedName` wrote; a quoted phrase with spaces stays plain text. */
+export const quotedNameSegments = (
+  t: TranslateFn,
+  text: string,
+): { text: string; name: boolean }[] => {
+  const marks = String(t("autoobserveLive.suggestions.body.quotedName", { name: raw("\u0000") }));
+  const [open, close] = marks.split("\u0000");
+  const out: { text: string; name: boolean }[] = [];
+  const plain = (piece: string) => {
+    const last = out[out.length - 1];
+    if (last && !last.name) last.text += piece;
+    else out.push({ text: piece, name: false });
+  };
+  let rest = text;
+  while (rest) {
+    const start = open ? rest.indexOf(open) : -1;
+    const end = start < 0 || !close ? -1 : rest.indexOf(close, start + open.length);
+    const quoted = end < 0 ? "" : rest.slice(start, end + close.length);
+    if (!quoted || /\s/.test(quoted)) {
+      const upTo = quoted ? end + close.length : rest.length;
+      plain(rest.slice(0, upTo));
+      rest = rest.slice(upTo);
+      continue;
+    }
+    if (start > 0) plain(rest.slice(0, start));
+    out.push({ text: quoted, name: true });
+    rest = rest.slice(end + close.length);
+  }
+  return out;
+};
+
+/** A name's wrap points: after `_` or `.`; a view breaks inside a piece only when it is wider than its box. */
+export const nameBreaks = (name: string): string[] => name.split(/(?<=[_.])/);
+
 const count = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 
@@ -78,7 +116,7 @@ export const alertFindingHeadline = (
   locale: string,
   s: AutoObserveSuggestion,
 ): I18nText => {
-  const monitor = raw(text(s.evidence.alert_name));
+  const monitor = quotedName(t, text(s.evidence.alert_name));
   if (s.kind === "alert_no_destination")
     return t("autoobserveLive.suggestions.body.alertNoDestination", { monitor });
   if (s.kind === "alert_notify_failed") return notifyFailedHeadline(t, locale, s, monitor);

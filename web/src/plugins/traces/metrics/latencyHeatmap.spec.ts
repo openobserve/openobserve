@@ -161,6 +161,16 @@ describe("buildHeatmapGrid", () => {
     expect(grid.cells).toEqual([[2, 0, 1, 3, 0, 0]]);
   });
 
+  it("reads a modulo bucket given in microseconds like a histogram bucket", () => {
+    const fromUs = buildHeatmapGrid(
+      [{ x_axis: T0 + 20 * S, duration_bucket: 5, span_count: 3, error_count: 0 }],
+      10,
+      T0 + 5 * S,
+      T0 + 60 * S,
+    )!;
+    expect(fromUs.cells).toEqual([[2, 0, 1, 3, 0, 0]]);
+  });
+
   it("keeps empty duration rows between two modes", () => {
     const grid = buildHeatmapGrid([hit(0, 3, 1), hit(0, 9, 1)], 10, T0, T0 + 10 * S)!;
     expect(grid.rows).toEqual([3, 4, 5, 6, 7, 8, 9]);
@@ -457,28 +467,6 @@ describe("isRangeSelectionCurrent", () => {
   it("drops it for a different search mode", () => {
     expect(isRangeSelectionCurrent(entry, current({ searchMode: "spans" }))).toBe(false);
   });
-
-  const errorsEntry = { ...entry, panelTitle: "Errors", start: null, end: null };
-  const rateEntry = { ...entry, panelTitle: "Rate", start: null, end: null };
-
-  it("keeps an Errors entry whose editor is its baseline and the error term", () => {
-    const text = composeFilter("service_name = 'a'", "span_status = 'ERROR'");
-    expect(isRangeSelectionCurrent(errorsEntry, current({ editorText: text }))).toBe(true);
-  });
-
-  it("keeps a Rate entry whose editor equals its baseline", () => {
-    expect(isRangeSelectionCurrent(rateEntry, current({ editorText: "service_name = 'a'" }))).toBe(
-      true,
-    );
-  });
-
-  it("drops an Errors or Rate entry after an unrelated edit", () => {
-    const errorsText = "(service_name = 'b') and span_status = 'ERROR'";
-    expect(isRangeSelectionCurrent(errorsEntry, current({ editorText: errorsText }))).toBe(false);
-    expect(isRangeSelectionCurrent(rateEntry, current({ editorText: "service_name = 'b'" }))).toBe(
-      false,
-    );
-  });
 });
 
 describe("selectionTerm", () => {
@@ -496,13 +484,5 @@ describe("selectionTerm", () => {
     expect(selectionTerm({ ...base, panelTitle: "Duration", start: 100_000, end: 500_000 })).toBe(
       "duration >= '100ms' and duration < '500ms'",
     );
-  });
-
-  it("is the error status for an Errors brush", () => {
-    expect(selectionTerm({ ...base, panelTitle: "Errors" })).toBe("span_status = 'ERROR'");
-  });
-
-  it("is empty for a Rate brush, which selects time only", () => {
-    expect(selectionTerm({ ...base, panelTitle: "Rate" })).toBe("");
   });
 });

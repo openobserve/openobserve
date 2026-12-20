@@ -14,20 +14,12 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * useAiIcon — returns the theme-aware AI button icon src.
- *
- * Light mode → ai_icon_gradient.svg  (colour gradient sparkle)
- * Dark mode  → ai_icon_dark.svg      (light sparkle for dark backgrounds)
- *
- * Use in any component that renders an "Ask AI" button to keep the icon
- * consistent with the header AI button.
- *
- * Usage:
- *   const { aiIconSrc } = useAiIcon()
- *   <img :src="aiIconSrc" class="w-4 h-4 shrink-0" />
+ * useAiIcon — returns the theme-aware AI icon src: the gradient sparkle on light, the light one on dark.
+ * Use it in any "Ask AI" button so the icon matches the header AI button.
  */
 
 import { computed } from "vue";
+
 import { useTheme } from "@/composables/useTheme";
 import { getImageURL } from "@/utils/zincutils";
 

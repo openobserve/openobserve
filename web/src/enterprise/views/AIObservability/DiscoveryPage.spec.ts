@@ -20,13 +20,34 @@
 // scope/filter/page change, that paging resets when the listed set changes, and
 // that enqueuing goes through one path for a row and for a bulk selection.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ref } from "vue";
+import type * as Vuex from "vuex";
+import { useStore } from "vuex";
+import {
+  AI_SECTION_TABS,
+  type AiSectionTabsContext,
+} from "@/enterprise/components/AIObservability/aiSectionTabs";
+
+const viewport = { mobile: false };
+
+vi.mock("@/composables/useBreakpoint", () => ({
+  default: () => ({
+    isMobile: ref(viewport.mobile),
+    mdUp: ref(!viewport.mobile),
+    lgUp: ref(!viewport.mobile),
+    isDesktop: ref(!viewport.mobile),
+    isTablet: ref(false),
+  }),
+}));
 
 const mockSearch = vi.fn();
 const mockAddToQueue = vi.fn();
 const mockListQueues = vi.fn();
 const mockToast = vi.fn();
 const mockPush = vi.fn();
+const mockEvaluatorQuery = vi.fn();
 const mockDateChange = vi.fn();
 const mockTimeRange = { value: { startTime: 100, endTime: 200 } };
 const mockDateState = {
@@ -45,6 +66,10 @@ vi.mock("@/services/llm-discovery.service", () => ({
   DISCOVERY_MAX_PAGE_SIZE: 100,
 }));
 
+vi.mock("@/plugins/traces/composables/useLLMStreamQuery", () => ({
+  useLLMStreamQuery: () => ({ executeQuery: mockEvaluatorQuery, cancelAll: vi.fn() }),
+}));
+
 vi.mock("@/services/llm-queues.service", () => ({
   default: { list: (...args: any[]) => mockListQueues(...args) },
 }));
@@ -53,18 +78,27 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
   toast: (...args: any[]) => mockToast(...args),
 }));
 
-vi.mock("vuex", () => ({
+const edition = vi.hoisted(() => ({ enterprise: "" }));
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const actual = (await importOriginal<{ default: Record<string, unknown> }>()).default;
+  return {
+    default: {
+      ...actual,
+      get isEnterprise() {
+        return edition.enterprise || actual.isEnterprise;
+      },
+    },
+  };
+});
+
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof Vuex>()),
   useStore: vi.fn(() => ({ state: { selectedOrganization: { identifier: "test-org" } } })),
 }));
 
 vi.mock("vue-router", () => ({
   useRouter: vi.fn(() => ({ push: mockPush })),
 }));
-
-vi.mock("@/types/i18n", async (importOriginal) => {
-  const actual: any = await importOriginal();
-  return { ...actual, useI18nTyped: () => ({ t: (key: string) => key }) };
-});
 
 vi.mock("@/enterprise/composables/useAiDateController", () => ({
   useAiDateController: () => ({
@@ -103,7 +137,7 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       :data-columns="(columns || []).map(c => c.id).join(',')">
       <slot name="toolbar" /><slot name="selection-actions" /><slot name="footer-note" />
       <div v-for="row in data || []" class="o-row" @click="$emit('rowClick', row)">
-        <slot name="cell-trace" :row="row" /></div></div>`,
+        <slot name="cell-trace" :row="row" /><slot name="cell-quality" :row="row" /></div></div>`,
   },
 }));
 
@@ -126,10 +160,19 @@ vi.mock("@/enterprise/components/AIObservability/AddToQueueMenu.vue", () => ({
   },
 }));
 
-import { mount, flushPromises } from "@vue/test-utils";
+vi.mock("@/plugins/traces/TraceDetails.vue", () => ({
+  __esModule: true,
+  default: { name: "TraceDetails", template: "<div />" },
+}));
+
+import { enableAutoUnmount, mount, flushPromises } from "@vue/test-utils";
+import AiTraceDrawer from "@/plugins/traces/AiTraceDrawer.vue";
+import type { LlmDiscoveryIssue, LlmDiscoveryItem } from "@/services/llm-discovery.service";
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 import analytics from "@/services/product_analytics";
 import DiscoveryPage from "./DiscoveryPage.vue";
+
+enableAutoUnmount(afterEach);
 
 function searchResult(overrides: Record<string, unknown> = {}) {
   return {
@@ -143,6 +186,7 @@ function searchResult(overrides: Record<string, unknown> = {}) {
         sourceStream: "default",
         quality: "issue",
         issueCount: 1,
+        issues: [] as LlmDiscoveryIssue[],
         input: "why was my refund declined?",
         operationName: "gen_ai.chat.completions deepseek-v4-pro",
         genAiOperationName: "chat",
@@ -165,6 +209,33 @@ function searchResult(overrides: Record<string, unknown> = {}) {
   };
 }
 
+const judgeIssue: LlmDiscoveryIssue = {
+  scoreConfigId: "cfg-relevance",
+  scoreConfigName: "Relevance",
+  scoreConfigVersion: "3",
+  value: 0.2,
+  healthy: { kind: "numeric", direction: "gte", value: 0.7 },
+  sourceType: "llm_judge",
+  evaluatorTraceId: "judge-relevance",
+  timestamp: 1_760_000_000_000_000,
+};
+
+const codeIssue: LlmDiscoveryIssue = {
+  scoreConfigId: "cfg-grounding",
+  scoreConfigName: "Grounded",
+  scoreConfigVersion: null,
+  value: false,
+  healthy: { kind: "boolean", value: true },
+  sourceType: "code",
+  evaluatorTraceId: null,
+  timestamp: 1_760_000_000_000_000,
+};
+
+function returnRow(overrides: Partial<LlmDiscoveryItem>) {
+  const result = searchResult();
+  mockSearch.mockResolvedValue({ ...result, items: [{ ...result.items[0], ...overrides }] });
+}
+
 // The lock composable loads before this file's vuex mock, so it reads the real injected store.
 async function mountPage(features: Record<string, string> = {}) {
   const wrapper = mount(DiscoveryPage, {
@@ -184,6 +255,7 @@ beforeEach(() => {
   mockListQueues.mockReset().mockResolvedValue([]);
   mockToast.mockReset();
   mockPush.mockReset();
+  mockEvaluatorQuery.mockReset().mockResolvedValue([]);
   vi.mocked(analytics.track).mockClear();
   mockDateChange.mockReset();
   mockApplyRelative.mockClear();
@@ -203,7 +275,53 @@ describe("DiscoveryPage fetching", () => {
       from: 0,
       size: 20,
       queueStatus: "all",
+      signal: expect.any(AbortSignal),
     });
+  });
+
+  it("Cancel aborts the backlog read and keeps the rows on screen", async () => {
+    const wrapper = await mountPage();
+    const rows = wrapper.find(".o-table").attributes("data-total");
+    const late = Promise.withResolvers<unknown>();
+    mockSearch.mockReturnValueOnce(late.promise);
+    const shell = wrapper.findComponent({ name: "AiPageShell" });
+
+    shell.vm.$emit("refresh");
+    await flushPromises();
+    const { signal } = mockSearch.mock.lastCall![1] as { signal: AbortSignal };
+    shell.vm.$emit("cancel");
+    await flushPromises();
+
+    expect(signal.aborted).toBe(true);
+    late.resolve({ ...searchResult(), items: [], total: 0 });
+    await flushPromises();
+    expect(wrapper.find(".o-table").attributes("data-total")).toBe(rows);
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("puts each scope's unhealthy count on its tab, so an empty scope reads as zero, not a contradiction", async () => {
+    const wrapper = await mountPage();
+    const provides = wrapper.vm.$.provides as unknown as Record<symbol, AiSectionTabsContext>;
+
+    expect(provides[AI_SECTION_TABS].tabs.value.map((tab) => [tab.key, tab.count])).toEqual([
+      ["span", 216],
+      ["trace", 42],
+      ["session", 11],
+    ]);
+  });
+
+  it("drops the tab counts when a later load fails", async () => {
+    const wrapper = await mountPage();
+    const provides = wrapper.vm.$.provides as unknown as Record<symbol, AiSectionTabsContext>;
+    mockSearch.mockRejectedValueOnce(new Error("boom"));
+    (wrapper.vm.$.setupState as { reload: () => void }).reload();
+    await flushPromises();
+
+    expect(provides[AI_SECTION_TABS].tabs.value.map((tab) => tab.count)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("offers every queue-status the API accepts, and refetches on change", async () => {
@@ -248,6 +366,14 @@ describe("DiscoveryPage fetching", () => {
       "test-org",
       expect.objectContaining({ scope: "session", from: 0 }),
     );
+  });
+
+  // The trace id shows on hover only, so a keyboard user needs a focus stop that names it.
+  it("puts the trace id on a focusable operation name in the trace column", async () => {
+    const wrapper = await mountPage();
+    const op = wrapper.find('[data-test="ai-discovery-row-operation-trace-1"]');
+    expect(op.attributes("tabindex")).toBe("0");
+    expect(op.attributes("aria-label")).toBe("gen_ai.chat.completions deepseek-v4-pro, trace-1");
   });
 
   it("fills the span Kind column with the gen-ai operation, not OTel's span_kind", async () => {
@@ -372,6 +498,7 @@ describe("DiscoveryPage fetching", () => {
             serviceName: "orders-api",
             genAiOperationName: "embeddings",
             quality: "multiple",
+            issues: [codeIssue],
           },
         ],
       }),
@@ -395,6 +522,10 @@ describe("DiscoveryPage fetching", () => {
     expect(rows().map((r: any) => r.targetId)).toEqual(["trace-2"]);
 
     state.search = "multiple";
+    await flushPromises();
+    expect(rows().map((r: any) => r.targetId)).toEqual(["trace-2"]);
+
+    state.search = "gRoUnDeD";
     await flushPromises();
     expect(rows().map((r: any) => r.targetId)).toEqual(["trace-2"]);
 
@@ -500,6 +631,50 @@ describe("DiscoveryPage add to queue", () => {
     expect(mockAddToQueue).toHaveBeenCalledWith("test-org", "q1", rows);
   });
 
+  describe("queue controls follow the shared eval gate", () => {
+    const evalsEnabled = (w: Awaited<ReturnType<typeof mountPage>>) =>
+      (w.vm as unknown as { $: { setupState: { evalsEnabled: boolean } } }).$.setupState
+        .evalsEnabled;
+    const withEvals = (enabled: boolean) =>
+      vi.mocked(useStore).mockReturnValue({
+        state: {
+          selectedOrganization: { identifier: "test-org" },
+          zoConfig: { online_evals_enabled: enabled },
+        },
+      } as unknown as ReturnType<typeof useStore>);
+    afterEach(() => {
+      edition.enterprise = "";
+      vi.mocked(useStore).mockReset();
+      vi.mocked(useStore).mockImplementation(
+        () =>
+          ({
+            state: { selectedOrganization: { identifier: "test-org" } },
+          }) as unknown as ReturnType<typeof useStore>,
+      );
+    });
+
+    it("keeps them on OSS, where the page lock locks them", async () => {
+      edition.enterprise = "false";
+      withEvals(false);
+      const wrapper = await mountPage();
+      expect(evalsEnabled(wrapper)).toBe(true);
+    });
+
+    it("hides them on enterprise while the eval engine is off", async () => {
+      edition.enterprise = "true";
+      withEvals(false);
+      const wrapper = await mountPage();
+      expect(evalsEnabled(wrapper)).toBe(false);
+    });
+
+    it("shows them on enterprise once the eval engine is on", async () => {
+      edition.enterprise = "true";
+      withEvals(true);
+      const wrapper = await mountPage();
+      expect(evalsEnabled(wrapper)).toBe(true);
+    });
+  });
+
   it("loads queues lazily — never on page load", async () => {
     const wrapper = await mountPage();
     expect(mockListQueues).not.toHaveBeenCalled();
@@ -543,18 +718,217 @@ describe("DiscoveryPage row drill-down", () => {
     });
   });
 
-  it("routes a session row to the session detail view", async () => {
-    const wrapper = await mountPage();
-    const state = (wrapper.vm as any).$.setupState;
+  it.each(["trace", "span"] as const)(
+    "opens a selected judge's trace from a %s row",
+    async (scope) => {
+      localStorage.setItem("o2_ai_discovery_scope", scope);
+      returnRow({
+        scope,
+        targetId: scope === "span" ? "span-1" : "trace-1",
+        quality: "multiple",
+        issueCount: 3,
+        issues: [
+          judgeIssue,
+          {
+            ...judgeIssue,
+            scoreConfigId: "cfg-tone",
+            scoreConfigName: "Tone",
+            evaluatorTraceId: "judge-tone",
+          },
+          codeIssue,
+        ],
+      });
+      const wrapper = await mountPage();
+      expect(wrapper.get('[data-test="discovery-quality-cell"]').text()).toContain("Relevance");
+      await wrapper.get(".o-row").trigger("click");
+      await flushPromises();
 
-    state.openTarget({
+      const drawer = wrapper.getComponent(AiTraceDrawer);
+      const footer = document.querySelector('[data-test="ai-discovery-drawer-issues"]')!;
+      expect(footer.getAttribute("tabindex")).toBe("0");
+      expect(
+        document.getElementById(footer.getAttribute("aria-labelledby")!)?.textContent?.trim(),
+      ).toBe("Failing scores");
+      expect(drawer.props("view")).toBe("trace");
+      expect(footer.textContent).toContain("Relevance 0.20 · fails, needs at least 0.7");
+      expect(footer.textContent).toContain("Tone");
+      expect(footer.textContent).toContain("Grounded false · fails, needs true");
+      const buttons = footer.querySelectorAll<HTMLButtonElement>(
+        '[data-test="ai-discovery-drawer-issues-list"] button',
+      );
+      expect(Array.from(buttons, (button) => button.getAttribute("aria-label"))).toEqual([
+        "Open evaluator trace for Relevance",
+        "Open evaluator trace for Tone",
+      ]);
+
+      buttons[1].click();
+      await flushPromises();
+      expect(drawer.props("evaluator")).toEqual({
+        traceId: "judge-tone",
+        stream: "_evaluator",
+        startTime: judgeIssue.timestamp - 3_600_000_000,
+        endTime: judgeIssue.timestamp + 3_600_000_000,
+      });
+      expect(drawer.props("view")).toBe("evaluator");
+
+      document
+        .querySelector<HTMLButtonElement>('[data-test="ai-trace-drawer-view-trace"]')!
+        .click();
+      await flushPromises();
+      expect(drawer.props("view")).toBe("trace");
+    },
+  );
+
+  it("uses a trace picker and keeps an accessible open-in-traces button on phones", async () => {
+    viewport.mobile = true;
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    try {
+      returnRow({ issues: [judgeIssue] });
+      const wrapper = await mountPage();
+      await wrapper.get(".o-row").trigger("click");
+      await flushPromises();
+
+      const picker = document.querySelector('[data-test="ai-trace-drawer-view-dropdown-btn"]');
+      expect(picker?.textContent?.trim()).toBe("Trace");
+      const openInTraces = document.querySelector('[data-test="ai-trace-drawer-open-in-traces"]');
+      expect(openInTraces?.getAttribute("aria-label")).toBe("Open in Traces");
+      expect(openInTraces?.textContent?.trim()).toBe("");
+    } finally {
+      viewport.mobile = false;
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows the judge's reason, looking up evaluator traces by escaped id", async () => {
+    const quoted = { ...judgeIssue, evaluatorTraceId: "judge-o'x" };
+    mockEvaluatorQuery.mockResolvedValueOnce([
+      {
+        trace_id: "judge-o'x",
+        attributes_score_config_id: "cfg-relevance",
+        attributes_response: JSON.stringify({ reasoning: "Answer ignores the question" }),
+      },
+    ]);
+    returnRow({ issues: [quoted] });
+    const wrapper = await mountPage();
+    await wrapper.get(".o-row").trigger("click");
+    await flushPromises();
+
+    expect(mockEvaluatorQuery.mock.calls[0][0]).toContain("trace_id IN ('judge-o''x')");
+    const reason = document.querySelector('[data-test="ai-discovery-drawer-reason-cfg-relevance"]');
+    expect(reason?.textContent).toContain("Answer ignores the question");
+    // One line under its score; the full reason is the tooltip.
+    expect(reason?.classList.contains("truncate")).toBe(true);
+  });
+
+  it("opens each score's evaluator trace on that score's own judge call", async () => {
+    const tone = { ...judgeIssue, scoreConfigId: "cfg-tone", scoreConfigName: "Tone" };
+    mockEvaluatorQuery.mockResolvedValueOnce([
+      {
+        trace_id: "judge-relevance",
+        span_id: "span-rel",
+        attributes_score_config_id: "cfg-relevance",
+      },
+      { trace_id: "judge-relevance", span_id: "span-tone", attributes_score_config_id: "cfg-tone" },
+    ]);
+    returnRow({ issues: [judgeIssue, tone] });
+    const wrapper = await mountPage();
+    await wrapper.get(".o-row").trigger("click");
+    await flushPromises();
+
+    const drawer = wrapper.getComponent(AiTraceDrawer);
+    expect(mockEvaluatorQuery.mock.calls[0][0]).toContain("span_id");
+    // The view toggle opens the whole run; only a score's own link picks a call.
+    expect(drawer.props("evaluator")?.spanId).toBeUndefined();
+
+    document
+      .querySelector<HTMLButtonElement>('[data-test="ai-discovery-drawer-evaluator-cfg-tone"]')!
+      .click();
+    await flushPromises();
+    expect(drawer.props("evaluator")).toMatchObject({
+      traceId: "judge-relevance",
+      stream: "_evaluator",
+      spanId: "span-tone",
+    });
+
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-test="ai-discovery-drawer-evaluator-cfg-relevance"]',
+      )!
+      .click();
+    await flushPromises();
+    expect(drawer.props("evaluator")?.spanId).toBe("span-rel");
+  });
+
+  it("lists scores without judge traces without offering an evaluator view", async () => {
+    returnRow({ issues: [codeIssue] });
+    const wrapper = await mountPage();
+    await wrapper.get(".o-row").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.getComponent(AiTraceDrawer).props("evaluator")).toBeNull();
+    const footer = document.querySelector('[data-test="ai-discovery-drawer-issues"]')!;
+    expect(footer.textContent).toContain("Grounded false · fails, needs true");
+    const list = footer.querySelector<HTMLElement>(
+      '[data-test="ai-discovery-drawer-issues-list"]',
+    )!;
+    expect(list.querySelector("button")).toBeNull();
+    expect(document.querySelector('[data-test="ai-trace-drawer-view"]')).toBeNull();
+  });
+
+  it("collapses and expands the failing scores list from its heading toggle", async () => {
+    returnRow({ issues: [codeIssue] });
+    const wrapper = await mountPage();
+    await wrapper.get(".o-row").trigger("click");
+    await flushPromises();
+
+    const toggle = document.querySelector<HTMLButtonElement>(
+      '[data-test="ai-discovery-drawer-issues-toggle"]',
+    )!;
+    const list = document.querySelector<HTMLElement>(
+      '[data-test="ai-discovery-drawer-issues-list"]',
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe(list.id);
+    expect(list.style.display).toBe("");
+
+    toggle.click();
+    await flushPromises();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(list.style.display).toBe("none");
+
+    toggle.click();
+    await flushPromises();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(list.style.display).toBe("");
+  });
+
+  it("routes a session row with failing scores to the session detail view", async () => {
+    localStorage.setItem("o2_ai_discovery_scope", "session");
+    returnRow({
       scope: "session",
       targetId: "s1",
       sessionId: "s1",
       traceId: null,
       refTimestamp: 2_000_000_000,
       sourceStream: "sessions",
+      quality: "multiple",
+      issueCount: 2,
+      issues: [judgeIssue, codeIssue],
     });
+    const wrapper = await mountPage();
+    expect(wrapper.get('[data-test="discovery-quality-cell"]').attributes("aria-label")).toContain(
+      "2 failing scores",
+    );
+    expect(mockPush).not.toHaveBeenCalled();
+
+    await wrapper.get(".o-row").trigger("click");
+
+    expect(wrapper.getComponent(AiTraceDrawer).props("open")).toBe(false);
 
     expect(mockPush).toHaveBeenCalledWith({
       name: "sessionDetails",
@@ -595,6 +969,7 @@ describe("DiscoveryPage row drill-down", () => {
       sessionId: null,
       refTimestamp: 5_000_000_000,
       sourceStream: "default",
+      issues: [],
     });
 
     // A span opens its parent trace in the drawer with itself selected.

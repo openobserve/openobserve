@@ -23,6 +23,14 @@ import { queryClient } from "@/composables/query/queryClient";
 
 const getOrgSettings = vi.fn();
 
+// No answer is running, so the assistant lets the org switch through at once.
+vi.mock("@/composables/assistant", () => ({
+  assistantLifecycle: { onOrgSwitch: async () => "proceed" },
+}));
+// The real key hashes off the microtask queue, which a flush does not wait for.
+vi.mock("@/utils/userOrgKey", () => ({
+  computeUserOrgKey: async (email: string, org: string) => `${email}:${org}`,
+}));
 vi.mock("@/services/config", () => ({
   default: { get_config_full: vi.fn(() => new Promise(() => {})) },
 }));
@@ -109,6 +117,21 @@ describe("MainLayout — organization settings load", () => {
       wrapper.vm as unknown as { getOrganizationSettings: () => Promise<void> }
     ).getOrganizationSettings();
     expect(store.state.organizationData.organizationSettings.red_insights_enabled).toBe(false);
+  });
+
+  // General's mobile-app section seeds from the store; a dropped field would show, then save, the defaults.
+  it("copies the stored lock-screen policy into the store", async () => {
+    getOrgSettings.mockResolvedValue({
+      data: { data: { oncall_lock_screen: "title", oncall_require_unlock: true } },
+    });
+    wrapper = await mountLayout();
+    await flushPromises();
+    queryClient.clear();
+    await (
+      wrapper.vm as unknown as { getOrganizationSettings: () => Promise<void> }
+    ).getOrganizationSettings();
+    const settings = store.state.organizationData.organizationSettings;
+    expect([settings.oncall_lock_screen, settings.oncall_require_unlock]).toEqual(["title", true]);
   });
 });
 

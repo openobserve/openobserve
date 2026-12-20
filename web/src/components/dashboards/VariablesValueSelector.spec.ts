@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mount, VueWrapper } from "@vue/test-utils";
+import { flushPromises, mount, VueWrapper } from "@vue/test-utils";
 import { nextTick, reactive } from "vue";
 import VariablesValueSelector from "./VariablesValueSelector.vue";
 import ODate from "@/lib/forms/Date/ODate.vue";
@@ -81,11 +81,14 @@ vi.mock("@/utils/date", () => ({
   isInvalidDate: vi.fn((date: any) => !date || isNaN(date.getTime())),
 }));
 
-vi.mock("@/utils/query/sqlUtils", () => ({
+vi.mock("@/utils/query/sqlUtils", async (importOriginal) => ({
   addLabelsToSQlQuery: vi.fn((query: string) => Promise.resolve(query)),
+  addLabelGroupToSQlQuery: (await importOriginal<typeof import("@/utils/query/sqlUtils")>())
+    .addLabelGroupToSQlQuery,
 }));
 
-vi.mock("@/utils/zincutils", () => ({
+vi.mock("@/utils/zincutils", async (importOriginal) => ({
+  splitQuotedString: (await importOriginal<typeof import("@/utils/zincutils")>()).splitQuotedString,
   b64EncodeUnicode: vi.fn((str: string) => btoa(str)),
   escapeSingleQuotes: vi.fn((str: string) => str.replace(/'/g, "''")),
   generateTraceContext: vi.fn(() => ({ traceId: "test-trace-id" })),
@@ -871,6 +874,25 @@ describe("VariablesValueSelector", () => {
       const callArgs = mockStreamingComposable.fetchQueryDataWithHttpStream.mock.calls[0];
       const payload = callArgs[0];
       expect(payload.queryReq.sql).toBeDefined();
+    });
+
+    it("keeps a quote after a backslash inside the search text literal", async () => {
+      const vm = wrapper.vm as any;
+      const regionVariable = vm.variablesData.values.find((v: any) => v.name === "region");
+      regionVariable.isLoading = false;
+      regionVariable.isVariablePartialLoaded = true;
+      regionVariable.isVariableLoadingPending = false;
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockClear();
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
+        (payload: any, handlers: any) => {
+          handlers.complete(payload, { type: "end" });
+        },
+      );
+
+      await vm.onVariableSearch(0, { variableItem: regionVariable, filterText: "a\\'b" });
+
+      const payload = mockStreamingComposable.fetchQueryDataWithHttpStream.mock.calls[0][0];
+      expect(atob(payload.queryReq.sql)).toContain("str_match(region, 'a' || chr(92) || '''b')");
     });
   });
 
@@ -2878,6 +2900,144 @@ describe("VariablesValueSelector", () => {
       await vm.loadVariableOptions(spans);
 
       expect(capturedSql).toContain("WHERE a = 'xyz789' AND b = 'abc123' AND c = 'api', 'web'");
+    });
+
+    it("runs an OR filter_group as a parenthesised WHERE with multi-value IN", async () => {
+      const { addLabelsToSQlQuery, addLabelGroupToSQlQuery } =
+        await import("@/utils/query/sqlUtils");
+      // Loads the SQL parser first, so the mount-time load settles before the one under test.
+      await addLabelGroupToSQlQuery("SELECT a FROM b", { conditions: [] });
+      const condition = (field: string, value: string, logicalOperator = "AND") => ({
+        filterType: "condition",
+        type: "condition",
+        column: { field },
+        operator: "=",
+        value,
+        values: [],
+        logicalOperator,
+      });
+      wrapper = createWrapper({
+        variablesConfig: {
+          list: [
+            { name: "env", type: "constant", label: "env", value: "prod" },
+            { name: "svc", type: "constant", label: "svc", value: "api" },
+            {
+              name: "spans",
+              type: "query_values",
+              label: "spans",
+              multiSelect: false,
+              query_data: {
+                field: "span_id",
+                stream: "default",
+                stream_type: "logs",
+                max_record_size: 10,
+                filter_group: {
+                  filterType: "group",
+                  logicalOperator: "AND",
+                  conditions: [
+                    condition("env", "$env"),
+                    {
+                      filterType: "group",
+                      logicalOperator: "AND",
+                      conditions: [condition("svc", "$svc"), condition("svc", "web", "OR")],
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        initialVariableValues: { value: {} },
+      });
+      await flushPromises();
+
+      const vm = wrapper.vm as any;
+      const byName = (name: string) => vm.variablesData.values.find((v: any) => v.name === name);
+      ["env", "svc"].forEach((name) => {
+        byName(name).isVariablePartialLoaded = true;
+      });
+      byName("svc").value = ["api", "_o2_all_"];
+
+      let capturedSql = "";
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
+        (payload: any, handlers: any) => {
+          capturedSql = atob(payload.queryReq.sql);
+          handlers.complete(payload, { type: "end" });
+        },
+      );
+      vi.mocked(addLabelsToSQlQuery).mockClear();
+
+      const spans = byName("spans");
+      spans.isLoading = false;
+      spans.isVariablePartialLoaded = true;
+      spans.isVariableLoadingPending = false;
+      await vm.loadVariableOptions(spans);
+
+      expect(addLabelsToSQlQuery).not.toHaveBeenCalled();
+      expect(capturedSql).toContain(
+        `WHERE "env" = 'prod' AND ("svc" IN ('api', '_o2_all_') OR "svc" = 'web')`,
+      );
+    });
+
+    it("puts a LIKE filter in parentheses when a variable in it is written in pieces", async () => {
+      const { addLabelGroupToSQlQuery } = await import("@/utils/query/sqlUtils");
+      await addLabelGroupToSQlQuery("SELECT a FROM b", { conditions: [] });
+      wrapper = createWrapper({
+        variablesConfig: {
+          list: [
+            { name: "dir", type: "constant", label: "dir", value: "C:\\logs\\" },
+            {
+              name: "file",
+              type: "query_values",
+              label: "file",
+              multiSelect: false,
+              query_data: {
+                field: "file",
+                stream: "default",
+                stream_type: "logs",
+                max_record_size: 10,
+                filter_group: {
+                  filterType: "group",
+                  logicalOperator: "AND",
+                  conditions: [
+                    {
+                      filterType: "condition",
+                      type: "condition",
+                      column: { field: "path" },
+                      operator: "Ends With",
+                      value: "$dir",
+                      values: [],
+                      logicalOperator: "AND",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        initialVariableValues: { value: {} },
+      });
+      await flushPromises();
+
+      const vm = wrapper.vm as any;
+      const byName = (name: string) => vm.variablesData.values.find((v: any) => v.name === name);
+      byName("dir").isVariablePartialLoaded = true;
+      let capturedSql = "";
+      mockStreamingComposable.fetchQueryDataWithHttpStream.mockImplementation(
+        (payload: any, handlers: any) => {
+          capturedSql = atob(payload.queryReq.sql);
+          handlers.complete(payload, { type: "end" });
+        },
+      );
+      const file = byName("file");
+      Object.assign(file, {
+        isLoading: false,
+        isVariablePartialLoaded: true,
+        isVariableLoadingPending: false,
+      });
+      await vm.loadVariableOptions(file);
+
+      expect(capturedSql).toContain(`"path" LIKE ('%C:\\logs' || chr(92) || '')`);
     });
   });
 

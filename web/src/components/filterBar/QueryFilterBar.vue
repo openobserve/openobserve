@@ -48,6 +48,9 @@ const props = withDefaults(defineProps<QueryFilterBarProps>(), {
   issues: undefined,
   valueHint: undefined,
   valueLabel: undefined,
+  fieldDetail: undefined,
+  valueEmptyText: undefined,
+  valueNote: undefined,
   fieldsLoading: false,
   placeholder: undefined,
   disabled: false,
@@ -88,11 +91,13 @@ const editor = useFilterBarEditor({
   loadValues: toRef(props, "loadValues"),
   extraValues: toRef(props, "extraValueSuggestions"),
   valueLabel: toRef(props, "valueLabel"),
+  fieldDetail: toRef(props, "fieldDetail"),
   extraSuggestions: toRef(props, "extraSuggestions"),
   selectExtra: (key, event) => emit("extra-select", key, event),
   t,
   commit: commitTree,
   submit: () => emit("submit"),
+  enterCommit: () => emit("enter-commit"),
 });
 
 const {
@@ -111,11 +116,13 @@ const {
   autoHighlight,
   searchPlaceholder,
   valuesLoading,
+  valuesCappedToHours,
   targetGroup,
   nextConnector,
   atConditionLimit,
   valuesAtLimit,
   fieldEmptyText,
+  valueHint,
 } = editor;
 
 const hasFilters = computed(() => countConditions(props.modelValue) > 0);
@@ -134,7 +141,7 @@ const showAddOrGroup = computed(
 );
 provide(FILTER_BAR_CHIP_CONTEXT, {
   fieldLabel: (field) => props.fields.find((f) => f.name === field)?.label,
-  valueHint: (field, values) => props.valueHint?.(field, values),
+  valueHint: (field, values, operator) => props.valueHint?.(field, values, operator),
   valueLabel: (field, value) => props.valueLabel?.(field, value),
   issueMessage: (nodeId) => props.issues?.find((issue) => issue.nodeId === nodeId)?.message,
   operatorName: (id) => operatorName(id, dialect.value, t, config.value.operatorNames),
@@ -166,10 +173,11 @@ const showEmptyRow = computed(
     !newDraft.value,
 );
 // A vertical caret gets its own line where it stands; resting at the end of an idle filter it sits beside the add buttons.
+// Editing a chip searches inside the picker, so the caret takes no line then.
 const caretLine = computed(
   () =>
     vertical.value &&
-    (open.value ||
+    ((open.value && !editingId.value) ||
       Boolean(newDraft.value) ||
       Boolean(openGroupId.value) ||
       Boolean(caretBeforeId.value) ||
@@ -199,7 +207,16 @@ const emptyText = computed(() => {
     if (fieldEmptyText.value) return fieldEmptyText.value;
     return props.fieldsLoading ? t("filterBar.loadingFields") : t("filterBar.noFields");
   }
-  if (step.value === "value") return valuesLoading.value ? undefined : t("filterBar.noValues");
+  if (step.value === "value") {
+    if (valueHint.value) return valueHint.value;
+    if (valuesLoading.value) return undefined;
+    return (
+      props.valueEmptyText?.(draft.value?.field ?? "") ??
+      (valuesCappedToHours.value !== null
+        ? t("filterBar.noCappedValues", { hours: valuesCappedToHours.value })
+        : t("filterBar.noValues"))
+    );
+  }
   return t("filterBar.noOperators");
 });
 
@@ -249,6 +266,12 @@ function dismiss() {
   armedId.value = null;
   // A half-built chip would otherwise linger looking applied.
   editor.onEscape();
+}
+
+/** Focus or a press left the bar, e.g. for Run query: a half-built chip is applied so the run uses it. */
+function onLeave() {
+  editor.commitPending();
+  close();
 }
 
 /** The user is done with the bar: empty groups go and the caret returns to the end. */
@@ -332,6 +355,10 @@ function clearAll() {
 
 // A vertical caret holds a line of its own, so Escape gives that line back instead of leaving it empty.
 function onEscape() {
+  if (config.value.keepDraftOnEscape && draft.value && !editingId.value) {
+    open.value = false;
+    return;
+  }
   if (vertical.value) close();
   else dismiss();
 }
@@ -394,6 +421,7 @@ const draftOperator = computed(() => {
     :size="size"
     :appearance="appearance"
     :max-rows="maxRows"
+    :row-tooltip-side="config.rowTooltipSide"
     :data-test="dataTest"
     @update:model-value="editor.onTextChange"
     @select="editor.select"
@@ -406,13 +434,14 @@ const draftOperator = computed(() => {
     @press="onPress"
     @escape="onEscape"
     @dismiss="dismiss"
-    @close="close"
-    @leave="close"
+    @close="onLeave"
+    @leave="onLeave"
     @activate="onActivate"
   >
     <template #default="{ caret }">
       <div v-if="vertical" ref="rowsRef" class="flex w-full min-w-min flex-col gap-1.5">
         <FilterBarRows
+          :add-labels="addLabels"
           :items="modelValue.items"
           :group-id="modelValue.id"
           :connector-mode="config.connectors"
@@ -467,7 +496,11 @@ const draftOperator = computed(() => {
                   ref="draftRef"
                   :field="raw(newDraft.field)"
                   :operator="draftOperator"
-                  :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+                  :value="
+                    newDraft.values.length
+                      ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                      : undefined
+                  "
                   :active-part="step"
                   :editable="false"
                   :data-test="`${dataTest}-draft`"
@@ -524,7 +557,11 @@ const draftOperator = computed(() => {
             ref="draftRef"
             :field="raw(newDraft.field)"
             :operator="draftOperator"
-            :value="newDraft.values.length ? raw(newDraft.values.join(', ')) : undefined"
+            :value="
+              newDraft.values.length
+                ? raw(newDraft.values.map((v) => v || t('filterBar.emptyValue')).join(', '))
+                : undefined
+            "
             :active-part="step"
             :editable="false"
             :data-test="`${dataTest}-draft`"
@@ -601,6 +638,13 @@ const draftOperator = computed(() => {
       />
     </template>
     <template v-if="multiStep" #footer>
+      <p
+        v-if="valueNote"
+        class="text-text-secondary m-0 mb-1.5 text-xs"
+        :data-test="`${dataTest}-value-note`"
+      >
+        {{ valueNote }}
+      </p>
       <div class="flex items-center gap-2">
         <span class="min-w-0 flex-1" :data-test="`${dataTest}-selected-count`">{{
           valuesAtLimit

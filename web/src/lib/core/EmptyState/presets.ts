@@ -138,6 +138,21 @@ export const emptyStatePresets = {
     ],
   },
 
+  "page-cancelled": {
+    illustration: "query",
+    variant: "neutral",
+    titleKey: "emptyState.searchCancelled.title",
+    descriptionKey: "emptyState.pageCancelled.description",
+    actions: [
+      {
+        id: "refresh",
+        icon: "refresh",
+        titleKey: "emptyState.pageCancelled.action",
+        descriptionKey: "emptyState.pageCancelled.actionDesc",
+      },
+    ],
+  },
+
   // --- first-run "create your first X" -------------------------------------
   "no-dashboards": {
     illustration: "board",
@@ -204,6 +219,20 @@ export const emptyStatePresets = {
         icon: "add",
         titleKey: "emptyState.noPrompts.action",
         descriptionKey: "emptyState.noPrompts.actionDesc",
+      },
+    ],
+  },
+  "no-prompts-in-folder": {
+    illustration: "function",
+    variant: "create",
+    titleKey: "emptyState.noPromptsInFolder.title",
+    descriptionKey: "emptyState.noPromptsInFolder.description",
+    actions: [
+      {
+        id: "create",
+        icon: "add",
+        titleKey: "emptyState.noPromptsInFolder.action",
+        descriptionKey: "emptyState.noPromptsInFolder.actionDesc",
       },
     ],
   },
@@ -539,6 +568,31 @@ export const emptyStatePresets = {
         titleKey: "emptyState.noOncallMembers.action",
       },
     ],
+  },
+  "no-autoresolve-runs": {
+    illustration: "history",
+    variant: "neutral",
+    titleKey: "emptyState.noAutoResolveRuns.title",
+    descriptionKey: "emptyState.noAutoResolveRuns.description",
+  },
+  "no-saved-autoresolve": {
+    illustration: "box",
+    variant: "create",
+    titleKey: "emptyState.noSavedAutoResolve.title",
+    descriptionKey: "emptyState.noSavedAutoResolve.description",
+    actions: [
+      {
+        id: "create",
+        icon: "add",
+        titleKey: "emptyState.noSavedAutoResolve.action",
+      },
+    ],
+  },
+  "no-autoresolve-connections": {
+    illustration: "connect",
+    variant: "create",
+    titleKey: "emptyState.noAutoResolveConnections.title",
+    descriptionKey: "emptyState.noAutoResolveConnections.description",
   },
   // Nothing open is the GOOD state here, so this is neutral rather than a
   // create prompt - a responder should not be nudged to make a page exist.
@@ -1157,10 +1211,13 @@ export const presetNouns: Partial<Record<EmptyStatePresetName, string>> = {
   "no-pipelines": "emptyState.nouns.pipelines",
   "no-workflows": "emptyState.nouns.workflows",
   "no-prompts": "emptyState.nouns.prompts",
+  "no-prompts-in-folder": "emptyState.nouns.prompts",
   "no-functions": "emptyState.nouns.functions",
   "no-streams": "emptyState.nouns.streams",
   "no-alerts": "emptyState.nouns.alerts",
   "no-incidents": "emptyState.nouns.incidents",
+  "no-autoresolve-runs": "emptyState.nouns.autoresolveRuns",
+  "no-saved-autoresolve": "emptyState.nouns.savedAutoResolve",
   "no-traces": "emptyState.nouns.traces",
   "no-profiles": "emptyState.nouns.profiles",
   "no-discovery-items": "emptyState.nouns.discoveryItems",

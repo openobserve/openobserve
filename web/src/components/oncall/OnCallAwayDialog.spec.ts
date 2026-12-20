@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { inject } from "vue";
 import { describe, expect, it } from "vitest";
 
+import DateTime from "@/components/DateTime.vue";
 import OnCallAwayDialog from "@/components/oncall/OnCallAwayDialog.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import i18n from "@/locales";
@@ -50,9 +51,9 @@ function render() {
 
 describe("OnCallAwayDialog", () => {
   // U18: one line says how far an absence reaches and who picks up the shifts.
-  it("says the absence holds on every team, and who takes the shifts", () => {
+  it("says the absence holds on every team in this org, and who takes the shifts", () => {
     expect(render().find('[data-test="oncall-members-away-consequence"]').text()).toBe(
-      "Applies on every team ana@o2.ai is on. Their shifts go to the next person on each rotation, if there is one.",
+      "Applies on every team ana@o2.ai is on in this org. Their shifts go to the next person on each rotation, if there is one.",
     );
   });
 
@@ -68,5 +69,29 @@ describe("OnCallAwayDialog", () => {
     expect(wrapper.find('[data-test="oncall-members-away-preset-next-week"]').text()).toBe(
       "Next week, Mon–Sun",
     );
+  });
+
+  // The window runs forward, so the real picker must let an edit after a preset through its gate.
+  it("applies an edit made in the picker after the next-7-days preset", async () => {
+    const { OFormDateTimeRange: _real, ...rest } = stubs;
+    const wrapper = mount(OnCallAwayDialog, {
+      props: { open: true, email: "ana@o2.ai", timezone: "UTC" },
+      global: { plugins: [i18n, store], stubs: rest },
+    });
+    await wrapper.find('[data-test="oncall-members-away-preset-next-7-days"]').trigger("click");
+    await flushPromises();
+    const picker = wrapper.findComponent(DateTime);
+    const edited = { ...picker.vm.selectedTime, startTime: "23:00:00" };
+
+    picker.vm.selectedTime = edited;
+    await flushPromises();
+
+    const payload = (picker.emitted("on:date-change") ?? []).at(-1)?.[0] as {
+      selectedTime: { startTime: string };
+      userChangedValue: boolean;
+    };
+    expect(payload.selectedTime.startTime).toBe("23:00:00");
+    expect(payload.userChangedValue).toBe(true);
+    wrapper.unmount();
   });
 });

@@ -347,6 +347,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
             <template #cell-actions="{ row }">
               <div class="flex items-center justify-end gap-1">
+                <AiEntryButton v-bind="seriesDoor(row, 'explain')" appearance="toolbar-icon" />
+                <AiEntryButton v-bind="seriesDoor(row, 'add_to_chat')" appearance="toolbar-icon" />
                 <OButton
                   variant="ghost"
                   size="icon-xs"
@@ -471,6 +473,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <AddToDashboard
+      v-if="!dashboardDialogFailed"
       v-model:open="dashboardDialogOpen"
       :dashboard-panel-data="dashboardPanel"
       :default-panel-title="dashboardPanelTitle"
@@ -482,8 +485,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import {
   computed,
+  defineAsyncComponent,
   defineComponent,
   onBeforeUnmount,
+  onErrorCaptured,
   ref,
   watch,
   type ComponentPublicInstance,
@@ -492,6 +497,8 @@ import {
 import { getInstanceByDom, type ECharts } from "echarts/core";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import MetricChartTile, {
   type TileCompare,
   type TileForecast,
@@ -499,7 +506,6 @@ import MetricChartTile, {
 } from "./MetricChartTile.vue";
 import MetricCardChart from "./MetricCardChart.vue";
 import MetricOverlayKey from "./MetricOverlayKey.vue";
-import AddToDashboard from "../AddToDashboard.vue";
 import PanelBar from "@/components/common/PanelBar.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -648,6 +654,9 @@ const UNCOUNTED: LabelCounts = {
   values: [],
 };
 
+// Async: the folder picker and its icon set load with the detail view, not with Explore.
+const AddToDashboard = defineAsyncComponent(() => import("../AddToDashboard.vue"));
+
 export default defineComponent({
   name: "MetricBreakdown",
   components: {
@@ -667,6 +676,9 @@ export default defineComponent({
     PanelChartPlaceholder,
     OTooltip,
     OTable,
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
     OToggleGroup,
     OToggleGroupItem,
   },
@@ -719,6 +731,53 @@ export default defineComponent({
     const store = useStore();
     const { locked: dashboardsLocked, lockedReason: dashboardsLockedReason } =
       useLicenseLock("dashboards");
+
+    // Each breakdown row is one series: the metric with the active label set to that value.
+    const loadedOrg = useLoadedOrg(
+      () => [props.card, props.timeRange],
+      () => store.state.selectedOrganization?.identifier ?? "",
+    );
+    const seriesDoor = (
+      row: { value: string; latest?: string | null },
+      verb: "explain" | "add_to_chat",
+    ) => ({
+      verb,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "metric_series" as const,
+      label: t(verb === "explain" ? "assistant.entry.explainSeries" : "assistant.entry.addSeries"),
+      tooltip: t(
+        verb === "explain"
+          ? "assistant.entry.tooltip.explainSeries"
+          : "assistant.entry.tooltip.add",
+      ),
+      dataTest:
+        verb === "explain"
+          ? ("ai-entry-metric-series-explain" as const)
+          : ("ai-entry-metric-series-add" as const),
+      objectKey: `${props.card.name}:${activeLabel.value ?? ""}=${row.value}`,
+      build: async () => {
+        const label = activeLabel.value;
+        const labels: Record<string, string> = Object.fromEntries(
+          props.filters
+            .filter((f) => f.operator === "=" || f.operator === undefined)
+            .map((f) => [String(f.label), String(f.value)]),
+        );
+        if (label) labels[label] = row.value;
+        const expr = props.variant?.queries[0]?.expr;
+        return (await import("@/utils/assistant/prompts")).buildMetricSeriesPrompt({
+          org: store.state.selectedOrganization?.identifier ?? "",
+          metric: props.card.name,
+          labels,
+          ...(expr && { query: expr, language: "PromQL" as const }),
+          range: {
+            from: Math.round(props.timeRange.start_time / 1000),
+            to: Math.round(props.timeRange.end_time / 1000),
+          },
+          timeZone: store.state.timezone || "UTC",
+        });
+      },
+    });
 
     /** The stream the card's default query reads — `_count` for the exp fallback. */
     const valuesStream = computed(() => operandStreamsOf(props.card)[0]);
@@ -1285,6 +1344,20 @@ export default defineComponent({
       dashboardDialogOpen.value = true;
     };
 
+    // The dialog's chunk loads with this view, so its failure is told on the click that needs it.
+    const dashboardDialogFailed = ref(false);
+    onErrorCaptured((_err, instance) => {
+      if (instance?.$.type !== AddToDashboard) return;
+      dashboardDialogFailed.value = true;
+      if (!dashboardDialogOpen.value) return;
+      dashboardDialogOpen.value = false;
+      toast({ variant: "error", message: t("emptyState.loadError.reloadPage") });
+    });
+    // A click after a failed load mounts the dialog again, which loads it again.
+    watch(dashboardDialogOpen, (open) => {
+      if (open) dashboardDialogFailed.value = false;
+    });
+
     /** The focused chart as a panel: its queries, filters and topk cap included. */
     const openAddToDashboard = () => {
       const label = activeLabel.value;
@@ -1406,6 +1479,7 @@ export default defineComponent({
       focusedBusy,
       statsFailed,
       chartsLoadingLabel,
+      seriesDoor,
       t,
       raw,
       titleOf,
@@ -1448,6 +1522,7 @@ export default defineComponent({
       select,
       addFilter,
       dashboardDialogOpen,
+      dashboardDialogFailed,
       dashboardPanel,
       dashboardPanelTitle,
       openAddToDashboard,

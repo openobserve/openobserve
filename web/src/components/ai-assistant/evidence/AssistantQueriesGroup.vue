@@ -1,0 +1,357 @@
+<!-- Copyright 2026 OpenObserve Inc.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+-->
+<template>
+  <section
+    v-if="trailShown"
+    ref="root"
+    role="group"
+    :aria-label="lineText"
+    class="flex min-w-0 flex-col gap-1"
+    data-test="assistant-queries-group"
+  >
+    <div class="flex min-w-0 items-center">
+      <OText v-if="hidden" variant="meta" as="p" data-test="assistant-trail-hidden">
+        {{ lineText }}
+      </OText>
+      <!-- One control in every view: the full page opens its walkthrough pane, a narrower view lists the steps here -->
+      <OButton
+        v-else
+        variant="ghost-muted"
+        size="chip"
+        :aria-expanded="expandedState ? 'true' : 'false'"
+        :aria-controls="walkthrough ? WALKTHROUGH_PANE_ID : undefined"
+        :class="[
+          '-ms-2 max-w-full font-normal!',
+          expandedState && 'text-text-body!',
+          TOUCH_TARGET_CLASS,
+        ]"
+        data-test="assistant-queries-line"
+        :data-open="expandedState ? '' : undefined"
+        @click="onToggle"
+      >
+        <OTruncatedText class="min-w-0">{{ lineText }}</OTruncatedText>
+        <OIcon :name="toggleGlyph" size="xs" class="shrink-0" aria-hidden="true" />
+      </OButton>
+    </div>
+    <div
+      v-if="open && !hidden && !inPane"
+      class="flex min-w-0 flex-col"
+      data-test="assistant-queries-rows"
+    >
+      <OText v-if="evaluated" variant="meta" as="p" data-test="assistant-queries-range">
+        {{ evaluated }}
+      </OText>
+      <ul class="flex min-w-0 flex-col">
+        <li v-for="row in rows" :key="row.step.callId" class="min-w-0">
+          <OText
+            v-for="(line, index) in narrationFor(row.step.callId, row.folded)"
+            :key="index"
+            variant="meta"
+            wrap
+            as="p"
+            class="py-1 break-words whitespace-pre-line"
+            data-test="assistant-queries-narration"
+          >
+            {{ line }}
+          </OText>
+          <OCollapsible
+            v-if="expandable(row.step)"
+            :model-value="expanded.includes(row.step.callId)"
+            :trigger-class="ROW_CLASS"
+            :data-test="`assistant-queries-row-${row.step.callId}`"
+            @update:model-value="(value: boolean) => toggle(row.step.callId, value)"
+          >
+            <template #trigger="{ open: rowOpen }">
+              <AssistantStepRowHead :row="row">
+                <OIcon
+                  :name="rowOpen ? assistantGlyph.collapse : assistantGlyph.expand"
+                  size="xs"
+                  class="text-text-secondary shrink-0"
+                  aria-hidden="true"
+                />
+              </AssistantStepRowHead>
+            </template>
+            <div
+              class="flex min-w-0 flex-col gap-1 ps-5 pt-1 pb-2"
+              :data-test="`assistant-queries-body-${row.step.callId}`"
+            >
+              <OText v-if="row.step.error" variant="meta" wrap as="p" class="break-words">
+                {{ raw(row.step.error) }}
+              </OText>
+              <OText v-if="row.step.suggestion" variant="meta" wrap as="p" class="break-words">
+                {{ raw(row.step.suggestion) }}
+              </OText>
+              <AssistantQueryText
+                v-if="row.step.query"
+                :text="row.step.query.text"
+                :language="row.step.query.language"
+                :label="regionLabel(row)"
+                :data-test="`assistant-queries-sql-${row.step.callId}`"
+              />
+              <div
+                v-if="row.step.query"
+                class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-2 text-xs"
+              >
+                <OButton
+                  v-if="canOpen(row.step)"
+                  variant="ghost-primary"
+                  size="chip"
+                  as="a"
+                  :href="hrefOf(row.step)"
+                  :target="opensInNewTab ? '_blank' : undefined"
+                  :rel="opensInNewTab ? 'noopener noreferrer' : undefined"
+                  :icon-left="assistantGlyph.newTab"
+                  :aria-label="
+                    opensInNewTab
+                      ? t('assistant.evidence.opensNewTab', { label: openLabel(row.step) })
+                      : undefined
+                  "
+                  :class="TOUCH_TARGET_CLASS"
+                  :data-test="`assistant-queries-open-${row.step.callId}`"
+                  @click="onOpen($event, row.step)"
+                >
+                  {{ openLabel(row.step) }}
+                </OButton>
+                <span v-if="row.step.range && windowBeside(row.step.range, headerWindow)">
+                  {{ windowBeside(row.step.range, headerWindow) }}
+                </span>
+              </div>
+            </div>
+          </OCollapsible>
+          <div
+            v-else
+            class="flex min-h-7 min-w-0 items-center max-md:min-h-11"
+            :data-test="`assistant-queries-row-${row.step.callId}`"
+          >
+            <AssistantStepRowHead :row="row" plain>
+              <OButton
+                v-if="row.step.memory && memoryPage"
+                variant="ghost-primary"
+                size="chip"
+                as="a"
+                :href="memoryPage.href"
+                icon-left="psychology"
+                :class="['shrink-0', TOUCH_TARGET_CLASS]"
+                :data-test="`assistant-queries-memory-link-${row.step.callId}`"
+                @click="openMemoryPage"
+              >
+                {{ t("aiMemory.openPage") }}
+              </OButton>
+            </AssistantStepRowHead>
+          </div>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, inject, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import { useStore } from "vuex";
+
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
+import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
+import {
+  assistantEvidenceHostKey,
+  assistantWalkthroughKey,
+  footerOf,
+  trailGroups,
+  stepsOf,
+  type AssistantTurnView,
+  type StepFacts,
+} from "@/composables/assistant/pure";
+import OButton from "@/lib/core/Button/OButton.vue";
+import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import { narrationOf, rowNarration } from "@/composables/assistant/pure";
+import type { ChatMessage } from "@/ts/interfaces/chat";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { formatCount } from "@/utils/formatters";
+import { isOrgAdmin } from "@/utils/orgAdmin";
+
+import AssistantQueryText from "./AssistantQueryText.vue";
+import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
+import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
+import {
+  OPEN_STEP_EVENT,
+  chatStreamOf,
+  evaluatedWindow,
+  queryFragments,
+  rangeText,
+  schemaLine,
+  stepLine,
+  workSummary,
+  windowBeside,
+} from "./evidenceText";
+import { useStepOpen } from "./useStepOpen";
+
+// Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
+const ROW_CLASS = "min-h-7 w-full px-0! py-0! hover:bg-surface-subtle max-md:min-h-11";
+
+const props = withDefaults(
+  defineProps<{
+    message: ChatMessage;
+    readonly?: boolean;
+    turn?: AssistantTurnView | null;
+    /** The full page lists the steps in the walkthrough pane, so the control opens the pane instead. */
+    inPane?: boolean;
+  }>(),
+  { readonly: false, turn: null, inPane: false },
+);
+
+const { t } = useI18nTyped();
+const router = useRouter();
+const store = useStore();
+const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
+const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
+const { opensInNewTab, canOpen, hrefOf, openLabel, onOpen } = useStepOpen(
+  () => props.turn,
+  props.readonly,
+);
+const root = ref<HTMLElement | null>(null);
+const open = ref(false);
+const expanded = ref<string[]>([]);
+
+// The page is registered only where its feature is offered (`useManagementRoutes`), and is admin only.
+const memoryPage = computed(() => {
+  if (props.readonly || !isOrgAdmin(store?.state) || !router?.hasRoute?.("aiMemory")) return null;
+  const org = props.turn?.org || evidence?.currentOrg() || undefined;
+  return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
+});
+const hidden = computed(() => props.turn?.hiddenByOwner === true);
+const trailShown = computed(() => steps.value.length > 0);
+const paneMode = computed(() => !!walkthrough && !!props.turn);
+const expandedState = computed(() =>
+  paneMode.value ? walkthrough!.turnId.value === props.turn!.turnId : open.value,
+);
+const toggleGlyph = computed(() =>
+  paneMode.value
+    ? assistantGlyph.next
+    : open.value
+      ? assistantGlyph.collapse
+      : assistantGlyph.expand,
+);
+// A later turn may decide or withdraw this answer's delete card.
+const chat = computed(() => {
+  const session = props.turn?.sid ? evidence?.session(props.turn.sid) : null;
+  return session ? { messages: session.messages, live: props.turn?.outcome === "live" } : undefined;
+});
+const steps = computed(() => stepsOf(props.message, props.turn?.org ?? "", chat.value));
+const narration = computed(() => narrationOf(props.message.contentBlocks ?? []).byStep);
+
+const lineText = computed<I18nText>(() => {
+  if (hidden.value)
+    return t("assistant.steps.hiddenByOwner", { count: steps.value.length }, steps.value.length);
+  return workSummary(trailGroups(steps.value), footerOf(props.message)?.durationMs ?? null, t);
+});
+
+const headerWindow = computed(() => evaluatedWindow(steps.value));
+
+// The windows the steps read sit inside the open trail, so the collapsed line stays a count.
+const evaluated = computed<I18nText | null>(() =>
+  headerWindow.value
+    ? t("assistant.footer.evaluated", { range: rangeText(headerWindow.value) })
+    : null,
+);
+
+const chatStream = computed(() => chatStreamOf(steps.value));
+
+const fragments = computed(() => {
+  const sql = steps.value.filter((step) => step.query?.language === "sql");
+  const parts = queryFragments(sql.map((step) => step.query!.text));
+  return new Map(sql.map((step, index) => [step.callId, parts[index]]));
+});
+
+// The pane and the step count fold the same rows, so the numbers here run 1..n as there.
+const rows = computed<StepRow[]>(() =>
+  trailGroups(steps.value).map(({ step, folded }, index) => {
+    const n = index + 1;
+    const foldedIds = folded.map((other) => other.callId);
+    if (step.kind === "schema" && folded.length)
+      return { ...plainRow(step, n), folded: foldedIds, text: schemaLine([step, ...folded], t) };
+    return { ...plainRow(step, n), folded: foldedIds };
+  }),
+);
+
+// The region name keeps the distinguishing fragment, as two regions of one name are one landmark.
+function regionLabel(row: StepRow): I18nText {
+  const fragment = fragments.value.get(row.step.callId);
+  return fragment ? raw(fragment) : row.text;
+}
+
+function plainRow(step: StepFacts, n: number): StepRow {
+  const stream = step.query?.stream;
+  return {
+    step,
+    n,
+    folded: [],
+    mono: !!step.query,
+    // The query reads from its start, so a long one ends in an ellipsis, never opens mid-way.
+    text: step.query ? raw(step.query.text.replace(/\s+/g, " ").trim()) : stepLine(step, t),
+    table: stream && stream !== chatStream.value ? raw(stream) : null,
+    count:
+      step.query && step.rows !== null
+        ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
+        : null,
+  };
+}
+
+function narrationFor(callId: string, folded: string[]): I18nText[] {
+  return rowNarration(narration.value, [callId, ...folded]).map((text) => raw(text));
+}
+
+function expandable(step: StepFacts): boolean {
+  return !!(step.query || step.error || step.suggestion);
+}
+
+function toggle(callId: string, value: boolean): void {
+  expanded.value = value
+    ? [...expanded.value, callId]
+    : expanded.value.filter((id) => id !== callId);
+}
+
+// Ctrl/⌘, Shift and middle clicks keep the browser's own new-tab behaviour.
+function openMemoryPage(event: MouseEvent): void {
+  if (!memoryPage.value || event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1)
+    return;
+  event.preventDefault();
+  void router.push(memoryPage.value);
+}
+
+function onToggle(): void {
+  if (paneMode.value) walkthrough!.toggle(props.turn!.turnId);
+  else open.value = !open.value;
+}
+
+// A citation opens the line so its row exists; the row itself stays closed until the reader opens it.
+// The full page shows the rows in the walkthrough pane, so there the pane opens at the step.
+function onOpenStep(event: Event): void {
+  const callId = (event as CustomEvent<{ callId?: string }>).detail?.callId;
+  if (!callId || !steps.value.some((step) => step.callId === callId)) return;
+  if (props.inPane && walkthrough && props.turn) walkthrough.reveal(props.turn.turnId, callId);
+  else open.value = true;
+}
+
+watch(root, (el, _old, onCleanup) => {
+  const article = el?.closest("article");
+  if (!article) return;
+  article.addEventListener(OPEN_STEP_EVENT, onOpenStep);
+  onCleanup(() => article.removeEventListener(OPEN_STEP_EVENT, onOpenStep));
+});
+</script>

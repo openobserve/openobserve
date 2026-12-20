@@ -174,8 +174,8 @@ test.describe("Traces Charts testcases", () => {
     await searchAndShowCharts();
 
     expect(await pm.tracesPage.isInsightsButtonVisible(), 'Insights button must be visible').toBeTruthy();
-    // Without a box or brush there is nothing to compare, so the page asks for a selection.
-    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonNoSelection);
+    // Without a box or brush the page shows the spans' fields with nothing compared yet.
+    expect(await pm.tracesPage.openComparison()).toBe(pm.tracesPage.comparisonPage);
 
     await pm.tracesPage.closeComparison();
   });
@@ -388,6 +388,9 @@ test.describe("Traces Charts testcases", () => {
 
     await searchAndShowCharts();
     await pm.tracesPage.zoomOnMetricsPanel('Rate');
+    // A Rate brush opens the Drill down tab on its window; the Spans tab brings the charts back.
+    await expect(page.locator(pm.tracesPage.drillDownPage)).toBeVisible();
+    await pm.tracesPage.closeComparison();
 
     await pm.tracesPage.expectSearchBarVisible();
     expect(
@@ -422,6 +425,7 @@ test.describe("Traces Charts testcases", () => {
 
     for (let i = 0; i < 3; i++) {
       await pm.tracesPage.zoomOnMetricsPanel('Rate');
+      await pm.tracesPage.closeComparison();
     }
 
     const rendered = await pm.tracesPage.waitForMetricsPanels();

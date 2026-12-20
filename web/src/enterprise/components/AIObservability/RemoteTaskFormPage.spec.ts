@@ -40,7 +40,7 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: (...a: any[]) => toast(
 
 import RemoteTaskFormPage from "./RemoteTaskFormPage.vue";
 
-const report = { rawRequest: "{}", rawResponse: "{}", statusCode: 200, latencyMs: 42 };
+const report = { rawRequest: "{}", statusCode: 200, latencyMs: 42 };
 
 function mountForm() {
   return mount(RemoteTaskFormPage, {
@@ -90,7 +90,7 @@ describe("RemoteTaskFormPage — registering", () => {
     });
     await flushPromises();
     expect(errors).toEqual([]);
-    expect(wrapper.get('[data-test="ai-remote-task-form-title"]').text()).toBe("New Remote Task");
+    expect(wrapper.get('[data-test="ai-remote-task-form-title"]').text()).toBe("New remote task");
   });
 
   // Registering is two calls: POST /tasks produces an unverified draft, and only
@@ -325,7 +325,7 @@ describe("RemoteTaskFormPage — editing", () => {
     const wrapper = mountForm();
     await flushPromises();
 
-    expect(wrapper.get('[data-test="ai-remote-task-form-title"]').text()).toBe("Edit Remote Task");
+    expect(wrapper.get('[data-test="ai-remote-task-form-title"]').text()).toBe("Edit remote task");
     expect((wrapper.vm as any).form.state.values.responseSchema).toBe("$.answer");
     expect((wrapper.vm as any).form.state.values.timeoutSeconds).toBe("90");
     expect((wrapper.vm as any).draftFromVersion).toBe(3);
@@ -478,7 +478,6 @@ describe("RemoteTaskFormPage — test connection", () => {
           rowId: "sample-0",
           status: "ok",
           rawRequest: "{}",
-          rawResponse: "{}",
           httpStatus: 200,
           latencyMs: 42,
           attempts: 1,
@@ -528,7 +527,6 @@ describe("RemoteTaskFormPage — test connection", () => {
           rowId: "sample-0",
           status: "ok",
           rawRequest: "{}",
-          rawResponse: "{}",
           latencyMs: 5,
           attempts: 1,
         },
@@ -548,7 +546,6 @@ describe("RemoteTaskFormPage — test connection", () => {
           rowId: "sample-0",
           status: "skipped",
           rawRequest: "{}",
-          rawResponse: "{}",
           httpStatus: 200,
           latencyMs: 5,
           attempts: 1,
@@ -570,7 +567,6 @@ describe("RemoteTaskFormPage — test connection", () => {
           rowId: "sample-0",
           status: "error",
           rawRequest: "{}",
-          rawResponse: "",
           httpStatus: 401,
           latencyMs: 5,
           attempts: 1,
@@ -596,7 +592,6 @@ describe("RemoteTaskFormPage — test connection", () => {
           rowId: "sample-0",
           status: "error",
           rawRequest: "{}",
-          rawResponse: "",
           httpStatus,
           latencyMs: 5,
           attempts: 1,

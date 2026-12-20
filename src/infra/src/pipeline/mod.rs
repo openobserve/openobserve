@@ -18,7 +18,7 @@ use std::sync::LazyLock as Lazy;
 use async_trait::async_trait;
 use config::meta::{
     meta_store::MetaStore,
-    pipeline::{Pipeline, components::PipelineSource},
+    pipeline::{Pipeline, PipelineKind, components::PipelineSource},
     stream::{StreamParams, StreamType},
 };
 use sqlx::FromRow;
@@ -27,6 +27,10 @@ use crate::errors::{DbError, Result};
 
 pub mod postgres;
 pub mod sqlite;
+
+/// The [`PipelineRef`] columns only, so no pipeline body is read or decoded.
+pub(crate) const LIST_REFS: &str = "SELECT id, org, name, enabled, kind FROM pipeline;";
+pub(crate) const GET_REF: &str = "SELECT id, org, name, enabled, kind FROM pipeline WHERE id = $1;";
 
 static CLIENT: Lazy<Box<dyn PipelineTable>> = Lazy::new(connect);
 
@@ -42,8 +46,12 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn create_table(&self) -> Result<()>;
     async fn create_table_index(&self) -> Result<()>;
     async fn drop_table(&self) -> Result<()>;
-    async fn put(&self, pipeline: &Pipeline) -> Result<()>;
-    async fn update(&self, pipeline: &Pipeline) -> Result<()>;
+    /// `false` when a pipeline with the id already exists and nothing was written; a source taken
+    /// by another enabled user realtime pipeline fails with `DbError::UniqueViolation`.
+    async fn put(&self, pipeline: &Pipeline) -> Result<bool>;
+    /// `false` when `expected_version` is given and the stored row no longer has it; a taken source
+    /// fails as in [`PipelineTable::put`].
+    async fn update(&self, pipeline: &Pipeline, expected_version: Option<i32>) -> Result<bool>;
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>>;
     async fn get_by_id(&self, pipeline_id: &str) -> Result<Decoded>;
     async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>>;
@@ -53,6 +61,10 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn delete_by_org(&self, org: &str) -> Result<Vec<String>>;
     async fn list_streams_with_pipeline(&self, org: &str) -> Result<Vec<Pipeline>>;
     async fn delete(&self, pipeline_id: &str) -> Result<Pipeline>;
+    /// Every row's [`PipelineRef`], read from the primary.
+    async fn list_refs(&self) -> Result<Vec<PipelineRef>>;
+    /// One row's [`PipelineRef`], read from the primary.
+    async fn get_ref(&self, pipeline_id: &str) -> Result<Option<PipelineRef>>;
 }
 
 /// One stored pipeline: decoded, or a row this version cannot read.
@@ -96,6 +108,45 @@ impl UnreadablePipeline {
     }
 }
 
+/// A pipeline's identity without its body, so a row this version cannot decode still has one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PipelineRef {
+    pub id: String,
+    pub org: String,
+    pub name: String,
+    pub enabled: bool,
+    pub kind: PipelineKind,
+}
+
+impl From<&Pipeline> for PipelineRef {
+    fn from(pipeline: &Pipeline) -> Self {
+        Self {
+            id: pipeline.id.clone(),
+            org: pipeline.org.clone(),
+            name: pipeline.name.clone(),
+            enabled: pipeline.enabled,
+            kind: pipeline.kind.clone(),
+        }
+    }
+}
+
+impl<'r, R: sqlx::Row> FromRow<'r, R> for PipelineRef
+where
+    &'r str: sqlx::ColumnIndex<R>,
+    String: sqlx::Type<R::Database> + sqlx::Decode<'r, R::Database>,
+    bool: sqlx::Type<R::Database> + sqlx::Decode<'r, R::Database>,
+{
+    fn from_row(row: &'r R) -> std::result::Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            org: row.try_get("org")?,
+            name: row.try_get("name")?,
+            enabled: row.try_get("enabled")?,
+            kind: PipelineKind::from_column(&row.try_get::<String, _>("kind")?),
+        })
+    }
+}
+
 /// Initializes the PipelineTable - creates table and index
 pub async fn init() -> Result<()> {
     CLIENT.create_table().await?;
@@ -107,10 +158,25 @@ pub async fn init() -> Result<()> {
 #[inline]
 pub async fn put(pipeline: &Pipeline) -> Result<()> {
     if get_by_id(&pipeline.id).await.is_ok() {
-        CLIENT.update(pipeline).await
+        CLIENT.update(pipeline, None).await.map(|_| ())
+    } else if CLIENT.put(pipeline).await? {
+        Ok(())
     } else {
-        CLIENT.put(pipeline).await
+        Err(crate::errors::Error::Message(format!(
+            "pipeline {} was created by another request",
+            pipeline.id
+        )))
     }
+}
+
+/// Inserts a new pipeline; `false` when one with its id already exists, written by a racing call.
+pub async fn create(pipeline: &Pipeline) -> Result<bool> {
+    CLIENT.put(pipeline).await
+}
+
+/// Writes the pipeline only while the stored row still has `expected_version`; `false` otherwise.
+pub async fn update_if_version(pipeline: &Pipeline, expected_version: i32) -> Result<bool> {
+    CLIENT.update(pipeline, Some(expected_version)).await
 }
 
 /// Finds the pipelines associated with the StreamParams within an organization.
@@ -181,6 +247,18 @@ pub async fn list_by_org(org: &str) -> Result<Vec<Pipeline>> {
 #[inline]
 pub async fn list_by_org_fully_decoded(org: &str) -> Result<Vec<Pipeline>> {
     CLIENT.list_by_org(org).await?.into_fully_decoded()
+}
+
+/// Every pipeline's [`PipelineRef`], read from the primary.
+#[inline]
+pub async fn list_refs_primary() -> Result<Vec<PipelineRef>> {
+    CLIENT.list_refs().await
+}
+
+/// One pipeline's [`PipelineRef`] from the primary; `None` when the row is gone.
+#[inline]
+pub async fn get_ref_primary(pipeline_id: &str) -> Result<Option<PipelineRef>> {
+    CLIENT.get_ref(pipeline_id).await
 }
 
 /// Deletes every pipeline of the organization and returns the removed ids
@@ -256,6 +334,14 @@ where
         log::error!("[pipelines] unreadable row {}: {e}", pipeline_row_key(&row));
         unreadable_row(&row, &e)
     }))
+}
+
+/// Inserts skip an id conflict, so a unique violation is always the one-per-source index.
+fn write_error(e: sqlx::Error) -> crate::errors::Error {
+    match &e {
+        sqlx::Error::Database(db) if db.is_unique_violation() => DbError::UniqueViolation.into(),
+        _ => e.into(),
+    }
 }
 
 fn pipeline_row_key<R>(row: &R) -> String

@@ -77,6 +77,8 @@ pub fn get_client_search_type(
 }
 
 /// Only the public dashboard build runs as `public_dashboard`, which takes the build slots.
+/// A client may send `telemetry_advisor`: it hides only that client's own searches from the
+/// Advisor.
 pub fn client_search_type(search_type: SearchEventType) -> Result<SearchEventType, Error> {
     if search_type == SearchEventType::PublicDashboard {
         return Err(Error::other(
@@ -100,7 +102,16 @@ pub fn get_search_event_context_from_request(
             f("folder_name"),
         )),
         SearchEventType::Alerts => Some(SearchEventContext::with_alert(f("alert_key"))),
-        SearchEventType::Reports => Some(SearchEventContext::with_report(f("report_id"))),
+        // A report renders a dashboard, so keep the dashboard context next to the report id.
+        SearchEventType::Reports => Some(SearchEventContext {
+            report_key: f("report_id"),
+            ..SearchEventContext::with_dashboard(
+                f("dashboard_id"),
+                f("dashboard_name"),
+                f("folder_id"),
+                f("folder_name"),
+            )
+        }),
         _ => None,
     }
 }
@@ -130,11 +141,6 @@ pub fn get_is_ui_histogram_from_request(query: &HashMap<String, String>) -> bool
 }
 
 #[inline(always)]
-pub fn get_is_multi_stream_search_from_request(query: &HashMap<String, String>) -> bool {
-    get_key_as_bool(query, "is_multi_stream_search")
-}
-
-#[inline(always)]
 pub fn get_clear_cache_from_request(query: &HashMap<String, String>) -> bool {
     get_key_as_bool(query, "clear_cache")
 }
@@ -144,12 +150,6 @@ pub fn get_clear_cache_from_request(query: &HashMap<String, String>) -> bool {
 #[cfg(feature = "enterprise")]
 pub fn get_security_scope_from_request(query: &HashMap<String, String>) -> bool {
     get_key_as_bool(query, "security_scope")
-}
-
-#[inline(always)]
-#[cfg(feature = "enterprise")]
-pub fn get_extract_patterns_from_request(query: &HashMap<String, String>) -> bool {
-    get_key_as_bool(query, "patterns")
 }
 
 #[inline(always)]
@@ -391,6 +391,21 @@ mod tests {
     }
 
     #[test]
+    fn a_client_may_name_the_telemetry_advisor_search_type() {
+        let mut query = HashMap::<String, String>::new();
+        for name in ["telemetry_advisor", "telemetryadvisor", "Telemetry_Advisor"] {
+            query.insert("search_type".to_string(), name.to_string());
+            assert_eq!(
+                get_search_type_from_request(&query).unwrap(),
+                Some(SearchEventType::TelemetryAdvisor),
+                "{name}"
+            );
+        }
+        let body = Some(SearchEventType::TelemetryAdvisor);
+        assert_eq!(get_client_search_type(body, &HashMap::new()).unwrap(), body);
+    }
+
+    #[test]
     fn test_get_search_event_context_from_request() {
         let f = get_search_event_context_from_request;
         let mut query = HashMap::<String, String>::new();
@@ -420,6 +435,16 @@ mod tests {
 
         let context = f(&SearchEventType::Reports, &query).unwrap();
         assert_eq!(context.report_key, Some("report123".to_string()));
+
+        query.insert("dashboard_id".to_string(), "123".to_string());
+        query.insert("folder_name".to_string(), "Test Folder".to_string());
+        let context = f(&SearchEventType::Reports, &query).unwrap();
+        assert_eq!(context.report_key, Some("report123".to_string()));
+        assert_eq!(context.dashboard_id, Some("123".to_string()));
+        assert_eq!(
+            context.dashboard_folder_name,
+            Some("Test Folder".to_string())
+        );
     }
 
     #[test]
@@ -518,20 +543,6 @@ mod tests {
 
         let query = Query::<HashMap<String, String>>(Default::default());
         assert!(!get_is_ui_histogram_from_request(&query));
-    }
-
-    #[test]
-    fn test_get_is_multi_stream_search_from_request() {
-        let mut query = Query::<HashMap<String, String>>(Default::default());
-        query.insert("is_multi_stream_search".to_string(), "TRUE".to_string());
-        assert!(get_is_multi_stream_search_from_request(&query));
-
-        let mut query = Query::<HashMap<String, String>>(Default::default());
-        query.insert("is_multi_stream_search".to_string(), "false".to_string());
-        assert!(!get_is_multi_stream_search_from_request(&query));
-
-        let query = Query::<HashMap<String, String>>(Default::default());
-        assert!(!get_is_multi_stream_search_from_request(&query));
     }
 
     #[test]

@@ -118,6 +118,7 @@ import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import SloAlertCondition from "@/components/slos/SloAlertCondition.vue";
 import alertsService from "@/services/alerts";
 import { saveAlertMutation } from "@/services/alerts.queries";
+import { editVersionOf, isEditConflict } from "@/utils/alerts/alertPayload";
 import { useMutation } from "@tanstack/vue-query";
 import destinationService from "@/services/alert_destination";
 import type { Slo } from "@/ts/interfaces/slo";
@@ -145,6 +146,16 @@ const existing = ref<Record<string, any> | null>(null);
 // A STABLE reactive object. `SloAlertCondition` writes through `defineModel` by
 // mutating what it is given, so handing it a fresh literal per render would
 // silently discard every preset click and keystroke.
+const freshCondition = (): Record<string, any> => ({
+  slo_id: props.slo.id,
+  kind: "burn_rate",
+  operator: ">",
+  critical: null as number | null,
+  warning: null as number | null,
+  long_window_secs: 3600,
+  short_window_secs: snapWindow(300),
+});
+
 const form = reactive({
   name: "",
   description: "",
@@ -153,15 +164,7 @@ const form = reactive({
   silenceMinutes: 30,
   destinations: [] as string[],
   workflows: [] as string[],
-  condition: {
-    slo_id: props.slo.id,
-    kind: "burn_rate",
-    operator: ">",
-    critical: null as number | null,
-    warning: null as number | null,
-    long_window_secs: 3600,
-    short_window_secs: snapWindow(300),
-  } as Record<string, any>,
+  condition: freshCondition(),
 });
 
 // `error` is a BOOLEAN prop on OInput and the text comes from `errorMessage`
@@ -260,9 +263,22 @@ const submit = async () => {
   saving.value = true;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
-    await saveAlert.mutateAsync({ payload: body });
+    await saveAlert.mutateAsync({ payload: body, version: editVersionOf(existing.value) });
     emit("saved");
   } catch (e: any) {
+    if (isEditConflict(e)) {
+      toast({
+        variant: "error",
+        message: t("alerts.messages.editConflict"),
+        timeout: 0,
+        action: {
+          label: t("alerts.messages.reloadAlert"),
+          handler: () => void loadAlert(),
+          dataTest: "slo-alert-edit-conflict-reload-btn",
+        },
+      });
+      return;
+    }
     toast({
       variant: "error",
       message: e?.response?.data?.message || t("alerts.saveFailed"),
@@ -292,13 +308,10 @@ function snapWindow(secs: number): number {
   return Math.max(onGrid, 2 * slice);
 }
 
-onMounted(async () => {
-  loadDestinations();
-
+// A failed load must NOT leave an empty create form behind: saving from one
+// would make a second alert rather than editing the first.
+const loadAlert = async () => {
   if (!props.alertId) return;
-
-  // A failed load must NOT leave an empty create form behind: saving from one
-  // would make a second alert rather than editing the first.
   try {
     const res = await alertsService.get_by_alert_id(org.value, props.alertId);
     const alert = res.data;
@@ -310,12 +323,19 @@ onMounted(async () => {
     form.silenceMinutes = alert.trigger_condition?.silence ?? 30;
     form.destinations = [...(alert.destinations ?? [])];
     form.workflows = [...(alert.workflows ?? [])];
-    Object.assign(form.condition, alert.query_condition?.slo_condition ?? {});
+    // A reload replaces the condition: a field the server now omits must not survive from before.
+    for (const key of Object.keys(form.condition)) delete form.condition[key];
+    Object.assign(form.condition, freshCondition(), alert.query_condition?.slo_condition ?? {});
     nameIsUserEdited.value = true;
   } catch (e: any) {
     emit("load-error", e?.response?.data?.message || t("alerts.loadFailed"));
   } finally {
     nameFieldReady.value = true;
   }
+};
+
+onMounted(async () => {
+  loadDestinations();
+  await loadAlert();
 });
 </script>

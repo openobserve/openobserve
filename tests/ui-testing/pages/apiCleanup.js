@@ -190,6 +190,24 @@ class APICleanup {
         }
     }
 
+    /** Deletes a v2 alert and reports the raw outcome, so a caller can fail on a non-2xx. */
+    async deleteAlertById(alertId, folderId = 'default') {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}?folder=${folderId}`, {
+            method: 'DELETE',
+            headers: { Authorization: this.authHeader },
+        });
+        return { ok: response.ok, status: response.status };
+    }
+
+    /** Reads a v2 alert by id; `body` is null unless the reply was 200. */
+    async getAlertById(alertId) {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}`, {
+            method: 'GET',
+            headers: { Authorization: this.authHeader },
+        });
+        return { status: response.status, body: response.status === 200 ? await response.json() : null };
+    }
+
     /**
      * Delete a folder
      * @param {string} folderId - The folder ID
@@ -849,6 +867,12 @@ class APICleanup {
                 }
             });
 
+            // The by-name endpoint only sees the default folder, so a report moved elsewhere is deleted by id.
+            if (response.status === 404) {
+                const moved = (await this.fetchReports()).find(r => r.name === reportName && r.report_id);
+                if (moved) return await this.deleteReportById(moved.report_id, reportName);
+            }
+
             if (!response.ok) {
                 testLogger.error('Failed to delete report', { reportName, status: response.status });
                 return { code: response.status, message: 'Failed to delete report' };
@@ -1019,6 +1043,17 @@ class APICleanup {
         return groups;
     }
 
+    /** The `enabled` flag of the pipeline named `name`, or undefined when it is not listed. */
+    async pipelineEnabled(name) {
+        return (await this.listPipelinesStrict()).find((p) => p.name === name)?.enabled;
+    }
+
+    /** `{ name: enabled }` for every pipeline whose name starts with `prefix`. */
+    async pipelinesEnabledByPrefix(prefix) {
+        const mine = (await this.listPipelinesStrict()).filter((p) => p.name.startsWith(prefix));
+        return Object.fromEntries(mine.map((p) => [p.name, p.enabled]));
+    }
+
     /**
      * Publish a public link on a dashboard.
      * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
@@ -1106,6 +1141,16 @@ class APICleanup {
             testLogger.error('Failed to fetch functions', { org, error: error.message });
             return [];
         }
+    }
+
+    /** Names of every function in `org`; empty when the listing fails. */
+    async fetchFunctionNames(org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).map((f) => f.name);
+    }
+
+    /** The stored VRL body of `functionName`, or null when it is not listed. */
+    async fetchFunctionBody(functionName, org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).find((fn) => fn.name === functionName)?.function ?? null;
     }
 
     /**
@@ -2965,89 +3010,14 @@ class APICleanup {
         }
     }
 
-    // ============================================================
-    // WORKFLOWS (v1) cleanup — Enterprise "Workflows" feature.
-    // A workflow linked to an alert is delete-protected, so callers must delete
-    // the linked test alerts FIRST (completeCascadeCleanup does this in STEP 1),
-    // then call cleanupWorkflows() to remove the now-unlinked workflows.
-    // ============================================================
-
-    /** Fetch all workflows in the current org. Returns an array (list endpoint returns a bare array). */
-    async fetchWorkflows() {
-        try {
-            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/workflows`, {
-                method: 'GET',
-                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' }
-            });
-            if (!response.ok) {
-                testLogger.error('Failed to fetch workflows', { status: response.status });
-                return [];
-            }
-            const data = await response.json();
-            return Array.isArray(data) ? data : (data.list || data.data || []);
-        } catch (error) {
-            testLogger.error('Failed to fetch workflows', { error: error.message });
-            return [];
-        }
-    }
-
-    /** Delete a single workflow by id. */
-    async deleteWorkflow(workflowId) {
-        try {
-            const response = await this._fetch(`${this.baseUrl}/api/${this.org}/workflows/${workflowId}`, {
-                method: 'DELETE',
-                headers: { 'Authorization': this.authHeader, 'Content-Type': 'application/json' }
-            });
-            const result = await response.json().catch(() => ({}));
-            return { code: response.status, ...result };
-        } catch (error) {
-            testLogger.error('Failed to delete workflow', { workflowId, error: error.message });
-            return { code: 500, error: error.message };
-        }
-    }
-
-    /**
-     * Delete all workflows whose name matches any of the given prefixes/regexes.
-     * Safe to call as a standalone sweep; linked workflows will report an error
-     * (delete the referencing alerts first — see completeCascadeCleanup STEP 1).
-     * @param {Array<string|RegExp>} patterns
-     */
-    async cleanupWorkflows(patterns = []) {
-        if (!patterns.length) return;
-        testLogger.info('Starting workflows cleanup', { patterns: patterns.map(p => p.source || p) });
-        try {
-            const workflows = await this.fetchWorkflows();
-            const matching = workflows.filter(w =>
-                patterns.some(p => (p instanceof RegExp) ? p.test(w.name) : String(w.name).startsWith(p))
-            );
-            testLogger.info('Workflows matching cleanup patterns', { total: workflows.length, matching: matching.length });
-
-            let deleted = 0, failed = 0;
-            for (const w of matching) {
-                const res = await this.deleteWorkflow(w.id);
-                if (res.code === 200) {
-                    deleted++;
-                    testLogger.debug('Deleted workflow', { id: w.id, name: w.name });
-                } else {
-                    failed++;
-                    testLogger.warn('Failed to delete workflow (still linked to an alert?)', { id: w.id, name: w.name, res });
-                }
-            }
-            testLogger.info('Workflows cleanup completed', { deleted, failed });
-        } catch (error) {
-            testLogger.error('Failed to cleanup workflows', { error: error.message });
-        }
-    }
-
     /**
      * Complete cascade cleanup: Alerts -> Folders -> Destinations -> Templates
      * Deletes resources in correct dependency order to avoid conflicts
      * @param {Array<string|RegExp>} destinationPrefixes - Array of destination name prefixes or regex patterns to match (e.g., ['auto_', /^destination\d{1,3}$/])
      * @param {Array<string>} templatePrefixes - Array of template name prefixes to match (e.g., ['auto_email_template_', 'auto_webhook_template_'])
      * @param {Array<string>} folderPrefixes - Array of folder name prefixes to match (e.g., ['auto_'])
-     * @param {Array<string|RegExp>} workflowPrefixes - Array of workflow name prefixes/regexes to match (deleted AFTER alerts are unlinked)
      */
-    async completeCascadeCleanup(destinationPrefixes = [], templatePrefixes = [], folderPrefixes = [], workflowPrefixes = ['wf_auto_']) {
+    async completeCascadeCleanup(destinationPrefixes = [], templatePrefixes = [], folderPrefixes = []) {
         testLogger.info('Starting complete cascade cleanup (Alerts -> Folders -> Destinations -> Templates)', {
             destinationPrefixes,
             templatePrefixes,
@@ -3061,14 +3031,14 @@ class APICleanup {
             'Automation_',
             'sanity',
             'rbac_',
-            'wf_auto_',                // Workflows v1 test alerts (unlink workflows before deleting them)
             'user_delete_test_',      // RBAC user delete test alerts (orphaned)
             'user_update_test_',      // RBAC user update test alerts (orphaned)
             'viewer_delete_test_',    // RBAC viewer delete test alerts (orphaned)
             'viewer_update_test_',    // RBAC viewer update test alerts (orphaned)
             'editor_create_test_',    // RBAC editor create test alerts (orphaned)
             'editor_delete_test_',    // RBAC editor delete test alerts (orphaned)
-            'pw_lib_'                 // alert-library.spec.js (Alert Library e2e installed alerts)
+            'pw_lib_',                // alert-library.spec.js (Alert Library e2e installed alerts)
+            'e2e_alertlist_'          // dashboard-config-alert-list.spec.js (alert list panel fixtures)
         ];
 
         try {
@@ -3266,14 +3236,6 @@ class APICleanup {
             }
 
             testLogger.info('Step 4 complete: Templates deleted', { deletedTemplates });
-
-            // STEP 5: Delete WORKFLOWS (alerts were unlinked in STEP 1, so these are now deletable)
-            if (workflowPrefixes && workflowPrefixes.length) {
-                testLogger.info('Step 5: Deleting workflows matching prefixes', {
-                    workflowPrefixes: workflowPrefixes.map(p => p.source || p)
-                });
-                await this.cleanupWorkflows(workflowPrefixes);
-            }
 
             testLogger.info('Complete cascade cleanup finished', {
                 deletedAlerts,

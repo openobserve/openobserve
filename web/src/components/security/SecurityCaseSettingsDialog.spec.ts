@@ -42,9 +42,9 @@ import SecurityCaseSettingsDialog from "./SecurityCaseSettingsDialog.vue";
 
 let wrapper: VueWrapper | null = null;
 
-const mountDialog = async () => {
+const mountDialog = async (props: Record<string, unknown> = {}) => {
   wrapper = mount(SecurityCaseSettingsDialog, {
-    props: { open: true },
+    props: { open: true, ...props },
     global: { provide: { store }, plugins: [store, withQueryClient()] },
   });
   await flushPromises();
@@ -61,10 +61,18 @@ const submit = async (w: VueWrapper) => {
 const serverError = (message: string) =>
   Object.assign(new Error(message), { response: { status: 400, data: { message } } });
 
+const STORED = {
+  auto_close_days: 0,
+  auto_close_low_priority_days: 7,
+  group_window_minutes: 120,
+  quiet_after_hours: 24,
+  overflow_cases_per_hour: 5,
+  promote_after_evaluations: 8,
+  promote_after_hours: 6,
+};
+
 beforeEach(() => {
-  vi.mocked(securityCases.getSettings).mockResolvedValue(
-    okResponse({ auto_close_days: 7, group_window_minutes: 1440 }) as never,
-  );
+  vi.mocked(securityCases.getSettings).mockResolvedValue(okResponse(STORED) as never);
   vi.mocked(securityCases.updateSettings).mockImplementation(
     async (_org, settings) => okResponse(settings) as never,
   );
@@ -77,70 +85,79 @@ afterEach(() => {
 });
 
 describe("SecurityCaseSettingsDialog", () => {
-  it("shows the org's current settings", async () => {
-    const w = await mountDialog();
-    expect((input(w, "security-case-settings-auto-close").element as HTMLInputElement).value).toBe(
-      "7",
-    );
-    expect(
-      (input(w, "security-case-settings-group-window").element as HTMLInputElement).value,
-    ).toBe("1440");
-  });
+  it.each([
+    {
+      stored: STORED,
+      shown: { overflow: "5", "promote-evaluations": "8", "promote-hours": "6" },
+    },
+    {
+      stored: { auto_close_days: 0, group_window_minutes: 0 },
+      shown: { quiet: "24", "auto-close": "7", "promote-evaluations": "5", "promote-hours": "2" },
+    },
+  ])(
+    "shows the org's current settings, with the server's defaults for fields an older server omits",
+    async ({ stored, shown }) => {
+      vi.mocked(securityCases.getSettings).mockResolvedValue(okResponse(stored) as never);
+      const w = await mountDialog();
+      for (const [field, value] of Object.entries(shown)) {
+        const typed = input(w, `security-case-settings-${field}`).element as HTMLInputElement;
+        expect(typed.value, field).toBe(value);
+      }
+    },
+  );
 
-  it("saves numbers and closes", async () => {
+  it("saves the edited fields and sends every other stored field back unchanged", async () => {
     const w = await mountDialog();
-    await input(w, "security-case-settings-auto-close").setValue("30");
-    await input(w, "security-case-settings-group-window").setValue("60");
+    await input(w, "security-case-settings-quiet").setValue("48");
+    await input(w, "security-case-settings-auto-close").setValue("0");
     await submit(w);
     await vi.waitFor(() => expect(w.emitted("update:open")?.at(-1)).toEqual([false]));
     expect(securityCases.updateSettings).toHaveBeenCalledWith(expect.any(String), {
-      auto_close_days: 30,
-      group_window_minutes: 60,
-      roll_up_low_priority: true,
+      ...STORED,
+      quiet_after_hours: 48,
+      auto_close_low_priority_days: 0,
     });
     expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ variant: "success" }));
   });
 
-  it("keeps a turned-off roll-up through the round trip, and saves it when turned back on", async () => {
-    vi.mocked(securityCases.getSettings).mockResolvedValue(
-      okResponse({
-        auto_close_days: 7,
-        group_window_minutes: 1440,
-        roll_up_low_priority: false,
-      }) as never,
-    );
+  it("saves the entity's own-case thresholds, 0 turning it off, and offers no roll-up toggle", async () => {
     const w = await mountDialog();
-    const toggle = w.find('[data-test="security-case-settings-roll-up"] [role="switch"]');
-    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(w.find('[role="switch"]').exists()).toBe(false);
+    await input(w, "security-case-settings-promote-evaluations").setValue("0");
+    await input(w, "security-case-settings-promote-hours").setValue("168");
     await submit(w);
     await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalled());
-    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toMatchObject({
-      roll_up_low_priority: false,
-    });
-    await toggle.trigger("click");
-    await submit(w);
-    await vi.waitFor(() => expect(securityCases.updateSettings).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(securityCases.updateSettings).mock.calls[1][1]).toMatchObject({
-      roll_up_low_priority: true,
+    expect(vi.mocked(securityCases.updateSettings).mock.calls[0][1]).toEqual({
+      ...STORED,
+      promote_after_evaluations: 0,
+      promote_after_hours: 168,
     });
   });
 
-  it("refuses values the server would refuse", async () => {
+  it.each([
+    ["security-case-settings-quiet", "200"],
+    ["security-case-settings-quiet", "0"],
+    ["security-case-settings-auto-close", "0.5"],
+    ["security-case-settings-auto-close", "91"],
+    ["security-case-settings-auto-close", ""],
+    ["security-case-settings-promote-evaluations", "101"],
+    ["security-case-settings-promote-evaluations", ""],
+    ["security-case-settings-promote-hours", "169"],
+    ["security-case-settings-promote-hours", "-1"],
+  ])("refuses %s = %j instead of saving it", async (field, typed) => {
     const w = await mountDialog();
-    await input(w, "security-case-settings-auto-close").setValue("400");
-    await input(w, "security-case-settings-group-window").setValue("1.5");
+    await input(w, field).setValue(typed);
     await submit(w);
-    await vi.waitFor(() => expect(w.text()).toContain("Enter a value from 0 to 365"));
-    expect(w.text()).toContain("Enter a whole number");
+    await vi.waitFor(() => expect(w.find('[role="alert"]').exists()).toBe(true));
     expect(securityCases.updateSettings).not.toHaveBeenCalled();
   });
 
-  it("does not read an emptied field as 0", async () => {
-    const w = await mountDialog();
-    await input(w, "security-case-settings-auto-close").setValue("");
-    await submit(w);
-    await vi.waitFor(() => expect(w.text()).toContain("Enter a whole number"));
-    expect(securityCases.updateSettings).not.toHaveBeenCalled();
+  it("shows the values as text, with no form, to someone who may only read them", async () => {
+    const w = await mountDialog({ readOnly: true });
+    expect(w.find("form").exists()).toBe(false);
+    const text = w.find('[data-test="security-case-settings-read-only"]').text();
+    expect(text).toContain("24");
+    expect(text).toMatch(/\b8 [a-z].*\b6 [a-z]/);
   });
 
   it("keeps the dialog open and shows the server's message when saving fails", async () => {

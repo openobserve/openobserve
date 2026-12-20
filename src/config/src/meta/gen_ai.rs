@@ -75,6 +75,59 @@ const TARGET_AGENT_FIELDS: &[&str] = &[
     "attributes_target_agent_id",
 ];
 
+/// Dotted attribute keys that mark a span as an LLM span, for OTLP and JSON ingest. An SDK may
+/// stamp `gen_ai.agent.*` on every span, so those keys mark an LLM span, not an agent span.
+pub const LLM_SPAN_MARKER_KEYS: &[&str] = &[
+    // OTel GenAI semconv
+    "gen_ai.operation.name",
+    "gen_ai.request.model",
+    "gen_ai.response.model",
+    "gen_ai.input.messages",
+    "gen_ai.output.messages",
+    "gen_ai.usage.input_tokens",
+    "gen_ai.usage.output_tokens",
+    "gen_ai.agent.name",
+    "gen_ai.agent.id",
+    // OpenLLMetry
+    "llm.request.type",
+    "traceloop.span.kind",
+    // Vercel AI SDK
+    "ai.model.id",
+    "ai.prompt",
+    "ai.prompt.messages",
+    // OpenInference
+    "openinference.span.kind",
+    "llm.model_name",
+    "input.value",
+    "agent.name",
+    "tool.name",
+    "tool_call.function.name",
+    // VoltAgent
+    "llm.model",
+    // Langfuse
+    "langfuse.observation.type",
+    "langfuse.observation.input",
+    "langfuse.observation.output",
+    // Frameworks: Google ADK, CrewAI, LangChain, MLflow
+    "gcp.vertex.agent.name",
+    "gcp.vertex.agent.llm_request",
+    "crewai.task.agent",
+    "crewai.task.tools",
+    "langchain.tool.name",
+    "mlflow.spanInputs",
+];
+
+/// The `gen_ai.*` and Langfuse keys of [`LLM_SPAN_MARKER_KEYS`] in their stored (flattened)
+/// form. Flattened, the other keys (`tool_name`, `agent_name`) are any application's fields.
+static LLM_SPAN_MARKER_KEYS_FLATTENED: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| {
+        LLM_SPAN_MARKER_KEYS
+            .iter()
+            .filter(|key| key.starts_with("gen_ai.") || key.starts_with("langfuse."))
+            .map(|key| crate::utils::flatten::format_label_name_cow(key).into_owned())
+            .collect()
+    });
+
 /// Org-level fallback mapping for normalizing Gen-AI agent identity.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct GenAiAgentMappingConfig {
@@ -216,7 +269,7 @@ fn parse_harness_pattern(pattern: &str) -> Result<CompiledHarnessPattern, String
 }
 
 /// What hiding harness text left of one message.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStripped {
     pub text: String,
     /// Blocks hidden.
@@ -226,7 +279,7 @@ pub struct HarnessStripped {
 }
 
 /// An agent's patterns and messages to hide them in, shared so results match Sessions list.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct HarnessStripRequest {
     #[serde(default)]
     pub patterns: Vec<String>,
@@ -234,7 +287,7 @@ pub struct HarnessStripRequest {
     pub texts: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HarnessStripResponse {
     /// One per text, in request order.
     pub results: Vec<HarnessStripped>,
@@ -291,6 +344,15 @@ pub fn strip_harness(text: &str, patterns: &[CompiledHarnessPattern]) -> Harness
         None
     };
     HarnessStripped { text, hidden, only }
+}
+
+/// Whether a span or record carries an LLM marker key, dotted (raw OTLP attributes) or
+/// flattened (stored records).
+pub fn has_llm_span_marker(contains_key: impl Fn(&str) -> bool) -> bool {
+    LLM_SPAN_MARKER_KEYS.iter().any(|key| contains_key(key))
+        || LLM_SPAN_MARKER_KEYS_FLATTENED
+            .iter()
+            .any(|key| contains_key(key))
 }
 
 impl GenAiAgentMappingConfig {
@@ -637,6 +699,21 @@ mod tests {
             .strip()
             .is_err()
         );
+    }
+
+    #[test]
+    fn llm_span_marker_matches_raw_and_stored_keys() {
+        let has = |keys: &[&str]| has_llm_span_marker(|k| keys.contains(&k));
+        // Raw OTLP attributes are dotted; stored records are flattened and lowercased.
+        assert!(has(&["openinference.span.kind"]));
+        assert!(has(&["tool.name"]));
+        assert!(has(&["gen_ai_agent_name"]));
+        assert!(has(&["langfuse_observation_input"]));
+        // Flattened, a marker outside `gen_ai.*` and Langfuse is any application's field name.
+        for generic in ["tool_name", "agent_name", "input_value", "llm_model"] {
+            assert!(!has(&[generic]), "{generic}");
+        }
+        assert!(!has(&["http.method", "service.name", "input", "prompt"]));
     }
 
     #[test]

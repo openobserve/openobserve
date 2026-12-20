@@ -31,18 +31,19 @@ use o2_enterprise::enterprise::security::{
         self, DetectionEdit, DetectionTiming, PREVIEW_ROWS_PER_WINDOW, PREVIEW_SAMPLE_ROWS,
         PreviewFiring, PreviewWindow,
     },
+    cases::CaseOptions,
     detection::LAST_SEEN_COLUMN,
     sigma::{self, catalog, types::SigmaRule},
 };
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::UserEmail;
+use openobserve_core::{auth::UserEmail, authz::unavailable::require_permission};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
-use utoipa::ToSchema;
 
 use super::{
-    guard_stream_reads, marks_siem, security_allowed,
+    guard_stream_reads, marks_siem,
     sigma::{schema_fields, search_rows, stream_source},
+    try_security_allowed,
 };
 use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 
@@ -55,7 +56,7 @@ const PREVIEW_CONCURRENCY: usize = 8;
 /// Run interval a preview assumes when the draft names none, the create dialog's default.
 const DEFAULT_FREQUENCY_MINUTES: i64 = 15;
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct UpdateDetectionRequest {
     /// The rule or correlation file, as the author edited it.
     pub rule_yaml: String,
@@ -72,9 +73,12 @@ pub struct UpdateDetectionRequest {
     /// Replaces the notification destinations when set.
     #[serde(default)]
     pub destinations: Option<Vec<String>>,
+    /// Replaces how the detection's firings group into cases when set.
+    #[serde(default)]
+    pub case_options: Option<CaseOptions>,
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct UpdatedDetection {
     pub id: String,
     pub name: String,
@@ -85,7 +89,7 @@ pub struct UpdatedDetection {
     pub silence: i64,
 }
 
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 pub struct DetectionPreviewRequest {
     /// A pasted rule or correlation file; takes precedence over `rule_id`.
     #[serde(default)]
@@ -109,7 +113,7 @@ pub struct DetectionPreviewRequest {
     pub alert_id: Option<String>,
 }
 
-#[derive(Debug, Default, Serialize, ToSchema)]
+#[derive(Debug, Default, Serialize)]
 pub struct DetectionPreviewResponse {
     /// The range the windows actually covered, in microseconds; may start later than requested.
     pub range_start: i64,
@@ -136,42 +140,17 @@ pub struct DetectionPreviewResponse {
     pub error: Option<String>,
 }
 
-/// UpdateSecurityDetection
-#[utoipa::path(
-    put,
-    path = "/{org_id}/security/detections/{alert_id}",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "UpdateSecurityDetection",
-    summary = "Edit a detection's Sigma rule, stream and schedule in place",
-    description = "Recompiles the edited Sigma rule on the stream and saves its SQL, stream, schedule and Sigma attributes together, so the stored rule and the query it runs never diverge. The detection keeps its name, history and cases.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("alert_id" = String, Path, description = "The detection's alert id"),
-    ),
-    request_body(content = UpdateDetectionRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "The saved detection", content_type = "application/json", body = UpdatedDetection),
-        (status = 400, description = "The rule does not parse or cannot run on the stream", content_type = "application/json"),
-        (status = 403, description = "Needs the Security write grant and the alert's update permission", content_type = "application/json"),
-        (status = 404, description = "Detection not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn update_detection(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
     body: Result<Json<UpdateDetectionRequest>, JsonRejection>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "POST").await {
-        return MetaHttpResponse::forbidden(
-            "Editing detections needs the Security write permission",
-        );
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "POST").await,
+        "Editing detections needs the Security write permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -179,6 +158,9 @@ pub async fn update_detection(
     };
     if req.rule_yaml.len() > MAX_RULE_YAML {
         return MetaHttpResponse::bad_request("rule_yaml is too large");
+    }
+    if let Some(Err(e)) = req.case_options.as_ref().map(CaseOptions::validate) {
+        return MetaHttpResponse::bad_request(e);
     }
     let stream = req.stream.trim().to_string();
     if stream.is_empty() {
@@ -269,6 +251,13 @@ pub async fn update_detection(
     if let Some(destinations) = req.destinations {
         alert.destinations = destinations;
     }
+    if let Some(options) = req.case_options {
+        options.write(
+            alert
+                .context_attributes
+                .get_or_insert_with(Default::default),
+        );
+    }
     alert.last_edited_by = Some(user_id.clone());
     if let Err(resp) = super::validate_detection(&org_id, None, &alert).await {
         return resp;
@@ -289,37 +278,17 @@ pub async fn update_detection(
     }
 }
 
-/// PreviewSecurityDetection
-#[utoipa::path(
-    post,
-    path = "/{org_id}/security/detections/preview",
-    context_path = "/api",
-    tag = "Security",
-    operation_id = "PreviewSecurityDetection",
-    summary = "Run a draft detection over history the way the scheduler would",
-    description = "Compiles the rule for the stream and evaluates it over the last hour, day or week: a correlation in the scheduler's own sliding windows with its de-duplication, a single-event rule over the whole range. Reports the firings per window and the exact range evaluated. Read-only",
-    security(("Authorization" = [])),
-    params(("org_id" = String, Path, description = "Organization name")),
-    request_body(content = DetectionPreviewRequest, content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = DetectionPreviewResponse),
-        (status = 400, description = "Bad Request", content_type = "application/json"),
-        (status = 403, description = "Forbidden", content_type = "application/json"),
-        (status = 404, description = "Rule not found", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    ),
-)]
 pub async fn preview_detection(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
     body: Result<Json<DetectionPreviewRequest>, JsonRejection>,
 ) -> Response {
     let user_id = user_email.user_id;
-    if !security_allowed(&org_id, &user_id, "GET").await {
-        return MetaHttpResponse::forbidden("Previewing detections needs the Security permission");
+    if let Err(res) = require_permission(
+        try_security_allowed(&org_id, &user_id, "GET").await,
+        "Previewing detections needs the Security permission",
+    ) {
+        return res;
     }
     let Json(req) = match body {
         Ok(body) => body,
@@ -549,7 +518,7 @@ async fn guard_alert_update(
     alert_id: &str,
     folder_id: &str,
 ) -> Result<(), Response> {
-    let allowed = openobserve_core::auth::check_permissions(
+    let answer = openobserve_core::auth::try_check_permissions(
         alert_id,
         org_id,
         user_id,
@@ -561,11 +530,7 @@ async fn guard_alert_update(
         false,
     )
     .await;
-    if allowed {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Unauthorized Access"))
-    }
+    require_permission(answer, "Unauthorized Access")
 }
 
 #[cfg(test)]
@@ -613,6 +578,7 @@ mod tests {
                 frequency: 15,
                 silence: 0,
                 destinations: None,
+                case_options: None,
             })),
         )
         .await;
@@ -620,21 +586,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_update_refuses_an_unknown_detection() {
-        let response = update_detection(
-            Path(("org".to_string(), "not-a-ksuid".to_string())),
-            headers(),
-            Ok(Json(UpdateDetectionRequest {
-                rule_yaml: "title: x".to_string(),
-                stream: "s".to_string(),
-                source_type: None,
-                period: 15,
-                frequency: 15,
-                silence: 0,
-                destinations: None,
-            })),
-        )
-        .await;
-        assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+    async fn test_update_refuses_an_unknown_detection_or_an_out_of_range_case_span() {
+        use axum::http::StatusCode;
+
+        for (span_minutes, refused) in [
+            (None, StatusCode::NOT_FOUND),
+            (Some(5), StatusCode::BAD_REQUEST),
+        ] {
+            let response = update_detection(
+                Path(("org".to_string(), "not-a-ksuid".to_string())),
+                headers(),
+                Ok(Json(UpdateDetectionRequest {
+                    rule_yaml: "title: x".to_string(),
+                    stream: "s".to_string(),
+                    source_type: None,
+                    period: 15,
+                    frequency: 15,
+                    silence: 0,
+                    destinations: None,
+                    case_options: Some(CaseOptions {
+                        span_minutes,
+                        ..Default::default()
+                    }),
+                })),
+            )
+            .await;
+            assert_eq!(response.status(), refused, "{span_minutes:?}");
+        }
     }
 }

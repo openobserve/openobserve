@@ -331,6 +331,16 @@ describe("ConfigPanel chart type settings", { timeout: 30_000 }, () => {
     expect("state_timeline_display" in panel.data.config).toBe(false);
   });
 
+  it("state timeline: an unsupported stored Display selects no option, so Default clears it", async () => {
+    const panel = mountPanel("state-timeline", { state_timeline_display: "grid" });
+    await flushPromises();
+    const display = select("dashboard-config-state_timeline_display")!;
+    expect(display.props("modelValue")).toBe("grid");
+    display.vm.$emit("update:modelValue", display.props("options")[0].value);
+    await flushPromises();
+    expect("state_timeline_display" in panel.data.config).toBe(false);
+  });
+
   it("state timeline cells: hides merge gaps and keeps the state text switch", async () => {
     mountPanel("state-timeline", { state_timeline_display: "cells" });
     await flushPromises();

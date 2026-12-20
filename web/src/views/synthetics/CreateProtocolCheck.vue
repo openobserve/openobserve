@@ -26,6 +26,7 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { computed, onMounted, provide, ref, watch, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import type {
@@ -41,6 +42,7 @@ import {
   defaultProtocolConfig,
   mapResponseToProtocolCheck,
 } from "@/utils/synthetics/buildPayload";
+import { loggableError } from "@/utils/loggableError";
 import { getFoldersListByType } from "@/utils/commons";
 import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/selectFolder";
 import { syntheticsListRoute } from "@/utils/synthetics/routes";
@@ -126,6 +128,7 @@ function makeDefaultCheck(type: ProtocolCheckType): ProtocolCheck {
 
 const synthPrefill = useSyntheticPrefill({ checkType: props.checkType, editId: props.editId });
 const check = ref<ProtocolCheck>(synthPrefill.apply(makeDefaultCheck(props.checkType)));
+useActiveFolderContext("synthetics", () => check.value.folder);
 /** The check as the server returned it, kept unmodified so its draft hash is stable. */
 let serverCheck: ProtocolCheck | null = null;
 const isLoadingEdit = ref(false);
@@ -479,10 +482,12 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
         err?.response?.data?.error ||
         t("synthetics.newCheck.saveFailed"),
     });
-    console.error("[synthetics] save failed", err);
+    console.error("[synthetics] save failed", loggableError(err));
     return "failed";
   } finally {
     isSaving.value = false;
+    // The editor stays mounted, so its observer would keep the submitted check credentials.
+    saveMonitor.reset();
   }
 }
 

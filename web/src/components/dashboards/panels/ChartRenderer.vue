@@ -88,6 +88,7 @@ import { useTheme } from "@/composables/useTheme";
 import { currentDevicePixelRatio, useChartPixelRatio } from "@/composables/useDevicePixelRatio";
 import { chartColor } from "@/utils/chartTheme";
 import * as echarts from "echarts/core";
+import type { ECElementEvent } from "echarts";
 import {
   BarChart,
   LineChart,
@@ -136,6 +137,7 @@ import {
   withRowWindow,
   type RowWindow,
 } from "@/utils/dashboard/convertStateTimelineData";
+import type { MovedNodes } from "@/utils/dashboard/convertNodeGraphData";
 import {
   indexesNearX,
   isLineStrokeEvent,
@@ -254,6 +256,16 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** A right-click on a bar, line or scatter chart opens the alert menu; off, the browser keeps its own menu. */
+    contextMenuAlert: {
+      type: Boolean,
+      default: true,
+    },
+    /** A right-click on a data point of any chart opens the point menu, and carries the point. */
+    contextMenuPoints: {
+      type: Boolean,
+      default: false,
+    },
   },
   setup(props: any, { emit }) {
     const chartRef: any = ref(null);
@@ -273,7 +285,9 @@ export default defineComponent({
       chart?.off("click");
       chart?.off("mouseover");
       chart?.off("contextmenu");
+      chart?.off("mousedown");
       chart?.getZr().off("mousemove", reportPointerTime);
+      chart?.getZr().off("mouseup", keepDroppedNode);
 
       //dispose
       if (chart) {
@@ -283,11 +297,25 @@ export default defineComponent({
       chart = null;
     };
 
+    // Editors fire window resizes on every change and a large node graph is slow to redraw.
+    const resizeToBox = () => {
+      const box = chartRef.value;
+      const graph = props.data?.extras?.nodeGraph;
+      if (
+        graph &&
+        box &&
+        chart?.getWidth?.() === box.clientWidth &&
+        chart?.getHeight?.() === box.clientHeight
+      )
+        return;
+      chart?.resize();
+    };
+
     const windowResizeEventCallback = async () => {
       try {
         await nextTick();
         await nextTick();
-        chart?.resize();
+        resizeToBox();
         applySvgPrintViewBox();
       } catch (e) {
         console.error("Error during resizing", e);
@@ -411,10 +439,12 @@ export default defineComponent({
 
     // restore chart and select datazoom button
     const restoreChart = () => {
+      // Restore rebuilds from the last full option, which lacks the legend clicks merged in since.
+      const selected = chart?.getOption()?.legend?.[0]?.selected;
       chart?.dispatchAction({
         type: "restore",
       });
-      // Restore returns to the last full option, which may carry an isolated slice, not to all visible.
+      if (selected) chart?.setOption({ legend: [{ selected }] }, { lazyUpdate: true });
       syncPieLegendSelection({ ...(chart?.getOption()?.legend?.[0]?.selected ?? {}) });
       // we need that toolbox datazoom button initially selected
       chart?.dispatchAction({
@@ -442,6 +472,47 @@ export default defineComponent({
       return kept;
     };
 
+    // Graph nodes the user dragged, kept across re-renders; only node graphs (extras.nodeGraph) set it.
+    const movedNodes: MovedNodes = new Map();
+    let movedNodesLayout: unknown;
+    let pressedNode: { seriesIndex: number; dataIndex: number; name: string; at: number[] } | null =
+      null;
+    const keepMovedNodes = (options: Record<string, unknown>) => {
+      const graph = props.data?.extras?.nodeGraph;
+      // Another chart type or layout places every node afresh.
+      if (graph?.layout !== movedNodesLayout) {
+        movedNodes.clear();
+        movedNodesLayout = graph?.layout;
+      }
+      return graph && movedNodes.size ? graph.placeNodes(options, movedNodes) : options;
+    };
+    const nodesOf = (seriesIndex: number) =>
+      chart?.getModel()?.getSeriesByIndex(seriesIndex)?.getData();
+    const pressNode = (params: ECElementEvent) => {
+      const { seriesIndex, dataIndex, name } = params;
+      const at: number[] | undefined =
+        props.data?.extras?.nodeGraph && params.dataType === "node" && seriesIndex !== undefined
+          ? nodesOf(seriesIndex)?.getItemLayout(dataIndex)
+          : undefined;
+      pressedNode =
+        at && seriesIndex !== undefined ? { seriesIndex, dataIndex, name, at: [...at] } : null;
+    };
+    // A restore or resize redraws from the options, so the drop must be written into them.
+    const keepDroppedNode = () => {
+      const pressed = pressedNode;
+      pressedNode = null;
+      const nodes = pressed && nodesOf(pressed.seriesIndex);
+      // A refresh during the drag redraws the nodes, so the index may now be another node's.
+      if (!pressed || nodes?.getName(pressed.dataIndex) !== pressed.name) return;
+      const at = nodes.getItemLayout(pressed.dataIndex);
+      if (!at || (at[0] === pressed.at[0] && at[1] === pressed.at[1])) return;
+      movedNodes.set(pressed.name, [at[0] / chart.getWidth(), at[1] / chart.getHeight()]);
+      chart?.setOption(chartOptions(props.data?.options || {}), {
+        notMerge: true,
+        lazyUpdate: true,
+      });
+    };
+
     const reportPointerTime = (event: { offsetX: number }) => {
       const report = props.data?.extras?.setPointerTime;
       if (!report || !chart) return;
@@ -457,7 +528,7 @@ export default defineComponent({
         withLineStrokeEvents(
           {
             aria: { enabled: !props.label },
-            ...withoutEntrance(keepRowWindow(options)),
+            ...withoutEntrance(keepRowWindow(keepMovedNodes(options))),
           },
           props.findLineOnContextMenu,
         ),
@@ -498,7 +569,7 @@ export default defineComponent({
         : Array.isArray(point)
           ? Number(point[1])
           : NaN;
-      if (!event || !Number.isFinite(value)) return;
+      if (!event || !Number.isFinite(value) || !props.contextMenuAlert) return;
       event.preventDefault();
       event.stopPropagation();
       emit("domcontextmenu", {
@@ -510,6 +581,9 @@ export default defineComponent({
       });
     };
 
+    // A bar gauge draws each row at its 0-1 fill against a row axis, so an alert reads the row's own value.
+    const isBarGauge = () => props.data?.chartType === "bar-gauge";
+
     // Handle ECharts contextmenu event when clicking on data points
     const handleContextMenu = (params: any) => {
       if (isLineStrokeEvent(params)) {
@@ -518,10 +592,11 @@ export default defineComponent({
       }
       // Get chart type from the first series
       const chartType = chart?.getOption()?.series?.[0]?.type;
-
-      if (!chartType || !CONTEXT_MENU_SERIES_TYPES.includes(chartType)) {
-        return;
-      }
+      const alertable =
+        props.contextMenuAlert && !!chartType && CONTEXT_MENU_SERIES_TYPES.includes(chartType);
+      // A data point of any chart can open the point menu; elsewhere the browser keeps its own menu.
+      const isPoint = props.contextMenuPoints && (params?.componentType ?? "series") === "series";
+      if (!alertable && !isPoint) return;
 
       // Prevent default context menu
       const event = params.event?.event;
@@ -530,11 +605,26 @@ export default defineComponent({
         event.stopPropagation();
       }
 
+      if (!alertable) {
+        emit("domcontextmenu", {
+          x: event?.clientX ?? 0,
+          y: event?.clientY ?? 0,
+          value: NaN,
+          seriesIndex: params.seriesIndex,
+          dataIndex: params.dataIndex,
+          alertable: false,
+          point: params,
+        });
+        return;
+      }
+
       // Extract data point value
       let dataPointValue = null;
 
       // For bar and line charts, get the value from the data
-      if (params.value !== undefined && params.value !== null) {
+      if (isBarGauge()) {
+        dataPointValue = params.data?.rawValue;
+      } else if (params.value !== undefined && params.value !== null) {
         // For array format [x, y], take y value
         if (Array.isArray(params.value)) {
           dataPointValue = params.value[1] !== undefined ? params.value[1] : params.value[0];
@@ -573,6 +663,18 @@ export default defineComponent({
           value: Number(dataPointValue),
           seriesIndex: params.seriesIndex,
           dataIndex: params.dataIndex,
+          ...(props.contextMenuPoints ? { point: params } : {}),
+        });
+      } else if (isPoint) {
+        // No number for an alert threshold, but the point can still be explored.
+        emit("domcontextmenu", {
+          x: event?.clientX ?? 0,
+          y: event?.clientY ?? 0,
+          value: NaN,
+          seriesIndex: params.seriesIndex,
+          dataIndex: params.dataIndex,
+          alertable: false,
+          point: params,
         });
       }
     };
@@ -652,15 +754,83 @@ export default defineComponent({
       );
     };
 
+    const cursorPixel = (event: MouseEvent): PixelPoint | null => {
+      const rect = chartRef.value?.getBoundingClientRect();
+      return rect ? [event.clientX - rect.left, event.clientY - rect.top] : null;
+    };
+
+    // A dial is its disc plus its title line, which may run past the disc up to the title's width.
+    // Both are placed as ECharts' GaugeView places them.
+    const dialContains = (dial: any, [x, y]: PixelPoint): boolean => {
+      const width = chart.getWidth();
+      const height = chart.getHeight();
+      const length = (value: string | number, whole: number) =>
+        echarts.number.parsePercent(value, whole);
+      const radius = length(dial.get("radius"), Math.min(width, height) / 2);
+      const dx = x - length(dial.get("center")[0], width);
+      const dy = y - length(dial.get("center")[1], height);
+      const title = dial.getData().getItemModel(0).getModel("title");
+      const [titleX, titleY] = title.get("offsetCenter");
+      const onTitle =
+        Math.abs(dx - length(titleX, radius)) <= Number(title.get("width")) / 2 &&
+        Math.abs(dy - length(titleY, radius)) <= Number(title.get("fontSize")) / 2;
+      return Math.hypot(dx, dy) <= radius || onTitle;
+    };
+
+    // A silent gauge only overlays a dial, with the same disc and title line.
+    const dialAt = (pixel: PixelPoint) =>
+      chart
+        .getModel()
+        .getSeriesByType("gauge")
+        .find((dial: any) => !dial.get("silent") && dialContains(dial, pixel));
+
+    // A dial's value and title are silent text, so a right-click inside the dial stands in for one on its arc.
+    const openDialPointMenu = (event: MouseEvent): boolean => {
+      const pixel = cursorPixel(event);
+      const drawing: HTMLElement | undefined = chart?.getZr().painter.getViewportRoot();
+      // The tooltip can be entered and sits over the dial; a right-click there is for copying its text.
+      const dial = pixel && drawing?.contains(event.target as Node) ? dialAt(pixel) : null;
+      if (!pixel || !dial) return false;
+      handleContextMenu({
+        ...dial.getDataParams(0),
+        event: { event, offsetX: pixel[0], offsetY: pixel[1] },
+        type: "contextmenu",
+      });
+      return true;
+    };
+
+    const openBarGaugeRowAlert = (event: MouseEvent, option: any) => {
+      const pixel = cursorPixel(event);
+      const point = pixel ? chart?.convertFromPixel({ gridIndex: 0 }, pixel) : null;
+      const row = Array.isArray(point)
+        ? point[option?.yAxis?.[0]?.type === "category" ? 1 : 0]
+        : -1;
+      const value = (option?.series ?? [])
+        .map((series: any) => series?.data?.[row]?.rawValue)
+        .find((rawValue: unknown) => rawValue !== undefined);
+      // No row under the cursor has no threshold to offer, so the browser keeps its own menu.
+      if (typeof value !== "number") return;
+      event.preventDefault();
+      event.stopPropagation();
+      emit("domcontextmenu", { x: event.clientX, y: event.clientY, value });
+    };
+
     // Handle native DOM contextmenu event for alert creation
     // This handles right-clicks anywhere on the chart (including empty space)
     const handleNativeContextMenu = async (event: MouseEvent) => {
+      if (props.contextMenuPoints && openDialPointMenu(event)) return;
+      // Empty space opens only the alert menu; without it the browser keeps its own menu.
+      if (!props.contextMenuAlert) return;
       // Get chart type from the first series
       await nextTick();
       const option = chart?.getOption();
       const chartType = option?.series?.[0]?.type;
 
       if (!chartType || !CONTEXT_MENU_SERIES_TYPES.includes(chartType)) {
+        return;
+      }
+      if (isBarGauge()) {
+        openBarGaugeRowAlert(event, option);
         return;
       }
 
@@ -721,6 +891,8 @@ export default defineComponent({
 
     const chartInitialSetUp = () => {
       chart?.on("rendered", onRendered);
+      chart?.on("mousedown", pressNode);
+      chart?.getZr().on("mouseup", keepDroppedNode);
       chart?.on("mousemove", (params: any) => {
         if (isLineStrokeEvent(params)) return;
         emit("mousemove", params);
@@ -927,7 +1099,8 @@ export default defineComponent({
           // A restore would also reset the scrolled rows, so only the crosshair is cleared.
           if (props.data.extras?.crosshairSeriesIndex != null) {
             chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
-          } else {
+          } else if (!pressedNode) {
+            // A node dragged past the panel's edge leaves the chart mid-drag; a restore would drop it back.
             restoreChart();
             if (props.data?.extras?.heatmapTimeAxis) {
               chart?.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
@@ -1115,6 +1288,7 @@ export default defineComponent({
 
       // Clean up chart instance
       chart?.getZr().off("mousemove", reportPointerTime);
+      chart?.getZr().off("mouseup", keepDroppedNode);
       chart?.dispose();
       chart = null;
 
@@ -1237,7 +1411,7 @@ export default defineComponent({
       async () => {
         try {
           await nextTick();
-          chart?.resize();
+          resizeToBox();
           try {
             chart?.setOption(chartOptions(props?.data?.options || {}), {
               lazyUpdate: true,

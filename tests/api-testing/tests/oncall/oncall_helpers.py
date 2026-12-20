@@ -404,9 +404,12 @@ class OnCallClient:
     # ---- teams and rosters --------------------------------------------------
 
     def create_team(self, name: str | None = None, *, timezone: str = "UTC",
-                    description: str = "api test") -> requests.Response:
+                    description: str = "api test",
+                    members: list[str] | None = None) -> requests.Response:
+        """A team needs a member, so it defaults to the caller, who is always one of the org."""
         body = {"name": name or uniq(f"{PREFIX}_team"), "timezone": timezone,
-                "description": description}
+                "description": description,
+                "members": [self._c.email] if members is None else members}
         resp = self.oc("POST", "teams", json=body)
         if resp.status_code == 200:
             team_id = resp.json().get("id")
@@ -442,13 +445,7 @@ class OnCallClient:
         members exist, so after this the team resolves somebody on call without
         a schedule ever being PUT.
         """
-        tid = self.team_id(**kw)
-        for email in emails:
-            resp = self.add_member(tid, email)
-            if resp.status_code != 200:
-                raise AssertionError(
-                    f"adding {email} to {tid} failed: {resp.status_code} {resp.text}")
-        return tid
+        return self.team_id(members=emails, **kw)
 
     # ---- schedule, rotations, covers ---------------------------------------
 
@@ -808,6 +805,8 @@ class OnCallClient:
         for rule_id in self.rules:
             self._quiet(lambda i=rule_id: self.delete_ownership(i))
         for team_id in self.teams:
+            # A team still holding an open page refuses the delete, so close its pages first.
+            self._quiet(lambda i=team_id: self._resolve_open_pages(i))
             self._quiet(lambda i=team_id: self.delete_team(i))
         for email in self.users:
             self._quiet(lambda e=email: self._c.users.delete(e, org=self.org))
@@ -815,6 +814,16 @@ class OnCallClient:
         self.rules.clear()
         self.teams.clear()
         self.users.clear()
+
+    def _resolve_open_pages(self, team_id: str) -> None:
+        """Resolve a team's open pages; read directly, since `list_responses` raises on non-200."""
+        resp = self.oc("GET", "responses", params={"team_id": team_id})
+        if resp.status_code != 200:
+            log.debug("oncall sweep could not list pages of %s: %s", team_id, resp.status_code)
+            return
+        body = resp.json()
+        for record in body if isinstance(body, list) else body.get("list", []):
+            self.resolve(record["id"])
 
     @staticmethod
     def _quiet(call: Any) -> None:

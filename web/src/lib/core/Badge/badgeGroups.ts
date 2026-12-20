@@ -70,6 +70,8 @@ export interface BadgeValueConfig {
   /** Per-value size override (wins over the group `size`). For groups whose
    *  values legitimately render at different sizes (e.g. a sm chip vs an md one). */
   size?: BadgeSize;
+  /** Extra utility classes for this value only, merged after the group `class`. */
+  class?: string;
 }
 
 export interface BadgeGroupConfig {
@@ -176,6 +178,32 @@ export const BADGE_GROUPS = {
   },
 
   // Alerts: scheduled vs real-time vs anomaly — distinct colour + icon.
+  // Telemetry Advisor judgments: cost signals amber, use signals blue, risk red, performance teal.
+  advisorFindingKind: {
+    mode: "plain",
+    shape: "pill",
+    values: {
+      unusedstream: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_stream" },
+      unusedfield: { variant: "amber-soft", labelKey: "telemetryAdvisor.kind.unused_field" },
+      indexremove: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.index_remove" },
+      indexadd: { variant: "teal-soft", labelKey: "telemetryAdvisor.kind.index_add" },
+      indexaddfulltext: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.index_add_full_text",
+      },
+      queryusestrmatch: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_str_match",
+      },
+      queryusematchall: {
+        variant: "teal-soft",
+        labelKey: "telemetryAdvisor.kind.query_use_match_all",
+      },
+      fieldcount: { variant: "blue-soft", labelKey: "telemetryAdvisor.kind.field_count" },
+      sensitivefield: { variant: "error-soft", labelKey: "telemetryAdvisor.kind.sensitive_field" },
+    },
+    fallback: { variant: "default-soft" },
+  },
   alertType: {
     mode: "icon",
     shape: "pill",
@@ -566,6 +594,8 @@ export const BADGE_GROUPS = {
       waiting: { variant: "warning-soft", labelKey: "components.badge.queryStatus.waiting" },
       completed: { variant: "success-soft", labelKey: "components.badge.queryStatus.completed" },
       finished: { variant: "success-soft", labelKey: "components.badge.queryStatus.finished" },
+      // The list never says why a query left it, so this outcome stays neutral.
+      ended: { variant: "default-soft", labelKey: "components.badge.queryStatus.ended" },
       failed: { variant: "error-soft", labelKey: "components.badge.queryStatus.failed" },
       // Both spellings are in the wild; each keeps the exact word it renders today.
       cancelled: { variant: "default-soft", labelKey: "components.badge.queryStatus.cancelled" },
@@ -611,6 +641,124 @@ export const BADGE_GROUPS = {
       success: { variant: "success-soft", labelKey: "common.success" },
       ok: { variant: "success-soft", labelKey: "components.badge.pipelineRunOutcome.ok" },
       warning: { variant: "warning-soft", labelKey: "components.badge.pipelineRunOutcome.warning" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // AutoResolve run and step states; both groups share the `autoresolve.state` wording.
+  autoresolveRunState: {
+    mode: "dot",
+    shape: "pill",
+    values: {
+      waitinganalysis: { variant: "blue-soft", labelKey: "autoresolve.state.waitingAnalysis" },
+      investigating: { variant: "blue-soft", labelKey: "autoresolve.state.investigating" },
+      waitingapproval: { variant: "warning-soft", labelKey: "autoresolve.state.waitingApproval" },
+      proceeding: { variant: "blue-soft", labelKey: "autoresolve.state.proceeding" },
+      checking: { variant: "blue-soft", labelKey: "autoresolve.state.checking" },
+      worked: { variant: "success-soft", labelKey: "autoresolve.state.worked" },
+      nochange: { variant: "default-soft", labelKey: "autoresolve.state.noChange" },
+      cantfix: { variant: "warning-soft", labelKey: "autoresolve.state.cantFix" },
+      notneeded: { variant: "default-soft", labelKey: "autoresolve.state.notNeeded" },
+      worse: { variant: "error-soft", labelKey: "autoresolve.state.worse" },
+      declined: { variant: "default-soft", labelKey: "autoresolve.state.declined" },
+      lapsed: { variant: "warning-soft", labelKey: "autoresolve.state.lapsed" },
+      stepfailed: { variant: "error-soft", labelKey: "autoresolve.state.stepFailed" },
+      outcomeunknown: { variant: "warning-soft", labelKey: "autoresolve.state.outcomeUnknown" },
+      failed: { variant: "error-soft", labelKey: "autoresolve.state.failed" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // A security case's one header chip; failures red, a wait amber, work neutral.
+  caseState: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      analyzing: {
+        variant: "default-soft",
+        icon: "progress-activity",
+        labelKey: "siem.cases.response.analyzing",
+      },
+      analysisfailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.analysisFailed",
+      },
+      needsapproval: {
+        variant: "warning-soft",
+        icon: "hourglass-empty",
+        labelKey: "siem.cases.response.needsApproval",
+      },
+      responserunning: {
+        variant: "default-soft",
+        icon: "sync",
+        labelKey: "siem.cases.response.responseRunning",
+      },
+      responsefailed: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseFailed",
+      },
+      responseunavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.cases.response.responseUnavailable",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // A firing's case response in the alert drawer; a wait amber, work neutral, a failed read red.
+  caseResponse: {
+    mode: "icon",
+    shape: "pill",
+    values: {
+      waiting: { variant: "warning-soft", icon: "hourglass-empty" },
+      running: { variant: "default-soft", icon: "sync" },
+      unavailable: {
+        variant: "error-soft",
+        icon: "error-outline",
+        labelKey: "siem.alerts.response.unavailable",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  autoresolvePersonVerdict: {
+    mode: "dot",
+    shape: "pill",
+    values: {
+      fixed: { variant: "success-soft", labelKey: "autoresolve.verdict.fixed" },
+      notfixed: { variant: "warning-soft", labelKey: "autoresolve.verdict.notFixed" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  autoresolveCorrectionKind: {
+    mode: "plain",
+    shape: "pill",
+    values: {
+      wrongcause: { variant: "default-soft", labelKey: "autoresolve.correction.kind.wrongCause" },
+      wrongfix: { variant: "default-soft", labelKey: "autoresolve.correction.kind.wrongFix" },
+      outofscope: { variant: "default-soft", labelKey: "autoresolve.correction.kind.outOfScope" },
+      notfixed: { variant: "default-soft", labelKey: "autoresolve.correction.kind.notFixed" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  autoresolveStepState: {
+    mode: "dot",
+    shape: "pill",
+    values: {
+      proposed: { variant: "default-soft", labelKey: "autoresolve.state.proposed" },
+      approved: { variant: "blue-soft", labelKey: "autoresolve.state.approved" },
+      running: { variant: "blue-soft", labelKey: "autoresolve.state.running" },
+      done: { variant: "success-soft", labelKey: "autoresolve.state.done" },
+      failed: { variant: "error-soft", labelKey: "autoresolve.state.failed" },
+      held: { variant: "warning-soft", labelKey: "autoresolve.state.held" },
+      notrun: { variant: "default-soft", labelKey: "autoresolve.state.notRun" },
+      superseded: { variant: "default-soft", labelKey: "autoresolve.state.superseded" },
+      outcomeunknown: { variant: "warning-soft", labelKey: "autoresolve.state.outcomeUnknown" },
     },
     fallback: { variant: "default-soft" },
   },
@@ -791,18 +939,6 @@ export const BADGE_GROUPS = {
         labelKey: "components.badge.destinationType.remotepipeline",
       },
     },
-  },
-
-  // CLI command presets (AddAiToolset) — every preset shares ONE colour via a
-  // fallback-only entry (the list is data-driven via CLI_PRESETS). The `value` is
-  // passed for semantics but always resolves to the fallback. Add per-preset
-  // colours under `values` if ever needed.
-  cliPreset: {
-    mode: "plain",
-    shape: "pill",
-    size: "md",
-    values: {},
-    fallback: { variant: "primary-soft" },
   },
 
   // Count chip — numeric count/total badges, keyed by colour INTENT (the number
@@ -1815,9 +1951,8 @@ export const BADGE_GROUPS = {
     mode: "plain",
     shape: "pill",
     values: {
-      // MCP / CLI are acronyms — identical in every locale.
+      // MCP is an acronym — identical in every locale.
       mcp: { variant: "primary-soft", label: raw("MCP") },
-      cli: { variant: "success-soft", label: raw("CLI") },
       skill: { variant: "warning-soft", labelKey: "components.badge.aiToolsetKind.skill" },
       generic: { variant: "default-soft", labelKey: "components.badge.aiToolsetKind.generic" },
     },
@@ -2192,6 +2327,107 @@ export const BADGE_GROUPS = {
     },
     fallback: { variant: "default-soft" },
   },
+
+  // O2 Assistant context chips, keyed by chip state; the kind passes `label` and `icon` (`40` §2.2).
+  assistantContext: {
+    mode: "plain",
+    shape: "rounded",
+    size: "sm",
+    values: {
+      sent: { variant: "default-soft" },
+      notread: {
+        variant: "default-outline",
+        class: "ring-0 border border-dotted border-badge-default-ol-border",
+      },
+      custom: { variant: "default-soft" },
+      truncated: { variant: "default-soft" },
+      ghost: {
+        variant: "default-outline",
+        class: "ring-0 border border-dashed border-badge-default-ol-border",
+      },
+      inchat: { variant: "default-soft" },
+      used: { variant: "default-outline" },
+      hidden: { variant: "default-outline" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // O2 Assistant query blocks: the language as written everywhere (spec tokens, no labelKey).
+  assistantQueryLanguage: {
+    mode: "plain",
+    shape: "rounded",
+    size: "sm",
+    values: {
+      sql: { variant: "default-soft", label: raw("SQL") },
+      promql: { variant: "default-soft", label: raw("PromQL") },
+      vrl: { variant: "default-soft", label: raw("VRL") },
+      regex: { variant: "default-soft", label: raw("Regex") },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // O2 Assistant share chip and link tags.
+  assistantShare: {
+    mode: "plain",
+    shape: "rounded",
+    size: "xs",
+    values: {
+      org: { variant: "default-soft" },
+      public: { variant: "default-soft" },
+      expiring: { variant: "warning-quiet" },
+      mode: { variant: "default-soft" },
+      tools: { variant: "default-outline" },
+      attachments: { variant: "default-outline" },
+      outofdate: { variant: "default-outline" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // O2 Assistant findings confidence; inconclusive is stated, never coloured as a failure (Calm Signal).
+  assistantConfidence: {
+    mode: "plain",
+    shape: "rounded",
+    size: "sm",
+    values: {
+      high: { variant: "default-soft", labelKey: "assistant.findings.level.high" },
+      medium: { variant: "default-soft", labelKey: "assistant.findings.level.medium" },
+      low: { variant: "default-soft", labelKey: "assistant.findings.level.low" },
+      inconclusive: {
+        variant: "default-outline",
+        labelKey: "assistant.findings.level.inconclusive",
+      },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // Where an O2 Assistant chat started; quiet, never a status colour.
+  assistantOrigin: {
+    mode: "plain",
+    shape: "rounded",
+    size: "sm",
+    values: {
+      editor: { variant: "default-soft", labelKey: "assistant.history.origin.editor" },
+      alert: { variant: "default-soft", labelKey: "assistant.history.origin.alert" },
+      incident: { variant: "default-soft", labelKey: "assistant.history.origin.incident" },
+      browser: { variant: "default-outline", labelKey: "assistant.history.origin.browser" },
+    },
+    fallback: { variant: "default-soft" },
+  },
+
+  // An O2 Assistant chat this browser could not save, or whose history could not load.
+  assistantSave: {
+    mode: "plain",
+    shape: "rounded",
+    size: "sm",
+    values: {
+      notsaved: { variant: "default-outline", labelKey: "assistant.thread.notSaved" },
+      historyunavailable: {
+        variant: "default-outline",
+        labelKey: "assistant.thread.historyUnavailable",
+      },
+    },
+    fallback: { variant: "default-outline" },
+  },
 } satisfies Record<string, BadgeGroupConfig>;
 
 export type BadgeGroupName = keyof typeof BADGE_GROUPS;
@@ -2256,7 +2492,7 @@ export function resolveBadge(
     // Per-value size wins over group size; both may be undefined → caller default.
     size: entry.size ?? cfg.size,
     shape: cfg.shape,
-    class: cfg.class,
+    class: [cfg.class, entry.class].filter(Boolean).join(" ") || undefined,
   };
 }
 

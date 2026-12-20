@@ -287,7 +287,7 @@ pub async fn set_read(
     let mut marked = 0;
     for event_id in owned {
         let model = oncall_delivery_reads::ActiveModel {
-            id: Set(ider::uuid()),
+            id: Set(ider::ksuid()),
             org_id: Set(org_id.to_string()),
             user_email: Set(user_email.to_string()),
             event_id: Set(event_id),
@@ -408,6 +408,13 @@ mod tests {
         let d = UserDelivery::from(r);
         assert_eq!(d.channel, None);
         assert_eq!(d.event_id, "ev_1");
+    }
+
+    #[test]
+    fn test_a_stored_id_5_reads_as_push() {
+        let mut r = row();
+        r.channel = Some(5);
+        assert_eq!(UserDelivery::from(r).channel, Some(Channel::Push));
     }
 
     /// An undecodable state must not be reported as `triggered`: an inbox row

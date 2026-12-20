@@ -18,12 +18,17 @@ import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { buildAgentTraceFilter } from "../llmAgentFilter";
-import { agentParentsJoin, compactSql } from "../config/llmInsightsPanels";
+import {
+  agentOnlyTracesSql,
+  compactSql,
+  LLM_SPAN_FILTER,
+  llmCallUsageSum,
+  usageSpanFilter,
+} from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
-import { streamHasParentSpan } from "../llmStreamColumns";
-import { TRACE_ERRORED_SQL } from "../llmTraceOutcome";
 import useHttpStreaming from "@/composables/useStreamingSearch";
-import { streamQueryError } from "./useLLMStreamQuery";
+import { cancelQueriesOnServer, streamQueryError } from "./useLLMStreamQuery";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
 import { useStore } from "vuex";
 
@@ -33,6 +38,10 @@ export interface LLMKPI {
   errorCount: number;
   totalTokens: number;
   totalCost: number;
+  /** Usage spans ingest priced from a partial model-name match. */
+  approximateSpans?: number;
+  /** The stream has `gen_ai_usage_cost_status`, so a $0 total is a real price. */
+  costStatusTracked?: boolean;
   p95DurationMicros: number;
 }
 
@@ -44,15 +53,26 @@ export interface LLMSparklineSeries {
   errorRate: number[];
 }
 
-/** `WHERE <agent> AND <page filters>`, or "" for the whole stream. */
+/** `<spans> AND <agent> AND <page filters>`, or "" for the whole stream. */
+function scopeClause(
+  agent: GenAiAgentListItem | null | undefined,
+  streamName: string,
+  extraFilter: string,
+  spanFilter = "",
+): string {
+  return [spanFilter, buildAgentTraceFilter(agent, streamName), extraFilter]
+    .filter(Boolean)
+    .join(" AND ");
+}
+
+/** `WHERE` over `scopeClause`, or "" for the whole stream. */
 function scopeWhere(
   agent: GenAiAgentListItem | null | undefined,
   streamName: string,
   extraFilter: string,
+  spanFilter = "",
 ): string {
-  const clause = [buildAgentTraceFilter(agent, streamName), extraFilter]
-    .filter(Boolean)
-    .join(" AND ");
+  const clause = scopeClause(agent, streamName, extraFilter, spanFilter);
   return clause ? `WHERE ${clause}` : "";
 }
 
@@ -94,24 +114,23 @@ export function useLLMInsights() {
   // Bumped per fetchAll so a slower earlier load can't overwrite a newer selection's tiles.
   let fetchSeq = 0;
 
-  /**
-   * Cancel every in-flight query started by THIS composable instance.
-   * Called from the parent on org switch / unmount paths to free up
-   * server-side resources and prevent stale results from arriving
-   * after the user has moved on.
-   */
-  function cancelAll() {
-    // Results of the cancelled queries must not land or be cached.
-    fetchSeq++;
+  /** Stops this instance's in-flight queries on the server and settles their promises. */
+  function abortActive() {
+    const orgId = store.state.selectedOrganization.identifier;
     activeTraceIds.forEach((id) => {
-      cancelStreamQueryBasedOnRequestId({
-        trace_id: id,
-        org_id: store.state.selectedOrganization.identifier,
-      });
+      cancelStreamQueryBasedOnRequestId({ trace_id: id, org_id: orgId });
     });
+    cancelQueriesOnServer(orgId, activeTraceIds);
     activeTraceIds = [];
     settleCancelled.forEach((settle) => settle());
     settleCancelled.clear();
+  }
+
+  /** Cancels this instance's in-flight queries (org switch, unmount), so no stale result lands. */
+  function cancelAll() {
+    // Results of the cancelled queries must not land or be cached.
+    fetchSeq++;
+    abortActive();
     loading.value = false;
     p95Loading.value = false;
   }
@@ -131,11 +150,12 @@ export function useLLMInsights() {
     streamName: string,
     startTime: number,
     endTime: number,
-    onData: (hits: any[]) => void,
+    onData: (hits: any[], replace: boolean) => void,
     size: number = 100,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
+      const hitsStep = createStreamingHits();
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -160,8 +180,9 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
+            const step = hitsStep(response);
             const hits: any[] = response.content?.results?.hits || [];
-            if (hits.length > 0) onData(hits);
+            if (hits.length > 0) onData(hits, step === "replace");
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
@@ -179,18 +200,8 @@ export function useLLMInsights() {
     });
   }
 
-  /**
-   * Internal — fetch the whole-window P95 latency (the one KPI card that
-   * can't be derived from the histogram, since percentiles aren't
-   * additive across buckets — you can't average per-bucket P95s to get
-   * the overall P95).
-   *
-   * Scoped to LLM calls via a per-aggregate FILTER on
-   * `gen_ai_operation_name IS NOT NULL` — "P95 Latency" means "how slow
-   * are the model calls", so the fast child/tool spans must be excluded
-   * or they drag the tail down. This matches the dedicated Latency trend
-   * panel and the sparkline's per-bucket P95.
-   */
+  // Own query because percentiles don't add across buckets. LLM calls only;
+  // child/tool spans would drag the tail down.
   async function fetchLatency(
     streamName: string,
     startTime: number,
@@ -200,9 +211,9 @@ export function useLLMInsights() {
   ): Promise<number> {
     const sql = compactSql(`
       SELECT
-        COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE gen_ai_operation_name IS NOT NULL), 0) as p95_duration
+        COALESCE(approx_percentile_cont(duration, 0.95), 0) as p95_duration
       FROM ${quoteStream(streamName)}
-      ${scopeWhere(agent, streamName, extraFilter)}
+      ${scopeWhere(agent, streamName, extraFilter, LLM_SPAN_FILTER)}
     `);
 
     let p95 = 0;
@@ -212,51 +223,134 @@ export function useLLMInsights() {
     return p95;
   }
 
-  /** Totals use a whole-window query since distinct counts aren't additive across buckets. */
+  /**
+   * Totals use whole-window queries since distinct counts aren't additive across buckets.
+   * A trace counts when it has an LLM span; usage is summed per trace over the spans carrying it.
+   */
   async function fetchSummary(
     streamName: string,
     startTime: number,
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
-    hasParentSpan = false,
+    costStatusTracked = false,
   ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
     // One size must cover every bucket — there's no pagination here. 10_000
     // is a wide margin (even a 1-year window at a coarse interval stays under).
     const size = 10_000;
 
-    const where = scopeWhere(agent, streamName, extraFilter);
-    const from = `${quoteStream(streamName)}${agentParentsJoin(streamName, hasParentSpan)}`;
+    const stream = quoteStream(streamName);
+    const scope = scopeClause(agent, streamName, extraFilter);
+    const andScope = scope ? ` AND (${scope})` : "";
+    const where = (spans: string) => scopeWhere(agent, streamName, extraFilter, spans);
+    const [tokens, cost] = ["gen_ai_usage_total_tokens", "gen_ai_usage_cost"];
+    const usageSpans = usageSpanFilter([tokens, cost]);
+    // Agent attributes sit on every span of an agent trace (the integration contract, as Sessions assumes),
+    // so an errored child span is an LLM span and errors count from the same rows as traces.
+    const errored = `span_status = 'ERROR' AND ${LLM_SPAN_FILTER}`;
+    // One scan and no subquery, so it stays on the streaming-aggregation path; agentSql adds the rest.
     const mainSql = compactSql(`
       SELECT
         histogram(_timestamp) as ts,
-        COUNT(*) FILTER (WHERE gen_ai_operation_name IS NOT NULL) as request_count,
-        approx_distinct(trace_id) as trace_count,
-        approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count,
-        ${traceUsageSum("gen_ai_usage_total_tokens")} as total_tokens,
-        ${traceUsageSum("gen_ai_usage_cost")} as total_cost,
-        COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE gen_ai_operation_name IS NOT NULL), 0) as p95_duration
-      FROM ${from}
-      ${where}
+        COUNT(*) FILTER (WHERE ${LLM_SPAN_FILTER}) as request_count,
+        approx_distinct(trace_id) FILTER (WHERE ${LLM_SPAN_FILTER}) as trace_count,
+        approx_distinct(trace_id) FILTER (WHERE ${errored}) as error_count,
+        ${llmCallUsageSum(tokens)} as llm_tokens,
+        ${llmCallUsageSum(cost)} as llm_cost,
+        COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE ${LLM_SPAN_FILTER}), 0) as p95_duration
+      FROM ${stream}
+      ${where(`(${LLM_SPAN_FILTER} OR ${usageSpans})`)}
       GROUP BY ts
       ORDER BY ts
     `);
-    const totalsSql = compactSql(`
+    // What a bucket cannot tell from its own spans: usage that only a trace's agent spans carry.
+    const agentSql = compactSql(`
+      SELECT histogram(first_ts) as ts, SUM(tokens) as agent_tokens, SUM(cost) as agent_cost
+      FROM (${agentOnlyTracesSql(
+        [
+          [tokens, "tokens"],
+          [cost, "cost"],
+        ],
+        [tokens, cost],
+        stream,
+        andScope,
+      )})
+      GROUP BY ts
+      ORDER BY ts
+    `);
+    const countsSql = compactSql(`
       SELECT
-        COUNT(*) as trace_count,
-        SUM(errored) as error_count,
+        approx_distinct(trace_id) as trace_count,
+        approx_distinct(trace_id) FILTER (WHERE span_status = 'ERROR') as error_count
+      FROM ${stream}
+      ${where(LLM_SPAN_FILTER)}
+    `);
+    // A span without usage adds nothing to its trace's sums, so the grouping never reads it.
+    const usageSql = compactSql(`
+      SELECT
         SUM(tokens) as total_tokens,
-        SUM(cost) as total_cost
+        SUM(cost) as total_cost${costStatusTracked ? ", SUM(approximate) as approximate_spans" : ""}
       FROM (
         SELECT trace_id,
-          ${TRACE_ERRORED_SQL} as errored,
-          ${traceUsageSum("gen_ai_usage_total_tokens")} as tokens,
-          ${traceUsageSum("gen_ai_usage_cost")} as cost
-        FROM ${from}
-        ${where}
+          ${traceUsageSum(tokens)} as tokens,
+          ${traceUsageSum(cost)} as cost${costStatusTracked ? ", COUNT(*) FILTER (WHERE gen_ai_usage_cost_status = 'approximate') as approximate" : ""}
+        FROM ${stream}
+        ${where(usageSpans)}
         GROUP BY trace_id
       )
     `);
+
+    const buckets: Record<string, unknown>[] = [];
+    const agentByTs = new Map<unknown, { tokens: number; cost: number }>();
+    const totals = {
+      requestCount: 0,
+      traceCount: 0,
+      errorCount: 0,
+      totalTokens: 0,
+      totalCost: 0,
+      approximateSpans: 0,
+      costStatusTracked,
+    };
+
+    const histogram = executeQuery(
+      mainSql,
+      streamName,
+      startTime,
+      endTime,
+      (hits, replace) => {
+        // Under streaming_aggs each partition is the whole series so far, so its first chunk replaces.
+        if (replace) buckets.length = 0;
+        buckets.push(...hits);
+      },
+      size,
+    );
+    const counts = executeQuery(countsSql, streamName, startTime, endTime, (hits) => {
+      totals.traceCount = Number(hits[0].trace_count) || 0;
+      totals.errorCount = Number(hits[0].error_count) || 0;
+    });
+    const usage = executeQuery(usageSql, streamName, startTime, endTime, (hits) => {
+      totals.totalTokens = Number(hits[0].total_tokens) || 0;
+      totals.totalCost = Number(hits[0].total_cost) || 0;
+      totals.approximateSpans = Number(hits[0].approximate_spans) || 0;
+    });
+    const agentParts = executeQuery(
+      agentSql,
+      streamName,
+      startTime,
+      endTime,
+      (hits, replace) => {
+        if (replace) agentByTs.clear();
+        // Summed, not set: without streaming_aggs a bucket can arrive once per partition.
+        for (const row of hits) {
+          const sum = agentByTs.get(row.ts) ?? { tokens: 0, cost: 0 };
+          sum.tokens += Number(row.agent_tokens) || 0;
+          sum.cost += Number(row.agent_cost) || 0;
+          agentByTs.set(row.ts, sum);
+        }
+      },
+      size,
+    );
+    await Promise.all([histogram, counts, usage, agentParts]);
 
     const series: LLMSparklineSeries = {
       cost: [],
@@ -265,46 +359,19 @@ export function useLLMInsights() {
       p95Micros: [],
       errorRate: [],
     };
-    const totals = {
-      requestCount: 0,
-      traceCount: 0,
-      errorCount: 0,
-      totalTokens: 0,
-      totalCost: 0,
-    };
+    for (const row of buckets) {
+      const parts = agentByTs.get(row.ts);
+      const traceCount = Number(row.trace_count) || 0;
+      const errorCount = Number(row.error_count) || 0;
 
-    const histogram = executeQuery(
-      mainSql,
-      streamName,
-      startTime,
-      endTime,
-      (hits) => {
-        // Rows arrive in `ORDER BY ts` order (across streaming chunks too),
-        // so appending preserves the time-series order for the sparkline.
-        for (const row of hits) {
-          const traceCount = Number(row.trace_count) || 0;
-          const errorCount = Number(row.error_count) || 0;
-          const tokens = Number(row.total_tokens) || 0;
-          const cost = Number(row.total_cost) || 0;
+      series.tokens.push((Number(row.llm_tokens) || 0) + (parts?.tokens ?? 0));
+      series.cost.push((Number(row.llm_cost) || 0) + (parts?.cost ?? 0));
+      series.traces.push(traceCount);
+      series.p95Micros.push(Number(row.p95_duration) || 0);
+      series.errorRate.push(traceCount > 0 ? (errorCount / traceCount) * 100 : 0);
 
-          series.tokens.push(tokens);
-          series.traces.push(traceCount);
-          series.p95Micros.push(Number(row.p95_duration) || 0);
-          series.cost.push(cost);
-          series.errorRate.push(traceCount > 0 ? (errorCount / traceCount) * 100 : 0);
-
-          totals.requestCount += Number(row.request_count) || 0;
-        }
-      },
-      size,
-    );
-    const counts = executeQuery(totalsSql, streamName, startTime, endTime, (hits) => {
-      totals.traceCount = Number(hits[0].trace_count) || 0;
-      totals.errorCount = Number(hits[0].error_count) || 0;
-      totals.totalTokens = Number(hits[0].total_tokens) || 0;
-      totals.totalCost = Number(hits[0].total_cost) || 0;
-    });
-    await Promise.all([histogram, counts]);
+      totals.requestCount += Number(row.request_count) || 0;
+    }
 
     return { totals, series };
   }
@@ -315,22 +382,17 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
+    costStatusTracked = false,
   ): Promise<{ kpi: LLMKPI; sparklines: LLMSparklineSeries } | null> {
     if (!streamName || !startTime || !endTime) return null;
     const seq = ++fetchSeq;
     const isLatest = () => seq === fetchSeq;
+    // The load this one supersedes resolves null; its queries stop scanning on the server.
+    abortActive();
     loading.value = true;
     p95Loading.value = true;
     p95Unavailable.value = false;
     error.value = null;
-
-    // Usage falls back to top-level agents, found via span parents when the stream stores them.
-    const hasParentSpan = await streamHasParentSpan(
-      store.state.selectedOrganization.identifier,
-      streamName,
-    );
-    // Cancelled or superseded during the lookup: start no queries.
-    if (!isLatest()) return null;
 
     // The returned snapshot (KPI cache) is built from these, never from the shared refs.
     const own: {
@@ -346,7 +408,7 @@ export function useLLMInsights() {
       endTime,
       agent,
       extraFilter,
-      hasParentSpan,
+      costStatusTracked,
     )
       .then((summary) => {
         own.summary = summary;
@@ -398,9 +460,10 @@ export function useLLMInsights() {
     };
   }
 
-  /** Shows a cached selection's numbers, superseding any in-flight `fetchAll`. */
+  /** Shows a cached selection's numbers, superseding and cancelling any in-flight `fetchAll`. */
   function restore(snapshot: { kpi: LLMKPI; sparklines: LLMSparklineSeries }) {
     fetchSeq++;
+    abortActive();
     kpi.value = snapshot.kpi;
     sparklines.value = snapshot.sparklines;
     error.value = null;

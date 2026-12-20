@@ -15,7 +15,7 @@
 
 //! A team's escalation policy, stored as JSON.
 
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use config::{
     ider,
@@ -46,6 +46,9 @@ use crate::{
 /// Backs [`get_or_create_cached`] only. The policy screen reads
 /// [`get_or_create`].
 static POLICY_CACHE: TtlCache<EscalationPolicy> = TtlCache::new(POLICY_CACHE_TTL);
+
+/// Whether push is on, set by the enterprise build; unset means off.
+static PUSH_GATE: OnceLock<fn() -> bool> = OnceLock::new();
 
 const POLICY_CACHE_TTL: Duration = Duration::from_secs(60);
 
@@ -105,13 +108,17 @@ fn to_policy(m: oncall_policies::Model) -> EscalationPolicy {
             destinations,
             l0,
             template: m.template,
+            saved_by_person: m.saved_by_person,
         },
         Err(e) => {
             log::error!(
                 "[ONCALL] policy {} has unparseable rungs, falling back to defaults: {e}",
                 m.id
             );
-            EscalationPolicy::whole_team_fallback(m.id, m.org_id, m.team_id)
+            EscalationPolicy {
+                saved_by_person: m.saved_by_person,
+                ..EscalationPolicy::whole_team_fallback(m.id, m.org_id, m.team_id)
+            }
         }
     }
 }
@@ -128,6 +135,11 @@ fn normalize_legacy_only(mut l0: config::meta::oncall::L0Policy) -> config::meta
         l0.mode.p3 = config::meta::oncall::L0Mode::Parallel;
     }
     l0
+}
+
+/// Lets the enterprise build report whether push is on; unset, Push stays out. [no-fail]
+pub fn set_push_gate(gate: fn() -> bool) {
+    let _ = PUSH_GATE.set(gate);
 }
 
 /// Reads the team's policy, creating it from the defaults if it has none.
@@ -151,14 +163,15 @@ pub async fn get_or_create(org_id: &str, team_id: &str) -> Result<EscalationPoli
         .unwrap_or_default();
     let defaults = match rotations.first() {
         Some(primary) => EscalationPolicy::default_for_team(
-            ider::uuid(),
+            ider::ksuid(),
             org_id,
             team_id,
             primary.id.clone(),
             rotations.get(1).map(|r| r.id.clone()),
+            PUSH_GATE.get().is_some_and(|gate| gate()),
         ),
         // A team with no rotations still needs a policy, and only the whole team resolves.
-        None => EscalationPolicy::whole_team_fallback(ider::uuid(), org_id, team_id),
+        None => EscalationPolicy::whole_team_fallback(ider::ksuid(), org_id, team_id),
     };
     match insert(&defaults).await {
         Ok(created) => Ok(created),
@@ -197,6 +210,7 @@ async fn insert(policy: &EscalationPolicy) -> Result<EscalationPolicy, errors::E
         destinations: Set(serde_json::to_string(&policy.destinations)?),
         l0_json: Set(serde_json::to_string(&policy.l0)?),
         template: Set(policy.template.clone()),
+        saved_by_person: Set(policy.saved_by_person),
         created_at: Set(now),
         updated_at: Set(now),
     };
@@ -224,11 +238,10 @@ pub async fn update_rungs(
     // `None` means **unchanged**, never reset: this column is the only copy of a team's L0 block.
     l0: Option<&config::meta::oncall::L0Policy>,
 ) -> Result<Option<EscalationPolicy>, errors::Error> {
-    update_policy(org_id, team_id, rungs, destinations, l0, None).await
+    write_policy(org_id, team_id, rungs, destinations, l0, None, false).await
 }
 
-/// `update_rungs` that also sets (`Some(Some)`) or clears (`Some(None)`) the template override in
-/// the same write, so a concurrent save cannot pair one request's rungs with another's template.
+/// A person's save (`PUT /policy`): also marks the ladder saved; `Some(None)` clears the template.
 pub async fn update_policy(
     org_id: &str,
     team_id: &str,
@@ -237,30 +250,7 @@ pub async fn update_policy(
     l0: Option<&config::meta::oncall::L0Policy>,
     template: Option<Option<&str>>,
 ) -> Result<Option<EscalationPolicy>, errors::Error> {
-    let client = get_orm_client_rw().await;
-    let Some(existing) = oncall_policies::Entity::find()
-        .filter(oncall_policies::Column::OrgId.eq(org_id))
-        .filter(oncall_policies::Column::TeamId.eq(team_id))
-        .one(client)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let mut model: oncall_policies::ActiveModel = existing.into();
-    model.rungs = Set(serde_json::to_string(rungs)?);
-    if let Some(d) = destinations {
-        model.destinations = Set(serde_json::to_string(d)?);
-    }
-    if let Some(l0) = l0 {
-        model.l0_json = Set(serde_json::to_string(l0)?);
-    }
-    if let Some(template) = template {
-        model.template = Set(template.map(str::to_string));
-    }
-    model.updated_at = Set(now_micros());
-    let updated = to_policy(model.update(client).await?);
-    invalidate_and_publish(org_id, team_id).await;
-    Ok(Some(updated))
+    write_policy(org_id, team_id, rungs, destinations, l0, template, true).await
 }
 
 /// Sets or clears the team's template override; false when the team has no policy row.
@@ -359,6 +349,46 @@ pub async fn delete_by_team(org_id: &str, team_id: &str) -> Result<bool, errors:
     Ok(deleted > 0)
 }
 
+/// One write, so a concurrent save cannot pair one request's rungs with another's template.
+async fn write_policy(
+    org_id: &str,
+    team_id: &str,
+    rungs: &[PriorityRung],
+    destinations: Option<&[String]>,
+    l0: Option<&config::meta::oncall::L0Policy>,
+    template: Option<Option<&str>>,
+    saved_by_person: bool,
+) -> Result<Option<EscalationPolicy>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let Some(existing) = oncall_policies::Entity::find()
+        .filter(oncall_policies::Column::OrgId.eq(org_id))
+        .filter(oncall_policies::Column::TeamId.eq(team_id))
+        .one(client)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let mut model: oncall_policies::ActiveModel = existing.into();
+    model.rungs = Set(serde_json::to_string(rungs)?);
+    if let Some(d) = destinations {
+        model.destinations = Set(serde_json::to_string(d)?);
+    }
+    if let Some(l0) = l0 {
+        model.l0_json = Set(serde_json::to_string(l0)?);
+    }
+    if let Some(template) = template {
+        model.template = Set(template.map(str::to_string));
+    }
+    // Only ever set: code-generated writes keep whatever a person's save left.
+    if saved_by_person {
+        model.saved_by_person = Set(true);
+    }
+    model.updated_at = Set(now_micros());
+    let updated = to_policy(model.update(client).await?);
+    invalidate_and_publish(org_id, team_id).await;
+    Ok(Some(updated))
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::alerts::priority::AlertPriority;
@@ -378,12 +408,12 @@ mod tests {
             created_at: 10,
             updated_at: 20,
             template: None,
+            saved_by_person: false,
         }
     }
 
     /// The upgrade contract, at the layer that reads the row: a policy whose
     /// repeat columns hold their defaults must come back as the ladder the
-
     #[test]
     fn test_rungs_round_trip_through_the_json_column() {
         let defaults = EscalationPolicy::default_for_team(
@@ -392,10 +422,24 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let encoded = serde_json::to_string(&defaults.rungs).unwrap();
         let p = to_policy(model(&encoded));
         assert_eq!(p, defaults);
+    }
+
+    /// A person's save is read back, so regenerating the ladder knows to keep its channels.
+    #[test]
+    fn test_the_saved_by_person_marker_is_read_back() {
+        let rungs = serde_json::to_string(&Vec::<PriorityRung>::new()).unwrap();
+        for saved in [false, true] {
+            let stored = oncall_policies::Model {
+                saved_by_person: saved,
+                ..model(&rungs)
+            };
+            assert_eq!(to_policy(stored).saved_by_person, saved);
+        }
     }
 
     /// §4's L0 block is a stored column, so a team that edits its triage budget
@@ -409,6 +453,7 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let encoded = serde_json::to_string(&defaults.rungs).unwrap();
 
@@ -445,8 +490,15 @@ mod tests {
     #[test]
     fn test_a_legacy_only_at_p2_or_p3_reads_back_as_parallel() {
         let encoded = serde_json::to_string(
-            &EscalationPolicy::default_for_team("pol_1", "default", "team_1", "rot_primary", None)
-                .rungs,
+            &EscalationPolicy::default_for_team(
+                "pol_1",
+                "default",
+                "team_1",
+                "rot_primary",
+                None,
+                false,
+            )
+            .rungs,
         )
         .unwrap();
         let mut stored = model(&encoded);
@@ -479,6 +531,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_rungs_naming_a_newer_channel_keep_the_real_ladder() {
+        let mut real = EscalationPolicy::default_for_team(
+            "pol_1",
+            "default",
+            "team_1",
+            "rot_primary",
+            Some("rot_secondary".into()),
+            false,
+        );
+        let mut stored = serde_json::to_value(&real.rungs).unwrap();
+        stored[0]["channels"]
+            .as_array_mut()
+            .unwrap()
+            .push("pager".into());
+        let p = to_policy(model(&stored.to_string()));
+        real.rungs[0]
+            .channels
+            .push(config::meta::oncall::Channel::Unknown);
+        assert_eq!(p, real);
+    }
+
     /// A policy that genuinely pages nobody is stored as valid JSON and must
     /// be honoured — that is a team's choice, not corruption.
     #[test]
@@ -496,6 +570,7 @@ mod tests {
             "team_1",
             "rot_primary",
             Some("rot_secondary".into()),
+            false,
         );
         let idx = edited
             .rungs
@@ -512,10 +587,32 @@ mod tests {
         assert!(back.pages_anyone(AlertPriority::P1));
     }
 
+    /// A6-R1: a policy stored with the old P1 default reads back unchanged, without Push.
+    #[test]
+    fn test_a_stored_policy_keeps_its_channels_after_the_default_changed() {
+        use config::meta::oncall::Channel;
+
+        let mut stored = EscalationPolicy::default_for_team(
+            "pol_1",
+            "default",
+            "team_1",
+            "rot_primary",
+            None,
+            true,
+        );
+        let old = vec![Channel::Email, Channel::Sms, Channel::Voice];
+        for rung in stored.rungs.iter_mut().filter(|r| !r.channels.is_empty()) {
+            rung.channels.retain(|c| *c != Channel::Push);
+        }
+        let back = to_policy(model(&serde_json::to_string(&stored.rungs).unwrap()));
+        assert_eq!(back.rung(AlertPriority::P1).unwrap().channels, old);
+        assert_eq!(back.rung(AlertPriority::P2).unwrap().channels, old);
+    }
+
     #[test]
     fn test_invalidate_org_drops_only_that_orgs_policies() {
         let policy = |org: &str| {
-            EscalationPolicy::default_for_team("pol_1", org, "team_1", "rot_primary", None)
+            EscalationPolicy::default_for_team("pol_1", org, "team_1", "rot_primary", None, false)
         };
         for org in ["inv_pol_a", "inv_pol_ab"] {
             POLICY_CACHE.insert(policy_cache_key(org, "team_1"), policy(org));

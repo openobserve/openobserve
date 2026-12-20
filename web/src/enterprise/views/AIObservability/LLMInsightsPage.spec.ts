@@ -16,8 +16,8 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { defineComponent, onMounted } from "vue";
-import { mount } from "@vue/test-utils";
+import { defineComponent, onMounted, reactive } from "vue";
+import { flushPromises, mount } from "@vue/test-utils";
 import type * as I18n from "@/types/i18n";
 
 const route = { query: {} as Record<string, string> };
@@ -39,27 +39,34 @@ const pickerSeed: { value: Record<string, unknown> | null } = { value: null };
 vi.mock("@/enterprise/components/AIObservability/AiPageShell.vue", () => ({
   default: defineComponent({
     name: "AiPageShell",
-    props: ["dateState"],
-    emits: ["date-change"],
+    props: { dateState: Object, isLoading: Boolean, cancellable: Boolean, back: Object },
+    emits: ["date-change", "refresh", "cancel"],
     setup(props, { emit }) {
       onMounted(() => {
         pickerSeed.value = { ...props.dateState };
         emit("date-change", { ...props.dateState, userChangedValue: false });
       });
     },
-    template: "<div><slot /></div>",
+    template: "<div><slot name='title' /><slot /></div>",
   }),
 }));
 
+// What the page drives on the dashboard. A load never settles here, so it is in flight until cancelled.
+const dashboard = reactive({
+  refresh: vi.fn((_start?: number, _end?: number) => new Promise<void>(() => {})),
+  cancel: vi.fn(),
+  compareMode: false,
+  comparePair: null as { a: string; b: string } | null,
+  exitCompareMode: vi.fn(),
+});
 vi.mock("@/plugins/traces/LLMInsightsDashboard.vue", () => ({
-  default: { name: "LLMInsightsDashboard", template: "<div />" },
-}));
-
-vi.mock("@/enterprise/composables/useChildRefresh", () => ({
-  useChildRefresh: () => ({
-    lastRunAt: { value: null },
-    isLoading: { value: false },
-    refresh: vi.fn(),
+  default: defineComponent({
+    name: "LLMInsightsDashboard",
+    emits: ["refresh"],
+    setup(_, { expose }) {
+      expose(dashboard);
+    },
+    template: "<div />",
   }),
 }));
 
@@ -82,6 +89,11 @@ async function mountPage(query: Record<string, string>) {
 beforeEach(() => {
   pickerSeed.value = null;
   replace.mockClear();
+  dashboard.refresh.mockClear();
+  dashboard.cancel.mockClear();
+  dashboard.exitCompareMode.mockClear();
+  dashboard.compareMode = false;
+  dashboard.comparePair = null;
   localStorage.setItem("aiObservability:dateRange", JSON.stringify(SAVED));
 });
 
@@ -107,5 +119,68 @@ describe("LLMInsightsPage deep link over a saved date range", () => {
   it("keeps the saved range when the link has no date", async () => {
     await mountPage({ stream: "agent_e2e" });
     expect(pickerSeed.value).toMatchObject({ startTime: 1_000_000, endTime: 2_000_000 });
+  });
+});
+
+describe("LLMInsightsPage header Cancel", () => {
+  it("offers Cancel while a refresh is loading, and Cancel stops the dashboard's load", async () => {
+    const wrapper = await mountPage({});
+    const shell = wrapper.findComponent({ name: "AiPageShell" });
+    expect(shell.props("cancellable")).toBe(true);
+
+    shell.vm.$emit("refresh");
+    await flushPromises();
+    expect(shell.props("isLoading")).toBe(true);
+
+    shell.vm.$emit("cancel");
+    await flushPromises();
+    expect(dashboard.cancel).toHaveBeenCalledTimes(1);
+    expect(shell.props("isLoading")).toBe(false);
+  });
+});
+
+describe("LLMInsightsPage cancelled state's Refresh", () => {
+  it("re-anchors a relative window to now, like the header Refresh", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-04T10:00:00Z"));
+      const wrapper = await mountPage({ period: "15m" });
+      await flushPromises();
+      const [, mountEnd] = dashboard.refresh.mock.calls.at(-1)!;
+      vi.setSystemTime(new Date("2026-12-04T10:10:00Z"));
+      dashboard.refresh.mockClear();
+
+      // AiCancelGate's Refresh goes through the shell's own refresh.
+      wrapper.findComponent({ name: "AiPageShell" }).vm.$emit("refresh");
+      await flushPromises();
+
+      expect(dashboard.refresh).toHaveBeenCalledTimes(1);
+      const [start, end] = dashboard.refresh.mock.calls[0];
+      expect(end! - mountEnd!).toBe(10 * 60 * 1_000_000);
+      expect(end! - start!).toBe(15 * 60 * 1_000_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("LLMInsightsPage compare header", () => {
+  it("shows the shared Back and a Compare A vs B title, and Back leaves compare", async () => {
+    const wrapper = await mountPage({});
+    const shell = wrapper.findComponent({ name: "AiPageShell" });
+    expect(shell.props("back")).toBeUndefined();
+    expect(wrapper.find('[data-test="llm-insights-compare-title"]').exists()).toBe(false);
+
+    dashboard.compareMode = true;
+    dashboard.comparePair = { a: "2.1.341", b: "2.1.345" };
+    await flushPromises();
+    const back = shell.props("back") as { label: string; onClick: () => void };
+    expect(back.label).toBe("aiObservability.nav.llmInsights");
+    const title = wrapper.get('[data-test="llm-insights-compare-title"]');
+    expect(title.text()).not.toContain("aiObservability.nav.llmInsights");
+    expect(title.text()).toContain("aiObservability.versionCompare.pageTitle");
+
+    back.onClick();
+    expect(dashboard.exitCompareMode).toHaveBeenCalledTimes(1);
   });
 });

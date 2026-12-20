@@ -16,6 +16,8 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import http from "./http";
+import { ownTraceparentConfig } from "./ownTraceparent";
+import { hasQueryManager } from "@/utils/queryManager";
 import analytics from "./product_analytics";
 import type {
   OrgTraceTimeRangeResponse,
@@ -44,6 +46,7 @@ const search = {
       validate,
       signal,
       security_scope,
+      cancel_by_traceparent,
     }: {
       org_identifier: string;
       query: any;
@@ -71,11 +74,13 @@ const search = {
        * unaffected.
        */
       signal?: AbortSignal;
+      /** The caller cancels this search on the server by its own `traceparent`. */
+      cancel_by_traceparent?: boolean;
     },
     search_type: string = "ui",
-    is_multi_stream_search: boolean = false,
     useCache?: boolean,
   ) => {
+    const ownTrace = cancel_by_traceparent ? ownTraceparentConfig(traceparent) : {};
     if (!traceparent) traceparent = generateTraceContext()?.traceparent;
     const use_cache: boolean =
       useCache ?? ((window as any).use_cache !== undefined ? (window as any).use_cache : true);
@@ -91,7 +96,6 @@ const search = {
     if (tab_id) url += `&tab_id=${tab_id}`;
     if (tab_name) url += `&tab_name=${encodeURIComponent(tab_name)}`;
     if (is_ui_histogram) url += `&is_ui_histogram=${is_ui_histogram}`;
-    if (is_multi_stream_search) url += `&is_multi_stream_search=${is_multi_stream_search}`;
     if (validate) url += `&validate=${validate}`;
     if (security_scope) url += `&security_scope=true`;
     // Built once and reused by every post() branch below, so the signal reaches the
@@ -109,7 +113,7 @@ const search = {
         },
       ],
     };
-    const axiosConfig = signal ? { ...baseAxiosConfig, signal } : baseAxiosConfig;
+    const axiosConfig = { ...baseAxiosConfig, ...ownTrace, ...(signal ? { signal } : {}) };
     if (typeof query.query.sql != "string") {
       url = `/api/${org_identifier}/_search_multi?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}`;
       if (dashboard_id) url += `&dashboard_id=${dashboard_id}`;
@@ -134,6 +138,9 @@ const search = {
     }
     return http({ headers: { traceparent } }).post(url, query, axiosConfig);
   },
+
+  promql_parse_tree: (org_identifier: string, query: string) =>
+    http().post(`/api/${org_identifier}/prometheus/api/v1/parse_tree`, { query }),
 
   result_schema: (
     {
@@ -179,7 +186,6 @@ const search = {
     stream_type,
     regions,
     clusters,
-    is_multistream,
     traceparent,
     body,
     signal,
@@ -193,18 +199,11 @@ const search = {
     stream_type: string;
     regions: string;
     clusters: string;
-    is_multistream: boolean;
     traceparent: string;
     body: any;
     signal?: AbortSignal;
   }) => {
-    // let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    let url: string = "";
-    if (is_multistream) {
-      url = `/api/${org_identifier}/${index}/_around_multi?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    } else {
-      url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
-    }
+    let url = `/api/${org_identifier}/${index}/_around?key=${key}&size=${size}&sql=${query_context}&type=${stream_type}`;
     if (query_fn.trim() != "") {
       url = url + `&query_fn=${query_fn}`;
     }
@@ -331,13 +330,15 @@ const search = {
     org_identifier,
     query,
     end_time,
+    signal,
   }: {
     org_identifier: string;
     query: string;
     end_time: number;
+    signal?: AbortSignal;
   }) => {
     const url = `/api/${org_identifier}/prometheus/api/v1/query?time=${end_time}&query=${query}`;
-    return http().get(url);
+    return signal ? http().get(url, { signal }) : http().get(url);
   },
   get_promql_series: ({
     org_identifier,
@@ -435,31 +436,6 @@ const search = {
     const url = `/api/${org_identifier}/${stream_name}/traces/${trace_id}/dag?start_time=${start_time}&end_time=${end_time}`;
     return http().get(url);
   },
-  partition: ({
-    org_identifier,
-    query,
-    page_type = "logs",
-    traceparent,
-    enable_align_histogram,
-  }: {
-    org_identifier: string;
-    query: any;
-    page_type: string;
-    traceparent: string;
-    enable_align_histogram: boolean;
-  }) => {
-    // const url = `/api/${org_identifier}/_search_partition?type=${page_type}`;
-
-    let url = `/api/${org_identifier}/_search_partition?type=${page_type}&enable_align_histogram=${enable_align_histogram}`;
-    if (typeof query.sql != "string") {
-      // this condition will be true for multi-stream search non-sql mode.
-      url = `/api/${org_identifier}/_search_partition_multi?type=${page_type}&enable_align_histogram=true`;
-    }
-
-    return http({
-      headers: { traceparent },
-    }).post(url, query);
-  },
   get_running_queries: (org_identifier: string) => {
     const url = `/api/${org_identifier}/query_manager/status`;
     return http().get(url);
@@ -473,6 +449,7 @@ const search = {
     org_identifier: string,
     queries: { trace_id: string; org_id: string }[],
   ) => {
+    if (!hasQueryManager()) return Promise.reject(new Error("Query manager is not available"));
     const url = `/api/${org_identifier}/query_manager/cancel`;
     return http().put(url, queries);
   },

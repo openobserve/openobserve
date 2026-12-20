@@ -27,7 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { useI18nTyped } from "@/types/i18n";
 import { computed, inject, ref } from "vue";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { isPrimaryCloudWebUrl } from "@/utils/otelCollectorConfig";
 import useIngestion from "@/composables/useIngestion";
 import { useOrgCredential } from "@/composables/useOrgCredential";
@@ -67,6 +67,7 @@ const props = defineProps<{
 
 const store = useStore();
 const router = useRouter();
+const route = useRoute();
 const { t } = useI18nTyped();
 const { endpoint } = useIngestion();
 // Hosts and Kubernetes embed this card outside Ingestion, so it loads the credential itself.
@@ -223,6 +224,10 @@ const onDetected = async (count: number) => {
   });
 };
 
+// The renderer reads `?hosting=` on mount; replace (not push) keeps a tab switch out of the history stack.
+const onHostingChange = (hostingId: string) =>
+  router.replace({ query: { ...route.query, hosting: hostingId } });
+
 const onStepAction = async (actionId: string) => {
   if (dashboardsLocked.value && DASHBOARD_ACTIONS.has(actionId)) return;
   if (actionId === "open-setup-dashboard") return onOpenSetupDashboard();
@@ -279,6 +284,7 @@ const onStepAction = async (actionId: string) => {
         @state="emit('state', $event)"
         @received="emit('received', $event)"
         @step-action="onStepAction"
+        @hosting-change="onHostingChange"
       >
         <template v-if="$slots['hero-under-title']" #hero-under-title>
           <slot name="hero-under-title" />

@@ -232,7 +232,7 @@ pub fn refs_of(check: &config::meta::synthetics::Synthetic) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use sea_orm::{ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, Schema};
 
     use super::*;
@@ -258,7 +258,7 @@ mod tests {
     }
 
     /// `create()` relies on migration column defaults that `create_table_from_entity` omits.
-    async fn db_with_synthetics_defaults() -> sea_orm::DatabaseConnection {
+    pub(crate) async fn db_with_synthetics_defaults() -> sea_orm::DatabaseConnection {
         let mut opts = ConnectOptions::new("sqlite::memory:".to_string());
         opts.max_connections(1);
         let db = Database::connect(opts).await.unwrap();

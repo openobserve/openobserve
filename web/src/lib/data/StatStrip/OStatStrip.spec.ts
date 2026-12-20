@@ -34,6 +34,22 @@ function basisOf(compact: boolean) {
 }
 
 describe("OStatStrip", () => {
+  describe("labelTop", () => {
+    it("puts each card label above its value and drops the proportion bar", () => {
+      const wrapper = mount(OStatStrip, { props: { items, labelTop: true } });
+      const card = wrapper.findAll("[data-test=o-stat-strip] > div")[0];
+      expect(card.text()).toBe("All128");
+      expect(card.find(".rounded-full").exists()).toBe(false);
+    });
+
+    it("keeps the value-first card with its bar by default", () => {
+      const wrapper = mount(OStatStrip, { props: { items } });
+      const card = wrapper.findAll("[data-test=o-stat-strip] > div")[0];
+      expect(card.text().startsWith("128")).toBe(true);
+      expect(card.find(".rounded-full").exists()).toBe(true);
+    });
+  });
+
   describe("loading", () => {
     it("holds a skeleton in place of each value until the first load lands", async () => {
       const wrapper = mount(OStatStrip, { props: { items, loading: true } });
@@ -404,6 +420,28 @@ describe("OStatStrip filter chips (selectable)", () => {
     expect(tips).toContain("Show only Failed");
   });
 
+  // Two tooltips on one chip overlap; the description and the click hint share one.
+  it("puts a chip's description and its click hint in one tooltip", () => {
+    const items = tiles.map((t) =>
+      t.key === "failed" ? { ...t, description: "Runs that errored" } : t,
+    );
+    const w = mount(OStatStrip, {
+      props: { items, selectable: true, defaultKey: "total" },
+      global: {
+        stubs: {
+          OTooltip: {
+            props: { content: String, overflowOnly: Boolean },
+            template: `<span v-if="!overflowOnly" class="hover-tip">{{ content }}<slot name="content" /></span>`,
+          },
+        },
+      },
+    });
+    const tips = chip(w, "Failed").findAll(".hover-tip");
+    expect(tips).toHaveLength(1);
+    expect(tips[0].text()).toContain("Runs that errored");
+    expect(tips[0].text()).toContain("Show only Failed");
+  });
+
   it("emits select with the chip key, including a zero-count chip", async () => {
     const w = mountChips();
     await chip(w, "Paused").trigger("click");
@@ -430,6 +468,78 @@ describe("OStatStrip filter chips (selectable)", () => {
     const idle = mountChips();
     await chip(idle, "Active").trigger("keydown", { key: "Escape" });
     expect(idle.emitted("select")).toBeUndefined();
+  });
+
+  it("leaves every chip a tab stop unless the strip is roving", () => {
+    const tabindexes = (w: ReturnType<typeof mountChips>) =>
+      w.findAll("[aria-pressed]").map((c) => c.attributes("tabindex"));
+    expect(tabindexes(mountChips())).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    const roving = mountChips({ roving: true, selectedKey: "active" });
+    expect(roving.get('[role="toolbar"]').attributes("aria-label")).toBe("Filters");
+    expect(tabindexes(roving)).toEqual(["-1", "-1", "0", "-1", "-1"]);
+  });
+
+  it("moves along a roving strip with arrows, Home and End, selecting each chip it lands on", async () => {
+    const w = mount(OStatStrip, {
+      props: { items: tiles, selectable: true, defaultKey: "total", roving: true },
+      attachTo: document.body,
+    });
+    (chip(w, "Total").element as HTMLElement).focus();
+    await chip(w, "Total").trigger("keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(chip(w, "Failed").element);
+    await chip(w, "Failed").trigger("keydown", { key: "End" });
+    expect(document.activeElement).toBe(chip(w, "Paused").element);
+    await chip(w, "Paused").trigger("keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(chip(w, "Total").element);
+    await chip(w, "Total").trigger("keydown", { key: "ArrowLeft" });
+    // Total is the pressed default chip, so landing on it selects nothing new.
+    expect(w.emitted("select")).toEqual([["failed"], ["paused"], ["paused"]]);
+    await chip(w, "Paused").trigger("keydown", { key: "ArrowRight", ctrlKey: true });
+    expect(document.activeElement).toBe(chip(w, "Paused").element);
+    w.unmount();
+  });
+
+  it("moves focus without toggling in a multi-select roving strip", async () => {
+    const w = mount(OStatStrip, {
+      props: {
+        items: tiles,
+        selectable: true,
+        multiple: true,
+        roving: true,
+        defaultKey: "total",
+        selectedKeys: [],
+      },
+      attachTo: document.body,
+    });
+    (chip(w, "Total").element as HTMLElement).focus();
+    await chip(w, "Total").trigger("keydown", { key: "ArrowRight" });
+    expect(document.activeElement).toBe(chip(w, "Failed").element);
+    expect(w.emitted("update:selectedKeys")).toBeUndefined();
+    await chip(w, "Failed").trigger("click");
+    expect(w.emitted("update:selectedKeys")).toEqual([[["failed"]]]);
+    w.unmount();
+  });
+
+  it("hides the count badges on request", () => {
+    const w = mountChips({ hideValues: true });
+    expect(w.find('[data-test="o-stat-card-value"]').exists()).toBe(false);
+    expect(chip(w, "Failed").text()).toBe("Failed");
+  });
+
+  it("renders shorter, tighter chips when dense", () => {
+    const w = mountChips({ dense: true });
+    expect(chip(w, "Failed").classes()).toEqual(expect.arrayContaining(["h-7", "text-xs"]));
+    expect(badge(w, "Failed")).toContain("h-4");
+    expect(w.get('[data-test="o-stat-strip-chips"]').classes()).toContain("gap-1");
+    expect(chip(mountChips(), "Failed").classes()).toEqual(
+      expect.arrayContaining(["h-8", "text-compact"]),
+    );
   });
 
   it("keeps the data-test hooks on the chips", () => {

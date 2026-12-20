@@ -16,13 +16,13 @@
 use axum::{
     Json,
     extract::{Path, Query},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use config::{
-    META_ORG_ID, get_config,
+    META_ORG_ID,
     meta::{
-        search::{Query as SearchQuery, SearchEventType},
+        search::{Request, SearchEventType},
         stream::StreamType,
     },
     utils::time::now_micros,
@@ -30,10 +30,10 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
-use search_service::query_range::get_settings_max_query_range;
+use search::inspector::*;
+use search_service::input::{CacheMode, SearchInput};
 use serde_json;
-use tracing::{Instrument, Span};
+use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
@@ -101,17 +101,12 @@ pub async fn get_search_profile(
     headers: HeaderMap,
 ) -> Response {
     let start = std::time::Instant::now();
-    let cfg = get_config();
 
     // profiling traces are stored in the _meta org; org ownership is enforced
     // on the result set below
-    let (meta_org_id, stream_name) = (META_ORG_ID, "default".to_string());
-    let mut range_error = String::new();
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/search/profile", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let meta_org_id = META_ORG_ID;
+    let http_span =
+        super::context::http_span!("/api/{org_id}/search/profile", org_id = org_id.clone());
 
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let user_id = user_email.user_id;
@@ -154,124 +149,23 @@ pub async fn get_search_profile(
     }
 
     // handle encoding for query and aggs
-    let mut req: config::meta::search::Request = config::meta::search::Request {
-        query: SearchQuery {
-            sql: format!(
-                "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
-            ),
-            start_time,
-            end_time,
-            from: 0,
-            size: 2500,
-            ..Default::default()
-        },
-        search_type: Some(SearchEventType::UI),
-        ..Default::default()
-    };
+    let sql = format!(
+        "SELECT _timestamp, events FROM default WHERE trace_id = '{query_trace_id}' ORDER BY start_time"
+    );
+    let mut req = Request::new(sql, start_time, end_time)
+        .with_size(2500)
+        .with_search_type(SearchEventType::UI);
 
     if let Err(e) = req.decode() {
         return meta::http::HttpResponse::bad_request(e);
     }
-    req.use_cache = get_use_cache_from_request(&query);
-
-    // get stream settings
-    if let Some(settings) =
-        infra::schema::get_settings(meta_org_id, &stream_name, stream_type).await
-    {
-        let max_query_range =
-            get_settings_max_query_range(settings.max_query_range, meta_org_id, Some(&user_id))
-                .await;
-        if let Some(clamped) = config::utils::query_range::clamp_start_time(
-            req.query.start_time,
-            req.query.end_time,
-            max_query_range,
-        ) {
-            req.query.start_time = clamped;
-            range_error = format!(
-                "Query duration is modified due to query range restriction of {max_query_range} hours"
-            );
-        }
-    }
-
-    let keys_used = match get_cipher_key_names(&req.query.sql) {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(meta::http::HttpResponse::error(StatusCode::BAD_REQUEST, e)),
-            )
-                .into_response();
-        }
-    };
-    if !keys_used.is_empty() {
-        log::info!("keys used : {keys_used:?}");
-    }
-    for key in keys_used {
-        // Check permissions on keys
-        {
-            use common::infra::config::USERS;
-            use config::meta::user::DBUser;
-            use db::user::is_root_user;
-            use o2_openfga::meta::mapping::OFGA_MODELS;
-            use openobserve_core::auth::AuthExtractor;
-
-            if !is_root_user(&user_id) {
-                let user = match USERS
-                    .get(&format!("{org_id}/{user_id}"))
-                    .and_then(|user_record| {
-                        DBUser::from(&(user_record.clone())).get_user(org_id.to_string())
-                    }) {
-                    Some(user) => user,
-                    None => {
-                        return meta::http::HttpResponse::forbidden("User not found");
-                    }
-                };
-
-                if !openobserve_core::authz::check_permissions(
-                    &user_id,
-                    AuthExtractor {
-                        auth: "".to_string(),
-                        method: "GET".to_string(),
-                        o2_type: format!(
-                            "{}:{}",
-                            OFGA_MODELS
-                                .get("cipher_keys")
-                                .map_or("cipher_keys", |model| model.key),
-                            key
-                        ),
-                        org_id: org_id.to_string(),
-                        bypass_check: false,
-                        parent_id: "".to_string(),
-                        use_all_org: false,
-                        use_self_context: false,
-                        use_self_parent: true,
-                        feature: None,
-                    },
-                    user.role,
-                    user.is_external,
-                )
-                .await
-                {
-                    return common::meta::http::HttpResponse::forbidden(
-                        "Unauthorized Access to key",
-                    );
-                }
-                // Check permissions on key ends
-            }
-        }
-    }
+    let cache = CacheMode::from_flags(get_use_cache_from_request(&query), false);
 
     // run search with cache
-    let res = search_service::cache::search(
-        &trace_id,
-        meta_org_id,
-        stream_type,
-        Some(user_id),
-        &req,
-        range_error,
-        false,
-        None,
-        false,
+    let res = search_service::search(
+        SearchInput::new(&trace_id, meta_org_id, stream_type, req.clone())
+            .with_cache(cache)
+            .with_user_id(Some(user_id.as_str())),
     )
     .instrument(http_span)
     .await;

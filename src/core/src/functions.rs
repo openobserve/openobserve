@@ -50,6 +50,11 @@ const FN_NAME_MISMATCH: &str =
     "Function name in the request body must match the name in the URL; functions cannot be renamed";
 const FN_IN_USE: &str =
     "Function is associated with streams, please remove association from streams before deleting:";
+/// The width of the meta store's `key2` column, which holds the name.
+const FN_NAME_MAX_LEN: usize = 256;
+/// Static routes under `/functions/` that would shadow a function of the same name.
+const FN_RESERVED_NAMES: [&str; 2] = ["bulk", "test"];
+const FN_NAME_RULE: &str = "Function name must start with a letter or underscore and use only letters, numbers and underscores";
 
 pub enum FunctionDeleteError {
     NotFound,
@@ -67,10 +72,8 @@ pub async fn save_function_checked(
     mut func: Transform,
     check: Option<&dyn WriteCheck<Transform>>,
 ) -> Result<HttpResponse, Error> {
-    if func.name.is_empty() {
-        return Ok(MetaHttpResponse::bad_request(
-            "Function name cannot be empty",
-        ));
+    if let Some(refusal) = fn_name_refusal(&func.name) {
+        return Ok(MetaHttpResponse::bad_request(refusal));
     }
     if func.function.is_empty() {
         return Ok(MetaHttpResponse::bad_request(
@@ -204,25 +207,26 @@ async fn test_run_vrl_function(
             return Ok(MetaHttpResponse::bad_request(err));
         }
 
-        ret_val
-            .as_array()
-            .unwrap()
-            .iter()
-            .for_each(|record| match record {
-                Value::Object(hit) => transformed_events.push(VRLResult::new(
-                    "",
-                    config::utils::flatten::flatten(Value::Object(hit.clone())).unwrap(),
-                )),
-                Value::Array(hits) => hits.iter().for_each(|hit| {
-                    if let Value::Object(hit) = hit {
-                        transformed_events.push(VRLResult::new(
-                            "",
-                            config::utils::flatten::flatten(Value::Object(hit.clone())).unwrap(),
-                        ))
-                    }
-                }),
-                _ => {}
-            });
+        let Some(records) = ret_val.as_array() else {
+            return Ok(MetaHttpResponse::bad_request(
+                "the function must return an array",
+            ));
+        };
+        records.iter().for_each(|record| match record {
+            Value::Object(hit) => transformed_events.push(VRLResult::new(
+                "",
+                config::utils::flatten::flatten(Value::Object(hit.clone())).unwrap(),
+            )),
+            Value::Array(hits) => hits.iter().for_each(|hit| {
+                if let Value::Object(hit) = hit {
+                    transformed_events.push(VRLResult::new(
+                        "",
+                        config::utils::flatten::flatten(Value::Object(hit.clone())).unwrap(),
+                    ))
+                }
+            }),
+            _ => {}
+        });
     } else {
         events.into_iter().for_each(|event| {
             let (ret_val, err) = transform::apply_vrl_fn(
@@ -430,9 +434,10 @@ pub async fn update_function_checked(
     // update associated pipelines
     if let Ok(associated_pipelines) = infra::pipeline::list_by_org(org_id).await {
         for pipeline in associated_pipelines {
-            if pipeline.contains_function(&func.name)
-                && let Err(e) = crate::pipeline::db::update(&pipeline, None).await
-            {
+            if !pipeline.contains_function(&func.name) {
+                continue;
+            }
+            if let Err(e) = crate::pipeline::db::update(&pipeline, None).await {
                 return Ok((
                     http::StatusCode::INTERNAL_SERVER_ERROR,
                     [(ERROR_HEADER, error_header_value(&e.to_string()))],
@@ -446,6 +451,16 @@ pub async fn update_function_checked(
                 )
                     .into_response());
             }
+            #[cfg(feature = "enterprise")]
+            audit::record_change(audit::Change {
+                reason: Some(format!("function {} it uses changed", func.name)),
+                ..audit::Change::new(
+                    org_id,
+                    config::meta::audit::ObjectType::Pipeline,
+                    &pipeline.id,
+                    config::meta::audit::ChangeAction::Update,
+                )
+            });
         }
     }
 
@@ -574,6 +589,31 @@ fn js_in_pipelines_refusal(
     ))
 }
 
+/// Why a new function cannot take `name`, if it cannot. [pure]
+fn fn_name_refusal(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("Function name cannot be empty".to_string());
+    }
+    // The UI's rule: the permission check reads the raw URL path, so other characters can miss the
+    // grant.
+    let mut chars = name.chars();
+    let starts_well = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !starts_well || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Some(FN_NAME_RULE.to_string());
+    }
+    if FN_RESERVED_NAMES.contains(&name) {
+        return Some(format!("Function name '{name}' is reserved"));
+    }
+    if name.chars().count() > FN_NAME_MAX_LEN {
+        return Some(format!(
+            "Function name must be at most {FN_NAME_MAX_LEN} characters"
+        ));
+    }
+    None
+}
+
 fn extract_num_args(func: &mut Transform) {
     // For both VRL (0) and JS (1), extract from params field
     // JS doesn't use Lua-style function(args) syntax
@@ -679,6 +719,22 @@ mod tests {
             body.results[0].event,
             json! {{"nested_key":42,"new_field":"new_value"}}
         );
+    }
+
+    #[tokio::test]
+    async fn test_result_array_vrl_returning_a_non_array_is_a_bad_request() {
+        let function = "#ResultArray#\n. = {\"a\": 1}\n.".to_string();
+        let events = vec![serde_json::json!({"b": 2})];
+        let response = test_run_function("test_org", function, events, Some(0))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), http::StatusCode::BAD_REQUEST);
+        let body = http_body_util::BodyExt::collect(response.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("the function must return an array"), "{body}");
     }
 
     #[tokio::test]
@@ -866,14 +922,63 @@ mod tests {
             trans_type: Some(1),
             streams: None,
         };
+        #[cfg(feature = "enterprise")]
+        let capture = audit::capture_changes();
         let updated = update_function(org, name, as_js).await.unwrap();
         assert_eq!(updated.status(), http::StatusCode::OK);
+        #[cfg(feature = "enterprise")]
+        assert!(
+            capture.take().is_empty(),
+            "no pipeline uses it, so none is re-saved"
+        );
         assert_eq!(
             db::functions::get(org, name).await.unwrap().trans_type,
             Some(1)
         );
 
         assert!(delete_function(org, name).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_name_its_own_url_or_query_cannot_use_is_refused_and_not_stored() {
+        use http_body_util::BodyExt;
+
+        let org = "fn_bad_name_org";
+        infra::db::create_table().await.unwrap();
+        let too_long = "f".repeat(257);
+        let cases = [
+            ("trav/../victim", FN_NAME_RULE),
+            ("del/me2", FN_NAME_RULE),
+            ("a@b", FN_NAME_RULE),
+            ("my-func", FN_NAME_RULE),
+            ("..", FN_NAME_RULE),
+            ("1fn", FN_NAME_RULE),
+            ("bulk", "Function name 'bulk' is reserved"),
+            ("test", "Function name 'test' is reserved"),
+            (
+                too_long.as_str(),
+                "Function name must be at most 256 characters",
+            ),
+        ];
+        for (name, message) in cases {
+            let func = Transform {
+                name: name.to_string(),
+                function: ".a = 1".to_string(),
+                params: "row".to_string(),
+                num_args: 1,
+                trans_type: Some(0),
+                streams: None,
+            };
+            let saved = save_function(org.to_string(), func).await.unwrap();
+            assert_eq!(saved.status(), http::StatusCode::BAD_REQUEST, "{name}");
+            let body = saved.into_body().collect().await.unwrap().to_bytes();
+            let body = String::from_utf8_lossy(&body);
+            assert!(body.contains(message), "{name}: {body}");
+            assert!(db::functions::get(org, name).await.is_err(), "{name}");
+        }
+
+        stored_vrl_function(org, &"f".repeat(256)).await;
+        assert!(delete_function(org, &"f".repeat(256)).await.is_ok());
     }
 
     #[tokio::test]
@@ -903,5 +1008,62 @@ mod tests {
         for name in ["fn_a", "fn_b"] {
             assert!(delete_function(org, name).await.is_ok());
         }
+    }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_update_records_each_pipeline_it_re_saves() {
+        use config::meta::{
+            pipeline::{
+                Pipeline, PipelineKind,
+                components::{Edge, FunctionParams, Node, NodeData, PipelineSource},
+            },
+            stream::StreamParams,
+        };
+
+        let org = &format!("fn_cascade_{}", config::utils::time::now_micros());
+        infra::db::create_table().await.unwrap();
+        infra::pipeline::init().await.unwrap();
+        let func = stored_vrl_function(org, "tag").await;
+        let source = StreamParams::new(org, "src", StreamType::Logs);
+        let node = |id: &str, data| Node::new(id.into(), data, 0.0, 0.0, "default".into());
+        let uses_tag = NodeData::Function(FunctionParams {
+            name: "tag".to_string(),
+            after_flatten: false,
+            num_args: 0,
+            raw_fn: None,
+        });
+        let pipeline = Pipeline {
+            id: format!("{org}_pl"),
+            version: 1,
+            enabled: true,
+            org: org.to_string(),
+            name: "uses_tag".to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(source.clone()),
+            nodes: vec![node("src", NodeData::Stream(source)), node("fn", uses_tag)],
+            edges: vec![Edge::new("src".into(), "fn".into())],
+            kind: PipelineKind::User,
+        };
+        infra::pipeline::put(&pipeline).await.unwrap();
+
+        let capture = audit::capture_changes();
+        let body = Transform {
+            function: ".b = 2".to_string(),
+            ..func
+        };
+        let updated = update_function(org, "tag", body).await.unwrap();
+        assert_eq!(updated.status(), http::StatusCode::OK);
+        let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.object_type.as_deref(), r.object_id.as_deref(), r.action))
+            .collect();
+        let update = Some(config::meta::audit::ChangeAction::Update);
+        assert_eq!(
+            got,
+            [(Some("pipeline"), Some(pipeline.id.as_str()), update)]
+        );
+        let reason = rows[0].reason.as_deref();
+        assert_eq!(reason, Some("function tag it uses changed"));
     }
 }

@@ -32,10 +32,12 @@ import {
   TABLE_CHECKBOX_COL_SIZE,
   TABLE_CELL_CLIP_ATTR,
   OTableCellActionsKey,
+  OTableFocusToolbarKey,
   OTableOverflowTooltipKey,
   OTableStaleKey,
   ROW_RAIL_TONE_CLASS,
   ROW_TONE_CLASS,
+  TABLE_EXPAND_COL_SIZE,
   type OTableProps,
   type OTableEmits,
   type OTableSlots,
@@ -126,6 +128,7 @@ const props = withDefaults(defineProps<OTableProps<TData>>(), {
   totalCountExact: true,
   showHeader: true,
   fillHeight: true,
+  emptyFloor: true,
 });
 
 const emit = defineEmits<OTableEmits<TData>>();
@@ -154,6 +157,19 @@ const resolvedRowClass = computed(() => {
 
 // < md columns scroll within the table rather than being crushed down to the name column.
 const { isMobile: isMobileViewport } = useBreakpoint();
+const touchRowPx = 44;
+const coarseQuery =
+  typeof window !== "undefined" ? (window.matchMedia?.("(pointer: coarse)") ?? null) : null;
+const coarsePointer = ref(!!coarseQuery?.matches);
+const onPointerChange = (e: MediaQueryListEvent) => (coarsePointer.value = e.matches);
+coarseQuery?.addEventListener?.("change", onPointerChange);
+onBeforeUnmount(() => coarseQuery?.removeEventListener?.("change", onPointerChange));
+const touchRows = computed(
+  () => !!props.focusToolbar && (isMobileViewport.value || coarsePointer.value),
+);
+const effectiveRowHeight = computed(() =>
+  touchRows.value ? Math.max(props.rowHeight ?? touchRowPx, touchRowPx) : props.rowHeight,
+);
 const horizontalScrollOn = computed(() => !!props.horizontalScroll || isMobileViewport.value);
 
 const showColumnToggle = computed(
@@ -421,6 +437,8 @@ const hoveredCellKey = ref<string | null>(null);
 const activeCellKey = computed(() => (staleDimmed.value ? null : hoveredCellKey.value));
 let cellActionTimer: ReturnType<typeof setTimeout> | null = null;
 function setActiveCell(key: string | null): void {
+  // Scroll events repeat the clear; restarting its timer would keep the bar up for the whole scroll.
+  if (key === null && cellActionTimer) return;
   if (cellActionTimer) {
     clearTimeout(cellActionTimer);
     cellActionTimer = null;
@@ -438,10 +456,30 @@ function setActiveCell(key: string | null): void {
 onBeforeUnmount(() => {
   if (cellActionTimer) clearTimeout(cellActionTimer);
 });
+const focusFallback = ref<string | null>(null);
+let focusRefreshQueued = false;
+function focusCtxRefresh(table: Element | null): void {
+  if (focusRefreshQueued) return;
+  focusRefreshQueued = true;
+  // Rows mount and unmount in batches under virtual scroll; one read per batch is enough.
+  queueMicrotask(() => {
+    focusRefreshQueued = false;
+    const first = table?.querySelector<HTMLElement>("tbody td[data-o2-row-first]");
+    focusFallback.value = first?.dataset.o2CellId ?? null;
+  });
+}
+provide(OTableFocusToolbarKey, {
+  enabled: computed(() => !!props.focusToolbar && !!slots["cell-hover-actions"]),
+  current: ref<string | null>(null),
+  fallback: focusFallback,
+  refresh: focusCtxRefresh,
+  positionOf: (rowId: string) => rowPositions.value.get(rowId),
+});
 provide(OTableCellActionsKey, {
   activeCellKey,
   setActiveCell,
   enabled: computed(() => !!slots["cell-hover-actions"]),
+  inRow: computed(() => !!props.cellActionsInRow),
 });
 
 // ── Cut-off cell tooltip ────────────────────────────────────────
@@ -637,7 +675,7 @@ const {
     getSubRows: props.getSubRows,
     pagination: props.pagination,
     sorting: props.sorting,
-    rowHeight: props.rowHeight,
+    rowHeight: effectiveRowHeight.value,
     filterMode: props.filterMode,
     get horizontalScroll() {
       return props.horizontalScroll;
@@ -815,6 +853,27 @@ const displayRows = computed(() => {
   return table.getRowModel().rows;
 });
 
+// The page offset keeps checkbox names continuous across pages; one map per row model, not one scan per row.
+const rowPositions = computed(() => {
+  const page = table.getState().pagination;
+  const offset =
+    props.pagination === "server"
+      ? Math.max(((props.currentPage ?? 1) - 1) * (props.pageSize ?? 0), 0)
+      : props.pagination === "client"
+        ? page.pageIndex * page.pageSize
+        : 0;
+  return new Map(displayRows.value.map((row, i) => [row.id, offset + i]));
+});
+
+// A sort or filter reorders rows without remounting cells, so the fallback tab stop is re-read after each.
+watch(
+  () => (props.focusToolbar ? displayRows.value.map((row) => row.id).join("|") : ""),
+  () => {
+    if (!props.focusToolbar) return;
+    void nextTick(() => focusCtxRefresh(scrollContainerRef.value as Element | null));
+  },
+);
+
 // ── Body sections ───────────────────────────────────────────────
 /**
  * Off under virtualisation and row reorder: a virtualised body renders a
@@ -984,7 +1043,7 @@ const {
   scrollMargin: props.scrollMargin ?? 0,
   // Keep this in sync with the --table-row-height-* tokens (dense = 38px) so the
   // virtualizer's measured height matches the actual rendered row height.
-  rowHeight: props.rowHeight ?? (props.compact ? 25 : props.dense ? 38 : 54),
+  rowHeight: () => effectiveRowHeight.value ?? (props.compact ? 25 : props.dense ? 38 : 54),
   overscan: props.overscan ?? 100,
   dynamicRowHeight: () => useDynamicRowHeight.value,
   includeExpansionRow: () => measuresExpandedRows.value,
@@ -1155,6 +1214,14 @@ const hasBoundedFill = computed(() =>
 
 provide("o2TableBoundedFill", hasBoundedFill);
 
+// The expand column scrolls with the table unless it is pinned too, so left-pinned columns start after it.
+const leftPinGutter = computed(() =>
+  expansion.isEnabled.value && props.columns.some((c) => c.pinned === "left")
+    ? TABLE_EXPAND_COL_SIZE
+    : 0,
+);
+provide("o2TableLeftGutter", leftPinGutter);
+
 // Suppress the horizontal scrollbar for fill tables that aren't intentionally
 // scrolling (sub-pixel rounding otherwise shows a 1-2px scrollbar). Keep it for
 // horizontal-scroll tables and frozen flex tables ONLY when the columns
@@ -1196,6 +1263,24 @@ function colMinSize(id: string): number {
 // invisible `__spacer__` column absorbs leftover to keep the table ≥ container
 // (actions stays flush-right; blank space lands in the spacer on shrink).
 const frozen = ref(false);
+// Flex columns that must take their share of the leftover once the container width is known.
+let pendingFlexPins: string[] = [];
+// A saved flex width comes from a past drag, so freeze once one is visible (on mount or when shown);
+// a frozen unsized flex column would sit at its base size and leave the leftover blank.
+watch(
+  flexColIds,
+  (ids, prev) => {
+    const sizing = table.getState().columnSizing;
+    const freezing = !frozen.value && ids.some((id) => id in sizing);
+    if (freezing) frozen.value = true;
+    if (!frozen.value) return;
+    const shown = freezing ? ids : ids.filter((id) => !prev?.includes(id));
+    pendingFlexPins = [...pendingFlexPins, ...shown.filter((id) => !(id in sizing))];
+    pinPendingFlexColumns();
+  },
+  { immediate: true },
+);
+watch(containerWidth, pinPendingFlexColumns);
 
 // Re-run the action + flex-fill measurements whenever the inputs change.
 // (Declared here — after `frozen`/`containerWidth` — to avoid a TDZ access.)
@@ -1353,6 +1438,26 @@ function freezeFlexColumns(): void {
   }
   columnSizing.value = sizing;
   frozen.value = true;
+}
+
+function pinPendingFlexColumns(): void {
+  if (!frozen.value) pendingFlexPins = [];
+  const sizing = table.getState().columnSizing;
+  const ids = flexColIds.value;
+  const pins = ids.filter((id) => pendingFlexPins.includes(id) && !(id in sizing));
+  if (!pins.length) return;
+  const taken = ids
+    .filter((id) => !pins.includes(id))
+    .reduce((a, id) => a + frozenFlexWidth(id), 0);
+  if (containerWidth.value <= 0) return;
+  const available = containerWidth.value - nonFlexFixedSum() - taken;
+  const fills = splitFill(available, pins);
+  // Shrinking below the base size is only worth it when the table then fits; held at the
+  // minimums it overflows anyway, so the columns keep their base size.
+  if (Object.values(fills).reduce((a, w) => a + w, 0) > available)
+    for (const id of pins) fills[id] = Math.max(fills[id], frozenFlexWidth(id));
+  columnSizing.value = { ...columnSizing.value, ...fills };
+  pendingFlexPins = [];
 }
 
 const computedTableWidth = computed<string | undefined>(() => {
@@ -1547,6 +1652,20 @@ defineExpose({
     if (rowModelWindowed.value) return [...tableData.value];
     return table.getRowModel().rows.map((r) => r.original);
   },
+  // Same filters the row model applies: a filter on a missing or non-filterable column is ignored.
+  filterRows: (rows: TData[]) => {
+    if (props.filterMode === "server") return rows;
+    const active = columnFilters.value.flatMap((f) => {
+      const column = table.getAllLeafColumns().find((c) => c.id === f.id);
+      if (!column?.getCanFilter() || !column.accessorFn) return [];
+      if (!Array.isArray(f.value) || f.value.length === 0) return [];
+      return [{ accessor: column.accessorFn, values: f.value as unknown[] }];
+    });
+    if (!active.length) return rows;
+    return rows.filter((row, index) =>
+      active.every(({ accessor, values }) => values.includes(accessor(row, index))),
+    );
+  },
 });
 </script>
 
@@ -1664,6 +1783,9 @@ defineExpose({
             ? 'overflow-visible'
             : ['overflow-y-auto', allowHorizontalScroll ? 'overflow-x-auto' : 'overflow-x-hidden'],
           props.fillHeight && !isDelegatedScroll ? 'flex-1' : '',
+          props.scrollLabel
+            ? 'focus-visible:ring-border-strong outline-none focus-visible:ring-2'
+            : '',
         ]"
         :style="{
           maxHeight: props.maxHeight
@@ -1672,6 +1794,9 @@ defineExpose({
               : props.maxHeight
             : undefined,
         }"
+        :tabindex="props.scrollLabel ? 0 : undefined"
+        :role="props.scrollLabel ? 'region' : undefined"
+        :aria-label="props.scrollLabel"
         data-test="o2-table-scroll-container"
         @scroll="handleScroll"
       >
@@ -1741,8 +1866,8 @@ defineExpose({
             ...(computedTableWidth ? { width: computedTableWidth } : {}),
             ...(minTableWidth ? { minWidth: minTableWidth } : {}),
             '--table-row-height':
-              props.rowHeight != null
-                ? `${props.rowHeight}px`
+              effectiveRowHeight != null
+                ? `${effectiveRowHeight}px`
                 : props.compact
                   ? 'var(--table-row-height-compact, 1.5625rem)'
                   : props.dense
@@ -1951,6 +2076,8 @@ defineExpose({
                 :column="caProps.column"
                 :value="caProps.value"
                 :active="caProps.active"
+                :menu="caProps.menu"
+                :close="caProps.close"
               />
             </template>
 
@@ -2076,7 +2203,11 @@ defineExpose({
         </OTableEmpty>
 
         <!-- ── Empty State ───────────────────────────────────── -->
-        <OTableEmpty v-else-if="showEmpty" :message="props.emptyMessage" :floor="!props.fillHeight">
+        <OTableEmpty
+          v-else-if="showEmpty"
+          :message="props.emptyMessage"
+          :floor="!props.fillHeight && props.emptyFloor"
+        >
           <template v-if="slots.empty" #default>
             <slot name="empty" />
           </template>

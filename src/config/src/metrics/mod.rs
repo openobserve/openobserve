@@ -13,10 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod authz;
 mod base;
+pub mod mcp_oauth;
 pub mod oncall;
 pub mod promql;
+pub mod service_signals;
 pub mod slack;
+pub mod status_page_domains;
 
 use std::collections::HashMap;
 
@@ -29,10 +33,14 @@ const HELP_SUFFIX: &str =
 
 pub fn init() {
     let registry = prometheus::default_registry();
+    authz::register(registry);
     base::register(registry);
     promql::register(registry);
+    service_signals::register(registry);
     oncall::register(registry);
     slack::register(registry);
+    status_page_domains::register(registry);
+    mcp_oauth::register(registry);
 }
 
 pub fn create_const_labels() -> HashMap<String, String> {

@@ -14,9 +14,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { createTracesSqlTexts } from "@/utils/traces/tracesSqlTexts";
 import { defineComponent, h, KeepAlive, nextTick, reactive, ref, watch } from "vue";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import Index from "@/plugins/traces/Index.vue";
+import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import {
   reportTracesChartRefreshFailed,
   startTracesChartLoad,
@@ -143,8 +145,17 @@ vi.mock("@/composables/useTraces", () => ({
     updatedLocalLogFilterField: vi.fn(),
     loadTracesParser: mockLoadTracesParser,
     tracesParser: { value: { astify: vi.fn(() => ({ where: null })) } },
+    ...sqlTexts(),
   }),
+  DEFAULT_TRACE_COLUMNS: {
+    spans: ["service_name", "operation_name", "duration", "span_status"],
+    traces: ["service_name", "operation_name", "duration", "spans", "status", "service_latency"],
+  },
 }));
+
+// The real two-text state over the mock searchObj, like the module singleton it stands for.
+let sharedSqlTexts: ReturnType<typeof createTracesSqlTexts> | null = null;
+const sqlTexts = () => (sharedSqlTexts ??= createTracesSqlTexts(searchObj as any, { value: null }));
 
 vi.mock("@/utils/streamPersist", () => ({
   saveTracesStream: vi.fn(),
@@ -182,7 +193,7 @@ vi.mock("@/composables/queryHistory/useRecentSearches", () => ({
 
 const stubs = {
   "search-bar": true,
-  "index-list": true,
+  StreamFieldPanel: true,
   "search-result": { template: "<div />", methods: { getDashboardData: () => {} } },
   "service-graph": true,
   "services-catalog": true,
@@ -282,6 +293,75 @@ describe("Traces page load states", () => {
     });
   });
 
+  describe("service graph tab by stream list state", () => {
+    const serviceGraph = { template: '<div data-test="service-graph-view" />' };
+    const mountGraphTab = () => {
+      searchObj.meta.searchMode = "service-graph";
+      setRouteQuery({ tab: "service-graph" });
+      wrapper = mount(Index, {
+        attachTo: node,
+        global: { ...globalOptions, stubs: { ...stubs, "service-graph": serviceGraph } },
+      });
+    };
+    const graphShown = () => wrapper!.find('[data-test="service-graph-view"]').exists();
+    const onboardingShown = () =>
+      wrapper!.find('[data-test="traces-no-streams-in-org-text"]').exists();
+
+    it("shows the onboarding and never mounts the graph when the org has no trace streams", async () => {
+      let settleList!: (list: unknown) => void;
+      mockGetStreams.mockReturnValue(new Promise((resolve) => (settleList = resolve)));
+      let settleParser!: () => void;
+      mockLoadTracesParser.mockReturnValue(
+        new Promise<void>((resolve) => (settleParser = resolve)),
+      );
+      mountGraphTab();
+      await flushPromises();
+      expect(mockGetStreams).toHaveBeenCalledWith("traces", false);
+      expect(graphShown()).toBe(false);
+      expect(onboardingShown()).toBe(false);
+      expect(wrapper!.find('[data-test="traces-service-graph-loading"]').exists()).toBe(true);
+
+      settleList({ list: [] });
+      await flushPromises();
+      expect(graphShown()).toBe(false);
+
+      settleParser();
+      await waitFor(() => expect(onboardingShown()).toBe(true));
+      expect(graphShown()).toBe(false);
+    });
+
+    it("shows the graph as soon as the list has streams, without waiting for the parser", async () => {
+      mockLoadTracesParser.mockReturnValue(new Promise(() => {}));
+      mountGraphTab();
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(searchObj.loadingStream).toBe(true);
+      expect(onboardingShown()).toBe(false);
+    });
+
+    it("shows the graph, not the onboarding, when the stream list fails to load", async () => {
+      mockGetStreams.mockRejectedValue(new Error("boom"));
+      mountGraphTab();
+      await waitFor(() => expect(searchObj.loadingStream).toBe(false));
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(onboardingShown()).toBe(false);
+    });
+
+    it("swaps the onboarding for the graph once the first traces stream is detected", async () => {
+      mockGetStreams.mockResolvedValue({ list: [] });
+      mountGraphTab();
+      await waitFor(() => expect(onboardingShown()).toBe(true));
+
+      mockGetStreams.mockResolvedValue(streamList);
+      wrapper!
+        .findComponent(FirstDataPanel)
+        .vm.$emit("detected", { streamType: "traces", streamName: "default", count: 1 });
+      await waitFor(() => expect(graphShown()).toBe(true));
+      expect(onboardingShown()).toBe(false);
+      expect(searchObj.data.stream.selectedStream.value).toBe("default");
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+
   describe("span/trace count while the count query runs", () => {
     const mountSearching = async () => {
       setRouteQuery({ stream: "default" });
@@ -366,12 +446,29 @@ describe("Traces page load states", () => {
         expect(searchObj.meta.resultGrid.showPagination).toBe(false);
       });
 
-      it("drops the kept error count and pager when the re-run's count fails", async () => {
+      it("keeps the last count, error count and pager when the same query's re-run count fails", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
         await settleFirstRun();
         lastCall("main")[1].complete(null);
         lastCall("count")[1].error(null, new Error("boom"));
 
+        expect(searchObj.data.queryResults.total).toBe(42);
+        expect(searchObj.data.queryResults.errorCount).toBe(1);
+        expect(searchObj.meta.resultGrid.showPagination).toBe(true);
+      });
+
+      it("drops the kept error count and pager when another query's count fails", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        await mountSearching();
+        lastCall("main")[1].complete(null);
+        lastCall("count")[1].data(null, countHits(42));
+        lastCall("count")[1].complete(null);
+        searchObj.data.editorValue = "span_status = 'ERROR'";
+        await wrapper!.vm.getQueryData();
+        lastCall("main")[1].complete(null);
+        lastCall("count")[1].error(null, new Error("boom"));
+
+        expect(searchObj.data.queryResults.total).toBeNull();
         expect(searchObj.data.queryResults.errorCount).toBeUndefined();
         expect(searchObj.meta.resultGrid.showPagination).toBe(false);
       });
@@ -753,6 +850,7 @@ describe("Traces page load states", () => {
 
       show.value = false;
       await flushPromises();
+      const listedLimit = (searchObj.data.datetime as any).queryRangeRestrictionInHour;
       schema.resolve({
         ...streamList.list[0],
         settings: { ...streamList.list[0].settings, max_query_range: 6 },
@@ -760,7 +858,8 @@ describe("Traces page load states", () => {
       await flushPromises();
 
       expect(searchObj.data.stream.selectedStreamFields).toEqual([]);
-      expect((searchObj.data.datetime as any).queryRangeRestrictionInHour).toBeUndefined();
+      // The listed limit applies before the schema loads; the left schema's own limit never lands.
+      expect((searchObj.data.datetime as any).queryRangeRestrictionInHour).toBe(listedLimit);
       // The search starts without waiting for the schema; leaving cancelled it.
       expect(callsOfType("main")).toHaveLength(1);
       expect(mockCancel).toHaveBeenCalled();
@@ -1174,13 +1273,14 @@ describe("Traces page load states", () => {
         expect(searchObj.data.resultGrid.currentPage).toBe(0);
       });
 
-      it("pages the window of the kept rows after a refresh with a new window fails", async () => {
+      it("pages the window of the kept rows after a refresh of the same period fails", async () => {
         await loadRows();
+        // The kept rows were read an hour ago; the refresh of the same relative period reads now.
+        searchObj.data.queryPayload.query.start_time -= 3_600_000_000;
+        searchObj.data.queryPayload.query.end_time -= 3_600_000_000;
         const shownQuery = { ...searchObj.data.queryPayload.query };
-        searchObj.data.datetime.type = "absolute";
-        searchObj.data.datetime.startTime = shownQuery.start_time + 86_400_000_000;
-        searchObj.data.datetime.endTime = shownQuery.end_time + 86_400_000_000;
         wrapper!.vm.getQueryData();
+        expect(lastCall("main")[0].queryReq.start_time).not.toBe(shownQuery.start_time);
         lastCall("main")[1].error(null, { content: { message: "boom", code: 500 } });
         await flushPromises();
         expect(searchObj.data.queryResults.hits).toHaveLength(2);
@@ -1191,6 +1291,49 @@ describe("Traces page load states", () => {
         const query = payload.query ?? payload;
         expect(query.start_time).toBe(shownQuery.start_time);
         expect(query.end_time).toBe(shownQuery.end_time);
+      });
+
+      it.each([
+        ["another relative period", () => (searchObj.data.datetime.relativeTimePeriod = "6d")],
+        [
+          "an absolute range",
+          () => {
+            const shown = searchObj.data.queryPayload.query;
+            Object.assign(searchObj.data.datetime, {
+              type: "absolute",
+              startTime: shown.start_time - 86_400_000_000,
+              endTime: shown.end_time,
+            });
+          },
+        ],
+      ])("drops the rows and shows the error when a run over %s fails", async (_name, pick) => {
+        await loadRows();
+        const before = wrapper!.vm.resultsViewKey();
+        pick();
+        expect(wrapper!.vm.resultsViewKey()).not.toBe(before);
+        wrapper!.vm.getQueryData();
+        lastCall("main")[1].error(null, {
+          content: { message: "Resources exhausted: Failed to allocate", code: 20008 },
+        });
+        await flushPromises();
+
+        expect(searchObj.data.queryResults.hits ?? []).toEqual([]);
+        expect(searchObj.data.errorMsg).toContain("Resources exhausted");
+        expect((searchObj.meta as any).refreshFailedAt ?? null).toBeNull();
+      });
+
+      it("keeps the rows of the same relative period while the clock moves", async () => {
+        await loadRows();
+        const before = wrapper!.vm.resultsViewKey();
+        searchObj.data.datetime.startTime += 60_000_000;
+        searchObj.data.datetime.endTime += 60_000_000;
+        expect(wrapper!.vm.resultsViewKey()).toBe(before);
+        wrapper!.vm.getQueryData();
+        lastCall("main")[1].error(null, { content: { message: "boom", code: 500 } });
+        await flushPromises();
+
+        expect(searchObj.data.queryResults.hits).toHaveLength(2);
+        expect((searchObj.meta as any).refreshFailedAt).toEqual(expect.any(Number));
       });
 
       it("clears the failed mark when a later run lands", async () => {
@@ -1238,6 +1381,29 @@ describe("Traces page load states", () => {
 
         expect(searchObj.data.errorMsg).toContain("boom");
         expect((searchObj.meta as any).refreshFailedAt ?? null).toBeNull();
+      });
+
+      it("shows the error page when the failing run asked for another scope", async () => {
+        await loadRows();
+        searchObj.meta.scope = "root";
+        searchObj.data.stream.hasParentColumn = true;
+        wrapper!.vm.getQueryData();
+        await waitFor(() => expect(callsOfType("main")).toHaveLength(2));
+        lastCall("main")[1].error(null, { content: { message: "scope failed", code: 400 } });
+        await flushPromises();
+
+        expect(searchObj.data.queryResults.hits ?? []).toEqual([]);
+        expect(searchObj.data.errorMsg).toContain("scope failed");
+        expect((searchObj.meta as any).refreshFailedAt ?? null).toBeNull();
+      });
+
+      it("counts a run with another Group by as another view", async () => {
+        await loadRows();
+        const ungrouped = wrapper!.vm.resultsViewKey();
+        searchObj.meta.groupBy = "service_name";
+        expect(wrapper!.vm.resultsViewKey()).not.toBe(ungrouped);
+        searchObj.meta.groupBy = "";
+        expect(wrapper!.vm.resultsViewKey()).toBe(ungrouped);
       });
     });
   });

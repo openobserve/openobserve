@@ -39,3 +39,4 @@ src/assets/ai-datasource-content/generated/
 # the committed config is exactly `vite.config.ts`, which this cannot match.
 vite.config.*-*.ts
 vite.config.local-*.ts
+.bundle-report

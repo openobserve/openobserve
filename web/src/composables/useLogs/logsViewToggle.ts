@@ -14,16 +14,17 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 const URL_VIEW_TOGGLES = ["logs", "visualize", "build", "drilldown"];
+export const LOGS_ONLY_VIEWS = ["patterns", "visualize"];
 
-/** The view tab a link asks for, or "logs" when the value is unknown or Patterns is locked or the stream is not logs. */
+/** A link can name any tab, so unknown or locked tabs open Search ("logs"), and so do Patterns
+ * and Timechart on a traces or metrics stream: their APIs read logs streams only. */
 export const resolveUrlViewToggle = (
   value: unknown,
   patternsAllowed: boolean,
   streamType?: unknown,
 ): string => {
   if (typeof value !== "string") return "logs";
-  if (value === "patterns") {
-    return patternsAllowed && (!streamType || streamType === "logs") ? "patterns" : "logs";
-  }
+  if (LOGS_ONLY_VIEWS.includes(value) && streamType && streamType !== "logs") return "logs";
+  if (value === "patterns") return patternsAllowed ? "patterns" : "logs";
   return URL_VIEW_TOGGLES.includes(value) ? value : "logs";
 };

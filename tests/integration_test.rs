@@ -62,7 +62,7 @@ mod tests {
     use ingestion_common::IngestionResponse;
     use openobserve::migration;
     use openobserve_api_grpc::handler::grpc::{
-        auth::check_internal_auth,
+        auth::{check_ingest_auth, check_internal_auth},
         flight::FlightServiceImpl,
         request::{ingest::Ingester, logs::LogsServer},
     };
@@ -410,12 +410,24 @@ mod tests {
             .accept_compressed(CompressionEncoding::Gzip);
 
         log::info!("starting gRPC server at {}", gaddr);
+        // As in production: the ingest RPC also accepts a feature writer's own org token.
         tonic::transport::Server::builder()
-            .layer(tonic::service::InterceptorLayer::new(check_internal_auth))
-            .add_service(search_svc)
-            .add_service(flight_svc)
-            .add_service(logs_svc)
-            .add_service(ingest_svc)
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                search_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                flight_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                logs_svc,
+                check_internal_auth,
+            ))
+            .add_service(tonic::service::interceptor::InterceptedService::new(
+                ingest_svc,
+                check_ingest_auth,
+            ))
             .serve(gaddr)
             .await
             .expect("gRPC server init failed");
@@ -576,6 +588,7 @@ mod tests {
         // search
         e2e_search().await;
         e2e_search_around().await;
+        e2e_telemetry_advisor_reads_its_own_stream().await;
 
         // users
         e2e_post_user().await;
@@ -1183,7 +1196,7 @@ mod tests {
             .unwrap();
     }
 
-    async fn seed_coverage_rows(org: &str) -> CoverageRows {
+    async fn seed_coverage_rows(org: &str, team: String) -> CoverageRows {
         let check_id = seed_synthetic_with_children(org).await;
         seed_status_page_rows(org, &check_id).await;
         let integration_id = seed_incident_rows(org).await;
@@ -1195,7 +1208,7 @@ mod tests {
             .await
             .unwrap();
         let pricing_model = seed_llm_rows(org).await;
-        let (team_id, response_id, policy_id) = seed_oncall_rows(org).await;
+        let (team_id, response_id, policy_id) = seed_oncall_rows(org, team).await;
         seed_ai_chat_rows(org).await;
         let dek = infra::table::cipher::get_dek(org).await.unwrap();
         CoverageRows {
@@ -1540,7 +1553,7 @@ mod tests {
         use infra::table::{ai_chat_sessions, ai_chat_shares, ai_chat_turns};
 
         let now = Utc::now().timestamp_micros();
-        let session = config::ider::uuid();
+        let session = config::ider::ksuid();
         ai_chat_sessions::get_or_create(org, &session, "orgdel-user", "a@x", "o2-ai", now)
             .await
             .unwrap();
@@ -1553,6 +1566,7 @@ mod tests {
             visibility: ai_chat_shares::VISIBILITY_ORG,
             expires_at: None,
             redact_tools: false,
+            hide_attachments: false,
         };
         let share = ai_chat_shares::insert(&share, now).await.unwrap();
         ai_chat_shares::revoke(org, &share.id, now).await.unwrap();
@@ -1562,7 +1576,7 @@ mod tests {
         // Deleted by their user before: one the sweep still re-purges, one past that window.
         let window = ai_chat_sessions::REPLICA_REPURGE_WINDOW_MICROS;
         for purged_at in [now, now - window - 1] {
-            let session = config::ider::uuid();
+            let session = config::ider::ksuid();
             ai_chat_sessions::get_or_create(org, &session, "orgdel-user", "a@x", "o2-ai", now)
                 .await
                 .unwrap();
@@ -1597,29 +1611,26 @@ mod tests {
         row.try_get("", "n").unwrap()
     }
 
-    async fn seed_oncall_rows(org: &str) -> (String, String, String) {
+    /// The org's on-call team, made through the create path, which drops a cached "no team".
+    async fn seed_oncall_team(org: &str) -> String {
+        let name = format!("orgdel {org}");
+        let team = infra::table::oncall_teams::create(org, &name, "UTC", None).await;
+        team.unwrap().id
+    }
+
+    async fn seed_oncall_rows(org: &str, team: String) -> (String, String, String) {
         use infra::table::entity::{
             oncall_delivery_reads, oncall_overrides, oncall_ownership_rules, oncall_policies,
             oncall_response_events, oncall_response_reports, oncall_responses,
-            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_teams,
-            oncall_unavailability, oncall_unrouted_signals, oncall_user_contacts,
+            oncall_routing_config, oncall_schedules, oncall_team_members, oncall_unavailability,
+            oncall_unrouted_signals, oncall_user_contacts,
         };
         use sea_orm::Set;
 
         let now = Utc::now().timestamp_micros();
         let id = config::ider::generate;
         let who = || "oncall@example.com".to_string();
-        let (team, response, policy) = (id(), id(), id());
-        insert_active(oncall_teams::ActiveModel {
-            id: Set(team.clone()),
-            org_id: Set(org.to_string()),
-            name: Set(format!("orgdel {team}")),
-            timezone: Set("UTC".to_string()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            ..Default::default()
-        })
-        .await;
+        let (response, policy) = (id(), id());
         insert_active(oncall_team_members::ActiveModel {
             id: Set(id()),
             team_id: Set(team.clone()),
@@ -1660,6 +1671,7 @@ mod tests {
             created_at: Set(now),
             updated_at: Set(now),
             template: Set(None),
+            saved_by_person: Set(false),
         })
         .await;
         insert_active(oncall_ownership_rules::ActiveModel {
@@ -1816,9 +1828,17 @@ mod tests {
             last_checked_at: None,
             created_at: now,
             updated_at: now,
+            cname_label: Some(infra::table::status_pages::new_cname_label()),
+            ..Default::default()
         };
+        let conn = infra::db::get_orm_client_rw().await;
+        let inserted = infra::table::status_pages::insert_domain_claim(conn, &claim, 20).await;
+        assert_eq!(
+            inserted.unwrap(),
+            infra::table::status_pages::ClaimInsert::Created
+        );
         assert!(
-            infra::table::status_pages::insert_domain_if_unclaimed(&claim)
+            infra::table::status_pages::grant_domain(conn, &claim.id, now)
                 .await
                 .unwrap()
         );
@@ -1838,6 +1858,7 @@ mod tests {
             enabled: true,
             config: json!({}),
             destinations: vec![],
+            oncall_team: None,
             created_by: "root@example.com".to_string(),
             created_at: now,
             updated_at: now,
@@ -1886,7 +1907,7 @@ mod tests {
         let now = Utc::now().timestamp_micros();
         let has_default = synthetics_probe_tokens::find_default(org).await.unwrap();
         let token = synthetics_probe_tokens::SyntheticsProbeTokenRecord {
-            id: config::ider::uuid(),
+            id: config::ider::ksuid(),
             org_id: org.to_string(),
             name: "orgdel".to_string(),
             token: synthetics_probe_tokens::generate_token(),
@@ -2452,10 +2473,6 @@ mod tests {
         assert!(status.is_success(), "{}", String::from_utf8_lossy(&body));
         let dashboard: Dashboard = json::from_slice(&body).unwrap();
         let dashboard_id = dashboard.dashboard_id().unwrap().to_string();
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .insert(dashboard_id.clone(), org.to_string());
         let folder = Folder {
             folder_id: String::new(),
             name: "orgdelReports".to_string(),
@@ -2486,15 +2503,17 @@ mod tests {
 
         let conn = infra::db::get_orm_client_rw().await;
         let twin = format!("{org}Twin");
-        let fallback = format!("{org}Fallback");
+        // Another org binds only a system row of the `_meta` org, so the fallback needs a system
+        // name.
+        let fallback = format!("{}{org}_fallback", infra::table::templates::RESERVED_PREFIX);
         let mut ids = Vec::new();
         for (owner, name) in [
-            (config::DEFAULT_ORG, twin.as_str()),
+            (config::META_ORG_ID, twin.as_str()),
             (org, twin.as_str()),
             (kept, twin.as_str()),
-            (config::DEFAULT_ORG, fallback.as_str()),
+            (config::META_ORG_ID, fallback.as_str()),
         ] {
-            let id = config::ider::uuid();
+            let id = config::ider::ksuid();
             templates::ActiveModel {
                 id: Set(id.clone()),
                 org: Set(owner.to_string()),
@@ -2552,16 +2571,13 @@ mod tests {
         let ids_of = |rows: Vec<(String, String)>| -> Vec<String> {
             rows.into_iter().map(|(id, _)| id).collect()
         };
-        let defaults = ids_of(
-            infra::table::templates::list_ids_by_org(config::DEFAULT_ORG)
+        let shared = ids_of(
+            infra::table::templates::list_ids_by_org(config::META_ORG_ID)
                 .await
                 .unwrap(),
         );
-        assert!(defaults.contains(&ids[0]), "the default twin was deleted");
-        assert!(
-            defaults.contains(&ids[3]),
-            "the default fallback was deleted"
-        );
+        assert!(shared.contains(&ids[0]), "the _meta twin was deleted");
+        assert!(shared.contains(&ids[3]), "the _meta fallback was deleted");
         assert!(
             infra::table::templates::list_ids_by_org(org)
                 .await
@@ -2593,9 +2609,9 @@ mod tests {
                 .unwrap()
         );
         for (owner, id) in [
-            (config::DEFAULT_ORG, &ids[0]),
+            (config::META_ORG_ID, &ids[0]),
             (kept, &ids[2]),
-            (config::DEFAULT_ORG, &ids[3]),
+            (config::META_ORG_ID, &ids[3]),
         ] {
             assert!(
                 infra::table::templates::delete_by_id(owner, id)
@@ -2607,12 +2623,14 @@ mod tests {
 
     /// Asserts the raw-routed rows and the caches their db-layer deletes evict.
     async fn assert_raw_routed_rows(org: &str, dashboard_id: &str, present: bool) {
-        use common::infra::config::{ALERTS_TEMPLATES, DASHBOARD_ID_TO_ORG, DESTINATIONS};
+        use common::infra::config::{ALERTS_TEMPLATES, DESTINATIONS};
 
         let dashboard = infra::table::dashboards::get_by_id(org, dashboard_id).await;
         assert_eq!(dashboard.unwrap().is_some(), present, "dashboard of {org}");
-        let mapped = DASHBOARD_ID_TO_ORG.read().await.contains_key(dashboard_id);
-        assert_eq!(mapped, present, "DASHBOARD_ID_TO_ORG for {org}");
+        let cached = db::dashboards::list_by_org(org)
+            .iter()
+            .any(|d| d.dashboard_id == dashboard_id);
+        assert_eq!(cached, present, "dashboards cache for {org}");
         for (table, column) in [
             ("reports", "org"),
             ("folders", "org"),
@@ -2766,7 +2784,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        infra::cache::file_data::disk::add_result_cache_meta(&disk_cache_keys(org)[0]).await;
         seed_enrichment_and_stats_rows(org).await;
         db::kv::set(org, "orgdel_key", Bytes::from_static(b"v"))
             .await
@@ -2888,7 +2905,6 @@ mod tests {
         let setting_key = &format!("/organization/setting/{org}");
         let enrichment = &format!("{org}/enrichment_tables/orgdel_et");
         let short_id = &short_url_id(org);
-        let query_key = &format!("{org}_logs_kvstream_123");
         let kv_key = &format!("{org}/orgdel_key");
         eventually(&format!("Task 0.17 caches of {org}"), || async move {
             let setting = db::system_settings::get_cached(
@@ -2900,10 +2916,6 @@ mod tests {
             .await;
             let offset =
                 db::compact::files::get_offset_from_cache(org, StreamType::Logs, "kvstream").await;
-            let results = infra::cache::file_data::disk::QUERY_RESULT_CACHE
-                .read()
-                .await
-                .contains_key(query_key);
             [
                 transform::QUERY_FUNCTIONS.contains_key(function),
                 ORGANIZATION_SETTING.read().await.contains_key(setting_key),
@@ -2914,7 +2926,6 @@ mod tests {
                 setting.is_some(),
                 SHORT_URLS.contains_key(short_id),
                 ENRICHMENT_TABLES.contains_key(enrichment),
-                results,
             ]
             .iter()
             .all(|held| *held == present)
@@ -2935,7 +2946,6 @@ mod tests {
         for key in disk_cache_keys(org) {
             infra::cache::file_data::disk::remove(&key).await.unwrap();
         }
-        infra::cache::file_data::disk::remove_result_cache_metas(&disk_cache_keys(org)[..1]).await;
         infra::file_list::del_stream_stats(org, StreamType::Logs, "kvstream")
             .await
             .unwrap();
@@ -3109,7 +3119,8 @@ mod tests {
             .query_one(Statement::from_string(
                 conn.get_database_backend(),
                 "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE datname = current_database() \
-                 AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM \"status_page%'",
+                 AND wait_event_type = 'Lock' AND (query LIKE 'DELETE FROM \"status_page%' \
+                 OR query LIKE 'SELECT \"status_pages\".\"id\" FROM \"status_pages\" %FOR UPDATE%')",
             ))
             .await
             .unwrap()
@@ -3206,6 +3217,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "a page of a missing org");
+        // The webhook route is enterprise only, so its org guard is called directly.
+        assert!(
+            inactive_org_response(&org).await.is_none(),
+            "an active org's webhook token is accepted"
+        );
 
         db::org_status::broadcast_deleting(&org).await.unwrap();
         let (status, _) = make_request(
@@ -3230,7 +3246,6 @@ mod tests {
             StatusCode::NOT_FOUND,
             "a page cached while its org was active"
         );
-        // The webhook route is enterprise only, so its org guard is called directly.
         let refuses = |r: Option<axum::response::Response>| r.map(|r| r.status());
         assert_eq!(
             refuses(inactive_org_response(&org).await),
@@ -3242,11 +3257,8 @@ mod tests {
             Some(StatusCode::FORBIDDEN),
             "webhook token of a missing org"
         );
+        // Clean-up only: the local coordinator can reorder these events, so nothing reads them.
         db::org_status::set_active(&org).await.unwrap();
-        assert!(
-            inactive_org_response(&org).await.is_none(),
-            "an active org's webhook token is accepted"
-        );
 
         // A probe token whose org row is gone must stop authorizing probe calls (D-11).
         let token =
@@ -3351,6 +3363,8 @@ mod tests {
         // POST /api/organizations generates ids, so the org is created by ingestion instead.
         let org = format!("orgdel{}", run_suffix());
         ingest_one(&app, &headers, &org).await;
+        // Before any alert work, which can cache "org has no team" from a read the insert outruns.
+        let team = seed_oncall_team(&org).await;
 
         // An alert outside the default folder exercises D-05 and the folders FK.
         let (status, body) = make_request(
@@ -3415,8 +3429,9 @@ mod tests {
         let orphan_path = format!("{}{orphan}", get_config().common.data_stream_dir);
         assert!(std::path::Path::new(&orphan_path).exists());
         let kept = format!("orgkeep{}", run_suffix());
-        let gone_rows = seed_coverage_rows(&org).await;
-        let kept_rows = seed_coverage_rows(&kept).await;
+        let kept_team = seed_oncall_team(&kept).await;
+        let gone_rows = seed_coverage_rows(&org, team).await;
+        let kept_rows = seed_coverage_rows(&kept, kept_team).await;
         assert_coverage(&org, &gone_rows, true).await;
         let dashboard_id = seed_raw_routed_rows(&app, &headers, &org).await;
         let shared_templates = seed_shared_templates(&org, &kept).await;
@@ -3806,9 +3821,17 @@ mod tests {
                 last_checked_at: None,
                 created_at: now,
                 updated_at: now,
+                cname_label: Some(infra::table::status_pages::new_cname_label()),
+                ..Default::default()
             };
+            let conn = infra::db::get_orm_client_rw().await;
+            let inserted = infra::table::status_pages::insert_domain_claim(conn, &claim, 20).await;
+            assert_eq!(
+                inserted.unwrap(),
+                infra::table::status_pages::ClaimInsert::Created
+            );
             assert!(
-                infra::table::status_pages::insert_domain_if_unclaimed(&claim)
+                infra::table::status_pages::grant_domain(conn, &claim.id, now)
                     .await
                     .unwrap()
             );
@@ -4006,7 +4029,10 @@ mod tests {
         for writer in writers {
             assert!(writer.await.unwrap());
         }
-        let stored = db::organization::get_org_setting(&org).await.unwrap();
+        // Each writer caches its own copy after its commit, unordered, so read the store.
+        let stored = db::organization::read_org_setting_primary(&org)
+            .await
+            .unwrap();
         assert_eq!(
             stored.cross_links.len(),
             16,
@@ -4245,11 +4271,13 @@ mod tests {
         ingest_one(&app, &headers, &org).await;
 
         unsafe { env::set_var("O2_SUPER_CLUSTER_ENABLED", "true") };
+        unsafe { env::set_var("O2_SUPER_CLUSTER_GRPC_TOKEN", "test-super-cluster-token") };
         o2_enterprise::enterprise::common::config::refresh_config().unwrap();
         let enabled = openobserve_core::org_cleanup::super_cluster_enabled();
         let refused =
             openobserve_core::org_cleanup::initiate_deletion(&org, "root@example.com").await;
         unsafe { env::remove_var("O2_SUPER_CLUSTER_ENABLED") };
+        unsafe { env::remove_var("O2_SUPER_CLUSTER_GRPC_TOKEN") };
         o2_enterprise::enterprise::common::config::refresh_config().unwrap();
 
         assert!(enabled);
@@ -5432,6 +5460,77 @@ mod tests {
         )
         .await;
         assert!(status.is_success());
+    }
+
+    // Through the real search path: unit tests never left the process or hit the default row cap.
+    async fn e2e_telemetry_advisor_reads_its_own_stream() {
+        use config::meta::telemetry_advisor::FACTS_STREAM;
+        use openobserve_core::{
+            ingestion::feature_writer::{self, FeatureWriter, GrpcTransport},
+            telemetry_advisor::read_rows,
+        };
+
+        let org = "e2e";
+        let now = chrono::Utc::now().timestamp_micros();
+        let limit = config::get_config().limit.query_default_limit;
+        let rows: Vec<serde_json::Value> = (0..limit + 200)
+            .map(|i| json!({"_timestamp": now - i, "kind": "field_refs", "run_id": "e2e", "stream_name": format!("s{i}")}))
+            .collect();
+        let token = feature_writer::token(FeatureWriter::TelemetryAdvisor, org)
+            .await
+            .unwrap();
+        let body = serde_json::to_vec(&rows).unwrap();
+        // A new token reaches the ingester's cache a moment after it is made.
+        let mut written = Err(feature_writer::WriteError::NotReady(
+            FeatureWriter::TelemetryAdvisor,
+        ));
+        for _ in 0..40 {
+            written =
+                feature_writer::write(&GrpcTransport, &token, FACTS_STREAM, body.clone()).await;
+            if written.is_ok() {
+                break;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+        }
+        written.unwrap();
+        let sql = format!("SELECT stream_name FROM \"{FACTS_STREAM}\" WHERE run_id = 'e2e'");
+        let mut read = Vec::new();
+        for _ in 0..40 {
+            read = read_rows(
+                org,
+                FACTS_STREAM,
+                sql.clone(),
+                &["run_id"],
+                now - 3_600_000_000,
+                now + 1,
+            )
+            .await
+            .expect("the Advisor reads its own stream");
+            if read.len() == rows.len() {
+                break;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+        }
+        assert_eq!(read.len(), rows.len());
+
+        let body = json!({"query": {
+            "sql": format!("SELECT count(*) AS n FROM \"{FACTS_STREAM}\" WHERE run_id = 'e2e'"),
+            "from": 0,
+            "size": 1,
+            "start_time": now - 3_600_000_000,
+            "end_time": now + 1,
+        }});
+        let (status, body) = make_request(
+            &init_test_router(),
+            Method::POST,
+            "/api/e2e/_search",
+            Some(auth_headers(setup())),
+            Some(body.to_string()),
+        )
+        .await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(status.is_success(), "{status}: {body}");
+        assert_eq!(body["hits"][0]["n"].as_u64(), Some(rows.len() as u64));
     }
 
     async fn e2e_list_users() {
@@ -8505,9 +8604,12 @@ mod tests {
             config::meta::stream::StreamType::EnrichmentTables,
             table_name
         );
-        let stream_schemas = STREAM_SCHEMAS.read().await;
-        assert!(stream_schemas.contains_key(&schema_key));
-        drop(stream_schemas);
+        // Only the schema watcher fills the versions cache, from the stored schema's event.
+        let key = &schema_key;
+        eventually("the schema versions cache", || async move {
+            STREAM_SCHEMAS.read().await.contains_key(key)
+        })
+        .await;
 
         // Verify latest schema cache was updated
         let stream_schemas_latest = STREAM_SCHEMAS_LATEST.read().await;

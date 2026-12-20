@@ -17,7 +17,7 @@
  */
 
 import store from "@/stores";
-import http, { attemptTokenRefresh } from "@/services/http";
+import http, { attemptTokenRefresh, endSession } from "@/services/http";
 
 export type PlaygroundMessageRole = "system" | "user" | "assistant" | "tool";
 
@@ -331,8 +331,9 @@ async function runLive(
 
   let response = await fetch(url, fetchOptions);
   if (response.status === 401) {
-    await attemptTokenRefresh(url);
+    const outcome = await attemptTokenRefresh(url);
     response = await fetch(url, fetchOptions);
+    if (outcome === "refused" && response.status === 401) await endSession();
   }
 
   // Everything the server can reject before the stream opens arrives as a real

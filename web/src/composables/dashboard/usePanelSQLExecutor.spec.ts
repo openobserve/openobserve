@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
-import { usePanelSQLExecutor } from "./usePanelSQLExecutor";
+import { SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS, usePanelSQLExecutor } from "./usePanelSQLExecutor";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
+import { generateTraceContext } from "@/utils/zincutils";
+import { ExportCancelledError } from "@/utils/dashboard/tableExport";
 
 // ─── module mocks ─────────────────────────────────────────────────────────────
 
@@ -499,15 +501,238 @@ describe("usePanelSQLExecutor", () => {
       // Batching of multiple distinct queries into a single multi-stream call
       // is implemented by executeMultiSQL (the _search_multi_stream path).
       const { executeMultiSQL } = usePanelSQLExecutor(ctx);
-      await executeMultiSQL(0, 300_000_000, null, "logs");
+      await executeMultiSQL(0, 300_000_000, null);
 
       // Should be exactly 1 API call for both queries
       expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
       const [payload] = fetchQueryDataWithHttpStream.mock.calls[0];
+      expect(payload.pageType).toBe("logs");
       expect(payload.queryReq.query.sql).toHaveLength(2);
       expect(payload.queryReq.query.sql[0].sql).toBe("SELECT * FROM logs");
       expect(payload.queryReq.query.sql[1].sql).toBe("SELECT * FROM metrics");
       expect(payload.queryReq.query.per_query_response).toBe(true);
+    });
+
+    it("sends one multi-stream call per stream type and maps results back to the panel query index", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM shared",
+          vrlFunctionQuery: "",
+          fields: { stream: "shared", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM shared",
+          vrlFunctionQuery: "",
+          fields: { stream: "shared", stream_type: "traces", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT count(*) FROM shared",
+          vrlFunctionQuery: "",
+          fields: { stream: "shared", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(2);
+      const [[logsPayload, logsStream], [tracesPayload, tracesStream]] =
+        fetchQueryDataWithHttpStream.mock.calls;
+      expect(logsPayload.pageType).toBe("logs");
+      expect(logsPayload.queryReq.query.sql.map((q: { sql: string }) => q.sql)).toEqual([
+        "SELECT * FROM shared",
+        "SELECT count(*) FROM shared",
+      ]);
+      expect(tracesPayload.pageType).toBe("traces");
+      expect(tracesPayload.queryReq.query.sql).toHaveLength(1);
+
+      const hits = (queryIndex: number, id: string) => ({
+        type: "search_response_hits",
+        content: { results: { query_index: queryIndex, hits: [{ id }] } },
+      });
+      tracesStream.data(tracesPayload, hits(0, "span"));
+      logsStream.data(logsPayload, hits(0, "log"));
+      logsStream.data(logsPayload, hits(1, "count"));
+
+      expect(state.data).toEqual([[{ id: "log" }], [{ id: "span" }], [{ id: "count" }]]);
+
+      logsStream.data(logsPayload, { type: "end" });
+      expect(state.loading).toBe(true);
+      tracesStream.data(tracesPayload, { type: "end" });
+      expect(state.loading).toBe(false);
+    });
+
+    it("keeps the panel loading when one stream type fails while another still streams", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM a",
+          vrlFunctionQuery: "",
+          fields: { stream: "a", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM b",
+          vrlFunctionQuery: "",
+          fields: { stream: "b", stream_type: "traces", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = vi.fn(() => {
+        state.loading = false;
+      });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const [[logsPayload, logsStream], [tracesPayload, tracesStream]] =
+        fetchQueryDataWithHttpStream.mock.calls;
+      logsStream.error(logsPayload, { content: { message: "boom" } });
+      expect(ctx.handleSearchError).toHaveBeenCalledTimes(1);
+      expect(state.loading).toBe(true);
+
+      await tracesStream.complete(tracesPayload, {});
+      expect(state.loading).toBe(false);
+      expect(ctx.saveCurrentStateToCache).not.toHaveBeenCalled();
+    });
+
+    it("keeps the failed stream's error and skips the cache when another stream type then completes", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM a",
+          vrlFunctionQuery: "",
+          fields: { stream: "a", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM b",
+          vrlFunctionQuery: "",
+          fields: { stream: "b", stream_type: "traces", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = vi.fn(() => {
+        state.loading = false;
+        state.errorDetail = { message: "traces failed", code: "500" };
+      });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const [[logsPayload, logsStream], [tracesPayload, tracesStream]] =
+        fetchQueryDataWithHttpStream.mock.calls;
+      tracesStream.error(tracesPayload, { content: { message: "traces failed" } });
+      logsStream.data(logsPayload, {
+        type: "search_response_hits",
+        content: { results: { query_index: 0, hits: [{ id: "log" }] } },
+      });
+      logsStream.data(logsPayload, {
+        type: "search_response",
+        content: { results: { query_index: 0, hits: [{ id: "log" }] } },
+      });
+      await logsStream.complete(logsPayload, {});
+
+      expect(state.data[0]).toEqual([{ id: "log" }]);
+      expect(state.errorDetail).toEqual({ message: "traces failed", code: "500" });
+      expect(state.loading).toBe(false);
+      expect(ctx.saveCurrentStateToCache).not.toHaveBeenCalled();
+    });
+
+    it("runs a query without a stream type against the first query's stream type", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM a",
+          vrlFunctionQuery: "",
+          fields: { stream: "a", stream_type: "traces", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM b",
+          vrlFunctionQuery: "",
+          fields: { stream: "b", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+      const [payload] = fetchQueryDataWithHttpStream.mock.calls[0];
+      expect(payload.pageType).toBe("traces");
+      expect(payload.queryReq.query.sql).toHaveLength(2);
+    });
+
+    it("defaults to logs when no query names a stream type", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM a",
+          vrlFunctionQuery: "",
+          fields: { stream: "a", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM b",
+          vrlFunctionQuery: "",
+          fields: { stream: "b", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      const { executeMultiSQL, executeSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+      expect(fetchQueryDataWithHttpStream.mock.calls[0][0].pageType).toBe("logs");
+
+      fetchQueryDataWithHttpStream.mockClear();
+      await executeSQL(0, 300_000_000, null);
+      const pageTypes = fetchQueryDataWithHttpStream.mock.calls.map(
+        ([payload]: [{ pageType: string }]) => payload.pageType,
+      );
+      expect(pageTypes).toEqual(["logs", "logs"]);
+    });
+
+    it("keeps ascending multi-query chunks in order, reading the latest partition's order_by", async () => {
+      const panelSchema = makePanelSchema([
+        {
+          query: "SELECT * FROM logs",
+          vrlFunctionQuery: "",
+          fields: { stream: "logs", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+        {
+          query: "SELECT * FROM metrics",
+          vrlFunctionQuery: "",
+          fields: { stream: "metrics", stream_type: "logs", x: [{ alias: "ts" }] },
+          config: { time_shift: [] },
+        },
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(100_000_000, 300_000_000, null);
+      const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
+      const partition = (start: number, end: number) => ({
+        type: "search_response_metadata",
+        content: {
+          results: {
+            query_index: 0,
+            order_by: "asc",
+            time_offset: { start_time: start, end_time: end },
+          },
+        },
+      });
+      const hits = (id: number) => ({
+        type: "search_response_hits",
+        content: { results: { query_index: 0, hits: [{ id }] } },
+      });
+
+      stream.data(payload, partition(100_000_000, 200_000_000));
+      stream.data(payload, hits(1));
+      stream.data(payload, partition(200_000_000, 300_000_000));
+      stream.data(payload, hits(2));
+
+      expect(state.data[0]).toEqual([{ id: 1 }, { id: 2 }]);
     });
 
     it("shows the multi-query stream's averaged progress on the panel", async () => {
@@ -528,7 +753,7 @@ describe("usePanelSQLExecutor", () => {
 
       const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
       const { executeMultiSQL } = usePanelSQLExecutor(ctx);
-      await executeMultiSQL(0, 300_000_000, null, "logs");
+      await executeMultiSQL(0, 300_000_000, null);
 
       const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
       stream.data(payload, { type: "event_progress", content: { percent: 35 } });
@@ -689,7 +914,7 @@ describe("usePanelSQLExecutor", () => {
       {
         name: "multi-query",
         queries: [query("SELECT * FROM logs"), query("SELECT * FROM metrics")],
-        run: (ex: any) => ex.executeMultiSQL(0, 300_000_000, null, "logs"),
+        run: (ex: any) => ex.executeMultiSQL(0, 300_000_000, null),
       },
     ];
 
@@ -746,7 +971,7 @@ describe("usePanelSQLExecutor", () => {
         const executor = usePanelSQLExecutor(ctx);
         const run = () =>
           multi
-            ? executor.executeMultiSQL(0, 300_000_000, null, "logs")
+            ? executor.executeMultiSQL(0, 300_000_000, null)
             : executor.executeSQL(0, 300_000_000, null);
 
         const runA = run();
@@ -803,7 +1028,7 @@ describe("usePanelSQLExecutor", () => {
         const executor = usePanelSQLExecutor(ctx);
         const run = () =>
           multi
-            ? executor.executeMultiSQL(0, 300_000_000, null, "logs")
+            ? executor.executeMultiSQL(0, 300_000_000, null)
             : executor.executeSQL(0, 300_000_000, null);
         ctx.searchResponse.value = { hits: [{ value: "prefetched" }] };
         const runA = run();
@@ -825,14 +1050,74 @@ describe("usePanelSQLExecutor", () => {
         panelSchema: makePanelSchema(cases[1].queries),
       });
       const { executeMultiSQL } = usePanelSQLExecutor(ctx);
-      await executeMultiSQL(0, 300_000_000, null, "logs");
+      await executeMultiSQL(0, 300_000_000, null);
       ctx.searchResponse.value = { hits: [{ value: "cached" }] };
-      await executeMultiSQL(0, 300_000_000, null, "logs");
+      await executeMultiSQL(0, 300_000_000, null);
 
       const [[stalePayload, stale]] = fetchQueryDataWithHttpStream.mock.calls;
       streamHits(stalePayload, stale);
 
       expect(state.data.flat().map((h: any) => h.value)).toEqual(["cached"]);
+    });
+  });
+
+  describe("host map row limit", () => {
+    const query = (sql: string, time_shift: { offSet: string }[] = []) => ({
+      query: sql,
+      vrlFunctionQuery: "",
+      fields: { stream: "logs", stream_type: "logs", x: [{ alias: "host" }] },
+      config: { time_shift },
+    });
+    const sizesFor = async (
+      type: string,
+      queries: ReturnType<typeof query>[],
+      zoConfig: Record<string, unknown> = {},
+    ) => {
+      const panelSchema = makePanelSchema(queries);
+      Object.assign(panelSchema.value, { type });
+      const { ctx, store, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      Object.assign(store.state.zoConfig, zoConfig);
+      const executor = usePanelSQLExecutor(ctx);
+      await (queries.length > 1
+        ? executor.executeMultiSQL(0, 300_000_000, null)
+        : executor.executeSQL(0, 300_000_000, null));
+      return fetchQueryDataWithHttpStream.mock.calls.map(
+        ([payload]: [{ queryReq: { query: { size: number } } }]) => payload.queryReq.query.size,
+      );
+    };
+
+    it("asks one row past the cell cap so the server default limit cannot cut it first", async () => {
+      expect(await sizesFor("hostmap", [query("SELECT host FROM logs")])).toEqual([5001]);
+    });
+
+    it("follows max_dashboard_hostmap_cells", async () => {
+      const sizes = await sizesFor("hostmap", [query("SELECT host FROM logs")], {
+        max_dashboard_hostmap_cells: 8000,
+      });
+      expect(sizes).toEqual([8001]);
+    });
+
+    it("never asks for fewer rows than the server's default limit", async () => {
+      const sizes = await sizesFor("hostmap", [query("SELECT host FROM logs")], {
+        query_default_limit: 10000,
+      });
+      expect(sizes).toEqual([10000]);
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs")], { query_default_limit: 1000 }),
+      ).toEqual([5001]);
+    });
+
+    it("applies on the time-shift and multi-query paths", async () => {
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs", [{ offSet: "1d" }])]),
+      ).toEqual([5001]);
+      expect(
+        await sizesFor("hostmap", [query("SELECT host FROM logs"), query("SELECT host FROM m")]),
+      ).toEqual([5001]);
+    });
+
+    it("leaves other panel types on the server default", async () => {
+      expect(await sizesFor("bar", [query("SELECT host FROM logs")])).toEqual([-1]);
     });
   });
 
@@ -1134,7 +1419,7 @@ describe("usePanelSQLExecutor", () => {
       });
       const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
       const { executeMultiSQL } = usePanelSQLExecutor(ctx);
-      await executeMultiSQL(0, 300_000_000, null, "logs");
+      await executeMultiSQL(0, 300_000_000, null);
 
       // One isolated histogram fetch per query, each targeting its own grid cell.
       const histCalls = fetchQueryDataWithHttpStream.mock.calls.filter(
@@ -1216,6 +1501,567 @@ describe("usePanelSQLExecutor", () => {
       handlers.error(payload, { type: "error", content: { code: 500, message: "boom" } });
 
       expect(state.sparklineWarning).toBe("");
+    });
+  });
+
+  describe("fetchExportRows", () => {
+    type Row = { id: number };
+    type StreamHandlers = {
+      data: (payload: unknown, response: unknown) => void;
+      error: (payload: unknown, error: unknown) => void;
+      complete: (payload: unknown, response: unknown) => void;
+    };
+    const rowsOf = (count: number, offset = 0): Row[] =>
+      Array.from({ length: count }, (_, i) => ({ id: offset + i }));
+    const queryMeta = {
+      query: "SELECT * FROM logs",
+      startTime: 1000,
+      endTime: 2000,
+      panelQueryIndex: 0,
+    };
+
+    const streamChunks = (chunks: Row[][], results: Record<string, unknown> = {}) =>
+      vi.fn((payload: unknown, handlers: StreamHandlers) => {
+        handlers.data(payload, {
+          type: "search_response_metadata",
+          content: {
+            results: {
+              order_by: "desc",
+              time_offset: { start_time: 1500, end_time: 2000 },
+              ...results,
+            },
+          },
+        });
+        for (const hits of chunks) {
+          handlers.data(payload, { type: "search_response_hits", content: { results: { hits } } });
+        }
+        handlers.complete(payload, {});
+      });
+
+    it("re-runs the executed query with the explicit size and returns every row", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(2500), rowsOf(2500, 2500)]);
+      const { ctx, state } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta], [rowsOf(1000)], 100000, null);
+
+      const payload = fetchQueryDataWithHttpStream.mock.calls[0][0] as {
+        queryReq: { query: Record<string, unknown> };
+        meta: Record<string, unknown>;
+      };
+      expect(payload.queryReq.query).toMatchObject({
+        sql: "SELECT * FROM logs",
+        start_time: 1000,
+        end_time: 2000,
+        size: 100001,
+      });
+      expect(payload.meta).toMatchObject({
+        dashboard_name: "My Dashboard",
+        folder_name: "My Folder",
+        run_id: "run-1",
+        tab_id: "tab-1",
+        tab_name: "Tab 1",
+      });
+      expect(result.data[0]).toHaveLength(5000);
+      expect(result.capped).toBe(false);
+      expect(state.data).toEqual([]);
+    });
+
+    it("exports each query with its own stream type", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(1)]);
+      const panelSchema = makePanelSchema([
+        { query: "SELECT * FROM shared", fields: { stream_type: "logs" }, config: {} },
+        { query: "SELECT * FROM shared", fields: { stream_type: "traces" }, config: {} },
+      ]);
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream, panelSchema });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      await fetchExportRows(
+        [queryMeta, { ...queryMeta, panelQueryIndex: 1 }],
+        [rowsOf(1), rowsOf(1)],
+        100,
+        null,
+      );
+
+      const pageTypes = fetchQueryDataWithHttpStream.mock.calls.map(
+        ([payload]) => (payload as { pageType: string }).pageType,
+      );
+      expect(pageTypes).toEqual(["logs", "traces"]);
+    });
+
+    it("keeps streamed aggregation rows when the last chunk is empty", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(3), []], { streaming_aggs: true });
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta], [[]], 100, null);
+
+      expect(result.data[0]).toHaveLength(3);
+    });
+
+    it("asks one row past the bound and reports capped only when it arrives", async () => {
+      const exactly = streamChunks([rowsOf(50)]);
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream: exactly });
+      const exact = await usePanelSQLExecutor(ctx).fetchExportRows(
+        [queryMeta],
+        [rowsOf(10)],
+        50,
+        null,
+      );
+
+      const payload = exactly.mock.calls[0][0] as { queryReq: { query: { size: number } } };
+      expect(payload.queryReq.query.size).toBe(51);
+      expect(exact.capped).toBe(false);
+      expect(exact.data[0]).toHaveLength(50);
+
+      const more = streamChunks([rowsOf(51)]);
+      const { ctx: moreCtx } = makeCtx({ fetchQueryDataWithHttpStream: more });
+      const over = await usePanelSQLExecutor(moreCtx).fetchExportRows([queryMeta], [[]], 50, null);
+
+      expect(over.capped).toBe(true);
+      expect(over.data[0]).toHaveLength(50);
+      expect(over.rowLimit).toBe(50);
+    });
+
+    it("raises the bound to the rows the panel already holds", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(8)]);
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta], [rowsOf(8)], 5, null);
+
+      const payload = fetchQueryDataWithHttpStream.mock.calls[0][0] as {
+        queryReq: { query: { size: number } };
+      };
+      expect(payload.queryReq.query.size).toBe(9);
+      expect(result.rowLimit).toBe(8);
+      expect(result.data[0]).toHaveLength(8);
+      expect(result.capped).toBe(false);
+    });
+
+    it("reports which queries kept their on-screen rows for lack of a stored request", async () => {
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream: streamChunks([rowsOf(1)]) });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta, undefined], [[], rowsOf(3)], 100, null);
+
+      expect(result.heldIndexes).toEqual([1]);
+      expect(result.data[1]).toHaveLength(3);
+    });
+
+    it("stops a cancelled export's stall timer so it never fires a late server cancel", async () => {
+      vi.useFakeTimers();
+      try {
+        const cancelExportStreams = vi.fn();
+        const { ctx } = makeCtx({ fetchQueryDataWithHttpStream: vi.fn(), cancelExportStreams });
+        const { fetchExportRows, cancelExports } = usePanelSQLExecutor(ctx);
+
+        const pending = fetchExportRows([queryMeta], [[]], 100, null);
+        const outcome = expect(pending).rejects.toBeInstanceOf(ExportCancelledError);
+        cancelExports();
+        await outcome;
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS * 1000 + 60_000);
+
+        expect(cancelExportStreams).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("rejects when the stream errors", async () => {
+      const fetchQueryDataWithHttpStream = vi.fn((payload: unknown, handlers: StreamHandlers) =>
+        handlers.error(payload, { content: { message: "boom" } }),
+      );
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      await expect(fetchExportRows([queryMeta], [[]], 100, null)).rejects.toEqual({
+        message: "boom",
+      });
+    });
+
+    it("settles a cancelled export instead of leaving it pending", async () => {
+      const cancelExportStreams = vi.fn();
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream: vi.fn(), cancelExportStreams });
+      const { fetchExportRows, cancelExports } = usePanelSQLExecutor(ctx);
+
+      const pending = fetchExportRows([queryMeta], [[]], 100, null);
+
+      expect(cancelExports()).toEqual(["mock-trace-sql"]);
+      await expect(pending).rejects.toBeInstanceOf(ExportCancelledError);
+      expect(cancelExportStreams).toHaveBeenCalledWith(["mock-trace-sql"]);
+      expect(cancelExports()).toEqual([]);
+    });
+
+    it("does not stream hidden queries and judges the cap on shown ones only", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(5)]);
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows(
+        [queryMeta, { ...queryMeta, panelQueryIndex: 1 }],
+        [rowsOf(9), rowsOf(2)],
+        4,
+        [1],
+      );
+
+      expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+      const payload = fetchQueryDataWithHttpStream.mock.calls[0][0] as {
+        meta: { currentQueryIndex: number };
+      };
+      expect(payload.meta.currentQueryIndex).toBe(1);
+      expect(result.data[0]).toEqual([]);
+      expect(result.capped).toBe(true);
+
+      const hiddenOnly = await fetchExportRows(
+        [queryMeta, undefined],
+        [rowsOf(9), rowsOf(2)],
+        5,
+        [1],
+      );
+      expect(hiddenOnly.capped).toBe(false);
+    });
+
+    it("stops the sibling streams when one export query fails", async () => {
+      vi.mocked(generateTraceContext)
+        .mockReturnValueOnce({ traceId: "trace-a", traceparent: "tp" })
+        .mockReturnValueOnce({ traceId: "trace-b", traceparent: "tp" });
+      const handlersByCall: StreamHandlers[] = [];
+      const fetchQueryDataWithHttpStream = vi.fn((_payload: unknown, handlers: StreamHandlers) => {
+        handlersByCall.push(handlers);
+      });
+      const cancelExportStreams = vi.fn();
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream, cancelExportStreams });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      vi.useFakeTimers();
+      try {
+        const pending = fetchExportRows([queryMeta, queryMeta], [[], []], 100, null);
+        handlersByCall[0].error({}, { content: { message: "boom" } });
+
+        await expect(pending).rejects.toEqual({ message: "boom" });
+        expect(vi.getTimerCount()).toBe(0);
+        await vi.advanceTimersByTimeAsync(SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS * 1000 + 60_000);
+
+        expect(cancelExportStreams).toHaveBeenCalledTimes(1);
+        expect(cancelExportStreams).toHaveBeenCalledWith(["trace-b"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("leaves a concurrent download running when another download's query fails", async () => {
+      vi.mocked(generateTraceContext)
+        .mockReturnValueOnce({ traceId: "first", traceparent: "tp" })
+        .mockReturnValueOnce({ traceId: "second", traceparent: "tp" });
+      const handlersByCall: StreamHandlers[] = [];
+      const fetchQueryDataWithHttpStream = vi.fn((_payload: unknown, handlers: StreamHandlers) => {
+        handlersByCall.push(handlers);
+      });
+      const cancelExportStreams = vi.fn();
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream, cancelExportStreams });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const first = fetchExportRows([queryMeta], [[]], 100, null);
+      const second = fetchExportRows([queryMeta], [[]], 100, null);
+      handlersByCall[0].error({}, { content: { message: "boom" } });
+      await expect(first).rejects.toEqual({ message: "boom" });
+
+      handlersByCall[1].data(
+        {},
+        { type: "search_response_hits", content: { results: { hits: rowsOf(2) } } },
+      );
+      handlersByCall[1].complete({}, {});
+      await expect(second).resolves.toMatchObject({ data: [rowsOf(2)] });
+      expect(cancelExportStreams).not.toHaveBeenCalled();
+    });
+
+    it("marks the re-fetch partial when the server reports is_partial", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(3)], { is_partial: true });
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta], [[]], 100, null);
+
+      expect(result.partial).toBe(true);
+      expect(result.capped).toBe(false);
+    });
+
+    it("does not call a VRL function error partial data", async () => {
+      const fetchQueryDataWithHttpStream = streamChunks([rowsOf(3)], {
+        is_partial: true,
+        function_error: ["vrl failed"],
+      });
+      const { ctx, panelSchema } = makeCtx({ fetchQueryDataWithHttpStream });
+      panelSchema.value.queries[0].vrlFunctionQuery = ".x = 1";
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows([queryMeta], [[]], 100, null);
+
+      expect(result.partial).toBe(false);
+    });
+
+    it("gives up a stream silent past the server query timeout and stops it on the server", async () => {
+      vi.useFakeTimers();
+      try {
+        const cancelExportStreams = vi.fn();
+        let touch: () => void = () => {};
+        const fetchQueryDataWithHttpStream = vi.fn(
+          (_payload: unknown, handlers: { onActivity: () => void }) => {
+            touch = handlers.onActivity;
+          },
+        );
+        const { ctx, store } = makeCtx({ fetchQueryDataWithHttpStream, cancelExportStreams });
+        (store.state.zoConfig as Record<string, unknown>).query_timeout = 60;
+        const { fetchExportRows } = usePanelSQLExecutor(ctx);
+        const limitMs = 60_000 + 30_000;
+
+        const pending = fetchExportRows([queryMeta], [[]], 100, null);
+        const outcome = expect(pending).rejects.toThrow("timed out");
+        await vi.advanceTimersByTimeAsync(limitMs - 1);
+        touch();
+        await vi.advanceTimersByTimeAsync(limitMs - 1);
+        expect(cancelExportStreams).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+
+        await outcome;
+        expect(cancelExportStreams).toHaveBeenCalledWith(["mock-trace-sql"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("falls back to the server's default query timeout when the config has none", async () => {
+      vi.useFakeTimers();
+      try {
+        const cancelExportStreams = vi.fn();
+        const { ctx } = makeCtx({ fetchQueryDataWithHttpStream: vi.fn(), cancelExportStreams });
+        const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+        const pending = fetchExportRows([queryMeta], [[]], 100, null);
+        const outcome = expect(pending).rejects.toThrow("timed out");
+        await vi.advanceTimersByTimeAsync(SERVER_QUERY_TIMEOUT_DEFAULT_SECONDS * 1000);
+        expect(cancelExportStreams).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        await outcome;
+        expect(cancelExportStreams).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("a stream cut short before [[DONE]]", () => {
+    const query = (sql: string, streamType = "logs", time_shift: { offSet: string }[] = []) => ({
+      query: sql,
+      vrlFunctionQuery: "",
+      fields: { stream: "logs", stream_type: streamType, x: [{ alias: "ts" }] },
+      config: { time_shift },
+    });
+    const end = (partial: boolean) => ({ type: "end", traceId: "mock-trace-sql", partial });
+
+    it.each([
+      { partial: true, saves: 0 },
+      { partial: false, saves: 1 },
+    ])("single query with the real close handler: partial=$partial", async ({ partial, saves }) => {
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx();
+      const saveCurrentStateToCache = vi.fn();
+      const handlers = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache,
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      });
+      Object.assign(ctx, {
+        handleSearchResponse: handlers.handleSearchResponse,
+        handleSearchClose: handlers.handleSearchClose,
+        handleSearchError: handlers.handleSearchError,
+        handleSearchReset: handlers.handleSearchReset,
+      });
+      const { executeSQL } = usePanelSQLExecutor(ctx);
+      await executeSQL(0, 300_000_000, null);
+
+      const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
+      stream.data(payload, { type: "event_progress", content: { percent: 40 } });
+      stream.complete(payload, end(partial));
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(partial);
+      expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+    });
+
+    it.each([
+      { partial: true, saves: 0 },
+      { partial: false, saves: 1 },
+    ])("time-shift query: partial=$partial", async ({ partial, saves }) => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM logs", "logs", [{ offSet: "1d" }]),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
+        panelSchema,
+      });
+      const { executeSQL } = usePanelSQLExecutor(ctx);
+      await executeSQL(0, 300_000_000, null);
+      saveCurrentStateToCache.mockClear();
+
+      const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
+      stream.data(payload, { type: "event_progress", content: { percent: 40 } });
+      await stream.complete(payload, end(partial));
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(partial);
+      expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+    });
+
+    it.each([
+      { name: "the first request cut, the last complete", cut: [true, false], saves: 0 },
+      { name: "the first complete, the last cut", cut: [false, true], saves: 0 },
+      { name: "both complete", cut: [false, false], saves: 1 },
+    ])("multi-query per stream type: $name", async ({ cut, saves }) => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "logs"),
+        query("SELECT * FROM b", "traces"),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
+        panelSchema,
+      });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const streams = fetchQueryDataWithHttpStream.mock.calls;
+      expect(streams).toHaveLength(2);
+      await streams[0][1].complete(streams[0][0], end(cut[0]));
+      expect(state.loading).toBe(true);
+      expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+      await streams[1][1].complete(streams[1][0], end(cut[1]));
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(cut.includes(true));
+      expect(saveCurrentStateToCache).toHaveBeenCalledTimes(saves);
+    });
+
+    it("multi-query per stream type: the last stream erroring keeps the earlier cut stream partial", async () => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "logs"),
+        query("SELECT * FROM b", "traces"),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = vi.fn(() => {
+        state.loading = false;
+        state.isPartialData = false;
+      });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const streams = fetchQueryDataWithHttpStream.mock.calls;
+      await streams[0][1].complete(streams[0][0], end(true));
+      streams[1][1].error(streams[1][0], { content: { message: "boom" } });
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
+    });
+
+    it("multi-query per stream type: a failed stream no longer holds the combined progress back", async () => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "logs"),
+        query("SELECT * FROM b", "traces"),
+        query("SELECT * FROM c", "metrics"),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache: vi.fn(),
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      }).handleSearchError;
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const streams = fetchQueryDataWithHttpStream.mock.calls;
+      const progress = (percent: number) => ({ type: "event_progress", content: { percent } });
+      streams[0][1].data(streams[0][0], progress(30));
+      streams[1][1].data(streams[1][0], progress(60));
+      streams[2][1].data(streams[2][0], progress(0));
+      streams[0][1].error(streams[0][0], { content: { message: "boom" } });
+
+      expect(state.loadingProgressPercentage).toBe((100 + 60 + 0) / 3);
+      expect(state.loading).toBe(true);
+      expect(state.isPartialData).toBe(true);
+    });
+
+    it("multi-query per stream type: the real error handler's reset is undone after the last group errors", async () => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "logs"),
+        query("SELECT * FROM b", "traces"),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache: vi.fn(),
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      }).handleSearchError;
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const streams = fetchQueryDataWithHttpStream.mock.calls;
+      await streams[0][1].complete(streams[0][0], end(true));
+      streams[1][1].error(streams[1][0], { content: { message: "boom" } });
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
+    });
+
+    it("runs a query whose stream type is empty against the first query's stream type", async () => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "traces"),
+        query("SELECT * FROM b", ""),
+      ]);
+      const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      expect(fetchQueryDataWithHttpStream).toHaveBeenCalledTimes(1);
+      expect(fetchQueryDataWithHttpStream.mock.calls[0][0].pageType).toBe("traces");
+    });
+
+    it("multi-query in one request: a cut stream leaves the panel partial and uncached", async () => {
+      const panelSchema = makePanelSchema([query("SELECT * FROM a"), query("SELECT * FROM b")]);
+      const { ctx, state, fetchQueryDataWithHttpStream, saveCurrentStateToCache } = makeCtx({
+        panelSchema,
+      });
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const [[payload, stream]] = fetchQueryDataWithHttpStream.mock.calls;
+      await stream.complete(payload, end(true));
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
+      expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+    });
+
+    it("export: a cut stream marks the exported result partial", async () => {
+      const fetchQueryDataWithHttpStream = vi.fn(
+        (payload: unknown, handlers: { complete: (p: unknown, e: unknown) => void }) =>
+          handlers.complete(payload, end(true)),
+      );
+      const { ctx } = makeCtx({ fetchQueryDataWithHttpStream });
+      const { fetchExportRows } = usePanelSQLExecutor(ctx);
+
+      const result = await fetchExportRows(
+        [{ query: "SELECT * FROM logs", startTime: 1000, endTime: 2000, panelQueryIndex: 0 }],
+        [[]],
+        100,
+        null,
+      );
+
+      expect(result.partial).toBe(true);
     });
   });
 });

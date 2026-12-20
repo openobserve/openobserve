@@ -18,6 +18,7 @@ use std::{fmt::Display, ops::Range, str::FromStr, sync::Arc};
 use arrow::buffer::BooleanBuffer;
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use hashbrown::HashMap;
+use parquet::file::metadata::KeyValue;
 use proto::cluster_rpc;
 use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
 use utoipa::ToSchema;
@@ -413,13 +414,14 @@ impl MemorySize for RemoteStreamParams {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FileSelection {
     /// Row ids matched by the tantivy index, as a per-row bitmap of length
-    /// `num_rows` (one bit per parquet row).
-    Rows(Arc<BooleanBuffer>),
+    /// `num_rows`. `exact` is false when the index skipped conditions, so the rows are a superset.
+    Rows {
+        rows: Arc<BooleanBuffer>,
+        exact: bool,
+    },
     /// Sorted, non-overlapping physical row ranges selected by a compact
     /// secondary index. This avoids materializing one bitmap bit per row.
     RowRanges(Arc<Vec<Range<usize>>>),
-    /// Sampled row group ids in `PARQUET_MAX_ROW_GROUP_SIZE`-row units, not physical row groups.
-    RowGroups(Arc<Vec<u32>>),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -430,7 +432,6 @@ pub struct FileKey {
     pub meta: FileMeta,
     pub deleted: bool,
     pub selection: Option<FileSelection>,
-    pub row_group_size: Option<u32>,
 }
 
 impl FileKey {
@@ -442,7 +443,6 @@ impl FileKey {
             meta,
             deleted,
             selection: None,
-            row_group_size: None,
         }
     }
 
@@ -454,13 +454,20 @@ impl FileKey {
             meta: FileMeta::default(),
             deleted: false,
             selection: None,
-            row_group_size: None,
         }
     }
 
-    pub fn with_selection(&mut self, selection: FileSelection, row_group_size: Option<u32>) {
+    pub fn with_selection(&mut self, selection: FileSelection) {
         self.selection = Some(selection);
-        self.row_group_size = row_group_size;
+    }
+
+    /// The index decided this file's rows exactly, so DataFusion need not apply
+    /// the index condition again.
+    pub fn index_exact(&self) -> bool {
+        matches!(
+            self.selection,
+            Some(FileSelection::Rows { exact: true, .. })
+        )
     }
 }
 
@@ -491,8 +498,8 @@ impl MemorySize for FileMeta {
     }
 }
 
-impl From<&[parquet::file::metadata::KeyValue]> for FileMeta {
-    fn from(values: &[parquet::file::metadata::KeyValue]) -> Self {
+impl From<&[KeyValue]> for FileMeta {
+    fn from(values: &[KeyValue]) -> Self {
         let mut meta = FileMeta::default();
         for kv in values {
             match kv.key.as_str() {
@@ -803,7 +810,6 @@ impl From<&cluster_rpc::FileKey> for FileKey {
             meta: FileMeta::from(req.meta.as_ref().unwrap()),
             deleted: req.deleted,
             selection: None,
-            row_group_size: None,
         }
     }
 }
@@ -1011,8 +1017,6 @@ pub struct UpdateStreamSettings {
     #[serde(default)]
     pub extended_retention_days: UpdateSettingsWrapper<TimeRange>,
     #[serde(default)]
-    pub index_original_data: Option<bool>,
-    #[serde(default)]
     pub index_all_values: Option<bool>,
     #[serde(default)]
     pub pattern_associations: UpdateSettingsWrapper<PatternAssociation>,
@@ -1200,8 +1204,6 @@ pub struct StreamSettings {
     )]
     pub partition_time_level: StreamPartitionTimeLevel,
     #[serde(default)]
-    pub index_original_data: bool,
-    #[serde(default)]
     pub index_all_values: bool,
     #[serde(default)]
     pub enable_distinct_fields: bool,
@@ -1239,7 +1241,6 @@ impl Default for StreamSettings {
             index_updated_at: 0,
             index_fields_updated_at: Default::default(),
             extended_retention_days: Vec::new(),
-            index_original_data: false,
             index_all_values: false,
             enable_distinct_fields: true,
             enable_log_patterns_extraction: false,
@@ -1262,7 +1263,7 @@ impl StreamSettings {
         if self.is_llm_stream {
             columns.push(crate::O2_INGEST_TS_COL_NAME.to_string());
         }
-        if self.store_original_data || self.index_original_data {
+        if self.store_original_data {
             columns.push(crate::ID_COL_NAME.to_string());
             columns.push(crate::ORIGINAL_DATA_COL_NAME.to_string());
         }
@@ -1311,7 +1312,6 @@ impl Serialize for StreamSettings {
             state.skip_field("index_fields_updated_at")?;
         }
         state.serialize_field("extended_retention_days", &self.extended_retention_days)?;
-        state.serialize_field("index_original_data", &self.index_original_data)?;
         state.serialize_field("index_all_values", &self.index_all_values)?;
         state.serialize_field("enable_distinct_fields", &self.enable_distinct_fields)?;
         state.serialize_field(
@@ -1483,11 +1483,6 @@ impl From<&str> for StreamSettings {
             }
         }
 
-        let index_original_data = settings
-            .get("index_original_data")
-            .and_then(Value::as_bool)
-            .unwrap_or_default();
-
         let index_all_values = settings
             .get("index_all_values")
             .and_then(Value::as_bool)
@@ -1538,7 +1533,6 @@ impl From<&str> for StreamSettings {
             index_updated_at,
             index_fields_updated_at,
             extended_retention_days,
-            index_original_data,
             index_all_values,
             enable_distinct_fields,
             enable_log_patterns_extraction,
@@ -1790,26 +1784,52 @@ where
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::DataType as ArrowDT;
+
     use super::*;
 
     #[test]
     fn test_uds_internal_columns() {
         let mut settings = StreamSettings::default();
         let columns = settings.uds_internal_columns();
-        assert!(columns.contains(&crate::TIMESTAMP_COL_NAME.to_string()));
-        assert!(!columns.contains(&crate::O2_INGEST_TS_COL_NAME.to_string()));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::TIMESTAMP_COL_NAME)
+        );
+        assert!(
+            !columns
+                .iter()
+                .any(|i: &String| i == crate::O2_INGEST_TS_COL_NAME)
+        );
         assert!(columns.contains(&get_config().common.column_all));
-        assert!(!columns.contains(&crate::ID_COL_NAME.to_string()));
-        assert!(!columns.contains(&crate::ALL_VALUES_COL_NAME.to_string()));
+        assert!(!columns.iter().any(|i: &String| i == crate::ID_COL_NAME));
+        assert!(
+            !columns
+                .iter()
+                .any(|i: &String| i == crate::ALL_VALUES_COL_NAME)
+        );
 
         settings.is_llm_stream = true;
         settings.store_original_data = true;
         settings.index_all_values = true;
         let columns = settings.uds_internal_columns();
-        assert!(columns.contains(&crate::O2_INGEST_TS_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ID_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ALL_VALUES_COL_NAME.to_string()));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::O2_INGEST_TS_COL_NAME)
+        );
+        assert!(columns.iter().any(|i: &String| i == crate::ID_COL_NAME));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::ORIGINAL_DATA_COL_NAME)
+        );
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::ALL_VALUES_COL_NAME)
+        );
 
         for column in settings.uds_internal_columns() {
             assert!(crate::is_uds_internal_column(&column));
@@ -2064,7 +2084,6 @@ mod tests {
 
     #[test]
     fn test_data_type_into_arrow() {
-        use arrow_schema::DataType as ArrowDT;
         assert_eq!(ArrowDT::from(DataType::Utf8), ArrowDT::Utf8);
         assert_eq!(ArrowDT::from(DataType::LargeUtf8), ArrowDT::LargeUtf8);
         assert_eq!(ArrowDT::from(DataType::Int64), ArrowDT::Int64);
@@ -2352,21 +2371,25 @@ mod tests {
     fn test_file_key_with_selection() {
         let mut key = FileKey::from_file_name("files/k.parquet");
         assert!(key.selection.is_none());
-        let selection = FileSelection::Rows(Arc::new(BooleanBuffer::from_iter(
+        let rows = Arc::new(BooleanBuffer::from_iter(
             (0..16u32).map(|i| [1u32, 5, 9].contains(&i)),
-        )));
-        key.with_selection(selection, Some(1024));
+        ));
+        key.with_selection(FileSelection::Rows {
+            rows: rows.clone(),
+            exact: false,
+        });
         assert!(key.selection.is_some());
-        assert_eq!(key.row_group_size, Some(1024));
+        assert!(!key.index_exact());
+        key.with_selection(FileSelection::Rows { rows, exact: true });
+        assert!(key.index_exact());
     }
 
     #[test]
     fn test_file_key_with_row_range_selection() {
         let mut key = FileKey::from_file_name("files/k.parquet");
         let selection = FileSelection::RowRanges(Arc::new(vec![1..4, 8..12]));
-        key.with_selection(selection.clone(), Some(1024));
+        key.with_selection(selection.clone());
         assert_eq!(key.selection, Some(selection));
-        assert_eq!(key.row_group_size, Some(1024));
     }
 
     #[test]
@@ -2723,7 +2746,6 @@ mod tests {
     #[test]
     fn test_kv_metadata_to_file_meta_leaves_bloom_ver_zero() {
         // Parquet KV metadata never carries bloom_ver — it must default to 0.
-        use parquet::file::metadata::KeyValue;
         let kvs = vec![
             KeyValue::new("min_ts".to_string(), "10".to_string()),
             KeyValue::new("max_ts".to_string(), "20".to_string()),

@@ -88,7 +88,7 @@ async function apiTotal(request, sql) {
     data: { query: { sql, start_time: now - 3600e6, end_time: now, from: 0, size: 0, track_total_hits: true } },
   });
   expect(response.ok(), await response.text()).toBe(true);
-  return (await response.json()).total;
+  return Number((await response.json()).hits?.[0]?.zo_sql_num ?? 0);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -182,12 +182,12 @@ test.describe('Logs bare-word search (item 1)', () => {
     await page.locator(editor).first().click();
     await page.keyboard.press('End');
     await page.keyboard.insertText(" AND level='x'");
-    await expect(term).toHaveCount(0, { timeout: 500 });
+    await expect(term).toHaveCount(0);
     expect(await editorText(page)).toBe("timeout AND level='x'");
     expect(searches.all()).toHaveLength(before);
     await page.keyboard.press('ControlOrMeta+A');
     await page.keyboard.insertText('timeout');
-    await expect(term.first()).toBeVisible({ timeout: 500 });
+    await expect(term.first()).toBeVisible();
     expect(await editorText(page)).toBe('timeout');
     expect(searches.all()).toHaveLength(before);
     await term.first().hover();

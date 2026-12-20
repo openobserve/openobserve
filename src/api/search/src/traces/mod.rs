@@ -42,7 +42,7 @@ pub use openobserve_core::traces::{
     agent_signals::{compare_agent_versions, get_agent_signals},
     service_graph,
 };
-use openobserve_core::{auth::UserEmail, traces};
+use openobserve_core::{auth::UserEmail, authz::unavailable::AuthzUnavailable, traces};
 use tracing::{Instrument, Span};
 
 use crate::{
@@ -91,7 +91,32 @@ pub(crate) async fn check_stream_permissions(
     }
 }
 
-/// Requires search permission on every stream `sql` reads, not only the path stream.
+/// [`check_stream_permissions`] as a typed answer, for callers that filter instead of respond.
+pub(crate) async fn try_stream_permitted(
+    org_id: &str,
+    stream_name: &str,
+    user_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    #[cfg(feature = "enterprise")]
+    {
+        return openobserve_core::authz::try_check_stream_permissions(
+            stream_name,
+            org_id,
+            user_id,
+            &StreamType::Traces,
+            openobserve_core::authz::StreamPermissionResourceType::Search,
+        )
+        .await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, stream_name, user_id);
+        Ok(true)
+    }
+}
+
+/// Requires search permission on every stream and cipher key `sql` reads, not only the path stream.
 pub(crate) async fn check_sql_permissions(
     org_id: &str,
     user_id: &str,
@@ -100,7 +125,7 @@ pub(crate) async fn check_sql_permissions(
 ) -> Option<Response> {
     #[cfg(feature = "enterprise")]
     {
-        return crate::search::check_sql_stream_permissions(
+        if let Some(res) = crate::search::check_sql_stream_permissions(
             sql,
             org_id,
             user_id,
@@ -108,7 +133,11 @@ pub(crate) async fn check_sql_permissions(
             openobserve_core::authz::StreamPermissionResourceType::Search,
             trace_id,
         )
-        .await;
+        .await
+        {
+            return Some(res);
+        }
+        return openobserve_core::authz::check_cipher_key_permissions(org_id, user_id, sql).await;
     }
 
     #[cfg(not(feature = "enterprise"))]
@@ -173,14 +202,6 @@ pub async fn traces_write(
         return otlp_rejection_response(req_type, status, e.to_string());
     }
 
-    let org_id = if let Some(Some(v)) = headers
-        .get(&cfg.grpc.org_header_key)
-        .map(|header| header.to_str().ok())
-    {
-        v.to_string()
-    } else {
-        org_id
-    };
     let in_stream_name = headers
         .get(&cfg.grpc.stream_header_key)
         .and_then(|header| header.to_str().ok());
@@ -250,7 +271,7 @@ pub async fn traces_write(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List recent traces with summaries (trace_id, span count, service names, duration). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent traces with summaries (trace_id, span count, service names, duration). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
@@ -266,25 +287,24 @@ pub async fn get_latest_traces(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -309,6 +329,7 @@ pub async fn get_latest_traces(
         stream_name,
         user_id.to_string(),
         trace_id.clone(),
+        plan.options.cache,
     );
     let result = match list::run(&context, &plan).instrument(http_span).await {
         Ok(result) => result,
@@ -383,24 +404,24 @@ pub async fn get_latest_traces_stream(
     #[cfg(feature = "enterprise")]
     {
         // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
+        if let Err(e) = search_service::gate::check_org_search_allowed(&org_id) {
             return MetaHttpResponse::too_many_requests(e.to_string());
         }
     }
 
-    let (http_span, trace_id) = if cfg.common.should_create_span() {
-        let uuid_v7_trace_id = config::ider::generate_trace_id();
-        let span = tracing::info_span!(
+    let http_span = if cfg.common.should_create_span() {
+        tracing::info_span!(
             "/api/{org_id}/{stream_name}/traces/latest_stream",
             org_id = org_id.clone(),
             stream_name = stream_name.clone(),
-            trace_id = uuid_v7_trace_id.clone()
-        );
-        (span, uuid_v7_trace_id)
+            trace_id = tracing::field::Empty
+        )
     } else {
-        let trace_id = get_or_create_trace_id(&headers, &Span::none());
-        (Span::none(), trace_id)
+        Span::none()
     };
+    // Adopted after the span exists so the span is parented to the caller's trace.
+    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    http_span.record("trace_id", trace_id.as_str());
     let user_id = &user_email.user_id;
 
     if let Some(response) = check_stream_permissions(&org_id, &stream_name, user_id).await {
@@ -420,7 +441,13 @@ pub async fn get_latest_traces_stream(
         Ok(plan) => plan,
         Err(response) => return response,
     };
-    let context = list::TraceSearchContext::new(org_id, stream_name, user_id.to_string(), trace_id);
+    let context = list::TraceSearchContext::new(
+        org_id,
+        stream_name,
+        user_id.to_string(),
+        trace_id,
+        plan.options.cache,
+    );
     list::stream_response(context, plan, http_span)
 }
 
@@ -489,7 +516,7 @@ mod tests {
                 call.contains(sql),
                 "{handler} must authorize the SQL it runs"
             );
-            if let Some(search) = body.find("cache::search(") {
+            if let Some(search) = body.find("search_service::search(") {
                 assert!(check < search, "{handler} must authorize before searching");
             }
         }
@@ -500,10 +527,19 @@ mod tests {
         content_type: &str,
         body: &'static [u8],
     ) -> (http::StatusCode, HeaderMap, json::Value) {
-        let mut headers = HeaderMap::new();
+        call_traces_write_to("default", HeaderMap::new(), content_type, body).await
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    async fn call_traces_write_to(
+        org_id: &str,
+        mut headers: HeaderMap,
+        content_type: &str,
+        body: &'static [u8],
+    ) -> (http::StatusCode, HeaderMap, json::Value) {
         headers.insert(http::header::CONTENT_TYPE, content_type.parse().unwrap());
         let resp = traces_write(
-            Path("default".to_string()),
+            Path(org_id.to_string()),
             Headers(UserEmail {
                 user_id: "a@a.com".to_string(),
             }),
@@ -543,5 +579,31 @@ mod tests {
         assert_eq!(body["code"], 3);
         let message = body["message"].as_str().unwrap();
         assert!(message.contains(CONTENT_TYPE_JSON) && message.contains(CONTENT_TYPE_PROTO));
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[tokio::test]
+    async fn test_traces_write_ignores_the_organization_header() {
+        use common::{infra::config::ORG_STATUS_CACHE, meta::organization::OrgStatus};
+
+        let (path_org, header_org) = ("traces_path_org_3711", "traces_header_org_3711");
+        // A blocked path org is refused before any write, which shows which org the request used.
+        ORG_STATUS_CACHE.insert(path_org.to_string(), OrgStatus::Blocked);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            http::HeaderName::try_from(get_config().grpc.org_header_key.as_str()).unwrap(),
+            header_org.parse().unwrap(),
+        );
+        let (status, _, body) = call_traces_write_to(
+            path_org,
+            headers,
+            CONTENT_TYPE_JSON,
+            br#"{"resourceSpans":[]}"#,
+        )
+        .await;
+        ORG_STATUS_CACHE.remove(path_org);
+        assert_eq!(status, http::StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        let message = body["message"].as_str().unwrap();
+        assert!(message.contains(path_org) && !message.contains(header_org));
     }
 }

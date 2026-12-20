@@ -49,6 +49,12 @@ import type { RunReason } from "@/composables/useLogs/useAutoRun";
 import { resetTransient } from "@/utils/logs/transientSearchKeys";
 import { refreshFreeTextSchemas } from "@/composables/useLogs/freeTextSearch";
 import { decodeFtScan } from "@/utils/logs/freeTextScan";
+import {
+  parseDrillDownBaseline,
+  parseDrillDownCustom,
+  parseDrillDownPreset,
+  parseDrillDownSelection,
+} from "@/utils/logs/drillDownUrl";
 import { featureState } from "@/utils/featureGate";
 import {
   decodeColumns,
@@ -58,6 +64,14 @@ import {
   writeLogsUrl,
 } from "@/composables/useLogs/useLogsUrl";
 import { columnsFromUrl } from "@/composables/useLogs/useLogPermalink";
+
+const safeDecode = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
 
 const useLogs = (t: TranslateFn) => {
   const store = useStore();
@@ -83,7 +97,7 @@ const useLogs = (t: TranslateFn) => {
     prefetchSelectedStreamFields,
   } = useStreamFields();
 
-  const { showErrorNotification } = useNotifications();
+  const { showErrorNotification, showWarningNotification } = useNotifications();
   const { getStreams, getStream } = useStreams(t);
 
   const router = useRouter();
@@ -208,8 +222,10 @@ const useLogs = (t: TranslateFn) => {
     clearInterval(store.state.refreshIntervalID);
     if (!(searchObj.meta.refreshInterval > 0)) return;
     const refreshIntervalID = setInterval(() => {
+      // Drill down is built from the logs search, so its ticks re-run that search too.
       if (
-        searchObj.meta.logsVisualizeToggle === "logs" &&
+        (searchObj.meta.logsVisualizeToggle === "logs" ||
+          searchObj.meta.logsVisualizeToggle === "drilldown") &&
         searchObj.data.stream.selectedStream.length > 0
       ) {
         useLogsAutoRun().engine.tick();
@@ -437,33 +453,34 @@ const useLogs = (t: TranslateFn) => {
       return;
     }
 
-    const date = {
-      startTime: Number(queryParams.from),
-      endTime: Number(queryParams.to),
-      relativeTimePeriod: queryParams.period || null,
-      type: queryParams.period ? "relative" : "absolute",
-    };
+    // A link that names only a stream (Command K) keeps the range in force instead of a NaN one.
+    if (queryParams.period || (queryParams.from && queryParams.to)) {
+      const date = {
+        startTime: Number(queryParams.from),
+        endTime: Number(queryParams.to),
+        relativeTimePeriod: queryParams.period || null,
+        type: queryParams.period ? "relative" : "absolute",
+      };
 
-    if (date.type === "relative") {
-      queryParams.period = date.relativeTimePeriod;
-    } else {
-      queryParams.from = date.startTime;
-      queryParams.to = date.endTime;
-    }
-
-    if (date) {
+      if (date.type === "relative") {
+        queryParams.period = date.relativeTimePeriod;
+      } else {
+        queryParams.from = date.startTime;
+        queryParams.to = date.endTime;
+      }
       searchObj.data.datetime = date;
     }
 
     if (queryParams.query) {
-      searchObj.meta.sqlMode = queryParams.sql_mode == "true" ? true : false;
+      // A `+` in the link's base64 reaches us as a space once the URL is decoded.
+      const decodedQuery = b64DecodeUnicode(String(queryParams.query).replace(/ /g, "+")) ?? "";
+      // SQL mode with no SQL would send an empty statement.
+      searchObj.meta.sqlMode = queryParams.sql_mode == "true" && decodedQuery !== "";
       // Added nextTick() for a purpose, don't remove.
       // If value of sqlMode is changed, watcher gets called which resets the editor and query value
       // The editor value and query value assigned below, is overrided by the watcher
       await nextTick();
-      // b64DecodeUnicode is string|undefined only on its decode-error path; the
-      // guard above ensures a valid encoded query, so decode yields a string.
-      const decodedQuery = b64DecodeUnicode(queryParams.query)!;
+      if (!decodedQuery) showWarningNotification(t("search.invalidQueryInLink"));
       searchObj.data.editorValue = decodedQuery;
       searchObj.data.query = decodedQuery;
       // The Monaco query editor is lazy-loaded and, while it mounts, fires its
@@ -555,6 +572,18 @@ const useLogs = (t: TranslateFn) => {
         queryParams.stream_type,
       );
     }
+
+    searchObj.meta.drillDownDimensions =
+      queryParams.drilldown_dims !== undefined
+        ? String(queryParams.drilldown_dims ?? "")
+            .split(",")
+            .filter(Boolean)
+            .map(safeDecode)
+        : null;
+    searchObj.meta.drillDownSelection = parseDrillDownSelection(queryParams.drilldown_sel);
+    searchObj.meta.drillDownPreset = parseDrillDownPreset(queryParams.drilldown_preset);
+    searchObj.meta.drillDownCustomSelection = parseDrillDownCustom(queryParams.drilldown_custom);
+    searchObj.meta.drillDownBaselineMode = parseDrillDownBaseline(queryParams.drilldown_baseline);
 
     //here we restore the fn editor state from the url query params
     if (queryParams.fn_editor) {

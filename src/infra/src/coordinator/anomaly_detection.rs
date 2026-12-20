@@ -21,6 +21,15 @@ pub fn key(org_id: &str, anomaly_id: &str) -> String {
     format!("{ANOMALY_CONFIG_WATCH_PREFIX}{org_id}/{anomaly_id}")
 }
 
+/// Parses a [`key`] back into `(org_id, anomaly_id)`.
+pub fn parse_key(key: &str) -> Option<(&str, &str)> {
+    let (org_id, anomaly_id) = key
+        .strip_prefix(ANOMALY_CONFIG_WATCH_PREFIX)?
+        .split_once('/')?;
+    let valid = !org_id.is_empty() && !anomaly_id.is_empty() && !anomaly_id.contains('/');
+    valid.then_some((org_id, anomaly_id))
+}
+
 /// An anomaly detection config was created or changed.
 pub async fn emit_put_event(org_id: &str, anomaly_id: &str) -> Result<(), Error> {
     super::emit_put(&key(org_id, anomaly_id)).await
@@ -39,5 +48,19 @@ mod tests {
     fn key_stays_apart_from_write_intents() {
         assert_eq!(key("acme", "a1"), "/anomaly_detection/config/acme/a1");
         assert!(!key("acme", "a1").starts_with("/anomaly_detection/write_intent/"));
+    }
+
+    #[test]
+    fn parse_key_inverts_key_and_rejects_malformed_keys() {
+        assert_eq!(parse_key(&key("acme", "a1")), Some(("acme", "a1")));
+        for malformed in [
+            "/anomaly_detection/config/acme",
+            "/anomaly_detection/config/acme/",
+            "/anomaly_detection/config//a1",
+            "/anomaly_detection/config/acme/a1/extra",
+            "/anomaly_detection/write_intent/acme/a1",
+        ] {
+            assert_eq!(parse_key(malformed), None, "{malformed}");
+        }
     }
 }

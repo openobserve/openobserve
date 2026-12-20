@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use config::{meta::inverted_index::UNKNOWN_NAME, tantivy::tokenizer::o2_token_length_limits};
+use config::meta::inverted_index::UNKNOWN_NAME;
 use datafusion::{
     arrow::datatypes::DataType,
     config::ConfigOptions,
@@ -148,24 +148,8 @@ pub(super) fn create_str_match_expr(
     case_sensitive: bool,
 ) -> Result<Arc<dyn PhysicalExpr>, anyhow::Error> {
     let index = schema.index_of(name).unwrap();
-    let field = schema.field(index);
-    let col = Arc::new(Column::new(name, index));
-
-    // if the field is Utf8View, we need to cast it to Utf8 for str_match udf
-    let left: Arc<dyn PhysicalExpr> = if *field.data_type() == DataType::Utf8View {
-        Arc::new(CastExpr::new(col, DataType::Utf8, None))
-    } else {
-        col
-    };
-
-    // if the field is Utf8View, we need to cast it to Utf8 for str_match udf
-    let data_type = if *field.data_type() == DataType::Utf8View {
-        DataType::Utf8
-    } else {
-        field.data_type().clone()
-    };
-
-    let right = get_scalar_value(value, &data_type)?;
+    let left = Arc::new(Column::new(name, index));
+    let right = get_scalar_value(value, schema.field(index).data_type())?;
     let udf = if case_sensitive {
         Arc::new(str_match::STR_MATCH_UDF.clone())
     } else {
@@ -181,21 +165,18 @@ pub(super) fn create_str_match_expr(
     Ok(udf_expr)
 }
 
-/// Returns `x` of a `%x%` LIKE pattern when `x` holds no LIKE wildcard or escape.
-pub(crate) fn like_substring(pattern: &str) -> Option<&str> {
-    let term = pattern.strip_prefix('%')?.strip_suffix('%')?;
-    (!term.is_empty() && !term.contains(['%', '_', '\\'])).then_some(term)
-}
-
-/// Returns `x` of a `%x%` LIKE pattern when `x` is one alphanumeric token the tokenizer indexes.
-pub(crate) fn like_contains_term(pattern: &str) -> Option<&str> {
-    let term = like_substring(pattern)?;
-    let (min_len, max_len) = o2_token_length_limits();
-    (is_alphanumeric(term) && (min_len..max_len).contains(&term.len())).then_some(term)
-}
-
-pub(super) fn is_alphanumeric(s: &str) -> bool {
-    s.chars().all(|c| c.is_ascii_alphanumeric())
+/// Builds a `%term%` LIKE pattern matching `term` literally: `%`, `_` and `\` are escaped.
+pub(crate) fn like_contains_pattern(term: &str) -> String {
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for c in term.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
 }
 
 fn _is_blank_or_alphanumeric(s: &str) -> bool {
@@ -205,43 +186,36 @@ fn _is_blank_or_alphanumeric(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use config::meta::inverted_index::like_substring;
+
     use super::*;
 
     #[test]
-    fn test_is_alphanumeric() {
-        assert!(is_alphanumeric("123"));
-        assert!(is_alphanumeric("123abc"));
-        assert!(!is_alphanumeric("123 abc"));
-        assert!(!is_alphanumeric("123 abc 123"));
+    fn test_like_contains_pattern_escapes_wildcards() {
+        assert_eq!(like_contains_pattern("plain"), "%plain%");
+        assert_eq!(like_contains_pattern("100% done"), r"%100\% done%");
+        assert_eq!(like_contains_pattern("task_1"), r"%task\_1%");
+        assert_eq!(like_contains_pattern(r"a\b"), r"%a\\b%");
+        assert_eq!(like_substring(&like_contains_pattern("a_b")), None);
     }
 
     #[test]
-    fn test_like_substring() {
-        assert_eq!(like_substring("%auth-gw%"), Some("auth-gw"));
-        assert_eq!(like_substring("%a%"), Some("a"));
-        assert_eq!(like_substring("%a b/é%"), Some("a b/é"));
-        assert_eq!(like_substring("%%"), None);
-        assert_eq!(like_substring("%"), None);
-        assert_eq!(like_substring("auth%"), None);
-        assert_eq!(like_substring("%auth"), None);
-        assert_eq!(like_substring("%au_th%"), None);
-        assert_eq!(like_substring("%au%th%"), None);
-        assert_eq!(like_substring(r"%au\%th%"), None);
-    }
-
-    #[test]
-    fn test_like_contains_term() {
-        assert_eq!(like_contains_term("%error%"), Some("error"));
-        assert_eq!(like_contains_term("%Err42%"), Some("Err42"));
+    fn test_like_contains_pattern_matches_only_literal_rows() {
+        use datafusion::arrow::{
+            array::{BooleanArray, Scalar, StringArray},
+            compute::kernels::comparison::ilike,
+        };
+        let rows = StringArray::from(vec![
+            "Progress 100% done for task_7",
+            "Progress 100x done for taskA7",
+            "progress 100% DONE for TASK_7 x",
+        ]);
+        let pattern = StringArray::from(vec![like_contains_pattern("100% done for task_")]);
+        let got: BooleanArray = ilike(&rows, &Scalar::new(pattern)).unwrap();
         assert_eq!(
-            like_contains_term(&format!("%{}%", "a".repeat(63))).map(str::len),
-            Some(63)
+            (0..got.len()).map(|i| got.value(i)).collect::<Vec<_>>(),
+            vec![true, false, true]
         );
-        assert_eq!(like_contains_term(&format!("%{}%", "a".repeat(64))), None);
-        assert_eq!(like_contains_term("%e%"), None);
-        assert_eq!(like_contains_term("error"), None);
-        assert_eq!(like_contains_term("%err or%"), None);
-        assert_eq!(like_contains_term("%erré%"), None);
     }
 
     #[test]
@@ -254,8 +228,6 @@ mod tests {
 
     #[test]
     fn test_disjunction_single() {
-        use datafusion::{physical_expr::expressions::Literal, scalar::ScalarValue};
-
         let expr = Arc::new(Literal::new(ScalarValue::Boolean(Some(true))));
         let result = disjunction(vec![expr.clone()]);
         assert_eq!(result.as_ref() as *const _, expr.as_ref() as *const _);
@@ -270,8 +242,6 @@ mod tests {
 
     #[test]
     fn test_balanced_binary_is_logarithmic_and_ordered() {
-        use datafusion::physical_expr::expressions::Literal;
-
         let exprs = (0..1000)
             .map(|i| Arc::new(Literal::new(ScalarValue::Int64(Some(i)))) as Arc<dyn PhysicalExpr>)
             .collect::<Vec<_>>();
@@ -296,8 +266,6 @@ mod tests {
 
     #[test]
     fn test_conjunction_empty_is_true() {
-        use datafusion::physical_expr::expressions::Literal;
-
         let result = conjunction(vec![]);
         let lit = result.downcast_ref::<Literal>().unwrap();
         assert_eq!(*lit.value(), ScalarValue::Boolean(Some(true)));

@@ -16,7 +16,7 @@
 use std::ops::ControlFlow;
 
 use config::{
-    HISTOGRAM_BREAKDOWN_FIELDS,
+    HISTOGRAM_BREAKDOWN_FIELDS, TIMESTAMP_COL_NAME,
     meta::stream::StreamType,
     utils::{
         sql::is_eligible_for_histogram,
@@ -24,16 +24,12 @@ use config::{
     },
 };
 use infra::errors::{Error, ErrorCodes};
-use sqlparser::{
-    ast::{
-        Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, SetExpr,
-        Statement, Value, visit_expressions, visit_expressions_mut,
-    },
-    dialect::PostgreSqlDialect,
-    parser::Parser,
+use sqlparser::ast::{
+    Expr, Function, FunctionArg, FunctionArgExpr, FunctionArguments, ObjectName, SetExpr,
+    Statement, Value, visit_expressions, visit_expressions_mut,
 };
 
-use super::visitor::histogram_interval::generate_histogram_interval;
+use super::{parse_statement, visitor::histogram_interval::generate_histogram_interval};
 
 /// Sets the bucket `histogram()` interval from the request, so execution buckets like partitions.
 pub fn handle_histogram(
@@ -46,19 +42,24 @@ pub fn handle_histogram(
     }
     // The interval belongs to the first call, the one `HistogramIntervalVisitor` reads it from.
     let mut bucket_args = None;
-    let _ = rewrite_statements(origin_sql, |statement| {
-        let mut changed = false;
-        let _ = visit_expressions_mut(statement, |expr| {
-            if let Expr::Function(func) = expr
-                && is_histogram_function(&func.name)
-                && bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
-            {
-                changed |= set_histogram_interval(func, q_time_range, histogram_interval);
-            }
-            ControlFlow::<()>::Continue(())
-        });
-        Ok(changed)
+    let Ok(mut statement) = parse_statement(origin_sql) else {
+        return;
+    };
+
+    let mut changed = false;
+    let _ = visit_expressions_mut(&mut statement, |expr| {
+        if let Expr::Function(func) = expr
+            && is_histogram_function(&func.name)
+            && bucket_args.get_or_insert_with(|| func.args.clone()) == &func.args
+        {
+            changed |= set_histogram_interval(func, q_time_range, histogram_interval);
+        }
+        ControlFlow::<()>::Continue(())
     });
+
+    if changed {
+        *origin_sql = statement.to_string();
+    }
 }
 
 /// Replaces named zones by their offset at the request end, so partitions and deltas agree.
@@ -72,24 +73,29 @@ pub fn pin_histogram_timezone(
         pin_request_timezone(timezone, reference_time);
         return Ok(());
     }
-    rewrite_statements(sql, |statement| {
-        pin_request_timezone(timezone, reference_time);
-        let mut changed = false;
-        let result = visit_expressions_mut(statement, |expr| {
-            match pin_histogram_call(expr, timezone.as_deref(), reference_time) {
-                Ok(updated) => changed |= updated,
-                Err(error) => return ControlFlow::Break(error),
-            }
-            ControlFlow::Continue(())
-        });
-        match result {
-            ControlFlow::Break(error) => Err(error),
-            ControlFlow::Continue(()) => Ok(changed),
+    let mut statement = parse_statement(sql)?;
+    pin_request_timezone(timezone, reference_time);
+
+    let mut changed = false;
+    let result = visit_expressions_mut(&mut statement, |expr| {
+        match pin_histogram_call(expr, timezone.as_deref(), reference_time) {
+            Ok(updated) => changed |= updated,
+            Err(error) => return ControlFlow::Break(error),
         }
-    })
+        ControlFlow::Continue(())
+    });
+    if let ControlFlow::Break(error) = result {
+        return Err(error);
+    }
+
+    if changed {
+        *sql = statement.to_string();
+    }
+    Ok(())
 }
 
-/// Returns the shared histogram offset at the supplied instant, or None when offsets differ.
+/// Returns the shared histogram offset at the supplied instant, or None when offsets differ or a
+/// call buckets anything but `_timestamp`, whose grid partitions and the result cache split on.
 pub fn histogram_offset(
     statement: &Statement,
     timezone: Option<&str>,
@@ -104,7 +110,9 @@ pub fn histogram_offset(
             let offset = histogram_timezone(&list.args, timezone)
                 .and_then(|timezone| timezone_offset_micros(timezone.as_deref(), reference_time));
             match offset {
-                Ok(offset) => offsets.push(offset),
+                Ok(offset) => {
+                    offsets.push(is_timestamp_column(list.args.first()).then_some(offset))
+                }
                 Err(error) => return ControlFlow::Break(error),
             }
         }
@@ -113,11 +121,12 @@ pub fn histogram_offset(
     if let ControlFlow::Break(error) = result {
         return Err(error);
     }
-    let first = offsets.first().copied().unwrap_or_default();
+    let first = offsets.first().copied().unwrap_or(Some(0));
     Ok(offsets
         .iter()
         .all(|offset| *offset == first)
-        .then_some(first))
+        .then_some(first)
+        .flatten())
 }
 
 /// Cheap pre-check shared by every caller that would otherwise parse the SQL for `histogram()`.
@@ -135,11 +144,10 @@ pub fn is_histogram_function(name: &ObjectName) -> bool {
 pub fn convert_to_histogram_query(
     original_query: &str,
     stream_names: &[String],
-    is_multi_stream_search: bool,
     breakdown_field: Option<&str>,
 ) -> Result<String, Error> {
-    let is_eligible = is_eligible_for_histogram(original_query, is_multi_stream_search)
-        .map_err(|e| Error::Message(e.to_string()))?;
+    let is_eligible =
+        is_eligible_for_histogram(original_query).map_err(|e| Error::Message(e.to_string()))?;
     if !is_eligible {
         let error = Error::ErrorCode(ErrorCodes::SearchHistogramNotAvailable(
             "Histogram unavailable for CTEs, DISTINCT, UNION, JOIN and LIMIT queries.".to_string(),
@@ -147,28 +155,22 @@ pub fn convert_to_histogram_query(
         return Err(error);
     }
 
-    // Parse the original query
-    let statements = Parser::parse_sql(&PostgreSqlDialect {}, original_query)
-        .map_err(|e| anyhow::anyhow!("Failed to parse SQL query: {}", e))?;
+    let statement = parse_statement(original_query)?;
 
-    let histogram_query = if is_multi_stream_search {
-        multi_stream_histogram_query(&statements, stream_names)?
-    } else {
-        single_stream_histogram_query(&statements, stream_names, breakdown_field)?
+    // The generated call keeps the interval the query names, so `Sql::new` still reads it.
+    let bucket = match histogram_interval_arg(&statement) {
+        Some(interval) => format!("histogram(_timestamp, {interval})"),
+        None => "histogram(_timestamp)".to_string(),
     };
-
-    Ok(histogram_query)
+    single_stream_histogram_query(&statement, stream_names, breakdown_field, &bucket)
 }
 
 fn single_stream_histogram_query(
-    statements: &[Statement],
+    statement: &Statement,
     stream_names: &[String],
     breakdown_field: Option<&str>,
+    bucket: &str,
 ) -> Result<String, Error> {
-    let statement = statements
-        .first()
-        .ok_or_else(|| anyhow::anyhow!("No SQL statement found"))?;
-
     // Extract WHERE clause only
     let where_clause = extract_where_clause(statement)?;
     let stream_name = stream_names
@@ -181,12 +183,12 @@ fn single_stream_histogram_query(
             // identifier quoting and cannot be used as a SQL injection vector.
             let safe_field = field.replace('"', "\"\"");
             format!(
-                "SELECT histogram(_timestamp) AS zo_sql_key, \"{safe_field}\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"{stream_name}\""
+                "SELECT {bucket} AS zo_sql_key, \"{safe_field}\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"{stream_name}\""
             )
         }
-        None => format!(
-            "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\""
-        ),
+        None => {
+            format!("SELECT {bucket} AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\"")
+        }
     };
 
     if !where_clause.is_empty() {
@@ -235,38 +237,6 @@ pub async fn resolve_histogram_breakdown_field(
         })
 }
 
-fn multi_stream_histogram_query(
-    statements: &[Statement],
-    stream_names: &[String],
-) -> Result<String, Error> {
-    if statements.is_empty() || stream_names.is_empty() {
-        return Err(Error::ErrorCode(ErrorCodes::SearchSQLNotValid(
-            "No statements or stream names provided".to_string(),
-        )));
-    }
-
-    // Build individual histogram queries for each stream
-    let mut histogram_queries = Vec::new();
-    for stream_name in stream_names {
-        let mut query = format!(
-            "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"{stream_name}\"",
-        );
-
-        query.push_str(" GROUP BY zo_sql_key");
-        histogram_queries.push(query);
-    }
-
-    // Combine all histogram queries with UNION ALL
-    let cte_body = histogram_queries.join(" UNION ALL ");
-
-    // Build the complete query with CTE
-    let final_query = format!(
-        "WITH multistream_histogram AS ({cte_body}) SELECT zo_sql_key, sum(zo_sql_num) AS zo_sql_num FROM multistream_histogram GROUP BY zo_sql_key ORDER BY zo_sql_key",
-    );
-
-    Ok(final_query)
-}
-
 /// Extract WHERE clause from SQL statement
 fn extract_where_clause(statement: &Statement) -> Result<String, Error> {
     if let Statement::Query(query) = statement {
@@ -293,6 +263,23 @@ fn extract_where_clause(statement: &Statement) -> Result<String, Error> {
     }
 }
 
+/// The interval argument of the first `histogram()` call.
+fn histogram_interval_arg(statement: &Statement) -> Option<String> {
+    let found = visit_expressions(statement, |expr| match expr {
+        Expr::Function(func) if is_histogram_function(&func.name) => match &func.args {
+            FunctionArguments::List(list) => {
+                ControlFlow::Break(list.args.get(1).map(ToString::to_string))
+            }
+            _ => ControlFlow::Break(None),
+        },
+        _ => ControlFlow::Continue(()),
+    });
+    match found {
+        ControlFlow::Break(interval) => interval,
+        ControlFlow::Continue(()) => None,
+    }
+}
+
 /// The instant named zones are resolved at; a request without an end means now.
 fn pin_reference_time(end_time: i64) -> i64 {
     if end_time > 0 { end_time } else { now_micros() }
@@ -304,27 +291,6 @@ fn pin_request_timezone(timezone: &mut Option<String>, end_time: i64) {
     {
         *timezone = Some(fixed);
     }
-}
-
-/// Parses, applies `rewrite` per statement and serializes back only when a statement changed.
-fn rewrite_statements(
-    sql: &mut String,
-    mut rewrite: impl FnMut(&mut Statement) -> Result<bool, Error>,
-) -> Result<(), Error> {
-    let mut statements = Parser::parse_sql(&PostgreSqlDialect {}, sql)
-        .map_err(|error| Error::ErrorCode(ErrorCodes::SearchSQLNotValid(error.to_string())))?;
-    let mut changed = false;
-    for statement in &mut statements {
-        changed |= rewrite(statement)?;
-    }
-    if changed {
-        *sql = statements
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("; ");
-    }
-    Ok(())
 }
 
 fn timezone_offset_micros(timezone: Option<&str>, end_time: i64) -> Result<i64, Error> {
@@ -424,6 +390,23 @@ fn histogram_timezone(
     })
 }
 
+fn is_timestamp_column(arg: Option<&FunctionArg>) -> bool {
+    let Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(expr))) = arg else {
+        return false;
+    };
+    let mut expr = expr;
+    while let Expr::Nested(inner) = expr {
+        expr = inner;
+    }
+    match expr {
+        Expr::Identifier(ident) => ident.value == TIMESTAMP_COL_NAME,
+        Expr::CompoundIdentifier(parts) => parts
+            .last()
+            .is_some_and(|part| part.value == TIMESTAMP_COL_NAME),
+        _ => false,
+    }
+}
+
 fn string_literal(arg: &mut FunctionArg) -> Option<&mut Value> {
     let FunctionArg::Unnamed(FunctionArgExpr::Expr(expr)) = arg else {
         return None;
@@ -470,11 +453,37 @@ mod tests {
     }
 
     #[test]
+    fn test_histogram_offset_needs_bare_timestamp() {
+        let eight_hours = 8 * 3600 * 1_000_000;
+        for (call, offset) in [
+            ("histogram(_timestamp, '1 day')", Some(0)),
+            ("histogram(\"_timestamp\", '1 day')", Some(0)),
+            ("histogram(t._timestamp, '1 day')", Some(0)),
+            ("histogram((_timestamp), '1 day')", Some(0)),
+            (
+                "histogram(_timestamp, '1 day', '+08:00')",
+                Some(eight_hours),
+            ),
+            ("histogram(_timestamp + 28800000000, '1 day')", None),
+            ("histogram(_timestamp - 3600000000, '1 hour')", None),
+            ("histogram(CAST(_timestamp AS BIGINT), '1 day')", None),
+            ("histogram(event_time, '1 day')", None),
+        ] {
+            let sql = format!("SELECT {call} AS ts, count(*) FROM t GROUP BY ts");
+            let statement = parse_statement(&sql).unwrap();
+            assert_eq!(
+                histogram_offset(&statement, None, 1_735_689_600_000_000).unwrap(),
+                offset,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
     fn test_convert_simple_query() {
         let original_query = "SELECT * FROM \"logs\" WHERE status = 500";
         let stream_names = vec!["logs".to_string()];
-        let result =
-            convert_to_histogram_query(original_query, &stream_names, false, None).unwrap();
+        let result = convert_to_histogram_query(original_query, &stream_names, None).unwrap();
 
         let expected = "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"logs\" WHERE status = 500 GROUP BY zo_sql_key ORDER BY zo_sql_key DESC";
         assert_eq!(result, expected);
@@ -484,8 +493,7 @@ mod tests {
     fn test_convert_query_without_where() {
         let original_query = "SELECT * FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
-        let result =
-            convert_to_histogram_query(original_query, &stream_names, false, None).unwrap();
+        let result = convert_to_histogram_query(original_query, &stream_names, None).unwrap();
 
         let expected = "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"logs\" GROUP BY zo_sql_key ORDER BY zo_sql_key DESC";
         assert_eq!(result, expected);
@@ -495,20 +503,9 @@ mod tests {
     fn test_convert_query_with_group_by() {
         let original_query = "SELECT * FROM \"api_logs\" GROUP BY level";
         let stream_names = vec!["api_logs".to_string()];
-        let result =
-            convert_to_histogram_query(original_query, &stream_names, false, None).unwrap();
+        let result = convert_to_histogram_query(original_query, &stream_names, None).unwrap();
 
         let expected = "SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"api_logs\" GROUP BY zo_sql_key ORDER BY zo_sql_key DESC";
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn test_multi_stream_histogram_query_basic() {
-        let original_query = "SELECT * FROM default UNION ALL SELECT * FROM default_enrich";
-        let stream_names = vec!["default".to_string(), "default_enrich".to_string()];
-        let result = convert_to_histogram_query(original_query, &stream_names, true, None).unwrap();
-
-        let expected = "WITH multistream_histogram AS (SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"default\" GROUP BY zo_sql_key UNION ALL SELECT histogram(_timestamp) AS zo_sql_key, count(*) AS zo_sql_num FROM \"default_enrich\" GROUP BY zo_sql_key) SELECT zo_sql_key, sum(zo_sql_num) AS zo_sql_num FROM multistream_histogram GROUP BY zo_sql_key ORDER BY zo_sql_key";
         assert_eq!(result, expected);
     }
 
@@ -517,8 +514,7 @@ mod tests {
         let original_query = "SELECT * FROM \"logs\" WHERE status = 500";
         let stream_names = vec!["logs".to_string()];
         let result =
-            convert_to_histogram_query(original_query, &stream_names, false, Some("severity"))
-                .unwrap();
+            convert_to_histogram_query(original_query, &stream_names, Some("severity")).unwrap();
 
         let expected = "SELECT histogram(_timestamp) AS zo_sql_key, \"severity\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"logs\" WHERE status = 500 GROUP BY zo_sql_key, zo_sql_breakdown ORDER BY zo_sql_key DESC";
         assert_eq!(result, expected);
@@ -639,8 +635,7 @@ mod tests {
         let original_query = "SELECT * FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
         let result =
-            convert_to_histogram_query(original_query, &stream_names, false, Some("level"))
-                .unwrap();
+            convert_to_histogram_query(original_query, &stream_names, Some("level")).unwrap();
 
         let expected = "SELECT histogram(_timestamp) AS zo_sql_key, \"level\" AS zo_sql_breakdown, count(*) AS zo_sql_num FROM \"logs\" GROUP BY zo_sql_key, zo_sql_breakdown ORDER BY zo_sql_key DESC";
         assert_eq!(result, expected);
@@ -651,8 +646,7 @@ mod tests {
         // Passing None must produce the original flat GROUP BY (regression guard)
         let original_query = "SELECT * FROM \"logs\" WHERE level = 'info'";
         let stream_names = vec!["logs".to_string()];
-        let result =
-            convert_to_histogram_query(original_query, &stream_names, false, None).unwrap();
+        let result = convert_to_histogram_query(original_query, &stream_names, None).unwrap();
 
         // Must NOT contain zo_sql_breakdown
         assert!(!result.contains("zo_sql_breakdown"));
@@ -665,8 +659,7 @@ mod tests {
         let original_query = "SELECT * FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
         let result =
-            convert_to_histogram_query(original_query, &stream_names, false, Some("severity"))
-                .unwrap();
+            convert_to_histogram_query(original_query, &stream_names, Some("severity")).unwrap();
 
         assert!(result.contains("GROUP BY zo_sql_key, zo_sql_breakdown"));
     }
@@ -677,8 +670,7 @@ mod tests {
         let original_query = "SELECT * FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
         let result =
-            convert_to_histogram_query(original_query, &stream_names, false, Some("severity"))
-                .unwrap();
+            convert_to_histogram_query(original_query, &stream_names, Some("severity")).unwrap();
 
         assert!(result.contains("\"severity\" AS zo_sql_breakdown"));
     }
@@ -687,7 +679,7 @@ mod tests {
     fn test_convert_query_with_cte_not_eligible() {
         let original_query = "WITH cte AS (SELECT * FROM logs) SELECT * FROM cte";
         let stream_names = vec!["logs".to_string()];
-        let result = convert_to_histogram_query(original_query, &stream_names, false, None);
+        let result = convert_to_histogram_query(original_query, &stream_names, None);
         assert!(result.is_err());
         let msg = result.unwrap_err().to_string();
         assert!(
@@ -700,7 +692,7 @@ mod tests {
     fn test_convert_query_with_limit_not_eligible() {
         let original_query = "SELECT * FROM \"logs\" LIMIT 100";
         let stream_names = vec!["logs".to_string()];
-        let result = convert_to_histogram_query(original_query, &stream_names, false, None);
+        let result = convert_to_histogram_query(original_query, &stream_names, None);
         assert!(result.is_err());
     }
 
@@ -708,25 +700,36 @@ mod tests {
     fn test_convert_query_with_distinct_not_eligible() {
         let original_query = "SELECT DISTINCT level FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
-        let result = convert_to_histogram_query(original_query, &stream_names, false, None);
+        let result = convert_to_histogram_query(original_query, &stream_names, None);
         assert!(result.is_err());
     }
 
     #[test]
-    fn test_multi_stream_histogram_empty_statements_returns_error() {
-        let statements: Vec<Statement> = vec![];
-        let stream_names = vec!["logs".to_string()];
-        let result = multi_stream_histogram_query(&statements, &stream_names);
-        assert!(result.is_err());
+    fn test_convert_query_keeps_the_named_histogram_interval() {
+        let single = convert_to_histogram_query(
+            "SELECT histogram(_timestamp, '10 minute') AS ts, count(*) FROM \"logs\" WHERE a = 1 GROUP BY ts",
+            &["logs".to_string()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            single,
+            "SELECT histogram(_timestamp, '10 minute') AS zo_sql_key, count(*) AS zo_sql_num FROM \"logs\" WHERE a = 1 GROUP BY zo_sql_key ORDER BY zo_sql_key DESC"
+        );
     }
 
     #[test]
-    fn test_multi_stream_histogram_empty_stream_names_returns_error() {
-        let sql = "SELECT * FROM logs";
-        let statements = Parser::parse_sql(&PostgreSqlDialect {}, sql).unwrap();
-        let stream_names: Vec<String> = vec![];
-        let result = multi_stream_histogram_query(&statements, &stream_names);
-        assert!(result.is_err());
+    fn test_convert_query_without_named_interval_adds_none() {
+        for sql in [
+            "SELECT * FROM \"logs\"",
+            "SELECT histogram(_timestamp) AS ts, count(*) FROM \"logs\" GROUP BY ts",
+        ] {
+            let result = convert_to_histogram_query(sql, &["logs".to_string()], None).unwrap();
+            assert!(
+                result.starts_with("SELECT histogram(_timestamp) AS zo_sql_key"),
+                "{sql} -> {result}"
+            );
+        }
     }
 
     #[test]
@@ -735,8 +738,7 @@ mod tests {
         let original_query = "SELECT * FROM \"logs\"";
         let stream_names = vec!["logs".to_string()];
         let result =
-            convert_to_histogram_query(original_query, &stream_names, false, Some("bad\"field"))
-                .unwrap();
+            convert_to_histogram_query(original_query, &stream_names, Some("bad\"field")).unwrap();
         // The double-quote inside the field name must be escaped as "" inside the identifier
         assert!(result.contains("\"bad\"\"field\""));
     }
@@ -749,7 +751,7 @@ mod tests {
             r#"SELECT * FROM (SELECT seq AS s FROM "a") WHERE s < 4"#,
             r#"WITH ids AS (SELECT seq FROM "b") SELECT * FROM "a" WHERE seq IN (SELECT seq FROM ids)"#,
         ] {
-            let result = convert_to_histogram_query(sql, &stream_names, false, None);
+            let result = convert_to_histogram_query(sql, &stream_names, None);
             assert!(
                 matches!(
                     result,

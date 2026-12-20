@@ -22,6 +22,7 @@ import serviceStreamsApi, {
 } from "@/services/service_streams";
 import metricsService from "@/services/metrics";
 import { displayFieldsOf, type ServiceDisplayFields } from "@/types/serviceRef";
+import type { ServicePlace } from "@/plugins/correlation/correlationHeader";
 import {
   availability as availabilityOf,
   buildLogsRoute,
@@ -57,6 +58,8 @@ export type DrilldownMenu =
       kind: "streams";
       /** The service key; requests and stream filters use it, never the display name. */
       service: string;
+      /** The places the streams cover when the metric fits the service in several. */
+      places: ServicePlace[];
       logs: DrilldownStream[];
       traces: DrilldownStream[];
     } & ServiceDisplayFields);
@@ -173,11 +176,21 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
     labelByGroupId = context.labelByGroupId;
     menu.value = { kind: "loading" };
     lastStep = () => correlate(++generation);
+    const { start_time, end_time } = deps.timeRange();
     try {
       const response = await serviceStreamsApi.correlate(deps.org(), {
         source_stream: metric.name,
         source_type: "metrics",
         available_dimensions: context.dimensions,
+        // Without `service`, the engine picks the location's first service; the source names it.
+        ...(identityConfig.service_optional
+          ? {
+              source_dimensions: context.sourceDimensions,
+              resolve_from_source: true,
+              start_time,
+              end_time,
+            }
+          : {}),
       });
       if (mine !== generation) return;
       const data = response?.data;
@@ -195,6 +208,7 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
         kind: "streams",
         service: data.service_name,
         ...displayFieldsOf(data),
+        places: data.ambiguous_locations ?? [],
         logs: listed(data.related_streams?.logs),
         traces: listed(data.related_streams?.traces),
       };
@@ -310,5 +324,13 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
     }
   };
 
-  return { availability, menu, open, pickService, retry, openStream };
+  return {
+    availability,
+    menu,
+    open,
+    pickService,
+    retry,
+    openStream,
+    groups: () => semanticGroups,
+  };
 }

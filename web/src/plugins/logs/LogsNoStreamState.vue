@@ -14,11 +14,6 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!--
-  LogsNoStreamState — shown when no stream has been selected yet.
-  Displays two action cards (Select a stream / Read the query guide)
-  and a recent-streams chip row loaded from localStorage.
--->
 <template>
   <OEmptyState illustration="stream-select" size="hero" :hide-action="true">
     <template #title>{{ t("logs.noStream.title") }}</template>
@@ -37,6 +32,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="emit('select-stream')"
       />
 
+      <EmptyStateIngestionCard
+        icon="manage-search"
+        :label="t('logs.fieldFirst.cardLabel')"
+        :sublabel="t('logs.fieldFirst.cardSublabel')"
+        data-test="logs-no-stream-field-search-card"
+        @click="fieldSearchOpen = true"
+      />
+
       <!-- Read the query guide card -->
       <EmptyStateIngestionCard
         icon="menu-book"
@@ -44,6 +47,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sublabel="t('logs.noStream.queryGuideDesc')"
         data-test="logs-no-stream-query-guide-card"
         @click="openQueryGuide"
+      />
+
+      <LogsFieldSearchDialog
+        v-model:open="fieldSearchOpen"
+        :org-id="orgId"
+        :stream-type="streamType"
+        @search="emit('search-field', $event)"
       />
     </template>
 
@@ -66,12 +76,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import EmptyStateIngestionCard from "@/lib/core/EmptyState/EmptyStateIngestionCard.vue";
 import EmptyStateIngestionChip from "@/lib/core/EmptyState/EmptyStateIngestionChip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import LogsFieldSearchDialog from "@/plugins/logs/LogsFieldSearchDialog.vue";
+import type { FieldFirstSearch } from "@/utils/logs/fieldFirstSearch";
 import { restoreLogsSelectedStreams } from "@/utils/streamPersist";
 import DOMPurify from "dompurify";
 
@@ -87,6 +99,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   "select-stream": [];
   "pick-stream": [stream: string];
+  "search-field": [request: FieldFirstSearch];
 }>();
 
 const { t } = useI18nTyped();
@@ -102,6 +115,8 @@ const description = computed(() =>
     t(props.autoRun ? "logs.noStream.descriptionAutoRun" : "logs.noStream.description"),
   ),
 );
+
+const fieldSearchOpen = ref(false);
 
 const openQueryGuide = () => {
   window.open("https://openobserve.ai/docs/example-queries/", "_blank", "noopener,noreferrer");

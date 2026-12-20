@@ -82,6 +82,8 @@ export interface HistogramTitleParts {
   end: number;
   /** Formatted, may carry a "+" suffix when the total is a lower bound. */
   total: string;
+  /** Full-precision total, set only when `total` is rounded; same "+" suffix. */
+  totalExact?: string;
   took: number;
   /** Logs mode only — "Scan Size" or its delta variant, already translated. */
   scanLabel?: I18nText;
@@ -122,16 +124,12 @@ export interface StreamData {
   streamType: string;
   interestingFieldList: string[];
   userDefinedSchema: unknown[];
-  expandGroupRows: { [key: string]: boolean };
-  expandGroupRowsFieldCount: { [key: string]: number };
   filteredField: { expr: { value: string } }[];
   missingStreamMultiStreamFilter: string[];
   pipelineQueryStream: string[];
   // Holds grouped field-row objects at runtime; left as any[] for the same
   // conflicting-StreamField-shape reason as selectedStreamFields above.
   selectedInterestingStreamFields: any[];
-  interestingExpandedGroupRows: { [key: string]: boolean };
-  interestingExpandedGroupRowsFieldCount: { [key: string]: number };
 }
 
 export interface ResultGrid {

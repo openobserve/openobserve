@@ -42,6 +42,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         sorting="client"
         :default-columns="false"
         :show-global-filter="false"
+        :global-filter="search"
+        :persist-columns="true"
+        table-id="model-pricing-unpriced"
       >
         <template #toolbar>
           <div class="flex flex-1 flex-wrap items-center gap-2">
@@ -63,16 +66,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               {{ windowLabel }}
             </OBadge>
+            <OSearchInput
+              v-model="search"
+              class="min-w-48 flex-1"
+              :placeholder="t('modelPricing.searchPlaceholder')"
+              data-test="model-pricing-unpriced-search-input"
+            />
           </div>
         </template>
         <template #toolbar-trailing>
-          <ORefreshButton
-            layout="inline"
-            variant="outline"
+          <AiRefreshControls
+            shortcut-id="modelPricingGapsRefresh"
+            data-test="model-pricing-unpriced"
+            :is-loading="fetching"
             :last-run-at="lastRunAt"
-            :loading="fetching"
-            data-test="model-pricing-unpriced-refresh-btn"
-            @click="emit('refresh')"
+            :cancellable="false"
+            @refresh="emit('refresh')"
           />
         </template>
 
@@ -196,6 +205,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="model-pricing-unpriced-no-streams"
           />
           <OEmptyState
+            v-else-if="search && models.length"
+            size="block"
+            preset="no-search-results"
+            data-test="model-pricing-unpriced-no-match"
+            @action="search = ''"
+          />
+          <OEmptyState
             v-else-if="loaded"
             size="block"
             illustration="check"
@@ -224,6 +240,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import { computed, ref } from "vue";
 import { useMutation } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
@@ -246,8 +265,8 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -282,6 +301,15 @@ const emit = defineEmits<{
   refresh: [];
 }>();
 
+useShortcuts([
+  {
+    id: "modelPricingGapsRefresh",
+    handler: () => {
+      if (!isInputFocused()) emit("refresh");
+    },
+  },
+]);
+
 const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
@@ -308,6 +336,8 @@ const bannerText = computed(() =>
     : t("modelPricing.unpriced.banner", { count: props.models.length }, props.models.length),
 );
 
+const search = ref("");
+
 const columns: OTableColumnDef<UnpricedModel>[] = [
   {
     id: "model",
@@ -320,6 +350,7 @@ const columns: OTableColumnDef<UnpricedModel>[] = [
   },
   {
     id: "priced_as",
+    hideable: true,
     header: t("modelPricing.unpriced.colPricedAs"),
     accessorFn: (row) => row.matched?.name ?? "",
     sortable: true,
@@ -329,6 +360,7 @@ const columns: OTableColumnDef<UnpricedModel>[] = [
   },
   {
     id: "tokens",
+    hideable: true,
     header: t("modelPricing.unpriced.colTokens"),
     accessorKey: "tokens",
     sortable: true,
@@ -337,6 +369,7 @@ const columns: OTableColumnDef<UnpricedModel>[] = [
   },
   {
     id: "cost",
+    hideable: true,
     header: t("modelPricing.unpriced.colCost"),
     accessorKey: "cost",
     sortable: true,

@@ -50,7 +50,11 @@ export const contextToDimensions = (
   inapplicableFilters: LabelFilterLike[],
   semanticGroups: FieldAlias[],
   identityConfig: ServiceIdentityConfig,
-): { dimensions: Record<string, string>; labelByGroupId: Record<string, string> } => {
+): {
+  dimensions: Record<string, string>;
+  sourceDimensions: Record<string, string>;
+  labelByGroupId: Record<string, string>;
+} => {
   const skipped = new Set(inapplicableFilters.map(filterKey));
   const fields: Record<string, string> = {};
   for (const f of filters) {
@@ -64,19 +68,17 @@ export const contextToDimensions = (
       continue;
     fields[f.label] = f.value;
   }
-  const dimensions = filterDimensionsForCorrelation(
-    extractSemanticDimensions({ timestamp: 0, fields }, semanticGroups),
-    identityConfig,
-  );
+  const sourceDimensions = extractSemanticDimensions({ timestamp: 0, fields }, semanticGroups);
+  const dimensions = filterDimensionsForCorrelation({ ...sourceDimensions }, identityConfig);
   // The shared helper keeps `service` when no identity fields are configured; the engine must not see it then.
   if (identityConfig.service_optional) delete dimensions.service;
   const labelByGroupId: Record<string, string> = {};
   for (const group of semanticGroups) {
-    if (!(group.id in dimensions)) continue;
+    if (!(group.id in sourceDimensions)) continue;
     const label = group.fields.find((field) => field in fields);
     if (label) labelByGroupId[group.id] = label;
   }
-  return { dimensions, labelByGroupId };
+  return { dimensions, sourceDimensions, labelByGroupId };
 };
 
 export const serviceLabelFor = (

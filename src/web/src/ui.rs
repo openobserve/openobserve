@@ -41,6 +41,15 @@ pub async fn serve(Path(path): Path<String>) -> impl IntoResponse {
             HeaderValue::from_static("no-referrer"),
         );
     }
+    // The OAuth consent pages must never render inside another site's frame (clickjacking).
+    if path.starts_with("oauth/") {
+        let headers = resp.headers_mut();
+        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'"),
+        );
+    }
     resp
 }
 
@@ -222,27 +231,41 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_public_dashboard_page_is_not_indexed_and_sends_no_referrer() {
+    async fn public_dashboard_and_oauth_pages_send_their_own_headers() {
         let app = ui_routes("/web/");
-        for (uri, public) in [
-            ("/public/dashboards/k8Zt2mR7aB3cD4eF5gH6Qx", true),
+        for (uri, public, oauth) in [
+            ("/public/dashboards/k8Zt2mR7aB3cD4eF5gH6Qx", true, false),
             (
                 "/public/dashboards/k8Zt2mR7aB3cD4eF5gH6Qx?range=r3600",
                 true,
+                false,
             ),
-            ("/dashboards", false),
-            ("/public/ai_chats/x", false),
+            ("/oauth/consent?x=1", false, true),
+            ("/oauth/error?code=session", false, true),
+            ("/oauth/continue", false, true),
+            ("/dashboards", false, false),
+            ("/oauthx", false, false),
+            ("/public/ai_chats/x", false, false),
         ] {
             let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
             let resp = app.clone().oneshot(req).await.unwrap();
             let h = resp.headers();
-            let robots = h.get("x-robots-tag").map(|v| v.as_bytes());
-            let referrer = h.get(header::REFERRER_POLICY).map(|v| v.as_bytes());
+            let get = |name: header::HeaderName| h.get(name).map(HeaderValue::as_bytes);
+            let robots = get(header::HeaderName::from_static("x-robots-tag"));
+            let referrer = get(header::REFERRER_POLICY);
             if public {
                 assert_eq!(robots, Some(&b"noindex, nofollow"[..]), "{uri}");
                 assert_eq!(referrer, Some(&b"no-referrer"[..]), "{uri}");
             } else {
                 assert_eq!((robots, referrer), (None, None), "{uri}");
+            }
+            let frame = get(header::X_FRAME_OPTIONS);
+            let csp = get(header::CONTENT_SECURITY_POLICY);
+            if oauth {
+                assert_eq!(frame, Some(&b"DENY"[..]), "{uri}");
+                assert_eq!(csp, Some(&b"frame-ancestors 'none'"[..]), "{uri}");
+            } else {
+                assert_eq!((frame, csp), (None, None), "{uri}");
             }
         }
     }

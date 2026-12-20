@@ -21,8 +21,8 @@
 // exercises through the very same component. Here we drive the picker via a stub
 // and assert only this drawer's own responsibilities.
 
-import { mount } from "@vue/test-utils";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import AssociateFunction from "./AssociateFunction.vue";
@@ -77,7 +77,15 @@ const ODrawerStub = {
   `,
 };
 
-function createWrapper(pipelineObjOverrides = {}, props = {}) {
+// Real overlays portal into document.body, outside the wrapper: unmount them even when
+// an assertion fails, or they stay open over the next test.
+let attached = null;
+afterEach(() => {
+  attached?.unmount();
+  attached = null;
+});
+
+function createWrapper(pipelineObjOverrides = {}, props = {}, { realOverlays = false } = {}) {
   const mockPipelineObj = {
     currentSelectedNodeData: { data: {}, type: "function" },
     currentSelectedNodeID: "node-123",
@@ -93,20 +101,23 @@ function createWrapper(pipelineObjOverrides = {}, props = {}) {
     deletePipelineNode: mockDeletePipelineNode,
   }));
 
-  return mount(AssociateFunction, {
+  const wrapper = mount(AssociateFunction, {
     props: { open: true, functions: [], associatedFunctions: [], ...props },
+    attachTo: realOverlays ? document.body : undefined,
     global: {
       plugins: [i18n, store],
       stubs: {
-        ConfirmDialog: true,
-        ODrawer: ODrawerStub,
+        ...(realOverlays ? {} : { ConfirmDialog: true, ODrawer: ODrawerStub }),
         FunctionPicker: FunctionPickerStub,
       },
     },
   });
+  if (realOverlays) attached = wrapper;
+  return wrapper;
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
+const zIndexOf = (selector) => Number(document.querySelector(selector)?.style.zIndex);
 
 describe("AssociateFunction.vue (drawer chrome)", () => {
   beforeEach(() => {
@@ -200,6 +211,53 @@ describe("AssociateFunction.vue (drawer chrome)", () => {
     expect(wrapper.vm.dialog.show).toBe(true);
     expect(wrapper.vm.dialog.title).toBe("Discard changes");
     expect(wrapper.vm.pipelineObj.userSelectedNode).toEqual({});
+  });
+
+  it("stacks the discard prompt above the drawer without dimming the page a second time", async () => {
+    createWrapper({}, {}, { realOverlays: true });
+    await flushPromises();
+    document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+    await flushPromises();
+    expect(zIndexOf('[data-test="o-dialog-overlay"]')).toBeGreaterThan(
+      zIndexOf("[data-o2-drawer]"),
+    );
+    expect(document.querySelector('[data-test="o-dialog-overlay"]').classList).not.toContain(
+      "bg-dialog-overlay",
+    );
+  });
+
+  it("keeps the confirm modal without its own scrim: focus, Escape and outside clicks stay with it", async () => {
+    const wrapper = createWrapper({}, {}, { realOverlays: true });
+    const settle = async (ms) => {
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, ms));
+    };
+    const openConfirm = async () => {
+      document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+      await settle(20);
+    };
+    const onlyConfirmClosed = () => {
+      expect(wrapper.vm.dialog.show).toBe(false);
+      expect(document.querySelector('[data-o2-drawer][data-state="open"]')).not.toBeNull();
+      expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+    };
+    await settle(5);
+
+    await openConfirm();
+    expect(document.querySelector("[data-o2-dialog]").contains(document.activeElement)).toBe(true);
+    expect(document.querySelector("[data-o2-drawer]").style.pointerEvents).toBe("none");
+    document.activeElement.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    await settle(350);
+    onlyConfirmClosed();
+
+    await openConfirm();
+    const overlay = document.querySelector('[data-test="o-dialog-overlay"]');
+    expect(getComputedStyle(overlay).pointerEvents).not.toBe("none");
+    overlay.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle(350);
+    onlyConfirmClosed();
   });
 
   it("opens the delete confirmation with the expected copy", async () => {

@@ -34,11 +34,14 @@
  *   buildColumns(showLlmColumns, searchMode, selectedFields)
  */
 
-import { ref } from "vue";
+import { h, ref } from "vue";
 import { useStore } from "vuex";
 import { timestampToTimezoneDate } from "@/utils/zincutils";
-import { raw, useI18nTyped, type I18nKey, type TranslateFn } from "@/types/i18n";
+import { formatTimeWithSuffix } from "@/utils/formatters";
+import { raw, useI18nTyped, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
+import { LOGS_FIELD_COL_MAX_WIDTH } from "@/utils/logs/logsTableLayout";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import {
   SPAN_ERROR_COLUMN_ID,
@@ -51,6 +54,15 @@ export const LLM_COLUMN_IDS = new Set(["input_tokens", "output_tokens", "cost"])
 
 /** IDs of the Spans-view columns derived per row — never stored in selectedFields. */
 export const SPAN_DERIVED_COLUMN_IDS = new Set([SPAN_ERROR_COLUMN_ID, SPAN_EVENTS_COLUMN_ID]);
+
+// Typed-SQL columns formatted by name, kept explicit so a user's own column is not reformatted by accident;
+// a computed item that reads no duration or span time is never shown as a duration.
+const RESULT_TIME_COLUMNS = new Set(["_timestamp", "first_seen", "last_seen"]);
+const EXACT_NS_KEYS = new Set(["start_time", "end_time"]);
+const RESULT_DURATION_COLUMN = /^(duration|trace_duration|p(50|75|90|95|99)(_duration)?)$/;
+// The server writes a timestamp-typed result, such as a histogram() bucket, as a UTC time with no zone.
+const ZONELESS_UTC_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/;
+const RESULT_COLUMN_MIN_WIDTH = 160;
 
 /**
  * Known column metadata. Any field name NOT in this map gets a generic
@@ -192,11 +204,29 @@ function spanDerivedColumns(
   ];
 }
 
+function resultCellValue(row: any, key: string): unknown {
+  // JSON.parse rounds 19-digit ns times; nsFieldsPatch keeps the exact digits in a string copy.
+  const value = EXACT_NS_KEYS.has(key) ? (row?.[`_${key}_ns`] ?? row?.[key]) : row?.[key];
+  return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
+}
+
+function resultColumnWidth(
+  key: string,
+  rows: Record<string, any>[],
+  notDuration: boolean,
+  timeBucket: boolean,
+): number {
+  // Shown text can be longer than the raw value; the formats are fixed-width, so any zone measures it.
+  const format =
+    resultColumnFormat(key, "UTC", notDuration, timeBucket) ?? ((value: unknown) => value);
+  let chars = key.length + 2;
+  for (const row of rows.slice(0, 5))
+    chars = Math.max(chars, String(format(resultCellValue(row, key)) ?? "").length);
+  return Math.min(Math.max(chars * 8 + 24, RESULT_COLUMN_MIN_WIDTH), LOGS_FIELD_COL_MAX_WIDTH);
+}
+
 /** Marks the last non-timestamp column to absorb leftover width, which clamps every other column to its size. */
-export function fillLastColumn(
-  cols: OTableColumnDef<Record<string, any>>[],
-  timestampCol: string,
-): void {
+export function fillLastColumn<TRow>(cols: OTableColumnDef<TRow>[], timestampCol: string): void {
   for (const col of cols) {
     if (!(col.meta as Record<string, unknown> | undefined)?.fillRemaining) continue;
     const {
@@ -211,6 +241,70 @@ export function fillLastColumn(
   if (!last || last.id === timestampCol) return;
   last.minSize = last.size;
   last.meta = { ...last.meta, autoWidth: true, fillRemaining: true };
+}
+
+/** One column per field typed SQL returned, headed by its name or alias; hinted columns get an info icon and tooltip. */
+export function buildResultColumns(
+  keys: string[],
+  hints: Record<string, I18nText> = {},
+  notDurationNames: string[] = [],
+  rows: Record<string, any>[] = [],
+  timeBucketNames: string[] = [],
+): OTableColumnDef<Record<string, any>>[] {
+  const notDuration = new Set(notDurationNames.map((name) => name.toLowerCase()));
+  const timeBucket = new Set(timeBucketNames.map((name) => name.toLowerCase()));
+  const cols: OTableColumnDef<Record<string, any>>[] = keys.map((key) => ({
+    id: key,
+    header: hints[key]
+      ? () =>
+          h("span", { class: "inline-flex items-center gap-1" }, [
+            key,
+            h(OIcon, {
+              name: "info-outline",
+              size: "xs",
+              class: "text-text-secondary shrink-0",
+              "data-test": "traces-sql-column-hint",
+            }),
+          ])
+      : raw(key),
+    size: resultColumnWidth(
+      key,
+      rows,
+      notDuration.has(key.toLowerCase()),
+      timeBucket.has(key.toLowerCase()),
+    ),
+    meta: {
+      ...(hints[key] ? { headerTooltip: hints[key] } : {}),
+      ...(notDuration.has(key.toLowerCase()) ? { notDuration: true } : {}),
+      ...(timeBucket.has(key.toLowerCase()) ? { timeBucket: true } : {}),
+    },
+    accessorFn: (row: any) => resultCellValue(row, key),
+  }));
+  fillLastColumn(cols, "");
+  return cols;
+}
+
+/** Display formatter for a typed-SQL result column: µs durations, µs epoch times and computed zoneless UTC times. */
+export function resultColumnFormat(
+  key: string,
+  timezone: string,
+  notDuration = false,
+  timeBucket = false,
+): ((value: unknown) => unknown) | undefined {
+  if (RESULT_TIME_COLUMNS.has(key))
+    return (value) =>
+      typeof value === "number"
+        ? timestampToTimezoneDate(value / 1000, timezone, "yyyy-MM-dd HH:mm:ss.SSS")
+        : value;
+  if (!notDuration && RESULT_DURATION_COLUMN.test(key))
+    return (value) => (typeof value === "number" ? formatTimeWithSuffix(value) : value);
+  // Only a time bucket function returns such a time; other text keeps its value.
+  if (timeBucket)
+    return (value) =>
+      typeof value === "string" && ZONELESS_UTC_TIME.test(value)
+        ? timestampToTimezoneDate(Date.parse(`${value}Z`), timezone, "yyyy-MM-dd HH:mm:ss.SSS")
+        : value;
+  return undefined;
 }
 
 export function useTracesTableColumns() {
@@ -238,12 +332,16 @@ export function useTracesTableColumns() {
         header: raw(`${t("traces.timestamp")} (${store.state.timezone})`),
         size: 210,
         meta: { sortable: true, headerClass: "capitalize!" },
-        accessorFn: (row: any) =>
-          timestampToTimezoneDate(
-            (row[timestampCol] ?? row["zo_sql_timestamp"]) / 1000,
+        accessorFn: (row: any) => {
+          const micros = row[timestampCol] ?? row["zo_sql_timestamp"];
+          // A typed-SQL row may have no timestamp; formatting it would print "Invalid DateTime".
+          if (micros === undefined || micros === null) return "";
+          return timestampToTimezoneDate(
+            micros / 1000,
             store.state.timezone,
             "yyyy-MM-dd HH:mm:ss.SSS",
-          ),
+          );
+        },
       });
 
     // Inject LLM columns just before service_latency in traces mode.
@@ -282,6 +380,11 @@ export function useTracesTableColumns() {
       if (statusIdx === -1) cols.push(...derived);
       else cols.splice(statusIdx + 1, 0, ...derived);
     }
+
+    // The pinned timestamp column anchors the row, so only the others can be hidden.
+    cols.forEach((col) => {
+      if (col.id !== timestampCol) col.hideable = true;
+    });
 
     fillLastColumn(cols, timestampCol);
 

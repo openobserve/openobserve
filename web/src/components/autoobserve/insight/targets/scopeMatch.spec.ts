@@ -25,8 +25,17 @@ vi.mock("@/composables/useStreamingSearch", () => ({
   }),
 }));
 
+// IndexedDB is absent in jsdom; this stands in for it and outlives a reload.
+const disk = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("@/composables/query/idbStorage", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  cacheGet: async (key: string) => disk.get(key),
+  cacheSet: async (key: string, value: unknown) => void disk.set(key, structuredClone(value)),
+}));
+
 const { cancelProbes, checkScopeMatch, forgetMatches, knownMatch, probeScopes, scopeMatchSql } =
   await import("./scopeMatch");
+const { purgeOrgQueries } = await import("@/composables/query/queryClient");
 const { resolveDraft } = await import("./alertDraft");
 const { noDataAlert } = await import("../bulk/bulkTargets");
 const { b64DecodeUnicode } = await import("@/utils/zincutils");
@@ -129,6 +138,31 @@ describe("checkScopeMatch: a draft must match rows of its own stream", () => {
     expect(fields).toHaveBeenCalledTimes(1);
     expect(api.fetch).toHaveBeenCalledTimes(1);
   });
+
+  it("asks one query per stream that answers each of its services: match, none, or quiet", async () => {
+    api.fetch.mockImplementation((req: any, handlers: any) => {
+      const sql = b64DecodeUnicode(req.queryReq.query.sql) ?? "";
+      // batch_x1 answers in two partial rows, as a partitioned read can.
+      const hits = sql.includes(`"batch_x1"`)
+        ? [
+            { n: 4, m0: 0, m1: 0 },
+            { n: 5, m0: 3, m1: null },
+          ]
+        : [{ n: 0, m0: null }];
+      handlers.data(null, { type: "search_response_hits", content: { results: { hits } } });
+      handlers.complete();
+    });
+    const pay = { ...BATCH, service: "payments", stream: { type: "logs", name: "pay_api" } };
+    const scopes = [{ ...BATCH, service: "svc-batch-x1" }, BATCH, pay];
+    await probeScopes(ORG, scopes, async () => ({ names: SCHEMA, types: {} }));
+    expect(api.fetch).toHaveBeenCalledTimes(2);
+    const batchSql = [0, 1].map((i) => sentSql(i)).find((q) => q.includes(`"batch_x1"`));
+    expect(batchSql).toBe(
+      `SELECT COUNT(*) AS n, SUM(CASE WHEN "service_name" = 'svc-batch-x1' THEN 1 ELSE 0 END) AS m0, ` +
+        `SUM(CASE WHEN "service_name" = 'batchjobs' THEN 1 ELSE 0 END) AS m1 FROM "batch_x1"`,
+    );
+    expect(scopes.map((s) => knownMatch(ORG, s))).toEqual(["match", "none", "quiet"]);
+  });
 });
 
 // Holds every probe open until the test finishes it, counting the ones still running.
@@ -168,18 +202,65 @@ const onStream = (name: string, service = "svc") => ({
 });
 
 describe("probeScopes: one page-level pool for the home page's gap drafts", () => {
-  it("500 gap services on one stream make 1 schema read and at most 2 probes per distinct scope", async () => {
+  it("500 gap services on one stream make 1 schema read and one query per 50 services", async () => {
     answer([], ROW);
     const scopes = Array.from({ length: 500 }, (_, i) => ({ ...BATCH, service: `svc-${i}` }));
     const fields = vi.fn(async () => ({ names: SCHEMA, types: {} }));
     await probeScopes(ORG, [...scopes, ...scopes], fields);
     expect(fields).toHaveBeenCalledTimes(1);
-    expect(api.fetch.mock.calls.length).toBeLessThanOrEqual(2 * 500);
-    const unfiltered = api.fetch.mock.calls.filter((_, i) => !sentSql(i).includes(" WHERE "));
-    expect(unfiltered.length).toBeLessThanOrEqual(4);
+    expect(api.fetch).toHaveBeenCalledTimes(10);
     expect(knownMatch(ORG, scopes[499])).toBe("none");
     await probeScopes(ORG, [{ ...BATCH, service: "svc-new" }], fields);
     expect(fields).toHaveBeenCalledTimes(1);
+  });
+
+  it("a reload asks nothing for an answer read in the last 15 minutes, and asks again after", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      answer([], ROW);
+      const fields = vi.fn(async () => ({ names: SCHEMA, types: {} }));
+      await probeScopes(ORG, [BATCH], fields);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const reload = async () => {
+        vi.resetModules();
+        const page = await import("./scopeMatch");
+        const before = api.fetch.mock.calls.length;
+        await page.probeScopes(ORG, [BATCH], fields);
+        return { asked: api.fetch.mock.calls.length - before, match: page.knownMatch(ORG, BATCH) };
+      };
+      expect(await reload()).toEqual({ asked: 0, match: "none" });
+      vi.setSystemTime(Date.now() + 15 * 60_000);
+      expect(await reload()).toEqual({ asked: 1, match: "none" });
+      expect(fields).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      disk.clear();
+    }
+  });
+
+  it("an org switch or sign-out drops the answers, and a probe or write still pending keeps nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const fields = vi.fn(async () => ({ names: SCHEMA, types: {} }));
+      answer([], ROW);
+      await probeScopes(ORG, [BATCH], fields);
+      purgeOrgQueries(ORG);
+      const probes = holdProbes();
+      const pending = probeScopes(ORG, [{ ...BATCH, service: "svc-late" }], fields);
+      await vi.advanceTimersByTimeAsync(0);
+      purgeOrgQueries(ORG);
+      for (const probe of [...probes.open.values()]) probe.finish();
+      await pending;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect([knownMatch(ORG, BATCH), knownMatch(ORG, { ...BATCH, service: "svc-late" })]).toEqual([
+        undefined,
+        undefined,
+      ]);
+      expect(disk.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      disk.clear();
+    }
   });
 
   it("runs at most 4 probes at once across every caller", async () => {

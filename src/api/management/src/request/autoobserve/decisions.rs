@@ -52,6 +52,10 @@ use openobserve_core::{
         alert,
         alert_calibration::{applied::LiveAlerts, dismissals::DismissalKv},
     },
+    authz::{
+        list::AuthzLatch,
+        unavailable::{AuthzUnavailable, Site, authz_unavailable_response, unavailable},
+    },
     background_access::rbac_enforced,
     users,
 };
@@ -59,7 +63,8 @@ use serde::Serialize;
 use svix_ksuid::Ksuid;
 
 use super::{
-    LiveDigest, alert_allows, changes_every_mark, fix_ports, may_change_mark, readable_subjects,
+    LiveDigest, changes_every_mark, fix_ports, readable_subjects, try_alert_allows,
+    try_may_change_mark,
 };
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -68,7 +73,7 @@ use crate::{
             digests::{finding_change, finding_target},
             dismissals::{may_dismiss, visible_alerts},
         },
-        alert_grants::org_wide_allows,
+        alert_grants::{VisibilityError, try_org_wide_allows},
         alerts::ack::ack_source,
         security,
     },
@@ -78,44 +83,75 @@ use crate::{
 const DISABLED_MESSAGE: &str =
     "AutoObserve decisions are disabled (O2_AUTOOBSERVE_DECISIONS_ENABLED=false)";
 const OWNERS_SHOWN: usize = 10;
+const SITE_DECISION_NOTES: Site = "autoobserve_decision_notes";
 
+/// The ENT `Access` answers are plain bools, so an outage is latched and the route answers 503;
+/// only the optional note check hides instead.
 struct LiveAccess<'a> {
     org_id: &'a str,
     user_id: &'a str,
+    latch: &'a AuthzLatch,
+}
+
+impl LiveAccess<'_> {
+    fn latched(&self, answer: Result<bool, AuthzUnavailable>) -> bool {
+        answer.unwrap_or_else(|err| {
+            self.latch.record(err);
+            false
+        })
+    }
+
+    /// A note is optional, so an outage hides it and leaves the response a 200.
+    fn noted(&self, answer: Result<bool, AuthzUnavailable>) -> bool {
+        answer.unwrap_or_else(|err| {
+            unavailable(SITE_DECISION_NOTES, err);
+            false
+        })
+    }
 }
 
 #[async_trait]
 impl Access for LiveAccess<'_> {
     async fn readable(&self, subjects: Vec<EntityRef>) -> Vec<bool> {
-        readable_subjects(self.org_id, self.user_id, subjects).await
+        readable_subjects(self.org_id, self.user_id, subjects, self.latch).await
     }
 
     async fn visible_alerts(&self, alert_ids: Vec<String>) -> anyhow::Result<BTreeSet<String>> {
-        Ok(visible_alerts(self.org_id, self.user_id, alert_ids).await?)
+        visible_alerts(self.org_id, self.user_id, alert_ids)
+            .await
+            .map_err(|e| {
+                if let VisibilityError::Unavailable(err) = &e {
+                    self.latch.record(*err);
+                }
+                e.into_anyhow()
+            })
     }
 
     /// Calibration's org-wide rule; the service adds DEC-3's folder rule through `may_edit_alert`.
     /// An issue's verdict quiets its subject, so it needs what a mark on that subject needs.
     async fn may_decide(&self, family: Family, subject: &EntityRef) -> bool {
-        match family {
+        let answer = match family {
             Family::AlertFinding => may_dismiss(self.org_id, self.user_id).await,
             Family::Suggestion | Family::Issue | Family::Fix => {
                 let id = subject
                     .key_dims
                     .get(dims::ENTITY_ID)
                     .map_or("", String::as_str);
-                may_change_mark(self.org_id, self.user_id, &subject.kind, id).await
+                try_may_change_mark(self.org_id, self.user_id, &subject.kind, id).await
             }
-        }
+        };
+        self.latched(answer)
     }
 
     async fn reads_notes(&self, family: Family) -> bool {
         match family {
-            Family::AlertFinding => may_dismiss(self.org_id, self.user_id).await,
+            Family::AlertFinding => self.noted(may_dismiss(self.org_id, self.user_id).await),
             Family::Suggestion | Family::Issue | Family::Fix => {
                 !rbac_enforced().await
-                    || changes_every_mark(|resource, method| {
-                        org_wide_allows(self.org_id, self.user_id, resource, method)
+                    || changes_every_mark(|resource, method| async move {
+                        self.noted(
+                            try_org_wide_allows(self.org_id, self.user_id, resource, method).await,
+                        )
                     })
                     .await
             }
@@ -136,7 +172,7 @@ impl Access for LiveAccess<'_> {
 
     /// The checks the alert PUT route makes, so a change here needs what the editor's Save does.
     async fn may_edit_alert(&self, alert_id: &str) -> bool {
-        alert_edit(self.org_id, self.user_id, alert_id).await == Permission::Allowed
+        alert_edit(self.org_id, self.user_id, alert_id, self.latch).await == Permission::Allowed
     }
 
     /// Only a caller the folder already lets edit is refused for Security alone.
@@ -146,11 +182,14 @@ impl Access for LiveAccess<'_> {
             return false;
         }
         let may_put = !rbac_enforced().await
-            || alert_allows(self.org_id, self.user_id, alert_id, "PUT").await == Some(true);
+            || self.latched(
+                try_alert_allows(self.org_id, self.user_id, alert_id, "PUT")
+                    .await
+                    .map(|allowed| allowed == Some(true)),
+            );
         may_put
-            && security::guard_siem(self.org_id, self.user_id, "POST", detection)
-                .await
-                .is_err()
+            && fix_ports::security_permission(self.org_id, self.user_id, alert_id, self.latch).await
+                != Permission::Allowed
     }
 
     async fn owners(&self, subject: &EntityRef, reason: RefusalReason) -> Owners {
@@ -168,7 +207,14 @@ impl Access for LiveAccess<'_> {
         id: &str,
         now: i64,
     ) -> anyhow::Result<Option<SuggestedChange>> {
-        Ok(finding_change(self.org_id, self.user_id, id, now).await?)
+        finding_change(self.org_id, self.user_id, id, now)
+            .await
+            .map_err(|e| {
+                if let VisibilityError::Unavailable(err) = &e {
+                    self.latch.record(*err);
+                }
+                e.into_anyhow()
+            })
     }
 
     /// The target's own route check run as `user_id`; a kind without one is never approved.
@@ -185,12 +231,18 @@ impl Access for LiveAccess<'_> {
             return Permission::Denied(RefusalReason::Org);
         };
         match kind {
-            ActionKind::Snooze => fix_ports::may_snooze(self.org_id, user_id, alert_id).await,
+            ActionKind::Snooze => {
+                fix_ports::may_snooze(self.org_id, user_id, alert_id, self.latch).await
+            }
             ActionKind::AddDestination | ActionKind::CalibrationFix => {
-                alert_edit(self.org_id, user_id, alert_id).await
+                alert_edit(self.org_id, user_id, alert_id, self.latch).await
             }
             _ => Permission::Denied(RefusalReason::Org),
         }
+    }
+
+    fn unavailable(&self) -> bool {
+        self.latch.failure().is_some()
     }
 }
 
@@ -219,7 +271,7 @@ impl Access for LiveAccess<'_> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Preview what an AutoObserve decision would change", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Preview what an AutoObserve decision would change", "category": "autoobserve"}))
     )
 )]
 pub async fn preview_decision(
@@ -236,16 +288,21 @@ pub async fn preview_decision(
         return failed(&DecisionError::Invalid(QUERY_INVALID.to_string()));
     };
     let source = decision_source(delegated.as_deref(), &headers);
+    let latch = AuthzLatch::default();
     let access = LiveAccess {
         org_id: &org_id,
         user_id: &user.user_id,
+        latch: &latch,
     };
     let deps = match Deps::live() {
         Ok(deps) => deps,
         Err(e) => return failed(&e.into()),
     };
     let ctx = context(&deps, &access, source);
-    respond(decisions::preview(&ctx, &query, now_micros()).await)
+    with_latch(
+        &latch,
+        respond(decisions::preview(&ctx, &query, now_micros()).await),
+    )
 }
 
 #[utoipa::path(
@@ -270,7 +327,7 @@ pub async fn preview_decision(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Dismiss or accept AutoObserve suggestions and alert calibration findings", "category": "autoobserve", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Dismiss or accept AutoObserve suggestions and alert calibration findings", "category": "autoobserve", "requires_confirmation": true}))
     )
 )]
 pub async fn decide(
@@ -287,9 +344,11 @@ pub async fn decide(
         return failed(&DecisionError::Invalid(BODY_INVALID.to_string()));
     };
     let source = decision_source(delegated.as_deref(), &headers);
+    let latch = AuthzLatch::default();
     let access = LiveAccess {
         org_id: &org_id,
         user_id: &user.user_id,
+        latch: &latch,
     };
     let deps = match Deps::live() {
         Ok(deps) => deps,
@@ -301,7 +360,7 @@ pub async fn decide(
         DecideBody::One(request) => {
             let done = decisions::decide_one(&ctx, &request, now).await;
             note_on_incidents(&org_id, done.as_ref().ok());
-            respond(done)
+            with_latch(&latch, respond(done))
         }
         DecideBody::Batch(batch) => {
             let done = decisions::decide_batch(&ctx, &batch.items, now).await;
@@ -310,7 +369,7 @@ pub async fn decide(
                 .map(|b| b.results.as_slice())
                 .unwrap_or_default();
             note_on_incidents(&org_id, results.iter().filter_map(|i| i.result.as_ref()));
-            respond(done)
+            with_latch(&latch, respond(done))
         }
     }
 }
@@ -340,7 +399,7 @@ pub async fn decide(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Undo an AutoObserve decision", "category": "autoobserve", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Undo an AutoObserve decision", "category": "autoobserve", "requires_confirmation": true}))
     )
 )]
 pub async fn undo_decision(
@@ -357,9 +416,11 @@ pub async fn undo_decision(
         return failed(&DecisionError::Invalid(BODY_INVALID.to_string()));
     };
     let source = decision_source(delegated.as_deref(), &headers);
+    let latch = AuthzLatch::default();
     let access = LiveAccess {
         org_id: &org_id,
         user_id: &user.user_id,
+        latch: &latch,
     };
     let deps = match Deps::live() {
         Ok(deps) => deps,
@@ -368,7 +429,7 @@ pub async fn undo_decision(
     let ctx = context(&deps, &access, source);
     let done = decisions::undo(&ctx, &decision_id, &request, now_micros()).await;
     note_on_incidents(&org_id, done.as_ref().ok());
-    respond(done)
+    with_latch(&latch, respond(done))
 }
 
 #[utoipa::path(
@@ -396,7 +457,7 @@ pub async fn undo_decision(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List AutoObserve decisions in force, such as dismissed suggestions", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List AutoObserve decisions in force, such as dismissed suggestions", "category": "autoobserve"}))
     )
 )]
 pub async fn list_decisions(
@@ -413,20 +474,25 @@ pub async fn list_decisions(
         return failed(&DecisionError::Invalid(QUERY_INVALID.to_string()));
     };
     let source = decision_source(delegated.as_deref(), &headers);
+    let latch = AuthzLatch::default();
     let access = LiveAccess {
         org_id: &org_id,
         user_id: &user.user_id,
+        latch: &latch,
     };
     let deps = match Deps::live() {
         Ok(deps) => deps,
         Err(e) => return failed(&e.into()),
     };
     let ctx = context(&deps, &access, source);
-    respond(decisions::list(&ctx, &query, now_micros()).await)
+    with_latch(
+        &latch,
+        respond(decisions::list(&ctx, &query, now_micros()).await),
+    )
 }
 
 pub(crate) fn decision_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> Source {
-    match ack_source(delegated, headers) {
+    match ack_source(delegated, None, headers) {
         AckSource::Slack => Source::Slack,
         AckSource::Ui => Source::Ui,
         _ => Source::Api,
@@ -441,7 +507,12 @@ pub(super) async fn feed_decisions(
     page: Page,
     now: i64,
 ) -> Result<(Vec<DecisionView>, usize), DecisionError> {
-    let access = LiveAccess { org_id, user_id };
+    let latch = AuthzLatch::default();
+    let access = LiveAccess {
+        org_id,
+        user_id,
+        latch: &latch,
+    };
     let deps = Deps::live().map_err(DecisionError::from)?;
     let ctx = context(&deps, &access, Source::Api);
     let query = ListQuery {
@@ -451,6 +522,9 @@ pub(super) async fn feed_decisions(
         offset: Some(page.offset),
     };
     let list = decisions::list(&ctx, &query, now).await?;
+    if latch.failure().is_some() {
+        return Err(DecisionError::AuthzUnavailable);
+    }
     Ok((list.decisions, list.total))
 }
 
@@ -500,6 +574,14 @@ fn respond<T: Serialize>(result: Result<T, DecisionError>) -> Response {
     }
 }
 
+/// A decision checked while OpenFGA was down is a 503, whatever the decision path answered.
+fn with_latch(latch: &AuthzLatch, response: Response) -> Response {
+    match latch.failure() {
+        Some(err) => authz_unavailable_response(err),
+        None => response,
+    }
+}
+
 fn failed(error: &DecisionError) -> Response {
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (status, Json(error.body())).into_response()
@@ -546,13 +628,19 @@ async fn describe(org_id: &str, subject: &EntityRef) -> SubjectInfo {
 }
 
 /// The alert PUT route's checks, Security included for a detection, run as `user_id`.
-async fn alert_edit(org_id: &str, user_id: &str, alert_id: &str) -> Permission {
+async fn alert_edit(org_id: &str, user_id: &str, alert_id: &str, latch: &AuthzLatch) -> Permission {
     let may_put = !rbac_enforced().await
-        || alert_allows(org_id, user_id, alert_id, "PUT").await == Some(true);
+        || match try_alert_allows(org_id, user_id, alert_id, "PUT").await {
+            Ok(allowed) => allowed == Some(true),
+            Err(err) => {
+                latch.record(err);
+                false
+            }
+        };
     if !may_put {
         return Permission::Denied(RefusalReason::Folder);
     }
-    fix_ports::security_permission(org_id, user_id, alert_id).await
+    fix_ports::security_permission(org_id, user_id, alert_id, latch).await
 }
 
 async fn alert_folder_id(org_id: &str, subject: &EntityRef) -> Option<String> {
@@ -1059,6 +1147,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_note_check_outage_hides_the_note_and_leaves_the_response_unlatched() {
+        let latch = AuthzLatch::default();
+        let access = LiveAccess {
+            org_id: "demo-org",
+            user_id: "u@example.com",
+            latch: &latch,
+        };
+        let outage = AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        assert!(!access.noted(Err(outage)));
+        assert!(access.noted(Ok(true)) && !access.noted(Ok(false)));
+        assert_eq!(latch.failure(), None);
+        assert!(!access.unavailable());
+    }
+
     #[tokio::test]
     async fn a_subject_is_titled_by_its_named_dims_never_its_entity_id() {
         let service = EntityRef::new(
@@ -1170,6 +1275,10 @@ mod tests {
             ) -> Permission {
                 self.live.may_apply_fix(user_id, kind, target).await
             }
+
+            fn unavailable(&self) -> bool {
+                self.live.unavailable()
+            }
         }
 
         #[derive(Default)]
@@ -1212,6 +1321,7 @@ mod tests {
                     folder: Some("ops".into()),
                     destinations: vec!["ops".into()],
                     pending_period_secs: self.of(alert_id),
+                    keep_firing_for_secs: 0,
                 }))
             }
 
@@ -1330,7 +1440,7 @@ mod tests {
             }
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
 
@@ -1385,15 +1495,17 @@ mod tests {
 
         #[tokio::test]
         async fn detection_apply_needs_the_security_permission_the_editor_save_needs() {
-            let org = format!("aec_{}", config::ider::uuid());
+            let org = format!("aec_{}", config::ider::ksuid());
             let (alert_id, user) = stored_alert(&org).await;
             mark(&org, &alert_id, true).await;
             grant(&user, &[]);
             let (deps, alerts) = (deps(), Pending::default());
+            let latch = AuthzLatch::default();
             let access = Offered {
                 live: LiveAccess {
                     org_id: &org,
                     user_id: &user,
+                    latch: &latch,
                 },
                 change: wait_longer(&alert_id),
             };
@@ -1422,14 +1534,16 @@ mod tests {
 
         #[tokio::test]
         async fn detection_undo_needs_the_security_permission_the_editor_save_needs() {
-            let org = format!("aec_{}", config::ider::uuid());
+            let org = format!("aec_{}", config::ider::ksuid());
             let (alert_id, user) = stored_alert(&org).await;
             grant(&user, &[]);
             let (deps, alerts) = (deps(), Pending::default());
+            let latch = AuthzLatch::default();
             let access = Offered {
                 live: LiveAccess {
                     org_id: &org,
                     user_id: &user,
+                    latch: &latch,
                 },
                 change: wait_longer(&alert_id),
             };

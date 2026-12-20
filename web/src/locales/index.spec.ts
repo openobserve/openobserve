@@ -37,13 +37,13 @@ import i18n, {
   applyDocumentLocale,
   getLocale,
   isRtlLocale,
-  loadLazyLocaleBlocks,
   loadLocaleMessages,
   localeFileMap,
 } from "@/locales";
 import enMessages from "@/locales/languages/en-US.json";
 import enSecurityMessages from "@/locales/languages/security/en-US.json";
-import entryMessages from "@/locales/languages/en-US.json?without=serviceVersions";
+import entryMessages from "@/locales/languages/en-US.json?split";
+import sectionLoaders from "virtual:locale-section-loaders";
 
 const withNavigatorLanguage = (language: string, assertion: () => void) => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "language");
@@ -95,11 +95,13 @@ describe("locale registry stays in sync", () => {
     expect(Object.keys(APP_LOCALE_TO_BCP47).sort()).toEqual(Object.keys(localeFileMap).sort());
   });
 
-  it("restores every en-US message once the blocks left out of the entry load", async () => {
-    expect(entryMessages).not.toHaveProperty("serviceVersions");
-    await loadLazyLocaleBlocks();
-    // setupTests merges the Security namespace into en-us as well.
-    expect(i18n.global.getLocaleMessage("en-us")).toEqual({ ...enMessages, ...enSecurityMessages });
+  it("restores every en-US message once every section has loaded", async () => {
+    // setupTests merges the whole file, so start again from what the entry ships.
+    i18n.global.setLocaleMessage("en-us", structuredClone(entryMessages) as never);
+    expect(i18n.global.getLocaleMessage("en-us")).not.toEqual(enMessages);
+    for (const load of Object.values(sectionLoaders)) await load!();
+    expect(i18n.global.getLocaleMessage("en-us")).toEqual(enMessages);
+    i18n.global.mergeLocaleMessage("en-us", enSecurityMessages);
   });
 });
 
@@ -272,5 +274,20 @@ describe("untranslated keys fall back to en-US", () => {
     } finally {
       i18n.global.setLocaleMessage("de", loaded);
     }
+  });
+});
+
+describe("brand names", () => {
+  it("resolve as links in a lazily loaded locale, inside params and plurals", async () => {
+    await loadLocaleMessages("de");
+    const global = i18n.global as any;
+    expect(global.getLocaleMessage("de")).not.toHaveProperty("brand");
+    global.mergeLocaleMessage("de", {
+      brandProbe:
+        "@:{'brand.autobot'} hat {count} Zeile. | @:{'brand.autobot'} hat {count} Zeilen.",
+    });
+    expect(global.t("brandProbe", { count: 3 }, { locale: "de", plural: 3 })).toBe(
+      `${enMessages.brand.autobot} hat 3 Zeilen.`,
+    );
   });
 });

@@ -26,7 +26,7 @@ vi.mock("@/composables/fieldValueStore", async (importOriginal) => ({
   requestFieldValues: vi.fn().mockResolvedValue(["critical"]),
 }));
 
-import { requestFieldValues } from "@/composables/fieldValueStore";
+import { FIELD_VALUES_MAX_RANGE_HOURS, requestFieldValues } from "@/composables/fieldValueStore";
 import SearchBar from "@/plugins/logs/SearchBar.vue";
 
 const router = createRouter({
@@ -97,6 +97,23 @@ describe("SearchBar — value suggestions search the selected time range", () =>
     await mountAt(END - 7 * 24 * HOUR, END);
     expect(await askedRange()).toEqual({ startTime: END - 24 * HOUR, endTime: END });
     expect(editorRange()).toMatchObject({ capped: true });
+  });
+
+  it("tells the filter builder that a week's empty lookup searched only the latest day", async () => {
+    vi.mocked(requestFieldValues).mockResolvedValueOnce([]);
+    await mountAt(END - 7 * 24 * HOUR, END);
+    await expect(wrapper!.vm.loadFilterBuilderValues("level", "")).resolves.toStrictEqual({
+      values: [],
+      cappedToHours: FIELD_VALUES_MAX_RANGE_HOURS,
+    });
+  });
+
+  it("reports no cap to the filter builder for a two-hour range", async () => {
+    vi.mocked(requestFieldValues).mockResolvedValueOnce([]);
+    await mountAt(END - 2 * HOUR, END);
+    await expect(wrapper!.vm.loadFilterBuilderValues("level", "")).resolves.toStrictEqual({
+      values: [],
+    });
   });
 
   it("asks again over the new range once the range changes", async () => {

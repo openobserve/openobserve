@@ -17,8 +17,7 @@ use axum::response::Response;
 use config::meta::stream::{DataRetentionDefaults, StreamType, UpdateStreamSettings};
 use o2_enterprise::enterprise::security::streams::{is_security_source, weakens_security_source};
 
-use super::security_allowed;
-use crate::common::meta::http::HttpResponse as MetaHttpResponse;
+use super::try_security_allowed;
 
 pub const REFUSED: &str = "Security source streams need the Security delete permission";
 
@@ -164,10 +163,13 @@ async fn refuse_unless_admin(
     user_id: &str,
     destructive: bool,
 ) -> Result<(), Response> {
-    if destructive && !security_allowed(org_id, user_id, "DELETE").await {
-        return Err(MetaHttpResponse::forbidden(REFUSED));
+    if !destructive {
+        return Ok(());
     }
-    Ok(())
+    openobserve_core::authz::unavailable::require_permission(
+        try_security_allowed(org_id, user_id, "DELETE").await,
+        REFUSED,
+    )
 }
 
 #[cfg(test)]
@@ -176,7 +178,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_a_destructive_change_needs_the_security_delete_grant() {
-        let stranger = format!("{}@example.com", config::ider::uuid());
+        let stranger = format!("{}@example.com", config::ider::ksuid());
         let refused = refuse_unless_admin("org", &stranger, true)
             .await
             .unwrap_err();
@@ -246,7 +248,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_the_settings_guard_never_stamps_the_request_row_itself() {
-        let stranger = format!("{}@example.com", config::ider::uuid());
+        let stranger = format!("{}@example.com", config::ider::ksuid());
         let update = UpdateStreamSettings {
             security: Some(Some(Default::default())),
             ..Default::default()

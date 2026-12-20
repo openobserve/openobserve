@@ -181,6 +181,14 @@ describe("PublicDashboard viewer", () => {
     expect(has(w, "dashboards-public-dashboard-error")).toBe(false);
   });
 
+  it("names its panels' unset tooltip times by bucket, as the dashboard page does", async () => {
+    (service.getConfig as any).mockResolvedValue({ data: CONFIG, status: 200 });
+    (service.getData as any).mockResolvedValue(okSnapshot([[{ y: 1 }]]));
+    const w = buildWrapper();
+    await flushPromises();
+    expect(grid(w).props("autoTooltipTimeFormat")).toBe(true);
+  });
+
   it("hands each query's result metadata to the charts as one partition", async () => {
     (service.getConfig as any).mockResolvedValue({ data: CONFIG, status: 200 });
     (service.getData as any).mockResolvedValue({
@@ -813,6 +821,24 @@ describe("PublicDashboard viewer", () => {
     await flushPromises();
     const list = grid(w).props("dashboardData").variables.list;
     expect(list.map((v: { value: string }) => v.value)).toEqual(["default-env"]);
+  });
+
+  it("shows a variable frozen at All as All, not the internal placeholder", async () => {
+    vi.mocked(service.getConfig).mockResolvedValue({
+      data: {
+        ...CONFIG,
+        variables: [
+          { label: "svc", value: ["_o2_all_"] },
+          { label: "env", value: "_o2_all_" },
+        ],
+      },
+      status: 200,
+    } as never);
+    vi.mocked(service.getData).mockResolvedValue(okSnapshot([]) as never);
+    const w = buildWrapper();
+    await flushPromises();
+    const list = grid(w).props("dashboardData").variables.list;
+    expect(list.map((v: { value: string }) => v.value)).toEqual(["All", "All"]);
   });
 
   it("names each frozen variable as the dashboard does, so a panel title resolves its value", async () => {

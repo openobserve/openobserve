@@ -15,6 +15,8 @@
 
 #![cfg(feature = "enterprise")]
 
+mod ai_memory;
+mod ai_toolsets;
 mod alert_acks;
 mod alert_composites;
 mod alert_states;
@@ -55,6 +57,7 @@ mod schemas;
 mod search_job;
 mod service_streams;
 mod short_urls;
+mod sso;
 mod status_pages;
 mod synthetics;
 mod synthetics_locations;
@@ -96,11 +99,12 @@ fn parse_eval_key(
     }
 }
 
-/// The `incidents` key carries three payloads; older regions skip bytes 94 and 103.
+/// The `incidents` key carries four payloads; older regions skip bytes 94, 103 and 109.
 async fn incident_msg(msg: Message) -> infra::errors::Result<()> {
     match msg.message_type {
         MessageType::IncidentUnmute => incidents::process_unmute(msg).await,
         MessageType::IncidentMembership => incidents::process_membership(msg).await,
+        MessageType::IncidentLink => incidents::process_link(msg).await,
         _ => incidents::process(msg).await,
     }
 }
@@ -133,6 +137,7 @@ pub(crate) fn payload<T: serde::de::DeserializeOwned>(msg: &Message) -> infra::e
 /// polling messages from each queue in a separate thread.
 pub async fn init() -> Result<(), anyhow::Error> {
     let meta_queue = MetaQueue {
+        on_ai_memory_msg: ai_memory::process,
         on_meta_msg: meta::process,
         on_distinct_values_msg: distinct_values::process,
         on_short_url_msg: short_urls::process,
@@ -153,6 +158,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
         on_service_identity_msg: service_identity_msg,
         on_rum_analytics_msg: rum_analytics::process,
         on_system_settings_msg: system_settings::process,
+        on_ai_toolsets_msg: ai_toolsets::process,
     };
     let schema_queue = SchemasQueue {
         on_schema_msg: schemas::process,
@@ -276,6 +282,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 }
             });
         }
+    }
+    // The nodes that consume the queue ask; a region that ran an older build dropped SSO writes.
+    if LOCAL_NODE.is_compactor() {
+        tokio::task::spawn(db::sso_resync::request_resync());
+        tokio::task::spawn(db::sso_resync::resume_owed());
     }
 
     Ok(())

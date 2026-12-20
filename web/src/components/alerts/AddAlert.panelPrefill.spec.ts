@@ -115,10 +115,8 @@ const stubs = {
   CompareWithPast: true,
   Advanced: true,
   PanelSchemaRenderer: true,
-  AlertSummary: true,
   AnomalyDetectionConfig: true,
   AnomalyAlerting: true,
-  AnomalySummary: true,
   QueryEditor: true,
   JsonEditor: true,
   InlineSelectFolderDropdown: true,
@@ -249,6 +247,23 @@ describe("AddAlert — a threshold right-clicked on a builder query", () => {
     expect(
       wrapper.find('[data-test="add-alert-prefill-warning-thresholdColumnGuessed"]').text(),
     ).toContain("The threshold was applied to y_axis_1; check it is the value you meant.");
+  });
+
+  it("names an unsupported panel type by its chart label, from a prefill that stores only its id", async () => {
+    const prefill = buildPrefillFromPanel({
+      panelTitle: "Hot paths",
+      panelType: "flame-graph",
+      queryType: "sql",
+      queries: [{ ...builtQuery, customQuery: true }],
+      executedQuery: builtQuery.query,
+      timeRange: { value_type: "relative", relative_value: 15, relative_period: "Minutes" },
+    });
+    wrapper = await mountWithPrefill(prefill);
+
+    expect(sessionStorage.getItem(ALERT_PREFILL_KEY) ?? "").not.toContain("Flame graph");
+    expect(
+      wrapper.find('[data-test="add-alert-prefill-warning-unsupportedPanelType"]').text(),
+    ).toContain("Flame graph panels have no row count to alert on; check the query before saving.");
   });
 
   it("leaves the trigger at the form default when the clicked threshold is not carried", async () => {

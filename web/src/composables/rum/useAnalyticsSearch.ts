@@ -152,7 +152,6 @@ export default function useAnalyticsSearch(
           signal: entry.controller?.signal,
         },
         "RUM",
-        false,
         entry.spec.useCache,
       )) as SearchResponse;
       const data = res?.data ?? {};

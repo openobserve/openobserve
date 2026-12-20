@@ -10,6 +10,7 @@ const PageManager = require('../../pages/page-manager.js');
 const {
   generateFullTopology,
   generateAllEdgeCases,
+  generateErrorFlow,
   ingestTraces,
   waitForServiceGraphData,
   countTopologyNodes,
@@ -18,9 +19,6 @@ const {
 const { ingestOtlpTraces, deleteStream, stringAttr } = require('../utils/traces-api.js');
 
 const SERVICE_GRAPH_WAIT_MS = SERVICE_GRAPH_READY_FLOOR_MS + 120000;
-
-const EMPTY_TOPOLOGY_MESSAGE =
-  `Service graph topology is still empty ${SERVICE_GRAPH_WAIT_MS / 60000} minutes after ingesting traces: the service-graph jobs are not producing data on this environment (check O2_SERVICE_GRAPH_ENABLED).`;
 
 // Same scale as the node border, catalog row and side panel: Healthy < 1%, Degraded 1-5%, Warning >5-10%, Critical > 10%.
 const expectedHealth = (errorRate) => {
@@ -35,10 +33,11 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
 
   let pm;
   let topologyEmpty = false;
+  let topologyEmptyReason = 'the edge wait succeeded but the node check returned 0 (an API error also reads as 0)';
 
   test.beforeAll(async ({ browser }, testInfo) => {
     test.setTimeout(SERVICE_GRAPH_WAIT_MS + 180000);
-    // Every retry starts a new worker; this marker stops each one from repeating the full wait for a graph that never fills.
+    // Every failed test or retry starts a new worker; this marker stops each one from repeating the full wait for a graph that has not filled.
     const emptyTopologyMarker = path.join(testInfo.project.outputDir, 'service-graph-empty-topology.marker');
     const context = await browser.newContext({
       storageState: 'playwright-tests/utils/auth/user.json',
@@ -47,8 +46,9 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
 
     try {
       if (fs.existsSync(emptyTopologyMarker)) {
-        testLogger.info('=== SERVICE GRAPH SETUP: an earlier worker found no topology; checking once ===');
+        testLogger.info('=== SERVICE GRAPH SETUP: an earlier wait timed out; checking once ===');
         topologyEmpty = (await countTopologyNodes(page)) === 0;
+        topologyEmptyReason = `an earlier wait timed out: ${fs.readFileSync(emptyTopologyMarker, 'utf8')}; one more node check returned 0 (an API error also reads as 0)`;
         return;
       }
 
@@ -62,6 +62,12 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
 
       // Ingest all traces
       await ingestTraces(page, allTraces, { delayMs: 50 });
+      // The random error stage leaves user-service with no failed GetProfile in most ingestions;
+      // this forced failure keeps its error rate at 25% or more, so it must be accepted.
+      const [forced] = (await ingestTraces(page, [generateErrorFlow({ errorStage: 1 })], { delayMs: 0 })).results;
+      if (forced.status !== 200 || forced.data?.partial_success?.rejected_spans > 0) {
+        throw new Error(`The forced user-service error trace was not accepted: ${JSON.stringify(forced)}`);
+      }
       testLogger.info('Trace ingestion complete');
 
       testLogger.info('Waiting for service graph daemon to process data...');
@@ -78,14 +84,13 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
         await new Promise(resolve => setTimeout(resolve, 30000));
       } else {
         testLogger.warn(`Service graph data may be incomplete after ${waitResult.waitedMs}ms - continuing with available data`);
+        topologyEmptyReason = waitResult.reason;
+        fs.mkdirSync(testInfo.project.outputDir, { recursive: true });
+        fs.writeFileSync(emptyTopologyMarker, waitResult.reason);
       }
 
       // Verify topology data is available
       topologyEmpty = (await countTopologyNodes(page)) === 0;
-      if (topologyEmpty) {
-        fs.mkdirSync(testInfo.project.outputDir, { recursive: true });
-        fs.writeFileSync(emptyTopologyMarker, new Date().toISOString());
-      }
     } finally {
       await page.close();
       await context.close();
@@ -95,7 +100,7 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
   test.beforeEach(async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);
     // Failing here rather than in beforeAll keeps every test reported as failed instead of "did not run".
-    expect(topologyEmpty, EMPTY_TOPOLOGY_MESSAGE).toBe(false);
+    expect(topologyEmpty, `Service graph topology is empty: ${topologyEmptyReason}`).toBe(false);
     pm = new PageManager(page);
     await navigateToBase(page);
     await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
@@ -234,14 +239,17 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
   }, async ({ page }) => {
     testLogger.info('=== Verifying user-service health status ===');
 
-    // Step 1: API validation
-    const node = await pm.serviceGraphPage.findNodeByLabel('user-service');
-    expect(node).toBeTruthy();
+    // Step 1: API validation, on the rollup the UI reads: the default stream over the past 6 h.
+    let node;
+    await expect.poll(async () => {
+      const endTime = Date.now() * 1000;
+      node = await pm.serviceGraphPage.findNodeByLabel('user-service', { stream_name: 'default', start_time: endTime - 6 * 3600 * 1e6, end_time: endTime });
+      return node?.error_rate || 0;
+    }, { message: 'user-service error rate in the default stream', timeout: 60000, intervals: [5000] }).toBeGreaterThan(5);
     testLogger.info(`user-service node: ${JSON.stringify(node)}`);
 
-    const apiErrorRate = node.error_rate || 0;
+    const apiErrorRate = node.error_rate;
     testLogger.info(`user-service error_rate: ${apiErrorRate}`);
-    expect(apiErrorRate).toBeGreaterThan(5);
 
     // Step 2: UI validation — click node and check health badge
     await pm.serviceGraphPage.navigateToServiceGraphUrl();
@@ -462,8 +470,6 @@ test.describe("Service Graph testcases", { tag: '@enterprise' }, () => {
     await pm.serviceGraphPage.expectOperationsSectionVisible();
     testLogger.info('Operations section is visible');
 
-    // The operations rows load after the section shows, so poll instead of counting once.
-    await expect.poll(() => pm.serviceGraphPage.getOperationsTableRowCount(), { timeout: 15000 }).toBeGreaterThan(0);
     const rowCount = await pm.serviceGraphPage.getOperationsTableRowCount();
     testLogger.info(`Operations table row count: ${rowCount}`);
     expect(rowCount).toBeGreaterThan(0);

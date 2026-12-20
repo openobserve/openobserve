@@ -20,34 +20,30 @@
            ring is a passive visual cue only — never steals keyboard focus,
            since a sample can land while the user is mid-typing somewhere
            else. -->
-      <div
-        class="rounded-default ring-2 transition-colors duration-300 motion-reduce:transition-none"
+      <OButton
+        variant="outline"
+        size="sm-toolbar"
+        icon-left="data-array"
+        class="ring-2"
         :class="flashing ? 'ring-accent' : 'ring-transparent'"
         :data-flashing="flashing || undefined"
-        data-test="ai-playground-variables-trigger"
+        data-test="ai-playground-variables-btn"
       >
-        <OButton
-          variant="outline"
+        {{
+          varNames.length
+            ? t("aiObservability.playground.variablesCount", { count: varNames.length })
+            : t("aiObservability.playground.variables")
+        }}
+        <OTag
+          v-if="unseenVarNames.length"
+          variant="primary-soft"
           size="xs"
-          icon-left="data-array"
-          data-test="ai-playground-variables-btn"
+          class="ms-1"
+          data-test="ai-playground-variables-new-tag"
         >
-          {{
-            varNames.length
-              ? t("aiObservability.playground.variablesCount", { count: varNames.length })
-              : t("aiObservability.playground.variables")
-          }}
-          <OTag
-            v-if="unseenVarNames.length"
-            variant="primary-soft"
-            size="xs"
-            class="ms-1"
-            data-test="ai-playground-variables-new-tag"
-          >
-            {{ t("aiObservability.playground.newValueTag") }}
-          </OTag>
-        </OButton>
-      </div>
+          {{ t("aiObservability.playground.newValueTag") }}
+        </OTag>
+      </OButton>
     </template>
 
     <div class="flex w-96 flex-col gap-2 p-2">
@@ -72,12 +68,15 @@
             size="xs"
             class="shrink-0"
             :class="used.includes(name) ? 'text-status-success-text' : 'text-text-muted'"
-            :title="
-              used.includes(name)
-                ? t('aiObservability.playground.variableUsed')
-                : t('aiObservability.playground.variableUnused')
-            "
-          />
+          >
+            <OTooltip
+              :content="
+                used.includes(name)
+                  ? t('aiObservability.playground.variableUsed')
+                  : t('aiObservability.playground.variableUnused')
+              "
+            />
+          </OIcon>
           <!-- Text, not a button: typing `{{` in a message offers the same
                variables as completions, at the caret, which is where the token
                is wanted. A second way to insert only split the habit. -->
@@ -93,10 +92,11 @@
             variant="ghost-muted"
             size="icon-xs-sq"
             icon-left="close"
-            :title="t('aiObservability.playground.removeVariable')"
             :data-test="`ai-playground-var-remove-${name}`"
             @click="emit('remove-var', name)"
-          />
+          >
+            <OTooltip :content="t('aiObservability.playground.removeVariable')" />
+          </OButton>
         </div>
         <OTextarea
           :model-value="vars[name] ?? ''"
@@ -159,6 +159,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";

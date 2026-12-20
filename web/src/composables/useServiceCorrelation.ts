@@ -16,14 +16,17 @@
 import { ref, computed } from "vue";
 import { gt } from "@/types/i18n";
 import { useStore } from "vuex";
+import { omit } from "lodash-es";
 import { featureState } from "@/utils/featureGate";
+import { queryClient } from "@/composables/query/queryClient";
+import { correlationQuery } from "@/services/service_streams.queries";
 import serviceStreamsApi from "@/services/service_streams";
 import settingsApi from "@/services/settings";
+import { SERVICE_GROUP_ID } from "@/plugins/correlation/correlationVersions";
 import type {
   ServiceMetadata,
   FieldAlias,
   CorrelationRequest,
-  CorrelationResponse,
   StreamInfo,
 } from "@/services/service_streams";
 import type {
@@ -83,6 +86,18 @@ const pendingKeyFieldsRequests = new Map<string, Promise<KeyFieldsConfig>>();
 const fieldGroupingGlobalCache = new Map<string, FieldGroupingCacheEntry>();
 const pendingFieldGroupingRequests = new Map<string, Promise<FieldGroupingConfig>>();
 
+export interface RelatedTelemetryOptions {
+  checkData?: boolean;
+  /** With `checkData`, only these metric streams are checked. */
+  checkStreams?: string[];
+  /** Semantic dimensions the user chose, over the record's own. */
+  place?: Record<string, string> | null;
+  /** Without a match, look for the record's service wherever it runs. */
+  orByName?: boolean;
+  /** Cancels the request; the call then rejects instead of reporting a failure. */
+  signal?: AbortSignal;
+}
+
 /**
  * Composable for telemetry correlation using service_streams
  *
@@ -127,6 +142,13 @@ export function useServiceCorrelation() {
     timeWindowMinutes: number = 5,
     currentStream?: string,
     window?: { start: number; end: number },
+    {
+      checkData = false,
+      checkStreams,
+      place,
+      orByName = false,
+      signal,
+    }: RelatedTelemetryOptions = {},
   ): Promise<CorrelationResult | null> {
     error.value = null;
     noMatch.value = false;
@@ -166,19 +188,37 @@ export function useServiceCorrelation() {
       const dimensions = filterDimensionsForCorrelation(allDimensions, identityConfig);
 
       // The record's own service is picked from every dimension it carries, tracked or not.
-      const correlationRequest: CorrelationRequest = {
-        source_stream: currentStream,
-        source_type: sourceType,
-        available_dimensions: dimensions,
-        source_dimensions: allDimensions,
-        resolve_from_source: true,
-        start_time: window?.start,
-        end_time: window?.end,
+      const ask = async (available: Record<string, string>, source: Record<string, string>) => {
+        const correlationRequest: CorrelationRequest = {
+          source_stream: currentStream,
+          source_type: sourceType,
+          available_dimensions: { ...available, ...place },
+          // A chosen place is lowercased; the server matches in any case what only the request names.
+          source_dimensions: omit(source, Object.keys(place ?? {})),
+          resolve_from_source: true,
+          start_time: window?.start,
+          end_time: window?.end,
+          ...(checkData && window ? { check_data: true, check_streams: checkStreams } : {}),
+        };
+        // A data check is its caller's own request, so one caller's abort never ends another's.
+        if (correlationRequest.check_data) {
+          const answer = await serviceStreamsApi.correlate(
+            orgIdentifier.value,
+            correlationRequest,
+            signal,
+          );
+          return answer.data ?? null;
+        }
+        return queryClient.fetchQuery(correlationQuery(orgIdentifier.value, correlationRequest));
       };
 
-      const response = await serviceStreamsApi.correlate(orgIdentifier.value, correlationRequest);
-
-      const correlationData: CorrelationResponse | null = response.data;
+      let correlationData = await ask(dimensions, allDimensions);
+      const recordService = allDimensions[SERVICE_GROUP_ID];
+      const byName = !correlationData && orByName && !!recordService;
+      if (byName) {
+        const named = { [SERVICE_GROUP_ID]: recordService };
+        correlationData = await ask(named, named);
+      }
 
       // API returned 200-null: a successful call with no matching service.
       // This is NOT an error — flag it separately so callers show an
@@ -224,8 +264,10 @@ export function useServiceCorrelation() {
         queries,
         // Add the new correlation data for enhanced UI
         correlationData,
+        byName,
       };
     } catch (err: any) {
+      if (signal?.aborted) throw err;
       // Provide user-friendly error messages
       if (err.response?.status === 403) {
         error.value = gt("traces.serviceDiscoveryNotEnabled");

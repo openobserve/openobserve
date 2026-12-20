@@ -328,6 +328,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div class="flex items-center" :data-test="`downtime-list-${row.id}-actions`">
                   <span class="inline-flex size-8 max-md:hidden">
                     <ExtendDowntimeMenu
+                      v-if="isLive(row)"
                       compact
                       :enabled="isExtendable(row)"
                       :data-test="`downtime-list-${row.id}-extend`"
@@ -347,20 +348,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       <OTooltip side="bottom" :content="t('alerts.downtimes.actions.cancel')" />
                     </OButton>
                     <OButton
-                      v-else
+                      v-else-if="row.status === 'active'"
                       variant="ghost-destructive"
                       size="icon-xs-sq"
                       icon-left="stop-circle"
-                      :disabled="row.status !== 'active'"
                       :aria-label="t('alerts.downtimes.actions.endNow')"
                       :data-test="`downtime-list-${row.id}-end-now`"
                       @click.stop="askEndNow(row)"
                     >
-                      <OTooltip
-                        v-if="row.status === 'active'"
-                        side="bottom"
-                        :content="t('alerts.downtimes.actions.endNow')"
-                      />
+                      <OTooltip side="bottom" :content="t('alerts.downtimes.actions.endNow')" />
                     </OButton>
                   </span>
                   <span class="inline-flex size-8 max-md:hidden">
@@ -618,6 +614,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
@@ -712,6 +709,9 @@ const orgId = useOrgId();
 const { toast } = useToast();
 const downtimeDrafts = useEditorDraftIds("downtime");
 const { isMobile } = useBreakpoint();
+// A finished row keeps an empty slot, not a disabled Extend that can never apply.
+const isLive = (row: DowntimeListItem): boolean =>
+  row.status === "active" || row.status === "scheduled";
 // Only below md does the menu hold Duplicate and show the dot, so only there may its name claim the draft.
 const moreActionsLabel = (row: DowntimeListItem): I18nText => {
   const label = t("alerts.downtimes.actions.more");
@@ -782,6 +782,7 @@ const landed = ref(!!route.query.folder);
 // With no permitted folder the page keeps landing on "default", as before the list answered.
 const landingFolder = () => folderDefault.folderId.value ?? DEFAULT_DOWNTIME_FOLDER;
 const activeFolderId = ref<string>((route.query.folder as string) || landingFolder());
+useActiveFolderContext("downtimes", () => activeFolderId.value);
 
 const showFolder = (folderId: string) => {
   activeFolderId.value = folderId;

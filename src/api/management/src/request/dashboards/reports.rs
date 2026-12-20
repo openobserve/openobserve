@@ -21,15 +21,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::meta::{
+    audit::{ChangeAction, ObjectType},
     dashboards::reports::{Report, ReportListFilters},
     folder::DEFAULT_FOLDER,
     self_reporting::usage::{RunOutcome, TriggerData},
     triggers::{Trigger, TriggerModule},
 };
 use db::scheduler;
-use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{check_folder_write_permissions, check_permissions};
+use openobserve_core::auth::try_check_permissions;
 #[cfg(feature = "enterprise")]
 use openobserve_core::background_access::{ReportRefusal, guard_report, rbac_enforced};
 use openobserve_core::{
@@ -96,7 +97,7 @@ pub struct TriggerReportResponse {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a scheduled report", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Legacy scheduled report creation, limited to the Default folder. Use CreateReportV2 for folder-aware creation.", "category": "dashboards"}))
     )
 )]
 pub async fn create_report(
@@ -159,7 +160,7 @@ pub async fn create_report(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a report", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a report", "category": "dashboards"}))
     )
 )]
 pub async fn update_report(
@@ -214,6 +215,8 @@ pub async fn update_report(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all reports",
             "category": "dashboards",
             "summary_fields": ["name", "description", "enabled", "folder_name"]
@@ -253,7 +256,7 @@ pub async fn list_reports(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -322,7 +325,7 @@ pub async fn list_reports(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get report details", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get report details", "category": "dashboards"}))
     )
 )]
 pub async fn get_report(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -358,7 +361,7 @@ pub async fn get_report(Path((org_id, name)): Path<(String, String)>) -> Respons
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a report", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a report", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_report(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -410,7 +413,7 @@ pub async fn delete_report_bulk(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -421,19 +424,26 @@ pub async fn delete_report_bulk(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    // A report already gone counts as successful but records no delete.
+    let mut deleted = Vec::with_capacity(req.ids.len());
 
     for name in req.ids {
         match reports::delete(&org_id, DEFAULT_FOLDER, &name).await {
-            Ok(_) => successful.push(name),
+            Ok(_) => {
+                deleted.push(name.clone());
+                successful.push(name);
+            }
             Err(e) => match e {
                 ReportError::ReportNotFound => successful.push(name),
                 e => {
@@ -444,11 +454,14 @@ pub async fn delete_report_bulk(
             },
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Report, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// EnableReport
@@ -478,7 +491,7 @@ pub async fn delete_report_bulk(
         (status = 500, description = "Failure",  content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"}))
     )
 )]
@@ -592,7 +605,7 @@ pub async fn trigger_report(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a scheduled report. Set the top-level folder argument to the destination report folder ID. The report body's dashboard folder is separate.", "category": "dashboards"}))
     )
 )]
 pub async fn create_report_v2(
@@ -640,13 +653,14 @@ pub async fn create_report_v2(
         ("folder" = Option<String>, Query, description = "Folder ID filter"),
         ("dashboard_id" = Option<String>, Query, description = "Dashboard ID filter"),
         ("cache" = Option<bool>, Query, description = "Filter destination-less (cache) reports"),
+        ("report_name_substring" = Option<String>, Query, description = "Filter reports by name substring"),
     ),
     responses(
-        (status = StatusCode::OK, body = inline(Vec<Report>)),
+        (status = StatusCode::OK, body = inline(ListReportsResponseBody)),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn list_reports_v2(
@@ -682,7 +696,7 @@ pub async fn list_reports_v2(
         .await
         {
             Ok(list) => _permitted = list,
-            Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
+            Err(e) => return openobserve_core::authz::unavailable::list_error_response(&e),
         }
     }
 
@@ -740,7 +754,7 @@ pub async fn list_reports_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn get_report_v2(Path((org_id, report_id)): Path<(String, String)>) -> Response {
@@ -789,7 +803,7 @@ pub async fn get_report_v2(Path((org_id, report_id)): Path<(String, String)>) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn update_report_v2(
@@ -816,7 +830,7 @@ pub async fn update_report_v2(
             Ok((folder, _)) => folder.folder_id,
             Err(e) => return e.into(),
         };
-        if !check_permissions(
+        let answer = try_check_permissions(
             &report_id,
             &org_id,
             &user_id,
@@ -827,9 +841,11 @@ pub async fn update_report_v2(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -865,7 +881,7 @@ pub async fn update_report_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     )
 )]
 pub async fn delete_report_v2(Path((org_id, report_id)): Path<(String, String)>) -> Response {
@@ -908,7 +924,7 @@ pub async fn delete_report_bulk_v2(
 
     #[cfg(feature = "enterprise")]
     for id in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -919,19 +935,26 @@ pub async fn delete_report_bulk_v2(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    // A report already gone counts as successful but records no delete.
+    let mut deleted = Vec::with_capacity(req.ids.len());
 
     for report_id in req.ids {
         match reports::delete_by_id(&org_id, &report_id).await {
-            Ok(_) => successful.push(report_id),
+            Ok(_) => {
+                deleted.push(report_id.clone());
+                successful.push(report_id);
+            }
             Err(ReportError::ReportNotFound) => successful.push(report_id), // idempotent
             Err(e) => {
                 log::error!("error deleting report {org_id}/{report_id}: {e}");
@@ -940,11 +963,14 @@ pub async fn delete_report_bulk_v2(
             }
         }
     }
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Report, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// EnableReportV2
@@ -967,7 +993,7 @@ pub async fn delete_report_bulk_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn enable_report_v2(
@@ -1069,7 +1095,7 @@ pub async fn trigger_report_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn move_reports(
@@ -1087,7 +1113,7 @@ pub async fn move_reports(
             Ok((folder, _)) => folder.folder_id,
             Err(e) => return e.into(),
         };
-        if !check_permissions(
+        let answer = try_check_permissions(
             id,
             &org_id,
             &_user_id,
@@ -1098,17 +1124,26 @@ pub async fn move_reports(
             true,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
     #[cfg(feature = "enterprise")]
-    if !check_folder_write_permissions(&org_id, &_user_id, "report_folders", &req.dst_folder_id)
-        .await
-    {
-        return MetaHttpResponse::forbidden("Unauthorized Access");
+    if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+        openobserve_core::auth::try_check_folder_write_permissions(
+            &org_id,
+            &_user_id,
+            "report_folders",
+            &req.dst_folder_id,
+        )
+        .await,
+        "Unauthorized Access",
+    ) {
+        return res;
     }
 
     match reports::move_to_folder(&org_id, &req.report_ids, &req.dst_folder_id).await {

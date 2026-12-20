@@ -196,7 +196,7 @@ describe("ONavbar", () => {
       // Data behaves like a link+subnav tile (click navigates, hover reveals).
       expect(data.attributes("data-mode")).toBe("link");
       expect(data.attributes("data-children")).toBe(
-        "logstreams,pipelines,functionList,enrichmentTables,fleet",
+        "logstreams,pipelines,functionList,enrichmentTables,telemetryAdvisor,fleet",
       );
       // The children `requires` removed still reach the group.
       expect(data.attributes("data-filtered")).toBe("workflows,ingestion");
@@ -219,10 +219,10 @@ describe("ONavbar", () => {
       const reliability = wrapper.find('[data-test="nav-group-reliability"]');
       expect(reliability.exists()).toBe(true);
       expect(reliability.attributes("data-children")).toBe(
-        "alertList,alertDestinations,alertTemplates,alertLibrary,alertCalibration,onCallResponses,onCallTeams,onCallRouting,onCallMine",
+        "alertList,alertDestinations,alertTemplates,alertLibrary,autoInvestigate,autoresolve,alertCalibration,onCallResponses,onCallTeams,onCallRouting,onCallMine",
       );
       expect(reliability.attributes("data-filtered")).toBe(
-        "alertSources,sloList,incidentList,downtimes",
+        "alertSources,sloList,incidentList,incidentMap,downtimes",
       );
       expect(wrapper.find('[data-test="menu-link-reports-item"]').exists()).toBe(true);
     });
