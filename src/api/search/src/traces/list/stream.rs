@@ -113,7 +113,7 @@ pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span)
     tokio::spawn(run(ctx, plan, tx).instrument(span));
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
-            Ok(v) => v.to_chunks(),
+            Ok(v) => v.into_chunks(),
             Err(err) => {
                 log::error!("[TRACES_STREAM trace_id {trace_id}] Error: {err}");
                 let err_res = match err {
@@ -129,7 +129,7 @@ pub fn stream_response(ctx: TraceSearchContext, plan: TraceListPlan, span: Span)
                     }
                     _ => StreamResponses::error(500, err.to_string(), None),
                 };
-                err_res.to_chunks()
+                err_res.into_chunks()
             }
         };
         futures::stream::iter(chunks_iter)
