@@ -3619,6 +3619,22 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(body.text()).not.toContain("Click on a trigger");
     });
 
+    it("a clicked firing with no alerts loaded still says its definition is unavailable", async () => {
+      (incidentsService.get as any).mockResolvedValue({
+        data: { ...createIncidentWithAlerts({ id: "1" }), alerts: [] },
+      });
+      wrapper = await createWrapper({}, {}, "1");
+      await flushPromises();
+      wrapper.vm.activeTab = "alertTriggers";
+      wrapper.vm.handleTriggerRowClick("gone", 1700000000000000, "gone:1");
+      await flushPromises();
+      const body = wrapper.find('[data-test="incident-trigger-details-body"]');
+      expect(body.find('[data-test="incident-trigger-definition-unavailable"]').text()).toBe(
+        "Alert definition unavailable",
+      );
+      expect(body.text()).not.toContain("No alert details available");
+    });
+
     it("a poll with nothing new does not re-register the assistant context", async () => {
       (incidentsService.get as any).mockImplementation(() =>
         Promise.resolve({ data: createIncidentWithAlerts({ id: "1" }) }),

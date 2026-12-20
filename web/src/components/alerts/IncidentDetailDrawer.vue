@@ -785,15 +785,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :facts="findingFactsShown"
                       />
 
-                      <!-- No alerts available -->
-                      <div
-                        v-else-if="!alerts || alerts.length === 0"
-                        :class="'text-text-muted'"
-                        class="text-sm italic"
-                      >
-                        {{ t("alerts.incidents.noAlertDetailsAvailable") }}
-                      </div>
-
                       <!-- An external alert, or one deleted since it fired, has no definition here. -->
                       <div
                         v-else-if="selectedAlertId !== null && !selectedAlert"
@@ -802,6 +793,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         data-test="incident-trigger-definition-unavailable"
                       >
                         {{ t("alerts.incidents.alertDefinitionUnavailable") }}
+                      </div>
+
+                      <!-- No alerts available -->
+                      <div
+                        v-else-if="!alerts || alerts.length === 0"
+                        :class="'text-text-muted'"
+                        class="text-sm italic"
+                      >
+                        {{ t("alerts.incidents.noAlertDetailsAvailable") }}
                       </div>
 
                       <!-- No trigger selected -->
