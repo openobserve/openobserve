@@ -99,6 +99,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :suggested-destinations="destinationRanking"
             :auto-resolve-options="autoResolvePicks?.shown ? autoResolvePicks.options : undefined"
             :auto-resolves="autoResolvePicks?.selected"
+            :disabled="autoResolvePicks?.saving"
             @update:destinations="$emit('update:destinations', $event)"
             @update:auto-resolves="autoResolvePicks?.pick($event)"
             @refresh="refreshDestinations"

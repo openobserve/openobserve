@@ -2919,6 +2919,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2948,7 +2949,7 @@ export function useAlertForm(
       const request = callAlert
         .then(async (res: { data: any }) => {
           invalidateSiemDetections();
-          if (res?.data?.id) await autoResolvePicks.apply(String(res.data.id), target.org, plan);
+          await autoResolvePicks.apply(String(res?.data?.id ?? ""), target.org, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2962,6 +2963,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });

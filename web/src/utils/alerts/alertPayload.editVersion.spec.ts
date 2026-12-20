@@ -177,6 +177,7 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     selected,
     prepare: vi.fn(async () => PLAN),
     apply: vi.fn(async () => {}),
+    abort: vi.fn(),
   });
   const noDestination = () => ({ ...editedJson(), destinations: [] });
   const lastToast = () => (toast as any).mock.calls.at(-1)[0].message;
@@ -217,6 +218,7 @@ describe("the JSON editor save writes the AutoResolves picked in Destinations", 
     await prepareAndSaveAlert(editedJson(), { ...contextWith({ value: null }), autoResolvePicks });
 
     expect(autoResolvePicks.apply).not.toHaveBeenCalled();
+    expect(autoResolvePicks.abort).toHaveBeenCalled();
   });
 
   it("plans for the alert the JSON holds: an incident alert, or a real-time one", async () => {

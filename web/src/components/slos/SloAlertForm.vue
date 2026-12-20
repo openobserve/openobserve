@@ -78,11 +78,18 @@
       v-model:destinations="form.destinations"
       :destination-options="destinationOptions"
       :error="fieldError('destinations') || undefined"
-      :notifies-nobody="!hasDeliveryTarget({ ...form, autoresolves: autoResolvePicks.selected })"
+      :notifies-nobody="
+        !hasDeliveryTarget({
+          ...form,
+          oncall_team: existing?.oncall_team,
+          autoresolves: autoResolvePicks.selected,
+        })
+      "
       show-status
       :placeholder="t('alerts.summary.noDestination')"
       :auto-resolve-options="autoResolvePicks.shown ? autoResolvePicks.options : undefined"
       :auto-resolves="autoResolvePicks.selected"
+      :disabled="autoResolvePicks.saving"
       data-test="slo-alert-form-targets"
       @update:auto-resolves="autoResolvePicks.pick"
       @refresh="loadDestinations"
@@ -271,14 +278,21 @@ const submit = async () => {
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
     const plan = await autoResolvePicks.prepare(props.alertId ?? "", saveOrg);
+    // The alert mutation follows the live org, so a switch during the read must not split the save.
+    if (org.value !== saveOrg) {
+      autoResolvePicks.abort();
+      toast({ variant: "error", message: t("alerts.saveFailed") });
+      return;
+    }
     const res = await saveAlert.mutateAsync({
       payload: body,
       version: editVersionOf(existing.value),
     });
     const savedId = props.alertId || res?.data?.id;
-    if (savedId) await autoResolvePicks.apply(String(savedId), saveOrg, plan);
+    await autoResolvePicks.apply(String(savedId ?? ""), saveOrg, plan);
     emit("saved");
   } catch (e: any) {
+    autoResolvePicks.abort();
     if (isEditConflict(e)) {
       toast({
         variant: "error",

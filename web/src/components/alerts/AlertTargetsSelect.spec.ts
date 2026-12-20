@@ -24,7 +24,15 @@ import AlertTargetsSelect from "./AlertTargetsSelect.vue";
 
 const OSelectStub = {
   name: "OSelect",
-  props: ["modelValue", "options", "multiple", "error", "pinSelectedInGroups", "dropdownStyle"],
+  props: [
+    "modelValue",
+    "options",
+    "multiple",
+    "error",
+    "disabled",
+    "pinSelectedInGroups",
+    "dropdownStyle",
+  ],
   emits: ["update:modelValue"],
   template: `<div class="o-select" :data-error="String(error)" :data-multiple="String(multiple)">
     <span class="o-select-empty"><slot name="empty" /></span>
@@ -349,6 +357,13 @@ describe("AlertTargetsSelect", () => {
         "AutoResolve",
       ]);
       expect(options.find((o) => o.label === "email")?.value).toBe("dest:email");
+    });
+
+    it("disables the select while the parent saves", async () => {
+      const wrapper = grouped();
+      expect(select(wrapper).props("disabled")).toBeFalsy();
+      await wrapper.setProps({ disabled: true });
+      expect(select(wrapper).props("disabled")).toBe(true);
     });
 
     it("selects both kinds through their tags", () => {

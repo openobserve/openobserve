@@ -173,6 +173,47 @@ describe("SloAlertForm AutoResolve group", () => {
     expect(service.removeSavedTrigger).not.toHaveBeenCalled();
   });
 
+  it("counts the stored alert's on-call team as a target", async () => {
+    store.state.zoConfig = { ...store.state.zoConfig, oncall_enabled: true };
+    alerts.get_by_alert_id.mockResolvedValue({
+      data: { id: "a-slo", name: "slo-alert", destinations: [], oncall_team: "payments" },
+    });
+    await mountForm({ alertId: "a-slo" });
+    expect(field().props("notifiesNobody")).toBe(false);
+  });
+
+  it("disables the picker while the save is in flight", async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    alerts.create_by_alert_id.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await mountForm();
+    field().vm.$emit("update:autoResolves", ["s-scale"]);
+    await submit();
+    expect(field().props("disabled")).toBe(true);
+
+    finish({ data: { code: 200, id: "a-slo-new" } });
+    await flushPromises();
+    expect(field().props("disabled")).toBe(false);
+  });
+
+  it("writes nothing when the org changes before the alert save is sent", async () => {
+    const org = store.state.selectedOrganization;
+    await mountForm();
+    field().vm.$emit("update:autoResolves", ["s-scale"]);
+    service.listSaved.mockImplementationOnce(async () => {
+      store.state.selectedOrganization = { ...org, identifier: "other-org" };
+      return axiosReply({ autoresolve: [SCALE] });
+    });
+    try {
+      await submit();
+      expect(alerts.create_by_alert_id).not.toHaveBeenCalled();
+      expect(service.addSavedTrigger).not.toHaveBeenCalled();
+      expect(wrapper!.emitted("saved")).toBeFalsy();
+      expect(field().props("disabled")).toBe(false);
+    } finally {
+      store.state.selectedOrganization = org;
+    }
+  });
+
   it("keeps the alert saved and names a refused link", async () => {
     service.addSavedTrigger.mockRejectedValue(
       autoresolveRefusal(403, "You cannot update this alert."),

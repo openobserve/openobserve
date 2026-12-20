@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       multiple
       :placeholder="placeholder"
       :error="error"
+      :disabled="disabled"
       :collapsible-groups="grouped"
       pin-selected-in-groups
       :dropdown-style="twoLine ? DESCRIBED_MENU : undefined"
@@ -107,6 +108,7 @@ const props = defineProps<{
   /** The AutoResolves the alert may start; absent leaves a plain destinations select. */
   autoResolveOptions?: AlertAutoResolveOption[];
   autoResolves?: string[];
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{

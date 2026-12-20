@@ -210,7 +210,6 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
     if (team && hasDeliveryTarget({ oncall_team: team })) {
       names.push(named(team, t("alerts.tiers.names.oncall")));
     }
-    // As the Destinations status line names them: one by name, several as a count.
     const autoResolves = input.autoResolves?.value ?? [];
     if (autoResolves.length === 1) names.push(autoResolves[0]);
     else if (autoResolves.length > 1) {

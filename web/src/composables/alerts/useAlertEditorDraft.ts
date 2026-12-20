@@ -132,7 +132,7 @@ export const useAlertEditorDraft = ({
       ...form.anomalyConfig.value,
       ...(data.anomaly as Partial<AnomalyConfig>),
     };
-    form.autoResolvePicks.restore(data.autoResolves ?? { added: [], removed: [] });
+    form.autoResolvePicks.restore(data.autoResolves ?? { adds: [], removes: [] });
     // The alert-type watcher picks a tab for the restored type first; the draft's tab wins after it.
     await nextTick();
     // Drafts from older builds may hold tabs that no longer exist; those open the first tab.

@@ -12513,6 +12513,7 @@
       "saveFirst": "Pick an AutoResolve in Destinations. Once the alert is saved, you can edit or swap it here.",
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolves",
+        "attachedAgain": "Someone else attached {name} to this alert again, so it was kept",
         "notAttached": "{name} was not attached to this alert",
         "notRemoved": "{name} was not removed from this alert"
       },

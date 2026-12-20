@@ -13,16 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, reactive, ref } from "vue";
-import { useStore } from "vuex";
-import { useQuery } from "@tanstack/vue-query";
-import config from "@/aws-exports";
-import { useOrgId } from "@/composables/query/useOrgId";
-import { autoresolveErrorStatus, type AutoResolveSaved } from "@/services/autoresolve";
-import { autoresolveSavedQuietListQuery } from "@/services/autoresolve.queries";
+import { reactive, ref } from "vue";
+import type { AutoResolveSaved } from "@/services/autoresolve";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
-import { savedByAlert } from "@/utils/autoresolve/alertAutoResolve";
 import { andList } from "@/utils/autoresolve/autoresolveText";
+import { useAutoResolveSavedList } from "@/components/alerts/useAutoResolveSavedList";
 
 /** What the alert list's AutoResolve mounts read of one of its rows. */
 export interface AlertListAutoResolveRow {
@@ -52,23 +47,7 @@ export function useAlertListAutoResolve(
   lockedReason: { readonly value: I18nText },
 ) {
   const { t } = useI18nTyped();
-  const store = useStore();
-  const orgId = useOrgId();
-
-  // The gate of the incident drawer's AutoResolve section.
-  const enabled = computed(
-    () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
-  );
-  const list = useQuery(() =>
-    Object.assign(autoresolveSavedQuietListQuery(orgId.value), {
-      enabled: enabled.value && !!orgId.value,
-    }),
-  );
-  // No access to AutoResolve, or a server without it: the list draws nothing of it. The wrench
-  // waits for the answer, so it does not show and then leave for a person without access.
-  const refused = computed(() => [403, 404].includes(autoresolveErrorStatus(list.error.value)));
-  const shown = computed(() => enabled.value && !list.isPending.value && !refused.value);
-  const byAlert = computed(() => savedByAlert(shown.value ? (list.data.value ?? []) : NONE));
+  const saved = useAutoResolveSavedList();
 
   const unsupported = (row: AlertListAutoResolveRow) =>
     !!row.is_real_time || row.alert_type === "Composite";
@@ -76,19 +55,11 @@ export function useAlertListAutoResolve(
   const drawer = ref<AlertListAutoResolveDrawer | null>(null);
 
   const namesOf = (alertId: string | undefined) =>
-    (alertId ? (byAlert.value.get(alertId) ?? NONE) : NONE).map((saved) => saved.name);
+    (alertId ? saved.savedFor(alertId) : NONE).map((one) => one.name);
 
   return reactive({
-    /** AutoResolve is on for this build and org, whatever the list answered. */
-    enabled,
-    refused,
-    shown,
-    /** The list was read, so a saved AutoResolve absent from it is not linked. */
-    loaded: computed(() => shown.value && list.data.value !== undefined),
+    ...saved,
     drawer,
-    /** Every saved AutoResolve of the org; none while the list draws nothing of them. */
-    listed: computed(() => (shown.value ? (list.data.value ?? NONE) : NONE)),
-    savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
     /** The props of `AlertListAutoResolveAction` for a row. */
     action: (row: AlertListAutoResolveRow) => ({
       name: row.name,

@@ -118,6 +118,7 @@ export interface SaveAlertContext {
       saving: Pick<AlertAutoResolvePickTarget, "createsIncident" | "isRealTime">,
     ) => Promise<AlertAutoResolvePlan>;
     apply: (alertId: string, org: string, plan: AlertAutoResolvePlan) => Promise<void>;
+    abort: () => void;
   };
 }
 
@@ -572,7 +573,7 @@ export const prepareAndSaveAlert = async (
     } else {
       const plan = await autoResolvePicks?.prepare("", saveOrg, saving);
       const res = await alertsService.create_by_alert_id(saveOrg, payload, activeFolderId.value);
-      if (plan && res?.data?.id) await autoResolvePicks?.apply(String(res.data.id), saveOrg, plan);
+      if (plan) await autoResolvePicks?.apply(String(res?.data?.id ?? ""), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
@@ -584,6 +585,7 @@ export const prepareAndSaveAlert = async (
     dismiss();
     return true;
   } catch (err: any) {
+    autoResolvePicks?.abort();
     handleAlertError(err);
     return false;
   }

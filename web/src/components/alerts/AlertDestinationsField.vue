@@ -47,6 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test-prefix="dataTestPrefix"
         :auto-resolve-options="autoResolveOptions"
         :auto-resolves="autoResolves"
+        :disabled="disabled"
         @update:destinations="emit('update:destinations', $event)"
         @update:auto-resolves="emit('update:autoResolves', $event)"
         @refresh="emit('refresh')"
@@ -146,8 +147,8 @@ const props = withDefaults(
     dataTestPrefix?: string;
     /** The AutoResolves the alert may start, as the picker's AutoResolve group; absent hides it. */
     autoResolveOptions?: AlertAutoResolveOption[];
-    /** Ids of the picked AutoResolves. */
     autoResolves?: string[];
+    disabled?: boolean;
   }>(),
   {
     notifiesNobody: false,
