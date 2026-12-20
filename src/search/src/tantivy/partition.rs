@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use std::{cmp::Reverse, collections::BinaryHeap};
+
 use config::meta::{inverted_index::IndexOptimizeMode, stream::FileKey};
 
 // partition the tantivy files by time range
@@ -33,49 +35,27 @@ pub(super) fn partition_tantivy_files(
     }
 }
 
-// regroup the tantivy for better performance
-// after [`partition_tantivy_files`] we get multiple groups that order by time range desc and each
-// group's time range not overlap, when execute the tantivy search, we get the last file in each
-// group and do the tantivy search.
-// so in this function, we recursive collect the last file in each group
+// Preserve the original group order at each depth so tied limits visit the same files.
 fn regroup_tantivy_files(file_groups: Vec<Vec<FileKey>>, ascend: bool) -> Vec<Vec<FileKey>> {
-    let group_num = file_groups.len();
-    let max_group_len = file_groups.iter().map(|g| g.len()).max().unwrap_or(0);
-    let mut new_file_groups: Vec<Vec<FileKey>> = vec![Vec::new(); max_group_len];
-
-    let mut file_groups: Vec<_> = file_groups
-        .into_iter()
-        .map(|mut group| {
-            if !ascend {
-                group.reverse();
-            }
-            group.into_iter()
-        })
-        .collect();
-
-    for new_group in new_file_groups.iter_mut().take(max_group_len) {
-        for file_group in file_groups.iter_mut().take(group_num) {
-            if let Some(file) = file_group.next() {
-                new_group.push(file)
-            }
+    let max_len = file_groups.iter().map(Vec::len).max().unwrap_or(0);
+    let mut rounds = vec![Vec::new(); max_len];
+    for mut group in file_groups {
+        if !ascend {
+            group.reverse();
+        }
+        for (round, file) in rounds.iter_mut().zip(group) {
+            round.push(file);
         }
     }
-
-    new_file_groups
+    rounds
 }
 
-fn into_chunks<T>(mut v: Vec<T>, chunk_size: usize) -> Vec<Vec<T>> {
-    let mut chunks = Vec::new();
-    while !v.is_empty() {
-        let take = if v.len() >= chunk_size {
-            chunk_size
-        } else {
-            v.len()
-        };
-        let chunk: Vec<T> = v.drain(..take).collect();
-        chunks.push(chunk);
-    }
-    chunks
+fn into_chunks<T>(files: Vec<T>, chunk_size: usize) -> Vec<Vec<T>> {
+    let count = files.len().div_ceil(chunk_size);
+    let mut files = files.into_iter();
+    (0..count)
+        .map(|_| files.by_ref().take(chunk_size).collect())
+        .collect()
 }
 
 // Group files by time range.
@@ -85,7 +65,7 @@ fn group_files_by_time_range(mut files: Vec<FileKey>, partition_num: usize) -> V
         return vec![];
     }
 
-    let partition_num = partition_num.max(1);
+    let partition_num = partition_num.clamp(1, files.len());
 
     // Sort files by min_ts in ascending order, matching DataFusion's
     // split_groups_by_statistics_with_target_partitions strategy.
@@ -96,29 +76,29 @@ fn group_files_by_time_range(mut files: Vec<FileKey>, partition_num: usize) -> V
             .then_with(|| a.meta.max_ts.cmp(&b.meta.max_ts))
     });
 
-    let mut file_groups_indices: Vec<Vec<FileKey>> = vec![vec![]; partition_num];
+    let mut groups: Vec<Vec<FileKey>> = vec![vec![]; partition_num];
+    let mut busy: BinaryHeap<Reverse<(i64, usize)>> = BinaryHeap::new();
+    let mut available: BinaryHeap<_> = (0..partition_num).map(|i| Reverse((0, i))).collect();
     for file in files {
-        if let Some(group) = file_groups_indices
-            .iter_mut()
-            .filter(|group| {
-                group.is_empty()
-                    || file.meta.min_ts
-                        > group
-                            .last()
-                            .expect("groups should not be empty after is_empty check")
-                            .meta
-                            .max_ts
-            })
-            .min_by_key(|group| group.len())
+        // Equal endpoints overlap. A shorter group wins, then the first group in input order.
+        while let Some(&Reverse((end, i))) = busy.peek()
+            && end < file.meta.min_ts
         {
-            group.push(file);
-        } else {
-            file_groups_indices.push(vec![file]);
+            busy.pop();
+            available.push(Reverse((groups[i].len(), i)));
         }
+        let i = match available.pop() {
+            Some(Reverse((_, i))) => i,
+            None => {
+                groups.push(Vec::new());
+                groups.len() - 1
+            }
+        };
+        busy.push(Reverse((file.meta.max_ts, i)));
+        groups[i].push(file);
     }
-
-    file_groups_indices.retain(|group| !group.is_empty());
-    file_groups_indices
+    groups.retain(|group| !group.is_empty());
+    groups
 }
 
 #[cfg(test)]
@@ -159,6 +139,36 @@ mod tests {
             .iter()
             .map(|group| group.iter().map(|file| file.key.clone()).collect())
             .collect()
+    }
+
+    #[test]
+    fn time_groups_match_shortest_eligible_group_model() {
+        for seed in 0..32 {
+            let mut files: Vec<_> = (0..48)
+                .map(|i| {
+                    let start = (i * 17 + seed) % 51;
+                    create_file_key(start, start + (seed * i % 13))
+                })
+                .collect();
+            let input = files.clone();
+            files.sort_unstable_by_key(|f| (f.meta.min_ts, f.meta.max_ts));
+            for width in [1, 2, 5, 32] {
+                let mut groups: Vec<Vec<FileKey>> = vec![vec![]; width];
+                for file in &files {
+                    let best = groups
+                        .iter_mut()
+                        .filter(|g| g.last().is_none_or(|f| f.meta.max_ts < file.meta.min_ts))
+                        .min_by_key(|g| g.len());
+                    match best {
+                        Some(group) => group.push(file.clone()),
+                        None => groups.push(vec![file.clone()]),
+                    }
+                }
+                groups.retain(|g| !g.is_empty());
+                let actual = group_files_by_time_range(input.clone(), width);
+                assert_eq!(group_keys(&actual), group_keys(&groups));
+            }
+        }
     }
 
     #[test]
@@ -346,6 +356,18 @@ mod tests {
 
         assert_eq!(result[2].len(), 1);
         assert_eq!(result[2][0].key, "file_1_10"); // First file
+    }
+
+    #[test]
+    fn chunks_match_slice_partitioning_without_excess_group_capacity() {
+        for count in 0..64 {
+            let files: Vec<_> = (0..count).collect();
+            for width in 1..=16 {
+                let groups = into_chunks(files.clone(), width);
+                assert!(groups.iter().map(Vec::as_slice).eq(files.chunks(width)));
+                assert_eq!(groups.capacity(), groups.len());
+            }
+        }
     }
 
     #[test]
