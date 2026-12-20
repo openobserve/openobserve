@@ -15,7 +15,10 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use arrow::buffer::BooleanBuffer;
+use arrow::{
+    buffer::{BooleanBuffer, MutableBuffer},
+    util::bit_util,
+};
 use config::{
     TIMESTAMP_COL_NAME,
     meta::inverted_index::{IndexOptimizeMode, MAX_SIMPLE_TOPN_FIELDS},
@@ -96,9 +99,52 @@ impl TantivyResult {
 }
 
 impl TantivyResult {
-    pub fn handle_matched_docs(searcher: &Searcher, query: Box<dyn Query>) -> anyhow::Result<Self> {
-        let docs = searcher.search(&query, &SingleSegmentDocIdCollector)?;
-        Ok(Self::RowIds(docs))
+    pub fn handle_matched_docs(
+        searcher: &Searcher,
+        query: Box<dyn Query>,
+        records: i64,
+    ) -> anyhow::Result<Self> {
+        let [segment] = searcher.segment_readers() else {
+            anyhow::bail!("expected one segment for a row selection")
+        };
+        let max_doc = segment.max_doc();
+        // The collector handles deletions and the caller validates IDs against mismatched metadata.
+        if segment.alive_bitset().is_some() || i64::from(max_doc) != records {
+            return Ok(Self::RowIds(
+                searcher.search(&query, &SingleSegmentDocIdCollector)?,
+            ));
+        }
+
+        let weight = query.weight(EnableScoring::disabled_from_searcher(searcher))?;
+        let mut bits = None;
+        let mut invalid = None;
+        weight.for_each_no_score(segment, &mut |docs| {
+            if docs.is_empty() {
+                return;
+            }
+            let buffer = bits.get_or_insert_with(|| {
+                MutableBuffer::from_len_zeroed((max_doc as usize).div_ceil(8))
+            });
+            let bytes = buffer.as_slice_mut();
+            for &doc in docs {
+                if doc >= max_doc {
+                    invalid = Some(doc);
+                    return;
+                }
+                bit_util::set_bit(bytes, doc as usize);
+            }
+        })?;
+        if let Some(doc) = invalid {
+            anyhow::bail!("doc_id {doc} is out of range, records {records}");
+        }
+        Ok(match bits {
+            Some(buffer) => Self::RowIdsSelection(Arc::new(BooleanBuffer::new(
+                buffer.into(),
+                0,
+                max_doc as usize,
+            ))),
+            None => Self::NoMatch,
+        })
     }
 
     pub fn handle_simple_select(
@@ -331,6 +377,50 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn matched_docs_select_exact_rows_including_a_partial_last_byte() {
+        use tantivy::{Term, query::TermQuery, schema::IndexRecordOption};
+
+        let mut schema = tantivy::schema::SchemaBuilder::new();
+        let field = schema.add_text_field("service", tantivy::schema::STRING);
+        let index = tantivy::Index::create_in_ram(schema.build());
+        let mut writer = index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for i in 0..11 {
+            let service = if i % 2 == 0 { "api" } else { "web" };
+            writer
+                .add_document(tantivy::doc!(field => service))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let query = |value| {
+            Box::new(TermQuery::new(
+                Term::from_field_text(field, value),
+                IndexRecordOption::Basic,
+            ))
+        };
+        let result = TantivyResult::handle_matched_docs(&searcher, query("api"), 11).unwrap();
+        let TantivyResult::RowIdsSelection(rows) = result else {
+            panic!("expected a row bitmap");
+        };
+        assert_eq!(rows.len(), 11);
+        assert_eq!(rows.values(), &[0b0101_0101, 0b0000_0101]);
+        assert!(matches!(
+            TantivyResult::handle_matched_docs(&searcher, query("missing"), 11).unwrap(),
+            TantivyResult::NoMatch
+        ));
+
+        // Unaligned file metadata needs the existing row-id checks before building a bitmap.
+        for records in [0, 10, 12] {
+            let result =
+                TantivyResult::handle_matched_docs(&searcher, query("api"), records).unwrap();
+            let TantivyResult::RowIds(ids) = result else {
+                panic!("expected row ids");
+            };
+            assert_eq!(ids, [0, 2, 4, 6, 8, 10]);
+        }
+    }
 
     #[test]
     fn test_handle_simple_select_reads_candidate_timestamps() {

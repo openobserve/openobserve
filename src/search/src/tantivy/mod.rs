@@ -410,8 +410,7 @@ async fn search_tantivy_index(
     let tantivy_schema = tantivy_index.schema();
     let fts_field = tantivy_schema.get_field(INDEX_FIELD_NAME_FOR_ALL).ok();
 
-    // check if the index has multiple segments
-    if tantivy_index.searchable_segment_metas()?.len() > 1 {
+    if searcher.segment_readers().len() != 1 {
         return Err(anyhow::anyhow!(
             "one tantivy file should only have one segment"
         ));
@@ -459,13 +458,14 @@ async fn search_tantivy_index(
     .await?;
 
     // search the index
+    let records = parquet_file.meta.records;
     let file_min_ts = parquet_file.meta.min_ts;
     let file_max_ts = parquet_file.meta.max_ts;
     let res = tokio::task::spawn_blocking(move || match idx_optimize_rule.clone() {
-        None => TantivyResult::handle_matched_docs(&searcher, query),
+        None => TantivyResult::handle_matched_docs(&searcher, query, records),
         Some(IndexOptimizeMode::SimpleSelect(limit, ascend)) => {
             if has_skipped_conditions {
-                TantivyResult::handle_matched_docs(&searcher, query)
+                TantivyResult::handle_matched_docs(&searcher, query, records)
             } else {
                 TantivyResult::handle_simple_select(&searcher, query, limit, ascend)
             }
@@ -532,9 +532,7 @@ async fn search_tantivy_index(
                 None => TantivyResult::SelectCandidates(candidates),
             }
         }
-        TantivyResult::RowIdsSelection(_) | TantivyResult::NoMatch => {
-            unreachable!("unsupported tantivy search result in search_tantivy_index")
-        }
+        TantivyResult::RowIdsSelection(_) | TantivyResult::NoMatch => res,
     };
 
     if matches!(result, TantivyResult::NoMatch) {
