@@ -31,6 +31,7 @@ export type FeatureKey =
   | "regexPatterns"
   | "domainManagement"
   | "passwordPolicy"
+  | "supportSessions"
   | "pipelineDestinations"
   | "storageSettings"
   | "queryManagement"
@@ -161,6 +162,11 @@ const FEATURE_GATES: Record<FeatureKey, FeatureGateDefinition> = {
   passwordPolicy: {
     predicate: (c) => c.isEnterprise,
     labelKey: "settings.passwordPolicy",
+    cloudOffers: false,
+  },
+  supportSessions: {
+    predicate: (c) => c.isEnterprise,
+    labelKey: "supportSessions.title",
     cloudOffers: false,
   },
   pipelineDestinations: {

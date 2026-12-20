@@ -80,6 +80,7 @@ import http, {
   REFUSED_REFRESH_RETRY_DELAY_MS,
 } from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
+import { supportSessionEnded } from "@/utils/supportSession";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -459,10 +460,51 @@ describe("401 handling", () => {
     expect(reloadMock).not.toHaveBeenCalled();
   });
 
-  it("logs out on a 401 outside Security as before", async () => {
-    await expect(onRejected(unauthorized("/api/acme/streams"))).rejects.toBeTruthy();
-    expect(probe).not.toHaveBeenCalled();
-    expect(store.dispatch).toHaveBeenCalledWith("logout");
+  // An ended root session answers 401; its dialog signs in again, so the call is left pending.
+  it.each([
+    {
+      session: false,
+      path: "streams",
+      alive: null,
+      does: "logs out on a 401 outside Security as before",
+    },
+    {
+      session: true,
+      path: "streams",
+      alive: null,
+      does: "opens the ended dialog instead in a root session",
+    },
+    {
+      session: true,
+      path: "security/audit",
+      alive: true,
+      does: "records a live root session's Security refusal",
+    },
+    {
+      session: true,
+      path: "security/cases",
+      alive: false,
+      does: "opens the ended dialog when the probe finds it gone",
+    },
+  ])("$does", async ({ session, path, alive }) => {
+    supportSessionEnded.value = false;
+    (store.state as any).zoConfig.support_session = session
+      ? { actor: "eng@staff.test" }
+      : undefined;
+    if (alive) probe.mockResolvedValue({ status: 200 });
+    else probe.mockRejectedValue({ response: { status: 401 } });
+    const settled = vi.fn();
+    onRejected(unauthorized(`/api/acme/${path}`)).then(settled, settled);
+    await new Promise((resolve) => setTimeout(resolve));
+    delete (store.state as any).zoConfig.support_session;
+    const ended = session && !alive;
+    expect(settled).toHaveBeenCalledTimes(ended ? 0 : 1);
+    expect(probe).toHaveBeenCalledTimes(alive === null ? 0 : 1);
+    expect(recordForbidden).toHaveBeenCalledTimes(alive ? 1 : 0);
+    expect(vi.mocked(store.dispatch).mock.calls.some(([action]) => action === "logout")).toBe(
+      !session,
+    );
+    expect(supportSessionEnded.value).toBe(ended);
   });
 
   // Every reload of the callback page signs in again, so a refused sign-in stops at the notice.

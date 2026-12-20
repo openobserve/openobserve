@@ -4442,7 +4442,8 @@
     "memberAllChanged": "{count} are already members of {org}. All {count} are {role} now.",
     "memberShowList": "Show list",
     "notInvitedHeader": "{count} user was not invited | {count} users were not invited",
-    "notInvitedFreeOrgLimit": "Already in {limit} free organization: {emails} | Already in {limit} free organizations: {emails}",
+    "notInvitedFreeOrgLimit": "Can't be invited to another free organization: {emails}",
+    "notInvitedFreeOrgLimitWhy": "One person can be in up to {limit} free organization, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization. | One person can be in up to {limit} free organizations, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization.",
     "notInvitedDomain": "Email domain not allowed: {emails} | Email domains not allowed: {emails}",
     "notInvitedInvalid": "Not a valid email address: {emails} | Not valid email addresses: {emails}",
     "notInvitedOther": "Not invited: {emails}",
@@ -7440,7 +7441,7 @@
     "snmpTroubleTrapsQ": "No traps arrive",
     "snmpTroubleTrapsA": "Set the device's trap destination to the collector's IP on UDP 162, and allow that port through any firewall. On Docker or Kubernetes, NAT can rewrite the sender IP unless you use host networking or `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Remove the SNMP collector",
-    "gnmiTagline": "Interface traffic, errors, discards and status streamed from routers, switches and firewalls that support gNMI, collected with Telegraf.",
+    "gnmiTagline": "Interface traffic, errors, discards and status streamed from routers, switches and firewalls that support gNMI, labelled with the device's host name and each port's LLDP neighbor, collected with Telegraf.",
     "gnmiRuntime": "Linux, Docker or Kubernetes",
     "gnmiDashboardBadge": "gNMI dashboard",
     "gnmiInstallTitle": "Install the gNMI collector",
@@ -7465,15 +7466,15 @@
     "gnmiK8sInstallNote": "Re-run the command to change the device list; it builds the config in a temporary directory and deletes it once the secret holds it.",
     "gnmiManualHint": "Prefer to write the Telegraf config yourself? Use the [Manual](#manual) setup instead.",
     "gnmiConfigTitle": "Write the Telegraf config",
-    "gnmiConfigDesc": "Save this as `gnmi-telegraf.conf`. List your devices in `addresses` and set the `username` and `password`. For a private CA or a self-signed certificate, uncomment `tls_ca` or `insecure_skip_verify`.",
-    "gnmiConfigNote": "Every device in a block shares its credentials, so add one block per set of credentials. Keep the status processor: it turns the OpenConfig status names into numbers.",
+    "gnmiConfigDesc": "Save this as `gnmi-telegraf.conf`. In all three `[[inputs.gnmi]]` blocks, list your devices in `addresses` and set the `username` and `password`. For a private CA or a self-signed certificate, uncomment `tls_ca` or `insecure_skip_verify` in each.",
+    "gnmiConfigNote": "Every device in a block shares its credentials, so for each set of credentials add the three blocks again with those devices. Keep both processors: the Starlark one adds the host name and LLDP neighbor labels, and the status one turns the OpenConfig status names into numbers.",
     "gnmiRunTitle": "Run Telegraf",
     "gnmiRunDesc": "Start Telegraf with the config from the previous step.",
     "gnmiRunLinuxNote": "This replaces the whole `telegraf.conf`, including a source set up this way before; the first run keeps the package's original as `telegraf.conf.orig`. To keep an existing config or run several sources on one host, use the script, which runs a separate `openobserve-gnmi` service.",
     "gnmiRunDockerNote": "If you set `tls_ca`, add a `-v` option to both `docker run` commands that mounts the CA file at the path the config names.",
     "gnmiRunK8sNote": "The manifest runs one Telegraf pod. If you set `tls_ca`, save the CA as `ca.pem` next to `gnmi-telegraf.conf`; the command adds it to the secret, which the manifest mounts at `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Samples land as `gnmi_interface_*` streams within a minute or two. When they arrive we add the **gNMI devices** dashboard to your Default folder.",
-    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port.",
+    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port. The `hostname`, `chassis_id` and `neighbor_*` labels appear when the device serves the OpenConfig system and LLDP models.",
     "pillGnmiTraffic": "Interface traffic",
     "pillGnmiErrors": "Errors and discards",
     "pillGnmiStatus": "Interface status",
@@ -7486,6 +7487,8 @@
     "gnmiTroubleAuthA": "The username or password is wrong, or that user may not use gNMI. Check them on the device.",
     "gnmiTroubleTlsQ": "The log says \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "The device uses a self-signed certificate or one from a private CA. Use the Self-signed certificate option, or the Devices file option with `tls_ca` set to the CA file.",
+    "gnmiTroubleLabelsQ": "Metrics have no host name or LLDP neighbor labels",
+    "gnmiTroubleLabelsA": "The device does not serve the OpenConfig system or LLDP model, which the log shows as an `[inputs.gnmi::system]` or `[inputs.gnmi::lldp]` error, or the port has no LLDP neighbor. Interface metrics keep flowing either way, and the collector retries a refused subscription every 5 minutes.",
     "gnmiUninstallLabel": "Remove the gNMI collector",
     "redfishTagline": "Temperatures, fan speeds, power consumption and component health from server management controllers (BMCs) that speak Redfish, collected with Telegraf.",
     "redfishRuntime": "Linux, Docker or Kubernetes",
@@ -14136,8 +14139,42 @@
         "reason": {
           "noService": "No service",
           "notInGraph": "Service not in the service graph",
+          "notDrawn": "Left off the map to keep it readable",
           "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
-          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window.",
+          "tabNotDrawn": "The map left out what this incident sits on, to keep it readable."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Managed database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes node"
+          },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} more unhealthy or anchored pod not shown | {count} more unhealthy or anchored pods not shown",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Failing",
+            "warning": "Warning",
+            "ok": "Healthy",
+            "unknown": "State unknown"
+          },
+          "suspect": "Suspect: unhealthy, with no alert of its own",
+          "namedBy": "Named by"
         },
         "nodeIncidents": "Incidents",
         "nodeIncidentsEmpty": "No incidents on this service in the window.",
@@ -14146,6 +14183,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Untitled incident",
         "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "degraded": "Part of this map may be missing: some of its data could not be read or was left out.",
         "neighbourhoodMissing": "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
         "relation": {
           "causedBy": "Likely caused by",
@@ -19478,7 +19516,12 @@
         "rpc": "RPC",
         "agent": "Agents",
         "tool": "Tools",
-        "model": "Models"
+        "model": "Models",
+        "host": "Hosts",
+        "managed_db": "Managed databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes nodes"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",
@@ -27947,6 +27990,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Support sessions",
+    "navDesc": "Time-limited root access for troubleshooting, set by an approver.",
+    "subtitle": "Time-limited root access for troubleshooting. An approver sets the hours; everything is recorded under your email.",
+    "actionFailed": "The request could not be completed. Try again.",
+    "request": {
+      "title": "Request a support session",
+      "description": "Root access in every organization, for the hours an approver sets (1 to 8).",
+      "org": "Organization",
+      "orgPlaceholder": "Select an organization",
+      "orgHelp": "Recorded with the request. The session opens here.",
+      "orgsFailed": "Couldn't load organizations.",
+      "orgsRetry": "Retry",
+      "orgRequired": "Choose an organization.",
+      "reason": "Reason",
+      "reasonPlaceholder": "What you need to do and why, for example a ticket number and how long you need",
+      "reasonHelp": "The approver reads this. It also shows in your session strip.",
+      "reasonShort": "Enter at least 10 characters.",
+      "reasonLong": "Use 500 characters or fewer.",
+      "footnote": "Nobody is notified. After you send it, tell an approver.",
+      "send": "Send request",
+      "sent": "Request sent. Nobody is notified, so tell an approver."
+    },
+    "open": {
+      "title": "Open requests",
+      "descEveryone": "Waiting, approved and running requests from everyone.",
+      "descOwn": "Your waiting, approved and running requests.",
+      "emptyEveryone": "Nothing is waiting or running.",
+      "emptyOwn": "No open requests. Send one above."
+    },
+    "closed": {
+      "title": "Closed in the last 24 hours",
+      "descEveryone": "Ended and expired requests, from the audit log.",
+      "descOwn": "Your ended and expired requests, from the audit log.",
+      "empty": "Nothing closed in the last 24 hours.",
+      "loadFailed": "Couldn't load closed requests.",
+      "openAuditLog": "Open audit log",
+      "ended": "Ended",
+      "expired": "Expired",
+      "endedBy": "by {who}, {time}",
+      "endedByYou": "by you, {time}",
+      "notApproved": "not approved in time, {time}",
+      "neverStarted": "approved, never started, {time}",
+      "lastActive": "last active {time}",
+      "requestAgain": "Request again"
+    },
+    "column": {
+      "requestedBy": "Requested by",
+      "organization": "Organization",
+      "reason": "Reason",
+      "state": "State",
+      "time": "Time",
+      "outcome": "Outcome"
+    },
+    "you": "You",
+    "state": {
+      "pending": "Waiting for approval",
+      "approved": "Approved · {hours} h",
+      "active": "Active"
+    },
+    "time": {
+      "pending": "Expires {time}",
+      "pendingNote": "if not approved",
+      "ends": "Ends {time}",
+      "notStarted": "· not started",
+      "left": "· {left} left"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approve",
+    "end": "End",
+    "start": "Start session",
+    "startDialog": {
+      "title": "Start support session",
+      "body": "This browser switches from your own sign-in to a root session until {time}. You land in {org}. When the session ends, you sign in again.",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} from now"
+    },
+    "approveDialog": {
+      "title": "Approve support session",
+      "sent": "Sent",
+      "sentValue": "{sent} · expires {time} if not approved",
+      "hours": "Hours",
+      "hoursOption": "{hours} h",
+      "custom": "Custom",
+      "customHours": "Hours",
+      "hoursUnit": "hours",
+      "help": "Time counts from approval, even if the session starts later.",
+      "helpEnds": "Ends at {time}. Time counts from approval, even if the session starts later.",
+      "hoursInvalid": "Enter a whole number of hours from 1 to 8.",
+      "note": "The session is root in every organization. It can be ended early only after it starts.",
+      "approved": "Approved for {hours} hour. Ends at {time}. | Approved for {hours} hours. Ends at {time}."
+    },
+    "endDialog": {
+      "title": "End support session",
+      "body": "{email} loses root access at their next action. A response that is already streaming finishes. This can't be undone.",
+      "confirm": "End session",
+      "ended": "Ended the session of {email}."
+    },
+    "notice": {
+      "unavailable": "Support sessions aren't available",
+      "loadFailed": "Couldn't load support sessions",
+      "loadFailedText": "Running sessions are not affected.",
+      "signOut": "Sign out",
+      "endSession": "End session",
+      "retry": "Retry"
+    },
+    "strip": {
+      "rootAs": "Root as {email}",
+      "timeLeft": "{left} left",
+      "underFive": "5 minutes left",
+      "endSession": "End session",
+      "details": "Support session",
+      "actingAs": "Acting as",
+      "actingAsValue": "root, recorded as {email}",
+      "organization": "Organization",
+      "reason": "Reason",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} left",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Support session ended",
+      "endedShort": "Ended",
+      "endedSub": "Sign in to keep working",
+      "endTitle": "End support session",
+      "endBody": "You stop acting as root and are signed out. To come back, sign in and send a new request."
+    },
+    "ended": {
+      "title": "Support session ended",
+      "body": "Your support session has ended. Sign in and send a new request.",
+      "signIn": "Sign in"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexity",
     "complexityDesc": "What every new password must contain.",
@@ -28062,6 +28240,7 @@
     "reportDetail": "Report",
     "sharedChat": "Shared chat",
     "passwordPolicy": "Password Policy",
+    "supportSessions": "Support sessions",
     "dashboardTvPlaylist": "TV playlist",
     "loginCallback": "Login Callback",
     "slackOAuthCallback": "Connecting Slack",

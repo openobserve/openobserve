@@ -4442,7 +4442,8 @@
     "memberAllChanged": "{count} kişi zaten {org} üyesi. {count} kişinin tamamı artık {role}.",
     "memberShowList": "Listeyi göster",
     "notInvitedHeader": "{count} kullanıcı davet edilmedi | {count} kullanıcı davet edilmedi",
-    "notInvitedFreeOrgLimit": "Zaten {limit} ücretsiz kuruluşta: {emails} | Zaten {limit} ücretsiz kuruluşta: {emails}",
+    "notInvitedFreeOrgLimit": "Başka bir ücretsiz kuruluşa davet edilemez: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Bir kişi en fazla {limit} ücretsiz kuruluşta bulunabilir ve yalnızca +etiket veya harf büyüklüğü bakımından farklı adresler aynı kişi sayılır. Bir ücretsiz kuruluştan ayrılmalarını isteyin ya da onları ücretli bir kuruluştan davet edin. | Bir kişi en fazla {limit} ücretsiz kuruluşta bulunabilir ve yalnızca +etiket veya harf büyüklüğü bakımından farklı adresler aynı kişi sayılır. Bir ücretsiz kuruluştan ayrılmalarını isteyin ya da onları ücretli bir kuruluştan davet edin.",
     "notInvitedDomain": "E-posta alan adına izin verilmiyor: {emails} | E-posta alan adlarına izin verilmiyor: {emails}",
     "notInvitedInvalid": "Geçerli bir e-posta adresi değil: {emails} | Geçerli e-posta adresleri değil: {emails}",
     "notInvitedOther": "Davet edilmedi: {emails}",
@@ -7440,7 +7441,7 @@
     "snmpTroubleTrapsQ": "Tuzak gelmiyor",
     "snmpTroubleTrapsA": "Cihazın tuzak hedefini toplayıcının IP'si olarak UDP 162'de ayarlayın ve herhangi bir güvenlik duvarında bu bağlantı noktasına izin verin. Docker veya Kubernetes'te, ana bilgisayar ağı ya da `externalTrafficPolicy: Local` kullanmıyorsanız NAT gönderen IP'sini değiştirebilir.",
     "snmpUninstallLabel": "SNMP toplayıcısını kaldır",
-    "gnmiTagline": "gNMI destekleyen yönlendiriciler, ağ anahtarları ve güvenlik duvarlarından akan arayüz trafiği, hatalar, atılanlar ve durum; Telegraf ile toplanır.",
+    "gnmiTagline": "gNMI destekleyen yönlendiriciler, anahtarlar ve güvenlik duvarlarından arayüz trafiği, hatalar, atılanlar ve durum; cihazın ana bilgisayar adı ve her bağlantı noktasının LLDP komşusuyla etiketlenerek Telegraf ile toplanır.",
     "gnmiRuntime": "Linux, Docker veya Kubernetes",
     "gnmiDashboardBadge": "gNMI gösterge panosu",
     "gnmiInstallTitle": "gNMI toplayıcısını yükleyin",
@@ -7465,15 +7466,15 @@
     "gnmiK8sInstallNote": "Cihaz listesini değiştirmek için komutu yeniden çalıştırın; yapılandırmayı geçici bir dizinde oluşturur ve Secret onu içerdiğinde bu dizini siler.",
     "gnmiManualHint": "Telegraf yapılandırmasını kendiniz yazmayı mı tercih edersiniz? Bunun yerine [Manuel](#manual) kurulumunu kullanın.",
     "gnmiConfigTitle": "Telegraf yapılandırmasını yazın",
-    "gnmiConfigDesc": "Bunu `gnmi-telegraf.conf` olarak kaydedin. Cihazlarınızı `addresses` içinde listeleyin ve `username` ile `password` değerlerini ayarlayın. Özel bir CA veya kendinden imzalı sertifika için `tls_ca` veya `insecure_skip_verify` satırlarının yorumunu kaldırın.",
-    "gnmiConfigNote": "Bir bloktaki her cihaz aynı kimlik bilgilerini paylaşır, bu nedenle her kimlik bilgisi kümesi için bir blok ekleyin. Durum işleyiciyi koruyun: OpenConfig durum adlarını sayılara dönüştürür.",
+    "gnmiConfigDesc": "Bunu `gnmi-telegraf.conf` olarak kaydedin. Üç `[[inputs.gnmi]]` bloğunun tamamında cihazlarınızı `addresses` içinde listeleyin ve `username` ile `password` değerlerini ayarlayın. Özel bir CA veya kendinden imzalı sertifika için her birinde `tls_ca` veya `insecure_skip_verify` satırının yorumunu kaldırın.",
+    "gnmiConfigNote": "Bir bloktaki her cihaz aynı kimlik bilgilerini paylaşır; bu nedenle her kimlik bilgisi kümesi için bu üç bloğu o cihazlarla yeniden ekleyin. Her iki işleyiciyi de koruyun: Starlark işleyicisi ana bilgisayar adı ve LLDP komşu etiketlerini ekler, durum işleyicisi ise OpenConfig durum adlarını sayılara dönüştürür.",
     "gnmiRunTitle": "Telegraf'ı çalıştırın",
     "gnmiRunDesc": "Telegraf'ı önceki adımdaki yapılandırmayla başlatın.",
     "gnmiRunLinuxNote": "Bu, daha önce bu şekilde kurulmuş bir kaynak da dahil olmak üzere tüm `telegraf.conf` dosyasının yerini alır; ilk çalıştırma paketin orijinalini `telegraf.conf.orig` olarak saklar. Mevcut bir yapılandırmayı korumak veya tek bir ana bilgisayarda birkaç kaynak çalıştırmak için ayrı bir `openobserve-gnmi` hizmeti çalıştıran betiği kullanın.",
     "gnmiRunDockerNote": "`tls_ca` ayarlarsanız, CA dosyasını yapılandırmanın belirttiği yola bağlayan `-v` seçeneğini her iki `docker run` komutuna da ekleyin.",
     "gnmiRunK8sNote": "Manifest bir Telegraf pod'u çalıştırır. `tls_ca` ayarlarsanız, CA'yı `gnmi-telegraf.conf` dosyasının yanına `ca.pem` olarak kaydedin; komut onu Secret'a ekler ve manifest bunu `/etc/openobserve-gnmi` yoluna bağlar.",
     "gnmiVerifyDesc": "Örnekler bir iki dakika içinde `gnmi_interface_*` akışları olarak gelir. Ulaştıklarında **gNMI cihazları** gösterge panosunu Varsayılan klasörünüze ekleriz.",
-    "gnmiVerifyNote": "`source` etiketi, bağlantı noktası olmadan yazdığınız şekliyle cihaz adresidir.",
+    "gnmiVerifyNote": "`source` etiketi, cihaz adresini yazdığınız şekliyle, bağlantı noktası olmadan gösterir. `hostname`, `chassis_id` ve `neighbor_*` etiketleri, cihaz OpenConfig system ve LLDP modellerini sunduğunda görünür.",
     "pillGnmiTraffic": "Arayüz trafiği",
     "pillGnmiErrors": "Hatalar ve atılanlar",
     "pillGnmiStatus": "Arayüz durumu",
@@ -7486,6 +7487,8 @@
     "gnmiTroubleAuthA": "Kullanıcı adı veya parola yanlış ya da o kullanıcı gNMI kullanamıyor olabilir. Bunları cihazda denetleyin.",
     "gnmiTroubleTlsQ": "Günlükte \"certificate signed by unknown authority\" yazıyor",
     "gnmiTroubleTlsA": "Cihaz kendinden imzalı bir sertifika veya özel bir CA'dan alınmış bir sertifika kullanıyor. Kendinden imzalı sertifika seçeneğini ya da `tls_ca` değeri CA dosyasına ayarlanmış Cihazlar dosyası seçeneğini kullanın.",
+    "gnmiTroubleLabelsQ": "Metriklerde ana bilgisayar adı veya LLDP komşu etiketi yok",
+    "gnmiTroubleLabelsA": "Cihaz, OpenConfig system veya LLDP modelini sunmuyor olabilir; bu, günlükte `[inputs.gnmi::system]` veya `[inputs.gnmi::lldp]` hatası olarak görünür ya da bağlantı noktasının LLDP komşusu yoktur. Arayüz metrikleri her iki durumda da akmaya devam eder ve toplayıcı reddedilen bir aboneliği her 5 dakikada bir yeniden dener.",
     "gnmiUninstallLabel": "gNMI toplayıcısını kaldır",
     "redfishTagline": "Redfish protokolünü destekleyen sunucu yönetim denetleyicilerinden (BMC'ler) sıcaklıklar, fan hızları, güç tüketimi ve bileşen sağlığı, Telegraf ile toplanır.",
     "redfishRuntime": "Linux, Docker veya Kubernetes",
@@ -14138,8 +14141,42 @@
         "reason": {
           "noService": "Hizmet yok",
           "notInGraph": "Hizmet, hizmet grafiğinde yok",
+          "notDrawn": "Haritayı okunabilir tutmak için haritaya dahil edilmedi",
           "tabNoService": "Bu vakanın bir hizmeti yok, bu nedenle hizmet grafiğine yerleştirilemez.",
-          "tabNotInGraph": "{service} hizmeti bu zaman aralığında hizmet grafiğinde yer almıyor."
+          "tabNotInGraph": "{service} hizmeti bu zaman aralığında hizmet grafiğinde yer almıyor.",
+          "tabNotDrawn": "Haritayı okunabilir tutmak için bu vakanın üzerinde yer aldığı altyapı haritada gösterilmedi."
+        },
+        "infra": {
+          "kind": {
+            "host": "Ana bilgisayar",
+            "managed_db": "Yönetilen veritabanı",
+            "pod": "Pod",
+            "workload": "İş yükü",
+            "k8s_node": "Kubernetes düğümü"
+          },
+          "cluster": "Küme: {value}",
+          "namespace": "Ad alanı: {value}",
+          "controller": "Denetleyici: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} daha fazla sağlıksız veya sabitlenmiş pod gösterilmiyor | {count} daha fazla sağlıksız veya sabitlenmiş pod gösterilmiyor",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Örnek",
+            "cluster": "Küme"
+          },
+          "state": {
+            "failing": "Başarısız",
+            "warning": "Uyarı",
+            "ok": "Sağlıklı",
+            "unknown": "Durum bilinmiyor"
+          },
+          "suspect": "Şüpheli: sağlıksız, kendisine ait uyarı yok",
+          "namedBy": "Adlandıran"
         },
         "nodeIncidents": "Vakalar",
         "nodeIncidentsEmpty": "Bu hizmette bu zaman aralığında vaka yok.",
@@ -14148,6 +14185,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Başlıksız vaka",
         "more": "{count} vaka daha gösterilmiyor. | {count} vaka daha gösterilmiyor.",
+        "degraded": "Bu haritanın bir kısmı eksik olabilir: verilerinin bir kısmı okunamadı veya dışarıda bırakıldı.",
         "neighbourhoodMissing": "Bu pencerede trafiği olmayan bağımlılıklar yüklenemedi, bu yüzden gösterilmiyor.",
         "relation": {
           "causedBy": "Muhtemelen nedeni",
@@ -19480,7 +19518,12 @@
         "rpc": "RPC",
         "agent": "Ajanlar",
         "tool": "Araçlar",
-        "model": "Modeller"
+        "model": "Modeller",
+        "host": "Ana bilgisayarlar",
+        "managed_db": "Yönetilen veritabanları",
+        "pod": "Podlar",
+        "workload": "İş yükleri",
+        "k8s_node": "Kubernetes düğümleri"
       },
       "loading": "Hizmet grafiği yükleniyor...",
       "retry": "Tekrar dene",
@@ -27227,7 +27270,8 @@
       "invalidJsonFormat": "Geçersiz JSON biçimi",
       "invalidJsonFormatInTheUrl": "URL'de geçersiz JSON biçimi",
       "errorParsingJsonFromFile": "{fileName} dosyasından JSON ayrıştırılırken hata oluştu",
-      "noUrlToShare": "Paylaşılacak URL yok"
+      "noUrlToShare": "Paylaşılacak URL yok",
+      "authzUnavailable": "İzin hizmeti geçici olarak kullanılamıyor. Lütfen birkaç saniye içinde tekrar deneyin."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Klasör başarıyla eklendi",
@@ -27948,6 +27992,141 @@
       "exponentName": "Üs"
     }
   },
+  "supportSessions": {
+    "title": "Destek oturumları",
+    "navDesc": "Sorun giderme için onaylayanın belirlediği süre sınırlı root erişimi.",
+    "subtitle": "Sorun giderme için süre sınırlı root erişimi. Süreyi bir onaylayan belirler; her şey e-posta adresiniz altında kaydedilir.",
+    "actionFailed": "İstek tamamlanamadı. Tekrar deneyin.",
+    "request": {
+      "title": "Destek oturumu isteyin",
+      "description": "Her kuruluşta, onaylayanın belirlediği saatler boyunca root erişimi (1 ile 8 arası).",
+      "org": "Kuruluş",
+      "orgPlaceholder": "Bir kuruluş seçin",
+      "orgHelp": "İstekle birlikte kaydedilir. Oturum burada açılır.",
+      "orgsFailed": "Kuruluşlar yüklenemedi.",
+      "orgsRetry": "Yeniden dene",
+      "orgRequired": "Bir kuruluş seçin.",
+      "reason": "Gerekçe",
+      "reasonPlaceholder": "Ne yapmanız gerektiği ve nedeni, örneğin bir talep numarası ve ne kadar süreye ihtiyacınız olduğu",
+      "reasonHelp": "Onaylayan bunu okur. Oturum çubuğunuzda da görünür.",
+      "reasonShort": "En az 10 karakter girin.",
+      "reasonLong": "500 karakter veya daha az kullanın.",
+      "footnote": "Kimseye bildirim gitmez. Gönderdikten sonra bir onaylayana haber verin.",
+      "send": "İsteği gönder",
+      "sent": "İstek gönderildi. Kimseye bildirim gitmez, bu yüzden bir onaylayana haber verin."
+    },
+    "open": {
+      "title": "Açık istekler",
+      "descEveryone": "Herkesin beklemedeki, onaylanmış ve çalışan istekleri.",
+      "descOwn": "Beklemedeki, onaylanmış ve çalışan istekleriniz.",
+      "emptyEveryone": "Bekleyen veya çalışan bir şey yok.",
+      "emptyOwn": "Açık istek yok. Yukarıdan bir istek gönderin."
+    },
+    "closed": {
+      "title": "Son 24 saatte kapatılanlar",
+      "descEveryone": "Denetim günlüğünden sona eren ve süresi dolan istekler.",
+      "descOwn": "Denetim günlüğünden sona eren ve süresi dolan istekleriniz.",
+      "empty": "Son 24 saatte kapatılan bir şey yok.",
+      "loadFailed": "Kapatılan istekler yüklenemedi.",
+      "openAuditLog": "Denetim günlüğünü aç",
+      "ended": "Sona erdi",
+      "expired": "Süresi doldu",
+      "endedBy": "{who} tarafından, {time}",
+      "endedByYou": "sizin tarafınızdan, {time}",
+      "notApproved": "zamanında onaylanmadı, {time}",
+      "neverStarted": "onaylandı, hiç başlamadı, {time}",
+      "lastActive": "son etkinlik {time}",
+      "requestAgain": "Yeniden isteyin"
+    },
+    "column": {
+      "requestedBy": "İsteyen",
+      "organization": "Kuruluş",
+      "reason": "Gerekçe",
+      "state": "Durum",
+      "time": "Zaman",
+      "outcome": "Sonuç"
+    },
+    "you": "Siz",
+    "state": {
+      "pending": "Onay bekliyor",
+      "approved": "Onaylandı · {hours} sa",
+      "active": "Etkin"
+    },
+    "time": {
+      "pending": "Süre sonu: {time}",
+      "pendingNote": "onaylanmazsa",
+      "ends": "Bitiş: {time}",
+      "notStarted": "· başlamadı",
+      "left": "· {left} kaldı"
+    },
+    "duration": {
+      "hoursMinutes": "{h} sa {m} dk",
+      "minutes": "{m} dk",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Onayla",
+    "end": "Bitir",
+    "start": "Oturumu başlat",
+    "startDialog": {
+      "title": "Destek oturumu başlat",
+      "body": "Bu tarayıcı, {time} zamanına kadar kendi oturumunuzdan root oturumuna geçer. {org} içinde açılırsınız. Oturum sona erdiğinde yeniden oturum açarsınız.",
+      "ends": "Bitiş",
+      "endsValue": "{time} · {left} sonra"
+    },
+    "approveDialog": {
+      "title": "Destek oturumunu onayla",
+      "sent": "Gönderildi",
+      "sentValue": "{sent} · onaylanmazsa {time} tarihinde sona erer",
+      "hours": "Saat",
+      "hoursOption": "{hours} sa",
+      "custom": "Özel",
+      "customHours": "Saat",
+      "hoursUnit": "saat",
+      "help": "Süre, oturum daha sonra başlasa bile onaydan itibaren sayılır.",
+      "helpEnds": "Bitiş: {time}. Süre, oturum daha sonra başlasa bile onaydan itibaren sayılır.",
+      "hoursInvalid": "1 ile 8 arasında bir tam saat sayısı girin.",
+      "note": "Oturum, tüm kuruluşlarda root yetkisiyle çalışır. Yalnızca başladıktan sonra erken bitirilebilir.",
+      "approved": "{hours} saat için onaylandı. Bitiş: {time}. | {hours} saat için onaylandı. Bitiş: {time}."
+    },
+    "endDialog": {
+      "title": "Destek oturumunu bitir",
+      "body": "{email}, bir sonraki işleminde root erişimini kaybeder. Halihazırda akışı süren bir yanıt tamamlanır. Bu geri alınamaz.",
+      "confirm": "Oturumu bitir",
+      "ended": "{email} adlı kullanıcının oturumu bitirildi."
+    },
+    "notice": {
+      "unavailable": "Destek oturumları kullanılamıyor",
+      "loadFailed": "Destek oturumları yüklenemedi",
+      "loadFailedText": "Çalışan oturumlar etkilenmez.",
+      "signOut": "Oturumu Kapat",
+      "endSession": "Oturumu bitir",
+      "retry": "Yeniden dene"
+    },
+    "strip": {
+      "rootAs": "{email} olarak root",
+      "timeLeft": "{left} kaldı",
+      "underFive": "5 dakika kaldı",
+      "endSession": "Oturumu bitir",
+      "details": "Destek oturumu",
+      "actingAs": "Temsil edilen kimlik",
+      "actingAsValue": "root, {email} olarak kaydedilir",
+      "organization": "Kuruluş",
+      "reason": "Neden",
+      "ends": "Bitiş",
+      "endsValue": "{time} · {left} kaldı",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Destek oturumu sona erdi",
+      "endedShort": "Sona erdi",
+      "endedSub": "Çalışmaya devam etmek için oturum açın",
+      "endTitle": "Destek oturumunu sonlandır",
+      "endBody": "Root olarak işlem yapmayı bırakır ve oturumunuz kapatılır. Geri dönmek için oturum açın ve yeni bir istek gönderin."
+    },
+    "ended": {
+      "title": "Destek oturumu sona erdi",
+      "body": "Destek oturumunuz sona erdi. Oturum açın ve yeni bir istek gönderin.",
+      "signIn": "Oturum aç"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Karmaşıklık",
     "complexityDesc": "Her yeni parolanın içermesi gerekenler.",
@@ -28063,6 +28242,7 @@
     "reportDetail": "Rapor",
     "sharedChat": "Paylaşılan sohbet",
     "passwordPolicy": "Parola Politikası",
+    "supportSessions": "Destek oturumları",
     "dashboardTvPlaylist": "TV oynatma listesi",
     "loginCallback": "Giriş Geri Çağrısı",
     "slackOAuthCallback": "Slack'e bağlanılıyor",
