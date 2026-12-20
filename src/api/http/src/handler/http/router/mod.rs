@@ -146,6 +146,9 @@ const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission;
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
 const SECRETS_SEARCH_SUFFIXES: [&str; 1] = ["traces/values/details"];
+/// Must equal the path `proxy_routes` mounts, which stays a literal for the OpenAPI coverage
+/// parser.
+#[cfg(feature = "enterprise")]
 const PROXY_ROUTE: &str = "/proxy/{org_id}/{*target_url}";
 
 /// A rerouted request's original extensions, restored under the inner router's params and route.
@@ -1771,7 +1774,7 @@ fn public_dashboard_admin_routes(router: Router) -> Router {
 }
 
 pub fn proxy_routes(enable_auth: bool) -> Router {
-    let mut router = Router::new().route(PROXY_ROUTE, get(proxy));
+    let mut router = Router::new().route("/proxy/{org_id}/{*target_url}", get(proxy));
 
     if enable_auth {
         router = router
