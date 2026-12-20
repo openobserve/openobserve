@@ -38,7 +38,8 @@ pub const REQUIRED_CHECKS: [DisproofCheckKind; 4] = [
 const NOTE_STATEMENT_CHARS: usize = 80;
 
 /// Service-graph series are derived from spans, but a collector can also write them directly.
-pub(super) const SERVICE_GRAPH_METRIC_PREFIX: &str = "traces_service_graph_";
+/// Only the request counter holds a series for every edge, so only its emptiness shows no edges.
+pub(super) const SERVICE_GRAPH_REQUESTS: &str = "traces_service_graph_request_total";
 
 /// Words of a hypothesis that is about missing data, so `silence` applies to it.
 const MISSING_DATA_WORDS: [&str; 12] = [
@@ -60,7 +61,6 @@ const MISSING_DATA_WORDS: [&str; 12] = [
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CheckContext {
     pub traces_absent: bool,
-    pub service_graph_absent: bool,
     /// The symptom's first bad point, microseconds.
     pub symptom_onset_us: Option<i64>,
     /// The window the server gave the run; an open subject's has no end.
@@ -92,7 +92,6 @@ impl CheckContext {
         });
         Self {
             traces_absent: absent("traces"),
-            service_graph_absent: absent("service_graph_edge_trend"),
             symptom_onset_us: None,
             analysis_window,
             first_alert_us: us("first_alert_at_us").or_else(|| us("impact_start_at")),
@@ -327,18 +326,20 @@ impl Judge<'_> {
         let bucketed = records
             .iter()
             .any(|(_, r)| r.coverage.as_ref().and_then(|c| c.bucket_us()).is_some());
-        match (h.onset_us, self.symptom_onset) {
+        // Agents send onsets in mixed units; one outside the server window cannot be compared.
+        let placed = |at: Option<i64>| {
+            at.filter(|at| self.context.analysis_window.is_none_or(|w| w.contains(*at)))
+        };
+        match (placed(h.onset_us), placed(self.symptom_onset)) {
             (Some(cause), Some(symptom)) => cause > symptom,
             _ => bucketed,
         }
     }
 
-    /// Without traces the service graph holds edges only from a collector, so it must be known
-    /// absent or read whole, completely, and empty around the onset.
+    /// Without traces the service graph holds edges only from a collector, so it must be read
+    /// whole, completely, and empty around the onset; no capability flag stands in for that read.
     fn path_unreadable(&self, h: &Hypothesis) -> bool {
-        self.context.traces_absent
-            && (self.context.service_graph_absent
-                || self.tool_log.iter().any(|r| self.shows_no_edges(h, r)))
+        self.context.traces_absent && self.tool_log.iter().any(|r| self.shows_no_edges(h, r))
     }
 
     fn shows_no_edges(&self, h: &Hypothesis, record: &ToolCallRecord) -> bool {
@@ -348,9 +349,9 @@ impl Judge<'_> {
                 .target
                 .promql
                 .as_deref()
-                .is_some_and(|q| q.contains(SERVICE_GRAPH_METRIC_PREFIX) && promql_unfiltered(q))
+                .is_some_and(|q| q.contains(SERVICE_GRAPH_REQUESTS) && promql_unfiltered(q))
             && record.coverage.as_ref().is_some_and(|c| {
-                c.reads_presence()
+                c.is_complete()
                     && c.data_shown == Some(false)
                     && c.effective_window
                         .is_some_and(|w| at.is_none_or(|at| w.start <= at && at <= w.end))
@@ -712,7 +713,14 @@ mod tests {
             &log(),
             &absent,
         );
-        assert!(e.capped.is_empty(), "no traces and no service graph");
+        assert_eq!(
+            findings(&e),
+            [(
+                DisproofCheckKind::Path,
+                DisproofFinding::InvalidNotApplicable
+            )],
+            "a capability flag is no read of the service graph"
+        );
         let graph_only = CheckContext::from_context_used(Some(&json!({"capabilities":
             {"service_graph_edge_trend": false}})));
         assert!(!graph_only.traces_absent, "unknown traces are present");
@@ -1077,6 +1085,12 @@ mod tests {
             CheckContext::from_context_used(Some(&json!({ "capabilities": capabilities })))
         };
         let path_na = |context: &CheckContext| {
+            let mut log = log();
+            log.push(graph_read(
+                "sum(rate(traces_service_graph_request_total[5m]))",
+                json!([]),
+                false,
+            ));
             findings(&eligibility(
                 vec![cause(
                     "h1",
@@ -1084,16 +1098,13 @@ mod tests {
                     &with("path", "not_applicable"),
                     json!({}),
                 )],
-                &log(),
+                &log,
                 context,
             ))
         };
-        let both = ctx(json!({"traces": false, "service_graph_edge_trend": false}));
+        let both = ctx(json!({"traces": false}));
         assert!(path_na(&both).is_empty());
-        for capabilities in [
-            json!({"service_graph_edge_trend": false}),
-            json!({"traces": true, "service_graph_edge_trend": false}),
-        ] {
+        for capabilities in [json!({}), json!({"traces": true})] {
             assert_eq!(
                 path_na(&ctx(capabilities.clone())),
                 [(
@@ -1118,9 +1129,9 @@ mod tests {
 
     #[test]
     fn path_not_applicable_without_traces_needs_an_empty_whole_graph_read() {
-        let ctx = |traces: bool, graph: bool| {
+        let ctx = |traces: bool| {
             CheckContext::from_context_used(Some(&json!({
-                "capabilities": {"traces": traces, "service_graph_edge_trend": graph},
+                "capabilities": {"traces": traces, "service_graph_edge_trend": false},
                 "window_start_us": 0, "window_end_us": 3_600_000_000_i64})))
         };
         let path_na = |reads: Vec<ToolCallRecord>, context: &CheckContext| {
@@ -1140,12 +1151,8 @@ mod tests {
         )];
         let graph = "sum by (client, server) (rate(traces_service_graph_request_total[5m]))";
         let empty = || graph_read(graph, json!([]), false);
-        let traceless = ctx(false, true);
+        let traceless = ctx(false);
 
-        assert!(
-            path_na(vec![], &ctx(false, false)).is_empty(),
-            "no traces, no graph"
-        );
         assert_eq!(path_na(vec![], &traceless), invalid, "never looked");
         assert!(
             path_na(vec![empty()], &traceless).is_empty(),
@@ -1183,7 +1190,7 @@ mod tests {
         failed.success = false;
         assert_eq!(path_na(vec![failed], &traceless), invalid, "a failed read");
         assert_eq!(
-            path_na(vec![empty()], &ctx(true, true)),
+            path_na(vec![empty()], &ctx(true)),
             invalid,
             "traces exist, so the path is read from them"
         );
@@ -1318,5 +1325,80 @@ mod tests {
         );
         assert!(judge(600_000_000).is_empty(), "at the same instant");
         assert_eq!(judge(600_000_001), coarse, "one microsecond after");
+    }
+
+    #[test]
+    fn an_onset_outside_the_server_window_cannot_be_placed_on_a_bucketed_read() {
+        let start = 1_792_144_800_000_000_i64;
+        let precedence = |cause_onset: i64| {
+            let ctx = CheckContext {
+                symptom_onset_us: Some(start + 600_000_000),
+                analysis_window: Some(TimeWindow {
+                    start,
+                    end: start + 3_600_000_000,
+                }),
+                ..Default::default()
+            };
+            let input = cause("h1", "root_cause", &ALL_PASS, json!({"onset": cause_onset}));
+            findings(&eligibility(
+                vec![input],
+                &downsampled(480_000_000, false),
+                &ctx,
+            ))
+            .into_iter()
+            .filter(|(kind, _)| *kind == DisproofCheckKind::TemporalPrecedence)
+            .collect::<Vec<_>>()
+        };
+        let coarse = [(
+            DisproofCheckKind::TemporalPrecedence,
+            DisproofFinding::CoarseOnset,
+        )];
+        assert!(precedence(start).is_empty(), "the cause first, in µs");
+        assert_eq!(
+            precedence((start + 1_200_000_000) / 1_000),
+            coarse,
+            "a later onset in ms compares smaller than the µs symptom"
+        );
+    }
+
+    #[test]
+    fn a_downsampled_empty_graph_read_does_not_show_an_absent_graph() {
+        let traceless = CheckContext::from_context_used(Some(&json!({
+            "capabilities": {"traces": false},
+            "window_start_us": 0, "window_end_us": 3_600_000_000_i64})));
+        let path_na = |read: ToolCallRecord| {
+            let mut log = log();
+            log.push(read);
+            let input = cause(
+                "h1",
+                "root_cause",
+                &with("path", "not_applicable"),
+                json!({}),
+            );
+            findings(&eligibility(vec![input], &log, &traceless))
+        };
+        let invalid = [(
+            DisproofCheckKind::Path,
+            DisproofFinding::InvalidNotApplicable,
+        )];
+        let graph = "sum(rate(traces_service_graph_request_total[5m]))";
+        assert!(path_na(graph_read(graph, json!([]), false)).is_empty());
+        let mut bucketed = graph_read(graph, json!([]), false);
+        bucketed.coverage.as_mut().unwrap().downsample = Some(Downsample {
+            function: "max".into(),
+            bucket_us: Some(480_000_000),
+            lossy: false,
+        });
+        assert_eq!(path_na(bucketed), invalid, "a bucket can hide an edge");
+        for other in [
+            "sum(rate(traces_service_graph_request_failed_total[5m]))",
+            "sum(rate(traces_service_graph_request_total[1s]))",
+        ] {
+            assert_eq!(
+                path_na(graph_read(other, json!([]), false)),
+                invalid,
+                "{other} is empty on a healthy graph"
+            );
+        }
     }
 }

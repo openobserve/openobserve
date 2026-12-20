@@ -23,7 +23,7 @@ use sqlparser::{
 
 use super::{
     ClaimScope, EvidenceItem, Hypothesis, Polarity, Strength, TimeWindow,
-    eligibility::SERVICE_GRAPH_METRIC_PREFIX,
+    eligibility::SERVICE_GRAPH_REQUESTS,
 };
 use crate::{
     meta::{
@@ -40,6 +40,8 @@ const PROMQL_FILLERS: [&str; 5] = ["absent", "absent_over_time", "or", "unless",
 /// Wrappers that keep every series of a service-graph read.
 const PROMQL_RATES: [&str; 3] = ["rate", "irate", "increase"];
 const PROMQL_AGGREGATIONS: [&str; 2] = ["sum", "count"];
+/// The shortest service-graph range that spans a normal scrape interval.
+const MIN_GRAPH_RANGE_US: i64 = 60_000_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GradeTrust {
@@ -332,14 +334,15 @@ fn grouping(text: &str) -> Option<&str> {
         .then_some(after.trim_start())
 }
 
-/// `traces_service_graph_*`, optionally with `{}` and a plain `[range]`, and nothing else.
+/// The request counter, optionally with `{}` and a `[range]` of at least a minute, and nothing
+/// else; a shorter range can hold no scrape and read a populated graph as empty.
 fn bare_graph_selector(text: &str) -> bool {
     let text = text.trim();
     let end = text
         .find(|c: char| !is_promql_ident(c))
         .unwrap_or(text.len());
     let (name, mut rest) = text.split_at(end);
-    if !name.starts_with(SERVICE_GRAPH_METRIC_PREFIX) {
+    if name != SERVICE_GRAPH_REQUESTS {
         return false;
     }
     rest = rest.trim_start();
@@ -353,13 +356,39 @@ fn bare_graph_selector(text: &str) -> bool {
         let Some((range, after)) = open.split_once(']') else {
             return false;
         };
-        let range = range.trim();
-        if range.is_empty() || !range.chars().all(|c| c.is_ascii_alphanumeric()) {
+        if promql_range_us(range.trim()).is_none_or(|us| us < MIN_GRAPH_RANGE_US) {
             return false;
         }
         rest = after.trim_start();
     }
     rest.is_empty()
+}
+
+/// A PromQL duration such as `90s` or `1h30m`, in microseconds.
+fn promql_range_us(text: &str) -> Option<i64> {
+    let mut total: i64 = 0;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n: i64 = rest[..digits].parse().ok()?;
+        let tail = &rest[digits..];
+        let unit = tail
+            .find(|c: char| c.is_ascii_digit())
+            .unwrap_or(tail.len());
+        let unit_us: i64 = match &tail[..unit] {
+            "ms" => 1_000,
+            "s" => 1_000_000,
+            "m" => 60_000_000,
+            "h" => 3_600_000_000,
+            "d" => 86_400_000_000,
+            "w" => 604_800_000_000,
+            "y" => 31_536_000_000_000,
+            _ => return None,
+        };
+        total = total.checked_add(n.checked_mul(unit_us)?)?;
+        rest = &tail[unit..];
+    }
+    (total > 0).then_some(total)
 }
 
 fn is_promql_ident(c: char) -> bool {
@@ -885,6 +914,27 @@ mod tests {
             "sum(rate(up[5m]))".to_string(),
         ] {
             assert!(!promql_unfiltered(&narrowed), "{narrowed}");
+        }
+    }
+
+    #[test]
+    fn a_whole_graph_read_is_the_request_counter_over_at_least_a_minute() {
+        for whole in [
+            "sum(rate(traces_service_graph_request_total[1m]))",
+            "sum(increase(traces_service_graph_request_total[1h30m]))",
+        ] {
+            assert!(promql_unfiltered(whole), "{whole}");
+        }
+        for narrowed in [
+            "sum(rate(traces_service_graph_request_failed_total[5m]))",
+            "sum(rate(traces_service_graph_request_server_seconds_count[5m]))",
+            "traces_service_graph_unpaired_spans_total",
+            "rate(traces_service_graph_request_total[1s])",
+            "rate(traces_service_graph_request_total[59s])",
+            "rate(traces_service_graph_request_total[5x])",
+            "rate(traces_service_graph_request_total[300])",
+        ] {
+            assert!(!promql_unfiltered(narrowed), "{narrowed}");
         }
     }
 

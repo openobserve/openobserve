@@ -278,7 +278,9 @@ pub fn call_coverage(
             .and_then(Value::as_bool)
             == Some(true)
     };
-    let rows_cut = meta_flag("rows_cut") || limit_cut(target, input, body);
+    let rows_cut = meta_flag("rows_cut")
+        || limit_cut(target, input, body)
+        || (tool == GET_LATEST_TRACES && trace_page_full(input, body));
     let series_omitted = meta.as_ref().map_or(0, omitted_series);
     let cut = rows_cut || meta_flag("series_cut") || series_omitted > 0;
     let mut next_after = flag("next_after").cloned();
@@ -421,6 +423,19 @@ fn limit_cut(target: &EvidenceTarget, input: &Value, body: &Value) -> bool {
     };
     let rows = sql_rows(body).map(|rows| i64::try_from(rows.len()).unwrap_or(i64::MAX));
     cap.is_some_and(|cap| rows.is_none_or(|rows| rows >= cap))
+}
+
+/// The trace list stops at `size` without saying more traces exist, so a full page may be cut.
+fn trace_page_full(input: &Value, body: &Value) -> bool {
+    let Some(size) = input
+        .get("size")
+        .and_then(Value::as_i64)
+        .filter(|size| *size > 0)
+    else {
+        return false;
+    };
+    let rows = sql_rows(body).map(|rows| i64::try_from(rows.len()).unwrap_or(i64::MAX));
+    rows.is_none_or(|rows| rows >= size)
 }
 
 fn sql_limit(sql: &str) -> SqlLimit {
@@ -1302,5 +1317,28 @@ mod tests {
         let second = page(50);
         assert_eq!(second.page_offset, Some(50));
         assert!(!second.is_complete(), "an empty second page is no absence");
+    }
+
+    #[test]
+    fn a_full_trace_page_is_cut() {
+        let input = json!({"stream_name": "default", "start_time": 10, "end_time": 20,
+            "from": 0, "size": 2});
+        let page = |hits: Value| {
+            coverage(
+                GET_LATEST_TRACES,
+                &input,
+                json!({"hits": hits, "is_partial": false}),
+            )
+        };
+        let short = page(json!([{"trace_id": "a"}]));
+        assert!(
+            !short.rows_cut && short.is_complete(),
+            "a short page read everything"
+        );
+        let full = page(json!([{"trace_id": "a"}, {"trace_id": "b"}]));
+        assert!(
+            full.rows_cut && !full.is_complete(),
+            "a full page may hide traces"
+        );
     }
 }
