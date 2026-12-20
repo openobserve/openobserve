@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Top traces: the traces that hold the most of the run's profile samples (profile -> trace). Shown only when the stream has a trace_id column; the list is queried when it is opened. -->
+<!-- The traces holding most of the run's samples; shown only for streams with a trace_id column. -->
 <template>
   <section
     v-if="hasTraceColumn"
@@ -55,6 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         <span class="text-status-error-text min-w-0 break-words">{{ errorMessage }}</span>
         <OButton
+          v-if="canRetry"
           variant="outline"
           size="sm"
           data-test="profiles-top-traces-retry"
@@ -143,6 +144,7 @@ import {
   isIncompleteSearchResponse,
   openTraceLocation,
   parseTopTraceRows,
+  rangeLimitMessage,
   requestRange,
   shortTraceId,
   type TimeRange,
@@ -157,9 +159,9 @@ const props = withDefaults(
     profileUnit?: string;
     service?: string | null;
     filters: ProfileFilter[];
-    /** The window the user chose; the trace-filter padding is added here, the same as for the page's other queries. */
+    /** The chosen window; the trace-filter padding is added here. */
     range: TimeRange;
-    /** All samples of the run on screen, for each trace's share; 0 hides the share. Changes together with `revision`. */
+    /** The run's total samples, for each trace's share; 0 hides the share. */
     grandTotal: number;
     /** Counts the completed runs. A run with the same inputs still has new data, so it asks for a new list. */
     revision: number;
@@ -180,6 +182,7 @@ const panelId = `profiles-top-traces-${useId()}`;
 const hasTraceColumn = ref(false);
 const loading = ref(false);
 const errorMessage = ref("");
+const canRetry = ref(true);
 const rows = ref<TopTraceRow[]>([]);
 // The run's total at the time the rows were read, so a share never mixes two runs.
 const rowsGrandTotal = ref(0);
@@ -203,12 +206,8 @@ let cached: { key: string; rows: TopTraceRow[]; grandTotal: number } | null = nu
 // search keeps its work-group slot on the server until it finishes.
 let controller: AbortController | null = null;
 
-// The same license and menu gates as the Logs "View Trace" action (useViewTraceAction), but not its
-// `service_streams_enabled` gate. Logs hides View Trace when service streams are on (the default)
-// because its log-row detail offers "View Related" instead, which reaches the trace through
-// correlation. This list has no such replacement, and each row links straight to the trace_id route,
-// which works whether or not service streams are enabled; hiding it would remove the only profile ->
-// trace link.
+// The Logs "View Trace" gates minus `service_streams_enabled`: Logs has "View Related" instead,
+// but this list has no other profile -> trace link.
 const { locked: tracesLocked } = useLicenseLock("traces");
 const tracesMenuHidden = computed(() => {
   // `hiddenMenus` is an array until MainLayout has read `custom_hide_menus`, then a Set.
@@ -295,9 +294,8 @@ const detectTraceColumn = async (reset = true) => {
   }
 };
 
-// Runs beside the list query and never blocks it: the list shows without the Open trace action until this answers.
-// A found stream is kept for the org. An answer of none or several is asked again on the next open (`fresh`,
-// skipping the cached list too), so a traces stream created meanwhile is found.
+// A found stream is kept for the org; none or several is asked again on the next open (`fresh`),
+// so a traces stream created meanwhile is found.
 const resolveTracesStream = async (fresh = false) => {
   const org = props.orgIdentifier;
   if (tracesMenuHidden.value || tracesLocked.value) return;
@@ -339,14 +337,10 @@ const loadTraces = async () => {
   const grandTotal = props.grandTotal;
   loading.value = true;
   errorMessage.value = "";
+  canRetry.value = true;
   const span = requestRange(props.range, props.filters);
   try {
-    // use_cache=false (the fourth argument). In the OSS build the result cache already skips this query:
-    // its `MIN(_timestamp) AS first_ts` is not an alias of `_timestamp`, so no timestamp column is found
-    // (cacher.rs get_ts_col_order_by:638-664) and check_cache returns early for a GROUP BY query
-    // (cacher.rs:136). The cache otherwise keys on the SQL text and serves any overlapping earlier window
-    // (cacher.rs:421-439), and the Enterprise build picks its timestamp column elsewhere (cache_ts_util), so a
-    // same-window rerun must not depend on that: it has to read the data as it is now.
+    // No result cache: it keys on the SQL text and could serve an overlapping older window to a rerun.
     const response = await searchService.search(
       {
         org_identifier: props.orgIdentifier,
@@ -370,9 +364,16 @@ const loadTraces = async () => {
       },
       "ui",
       false,
-      false,
     );
     if (seq !== loadSeq) return;
+    const rangeMessage = rangeLimitMessage(response?.data);
+    if (rangeMessage) {
+      rows.value = [];
+      cached = null;
+      errorMessage.value = `${rangeMessage}. ${t("profiles.topTracesRangeLimit")}`;
+      canRetry.value = false;
+      return;
+    }
     if (isIncompleteSearchResponse(response?.data)) {
       throw new Error(t("profiles.topTracesIncomplete"));
     }
@@ -414,9 +415,8 @@ watch(
     tracesStreamNegativeOrg = "";
   },
 );
-// The component stays mounted across runs, so a "no trace_id column" answer (or a failed schema call) must
-// not stick: when it is eligible again, or a new run of an eligible type completes, read the schema again,
-// at most once per run revision (while a run without trace links is on screen the re-read is skipped).
+// The list stays mounted across runs, so a "no trace_id column" answer must not stick: re-read it
+// at most once per run revision.
 watch([() => props.active, () => props.revision], () => {
   if (props.active && !hasTraceColumn.value && schemaRevision !== props.revision) {
     void detectTraceColumn(false);

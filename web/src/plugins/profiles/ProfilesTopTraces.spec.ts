@@ -306,6 +306,17 @@ describe("ProfilesTopTraces", () => {
       expect(wrapper.find('[data-test="profiles-top-traces-error"]').exists()).toBe(true);
     });
 
+    it("shows the server's range-limit note without Retry, since a retry gets the same cut", async () => {
+      const note = "Query duration is modified due to query range restriction of 24 hours";
+      mocks.search.mockResolvedValue({ data: { hits, is_partial: true, function_error: [note] } });
+      const wrapper = mountList();
+      await flushPromises();
+      await open(wrapper);
+      expect(wrapper.find('[data-test="profiles-top-traces-list"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="profiles-top-traces-error"]').text()).toContain(note);
+      expect(wrapper.find('[data-test="profiles-top-traces-retry"]').exists()).toBe(false);
+    });
+
     it("does not cache an incomplete answer: Retry asks again", async () => {
       mocks.search.mockResolvedValueOnce({ data: { hits, is_partial: true } });
       const wrapper = mountList();
@@ -485,9 +496,9 @@ describe("ProfilesTopTraces", () => {
     const wrapper = mountList();
     await flushPromises();
     await open(wrapper);
-    // search(params, search_type, is_multi_stream_search, useCache)
-    const [params, searchType, multi, useCache] = mocks.search.mock.calls[0];
-    expect([searchType, multi, useCache]).toEqual(["ui", false, false]);
+    // search(params, search_type, useCache)
+    const [params, searchType, useCache] = mocks.search.mock.calls[0];
+    expect([searchType, useCache]).toEqual(["ui", false]);
     expect(params.signal).toBeInstanceOf(AbortSignal);
   });
 

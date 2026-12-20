@@ -18,30 +18,17 @@
 
 import type { ProfileFilter } from "@/services/profiles";
 import { quoteSqlIdentifier, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
+import { isRangeClamp, toMessages } from "@/utils/dashboard/panelDiagnostics";
 
 export interface TimeRange {
   startTime: number;
   endTime: number;
 }
 
-/**
- * Assumes the profiler's 60 s upload window (the agent stamps a profile at the start of the window):
- * a sample for a span that ended just inside the chosen range can be stored up to one window later,
- * and one that began just before it up to two windows earlier. A profiler with another window length
- * needs other pads. Microseconds.
- */
+/** For a 60 s upload window stamped at its start: a span's samples land up to 2 windows before, 1 after. */
 export const TRACE_FILTER_PAD_BEFORE_US = 120_000_000;
 export const TRACE_FILTER_PAD_AFTER_US = 60_000_000;
-/**
- * The pad around a trace's profile timestamps when opening it: 15 minutes, the same inline
- * `900000000` as the Logs "View Trace" action. That action's route builder, `traceDetailsLocation`
- * (an exported function in composables/useLogs/useViewTraceAction.ts), is not reused here for two
- * reasons: it reads a log record and store state (the configured timestamp and trace id field names,
- * the selected organization) and pads one timestamp both ways, where this list has the trace id and
- * the first and last profile timestamps; and that module imports the store, `useStreams` and the
- * license lock, which this plain helper file must not. The pad is not exported as a constant there.
- * Keep the two in step.
- */
+/** The same 15 min pad as the Logs "View Trace" action (useViewTraceAction.ts); keep the two in step. */
 export const OPEN_TRACE_PAD_US = 900_000_000;
 export const TOP_TRACES_LIMIT = 20;
 /** Only these profile types link samples to spans. */
@@ -59,11 +46,7 @@ export const hasTraceIdFilter = (filters: readonly ProfileFilter[]): boolean =>
         (filter.op === "in" && (!!filter.values?.length || !!filter.value))),
   );
 
-/**
- * The window to send to the server. Always pass the window the user chose (never a padded one):
- * with a trace_id filter it is widened, otherwise it is returned unchanged. The URL, the share link
- * and the chart keep the chosen window, so a reload does not widen it again.
- */
+/** Pass the chosen window, never a padded one: the URL keeps the chosen window, so a reload does not pad twice. */
 export const requestRange = (range: TimeRange, filters: readonly ProfileFilter[]): TimeRange =>
   hasTraceIdFilter(filters)
     ? {
@@ -73,11 +56,7 @@ export const requestRange = (range: TimeRange, filters: readonly ProfileFilter[]
       }
     : range;
 
-/**
- * Mirrors `is_safe_filter_key` (src/core/src/profiles/query.rs): 1-128 chars of letters, digits, `_`, `.` and `-`.
- * Reserved profile columns pass this check; the server rejects them (`is_filterable_column`), so a
- * filter on one fails the same way here as for the page's own queries.
- */
+/** Mirrors `is_safe_filter_key` (src/core/src/profiles/query.rs). */
 export const isSafeFilterKey = (name: string): boolean =>
   name.length > 0 && name.length <= 128 && /^[A-Za-z0-9_.-]+$/.test(name);
 
@@ -141,11 +120,7 @@ export const buildTopTracesSql = (query: TopTracesQuery): string => {
   );
 };
 
-/**
- * A `_search` answer with `is_partial` or a `function_error` has dropped rows, so its sums under-count.
- * The profiles API refuses such answers (`reject_partial_search_response`, src/api/search/src/profiles);
- * the Top traces list does the same instead of showing them as complete.
- */
+/** A partial `_search` answer under-counts; the profiles API refuses these too (`reject_partial_search_response`). */
 export const isIncompleteSearchResponse = (
   data: { is_partial?: unknown; function_error?: unknown } | null | undefined,
 ): boolean => {
@@ -156,6 +131,10 @@ export const isIncompleteSearchResponse = (
     (Array.isArray(functionError) ? functionError.length > 0 : !!functionError)
   );
 };
+
+/** The server's note when it cut the window to the stream's max query range; a retry gets the same cut. */
+export const rangeLimitMessage = (data: { function_error?: unknown } | null | undefined): string =>
+  toMessages(data?.function_error).filter(isRangeClamp).join(" ");
 
 export interface TopTraceRow {
   traceId: string;
@@ -174,7 +153,7 @@ export const parseTopTraceRows = (hits: Record<string, unknown>[]): TopTraceRow[
     }))
     .filter((row) => row.traceId);
 
-/** The `traceDetails` route for a trace, as the Logs "View Trace" action builds it, around the trace's profile timestamps (microseconds). */
+/** The `traceDetails` route, as the Logs "View Trace" action builds it, around the profile timestamps. */
 export const openTraceLocation = (
   org: string,
   tracesStream: string,

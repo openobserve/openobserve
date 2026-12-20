@@ -705,10 +705,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </div>
         </section>
-        <!-- profile -> trace: the traces that hold the most samples of this run (cpu and wall profiles carry trace ids).
-             Below the results, a one-line bar until opened, so it never pushes them down. It stays mounted across runs
-             (hidden, not removed, for inuse_* types) and its open state lives here, so a run does not close it.
-             It queries nothing while the results are expanded over it (inactive), and picks up again when they close. -->
+        <!-- Hidden, not removed, for inuse_* types, so a run does not reset it; its open state lives here. -->
         <div
           v-if="lastRun && orgIdentifier"
           v-show="topTracesEligible && !resultsExpanded"
@@ -978,7 +975,7 @@ const lastRun = ref<{
   range: { startTime: number; endTime: number };
   payload: ProfilesQueryBody;
 } | null>(null);
-// Counts the runs that completed and set lastRun; Top traces re-reads its list when it changes, even for identical inputs.
+// Bumped per completed run, so Top traces re-reads even when the inputs are identical.
 const runRevision = ref(0);
 // Kept here, not in the list, so the list stays open across the remounts and run changes around it.
 const topTracesExpanded = ref(false);
@@ -1191,7 +1188,8 @@ const seriesChartData = computed(() => {
     ),
   );
   const seriesData = lineData.flat();
-  const runRange = lastRun.value?.range;
+  // The requested window, which a trace filter pads beyond the chosen one.
+  const runPayload = lastRun.value?.payload;
   return {
     options: {
       // In dark mode the ECharts theme draws its own background, which would box the chart in.
@@ -1220,8 +1218,8 @@ const seriesChartData = computed(() => {
       // The axis spans the run's window, so one bucket is not stretched to fill the chart.
       xAxis: {
         type: "time",
-        min: runRange ? Math.floor(runRange.startTime / 1000) : undefined,
-        max: runRange ? Math.floor(runRange.endTime / 1000) : undefined,
+        min: runPayload ? Math.floor(runPayload.start_time / 1000) : undefined,
+        max: runPayload ? Math.floor(runPayload.end_time / 1000) : undefined,
         axisLabel: { hideOverlap: true },
       },
       yAxis: {
@@ -1618,7 +1616,7 @@ const resolveTimeRange = () => {
 const queryPayload = (range = resolveTimeRange()): ProfilesQueryBody | null => {
   const profileType = currentProfileType.value;
   if (!range || !profileType) return null;
-  // The one place the request window is widened for a trace filter; lastRun.range, the URL and the picker keep the chosen window.
+  // The one place a trace filter pads the request; lastRun.range, the URL and the picker keep the chosen window.
   const requested = requestRange(range, appliedFilters.value);
   return {
     start_time: requested.startTime,
@@ -1706,10 +1704,7 @@ const filterToBreakdownValue = async (line: SeriesLine) => {
   await runOrMarkPending();
 };
 
-/**
- * All services is kept only for a trace filter. When the filter goes while no service is chosen, reload meta
- * (it also looks in the unpadded window now) so the normal default, the first service, applies on the next run.
- */
+// All services is kept only for a trace filter; once it goes, reload meta so the first-service default applies.
 const defaultServiceAfterFilterChange = async (hadTraceFilter: boolean) => {
   if (hadTraceFilter && !hasTraceIdFilter(appliedFilters.value) && !selectedService.value) {
     await reloadMeta();
@@ -1740,7 +1735,7 @@ const loadTagValues = async (tag: string, search: string): Promise<string[]> => 
   const chosenRange = resolveTimeRange();
   const profileType = currentProfileType.value;
   if (!org || !stream || !tag || !chosenRange) return [];
-  // A trace-filtered link can hold its profiles just outside the chosen window; values come from as far as the query looks.
+  // Values come from the same padded window the query reads.
   const range = requestRange(chosenRange, appliedFilters.value);
   const requestSeq = tagValuesRequestSeq;
   const body = {
@@ -1833,7 +1828,7 @@ const loadMeta = async () => {
   const stream = selectedStream.value;
   const chosenRange = resolveTimeRange();
   if (!org || !stream || !chosenRange) return;
-  // A trace-filtered link can hold its profiles just outside the chosen window; meta looks as far as the query does.
+  // Meta reads the same padded window the query does.
   const range = requestRange(chosenRange, appliedFilters.value);
   const requestSeq = ++metaRequestSeq;
   const run = initRunSeq;

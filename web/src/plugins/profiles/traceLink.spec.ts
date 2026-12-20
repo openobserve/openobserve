@@ -23,6 +23,7 @@ import {
   isTraceLinkedProfileType,
   openTraceLocation,
   parseTopTraceRows,
+  rangeLimitMessage,
   requestRange,
   shortTraceId,
 } from "./traceLink";
@@ -146,6 +147,21 @@ describe("buildTopTracesSql", () => {
     expect(sql).toContain("\"good\" = ''");
     expect(sql).not.toContain("profile_unit");
     expect(sql).not.toContain("service_name");
+  });
+});
+
+describe("rangeLimitMessage", () => {
+  const clamp = "Query duration is modified due to query range restriction of 24 hours";
+  it.each([
+    [
+      { function_error: [clamp, "Please be aware that the response is based on partial data"] },
+      clamp,
+    ],
+    [{ function_error: ["shard failed"] }, ""],
+    [{ is_partial: true }, ""],
+    [undefined, ""],
+  ])("%j -> %j", (data, expected) => {
+    expect(rangeLimitMessage(data)).toBe(expected);
   });
 });
 

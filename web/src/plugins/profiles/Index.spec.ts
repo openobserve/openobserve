@@ -2802,6 +2802,20 @@ describe("Profiles page", () => {
       expect(wrapper.find('[data-test="profiles-trace-window-hint"]').exists()).toBe(true);
     });
 
+    it("spans the chart axis over the padded window, so a point only the padding reaches shows", async () => {
+      route.query = traceQuery({ profile_type: "cpu", profile_unit: "nanoseconds" });
+      mocks.series.mockResolvedValue({
+        data: { ...seriesResponse.data, series: [{ timestamp: FROM - 30_000_000, value: 1 }] },
+      });
+      const wrapper = mountPage();
+      await settle();
+
+      const { xAxis } = wrapper.findComponent({ name: "ChartRendererStub" }).props("data").options;
+      expect(xAxis.min).toBe((FROM - BEFORE) / 1000);
+      expect(xAxis.max).toBe((TO + AFTER) / 1000);
+      expect(xAxis.min).toBeLessThan((FROM - 30_000_000) / 1000);
+    });
+
     it("lists label values over the padded window, cached apart from the unpadded one", async () => {
       route.query = traceQuery({ profile_type: "cpu", profile_unit: "nanoseconds" });
       const wrapper = mountPage();

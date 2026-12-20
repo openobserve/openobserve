@@ -2303,6 +2303,7 @@
     "topTracesHint": "Traces with the most samples in this run",
     "topTracesEmpty": "No traces are linked to these samples in this time range.",
     "topTracesIncomplete": "The list is incomplete because part of the search failed. Try again.",
+    "topTracesRangeLimit": "Choose a shorter time range to list top traces.",
     "copyTraceId": "Copy trace ID {id}",
     "openTrace": "Open trace",
     "openTraceFor": "Open trace {id}",
