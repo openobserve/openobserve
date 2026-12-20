@@ -5921,7 +5921,7 @@ mod tests {
     }
 
     /// Source tables of every non-cascading FK into `target`, across all OSS migrations, less the
-    /// tables a migration drops with a literal `DROP TABLE IF EXISTS <name>`.
+    /// tables some migration drops.
     fn restrictive_fk_sources(target: &str) -> std::collections::BTreeSet<String> {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../infra/src/table/migration");
         let ident = format!(
@@ -5944,11 +5944,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix("table: \""))
             .map(|l| l.trim_end_matches("\",").to_string())
             .collect();
-        let dropped: std::collections::BTreeSet<&str> = sources
-            .iter()
-            .flat_map(|src| src.split("DROP TABLE IF EXISTS ").skip(1))
-            .filter_map(|rest| rest.split(['"', ' ', ';']).find(|name| !name.is_empty()))
-            .collect();
+        let dropped = dropped_tables(&sources);
         let mut referencing = std::collections::BTreeSet::new();
         for src in &sources {
             let lines: Vec<&str> = src.lines().collect();
@@ -5970,12 +5966,33 @@ mod tests {
                     referencing.extend(
                         fk_source_tables(&lines, at, &spec_tables)
                             .into_iter()
-                            .filter(|table| !dropped.contains(table.as_str())),
+                            .filter(|table| !dropped.contains(table)),
                     );
                 }
             }
         }
         referencing
+    }
+
+    /// A literal `DROP TABLE IF EXISTS <name>`, or each name in the `TABLES` list of a migration
+    /// that drops its entries with `DROP TABLE {table}`.
+    fn dropped_tables(sources: &[String]) -> std::collections::BTreeSet<String> {
+        let mut dropped = std::collections::BTreeSet::new();
+        for src in sources {
+            dropped.extend(
+                src.split("DROP TABLE IF EXISTS ")
+                    .skip(1)
+                    .filter_map(|rest| rest.split(['"', ' ', ';']).find(|name| !name.is_empty()))
+                    .map(str::to_string),
+            );
+            if src.contains("DROP TABLE {table}")
+                && let Some(list) = src.split("const TABLES").nth(1)
+            {
+                let list = list.split("];").next().unwrap_or_default();
+                dropped.extend(list.split('"').skip(1).step_by(2).map(str::to_string));
+            }
+        }
+        dropped
     }
 
     #[test]
