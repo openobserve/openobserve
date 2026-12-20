@@ -3204,37 +3204,6 @@ describe("Index.vue (Main Traces Page)", () => {
       expect(wrapper.vm.showErrorOnly).toBe(on);
     });
 
-    it("should grow the query pane with the filter builder and shrink it back", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
-      bar.vm.$emit("filterBuilderGrowth", 54);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90 + 54);
-      bar.vm.$emit("filterBuilderGrowth", null);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-    });
-
-    it("should keep one pane height when the builder changes in the same tick as leaving the Spans view", async () => {
-      wrapper = mountWithSearchBarStub();
-      await flushPromises();
-      const bar = wrapper.findComponent('[data-test="logs-search-bar"]');
-      bar.vm.$emit("filterBuilderGrowth", 0);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-      bar.vm.$emit("filterBuilderGrowth", 18);
-      mockSearchObj.meta.searchMode = "traces";
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90 + 18);
-      bar.vm.$emit("filterBuilderGrowth", null);
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-      mockSearchObj.meta.searchMode = "spans";
-      await flushPromises();
-      expect(wrapper.vm.splitterModel).toBe(90);
-    });
-
     it("should render the drill-down target in the search tab", async () => {
       wrapper = mountWithSearchBarStub();
       await flushPromises();

@@ -708,7 +708,8 @@ export const conditionValueLabel = (condition: FilterCondition, emptyLabel = "")
         .map((value) => (value === "" ? emptyLabel : chipValueText(value)))
         .join(", ");
 
-const mixedTypeFields = (schemas: { name?: string; type?: string }[][]): Set<string> => {
+/** Fields the given stream schemas type differently; a number literal fails on the stream holding text. */
+export const mixedTypeFields = (schemas: { name?: string; type?: string }[][]): Set<string> => {
   const types = new Map<string, FilterFieldType>();
   const mixed = new Set<string>();
   for (const { name, type } of schemas.flat()) {

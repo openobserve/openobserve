@@ -1092,30 +1092,17 @@ describe("Logs Index", async () => {
     expect(wrapper.vm.areStreamsPresent).toBe(true);
   });
 
-  it("Should grow the query pane with the filter builder, shrink it back, and keep a larger dragged height", async () => {
-    wrapper.vm.filterBuilderGrowth = 54;
-    await flushPromises();
-    expect(wrapper.vm.splitterModel).toBe(83 + 54);
-    wrapper.vm.filterBuilderGrowth = 0;
-    await flushPromises();
-    expect(wrapper.vm.splitterModel).toBe(83);
-    wrapper.vm.splitterModel = 300;
-    wrapper.vm.filterBuilderGrowth = 24;
-    await flushPromises();
-    expect(wrapper.vm.splitterModel).toBe(300);
-  });
-
-  it("Should still grow the query pane for a long VRL function while the filter builder shows", async () => {
-    wrapper.vm.filterBuilderGrowth = 0;
+  it("Should grow the query pane for a long VRL function and keep a larger dragged height", async () => {
     wrapper.vm.searchObj.data.tempFunctionContent = "";
     await flushPromises();
     wrapper.vm.splitterModel = 83;
     wrapper.vm.searchObj.data.tempFunctionContent = ".a = 1\n.b = 2\n.c = 3\n.d = 4";
     await flushPromises();
     expect(wrapper.vm.splitterModel).toBe(130);
-    wrapper.vm.filterBuilderGrowth = 72;
+    wrapper.vm.splitterModel = 300;
+    wrapper.vm.searchObj.data.tempFunctionContent = ".a = 1\n.b = 2\n.c = 3";
     await flushPromises();
-    expect(wrapper.vm.splitterModel).toBe(83 + 72);
+    expect(wrapper.vm.splitterModel).toBe(300);
   });
 
   it("Should navigate to the Search History route on showSearchHistoryfn", async () => {

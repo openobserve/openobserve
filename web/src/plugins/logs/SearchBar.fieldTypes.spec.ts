@@ -53,12 +53,12 @@ describe("SearchBar — column types for server type errors", () => {
   });
 });
 
-describe("SearchBar — filter builder field types across streams", () => {
+describe("SearchBar — filter assist field types across streams", () => {
   let wrapper: VueWrapper<any>;
 
   afterEach(() => wrapper?.unmount());
 
-  const builderTypes = (selected: string[]) => {
+  const textFields = (selected: string[]) => {
     wrapper = mount(SearchBar, {
       global: { provide: { store }, plugins: [i18n, router], stubs: { QueryEditor: true } },
     });
@@ -70,15 +70,14 @@ describe("SearchBar — filter builder field types across streams", () => {
       ],
     };
     data.stream.selectedStream = selected;
-    data.stream.selectedStreamFields = [{ name: "code", dataType: "Int64" }];
-    return wrapper.vm.filterBuilderFields.map((f: { name: string; type: string }) => f.type);
+    return wrapper.vm.filterTextFields;
   };
 
-  it("treats a field the selected streams type differently as text", () => {
-    expect(builderTypes(["aa_logs", "app_logs"])).toEqual(["string"]);
+  it("quotes a field the selected streams type differently", () => {
+    expect(textFields(["aa_logs", "app_logs"])).toEqual(["code"]);
   });
 
   it("keeps the field's own type with one stream selected", () => {
-    expect(builderTypes(["app_logs"])).toEqual(["number"]);
+    expect(textFields(["app_logs"])).toEqual([]);
   });
 });
