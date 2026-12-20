@@ -17,6 +17,7 @@ import {
   pausedAlert,
 } from "./utils/alertListFixtures.js";
 const testLogger = require("../utils/test-logger.js");
+const { isCloudEnvironment } = require("../../pages/cloudPages/cloud-env.js");
 
 // What the selects report while an option is left on Default (useHtmlPanelConfig / AlertListPanelConfig).
 const DEFAULT_CHOICE = "__default__";
@@ -48,9 +49,11 @@ test.describe("ConfigPanel — Alert List Settings", () => {
       const fx = await seedAlertList();
       const byState = [fx.names.live, fx.names.pausedA, fx.names.pausedM];
 
+      // With Auto Run on (alpha), the new panel's default count(*) query runs before it becomes an alert list.
+      const autoRunOn = isCloudEnvironment();
+      let searchRequests = autoRunOn ? null : actions.recordSearchRequests();
       await setupAlertListPanelWithConfig(page, pm, dashboardName);
-      // Recorded after the switch: with Auto Run on, the new panel's default count(*) query runs before it becomes an alert list.
-      const searchRequests = actions.recordSearchRequests();
+      if (autoRunOn) searchRequests = actions.recordSearchRequests();
       await pm.chartTypeSelector.expectChartTypeSelected("alert-list");
       // No query, so Apply must not report "Query-1 is empty" or any other error.
       await expect(actions.dashboardErrorItems).toHaveCount(0);

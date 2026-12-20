@@ -84,7 +84,6 @@ test.describe("Settings OrganizationSettings form validation", () => {
         // The org is shared with other specs, whose trace/log queries filter on these field names.
         const originalFields = await pm.settingsFormValidation.readOrgIdFieldsToRestore();
         try {
-            // Fill both fields with valid alphanumeric identifiers
             // Save is enabled only when a value differs from the saved one, so a rerun alternates the trace ID.
             const savedTraceId = await pm.settingsFormValidation.getTraceIdValue();
             await pm.settingsFormValidation.fillTraceIdField(
@@ -93,7 +92,6 @@ test.describe("Settings OrganizationSettings form validation", () => {
             await pm.settingsFormValidation.fillSpanIdField('span_id_fv_001');
             await pm.settingsFormValidation.clickOrgSettingsSave();
 
-            // Saving with valid identifiers surfaces a success toast and no error toast
             const toastSuccess = pm.settingsFormValidation.getToastSuccessLocator();
             const toastError   = pm.settingsFormValidation.getToastErrorLocator();
 

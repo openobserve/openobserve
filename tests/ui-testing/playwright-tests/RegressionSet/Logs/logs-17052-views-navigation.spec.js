@@ -12,7 +12,7 @@ const {
   deleteSavedViewOrFail,
 } = require("../../utils/auto-run-helpers.js");
 const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
-const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { getOrgIdentifier, getAuthHeaders } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 const { recordCanvasText } = require("../../utils/canvas-text-recorder.js");
 
@@ -297,7 +297,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async ({ page }) => {
       // The Timechart tab holding this button needs ZO_TIMECHART_ENABLED, which both regression workflows set.
-      const config = await (await page.request.get("/config")).json();
+      // The bootstrap /config omits timechart_enabled; only the org config carries it.
+      const config = await (await page.request.get(`/api/${ORG}/config`, { headers: getAuthHeaders() })).json();
       test.skip(!config.timechart_enabled, "timechart_enabled is false on this server");
       await pinAutoQuery(page, false);
       await pm.logsPage.openLogsWithParams(STREAM, {
