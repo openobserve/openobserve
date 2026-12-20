@@ -54,7 +54,7 @@ const PARQUET_SCHEMA_PROBE: u64 = 64 * 1024;
 
 async fn input_schema(file: &FileKey, format: FileFormat) -> anyhow::Result<Arc<Schema>> {
     if format == FileFormat::Parquet {
-        let result = parquet_schema_from_suffix(async |size| {
+        let result = parquet_schema_from_suffix(|size| async move {
             let options = GetOptions {
                 range: Some(GetRange::Suffix(size)),
                 ..Default::default()
@@ -73,9 +73,10 @@ async fn input_schema(file: &FileKey, format: FileFormat) -> anyhow::Result<Arc<
     read_schema_from_bytes(format, &data).await
 }
 
-async fn parquet_schema_from_suffix(
-    fetch: impl AsyncFn(u64) -> anyhow::Result<(u64, Bytes)>,
-) -> anyhow::Result<Arc<Schema>> {
+async fn parquet_schema_from_suffix<F>(fetch: impl Fn(u64) -> F) -> anyhow::Result<Arc<Schema>>
+where
+    F: Future<Output = anyhow::Result<(u64, Bytes)>> + Send,
+{
     let mut reader = ParquetMetaDataReader::new();
     let (size, suffix) = fetch(PARQUET_SCHEMA_PROBE).await?;
     match reader.try_parse_sized(&suffix, size) {
@@ -552,15 +553,17 @@ mod tests {
                 .await
                 .unwrap();
             let calls = AtomicUsize::new(0);
-            let actual = parquet_schema_from_suffix(async |n| {
-                if calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            let source = &bytes;
+            let count = &calls;
+            let actual = parquet_schema_from_suffix(|n| async move {
+                if count.fetch_add(1, Ordering::Relaxed) == 0 {
                     assert_eq!(n, PARQUET_SCHEMA_PROBE);
                 } else {
-                    assert!(n > PARQUET_SCHEMA_PROBE && n <= bytes.len() as u64);
+                    assert!(n > PARQUET_SCHEMA_PROBE && n <= source.len() as u64);
                 }
                 Ok((
-                    bytes.len() as u64,
-                    bytes.slice(bytes.len().saturating_sub(n as usize)..),
+                    source.len() as u64,
+                    source.slice(source.len().saturating_sub(n as usize)..),
                 ))
             })
             .await
@@ -573,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn parquet_suffix_rejects_truncated_trailer() {
         let result =
-            parquet_schema_from_suffix(async |_| Ok((4, Bytes::from_static(b"PAR1")))).await;
+            parquet_schema_from_suffix(|_| async { Ok((4, Bytes::from_static(b"PAR1"))) }).await;
         assert!(result.is_err());
     }
 
