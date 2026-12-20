@@ -17,13 +17,17 @@ use std::time::Duration;
 
 use config::meta::promql::value::Sample;
 
-use crate::functions::RangeFunc;
+use crate::functions::{Extremum, RangeFunc};
 
 pub struct MinOverTimeFunc;
 
 impl RangeFunc for MinOverTimeFunc {
     fn name(&self) -> &'static str {
         "min_over_time"
+    }
+
+    fn extremum(&self) -> Option<Extremum> {
+        Some(Extremum::Min)
     }
 
     fn exec(&self, samples: &[Sample], _eval_ts: i64, _range: &Duration) -> Option<f64> {

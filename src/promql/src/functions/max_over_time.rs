@@ -17,13 +17,17 @@ use std::time::Duration;
 
 use config::{meta::promql::value::Sample, utils::sort::sort_float};
 
-use crate::functions::RangeFunc;
+use crate::functions::{Extremum, RangeFunc};
 
 pub struct MaxOverTimeFunc;
 
 impl RangeFunc for MaxOverTimeFunc {
     fn name(&self) -> &'static str {
         "max_over_time"
+    }
+
+    fn extremum(&self) -> Option<Extremum> {
+        Some(Extremum::Max)
     }
 
     fn exec(&self, samples: &[Sample], _eval_ts: i64, _range: &Duration) -> Option<f64> {
