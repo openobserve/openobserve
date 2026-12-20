@@ -5285,6 +5285,18 @@ describe("AddAlert (OForm owner)", () => {
         expect(wrapper.emitted("update:list")).toBeTruthy();
       });
 
+      it("names a picked AutoResolve in the summary of what the alert sends to", async () => {
+        wrapper = mountAlert();
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("destinations", []);
+        expect(wrapper.vm.saveDefaults.targets).toBeNull();
+
+        picks().pick(["s-scale"]);
+        await flushPromises();
+
+        expect(wrapper.vm.saveDefaults.targets).toBe("Scale checkout workers");
+      });
+
       it("a JSON save links the picked AutoResolve and does not say the alert notifies nobody", async () => {
         vi.mocked(alertsService.create_by_alert_id).mockResolvedValueOnce({
           data: { code: 200, message: "Alert saved", id: "a-new" },

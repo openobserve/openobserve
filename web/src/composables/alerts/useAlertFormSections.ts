@@ -58,6 +58,8 @@ export interface AlertFormSectionsInput {
   /** The org's destinations, so a picked one can be named with its kind. */
   destinationObjects?: Readonly<Ref<AlertDestinationObjects | undefined>>;
   anomalyConfig: Ref<AlertSectionsAnomalyConfig>;
+  /** The names of the AutoResolves picked in Destinations, which are targets too. */
+  autoResolves?: Readonly<Ref<readonly I18nText[]>>;
   /** Builder/SQL threshold on an aggregate rather than on the event count. */
   isAggregationEnabled: Ref<boolean>;
   /** Problems a save found outside the form's field meta, counted per section. */
@@ -207,6 +209,18 @@ export function useAlertFormSections(input: AlertFormSectionsInput): {
     const team = fd.oncall_team?.trim();
     if (team && hasDeliveryTarget({ oncall_team: team })) {
       names.push(named(team, t("alerts.tiers.names.oncall")));
+    }
+    // As the Destinations status line names them: one by name, several as a count.
+    const autoResolves = input.autoResolves?.value ?? [];
+    if (autoResolves.length === 1) names.push(autoResolves[0]);
+    else if (autoResolves.length > 1) {
+      names.push(
+        t(
+          "alerts.autoresolve.destinations.count",
+          { count: autoResolves.length },
+          autoResolves.length,
+        ),
+      );
     }
     return names;
   };

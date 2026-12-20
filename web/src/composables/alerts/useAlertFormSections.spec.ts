@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { ref } from "vue";
 import i18n from "@/locales";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type TranslateFn } from "@/types/i18n";
 import { useAlertFormSections, type FieldMetaMap } from "./useAlertFormSections";
 import {
   AGGREGATION_ENABLED_FIELD,
@@ -38,6 +38,7 @@ const setup = (
     aggregation?: boolean;
     queryFailed?: boolean;
     errors?: Partial<Record<AlertSectionId, number>>;
+    autoResolves?: string[];
   } = {},
 ) =>
   useAlertFormSections({
@@ -48,6 +49,7 @@ const setup = (
     isAggregationEnabled: ref(extra.aggregation ?? false),
     queryFailed: ref(extra.queryFailed ?? false),
     extraErrors: ref(extra.errors ?? {}),
+    autoResolves: ref((extra.autoResolves ?? []).map((name) => raw(name))),
     t,
   });
 
@@ -134,6 +136,31 @@ describe("useAlertFormSections", () => {
     expect(defaults.value.targets).toBe(
       "O2K8SAlerts (Slack webhook), StandardAlert (Webhook), oncall-mail (Email), and 2 more",
     );
+  });
+
+  describe("AutoResolves picked in Destinations", () => {
+    it("names the only target when it is one picked AutoResolve", () => {
+      const { defaults } = setup(scheduled(), {}, { autoResolves: ["Scale checkout workers"] });
+      expect(defaults.value.targets).toBe("Scale checkout workers");
+    });
+
+    it("names one beside a destination", () => {
+      const { defaults } = setup(
+        scheduled({ destinations: ["oncall-mail"] }),
+        {},
+        { autoResolves: ["Scale checkout workers"] },
+      );
+      expect(defaults.value.targets).toBe("oncall-mail (Email) and Scale checkout workers");
+    });
+
+    it("counts several as one target", () => {
+      const { defaults } = setup(
+        scheduled({ destinations: ["oncall-mail"] }),
+        {},
+        { autoResolves: ["Scale checkout workers", "Drain the queue"] },
+      );
+      expect(defaults.value.targets).toBe("oncall-mail (Email) and 2 AutoResolves");
+    });
   });
 
   describe("on-call delivery", () => {

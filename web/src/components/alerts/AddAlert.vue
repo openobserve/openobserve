@@ -2315,6 +2315,11 @@ export default defineComponent({
       formData: alertForm.formData,
       destinationObjects: computed(() => props.destinations as AlertDestinationObjects),
       anomalyConfig: alertForm.anomalyConfig,
+      autoResolves: computed(() =>
+        autoResolvePicks.selected.map(
+          (id) => autoResolvePicks.options.find((option) => option.value === id)?.label ?? raw(id),
+        ),
+      ),
       isAggregationEnabled: alertForm.isAggregationEnabled,
       queryFailed: computed(
         () => sqlCheckFailed.value || alertForm.previewAlertRef.value?.queryFailed === true,
