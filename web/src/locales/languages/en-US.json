@@ -12510,7 +12510,7 @@
       "chip": "{count} AutoResolve starts from this alert: {names} | {count} AutoResolves start from this alert: {names}",
       "deleteWarning": "{count} AutoResolve starts from this alert: {names}. It stays saved and keeps its other alerts. Nothing starts it from this alert again. | {count} AutoResolves start from this alert: {names}. They stay saved and keep their other alerts. Nothing starts them from this alert again.",
       "cloneNote": "AutoResolves are not copied. The clone starts with none. Attach one after it is saved.",
-      "saveFirst": "Save the alert first, then attach an AutoResolve here or from the alert list.",
+      "saveFirst": "Pick an AutoResolve in Destinations. Once the alert is saved, you can edit or swap it here.",
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolves",
         "notAttached": "{name} was not attached to this alert",
