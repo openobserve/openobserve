@@ -5,6 +5,11 @@
 GET /.well-known/oauth-authorization-server | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource | OAuth discovery document for MCP agents, not an API
 GET /.well-known/oauth-protected-resource/{*resource_path} | OAuth discovery document for MCP agents, not an API
+GET /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions | backend of the staff root-session pages, not a public API
+DELETE /api/_meta/support_sessions/{id} | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/approve | backend of the staff root-session pages, not a public API
+POST /api/_meta/support_sessions/{id}/start | backend of the staff root-session pages, not a public API
 GET /api/invites | backend of the cloud org invitation and member pages, not a public API
 DELETE /api/invites/{token} | backend of the cloud org invitation and member pages, not a public API
 ANY /api/v1/mobile | 404 fallback for unknown mobile app paths
@@ -382,7 +387,6 @@ DELETE /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id} | backend
 GET /api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret | backend of the HTTP trigger settings of the workflow editor
 POST /api/{org_id}/workflows/{id}/http_trigger/test | backend of the HTTP trigger settings of the workflow editor
 GET /auth/login | browser-only login redirect
-GET /auth/presigned-url | presigned login link of the sign-in flow, not an API
 GET /config/ | unauthenticated bootstrap of the browser login page
 GET /config/dex_login | browser-only SSO redirect
 GET /config/dex_refresh | browser-only SSO token refresh

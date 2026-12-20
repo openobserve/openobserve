@@ -46,9 +46,6 @@ use crate::{
     },
 };
 
-/// Per-destination PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
-
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TestDestinationRequest {
@@ -1013,29 +1010,20 @@ async fn redact_unwritable(
     user_id: &str,
     items: &mut [Destination],
 ) -> Result<(), openobserve_core::authz::unavailable::AuthzUnavailable> {
-    use futures::StreamExt;
-
     let names: Vec<String> = items
         .iter()
         .filter(|d| d.has_secrets())
         .map(|d| d.name.clone())
         .collect();
-    if names.is_empty() || can_write_every_destination(org_id, user_id).await? {
+    let writable = openobserve_core::authz::unavailable::writable_ids(
+        names,
+        can_write_every_destination(org_id, user_id),
+        |name| async move { can_write_destination(org_id, user_id, &name).await },
+    )
+    .await?;
+    let Some(writable) = writable else {
         return Ok(());
-    }
-    let answers: Vec<_> = futures::stream::iter(names)
-        .map(|name| async move {
-            can_write_destination(org_id, user_id, &name)
-                .await
-                .map(|allowed| allowed.then_some(name))
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .collect()
-        .await;
-    let mut writable = std::collections::HashSet::new();
-    for answer in answers {
-        writable.extend(answer?);
-    }
+    };
     for item in items
         .iter_mut()
         .filter(|d| d.has_secrets() && !writable.contains(&d.name))

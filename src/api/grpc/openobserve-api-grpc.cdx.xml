@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:4eedea7e-ebe9-4137-8a98-99449d4a59e2" version="1">
+<bom xmlns="http://cyclonedx.org/schema/bom/1.3" serialNumber="urn:uuid:7edd9f5e-59f2-4269-a6a9-339aaf9308c4" version="1">
   <metadata>
-    <timestamp>2026-12-16T13:42:09.254655000Z</timestamp>
+    <timestamp>2026-12-20T04:31:54.644504527Z</timestamp>
     <tools>
       <tool>
         <vendor>CycloneDX</vendor>
@@ -22144,6 +22144,7 @@
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#rayon@1.12.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#reqwest@0.13.4" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/schema#0.1.0" />
+      <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/search#0.1.0" />
       <dependency ref="path+file:///home/runner/work/openobserve/openobserve/src/search_service#0.1.0" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde@1.0.229" />
       <dependency ref="registry+https://github.com/rust-lang/crates.io-index#serde_json@1.0.151" />

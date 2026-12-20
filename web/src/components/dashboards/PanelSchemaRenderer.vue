@@ -459,6 +459,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  h,
   provide,
   onMounted,
   onUnmounted,
@@ -469,7 +470,7 @@ import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { chartColor } from "@/utils/chartTheme";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { gt, raw, useI18nTyped } from "@/types/i18n";
 import { usePanelTitle } from "@/composables/dashboard/usePanelTitle";
 import { usePanelDataLoader } from "@/composables/dashboard/usePanelDataLoader";
 import { convertPanelData } from "@/utils/dashboard/convertPanelData";
@@ -477,7 +478,7 @@ import {
   CustomChartSkippedError,
   panelRefreshEpoch,
   type CustomChartContext,
-} from "@/utils/dashboard/convertCustomChartData";
+} from "@/utils/dashboard/customChartRun";
 import type { CustomChartRun } from "@/utils/dashboard/customChartSandbox";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { getDataValue } from "@/utils/dashboard/aliasUtils";
@@ -596,10 +597,20 @@ const LogsPanelRenderer = defineAsyncComponent(() => import("./panels/LogsPanelR
 const AddAnnotation = defineAsyncComponent(() => {
   return import("./addPanel/AddAnnotation.vue");
 });
-// Statically imported by several route-level components, so it cannot be
-// code-split into its own chunk — import it statically to avoid the mixed
-// dynamic/static import build warning.
-import CustomChartSandboxRenderer from "./panels/CustomChartSandboxRenderer.vue";
+// A failed chunk shows the load error; no Retry, since a browser repeats the failure until the page reloads.
+const loadCustomChartSandbox = () => import("./panels/CustomChartSandboxRenderer.vue");
+const CustomChartSandboxRenderer = defineAsyncComponent({
+  loader: loadCustomChartSandbox,
+  loadingComponent: PanelChartPlaceholder,
+  delay: 0,
+  errorComponent: () =>
+    h(OEmptyState, {
+      size: "block",
+      preset: "load-error",
+      description: gt("emptyState.loadError.reloadPage"),
+      hideAction: true,
+    }),
+});
 
 const AlertContextMenu = defineAsyncComponent(() => {
   return import("./AlertContextMenu.vue");
@@ -1041,6 +1052,8 @@ export default defineComponent({
       exemplarsOverride,
       injectedExemplars,
     } = toRefs(props);
+    // Download the sandbox with the query, not after it, so a report is less likely to show the placeholder.
+    if (panelSchema.value?.type === "custom_chart") loadCustomChartSandbox().catch(() => {});
 
     const textPanelVariablesData = computed(() =>
       withTimeRangeVariables(

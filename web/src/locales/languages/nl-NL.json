@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Er is iets misgegaan",
       "description": "We konden deze gegevens niet laden. Het is meestal tijdelijk — probeer het zo meteen nog eens.",
+      "reloadPage": "Een deel van deze pagina is niet gedownload. Herlaad de pagina om het opnieuw te proberen.",
       "action": "Probeer het opnieuw",
       "actionDesc": "Probeer de gegevens opnieuw te laden"
     },
@@ -4460,7 +4461,8 @@
     "memberAllChanged": "{count} zijn al lid van {org}. Alle {count} zijn nu {role}.",
     "memberShowList": "Lijst tonen",
     "notInvitedHeader": "{count} gebruiker is niet uitgenodigd | {count} gebruikers zijn niet uitgenodigd",
-    "notInvitedFreeOrgLimit": "Al in {limit} gratis organisatie: {emails} | Al in {limit} gratis organisaties: {emails}",
+    "notInvitedFreeOrgLimit": "Kan niet worden uitgenodigd voor een andere gratis organisatie: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Iemand kan in maximaal {limit} gratis organisatie zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie. | Iemand kan in maximaal {limit} gratis organisaties zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie.",
     "notInvitedDomain": "E-maildomein niet toegestaan: {emails} | E-maildomeinen niet toegestaan: {emails}",
     "notInvitedInvalid": "Geen geldig e-mailadres: {emails} | Geen geldige e-mailadressen: {emails}",
     "notInvitedOther": "Niet uitgenodigd: {emails}",
@@ -8159,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Er komen geen traps binnen",
     "snmpTroubleTrapsA": "Stel de trapbestemming van het apparaat in op het IP-adres van de collector op UDP 162 en sta die poort toe in elke firewall. Op Docker of Kubernetes kan NAT het afzender-IP herschrijven, tenzij je hostnetwerk of `externalTrafficPolicy: Local` gebruikt.",
     "snmpUninstallLabel": "SNMP-collector verwijderen",
-    "gnmiTagline": "Interfaceverkeer, fouten, discards en status die worden gestreamd vanaf routers, switches en firewalls die gNMI ondersteunen, verzameld met Telegraf.",
+    "gnmiTagline": "Interfaceverkeer, fouten, discards en status worden gestreamd vanaf routers, switches en firewalls die gNMI ondersteunen, gelabeld met de hostnaam van het apparaat en de LLDP-buur van elke poort, verzameld met Telegraf.",
     "gnmiRuntime": "Linux, Docker of Kubernetes",
     "gnmiDashboardBadge": "gNMI-dashboard",
     "gnmiInstallTitle": "Installeer de gNMI-collector",
@@ -8184,15 +8186,15 @@
     "gnmiK8sInstallNote": "Voer de opdracht opnieuw uit om de apparatenlijst te wijzigen; de opdracht bouwt de configuratie in een tijdelijke map en verwijdert die zodra de secret deze bevat.",
     "gnmiManualHint": "Schrijf je de Telegraf-configuratie liever zelf? Gebruik dan in plaats daarvan de [handmatige](#manual) configuratie.",
     "gnmiConfigTitle": "Schrijf de Telegraf-configuratie",
-    "gnmiConfigDesc": "Sla dit op als `gnmi-telegraf.conf`. Vermeld je apparaten in `addresses` en stel de `username` en `password` in. Haal voor een privé-CA of een zelfondertekend certificaat de commentaartekens weg bij `tls_ca` of `insecure_skip_verify`.",
-    "gnmiConfigNote": "Elk apparaat in een blok deelt de inloggegevens, dus voeg één blok toe per set inloggegevens. Behoud de statusprocessor: deze zet de OpenConfig-statusnamen om in getallen.",
+    "gnmiConfigDesc": "Sla dit op als `gnmi-telegraf.conf`. Geef in alle drie de `[[inputs.gnmi]]`-blokken je apparaten op in `addresses` en stel `username` en `password` in. Voor een privé-CA of een zelfondertekend certificaat verwijder je het commentaarteken bij `tls_ca` of `insecure_skip_verify` in elk blok.",
+    "gnmiConfigNote": "Alle apparaten in een blok delen dezelfde inloggegevens, dus voeg voor elke set inloggegevens de drie blokken opnieuw toe met die apparaten. Behoud beide processors: de Starlark-processor voegt de hostnaam- en LLDP-buur-labels toe, en de statusprocessor zet de OpenConfig-statusnamen om in getallen.",
     "gnmiRunTitle": "Voer Telegraf uit",
     "gnmiRunDesc": "Start Telegraf met de configuratie uit de vorige stap.",
     "gnmiRunLinuxNote": "Dit vervangt de volledige `telegraf.conf`, inclusief een bron die eerder op deze manier is ingesteld; de eerste uitvoering bewaart het origineel van het pakket als `telegraf.conf.orig`. Gebruik het script om een bestaande configuratie te behouden of meerdere bronnen op één host te draaien; het script draait een afzonderlijke service `openobserve-gnmi`.",
     "gnmiRunDockerNote": "Als je `tls_ca` instelt, voeg dan aan beide `docker run`-opdrachten een `-v`-optie toe die het CA-bestand koppelt op het pad dat de configuratie vermeldt.",
     "gnmiRunK8sNote": "Het manifest draait één Telegraf-pod. Als je `tls_ca` instelt, sla de CA dan op als `ca.pem` naast `gnmi-telegraf.conf`; de opdracht voegt deze toe aan de secret, die het manifest koppelt op `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Metingen verschijnen binnen een minuut of twee als `gnmi_interface_*`-streams. Zodra ze binnenkomen, voegen we het dashboard **gNMI-apparaten** toe aan je Default-map.",
-    "gnmiVerifyNote": "Het label `source` is het adres van het apparaat zoals je het hebt opgegeven, zonder de poort.",
+    "gnmiVerifyNote": "Het label `source` is het adres van het apparaat zoals je het hebt opgegeven, zonder de poort. De labels `hostname`, `chassis_id` en `neighbor_*` verschijnen wanneer het apparaat de OpenConfig-system- en LLDP-modellen aanbiedt.",
     "pillGnmiTraffic": "Interfaceverkeer",
     "pillGnmiErrors": "Fouten en verwerpingen",
     "pillGnmiStatus": "Interfacestatus",
@@ -8205,6 +8207,8 @@
     "gnmiTroubleAuthA": "De gebruikersnaam of het wachtwoord is onjuist, of die gebruiker mag gNMI niet gebruiken. Controleer ze op het apparaat.",
     "gnmiTroubleTlsQ": "De log meldt \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "Het apparaat gebruikt een zelfondertekend certificaat of een certificaat van een privé-CA. Gebruik de optie Zelfondertekend certificaat, of de optie Apparatenbestand met `tls_ca` ingesteld op het CA-bestand.",
+    "gnmiTroubleLabelsQ": "Metrieken hebben geen labels voor hostnaam of LLDP-buur.",
+    "gnmiTroubleLabelsA": "Het apparaat biedt het OpenConfig-system- of LLDP-model niet aan, wat in de log verschijnt als een `[inputs.gnmi::system]`- of `[inputs.gnmi::lldp]`-fout, of de poort heeft geen LLDP-buur. Interfacemetrieken blijven in beide gevallen doorstromen, en de collector vraagt een geweigerd abonnement elke 5 minuten opnieuw aan.",
     "gnmiUninstallLabel": "Verwijder de gNMI-collector",
     "redfishTagline": "Temperaturen, ventilatorsnelheden, stroomverbruik en componentstatus van serverbeheercontrollers (BMC's) die Redfish spreken, verzameld met Telegraf.",
     "redfishRuntime": "Linux, Docker of Kubernetes",
@@ -14857,8 +14861,42 @@
         "reason": {
           "noService": "Geen service",
           "notInGraph": "Service niet in de servicegrafiek",
+          "notDrawn": "Van de kaart weggelaten om deze leesbaar te houden",
           "tabNoService": "Dit incident heeft geen service en kan daarom niet op de servicegrafiek worden geplaatst.",
-          "tabNotInGraph": "De service ervan, {service}, staat niet op de servicegrafiek in dit venster."
+          "tabNotInGraph": "De service ervan, {service}, staat niet op de servicegrafiek in dit venster.",
+          "tabNotDrawn": "De kaart heeft weggelaten waar dit incident op draait, om deze leesbaar te houden."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Beheerde database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes-node"
+          },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} meer ongezonde of verankerde pod niet weergegeven | {count} meer ongezonde of verankerde pods niet weergegeven",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Storing",
+            "warning": "Waarschuwing",
+            "ok": "Gezond",
+            "unknown": "Status onbekend"
+          },
+          "suspect": "Verdacht: ongezond, zonder eigen alarm",
+          "namedBy": "Genoemd door"
         },
         "nodeIncidents": "Incidenten",
         "nodeIncidentsEmpty": "Geen incidenten op deze service in het venster.",
@@ -14867,6 +14905,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Incident zonder titel",
         "more": "Nog {count} incident wordt niet weergegeven. | Nog {count} incidenten worden niet weergegeven.",
+        "degraded": "Een deel van deze kaart kan ontbreken: sommige gegevens konden niet worden gelezen of zijn weggelaten.",
         "neighbourhoodMissing": "Afhankelijkheden zonder verkeer in dit venster konden niet worden geladen en worden daarom niet weergegeven.",
         "relation": {
           "causedBy": "Waarschijnlijk veroorzaakt door",
@@ -20206,7 +20245,12 @@
         "rpc": "RPC",
         "agent": "Agenten",
         "tool": "Tools",
-        "model": "Modellen"
+        "model": "Modellen",
+        "host": "Hosts",
+        "managed_db": "Beheerde databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes-nodes"
       },
       "loading": "Servicegraph laden...",
       "retry": "Opnieuw proberen",
@@ -27953,7 +27997,8 @@
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidJsonFormatInTheUrl": "Ongeldig JSON-formaat in de URL",
       "errorParsingJsonFromFile": "Fout bij het parseren van JSON uit bestand {fileName}",
-      "noUrlToShare": "Geen URL om te delen"
+      "noUrlToShare": "Geen URL om te delen",
+      "authzUnavailable": "De machtigingsservice is tijdelijk niet beschikbaar. Probeer het over een paar seconden opnieuw."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Map succesvol toegevoegd",
@@ -28681,6 +28726,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Ondersteuningssessies",
+    "navDesc": "Tijdelijke root-toegang voor probleemoplossing, ingesteld door een goedkeurder.",
+    "subtitle": "Tijdelijke root-toegang voor probleemoplossing. Een goedkeurder stelt de uren in; alles wordt vastgelegd onder je e-mailadres.",
+    "actionFailed": "De aanvraag kon niet worden voltooid. Probeer het opnieuw.",
+    "request": {
+      "title": "Ondersteuningssessie aanvragen",
+      "description": "Root-toegang in elke organisatie, voor de uren die een goedkeurder instelt (1 tot 8).",
+      "org": "Organisatie",
+      "orgPlaceholder": "Selecteer een organisatie",
+      "orgHelp": "Vastgelegd bij de aanvraag. De sessie wordt hier geopend.",
+      "orgsFailed": "Kon organisaties niet laden.",
+      "orgsRetry": "Opnieuw proberen",
+      "orgRequired": "Kies een organisatie.",
+      "reason": "Reden",
+      "reasonPlaceholder": "Wat je moet doen en waarom, bijvoorbeeld een ticketnummer en hoeveel tijd je nodig hebt",
+      "reasonHelp": "De goedkeurder leest dit. Het verschijnt ook in je sessiebalk.",
+      "reasonShort": "Voer minimaal 10 tekens in.",
+      "reasonLong": "Gebruik maximaal 500 tekens.",
+      "footnote": "Niemand wordt op de hoogte gesteld. Laat het na het versturen weten aan een goedkeurder.",
+      "send": "Aanvraag versturen",
+      "sent": "Aanvraag verstuurd. Niemand wordt op de hoogte gesteld, dus laat het een goedkeurder weten."
+    },
+    "open": {
+      "title": "Openstaande aanvragen",
+      "descEveryone": "Wachtende, goedgekeurde en lopende aanvragen van iedereen.",
+      "descOwn": "Je wachtende, goedgekeurde en lopende aanvragen.",
+      "emptyEveryone": "Er zijn geen wachtende of lopende aanvragen.",
+      "emptyOwn": "Geen openstaande aanvragen. Verstuur er hierboven een."
+    },
+    "closed": {
+      "title": "Gesloten in de afgelopen 24 uur",
+      "descEveryone": "Beëindigde en verlopen aanvragen, uit het auditlog.",
+      "descOwn": "Je beëindigde en verlopen aanvragen, uit het auditlog.",
+      "empty": "Er is niets gesloten in de afgelopen 24 uur.",
+      "loadFailed": "Kon gesloten aanvragen niet laden.",
+      "openAuditLog": "Auditlog openen",
+      "ended": "Beëindigd",
+      "expired": "Verlopen",
+      "endedBy": "door {who}, {time}",
+      "endedByYou": "door jou, {time}",
+      "notApproved": "niet op tijd goedgekeurd, {time}",
+      "neverStarted": "goedgekeurd, nooit gestart, {time}",
+      "lastActive": "laatst actief {time}",
+      "requestAgain": "Opnieuw aanvragen"
+    },
+    "column": {
+      "requestedBy": "Aangevraagd door",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "state": "Status",
+      "time": "Tijd",
+      "outcome": "Resultaat"
+    },
+    "you": "Jij",
+    "state": {
+      "pending": "In afwachting van goedkeuring",
+      "approved": "Goedgekeurd · {hours} u",
+      "active": "Actief"
+    },
+    "time": {
+      "pending": "Verloopt {time}",
+      "pendingNote": "indien niet goedgekeurd",
+      "ends": "Eindigt {time}",
+      "notStarted": "· nog niet gestart",
+      "left": "· nog {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} u {m} min",
+      "minutes": "{m} min",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Goedkeuren",
+    "end": "Beëindigen",
+    "start": "Sessie starten",
+    "startDialog": {
+      "title": "Ondersteuningssessie starten",
+      "body": "Deze browser schakelt over van je eigen aanmelding naar een rootsessie tot {time}. Je komt terecht in {org}. Wanneer de sessie eindigt, meld je je opnieuw aan.",
+      "ends": "Eindigt",
+      "endsValue": "{time} · over {left}"
+    },
+    "approveDialog": {
+      "title": "Ondersteuningssessie goedkeuren",
+      "sent": "Verzonden",
+      "sentValue": "{sent} · verloopt {time} indien niet goedgekeurd",
+      "hours": "Uren",
+      "hoursOption": "{hours} u",
+      "custom": "Aangepast",
+      "customHours": "Uren",
+      "hoursUnit": "uur",
+      "help": "De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "helpEnds": "Eindigt om {time}. De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "hoursInvalid": "Voer een geheel aantal uren in van 1 tot en met 8.",
+      "note": "De sessie is root in elke organisatie. Deze kan alleen voortijdig worden beëindigd nadat hij is gestart.",
+      "approved": "Goedgekeurd voor {hours} uur. Eindigt om {time}. | Goedgekeurd voor {hours} uur. Eindigt om {time}."
+    },
+    "endDialog": {
+      "title": "Ondersteuningssessie beëindigen",
+      "body": "{email} verliest roottoegang bij de volgende actie. Een antwoord dat al wordt gestreamd, wordt nog afgerond. Dit kan niet ongedaan worden gemaakt.",
+      "confirm": "Sessie beëindigen",
+      "ended": "De sessie van {email} is beëindigd."
+    },
+    "notice": {
+      "unavailable": "Ondersteuningssessies zijn niet beschikbaar",
+      "loadFailed": "Kon ondersteuningssessies niet laden",
+      "loadFailedText": "Lopende sessies worden niet beïnvloed.",
+      "signOut": "Uitloggen",
+      "endSession": "Sessie beëindigen",
+      "retry": "Opnieuw proberen"
+    },
+    "strip": {
+      "rootAs": "Root als {email}",
+      "timeLeft": "nog {left}",
+      "underFive": "5 minuten over",
+      "endSession": "Sessie beëindigen",
+      "details": "Ondersteuningssessie",
+      "actingAs": "Handelend als",
+      "actingAsValue": "root, geregistreerd als {email}",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "ends": "Eindigt",
+      "endsValue": "{time} · nog {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Supportsessie beëindigd",
+      "endedShort": "Beëindigd",
+      "endedSub": "Log in om verder te werken",
+      "endTitle": "Supportsessie beëindigen",
+      "endBody": "Je stopt met handelen als root en wordt uitgelogd. Om terug te komen, log je in en stuur je een nieuw verzoek."
+    },
+    "ended": {
+      "title": "Supportsessie beëindigd",
+      "body": "Je supportsessie is beëindigd. Log in en stuur een nieuw verzoek.",
+      "signIn": "Inloggen"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexiteit",
     "complexityDesc": "Waar elk nieuw wachtwoord aan moet voldoen.",
@@ -28796,6 +28976,7 @@
     "reportDetail": "Rapport",
     "sharedChat": "Gedeelde chat",
     "passwordPolicy": "Wachtwoordbeleid",
+    "supportSessions": "Supportsessies",
     "dashboardTvPlaylist": "TV-afspeellijst",
     "loginCallback": "Login-callback",
     "slackOAuthCallback": "Slack verbinden",

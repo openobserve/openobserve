@@ -64,6 +64,7 @@
   {"name": "Monero (XMR) Wallet Address", "regex": "(?i)(\\b[48][0-9AB][1-9A-HJ-NP-Za-km-z]{93}\\b)"},
   {"name": "Litecoin (LTC) Wallet Address", "regex": "(?i)(\\b[LM][a-z0-9]{33}\\b)"},
   {"name": "Ripple (XRP) Wallet Address", "regex": "(?i)(\\br[a-z0-9]{33}\\b)"},
+  {"name": "Nano (XNO) Wallet Address", "regex": "(\\b(?:nano|xrb)_[13][13456789abcdefghijkmnopqrstuwxyz]{59}\\b)"},
   {"name": "American Express Card Number", "regex": "(\\b(?:3[47][0-9]{2}\\s?(?:[0-9]{4}\\s?){2}[0-9]{3})\\b)"},
   {"name": "BCGlobal Card Number", "regex": "(\\b(?:(?:6541|6556)[0-9]{12})\\b)"},
   {"name": "Carte Blanche Card Number", "regex": "(\\b(?:30[0-5][0-9]{11})\\b)"},

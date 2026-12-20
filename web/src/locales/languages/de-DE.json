@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Etwas ist schief gelaufen",
       "description": "Wir konnten diese Daten nicht laden. Es ist normalerweise vorübergehend — versuchen Sie es gleich noch einmal.",
+      "reloadPage": "Ein Teil dieser Seite konnte nicht heruntergeladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.",
       "action": "Erneut versuchen",
       "actionDesc": "Versuchen Sie erneut, die Daten zu laden"
     },
@@ -4460,7 +4461,8 @@
     "memberAllChanged": "{count} sind bereits Mitglieder von {org}. Alle {count} sind jetzt {role}.",
     "memberShowList": "Liste anzeigen",
     "notInvitedHeader": "{count} Benutzer wurde nicht eingeladen | {count} Benutzer wurden nicht eingeladen",
-    "notInvitedFreeOrgLimit": "Bereits in {limit} kostenlosen Organisation: {emails} | Bereits in {limit} kostenlosen Organisationen: {emails}",
+    "notInvitedFreeOrgLimit": "Einladung zu einer weiteren kostenlosen Organisation nicht möglich: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Eine Person kann Mitglied in bis zu {limit} kostenlosen Organisation sein, und Adressen, die sich nur durch ein +tag oder die Groß-/Kleinschreibung unterscheiden, zählen als eine Person. Bitten Sie die Person, eine kostenlose Organisation zu verlassen, oder laden Sie sie aus einer kostenpflichtigen Organisation ein. | Eine Person kann Mitglied in bis zu {limit} kostenlosen Organisationen sein, und Adressen, die sich nur durch ein +tag oder die Groß-/Kleinschreibung unterscheiden, zählen als eine Person. Bitten Sie die Person, eine kostenlose Organisation zu verlassen, oder laden Sie sie aus einer kostenpflichtigen Organisation ein.",
     "notInvitedDomain": "E-Mail-Domain nicht zulässig: {emails} | E-Mail-Domains nicht zulässig: {emails}",
     "notInvitedInvalid": "Keine gültige E-Mail-Adresse: {emails} | Keine gültigen E-Mail-Adressen: {emails}",
     "notInvitedOther": "Nicht eingeladen: {emails}",
@@ -8159,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Es kommen keine Traps an",
     "snmpTroubleTrapsA": "Legen Sie das Trap-Ziel des Geräts auf die IP des Collectors auf UDP 162 fest und lassen Sie diesen Port durch jede Firewall zu. Auf Docker oder Kubernetes kann NAT die Absender-IP umschreiben, sofern Sie nicht Host-Netzwerk oder `externalTrafficPolicy: Local` verwenden.",
     "snmpUninstallLabel": "SNMP-Collector entfernen",
-    "gnmiTagline": "Schnittstellenverkehr, Fehler, Verwerfungen und Status, gestreamt von Routern, Switches und Firewalls, die gNMI unterstützen, erfasst mit Telegraf.",
+    "gnmiTagline": "Schnittstellenverkehr, Fehler, Verwerfungen und Status, gestreamt von Routern, Switches und Firewalls, die gNMI unterstützen, versehen mit dem Hostnamen des Geräts und dem LLDP-Nachbarn jedes Ports, erfasst mit Telegraf.",
     "gnmiRuntime": "Linux, Docker oder Kubernetes",
     "gnmiDashboardBadge": "gNMI-Dashboard",
     "gnmiInstallTitle": "Den gNMI-Collector installieren",
@@ -8184,15 +8186,15 @@
     "gnmiK8sInstallNote": "Führen Sie den Befehl erneut aus, um die Geräteliste zu ändern; er erstellt die Konfiguration in einem temporären Verzeichnis und löscht sie, sobald das Secret sie enthält.",
     "gnmiManualHint": "Möchten Sie die Telegraf-Konfiguration lieber selbst schreiben? Verwenden Sie stattdessen die [manuelle Einrichtung](#manual).",
     "gnmiConfigTitle": "Telegraf-Konfiguration schreiben",
-    "gnmiConfigDesc": "Speichern Sie dies als `gnmi-telegraf.conf`. Listen Sie Ihre Geräte in `addresses` auf und setzen Sie `username` und `password`. Kommentieren Sie für eine private CA oder ein selbstsigniertes Zertifikat `tls_ca` oder `insecure_skip_verify` aus.",
-    "gnmiConfigNote": "Jedes Gerät in einem Block verwendet dieselben Anmeldedaten, daher fügen Sie einen Block pro Anmeldedaten-Satz hinzu. Behalten Sie den Status-Prozessor bei: Er wandelt die OpenConfig-Statusnamen in Zahlen um.",
+    "gnmiConfigDesc": "Speichern Sie dies als `gnmi-telegraf.conf`. Listen Sie in allen drei `[[inputs.gnmi]]`-Blöcken Ihre Geräte in `addresses` auf und setzen Sie `username` und `password`. Bei einer privaten CA oder einem selbstsignierten Zertifikat kommentieren Sie `tls_ca` oder `insecure_skip_verify` in jedem Block aus.",
+    "gnmiConfigNote": "Jedes Gerät in einem Block verwendet dieselben Anmeldedaten. Fügen Sie daher für jeden Satz Anmeldedaten die drei Blöcke erneut mit diesen Geräten hinzu. Behalten Sie beide Prozessoren bei: Der Starlark-Prozessor fügt den Hostnamen und die LLDP-Nachbar-Labels hinzu, und der Status-Prozessor wandelt die OpenConfig-Statusnamen in Zahlen um.",
     "gnmiRunTitle": "Telegraf ausführen",
     "gnmiRunDesc": "Starten Sie Telegraf mit der Konfiguration aus dem vorherigen Schritt.",
     "gnmiRunLinuxNote": "Dies ersetzt die gesamte `telegraf.conf`, einschließlich einer zuvor auf diese Weise eingerichteten Quelle; beim ersten Lauf wird das Original des Pakets als `telegraf.conf.orig` beibehalten. Um eine vorhandene Konfiguration zu behalten oder mehrere Quellen auf einem Host auszuführen, verwenden Sie das Skript, das einen separaten Dienst `openobserve-gnmi` ausführt.",
     "gnmiRunDockerNote": "Wenn Sie `tls_ca` festlegen, fügen Sie beiden `docker run`-Befehlen eine `-v`-Option hinzu, die die CA-Datei unter dem in der Konfiguration angegebenen Pfad einbindet.",
     "gnmiRunK8sNote": "Das Manifest führt einen Telegraf-Pod aus. Wenn Sie `tls_ca` festlegen, speichern Sie die CA als `ca.pem` neben `gnmi-telegraf.conf`; der Befehl fügt sie dem Secret hinzu, das das Manifest unter `/etc/openobserve-gnmi` einbindet.",
     "gnmiVerifyDesc": "Messwerte treffen innerhalb von ein bis zwei Minuten als `gnmi_interface_*`-Streams ein. Sobald sie eintreffen, fügen wir das Dashboard **gNMI-Geräte** Ihrem Standardordner hinzu.",
-    "gnmiVerifyNote": "Das Label `source` ist die Geräteadresse, wie Sie sie eingegeben haben, ohne den Port.",
+    "gnmiVerifyNote": "Das Label `source` ist die Geräteadresse, wie Sie sie eingegeben haben, ohne Port. Die Labels `hostname`, `chassis_id` und `neighbor_*` erscheinen, wenn das Gerät die OpenConfig-System- und LLDP-Modelle bereitstellt.",
     "pillGnmiTraffic": "Schnittstellen-Traffic",
     "pillGnmiErrors": "Fehler und Verwerfungen",
     "pillGnmiStatus": "Schnittstellenstatus",
@@ -8205,6 +8207,8 @@
     "gnmiTroubleAuthA": "Der Benutzername oder das Passwort ist falsch, oder dieser Benutzer darf gNMI nicht verwenden. Prüfen Sie beides auf dem Gerät.",
     "gnmiTroubleTlsQ": "Im Log steht \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "Das Gerät verwendet ein selbstsigniertes Zertifikat oder eines von einer privaten CA. Verwenden Sie die Option Selbstsigniertes Zertifikat oder die Option Gerätedatei, wobei `tls_ca` auf die CA-Datei gesetzt ist.",
+    "gnmiTroubleLabelsQ": "Metriken haben keine Hostnamen- oder LLDP-Nachbar-Labels",
+    "gnmiTroubleLabelsA": "Das Gerät stellt das OpenConfig-System- oder LLDP-Modell nicht bereit, was im Log als Fehler `[inputs.gnmi::system]` oder `[inputs.gnmi::lldp]` erscheint, oder der Port hat keinen LLDP-Nachbarn. Schnittstellenmetriken laufen in beiden Fällen weiter, und der Collector versucht ein abgelehntes Abonnement alle 5 Minuten erneut.",
     "gnmiUninstallLabel": "gNMI-Collector entfernen",
     "redfishTagline": "Temperaturen, Lüfterdrehzahlen, Stromverbrauch und Komponentenzustand von Server-Management-Controllern (BMCs), die Redfish unterstützen, erfasst mit Telegraf.",
     "redfishRuntime": "Linux, Docker oder Kubernetes",
@@ -14857,8 +14861,42 @@
         "reason": {
           "noService": "Kein Dienst",
           "notInGraph": "Dienst nicht im Service-Graph",
+          "notDrawn": "Aus der Karte weggelassen, um sie lesbar zu halten",
           "tabNoService": "Dieser Vorfall hat keinen Dienst und kann daher nicht im Service-Graph platziert werden.",
-          "tabNotInGraph": "Sein Dienst, {service}, ist in diesem Zeitfenster nicht im Service-Graph."
+          "tabNotInGraph": "Sein Dienst, {service}, ist in diesem Zeitfenster nicht im Service-Graph.",
+          "tabNotDrawn": "Die Karte hat weggelassen, worauf dieser Vorfall läuft, um sie lesbar zu halten."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Verwaltete Datenbank",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes-Knoten"
+          },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} weiterer fehlerhafter oder verankerter Pod wird nicht angezeigt | {count} weitere fehlerhafte oder verankerte Pods werden nicht angezeigt",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instanz",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Fehlerhaft",
+            "warning": "Warnung",
+            "ok": "Gesund",
+            "unknown": "Status unbekannt"
+          },
+          "suspect": "Verdächtig: nicht gesund, ohne eigenen Alarm",
+          "namedBy": "Benannt durch"
         },
         "nodeIncidents": "Vorfälle",
         "nodeIncidentsEmpty": "Keine Vorfälle für diesen Dienst im Zeitfenster.",
@@ -14867,6 +14905,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Unbenannter Vorfall",
         "more": "{count} weiterer Vorfall wird nicht angezeigt. | {count} weitere Vorfälle werden nicht angezeigt.",
+        "degraded": "Teile dieser Karte fehlen möglicherweise: Einige ihrer Daten konnten nicht gelesen oder wurden weggelassen.",
         "neighbourhoodMissing": "Abhängigkeiten ohne Datenverkehr in diesem Zeitfenster konnten nicht geladen werden und werden daher nicht angezeigt.",
         "relation": {
           "causedBy": "Wahrscheinlich verursacht durch",
@@ -20206,7 +20245,12 @@
         "rpc": "RPC",
         "agent": "Agenten",
         "tool": "Werkzeuge",
-        "model": "Modelle"
+        "model": "Modelle",
+        "host": "Hosts",
+        "managed_db": "Verwaltete Datenbanken",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes-Knoten"
       },
       "loading": "Lade Service-Graph...",
       "retry": "Wiederholen",
@@ -27953,7 +27997,8 @@
       "invalidJsonFormat": "Ungültiges JSON-Format",
       "invalidJsonFormatInTheUrl": "Ungültiges JSON-Format in der URL",
       "errorParsingJsonFromFile": "Fehler beim Parsen von JSON aus Datei {fileName}",
-      "noUrlToShare": "Keine URL zum Teilen"
+      "noUrlToShare": "Keine URL zum Teilen",
+      "authzUnavailable": "Der Berechtigungsdienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es in ein paar Sekunden erneut."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Ordner erfolgreich hinzugefügt",
@@ -28681,6 +28726,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Support-Sitzungen",
+    "navDesc": "Zeitlich begrenzter Root-Zugriff zur Fehlerbehebung, festgelegt von einer genehmigenden Person.",
+    "subtitle": "Zeitlich begrenzter Root-Zugriff zur Fehlerbehebung. Eine genehmigende Person legt die Stunden fest; alles wird unter Ihrer E-Mail-Adresse protokolliert.",
+    "actionFailed": "Die Anfrage konnte nicht abgeschlossen werden. Versuchen Sie es erneut.",
+    "request": {
+      "title": "Support-Sitzung anfordern",
+      "description": "Root-Zugriff in jeder Organisation, für die Stunden, die eine genehmigende Person festlegt (1 bis 8).",
+      "org": "Organisation",
+      "orgPlaceholder": "Organisation auswählen",
+      "orgHelp": "Wird mit der Anfrage protokolliert. Die Sitzung beginnt hier.",
+      "orgsFailed": "Organisationen konnten nicht geladen werden.",
+      "orgsRetry": "Erneut versuchen",
+      "orgRequired": "Wählen Sie eine Organisation aus.",
+      "reason": "Grund",
+      "reasonPlaceholder": "Was Sie tun müssen und warum, z. B. eine Ticketnummer und wie lange Sie es benötigen",
+      "reasonHelp": "Die genehmigende Person liest dies. Es wird außerdem in Ihrer Sitzungsleiste angezeigt.",
+      "reasonShort": "Geben Sie mindestens 10 Zeichen ein.",
+      "reasonLong": "Verwenden Sie höchstens 500 Zeichen.",
+      "footnote": "Niemand wird benachrichtigt. Informieren Sie nach dem Senden eine genehmigende Person.",
+      "send": "Anfrage senden",
+      "sent": "Anfrage gesendet. Niemand wird benachrichtigt, informieren Sie also eine genehmigende Person."
+    },
+    "open": {
+      "title": "Offene Anfragen",
+      "descEveryone": "Wartende, genehmigte und laufende Anfragen aller Personen.",
+      "descOwn": "Ihre wartenden, genehmigten und laufenden Anfragen.",
+      "emptyEveryone": "Keine wartenden oder laufenden Anfragen.",
+      "emptyOwn": "Keine offenen Anfragen. Senden Sie oben eine."
+    },
+    "closed": {
+      "title": "In den letzten 24 Stunden geschlossen",
+      "descEveryone": "Beendete und abgelaufene Anfragen aus dem Audit-Log.",
+      "descOwn": "Ihre beendeten und abgelaufenen Anfragen aus dem Audit-Log.",
+      "empty": "In den letzten 24 Stunden wurde nichts geschlossen.",
+      "loadFailed": "Geschlossene Anfragen konnten nicht geladen werden.",
+      "openAuditLog": "Audit-Log öffnen",
+      "ended": "Beendet",
+      "expired": "Abgelaufen",
+      "endedBy": "von {who}, {time}",
+      "endedByYou": "von Ihnen, {time}",
+      "notApproved": "nicht rechtzeitig genehmigt, {time}",
+      "neverStarted": "genehmigt, nie gestartet, {time}",
+      "lastActive": "zuletzt aktiv {time}",
+      "requestAgain": "Erneut anfordern"
+    },
+    "column": {
+      "requestedBy": "Angefordert von",
+      "organization": "Organisation",
+      "reason": "Grund",
+      "state": "Status",
+      "time": "Zeit",
+      "outcome": "Ergebnis"
+    },
+    "you": "Sie",
+    "state": {
+      "pending": "Warten auf Genehmigung",
+      "approved": "Genehmigt · {hours} h",
+      "active": "Aktiv"
+    },
+    "time": {
+      "pending": "Läuft ab {time}",
+      "pendingNote": "wenn nicht genehmigt",
+      "ends": "Endet {time}",
+      "notStarted": "· nicht gestartet",
+      "left": "· {left} übrig"
+    },
+    "duration": {
+      "hoursMinutes": "{h} Std. {m} Min.",
+      "minutes": "{m} Min.",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Genehmigen",
+    "end": "Beenden",
+    "start": "Sitzung starten",
+    "startDialog": {
+      "title": "Support-Sitzung starten",
+      "body": "Dieser Browser wechselt von Ihrer eigenen Anmeldung zu einer Root-Sitzung bis {time}. Sie landen in {org}. Wenn die Sitzung endet, melden Sie sich erneut an.",
+      "ends": "Endet",
+      "endsValue": "{time} · in {left}"
+    },
+    "approveDialog": {
+      "title": "Support-Sitzung genehmigen",
+      "sent": "Gesendet",
+      "sentValue": "{sent} · läuft ab {time}, wenn nicht genehmigt",
+      "hours": "Stunden",
+      "hoursOption": "{hours} Std.",
+      "custom": "Benutzerdefiniert",
+      "customHours": "Stunden",
+      "hoursUnit": "Stunden",
+      "help": "Die Zeit läuft ab der Genehmigung, auch wenn die Sitzung später beginnt.",
+      "helpEnds": "Endet um {time}. Die Zeit läuft ab der Genehmigung, auch wenn die Sitzung später beginnt.",
+      "hoursInvalid": "Geben Sie eine ganze Stundenzahl zwischen 1 und 8 ein.",
+      "note": "Die Sitzung hat Root-Zugriff in jeder Organisation. Sie kann erst nach ihrem Start vorzeitig beendet werden.",
+      "approved": "Für {hours} Stunde genehmigt. Endet um {time}. | Für {hours} Stunden genehmigt. Endet um {time}."
+    },
+    "endDialog": {
+      "title": "Support-Sitzung beenden",
+      "body": "{email} verliert den Root-Zugriff bei der nächsten Aktion. Eine Antwort, die bereits gestreamt wird, läuft noch zu Ende. Dies kann nicht rückgängig gemacht werden.",
+      "confirm": "Sitzung beenden",
+      "ended": "Die Sitzung von {email} wurde beendet."
+    },
+    "notice": {
+      "unavailable": "Support-Sitzungen sind nicht verfügbar",
+      "loadFailed": "Support-Sitzungen konnten nicht geladen werden",
+      "loadFailedText": "Laufende Sitzungen sind nicht betroffen.",
+      "signOut": "Abmelden",
+      "endSession": "Sitzung beenden",
+      "retry": "Erneut versuchen"
+    },
+    "strip": {
+      "rootAs": "Root als {email}",
+      "timeLeft": "{left} übrig",
+      "underFive": "5 Minuten übrig",
+      "endSession": "Sitzung beenden",
+      "details": "Support-Sitzung",
+      "actingAs": "Handelt als",
+      "actingAsValue": "Root, protokolliert als {email}",
+      "organization": "Organisation",
+      "reason": "Grund",
+      "ends": "Endet",
+      "endsValue": "{time} · {left} übrig",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Support-Sitzung beendet",
+      "endedShort": "Beendet",
+      "endedSub": "Melden Sie sich an, um weiterzuarbeiten",
+      "endTitle": "Support-Sitzung beenden",
+      "endBody": "Sie agieren nicht mehr als Root und werden abgemeldet. Um zurückzukehren, melden Sie sich an und senden Sie eine neue Anfrage."
+    },
+    "ended": {
+      "title": "Support-Sitzung beendet",
+      "body": "Ihre Support-Sitzung wurde beendet. Melden Sie sich an und senden Sie eine neue Anfrage.",
+      "signIn": "Anmelden"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Komplexität",
     "complexityDesc": "Was jedes neue Passwort enthalten muss.",
@@ -28796,6 +28976,7 @@
     "reportDetail": "Bericht",
     "sharedChat": "Geteilter Chat",
     "passwordPolicy": "Passwortrichtlinie",
+    "supportSessions": "Support-Sitzungen",
     "dashboardTvPlaylist": "TV-Playlist",
     "loginCallback": "Anmelde-Rückruf",
     "slackOAuthCallback": "Slack wird verbunden",

@@ -356,14 +356,24 @@ export interface AutoObserveIncidentList {
 
 const autoobserve = {
   coverage: (org: string, view: AutoObserveCoverageView) =>
-    http().get<AutoObserveCoverage>(`/api/v2/${org}/autoobserve/coverage`, { params: { view } }),
+    http().get<AutoObserveCoverage>(`/api/v2/${org}/autoobserve/coverage`, {
+      params: { view },
+      silentAuthzUnavailable: true,
+    }),
   suggestions: (org: string, params: AutoObserveSuggestionParams) =>
-    http().get<AutoObserveSuggestionList>(`/api/v2/${org}/autoobserve/suggestions`, { params }),
+    http().get<AutoObserveSuggestionList>(`/api/v2/${org}/autoobserve/suggestions`, {
+      params,
+      silentAuthzUnavailable: true,
+    }),
   incidents: (org: string, params: { limit: number; offset: number; incident_id?: string }) =>
-    http().get<AutoObserveIncidentList>(`/api/v2/${org}/autoobserve/incidents`, { params }),
+    http().get<AutoObserveIncidentList>(`/api/v2/${org}/autoobserve/incidents`, {
+      params,
+      silentAuthzUnavailable: true,
+    }),
   pagingSettings: (org: string) =>
     http().get<AutoObservePagingSettings>(`/api/v2/${org}/autoobserve/settings/paging`, {
       silentForbidden: true,
+      silentAuthzUnavailable: true,
     }),
   setPagingSettings: (org: string, body: { page_on_stop: boolean }) =>
     http().put<AutoObservePagingSettings>(`/api/v2/${org}/autoobserve/settings/paging`, body, {
