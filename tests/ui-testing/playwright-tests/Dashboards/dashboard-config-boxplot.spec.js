@@ -15,6 +15,7 @@ import {
 } from "./utils/configPanelHelpers.js";
 const testLogger = require("../utils/test-logger.js");
 const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
+const { isCloudEnvironment } = require("../utils/cloud-auth.js");
 
 // Feature: box plot panel type (PR #15925) — one box per category with min/quartiles/median/max,
 // and a Whiskers option (min to max, or 1.5 × IQR).
@@ -53,8 +54,8 @@ const RAW_VALUES_SQL = `SELECT ${VALUE_FIELD} AS "y_axis_1" FROM "e2e_automate" 
 const DRILLDOWN_HOST = "https://example.com";
 const DRILLDOWN_NAME = "Box Drilldown";
 
-// The panel reads a sliding window of a stream other runs also write to, so two reads of one summary can differ slightly.
-const SUMMARY_TOLERANCE = 0.01;
+// Only on Cloud do other runs keep writing to the panel's sliding window, so two reads of one summary can differ slightly.
+const SUMMARY_TOLERANCE = isCloudEnvironment() ? 0.01 : 0;
 const relativeGap = (actual, expected) => Math.abs(actual - expected) / Math.max(Math.abs(expected), 1);
 
 test.describe.configure({ mode: "parallel" });

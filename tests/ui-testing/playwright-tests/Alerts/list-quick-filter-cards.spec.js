@@ -5,7 +5,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 
-// Quick filter cards (#16553). Alerts count one folder; Pipelines and Public links count the shared org, so rows are searched down to the seed.
+// Pipelines and Public links count the whole shared org (#16553), so rows are searched down to the seed.
 test.describe.configure({ mode: 'parallel' });
 
 test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] }, () => {
@@ -92,7 +92,8 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     const seed = `e2e_qfc_pipes_${Date.now()}_${randomUUID().slice(0, 8)}`;
     created.pipelines = { pipelines: [], streams: [] };
     await pm.apiCleanup.seedPipelinesMix(seed, 2, 1, created.pipelines);
-    const [active1, active2, paused] = created.pipelines.pipelines.map((p) => p.name);
+    const [active1, active2] = created.pipelines.pipelines.filter((p) => p.enabled).map((p) => p.name);
+    const paused = created.pipelines.pipelines.find((p) => !p.enabled)?.name;
     const expected = await pm.apiCleanup.pipelineNamesByState();
     expect(expected.active, 'seeded enabled pipelines read back as active').toEqual(expect.arrayContaining([active1, active2]));
     expect(expected.paused, 'seeded disabled pipeline reads back as paused').toContain(paused);
@@ -129,8 +130,10 @@ test.describe('List quick filter cards', { tag: ['@quickFilterCards', '@all'] },
     await qfc.expectRows('pipelines', { count: 3, shown: [active1, active2, paused] });
 
     // A refetch after a create, then a pause made from the row; other shards also write here, so only own rows are exact.
-    await pm.apiCleanup.seedPipelinesMix(`${seed}_x`, 1, 0, created.pipelines);
-    const added = created.pipelines.pipelines[3].name;
+    const extraPrefix = `${seed}_x`;
+    await pm.apiCleanup.seedPipelinesMix(extraPrefix, 1, 0, created.pipelines);
+    const added = created.pipelines.pipelines.find((p) => p.enabled && p.name.startsWith(`${extraPrefix}_`))?.name;
+    expect(added, 'the extra seeded pipeline is registered as active').toBeDefined();
     await pm.pipelinesPage.refreshList();
     await qfc.expectRows('pipelines', { count: 4, shown: [active1, active2, paused, added] });
     await qfc.expectCardsMatch('pipelines', keys, apiCounts);

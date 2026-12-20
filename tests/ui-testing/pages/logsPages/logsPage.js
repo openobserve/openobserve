@@ -14662,7 +14662,8 @@ export class LogsPage {
         await firstRow.waitFor({ state: 'visible', timeout: 15000 });
         // The list draws only the rows near its scroll position, so in an org with many user streams the header starts undrawn.
         const found = await firstRow.evaluate(async (row) => {
-            const scroller = row.parentElement.parentElement;
+            const scroller = row.closest('[role="listbox"]');
+            if (!scroller) throw new Error('stream picker row has no role=listbox scroller');
             const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
             const headerSelector = '[data-test="log-search-index-list-select-stream-header"]';
             scroller.scrollTop = 0;

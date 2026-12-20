@@ -1,6 +1,7 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { isCloudEnvironment } = require('../../utils/cloud-auth.js');
 const {
   orgId, ingestPromCounter, createPromqlPanelDashboard, deleteDashboardQuietly, deleteStreamQuietly,
 } = require('../../utils/regression-seed-api.js');
@@ -43,7 +44,10 @@ test.describe('PromQL editor opened from a dashboard panel alert (ENT#834, ENT#8
     expect(sent).toBe(PROMQL);
     expect(response.url()).not.toContain('%5Bobject%20Object%5D');
     expect(response.status()).toBe(200);
+    // Cloud's proxy streams this body and Playwright cannot read it back, so there the dialog check below carries the signal.
+    if (!isCloudEnvironment()) expect(await response.text()).not.toContain('unexpected character');
     await dialog.expectEventsFound();
+    await dialog.expectNoParseError();
   });
 
   test('wheel scrolling inside the PromQL editor does not scroll endlessly (ENT#834)', {

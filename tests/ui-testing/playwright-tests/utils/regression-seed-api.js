@@ -10,7 +10,7 @@ const ingestionBase = () => (process.env.INGESTION_URL || process.env.ZO_BASE_UR
 const apiBase = () => process.env.ZO_BASE_URL_SC || process.env.ZO_BASE_URL;
 const orgId = () => getOrgIdentifier() || 'default';
 
-/** Authenticated fetch against `<ingestion base>/api<path>`; throws on a non-2xx and returns parsed JSON (or text). `ingest` keeps a write on the passcode header. */
+/** Throws on a non-2xx so a failed seed never reads as empty, and `ingest` writes keep the passcode header instead of the session. */
 async function apiFetch(method, path, body, { ingest = false } = {}) {
   const res = await (ingest ? fetch : sessionFetch)(`${ingest ? ingestBase(ingestionBase()) : ingestionBase()}/api${path}`, {
     method,

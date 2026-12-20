@@ -72,7 +72,7 @@ class APICleanup {
         return fetch(url, { ...options, compress: false, agent: selectAgent });
     }
 
-    /** True only for an object a test user owns; `namePatterns`, when given, narrow that set and never widen it. Alpha shards run as users 1-3 but only user 1 sweeps. */
+    /** Alpha shards run as users 1-3 but only user 1 sweeps, so any of their objects counts as test-owned, narrowed (never widened) by `namePatterns`. */
     _isTestOwned(owner, name, namePatterns = []) {
         const owners = [getUserEmail(), process.env.ZO_ROOT_USER_EMAIL, process.env.ALPHA1_USER_EMAIL, process.env.ALPHA1_USER_EMAIL_2, process.env.ALPHA1_USER_EMAIL_3]
             .filter(Boolean)

@@ -56,6 +56,11 @@ export class AlertPromqlEditorDialogPage {
     await expect(this.page.locator(this.dialogCard)).toContainText(/[1-9]\d* events found/, { timeout });
   }
 
+  /** Pre-fix the parser's "unexpected character" error showed in the dialog's status bar instead of results. */
+  async expectNoParseError() {
+    await expect(this.page.locator(this.dialogCard)).not.toContainText(/unexpected character/i);
+  }
+
   /** Editor height plus the summed scrollTop of its ancestors inside the dialog, each scrolled ancestor named in `scrollers`. */
   async measureEditor() {
     return this.editor().evaluate((el, rootSel) => {

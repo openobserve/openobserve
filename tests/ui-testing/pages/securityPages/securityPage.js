@@ -55,7 +55,8 @@ class SecurityPage {
 
   async expectSolution(label) {
     // Cloud marks Security with an Alpha badge inside the switcher button.
-    const expected = isCloudEnvironment() ? new RegExp(`^\\s*${label}\\s*(Alpha)?\\s*$`) : label;
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const expected = isCloudEnvironment() ? new RegExp(`^\\s*${escaped}\\s*(Alpha)?\\s*$`) : label;
     await expect(this.page.locator(this.switcher)).toHaveText(expected, { timeout: PAGE_TIMEOUT_MS });
   }
 
