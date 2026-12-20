@@ -676,14 +676,33 @@ describe("overlayView with cable links", () => {
     expect(links.map((l) => l.target)).toEqual(["host:srv-1"]);
   });
 
-  it("falls back to every node pair when a cable hop names no nodes", () => {
+  it("draws no arrow for a cable hop that names no nodes, not one per node pair", () => {
     const [hop] = cableLink().path;
     const view = cableLink({ path: [{ ...hop, client_node: undefined, server_node: undefined }] });
 
+    expect(overlayView(overlay({ incidents, links: [view] }), fabric, fabric).links).toEqual([]);
+  });
+
+  it("skips a cable hop with one end missing and draws the hops that name both", () => {
+    const [hop] = cableLink().path;
+    const view = cableLink({
+      path: [
+        { ...hop, client_node: "host:srv-1", server_node: undefined },
+        cableHop("host:srv-2", "net:leaf-3"),
+      ],
+    });
+
     const { links } = overlayView(overlay({ incidents, links: [view] }), fabric, fabric);
 
-    expect(new Set(links.map((l) => l.source))).toEqual(new Set(["net:leaf-3", ...spines]));
-    expect(links).toHaveLength(5 * 16);
+    expect(links).toEqual([{ source: "net:leaf-3", target: "host:srv-2", kind: "likely_cause" }]);
+  });
+
+  it("draws no arrow when a call hop rides beside a cable hop that names no nodes", () => {
+    const [hop] = cableLink().path;
+    const bare = { ...hop, client_node: undefined, server_node: undefined };
+    const view = cableLink({ path: [...link("ports", "hosts").path, bare] });
+
+    expect(overlayView(overlay({ incidents, links: [view] }), fabric, fabric).links).toEqual([]);
   });
 
   it("keeps drawing a call link between every node of the two incidents", () => {

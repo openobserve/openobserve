@@ -1676,7 +1676,6 @@ const ENTITY_COLUMNS: readonly (readonly string[])[] = [
 const columnKindOf = (e: { service_type?: string; entity?: { edge?: boolean } }) =>
   e.service_type === "net_device" ? (e.entity?.edge ? "net_edge" : "net_core") : e.service_type;
 
-// A kind no column names sits with the hosts.
 const HOST_COLUMN = ENTITY_COLUMNS.findIndex((kinds) => kinds.includes("host"));
 
 function entityColumnRanks(
@@ -2050,8 +2049,11 @@ export const convertServiceGraphToNetwork = (
     const cabled = edge.edge_kind === "cabled";
     const still = flow ? { cap: STILL_EDGE_CAP } : {};
     const color = cabled && edge.down > 0 ? borderColorFor("critical") : edgeColor;
+    // A cable inside one column would run straight through the devices between its ends.
+    const sameColumn = cabled && rank.has(edge.from) && rank.get(edge.from) === rank.get(edge.to);
     const skips =
-      !!edge.edge_kind && Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1;
+      !!edge.edge_kind &&
+      (sameColumn || Math.abs((rank.get(edge.to) ?? 0) - (rank.get(edge.from) ?? 0)) > 1);
     return {
       source: edge.from,
       target: edge.to,

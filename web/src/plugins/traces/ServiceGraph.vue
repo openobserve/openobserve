@@ -1468,7 +1468,6 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
-        // A cable says how many of its links are down; no other entity edge has anything to say.
         if (edge?.edge_kind === "cabled" && edge.cables != null) {
           resetToTextTooltip();
           tooltipEl.textContent = cableLinksText(t, edge.cables, edge.down ?? 0);

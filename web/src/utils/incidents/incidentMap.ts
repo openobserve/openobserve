@@ -355,7 +355,7 @@ export function incidentNodeIds(
   ];
 }
 
-/** The node pairs of a link's cable hops; empty when it has none, or none names both ends. */
+/** The node pairs of a link's cable hops, skipping a hop that names no two ends. */
 function cableEnds(link: IncidentLinkView): [string, string][] {
   return link.path.flatMap((hop) =>
     hop.kind === "cable" && hop.client_node && hop.server_node
@@ -363,6 +363,8 @@ function cableEnds(link: IncidentLinkView): [string, string][] {
       : [],
   );
 }
+
+const hasCableHop = (link: IncidentLinkView) => link.path.some((hop) => hop.kind === "cable");
 
 // Badges and arrows for the nodes left after filtering and collapsing: each boundary takes those
 // of every node folded into it, and a filtered-out node has none.
@@ -408,8 +410,8 @@ export function overlayView(
     else if (kind === "likely_cause") kept.kind = "likely_cause";
   };
   for (const link of overlay.links) {
-    const hops = cableEnds(link);
-    if (hops.length) {
+    if (hasCableHop(link)) {
+      const hops = cableEnds(link);
       // Each cable hop runs from the end the link's cause sits on to the end its effect sits on.
       const [cause, effect] = [link.from, link.to].map(
         (id) =>

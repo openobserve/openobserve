@@ -21,6 +21,7 @@ import {
   cableDownColor,
   cableLinksText,
   convertServiceGraphToNetwork,
+  INFRA_CURVENESS,
   INFRA_EDGE_WIDTH,
 } from "./convertTraceData";
 import { mapTopologyResponse } from "./serviceGraphTopology";
@@ -198,6 +199,26 @@ describe("a cable", () => {
     expect(down).not.toBe(up);
     expect(cableOf(CABLE({ down: 1 })).emphasis.lineStyle.color).toBe(down);
     expect(down).toBe("#f5222d");
+  });
+
+  it("bends a cable between two devices of one column, so it misses the ones between", () => {
+    const spine = (n: number) => ({ ...SPINE, id: `net:spine-${n}`, label: `spine-${n}` });
+    const cable = (from: string, to: string): InfraEdge => ({
+      from,
+      to,
+      kind: "cabled",
+      cables: 1,
+      down: 0,
+    });
+    const series = draw(
+      [spine(1), spine(2), spine(3), LEAF],
+      [cable("net:spine-1", "net:spine-3"), cable("net:leaf-3", "net:spine-2")],
+    );
+    const curveOf = (source: string, target: string) =>
+      series.links.find((l: any) => l.source === source && l.target === target).lineStyle.curveness;
+
+    expect(curveOf("net:spine-1", "net:spine-3")).toBe(INFRA_CURVENESS);
+    expect(curveOf("net:leaf-3", "net:spine-2")).toBe(0);
   });
 
   it("stays solid, arrowless and red on hover, and only while a cable is down", () => {
