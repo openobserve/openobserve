@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "顯示某一行周圍的記錄：執行查詢以返回結果",
     "autoRunStaleTooltip": "執行查詢以更新結果",
     "searchCancelledNotice": "搜尋已取消。",
+    "invalidQueryInLink": "此連結的查詢無法讀取，已略過。請向寄件者索取新連結。",
     "linePermalink": {
       "disabledFunction": "關閉函式以連結單一行",
       "disabledTimestampRewrite": "此查詢會重寫時間戳記",

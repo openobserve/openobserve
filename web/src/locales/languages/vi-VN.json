@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Đang hiển thị các bản ghi xung quanh một dòng: chạy truy vấn để quay lại kết quả",
     "autoRunStaleTooltip": "Chạy truy vấn để cập nhật kết quả",
     "searchCancelledNotice": "Đã hủy tìm kiếm.",
+    "invalidQueryInLink": "Không thể đọc truy vấn của liên kết này nên nó đã bị bỏ qua. Hãy yêu cầu người gửi cung cấp liên kết mới.",
     "linePermalink": {
       "disabledFunction": "Tắt hàm để liên kết một dòng",
       "disabledTimestampRewrite": "Truy vấn này ghi lại dấu thời gian",

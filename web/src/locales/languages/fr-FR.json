@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Affichage des enregistrements autour d'une ligne : lancez la requête pour revenir aux résultats",
     "autoRunStaleTooltip": "Lancez la requête pour mettre à jour les résultats",
     "searchCancelledNotice": "Recherche annulée.",
+    "invalidQueryInLink": "La requête de ce lien n'a pas pu être lue et a été ignorée. Demandez à l'expéditeur un nouveau lien.",
     "linePermalink": {
       "disabledFunction": "Désactivez la fonction pour lier une seule ligne",
       "disabledTimestampRewrite": "Cette requête réécrit l'horodatage",

@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Wyświetlanie rekordów wokół linii: uruchom zapytanie, aby wrócić do wyników",
     "autoRunStaleTooltip": "Uruchom zapytanie, aby zaktualizować wyniki",
     "searchCancelledNotice": "Wyszukiwanie anulowane.",
+    "invalidQueryInLink": "Nie udało się odczytać zapytania z tego linku, więc zostało pominięte. Poproś nadawcę o nowy link.",
     "linePermalink": {
       "disabledFunction": "Wyłącz funkcję, aby połączyć pojedynczą linię",
       "disabledTimestampRewrite": "To zapytanie przepisuje znacznik czasu",

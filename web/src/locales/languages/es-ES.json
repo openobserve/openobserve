@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "Mostrando registros alrededor de una línea: ejecuta la consulta para volver a los resultados",
     "autoRunStaleTooltip": "Ejecuta la consulta para actualizar los resultados",
     "searchCancelledNotice": "Búsqueda cancelada.",
+    "invalidQueryInLink": "No se pudo leer la consulta de este enlace y se omitió. Pide al remitente un enlace nuevo.",
     "linePermalink": {
       "disabledFunction": "Desactiva la función para enlazar una sola línea",
       "disabledTimestampRewrite": "Esta consulta reescribe la marca de tiempo",

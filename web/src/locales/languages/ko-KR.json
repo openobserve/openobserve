@@ -2024,6 +2024,7 @@
     "autoRunSearchAroundActive": "특정 라인 주변의 레코드를 표시 중입니다: 쿼리를 실행하여 결과로 돌아가세요",
     "autoRunStaleTooltip": "쿼리를 실행하여 결과를 업데이트하세요",
     "searchCancelledNotice": "검색이 취소되었습니다.",
+    "invalidQueryInLink": "이 링크의 쿼리를 읽을 수 없어 제외했습니다. 보낸 사람에게 새 링크를 요청하세요.",
     "linePermalink": {
       "disabledFunction": "단일 라인을 링크하려면 함수를 끄세요",
       "disabledTimestampRewrite": "이 쿼리는 타임스탬프를 재작성합니다",
