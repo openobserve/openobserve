@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Retires Workflows but keeps its data, so a node rolled back to an older build still finds it.
-//! A later release drops the tables; this one logs per org what that drop will take.
+//! Removes Workflows: its tables, the alert `workflows` columns, its folders, HTTP trigger secrets
+//! and coordinator keys. Logs per org what it removes.
 
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseTransaction, Statement, TransactionTrait};
 use sea_orm_migration::prelude::*;
@@ -29,6 +29,15 @@ const TABLES: [&str; 8] = [
     "workflow_drafts",
     "workflows",
 ];
+/// `(table, org column, rows to delete)`; folders go after the tables whose foreign keys name them.
+const ROWS: [(&str, &str, &str); 2] = [
+    ("llm_secrets", "org_id", "owner_kind = 'workflow_trigger'"),
+    ("folders", "org", "type = 4"),
+];
+/// First segment of every coordinator key Workflows wrote; the meta table stores it as `module`.
+const META_MODULES: &str = "'workflows', 'workflow_trigger', 'workflow_http_trigger', \
+     'workflow_hook_wake', 'workflow_hook_worker'";
+const ALERT_TABLES: [&str; 2] = ["alerts", "alert_composites"];
 /// Enabled alerts that reach nobody now that workflows no longer run.
 const WORKFLOW_ONLY_ALERTS: &str = "SELECT org, COUNT(*) AS n FROM alerts \
      WHERE enabled = TRUE AND creates_incident = FALSE \
@@ -42,14 +51,6 @@ const WORKFLOW_ONLY_COMPOSITES: &str = "SELECT org, COUNT(*) AS n FROM alert_com
      AND CAST(workflows AS TEXT) NOT IN ('[]', 'null') \
      AND CAST(destinations AS TEXT) IN ('[]', 'null') \
      GROUP BY org";
-/// SQLite cannot add a default to a column, so the column is rebuilt with one and its values
-/// copied.
-const SQLITE_COMPOSITE_DEFAULT: [&str; 4] = [
-    "ALTER TABLE alert_composites RENAME COLUMN workflows TO workflows_retired",
-    "ALTER TABLE alert_composites ADD COLUMN workflows json_text NOT NULL DEFAULT '[]'",
-    "UPDATE alert_composites SET workflows = workflows_retired",
-    "ALTER TABLE alert_composites DROP COLUMN workflows_retired",
-];
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -58,23 +59,40 @@ pub struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let txn = manager.get_connection().begin().await?;
-        let backend = txn.get_database_backend();
-        log_what_a_later_drop_takes(&txn).await?;
-        if has_column(&txn, "alert_composites", "workflows").await? {
-            // Inserts no longer name the column, and it was created NOT NULL without a default.
-            match backend {
-                DatabaseBackend::Postgres => {
-                    txn.execute_unprepared(
-                        "ALTER TABLE alert_composites ALTER COLUMN workflows SET DEFAULT '[]'",
-                    )
+        if !matches!(
+            txn.get_database_backend(),
+            DatabaseBackend::Postgres | DatabaseBackend::Sqlite
+        ) {
+            return Err(DbErr::Migration("unsupported meta store".into()));
+        }
+        log_alerts_left_without_target(&txn).await?;
+        for table in TABLES {
+            if is_table(&txn, table).await? {
+                log_rows(&txn, table, "org_id", "1 = 1").await?;
+                txn.execute_unprepared(&format!("DROP TABLE {table}"))
                     .await?;
-                }
-                DatabaseBackend::Sqlite => {
-                    for sql in SQLITE_COMPOSITE_DEFAULT {
-                        txn.execute_unprepared(sql).await?;
-                    }
-                }
-                _ => return Err(DbErr::Migration("unsupported meta store".into())),
+            }
+        }
+        for (table, org_column, filter) in ROWS {
+            if is_table(&txn, table).await? {
+                log_rows(&txn, table, org_column, filter).await?;
+                txn.execute_unprepared(&format!("DELETE FROM {table} WHERE {filter}"))
+                    .await?;
+            }
+        }
+        if is_table(&txn, "meta").await? {
+            let deleted = txn
+                .execute_unprepared(&format!(
+                    "DELETE FROM meta WHERE module IN ({META_MODULES})"
+                ))
+                .await?
+                .rows_affected();
+            log::info!("[MIGRATION] removed {deleted} Workflows coordinator keys");
+        }
+        for table in ALERT_TABLES {
+            if has_column(&txn, table, "workflows").await? {
+                txn.execute_unprepared(&format!("ALTER TABLE {table} DROP COLUMN workflows"))
+                    .await?;
             }
         }
         txn.commit().await
@@ -85,23 +103,11 @@ impl MigrationTrait for Migration {
     }
 }
 
-/// Per org: the rows each workflow table holds, and the alerts left with nobody to notify.
-async fn log_what_a_later_drop_takes(txn: &DatabaseTransaction) -> Result<(), DbErr> {
-    for table in TABLES {
-        if !is_table(txn, table).await? {
-            continue;
-        }
-        let sql = format!("SELECT org_id AS org, COUNT(*) AS n FROM {table} GROUP BY org_id");
-        for (org, n) in org_counts(txn, &sql).await? {
-            log::warn!(
-                "[MIGRATION] org {org}: {n} rows of retired {table} kept until a later release drops them"
-            );
-        }
-    }
-    for (table, sql) in [
-        ("alerts", WORKFLOW_ONLY_ALERTS),
-        ("alert_composites", WORKFLOW_ONLY_COMPOSITES),
-    ] {
+async fn log_alerts_left_without_target(txn: &DatabaseTransaction) -> Result<(), DbErr> {
+    for (table, sql) in ALERT_TABLES
+        .into_iter()
+        .zip([WORKFLOW_ONLY_ALERTS, WORKFLOW_ONLY_COMPOSITES])
+    {
         if !has_column(txn, table, "workflows").await? {
             continue;
         }
@@ -110,6 +116,21 @@ async fn log_what_a_later_drop_takes(txn: &DatabaseTransaction) -> Result<(), Db
                 "[MIGRATION] org {org}: {n} enabled {table} notified only through workflows and now notify nobody"
             );
         }
+    }
+    Ok(())
+}
+
+async fn log_rows(
+    txn: &DatabaseTransaction,
+    table: &str,
+    org_column: &str,
+    filter: &str,
+) -> Result<(), DbErr> {
+    let sql = format!(
+        "SELECT {org_column} AS org, COUNT(*) AS n FROM {table} WHERE {filter} GROUP BY {org_column}"
+    );
+    for (org, n) in org_counts(txn, &sql).await? {
+        log::info!("[MIGRATION] org {org}: removing {n} Workflows rows of {table}");
     }
     Ok(())
 }
@@ -158,11 +179,12 @@ async fn exists(txn: &DatabaseTransaction, sql: &str, values: &[&str]) -> Result
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{DatabaseConnection, Schema};
+    use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Schema};
 
     use super::*;
     use crate::table::{
-        entity::{alerts, folders},
+        alerts::tests::make_model,
+        entity::{alert_composites, alerts, folders},
         migration::{
             m20260720_000001_add_alert_workflows_col as alert_workflows,
             m20260720_000001_create_workflow_errors_table as errors,
@@ -170,8 +192,8 @@ mod tests {
             m20260720_000001_create_workflows_table as workflows,
             m20260728_000001_create_workflows_associations_table as associations,
             m20260804_000001_create_workflow_drafts_table as drafts,
-            m20260812_000001_create_composite_alerts as composites,
             m20260820_000003_create_llm_secrets as llm_secrets,
+            m20260910_000001_add_folder_id_to_workflows as workflow_folders,
             m20261026_000001_create_workflow_http_triggers as triggers,
             m20261026_000002_create_workflow_http_trigger_credentials as credentials,
             m20261026_000003_create_workflow_http_trigger_requests as requests,
@@ -179,22 +201,23 @@ mod tests {
         },
     };
 
-    /// The schema an upgrading node meets: every workflow table with a row, a workflow folder and
-    /// trigger secret, and a composite whose `workflows` column has no default.
+    /// The schema an upgrading node meets: every workflow table with a row, a workflow folder,
+    /// trigger secret and coordinator key, and alerts that still carry `workflows`.
     async fn seeded(db: &DatabaseConnection) {
         let backend = db.get_database_backend();
         let schema = Schema::new(backend);
         for stmt in [
             schema.create_table_from_entity(folders::Entity),
             schema.create_table_from_entity(alerts::Entity),
+            schema.create_table_from_entity(alert_composites::Entity),
         ] {
             db.execute(backend.build(&stmt)).await.unwrap();
         }
         let manager = SchemaManager::new(db);
         alert_workflows::Migration.up(&manager).await.unwrap();
-        composites::Migration.up(&manager).await.unwrap();
         llm_secrets::Migration.up(&manager).await.unwrap();
         workflows::Migration.up(&manager).await.unwrap();
+        workflow_folders::Migration.up(&manager).await.unwrap();
         errors::Migration.up(&manager).await.unwrap();
         run_data::Migration.up(&manager).await.unwrap();
         associations::Migration.up(&manager).await.unwrap();
@@ -203,18 +226,35 @@ mod tests {
         credentials::Migration.up(&manager).await.unwrap();
         requests::Migration.up(&manager).await.unwrap();
         for sql in [
-            "INSERT INTO folders (id, org, folder_id, name, type) \
-             VALUES ('wf', 'acme', 'default', 'default', 4)",
+            "ALTER TABLE alert_composites ADD COLUMN workflows TEXT NOT NULL DEFAULT '[]'",
+            "CREATE TABLE meta (id BIGINT PRIMARY KEY, module VARCHAR(100) NOT NULL, \
+             key1 VARCHAR(256) NOT NULL, key2 VARCHAR(256) NOT NULL, start_dt BIGINT NOT NULL, \
+             value TEXT NOT NULL)",
+            "INSERT INTO meta VALUES (1, 'workflows', 'acme', 'w1', 0, ''), \
+             (2, 'workflow_http_trigger', 't1', '', 0, ''), (3, 'workflow_trigger', '', '', 0, ''), \
+             (4, 'workflow_hook_wake', 'n1', '', 0, ''), \
+             (5, 'workflow_hook_worker', 'heartbeat', '', 0, ''), (6, 'pipeline', 'p1', '', 0, '')",
+            "INSERT INTO folders (id, org, folder_id, name, type) VALUES \
+             ('wf', 'acme', 'default', 'default', 4), ('af', 'acme', 'default', 'default', 1)",
             "INSERT INTO workflows (id, org_id, created_at, updated_at, created_by, enabled, name, \
-             description, nodes, edges) VALUES ('w1', 'acme', 1, 1, 'a@x.io', TRUE, 'w', '', '[]', '[]')",
+             description, nodes, edges, folder_id) \
+             VALUES ('w1', 'acme', 1, 1, 'a@x.io', TRUE, 'w', '', '[]', '[]', 'wf')",
             "INSERT INTO llm_secrets (id, secret_ref, org_id, owner_kind, owner_id, purpose, state, \
              ciphertext, created_at, updated_at) VALUES \
-             ('s1', 'r1', 'acme', 'workflow_trigger', 'c1', 'signing', 'current', 'c', 1, 1)",
-            "INSERT INTO alert_composites (id, org, folder_id, name, expression, destinations, \
-             workflows, enabled) VALUES ('old', 'acme', 'f', 'c', 'true', '[]', '[\"w1\"]', TRUE)",
+             ('s1', 'r1', 'acme', 'workflow_trigger', 'c1', 'signing', 'current', 'c', 1, 1), \
+             ('s2', 'r2', 'acme', 'task', 't1', 'auth', 'current', 'c', 1, 1)",
+            "INSERT INTO alert_composites (id, org, folder_id, name, expression, \
+             warning_counts_as_firing, stale_child_policy, destinations, enabled, silence_seconds, \
+             creates_incident, evaluation_generation, pending_period_sec, workflows) VALUES \
+             ('c1', 'acme', 'af', 'c', 'true', TRUE, 1, '[\"d\"]', TRUE, 60, FALSE, 3, 5, '[\"w1\"]')",
         ] {
             db.execute_unprepared(sql).await.unwrap();
         }
+        let alert = alerts::Model {
+            folder_id: "af".to_string(),
+            ..make_model("a1")
+        };
+        alerts::ActiveModel::from(alert).insert(db).await.unwrap();
     }
 
     async fn count(db: &DatabaseConnection, sql: &str) -> i64 {
@@ -226,20 +266,16 @@ mod tests {
             .unwrap()
     }
 
-    async fn composite_workflows(db: &DatabaseConnection, id: &str) -> String {
-        let sql = format!("SELECT CAST(workflows AS TEXT) FROM alert_composites WHERE id = '{id}'");
-        db.query_one(Statement::from_string(db.get_database_backend(), sql))
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get_by_index::<String>(0)
-            .unwrap()
-    }
-
     #[tokio::test]
-    async fn up_keeps_the_workflow_data_and_lets_composite_inserts_omit_the_column() {
+    async fn up_removes_workflows_and_keeps_every_other_alert_value() {
         for db in sqlite_and_postgres_for_test("retire_workflows").await {
             seeded(&db).await;
+            let alert = alerts::Entity::find_by_id("a1").one(&db).await.unwrap();
+            let composite = alert_composites::Entity::find_by_id("c1")
+                .one(&db)
+                .await
+                .unwrap();
+            assert!(alert.is_some() && composite.is_some());
             let manager = SchemaManager::new(&db);
             Migration.up(&manager).await.unwrap();
             Migration.up(&manager).await.unwrap();
@@ -247,30 +283,39 @@ mod tests {
 
             for table in TABLES {
                 assert!(
-                    manager.has_table(table).await.unwrap(),
+                    !manager.has_table(table).await.unwrap(),
                     "{table} {backend:?}"
                 );
             }
-            assert_eq!(count(&db, "SELECT COUNT(*) FROM workflows").await, 1);
+            for table in ALERT_TABLES {
+                assert!(
+                    !manager.has_column(table, "workflows").await.unwrap(),
+                    "{table} {backend:?}"
+                );
+            }
+            let left = |sql| count(&db, sql);
+            assert_eq!(left("SELECT COUNT(*) FROM folders WHERE type = 4").await, 0);
+            assert_eq!(left("SELECT COUNT(*) FROM folders").await, 1);
+            assert_eq!(left("SELECT COUNT(*) FROM llm_secrets").await, 1);
             assert_eq!(
-                count(&db, "SELECT COUNT(*) FROM folders WHERE type = 4").await,
+                left("SELECT COUNT(*) FROM llm_secrets WHERE id = 's2'").await,
                 1
             );
-            assert_eq!(count(&db, "SELECT COUNT(*) FROM llm_secrets").await, 1);
-            assert!(manager.has_column("alerts", "workflows").await.unwrap());
+            assert_eq!(left("SELECT COUNT(*) FROM meta").await, 1);
+            assert_eq!(left("SELECT COUNT(*) FROM meta WHERE id = 6").await, 1);
             assert_eq!(
-                composite_workflows(&db, "old").await.replace(' ', ""),
-                "[\"w1\"]",
+                alerts::Entity::find_by_id("a1").one(&db).await.unwrap(),
+                alert,
                 "{backend:?}"
             );
-
-            db.execute_unprepared(
-                "INSERT INTO alert_composites (id, org, folder_id, name, expression, destinations) \
-                 VALUES ('new', 'acme', 'f', 'c', 'true', '[]')",
-            )
-            .await
-            .unwrap();
-            assert_eq!(composite_workflows(&db, "new").await, "[]", "{backend:?}");
+            assert_eq!(
+                alert_composites::Entity::find_by_id("c1")
+                    .one(&db)
+                    .await
+                    .unwrap(),
+                composite,
+                "{backend:?}"
+            );
         }
     }
 }
