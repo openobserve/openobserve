@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Chaves de encriptação para campos sensíveis",
+      "notEnabledTitle": "As chaves de cifra não estão ativadas nesta instância",
+      "notEnabledDescription": "Peça a um administrador que ative as chaves de cifra nesta instância.",
       "delete": "Eliminar",
       "deleteCipherKeyTitle": "Eliminar Chave de Cifra",
       "deleteCipherKeyMessage": "Tem a certeza de que pretende eliminar a chave de cifra {name}?",

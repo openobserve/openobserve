@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Clés qui chiffrent et déchiffrent les valeurs de champs sensibles",
+      "notEnabledTitle": "Les clés de chiffrement ne sont pas activées sur cette instance",
+      "notEnabledDescription": "Demandez à un administrateur d'activer les clés de chiffrement sur cette instance.",
       "delete": "Supprimer",
       "deleteCipherKeyTitle": "Supprimer la clé de chiffrement",
       "deleteCipherKeyMessage": "Voulez-vous vraiment supprimer la clé de chiffrement {name} ?",

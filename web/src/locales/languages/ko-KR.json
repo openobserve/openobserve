@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "민감한 필드용 암호화 키",
+      "notEnabledTitle": "이 인스턴스에서는 암호화 키가 활성화되어 있지 않습니다",
+      "notEnabledDescription": "이 인스턴스의 암호화 키를 활성화하도록 관리자에게 요청하세요.",
       "delete": "삭제",
       "deleteCipherKeyTitle": "암호화 키 삭제",
       "deleteCipherKeyMessage": "{name} 암호화 키를 삭제하시겠습니까?",

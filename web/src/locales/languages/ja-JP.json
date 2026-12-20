@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "機密フィールドの暗号化キー",
+      "notEnabledTitle": "このインスタンスでは暗号化キーが有効になっていません",
+      "notEnabledDescription": "このインスタンスで暗号化キーを有効にするよう管理者に依頼してください。",
       "delete": "削除",
       "deleteCipherKeyTitle": "暗号化キーを削除",
       "deleteCipherKeyMessage": "{name} 暗号鍵を削除してもよろしいですか？",

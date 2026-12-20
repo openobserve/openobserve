@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Khóa mã hóa cho các trường nhạy cảm",
+      "notEnabledTitle": "Khóa mã hóa chưa được bật trên instance này",
+      "notEnabledDescription": "Hãy yêu cầu quản trị viên bật khóa mã hóa cho instance này.",
       "delete": "Xóa",
       "deleteCipherKeyTitle": "Xóa Khóa Mã hóa",
       "deleteCipherKeyMessage": "Bạn có chắc chắn muốn xóa khóa mã hóa {name} không?",

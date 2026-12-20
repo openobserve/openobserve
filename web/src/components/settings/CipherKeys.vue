@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           variant="primary"
           size="sm"
+          :disabled="notEnabled"
           :aria-label="
             cipherKeyDrafts.hasNew
               ? t('common.editorDraft.newDot', { label: t('cipherKey.add') })
@@ -98,6 +99,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
           <template #empty>
             <OEmptyState
+              v-if="notEnabled"
+              size="hero"
+              illustration="box"
+              :title="t('settings.cipherKeysPage.notEnabledTitle')"
+              :description="t('settings.cipherKeysPage.notEnabledDescription')"
+              data-test="cipher-keys-not-enabled"
+            />
+            <OEmptyState
+              v-else
               size="hero"
               preset="no-cipher-keys"
               :filtered="!!filterQuery"
@@ -186,7 +196,7 @@ import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
-import { forbiddenState } from "@/utils/featureGate";
+import { cipherKeysNotEnabled, forbiddenState } from "@/utils/featureGate";
 import { useListViewState } from "@/composables/useListViewState";
 
 export default defineComponent({
@@ -225,8 +235,10 @@ export default defineComponent({
     const fetching = cipherKeysList.isFetching;
     // Epoch ms of the last successful read — drives the button's "1m ago" label.
     const lastUpdatedAt = cipherKeysList.dataUpdatedAt;
+    const notEnabled = computed(() => cipherKeysNotEnabled(cipherKeysList.error.value));
     // A 403 lands in the query's error rather than a loader's catch, so derive the no-access state from it.
     const forbidden = computed(() => {
+      if (notEnabled.value) return false;
       const e: any = cipherKeysList.error.value;
       return forbiddenState(e) || e?.status === 403;
     });
@@ -329,11 +341,15 @@ export default defineComponent({
     watch(
       () => router.currentRoute.value.query?.action,
       (action) => {
-        if (action == "add" || action == "edit") {
+        if ((action == "add" || action == "edit") && !notEnabled.value) {
           showAddDialog.value = true;
         }
       },
     );
+
+    watch(notEnabled, (off) => {
+      if (off) showAddDialog.value = false;
+    });
 
     onMounted(() => {
       if (
@@ -345,14 +361,8 @@ export default defineComponent({
     });
 
     onUpdated(() => {
-      if (
-        router.currentRoute.value.query.action == "add" ||
-        router.currentRoute.value.query.action == "edit"
-      ) {
-        showAddDialog.value = true;
-      } else {
-        showAddDialog.value = false;
-      }
+      const action = router.currentRoute.value.query.action;
+      showAddDialog.value = (action == "add" || action == "edit") && !notEnabled.value;
     });
 
     const selectedKeyIds = computed(() => selectedKeys.value.map((k: any) => k.name));
@@ -607,6 +617,7 @@ export default defineComponent({
       fetching,
       lastUpdatedAt,
       forbidden,
+      notEnabled,
       tabledata,
       columns,
       rowActions,

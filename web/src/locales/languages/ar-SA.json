@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "مفاتيح تشفّر قيم الحقول الحساسة وتفك تشفيرها",
+      "notEnabledTitle": "مفاتيح التشفير غير مفعّلة على هذا المثيل",
+      "notEnabledDescription": "اطلب من مسؤول تفعيل مفاتيح التشفير لهذا المثيل.",
       "delete": "حذف",
       "deleteCipherKeyTitle": "حذف مفتاح التشفير",
       "deleteCipherKeyMessage": "هل أنت متأكد من أنك تريد حذف مفتاح التشفير {name}؟",

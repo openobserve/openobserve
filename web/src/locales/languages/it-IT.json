@@ -18452,6 +18452,8 @@
     },
     "cipherKeysPage": {
       "subtitle": "Chiavi che crittografano e decrittografano i valori dei campi sensibili",
+      "notEnabledTitle": "Le chiavi di cifratura non sono abilitate su questa istanza",
+      "notEnabledDescription": "Chiedi a un amministratore di abilitare le chiavi di cifratura per questa istanza.",
       "delete": "Elimina",
       "deleteCipherKeyTitle": "Elimina chiave crittografica",
       "deleteCipherKeyMessage": "Sei sicuro di voler eliminare la chiave di cifratura {name}?",

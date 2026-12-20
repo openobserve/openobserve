@@ -31,6 +31,7 @@ import {
 import { usePasswordReset } from "@/composables/usePasswordReset";
 import { isPasswordResetError } from "@/utils/passwordResetErrors";
 import { receiveLicenseDenial } from "@/services/licenseDenialReceiver";
+import { cipherKeysNotEnabled } from "@/utils/featureGate";
 import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
@@ -341,7 +342,8 @@ const http = ({ headers } = {} as any) => {
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
               !error.config?.silentForbidden &&
-              !isSecretRefusal(error.response?.data)
+              !isSecretRefusal(error.response?.data) &&
+              !cipherKeysNotEnabled(error)
             ) {
               recordRefusal(error);
             }
