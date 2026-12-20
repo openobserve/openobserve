@@ -2936,7 +2936,7 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(tabNames()[0]).toBe("serviceGraph");
     });
 
-    it("hides the Service map outside Enterprise and when Traces is license-locked", async () => {
+    it("hides the Service map outside Enterprise, and keeps it when Traces is license-locked", async () => {
       awsConfig.isEnterprise = "false";
       await mountIncident({ links } as never);
       expect(tabNames()).not.toContain("serviceGraph");
@@ -2948,7 +2948,7 @@ describe("IncidentDetailDrawer.vue", () => {
       awsConfig.isEnterprise = "true";
       store.state.zoConfig.features = { traces: "locked" };
       await mountIncident();
-      expect(tabNames()).not.toContain("serviceGraph");
+      expect(tabNames()).toContain("serviceGraph");
     });
   });
 

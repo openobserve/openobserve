@@ -1885,10 +1885,8 @@ export default defineComponent({
     // Metrics and Traces stay empty for a finding, so only incidents with alerts show them.
     const { openMap, mapBuilt } = useMapIncidentNav();
     const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
-    // The Service map reads the service graph, which is licensed with Traces.
-    const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
     const shownTabs = computed<IncidentTab[]>(() => {
-      const tabs = serviceMapShown.value
+      const tabs = mapBuilt
         ? tabOrder.value
         : tabOrder.value.filter((tab) => tab !== "serviceGraph");
       return isFinding.value

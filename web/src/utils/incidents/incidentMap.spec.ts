@@ -297,6 +297,63 @@ describe("linkEvidenceText", () => {
   });
 });
 
+describe("linkEvidenceText for cables", () => {
+  const cableLink = (evidence: IncidentLinkView["path"][number]["evidence"]): IncidentLinkView => ({
+    from: "a",
+    to: "b",
+    kind: "likely_cause",
+    updated_at: T0,
+    path: [
+      {
+        kind: "cable",
+        client: "leaf-3",
+        server: "spine-1",
+        client_node: "net:leaf-3",
+        server_node: "net:spine-1",
+        trace_stream: "",
+        metric_streams: ["gnmi_interface_oper_status"],
+        evidence,
+      },
+    ],
+  });
+  const since = T0 + 120 * US;
+
+  it("says the links between two devices are down, and since when", () => {
+    const view = cableLink([{ type: "ports_down", failed: 3, total: 4, since }]);
+
+    expect(linkEvidenceText(gt, view, "UTC")).toBe(
+      "Links between leaf-3 and spine-1 down since 08:02.",
+    );
+  });
+
+  it("says the server end is cut off from the network, and since when", () => {
+    const view = cableLink([{ type: "cut_off", failed: 4, total: 4, since }]);
+
+    expect(linkEvidenceText(gt, view, "UTC")).toBe("spine-1 cut off from the network since 08:02.");
+  });
+
+  it("reads a hop with no kind as a call, and keeps the errors sentence", () => {
+    const [hop] = link("a", "b").path;
+
+    expect(hop.kind).toBeUndefined();
+    expect(linkEvidenceText(gt, link("a", "b"), "UTC")).toBe(
+      "Calls from checkout to payments failing since 08:02.",
+    );
+  });
+
+  it("takes the first hop with evidence whichever its type", () => {
+    const view = {
+      ...link("a", "b"),
+      path: [
+        ...cableLink([{ type: "cut_off", failed: 4, total: 4, since }]).path,
+        ...link("a", "b").path,
+      ],
+    };
+
+    expect(linkEvidenceText(gt, view, "UTC")).toBe("spine-1 cut off from the network since 08:02.");
+  });
+});
+
 describe("aroundServices", () => {
   it("lists the incident's service, then its linked incidents', once each", () => {
     const related: RelatedIncident[] = [
@@ -543,6 +600,101 @@ describe("overlayView", () => {
     expect(links.map((l) => l.source).sort()).toEqual([
       "__group_database__a",
       "__group_database__b",
+    ]);
+  });
+});
+
+describe("overlayView with cable links", () => {
+  // Scenario B: leaf-3 loses its four uplinks; its incident sits on leaf-3 and the four spines.
+  const spines = ["net:spine-1", "net:spine-2", "net:spine-3", "net:spine-4"];
+  const servers = Array.from({ length: 16 }, (_, i) => `host:srv-${i + 1}`);
+  const fabric = {
+    nodes: [
+      node("net:leaf-3", "net_device"),
+      ...spines.map((id) => node(id, "net_device")),
+      ...servers.map((id) => node(id, "host")),
+    ],
+    edges: [],
+  };
+  const cableHop = (client_node: string, server_node: string) => ({
+    kind: "cable" as const,
+    client: client_node,
+    server: server_node,
+    client_node,
+    server_node,
+    trace_stream: "",
+    metric_streams: ["gnmi_interface_oper_status"],
+    evidence: [{ type: "cut_off" as const, failed: 4, total: 4, since: T0 }],
+  });
+  const incidents = [
+    incident("ports", undefined, { anchors: ["net:leaf-3", ...spines] }),
+    incident("hosts", undefined, { anchors: servers }),
+  ];
+  const cableLink = (over: Partial<IncidentLinkView> = {}): IncidentLinkView => ({
+    from: "ports",
+    to: "hosts",
+    kind: "likely_cause",
+    updated_at: T0,
+    path: servers.map((id) => cableHop(id, "net:leaf-3")),
+    ...over,
+  });
+
+  it("draws arrows from leaf-3 to its servers, and none from the spines", () => {
+    const { links } = overlayView(overlay({ incidents, links: [cableLink()] }), fabric, fabric);
+
+    expect(links).toHaveLength(16);
+    expect(new Set(links.map((l) => l.source))).toEqual(new Set(["net:leaf-3"]));
+    expect(links.map((l) => l.target).sort()).toEqual([...servers].sort());
+    expect(links.every((l) => l.kind === "likely_cause")).toBe(true);
+  });
+
+  it("runs the arrow cause to effect whichever end the hop calls the client", () => {
+    const view = cableLink({ path: [cableHop("net:leaf-3", "host:srv-1")] });
+
+    const { links } = overlayView(overlay({ incidents, links: [view] }), fabric, fabric);
+
+    expect(links).toEqual([{ source: "net:leaf-3", target: "host:srv-1", kind: "likely_cause" }]);
+  });
+
+  it("draws only the cable hops of a path that also holds call hops", () => {
+    const calls = link("ports", "hosts").path;
+    const view = cableLink({ path: [...calls, cableHop("host:srv-1", "net:leaf-3")] });
+
+    const { links } = overlayView(overlay({ incidents, links: [view] }), fabric, fabric);
+
+    expect(links).toEqual([{ source: "net:leaf-3", target: "host:srv-1", kind: "likely_cause" }]);
+  });
+
+  it("leaves out a hop whose end the filter removed", () => {
+    const shown = { nodes: fabric.nodes.filter((n) => n.id !== "host:srv-2"), edges: [] };
+    const view = cableLink({
+      path: [cableHop("host:srv-1", "net:leaf-3"), cableHop("host:srv-2", "net:leaf-3")],
+    });
+
+    const { links } = overlayView(overlay({ incidents, links: [view] }), shown, fabric);
+
+    expect(links.map((l) => l.target)).toEqual(["host:srv-1"]);
+  });
+
+  it("falls back to every node pair when a cable hop names no nodes", () => {
+    const [hop] = cableLink().path;
+    const view = cableLink({ path: [{ ...hop, client_node: undefined, server_node: undefined }] });
+
+    const { links } = overlayView(overlay({ incidents, links: [view] }), fabric, fabric);
+
+    expect(new Set(links.map((l) => l.source))).toEqual(new Set(["net:leaf-3", ...spines]));
+    expect(links).toHaveLength(5 * 16);
+  });
+
+  it("keeps drawing a call link between every node of the two incidents", () => {
+    const svc = { nodes: [node("web"), node("svc")], edges: [edge("web", "svc")] };
+    const o = overlay({
+      incidents: [incident("a", "web"), incident("b", "svc")],
+      links: [link("a", "b")],
+    });
+
+    expect(overlayView(o, svc, svc).links).toEqual([
+      { source: "web", target: "svc", kind: "likely_cause" },
     ]);
   });
 });

@@ -36,18 +36,22 @@ export interface MapIncident {
 /** Likely cause runs from → to as cause → effect; possibly related has no direction. */
 export type IncidentLinkKind = "likely_cause" | "possibly_related";
 
-export type LinkEvidence = {
-  type: "errors";
-  failed: number;
-  total: number;
-  ratio: number;
-  since: number;
-};
+/** `ports_down` and `cut_off` come from cable hops, which carry no `ratio`. */
+export type LinkEvidence =
+  | { type: "errors"; failed: number; total: number; ratio: number; since: number }
+  | { type: "ports_down" | "cut_off"; failed: number; total: number; since: number };
 
 export interface LinkPathHop {
+  /** `call` when the response lacks it. */
+  kind?: "call" | "cable";
   client: string;
   server: string;
   trace_stream: string;
+  /** Metric streams a cable hop read; empty or absent on a call hop. */
+  metric_streams?: string[];
+  /** Node ids of a cable hop's two ends, which the map draws. */
+  client_node?: string;
+  server_node?: string;
   agent_env?: string;
   evidence: LinkEvidence[];
 }
@@ -67,12 +71,12 @@ export interface NotOnGraphIncident {
   reason: NotOnGraphReason;
 }
 
-export type InfraKind = "host" | "managed_db" | "pod" | "workload" | "k8s_node";
+export type InfraKind = "host" | "managed_db" | "pod" | "workload" | "k8s_node" | "net_device";
 
 export type InfraState = "failing" | "warning" | "ok" | "unknown";
 
-/** `flow` is undirected: UDP flows have no direction. */
-export type InfraEdgeKind = "runs_on" | "served_by" | "member" | "flow";
+/** `flow` and `cabled` are undirected: UDP flows have no direction, and nor has a cable. */
+export type InfraEdgeKind = "runs_on" | "served_by" | "member" | "flow" | "cabled";
 
 export interface InfraNode {
   id: string;
@@ -91,7 +95,12 @@ export interface InfraNode {
   suspect: boolean;
   /** Machine strings such as `waiting:CrashLoopBackOff` or `host:inactive`. */
   reasons: string[];
-  /** Workloads: unhealthy or anchored pods the cap left out. */
+  /** Network devices: the LLDP chassis id and the address the collector reads it by. */
+  chassis_id?: string;
+  address?: string;
+  /** Network devices: whether a server hangs off it, which sets its column. */
+  edge?: boolean;
+  /** Workloads: unhealthy or anchored pods the cap left out; devices: neighbours or hosts. */
   more?: number;
 }
 
@@ -99,6 +108,9 @@ export interface InfraEdge {
   from: string;
   to: string;
   kind: InfraEdgeKind;
+  /** Cabled only: the ports between the two ends, and how many were down. */
+  cables?: number;
+  down?: number;
 }
 
 export interface InfraOverlay {
@@ -260,7 +272,7 @@ export function linkEvidenceText(
       server: raw(hop.server),
       time: raw(formatClockTime(Math.floor(evidence.since / 1000), timeZone)),
     };
-    return t("alerts.incidents.map.evidence.errors", params);
+    return t(`alerts.incidents.map.evidence.${evidence.type}`, params);
   }
   return null;
 }
@@ -343,6 +355,15 @@ export function incidentNodeIds(
   ];
 }
 
+/** The node pairs of a link's cable hops; empty when it has none, or none names both ends. */
+function cableEnds(link: IncidentLinkView): [string, string][] {
+  return link.path.flatMap((hop) =>
+    hop.kind === "cable" && hop.client_node && hop.server_node
+      ? [[hop.client_node, hop.server_node] as [string, string]]
+      : [],
+  );
+}
+
 // Badges and arrows for the nodes left after filtering and collapsing: each boundary takes those
 // of every node folded into it, and a filtered-out node has none.
 export function overlayView(
@@ -361,6 +382,7 @@ export function overlayView(
   const visibleFor = (nodeId: string): string[] =>
     shownIds.has(nodeId) ? [nodeId] : (boundariesOf.get(nodeId) ?? []);
   const nodeForService = serviceNodeIds(full);
+  const incidentById = new Map(overlay.incidents.map((i) => [i.id, i]));
   const incidentNodes = new Map<string, string[]>();
   const severities = new Map<string, IncidentSeverity[]>();
   for (const incident of overlay.incidents) {
@@ -378,15 +400,33 @@ export function overlayView(
   }
   // One arrow per directed endpoint pair; the incident detail still lists every link.
   const drawn = new Map<string, DrawnIncidentLink>();
+  const draw = (source: string, target: string, kind: IncidentLinkKind) => {
+    if (source === target) return;
+    const key = JSON.stringify([source, target]);
+    const kept = drawn.get(key);
+    if (!kept) drawn.set(key, { source, target, kind });
+    else if (kind === "likely_cause") kept.kind = "likely_cause";
+  };
   for (const link of overlay.links) {
-    for (const source of incidentNodes.get(link.from) ?? []) {
-      for (const target of incidentNodes.get(link.to) ?? []) {
-        if (source === target) continue;
-        const key = JSON.stringify([source, target]);
-        const kept = drawn.get(key);
-        if (!kept) drawn.set(key, { source, target, kind: link.kind });
-        else if (link.kind === "likely_cause") kept.kind = "likely_cause";
+    const hops = cableEnds(link);
+    if (hops.length) {
+      // Each cable hop runs from the end the link's cause sits on to the end its effect sits on.
+      const [cause, effect] = [link.from, link.to].map(
+        (id) =>
+          new Set(
+            incidentById.has(id) ? incidentNodeIds(incidentById.get(id)!, nodeForService) : [],
+          ),
+      );
+      for (const [client, server] of hops) {
+        const [source, target] =
+          cause.has(client) || effect.has(server) ? [client, server] : [server, client];
+        for (const s of visibleFor(source))
+          for (const t of visibleFor(target)) draw(s, t, link.kind);
       }
+      continue;
+    }
+    for (const source of incidentNodes.get(link.from) ?? []) {
+      for (const target of incidentNodes.get(link.to) ?? []) draw(source, target, link.kind);
     }
   }
   const links = [...drawn.values()];

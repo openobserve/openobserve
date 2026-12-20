@@ -307,6 +307,7 @@ import serviceGraphService from "@/services/service_graph";
 import ChartRenderer from "@/components/dashboards/panels/ChartRenderer.vue";
 import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
+  cableLinksText,
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
   restingEdgeOpacity,
@@ -860,6 +861,12 @@ export default defineComponent({
               key: "managed_db",
               label: t("traces.serviceGraph.kind.managed_db"),
               count: kindCounts.value.managed_db,
+              toggleable: true,
+            },
+            {
+              key: "net_device",
+              label: t("traces.serviceGraph.kind.net_device"),
+              count: kindCounts.value.net_device,
               toggleable: true,
             },
           ]
@@ -1459,6 +1466,13 @@ export default defineComponent({
               )
             : undefined;
         const edge = drawnEdge ?? findIncomingEdgeForNode(childName, parentName, edges);
+        // A cable says how many of its links are down; no other entity edge has anything to say.
+        if (edge?.edge_kind === "cabled" && edge.cables != null) {
+          resetToTextTooltip();
+          tooltipEl.textContent = cableLinksText(t, edge.cables, edge.down ?? 0);
+          positionTooltip(mouseX, mouseY);
+          return;
+        }
         // An entity edge carries no calls, so it has no numbers to show.
         if (!edge || edge.edge_kind) {
           tooltipEl.style.display = "none";
