@@ -213,6 +213,7 @@ async fn run_migrations(client: &DatabaseConnection) -> Result<(), anyhow::Error
     migration::forget_draft_migrations(client).await?;
     migration::forget_renamed_migrations(client).await?;
     migration::forget_renamed_ai_migrations(client).await?;
+    migration::forget_renamed_token_migrations(client).await?;
     check_migration_history(client).await?;
     // This is a hack to fix the failing alerts migration
     // For postgres, we need to run the migration that populates the alerts table first.
