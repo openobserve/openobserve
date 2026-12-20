@@ -913,16 +913,11 @@ pub fn convert_json_to_record_batch(
     }
 
     let records_len = data.len();
-    let num_fields = schema.fields().len();
-
-    // Pre-allocate builders for all fields in schema
-    let mut builders: Vec<Box<dyn ArrayBuilder>> = schema
+    let mut builders = schema
         .fields()
         .iter()
-        .map(|f| make_builder(f.data_type(), records_len))
-        .collect();
-
-    // Create field name to index mapping (amortize lookup cost)
+        .map(|f| (f.data_type(), make_builder(f.data_type(), records_len), 0))
+        .collect::<Vec<_>>();
     let field_indices: HashMap<&str, usize> = schema
         .fields()
         .iter()
@@ -930,41 +925,34 @@ pub fn convert_json_to_record_batch(
         .map(|(idx, f)| (f.name().as_str(), idx))
         .collect();
 
-    // Cache data types for faster access
-    let data_types: Vec<&DataType> = schema.fields().iter().map(|f| f.data_type()).collect();
-
-    // Single-pass traversal with bitmap for present fields
-    for record in data.iter() {
-        let obj = match record.as_object() {
-            Some(obj) => obj,
-            None => {
-                return Err(ArrowError::SchemaError("Expected JSON object".to_string()));
-            }
-        };
-
-        // Use bitmap to track present fields (more efficient than HashSet)
-        let mut field_present = vec![false; num_fields];
-
-        // Process all fields present in this record
-        for (key, value) in obj.iter() {
-            if let Some(&idx) = field_indices.get(key.as_str()) {
-                field_present[idx] = true;
-                append_value_optimized(&mut builders[idx], data_types[idx], value)?;
-            }
-        }
-
-        // Append null for missing fields (using bitmap check)
-        for (idx, &is_present) in field_present.iter().enumerate() {
-            if !is_present {
-                append_null_optimized(&mut builders[idx], data_types[idx]);
+    for (row, record) in data.iter().enumerate() {
+        let obj = record
+            .as_object()
+            .ok_or_else(|| ArrowError::SchemaError("Expected JSON object".to_string()))?;
+        for (key, value) in obj {
+            // Explicit nulls and omitted keys belong to the same run before the next value.
+            if !value.is_null()
+                && let Some(&idx) = field_indices.get(key.as_str())
+            {
+                let (data_type, builder, filled) = &mut builders[idx];
+                // Each JSON object has unique keys, so this column cannot be ahead of the row.
+                if *filled != row {
+                    append_nulls(builder.as_mut(), data_type, row - *filled);
+                }
+                append_value_optimized(builder, data_type, value)?;
+                *filled = row + 1;
             }
         }
     }
 
-    // Build final RecordBatch
-    let cols: Vec<ArrayRef> = builders
+    let cols = builders
         .into_iter()
-        .map(|mut builder| builder.finish())
+        .map(|(data_type, mut builder, filled)| {
+            if filled != records_len {
+                append_nulls(builder.as_mut(), data_type, records_len - filled);
+            }
+            builder.finish()
+        })
         .collect();
 
     RecordBatch::try_new(schema.clone(), cols)
@@ -978,11 +966,6 @@ fn append_value_optimized(
     value: &serde_json::Value,
 ) -> Result<(), ArrowError> {
     use serde_json::Value;
-
-    if value.is_null() {
-        append_null_optimized(builder, data_type);
-        return Ok(());
-    }
 
     match data_type {
         DataType::Utf8 => {
@@ -1166,72 +1149,72 @@ fn append_value_optimized(
     }
 }
 
-/// Fast null append
-#[inline(always)]
-fn append_null_optimized(builder: &mut Box<dyn ArrayBuilder>, data_type: &DataType) {
+fn append_nulls(builder: &mut dyn ArrayBuilder, data_type: &DataType, count: usize) {
     match data_type {
         DataType::Utf8 => {
             builder
                 .as_any_mut()
                 .downcast_mut::<StringBuilder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Utf8View => {
-            builder
+            let builder = builder
                 .as_any_mut()
                 .downcast_mut::<StringViewBuilder>()
-                .unwrap()
-                .append_null();
+                .unwrap();
+            for _ in 0..count {
+                builder.append_null();
+            }
         }
         DataType::LargeUtf8 => {
             builder
                 .as_any_mut()
                 .downcast_mut::<LargeStringBuilder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Int64 => {
             builder
                 .as_any_mut()
                 .downcast_mut::<Int64Builder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::UInt64 => {
             builder
                 .as_any_mut()
                 .downcast_mut::<UInt64Builder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Float64 => {
             builder
                 .as_any_mut()
                 .downcast_mut::<Float64Builder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Boolean => {
             builder
                 .as_any_mut()
                 .downcast_mut::<BooleanBuilder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Binary => {
             builder
                 .as_any_mut()
                 .downcast_mut::<BinaryBuilder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         DataType::Null => {
             builder
                 .as_any_mut()
                 .downcast_mut::<NullBuilder>()
                 .unwrap()
-                .append_null();
+                .append_nulls(count);
         }
         _ => {}
     }
@@ -2435,6 +2418,62 @@ mod test {
             .downcast_ref::<StringArray>()
             .unwrap();
         assert_eq!(col.value(0), "18446744073709551615");
+    }
+
+    #[test]
+    fn sparse_conversion_matches_arrow_take_for_every_five_row_pattern() {
+        use serde_json::json;
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("text", DataType::Utf8, true),
+            Field::new("view", DataType::Utf8View, true),
+            Field::new("long", DataType::LargeUtf8, true),
+            Field::new("int", DataType::Int64, true),
+            Field::new("uint", DataType::UInt64, true),
+            Field::new("double", DataType::Float64, true),
+            Field::new("bool", DataType::Boolean, true),
+            Field::new("bytes", DataType::Binary, true),
+            Field::new("null", DataType::Null, true),
+        ]));
+        let present = Arc::new(json!({
+            "text": "x", "view": "longer than twelve bytes", "long": "z",
+            "int": -3, "uint": u64::MAX, "double": 1.25, "bool": true, "bytes": "ff", "null": null,
+        }));
+        let source = convert_json_to_record_batch(&schema, std::slice::from_ref(&present)).unwrap();
+        let mut explicit = json!({});
+        for field in schema.fields() {
+            explicit[field.name()] = serde_json::Value::Null;
+        }
+        let variants = [Arc::new(json!({"unknown": 7})), Arc::new(explicit), present];
+        for pattern in 0..3_usize.pow(5) {
+            let states = (0..5).map(|i| pattern / 3_usize.pow(i) % 3);
+            let rows = states
+                .clone()
+                .map(|state| variants[state].clone())
+                .collect::<Vec<_>>();
+            let indices = UInt64Array::from_iter(states.map(|state| (state == 2).then_some(0)));
+            let actual = convert_json_to_record_batch(&schema, &rows).unwrap();
+            assert_eq!(actual.schema(), schema);
+            for (col, original) in actual.columns().iter().zip(source.columns()) {
+                let expected = take(original.as_ref(), &indices, None).unwrap();
+                assert_eq!(col, &expected, "pattern {pattern}");
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_conversion_rejects_missing_required_fields() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new(TIMESTAMP_COL_NAME, DataType::Int64, false),
+            Field::new("attr", DataType::Utf8, true),
+        ]));
+        let valid = Arc::new(serde_json::json!({"_timestamp": 1}));
+        let mut rows = vec![valid; 130];
+        rows[64] = Arc::new(serde_json::json!({"attr": "no timestamp"}));
+        assert!(matches!(
+            convert_json_to_record_batch(&schema, &rows),
+            Err(ArrowError::InvalidArgumentError(_))
+        ));
     }
 
     #[test]
