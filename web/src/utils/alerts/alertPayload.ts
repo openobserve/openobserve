@@ -109,7 +109,8 @@ export interface SaveAlertContext {
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
-  /** The AutoResolves picked in Destinations: a plan fixed before the alert save, written after it. */
+  /** The alert's AutoResolve links: `reaching` is what runs on firing; the link plan is fixed
+   *  before the alert save and written after it. */
   autoResolvePicks?: {
     reaching: readonly string[];
     prepare: (

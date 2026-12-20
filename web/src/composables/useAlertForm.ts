@@ -941,7 +941,7 @@ export function useAlertForm(
     createsIncident: formData.value?.creates_incident === true,
     isRealTime: formData.value?.is_real_time ?? "false",
   }));
-  /** The alert's targets with the AutoResolves picked in Destinations, which count as one. */
+  /** The alert's targets plus the AutoResolves that run when it fires, which count as a target. */
   const withAutoResolves = <T extends object>(alert: T) => ({
     ...alert,
     autoresolves: autoResolvePicks.reaching,

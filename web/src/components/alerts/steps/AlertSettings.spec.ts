@@ -688,12 +688,12 @@ describe("AlertSettings — Notify on recovery with nowhere to send", () => {
 // A picked AutoResolve is somewhere a firing goes, but it gets no recovery message.
 describe("AlertSettings — an AutoResolve as the only target", () => {
   const SWITCH = '[data-test="alert-notify-on-recovery-toggle-btn"]';
-  const mountWithPick = (selected: string[]) => {
+  const mountWithPick = (selected: string[], reaching = selected) => {
     const picks = {
       shown: true,
       options: [{ label: "Restart payments pods", value: "s1" }],
       selected,
-      reaching: selected,
+      reaching,
       pick: vi.fn(),
     };
     const host = mount(
@@ -735,6 +735,13 @@ describe("AlertSettings — an AutoResolve as the only target", () => {
     expect(host.find('[data-test="alert-settings-destinations-note"]').exists()).toBe(false);
     expect(host.find('[data-test="alert-settings-destinations-status"]').text()).toBe(
       t("alerts.alertSettings.sendsToStatus", { targets: "Restart payments pods" }),
+    );
+  });
+
+  it("says the alert notifies nobody when its only AutoResolve is paused", () => {
+    const { host } = mountWithPick(["s1"], []);
+    expect(host.find('[data-test="alert-settings-destinations-note"]').text()).toContain(
+      NO_DESTINATION_NOTE,
     );
   });
 
