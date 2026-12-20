@@ -27,7 +27,7 @@ use crate::datafusion::physical_plan::streaming_aggs_exec::files::get_record_bat
 
 pub(crate) struct CachedFileStream {
     id: String,
-    cached_files: Vec<Arc<String>>,
+    cached_files: Vec<String>,
     schema: SchemaRef,
     current_file_index: usize,
     current_batches: Vec<RecordBatch>,
@@ -36,7 +36,7 @@ pub(crate) struct CachedFileStream {
 }
 
 impl CachedFileStream {
-    pub(crate) fn new(id: String, cached_files: Vec<Arc<String>>, schema: SchemaRef) -> Self {
+    pub(crate) fn new(id: String, cached_files: Vec<String>, schema: SchemaRef) -> Self {
         Self {
             id,
             cached_files,
@@ -144,10 +144,7 @@ mod tests {
             false,
         )]));
 
-        let cached_files = vec![
-            Arc::new("file1.arrow".to_string()),
-            Arc::new("file2.arrow".to_string()),
-        ];
+        let cached_files = vec!["file1.arrow".to_string(), "file2.arrow".to_string()];
 
         let stream = CachedFileStream::new(
             "test_cached_stream".to_string(),

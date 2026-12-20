@@ -45,7 +45,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="investigate ? 'auto-investigate-main' : 'assistant-home-main'"
       >
         <AssistantHomeHero
-          :keypath="investigate ? 'autoInvestigate.tagline' : undefined"
+          :keypath="tagline"
+          :product="investigating && !investigate ? t('brand.autoInvestigate') : undefined"
+          :reserve="taglineReserve"
           :class="['mx-auto w-full', entering && RISE.greeting]"
         >
           <AgentHomeGreeting :investigate="investigate" />
@@ -60,16 +62,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           ref="launcher"
           :fixed-agent="investigate ? 'sre' : undefined"
-          :ask-placeholder="investigate ? t('autoInvestigate.placeholder') : undefined"
+          :ask-placeholder="investigating ? t('autoInvestigate.placeholder') : undefined"
           :class="HOME_COLUMN_CLASS"
         />
         <AgentHomeNoDataNote v-if="noData" :org="org" :class="HOME_COLUMN_CLASS" />
-        <AssistantCapabilityCards
-          v-if="state === 'ai' && !offReason"
-          :cards="investigate || launcher?.agent === 'sre' ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
-          :class="HOME_COLUMN_CLASS"
-          @select="(prompt, agent) => launcher?.fill(prompt, agent)"
-        />
+        <!-- Both card sets share one cell, so switching agents keeps the taller set's height and nothing moves -->
+        <div v-if="state === 'ai' && !offReason" :class="[HOME_COLUMN_CLASS, 'grid']">
+          <AssistantCapabilityCards
+            :cards="investigating ? INVESTIGATE_CARDS : homeCards"
+            class="col-start-1 row-start-1"
+            @select="selectCard"
+          />
+          <AssistantCapabilityCards
+            v-if="!investigate"
+            :cards="investigating ? homeCards : INVESTIGATE_CARDS"
+            class="invisible col-start-1 row-start-1"
+            aria-hidden="true"
+            inert
+            data-test="assistant-capability-cards-reserve"
+          />
+        </div>
         <StarterPackCatalogGate v-if="packsShown && !investigate" :org="org">
           <StarterPackOffer
             :key="org"
@@ -77,13 +89,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="roomy"
             :class="HOME_COLUMN_CLASS"
             @ask="(prompt, chip) => launcher?.fill(prompt, undefined, [chip])"
+            @digest="(text) => (packDigest = text)"
           />
         </StarterPackCatalogGate>
         <AssistantNewChatBelow
           v-if="state === 'ai' && !investigate"
           :class="[HOME_COLUMN_CLASS, 'pt-2']"
           @ask="(prompt) => launcher?.send(prompt)"
-          @open-chat="openChat"
         />
       </div>
     </div>
@@ -100,20 +112,21 @@ import {
   onMounted,
   ref,
 } from "vue";
-import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
 import AssistantCapabilityCards from "@/components/ai-assistant/welcome/AssistantCapabilityCards.vue";
 import AssistantHomeHero from "@/components/ai-assistant/welcome/AssistantHomeHero.vue";
 import AssistantLauncher from "@/components/ai-assistant/welcome/AssistantLauncher.vue";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
+import { packDigestChip, packQuestion } from "@/components/ai-assistant/welcome/starterWelcome";
 import {
   CAPABILITY_CARDS,
   INVESTIGATE_CARDS,
+  STARTER_PACK_CARD,
+  type CapabilityCard,
 } from "@/components/ai-assistant/welcome/welcomeContent";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
-import type { Sid } from "@/composables/assistant";
-import { homeQueryFrom } from "@/composables/assistant/pure";
+import type { AgentId } from "@/composables/assistant";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { useI18nTyped } from "@/types/i18n";
 
@@ -157,6 +170,13 @@ const StarterPackOffer = defineAsyncComponent(
   () => import("@/components/starterPacks/StarterPackOffer.vue"),
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
+// An org new enough to be offered packs has no alerts or incidents yet, so the packs take that card's place.
+const packDigest = ref<string | null>(null);
+const homeCards = computed(() =>
+  packDigest.value === null
+    ? CAPABILITY_CARDS
+    : [STARTER_PACK_CARD, ...CAPABILITY_CARDS.filter(({ id }) => id !== "incident")],
+);
 
 // Past chats stay readable without credits or chat access; no agent, Open Source or a loading gate draws no rail.
 const railShown = computed(
@@ -177,17 +197,30 @@ const entering = ref(true);
 onDeactivated(() => (entering.value = false));
 
 const launcher = ref<InstanceType<typeof AssistantLauncher> | null>(null);
+// Picking the SRE agent in the pill switches Home's tagline, hint and cards; the greeting stays Home's.
+const investigating = computed(() => props.investigate || launcher.value?.agent === "sre");
+// Home keeps its tagline's shape with the agent's name and job swapped, so the hero does not reflow on a pick.
+const tagline = computed(() => {
+  if (props.investigate) return "autoInvestigate.tagline";
+  return investigating.value ? "autoInvestigate.homeTagline" : undefined;
+});
+const taglineReserve = computed(() => {
+  if (props.investigate) return undefined;
+  return investigating.value
+    ? { keypath: "assistant.welcome.tagline" }
+    : { keypath: "autoInvestigate.homeTagline", product: t("brand.autoInvestigate") };
+});
+
+// The starter card asks what "Ask which fit best" asks, with the same digest chip.
+function selectCard(prompt: string, agent: AgentId | undefined, id: CapabilityCard["id"]): void {
+  if (id === STARTER_PACK_CARD.id && packDigest.value !== null) {
+    launcher.value?.fill(packQuestion(), undefined, [packDigestChip(packDigest.value, t)]);
+    return;
+  }
+  launcher.value?.fill(prompt, agent);
+}
 
 function focusAsk(): void {
   void nextTick(() => launcher.value?.focusAsk?.());
-}
-
-const route = useRoute();
-const router = useRouter();
-
-function openChat(sid: Sid): void {
-  void router
-    .push({ name: "assistant", params: { chatId: sid }, query: homeQueryFrom(route) })
-    .catch(() => undefined);
 }
 </script>

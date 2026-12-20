@@ -109,7 +109,8 @@ test.describe("Search Patterns Feature", { tag: ['@enterprise', '@searchPatterns
             let ingestResponse;
             for (let attempt = 1; attempt <= 3; attempt++) {
                 ingestResponse = await ingestCustomData(page, PATTERNS_STREAM, freshData);
-                if (ingestResponse.status === 200) break;
+                // ingestCustomData already rode out 429/503; resending a 5xx could double the rows.
+                if (ingestResponse.status === 200 || ingestResponse.status === 429 || ingestResponse.status >= 500) break;
                 const msg = JSON.stringify(ingestResponse.data || {});
                 testLogger.warn(`Pattern data ingestion attempt ${attempt} returned ${ingestResponse.status}`, { data: msg.slice(0, 160) });
                 if (attempt < 3) await page.waitForTimeout(3000);
@@ -417,12 +418,16 @@ test.describe("Search Patterns Feature", { tag: ['@enterprise', '@searchPatterns
 
         // Use a short time range that's likely to have no patterns
         await pm.logsPage.selectStream(PATTERNS_STREAM);
+        await pm.logsPage.waitForPickedStreamSettled(PATTERNS_STREAM);
 
         // Switch off quick mode (required for patterns)
         await pm.logsPage.clickQuickModeToggle();
 
         await pm.logsPage.setTimeToPast30Seconds();
-        await pm.logsPage.clickRefreshButton();
+        await pm.logsPage.verifyTimeSetTo30Seconds();
+        await pm.logsPage.waitForPickedStreamSettled(PATTERNS_STREAM);
+        // Patterns toggled before the 30s search lands run on the old scope and show as stale.
+        await pm.logsPage.runQueryAndWaitForSearchEnd(PATTERNS_STREAM);
 
         await pm.logsPage.clickPatternsToggle();
 

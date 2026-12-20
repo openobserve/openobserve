@@ -135,7 +135,7 @@ pub async fn create_incident(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !openobserve_core::auth::check_permissions(
+        let answer = openobserve_core::auth::try_check_permissions(
             &org,
             &org,
             &user.user_id,
@@ -146,9 +146,11 @@ pub async fn create_incident(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
         if request.title.trim().is_empty()
             || request.service.trim().is_empty()
@@ -168,7 +170,14 @@ pub async fn create_incident(
         {
             Ok((id, created)) => {
                 use axum::response::IntoResponse;
-                (
+                let change = config::meta::audit::AuditChange {
+                    action: (!created).then_some(config::meta::audit::ChangeAction::Update),
+                    ..config::meta::audit::AuditChange::created(
+                        config::meta::audit::ObjectType::Incident,
+                        &id,
+                    )
+                };
+                let response = (
                     if created {
                         axum::http::StatusCode::CREATED
                     } else {
@@ -176,7 +185,8 @@ pub async fn create_incident(
                     },
                     Json(serde_json::json!({"incident_id":id,"created":created})),
                 )
-                    .into_response()
+                    .into_response();
+                change.attach(response)
             }
             Err(error) => MetaHttpResponse::internal_error(error),
         }
@@ -254,7 +264,11 @@ pub async fn list_incidents(
     tag = "Incidents",
     operation_id = "GetIncident",
     summary = "Get incident details",
-    description = "Retrieves detailed information about a specific incident including all correlated alerts.",
+    description = "Retrieves detailed information about a specific incident including all correlated alerts. \
+                   `links` lists this incident's links to other incidents, keeping those whose trace \
+                   streams the viewer can read. \
+                   It is omitted when the viewer may not list incidents, when their readable trace streams \
+                   cannot be resolved, or when the links cannot be read.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -280,7 +294,7 @@ pub async fn get_incident(
     )
     .await
     {
-        Ok(Some(incident)) => {
+        Ok(Some(mut incident)) => {
             let touches_siem = incident
                 .alerts
                 .iter()
@@ -291,10 +305,54 @@ pub async fn get_incident(
             {
                 return resp;
             }
+            incident.links =
+                match linked_incidents(&org_id, &user_email.user_id, &incident_id).await {
+                    Ok(links) => links,
+                    Err(resp) => return resp,
+                };
             MetaHttpResponse::json(incident)
         }
         Ok(None) => MetaHttpResponse::not_found("Incident not found"),
-        Err(e) => MetaHttpResponse::internal_error(e),
+        Err(e) => match openobserve_core::authz::unavailable::list_unavailable(&e) {
+            Some(outage) => openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            ),
+            None => MetaHttpResponse::internal_error(e),
+        },
+    }
+}
+
+/// The incident's links, for a viewer who may list incidents and only those whose trace
+/// streams they can read; none when they may not, and 503 when OpenFGA cannot answer.
+#[cfg(feature = "enterprise")]
+async fn linked_incidents(
+    org_id: &str,
+    user_id: &str,
+    incident_id: &str,
+) -> Result<Option<Vec<config::meta::alerts::incident_links::DetailLink>>, Response> {
+    use openobserve_core::{
+        alerts::incident_links::detail_links,
+        authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
+        traces::service_graph::api,
+    };
+
+    let outage = |e| unavailable_response(SITE_PERMISSION_CHECK, e);
+    if !security::try_incidents_allowed(org_id, user_id, "LIST")
+        .await
+        .map_err(outage)?
+    {
+        return Ok(None);
+    }
+    let readable = api::viewer_trace_streams(org_id, user_id)
+        .await
+        .map_err(outage)?;
+    match detail_links(org_id, incident_id, readable.as_deref()).await {
+        Ok(links) => Ok(Some(links)),
+        Err(e) => {
+            log::warn!("[INCIDENTS] links of {incident_id} unreadable: {e}");
+            Ok(None)
+        }
     }
 }
 
@@ -435,7 +493,12 @@ pub async fn update_incident(
             {
                 return crate::request::alerts::ack::error_response(e);
             }
-            match openobserve_core::alerts::incidents::update_status(
+            let change = config::meta::audit::AuditChange::acted(
+                config::meta::audit::ObjectType::Incident,
+                &incident_id,
+                status_action(status),
+            );
+            let response = match openobserve_core::alerts::incidents::update_status(
                 &org_id,
                 &incident_id,
                 status.as_str(),
@@ -468,8 +531,20 @@ pub async fn update_incident(
                         MetaHttpResponse::internal_error(e)
                     }
                 }
-            }
+            };
+            change.attach(response)
         }
+    }
+}
+
+/// The change a status update makes: a resolve, an ack, or a reopen as an update.
+#[cfg(feature = "enterprise")]
+fn status_action(status: IncidentStatus) -> config::meta::audit::ChangeAction {
+    use config::meta::audit::ChangeAction;
+    match status {
+        IncidentStatus::Resolved => ChangeAction::Resolve,
+        IncidentStatus::Acknowledged => ChangeAction::Ack,
+        IncidentStatus::Open => ChangeAction::Update,
     }
 }
 
@@ -576,7 +651,7 @@ pub struct UpdateSeverityResponse {
 }
 
 /// Response for a started RCA analysis (202)
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct RcaStartedResponse {
     pub message: String,
     /// The started run
@@ -585,7 +660,7 @@ pub struct RcaStartedResponse {
 
 /// Response for a resumed RCA run (202)
 #[cfg(feature = "enterprise")]
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct RcaResumedResponse {
     pub message: String,
     /// The new run
@@ -599,7 +674,7 @@ pub struct RcaResumedResponse {
 }
 
 /// Response for cancelling an in-flight RCA analysis
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct CancelRcaResponse {
     /// The cancelled run
     pub run_id: String,
@@ -627,17 +702,15 @@ pub struct ListRcaRunsQuery {
 }
 
 /// Query parameters for reading an analysis run's investigation thread
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Deserialize)]
 pub struct RcaThreadQuery {
     /// The `state_version` of the caller's copy; an equal version returns `not_modified`
     #[serde(default)]
-    #[param(nullable)]
     pub known_version: Option<String>,
 }
 
 /// Query parameters for RCA trigger
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct TriggerRcaQuery {
     /// Include the previous report; default false keeps the new investigation fresh.
     #[serde(default)]
@@ -645,37 +718,6 @@ pub struct TriggerRcaQuery {
 }
 
 #[cfg(feature = "enterprise")]
-/// TriggerIncidentRca
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "TriggerIncidentRca",
-    summary = "Trigger RCA analysis for an incident",
-    description = "Starts a root cause analysis run for an incident and returns 202 with the run id as soon as the run exists; its investigation turn is launched in the background. A launch that fails (too many analyses running, agent unreachable) ends the run as `failed` with its error code. Follow the run through the run list and its thread. An optional JSON body `{guidance}` (1 to 2000 characters) is given to the agent with the first prompt; other fields are refused.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        TriggerRcaQuery,
-    ),
-    request_body(content = TriggerRcaBody, description = "Optional guidance for the new run", content_type = "application/json"),
-    responses(
-        (status = 202, description = "Analysis started", content_type = "application/json", body = RcaStartedResponse),
-        (status = 400, description = "RCA not enabled, no RCA agent is configured (`error_code: agent_not_configured`), an analysis is already in progress, an invalid body (`error_code: invalid_body`, also for unknown fields) or invalid guidance (`error_code: invalid_guidance`)", content_type = "application/json", body = ()),
-        (status = 402, description = "AI credits exhausted", content_type = "application/json", body = ()),
-        (status = 403, description = "AI Assistant is not included in the license (`code: 40001`, `error_detail: ai_assistant`)", content_type = "application/json", body = Object),
-        (status = 412, description = "Paid usage requires organization consent", content_type = "application/json", body = ()),
-        (status = 404, description = "Not found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-        (status = 503, description = "Billing state unavailable", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn trigger_incident_rca(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -991,30 +1033,6 @@ async fn end_ack_after_resolve(
 }
 
 #[cfg(feature = "enterprise")]
-/// CancelIncidentRca
-#[utoipa::path(
-    delete,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "CancelIncidentRca",
-    summary = "Cancel the in-flight RCA analysis for an incident",
-    description = "Cancels the running root cause analysis: the run ends `cancelled`, its investigation turn is stopped, and the in-flight guard is released so a new analysis can be started immediately.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-    ),
-    responses(
-        (status = 200, description = "Analysis cancelled", content_type = "application/json", body = CancelRcaResponse),
-        (status = 400, description = "Analysis is not running", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn cancel_incident_rca(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1121,31 +1139,6 @@ pub async fn list_incident_rca_runs(
 }
 
 #[cfg(feature = "enterprise")]
-/// GetIncidentRcaRun
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaRun",
-    summary = "Get one analysis run of an incident",
-    description = "Returns one analysis run of the incident, including its report and error.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    responses(
-        (status = 200, description = "Analysis run", content_type = "application/json", body = config::meta::alerts::rca_runs::RcaRun),
-        (status = 404, description = "Run not found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_run(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1177,34 +1170,6 @@ pub async fn get_incident_rca_run(
 }
 
 #[cfg(feature = "enterprise")]
-/// GetIncidentRcaThread
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaThread",
-    summary = "Get the investigation thread of an analysis run",
-    description = "Returns the steps, notes and tool calls of one analysis run of the incident. Pass the last `state_version` as `known_version` to get `not_modified` when nothing changed. Tool input and output show only when the org setting `ai_rca_thread_tool_output` is on.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-        RcaThreadQuery,
-    ),
-    responses(
-        (status = 200, description = "Investigation thread, or `{not_modified: true, state_version}`", content_type = "application/json", body = openobserve_core::ai_chat::rca_thread::RcaThread),
-        (status = 404, description = "Run not found", content_type = "application/json", body = ()),
-        (status = 410, description = "The run's transcript expired (`error_code: transcript_expired`)", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = ()),
-        (status = 503, description = "The transcript could not be read in full (`error_code: history_unavailable`)", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_thread(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1252,7 +1217,7 @@ pub async fn get_incident_rca_thread(
 }
 
 /// Optional body of `POST …/rca`: guidance for the new run. Unknown fields are refused.
-#[derive(Debug, Default, Deserialize, ToSchema)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerRcaBody {
     /// What the responder wants this analysis to look at; 1 to 2000 characters.
@@ -1261,7 +1226,7 @@ pub struct TriggerRcaBody {
 }
 
 /// Derive author from authentication and reject unknown body fields.
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SteerRequestBody {
     /// The message; ignored for `hypothesis_action`, where the server writes the text.
@@ -1343,36 +1308,6 @@ fn steer_error_response(
 }
 
 #[cfg(feature = "enterprise")]
-/// SteerIncidentRcaRun
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steer",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "SteerIncidentRcaRun",
-    summary = "Send a message to a live analysis run",
-    description = "Saves a responder message for the incident's live analysis run and hands it to the agent, which reads it after its current step. A `hypothesis_action` asks the agent to disprove, reopen or test one hypothesis first; the server writes its text. The author is the authenticated user. A 201 can carry a `rejected` record: it was saved but not sent.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    request_body(content = SteerRequestBody, description = "The message", content_type = "application/json"),
-    responses(
-        (status = 201, description = "Message saved; `{steer, run_state}`", content_type = "application/json", body = openobserve_core::alerts::rca_steering::SteerOutcome),
-        (status = 400, description = "Invalid body (`error_code`: `invalid_body`, `invalid_text`, `invalid_kind`, `invalid_action`, `unknown_hypothesis`)", content_type = "application/json", body = Object),
-        (status = 403, description = "The user cannot run an analysis on this incident", content_type = "application/json", body = Object),
-        (status = 404, description = "Unknown incident or run", content_type = "application/json", body = Object),
-        (status = 409, description = "`error_code`: `run_not_steerable`, `run_closing` or `duplicate_action`", content_type = "application/json", body = Object),
-        (status = 429, description = "`error_code: rate_limited` with `retry_after_secs`", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn steer_incident_rca_run(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1403,9 +1338,22 @@ pub async fn steer_incident_rca_run(
     };
 
     // OpenFGA middleware and RCA feature flags both gate writes.
-    if !crate::request::ai::chat::can_run_incident_rca(&org_id, &user_email.user_id, &incident_id)
-        .await
+    let can_run = match crate::request::ai::chat::try_can_run_incident_rca(
+        &org_id,
+        &user_email.user_id,
+        &incident_id,
+    )
+    .await
     {
+        Ok(can_run) => can_run,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
+    if !can_run {
         return match infra::table::alert_incidents::get(&org_id, &incident_id).await {
             Ok(None) => MetaHttpResponse::not_found("Incident not found"),
             Err(e) => MetaHttpResponse::internal_error(e),
@@ -1441,31 +1389,6 @@ pub async fn steer_incident_rca_run(
 }
 
 #[cfg(feature = "enterprise")]
-/// GetIncidentRcaSteering
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steering",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaSteering",
-    summary = "Get the responder messages and the open question of an analysis run",
-    description = "Returns the run's responder messages with their delivery state (queued, delivered, read, applied, declined, not read, rejected), the question the agent is waiting on, if any, and whether the caller can send a message now.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    responses(
-        (status = 200, description = "Steering state", content_type = "application/json", body = openobserve_core::alerts::rca_steering::SteeringView),
-        (status = 404, description = "Run not found", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_steering(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1477,9 +1400,21 @@ pub async fn get_incident_rca_steering(
         return resp;
     }
 
-    let can_steer =
-        crate::request::ai::chat::can_run_incident_rca(&org_id, &user_email.user_id, &incident_id)
-            .await;
+    let can_steer = match crate::request::ai::chat::try_can_run_incident_rca(
+        &org_id,
+        &user_email.user_id,
+        &incident_id,
+    )
+    .await
+    {
+        Ok(can_steer) => can_steer,
+        Err(err) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                err,
+            );
+        }
+    };
     match rca_steering::steering_view(&org_id, &incident_id, &run_id, can_steer).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(e) => steer_error_response(&e, "Failed to read the steering messages"),
@@ -1506,38 +1441,6 @@ async fn incident_run(
 }
 
 #[cfg(feature = "enterprise")]
-/// ResumeIncidentRcaRun
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/resume",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "ResumeIncidentRcaRun",
-    summary = "Resume a failed or cancelled analysis run",
-    description = "Starts a new analysis run that keeps the finished steps of the incident's latest run, when that run failed or was cancelled, and redoes the step it stopped in. Returns 202 with the new run id as soon as the run exists; its investigation turn is launched in the background, and a launch that fails ends the run as `failed` with its error code. The body is empty.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID of the failed or cancelled run"),
-    ),
-    responses(
-        (status = 202, description = "Resumed run started", content_type = "application/json", body = RcaResumedResponse),
-        (status = 400, description = "RCA not enabled, or no RCA agent is configured (`error_code: agent_not_configured`)", content_type = "application/json", body = ()),
-        (status = 402, description = "AI credits exhausted", content_type = "application/json", body = ()),
-        (status = 403, description = "AI Assistant is not included in the license (`code: 40001`, `error_detail: ai_assistant`)", content_type = "application/json", body = Object),
-        (status = 404, description = "Unknown incident or run", content_type = "application/json", body = Object),
-        (status = 409, description = "`error_code`: `not_resumable`, `nothing_to_resume` or `run_in_flight`", content_type = "application/json", body = Object),
-        (status = 410, description = "`error_code: transcript_expired`: the earlier run's transcript is gone", content_type = "application/json", body = Object),
-        (status = 412, description = "Paid usage requires organization consent", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-        (status = 503, description = "Billing state unavailable, or the earlier run's transcript could not be read in full (`error_code: history_unavailable`)", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn resume_incident_rca_run(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1762,34 +1665,6 @@ fn part_error_response(error: &openobserve_core::alerts::rca_live::PartError) ->
 }
 
 #[cfg(feature = "enterprise")]
-/// GetIncidentRcaSummary
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/summary",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaSummary",
-    summary = "Get the verdict, hypotheses and evidence of an analysis run",
-    description = "Returns the summary of one analysis run of the incident: the verdict card, the causal timeline, the hypotheses, the verified evidence and the blind spots. A live run returns what the agent recorded so far. Pass the last `state_version` as `known_version` to get `not_modified` when nothing changed.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-        RcaThreadQuery,
-    ),
-    responses(
-        (status = 200, description = "Run summary, or `{run_id, state_version, not_modified: true}`", content_type = "application/json", body = config::meta::oncall::rca_run::RcaRunSummary),
-        (status = 404, description = "Run not found", content_type = "application/json", body = ()),
-        (status = 410, description = "The run's transcript expired (`error_code: transcript_expired`)", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal error", content_type = "application/json", body = ()),
-        (status = 503, description = "The transcript could not be read in full (`error_code: history_unavailable`)", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_summary(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -1834,41 +1709,14 @@ pub async fn get_incident_rca_summary(
 }
 
 /// Query of `GET …/rca/live_stream`.
-#[derive(Debug, Deserialize, IntoParams, ToSchema)]
-#[into_params(parameter_in = Query)]
+#[derive(Debug, Deserialize)]
 pub struct RcaLiveStreamQuery {
     /// The run whose thread, summary and steering to send; without it, only the incident's state.
     #[serde(default)]
-    #[param(nullable)]
     pub run_id: Option<String>,
 }
 
 #[cfg(feature = "enterprise")]
-/// GetIncidentRcaLiveStream
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaLiveStream",
-    summary = "Stream the changes of the incident's analysis",
-    description = "Server-sent events. `rca` carries the incident's analysis state; with `run_id`, `thread`, `summary` and `steering` carry the bodies of the run's GET routes. Each event is a full snapshot and goes out when its part changes. `error` reports a part that could not be read, as `{part, status, error_code, message}`. `end` closes the stream once the run (or, without `run_id`, the latest run) ended. A stream also closes after 300 s; reconnect to get every part again.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        RcaLiveStreamQuery,
-    ),
-    responses(
-        (status = 200, description = "Event stream", content_type = "text/event-stream", body = String),
-        (status = 404, description = "Incident or run not found", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal error", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_live_stream(
     Path((org_id, incident_id)): Path<(String, String)>,
     Query(query): Query<RcaLiveStreamQuery>,
@@ -1901,12 +1749,21 @@ pub async fn get_incident_rca_live_stream(
                     Ok(show) => show,
                     Err(e) => return MetaHttpResponse::internal_error(e),
                 };
-            let can_steer = crate::request::ai::chat::can_run_incident_rca(
+            let can_steer = match crate::request::ai::chat::try_can_run_incident_rca(
                 &org_id,
                 &user_email.user_id,
                 &incident_id,
             )
-            .await;
+            .await
+            {
+                Ok(can_steer) => can_steer,
+                Err(err) => {
+                    return openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        err,
+                    );
+                }
+            };
             (show_tool_io, can_steer)
         }
         None => (false, false),
@@ -1952,26 +1809,6 @@ pub async fn get_incident_rca_live_stream(
 
 /// Get incident events timeline
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentEvents",
-    summary = "Get the event timeline of an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_incident_events(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2018,53 +1855,12 @@ pub async fn get_incident_events(
 
 /// Get incident events timeline (OSS)
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentEvents",
-    summary = "Get the event timeline of an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = Object),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn get_incident_events(_path: Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
 /// Post a comment on an incident
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events/comment",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "AddIncidentComment",
-    summary = "Add a comment to an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    request_body(content = CommentRequest, description = "Request body", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn post_incident_comment(
     Path((org_id, incident_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
@@ -2095,27 +1891,6 @@ pub async fn post_incident_comment(
 
 /// Post a comment (OSS)
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/events/comment",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "AddIncidentComment",
-    summary = "Add a comment to an incident",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident id"),
-    ),
-    request_body(content = CommentRequest, description = "Request body", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn post_incident_comment(
     _path: Path<(String, String)>,
     _headers: Headers<UserEmail>,
@@ -2123,34 +1898,12 @@ pub async fn post_incident_comment(
     MetaHttpResponse::forbidden("Not Supported")
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct CommentRequest {
     pub comment: String,
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "TriggerIncidentRca",
-    summary = "Trigger RCA analysis for an incident",
-    description = "Triggers root cause analysis for an incident. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-    ),
-    responses(
-        (status = 200, description = "SSE stream", content_type = "text/event-stream"),
-        (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
@@ -2295,27 +2048,6 @@ pub async fn update_incident(_path: Path<(String, String)>) -> Response {
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    delete,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "CancelIncidentRca",
-    summary = "Cancel the in-flight RCA analysis for an incident",
-    description = "Aborts a running root cause analysis. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-    ),
-    responses(
-        (status = 403, description = "Enterprise feature", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn cancel_incident_rca(
     _path: Path<(String, String)>,
     _user_email: Headers<UserEmail>,
@@ -2351,112 +2083,21 @@ pub async fn list_incident_rca_runs(_path: Path<(String, String)>) -> Response {
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaRun",
-    summary = "Get one analysis run of an incident",
-    description = "Returns one analysis run of the incident. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_run(_path: Path<(String, String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/thread",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaThread",
-    summary = "Get the investigation thread of an analysis run",
-    description = "Returns the investigation thread of one analysis run. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-        RcaThreadQuery,
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_thread(_path: Path<(String, String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/summary",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaSummary",
-    summary = "Get the verdict, hypotheses and evidence of an analysis run",
-    description = "Returns the summary of one analysis run. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-        RcaThreadQuery,
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_summary(_path: Path<(String, String, String)>) -> Response {
     MetaHttpResponse::forbidden("Not Supported")
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steer",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "SteerIncidentRcaRun",
-    summary = "Send a message to a live analysis run",
-    description = "Sends a responder message to a live analysis run. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    request_body(content = SteerRequestBody, description = "The message", content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn steer_incident_rca_run(
     _path: Path<(String, String, String)>,
     _headers: Headers<UserEmail>,
@@ -2465,28 +2106,6 @@ pub async fn steer_incident_rca_run(
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/steering",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaSteering",
-    summary = "Get the responder messages and the open question of an analysis run",
-    description = "Returns the steering state of one analysis run. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID"),
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_steering(
     _path: Path<(String, String, String)>,
     _headers: Headers<UserEmail>,
@@ -2495,28 +2114,6 @@ pub async fn get_incident_rca_steering(
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/live_stream",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "GetIncidentRcaLiveStream",
-    summary = "Stream the changes of the incident's analysis",
-    description = "Server-sent events of the incident's analysis. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        RcaLiveStreamQuery,
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_incident_rca_live_stream(
     _path: Path<(String, String)>,
     _headers: Headers<UserEmail>,
@@ -2525,28 +2122,6 @@ pub async fn get_incident_rca_live_stream(
 }
 
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    post,
-    path = "/v2/{org_id}/alerts/incidents/{incident_id}/rca/runs/{run_id}/resume",
-    context_path = "/api",
-    tag = "Incidents",
-    operation_id = "ResumeIncidentRcaRun",
-    summary = "Resume a failed or cancelled analysis run",
-    description = "Starts a new analysis run that keeps the finished steps of a failed or cancelled run. This endpoint is only available with enterprise features enabled.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("incident_id" = String, Path, description = "Incident ID"),
-        ("run_id" = String, Path, description = "Run ID of the failed or cancelled run"),
-    ),
-    responses(
-        (status = 403, description = "Not supported without enterprise features", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn resume_incident_rca_run(
     _path: Path<(String, String, String)>,
     _headers: Headers<UserEmail>,
@@ -2582,6 +2157,22 @@ mod tests {
         assert_eq!(query.limit, 50);
         assert_eq!(query.offset, 0);
         assert!(query.status.is_none());
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_links_are_sent_only_to_a_viewer_who_may_list_incidents() {
+        crate::request::security::tests::meta_store().await;
+        openobserve_core::authz::fake_checker();
+        let viewers: [(&str, &[&'static str], bool); 2] = [
+            ("links-get-viewer", &["incidents:GET"], false),
+            ("links-list-viewer", &["incidents:LIST"], true),
+        ];
+        for (viewer, grants, linked) in viewers {
+            crate::request::security::tests::grant(viewer, grants);
+            let links = linked_incidents("links-org", viewer, "inc").await;
+            assert_eq!(links.ok().flatten().is_some(), linked, "{viewer}");
+        }
     }
 
     #[test]
@@ -5491,7 +5082,7 @@ mod tests {
         );
         common::infra::config::ALERTS.write().await.insert(
             db::alerts::alert::cache_alert_key(&org, &detection.to_string()),
-            (Folder::default(), alert),
+            (Folder::default(), std::sync::Arc::new(alert)),
         );
         infra::table::alert_incidents::add_alert_to_incident(
             &sid(&org, "case"),

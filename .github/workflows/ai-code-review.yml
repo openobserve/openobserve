@@ -150,8 +150,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ai-review
-            .claude/skills/ui-architect
-            .claude/skills/eslint-error-handling
+            .agents/skills/ui-architect
+            .agents/skills/eslint-error-handling
 
       # Bills nothing and posts nothing; a hand-started run, a failed listing or a failed check always reviews.
       - name: Skip PRs with nothing to review
@@ -298,6 +298,29 @@ jobs:
           cache: npm
           cache-dependency-path: engine/scripts/ai-review/package-lock.json
 
+      # Keys are listed by name so only these secrets reach this step; add a new key here.
+      # On failure the key stays unset, so the review step posts its "key not set" notice and fails.
+      - name: Select review API key
+        if: env.REVIEW_RUN == 'true'
+        continue-on-error: true
+        env:
+          ABHAY_ANT_REVIEW_KEY: ${{ secrets.ABHAY_ANT_REVIEW_KEY }}
+          BHARAGAV_ANT_REVIEW_KEY: ${{ secrets.BHARAGAV_ANT_REVIEW_KEY }}
+          HARSH_ANT_REVIEW_KEY: ${{ secrets.HARSH_ANT_REVIEW_KEY }}
+          LOKESH_ANT_REVIEW_KEY: ${{ secrets.LOKESH_ANT_REVIEW_KEY }}
+          MOSARAF_ANT_REVIEW_KEY: ${{ secrets.MOSARAF_ANT_REVIEW_KEY }}
+          NEHA_ANT_REVIEW_KEY: ${{ secrets.NEHA_ANT_REVIEW_KEY }}
+          NIKITH_ANT_REVIEW_KEY: ${{ secrets.NIKITH_ANT_REVIEW_KEY }}
+          OMKAR_ANT_REVIEW_KEY: ${{ secrets.OMKAR_ANT_REVIEW_KEY }}
+          SHRINATH_ANT_REVIEW_KEY: ${{ secrets.SHRINATH_ANT_REVIEW_KEY }}
+          SUBHRA_ANT_REVIEW_KEY: ${{ secrets.SUBHRA_ANT_REVIEW_KEY }}
+          UDDHAV_ANT_REVIEW_KEY: ${{ secrets.UDDHAV_ANT_REVIEW_KEY }}
+          VAIDHEHI_ANT_REVIEW_KEY: ${{ secrets.VAIDHEHI_ANT_REVIEW_KEY }}
+          VAMSI_ANT_REVIEW_KEY: ${{ secrets.VAMSI_ANT_REVIEW_KEY }}
+          YASHODHAN_ANT_REVIEW_KEY: ${{ secrets.YASHODHAN_ANT_REVIEW_KEY }}
+          ANT_PROBE_MODEL: ${{ matrix.provider.model_id }}
+        run: node engine/scripts/ai-review/select-key.mjs
+
       - name: Install engine dependencies
         if: env.REVIEW_RUN == 'true'
         working-directory: engine/scripts/ai-review
@@ -335,8 +358,6 @@ jobs:
           REVIEW_OPENCODE_CONFIG: ci-full
           # Empty under the github.token fallback: any workflow a same-repo PR adds can also post as github-actions[bot].
           REVIEW_BOT_LOGIN: ${{ steps.app_token.outputs.token && format('{0}[bot]', steps.app_token.outputs.app-slug) || '' }}
-          # A name no bundled opencode provider reads (they default to ANTHROPIC_API_KEY), so only anthropic-review gets the key.
-          ANTHROPIC_REVIEW_API_KEY: ${{ secrets.USAGE_CREDIT_API_KEY }}
           O2_TRACE_INGEST_URL: ${{ secrets.O2_TRACE_INGEST_URL }}
           O2_TRACE_ORG: ${{ secrets.O2_TRACE_ORG }}
           O2_TRACE_USERNAME: ${{ secrets.O2_TRACE_USERNAME }}

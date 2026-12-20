@@ -586,7 +586,7 @@ pub fn as_user(
 pub async fn drained_audits() -> Vec<serde_json::Value> {
     o2_enterprise::enterprise::common::auditor::publish_existing_audits(
         "_meta",
-        |request| async move {
+        |request, _| async move {
             let data = request.data.map(|d| d.data).unwrap_or_default();
             let rows: Vec<serde_json::Value> = serde_json::from_slice(&data).unwrap_or_default();
             AUDITS.lock().unwrap().extend(rows);

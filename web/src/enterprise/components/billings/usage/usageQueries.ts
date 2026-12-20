@@ -22,6 +22,17 @@ export const USAGE_STREAM_NAME = "usage";
 
 export const DRILLDOWN_LIMIT = 10;
 
+/** The Telemetry Advisor's own streams; the meter exempts them, so the breakdowns leave them out too. */
+export const ADVISOR_STREAMS = ["_o2_advisor_facts", "_o2_advisor_findings"];
+
+/** Search and ingestion rows carry a stream; other events may lack the column, so they are not filtered. */
+const STREAM_EVENTS = new Set(["Search", "Ingestion"]);
+
+const advisorExempt = (events: string[]) =>
+  events.every((event) => STREAM_EVENTS.has(event))
+    ? ` and (stream_name is null or stream_name not in (${ADVISOR_STREAMS.map((s) => `'${s}'`).join(", ")}))`
+    : "";
+
 export interface DrilldownSection {
   id: string;
   /** Chip label when a meter has more than one breakdown. */
@@ -60,7 +71,8 @@ function sinceClause(since?: number): string {
 function sectionWhere(orgId: string, spec: SectionSpec): string {
   const extra = spec.where ? ` and ${spec.where}` : "";
   const nulls = (spec.nullFields ?? []).map((field) => ` and ${field} is null`).join("");
-  return `org_id = '${escapeLiteral(orgId)}' and event = '${escapeLiteral(spec.event)}'${extra}${nulls}`;
+  const exempt = advisorExempt([spec.event]);
+  return `org_id = '${escapeLiteral(orgId)}' and event = '${escapeLiteral(spec.event)}'${extra}${nulls}${exempt}`;
 }
 
 /** Every breakdown returns the same two columns, so one table renders all of them. */
@@ -303,7 +315,7 @@ export function meterTotalSql(orgId: string, events: string[]): string {
   const inList = events.map((event) => `'${escapeLiteral(event)}'`).join(", ");
   return (
     `select sum(size) as total from "${USAGE_STREAM_NAME}" ` +
-    `where org_id = '${escapeLiteral(orgId)}' and event in (${inList})`
+    `where org_id = '${escapeLiteral(orgId)}' and event in (${inList})${advisorExempt(events)}`
   );
 }
 

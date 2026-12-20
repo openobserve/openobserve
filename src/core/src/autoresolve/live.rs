@@ -22,6 +22,7 @@ use std::{
 
 use config::{
     meta::{
+        alerts::incidents::JoinedEntity,
         autoresolve::{
             PlanInput, PlanReplan, PlanRevision, RunState, StepKind, StepRef,
             mcp_short_description, result_text,
@@ -42,9 +43,7 @@ use infra::table::{
     entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
     org_ai_toolsets,
 };
-use o2_enterprise::enterprise::{
-    ai::toolsets::push::normalize_tool_name, common::config::get_config as get_o2_config,
-};
+use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
@@ -54,10 +53,10 @@ use super::{
     approve::{self, Approver, Seams},
     changed_since, corrections, distinct_ids, evidence,
     grading::{grade_cause, option_band, plan_claim},
-    json_or_text,
+    incident, json_or_text,
     plan::{OPTION_IDS, parse_missing_connection},
-    trigger_by, trigger_label,
-    turn::{Listed, is_unreachable_note, not_connected},
+    standing, trigger_by, trigger_label,
+    turn::{Listed, connection_keys, is_unreachable_note, not_connected},
 };
 use crate::{
     ai_chat::{
@@ -66,6 +65,7 @@ use crate::{
         read_committed_prefix,
     },
     alerts::rca_live::{LIVE_STREAM_MAX, LiveFrame},
+    authz::unavailable::{self, AuthzUnavailable, SITE_PERMISSION_CHECK},
 };
 
 pub(super) const MCP_KIND: &str = "mcp";
@@ -94,8 +94,12 @@ pub struct AutoResolveSummary {
     pub max_connections: usize,
     pub region: String,
     pub triggers_fire_here: bool,
-    /// False where Slack is off (a super cluster, or the Slack flag), so triggers cannot be on.
+    /// Slack approval is on here. Where false, a run an alert starts asks on its own page, so
+    /// links still work.
     pub slack_approval_available: bool,
+    /// The org chose the Slack channel triggered runs ask in; false when Slack is off or its
+    /// settings cannot be read.
+    pub has_slack_channel: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -181,6 +185,8 @@ pub struct AutoResolveOption {
     pub band: Option<Confidence>,
     /// What the agent claimed for this option.
     pub claimed: Option<Confidence>,
+    /// The entity kind every change step blocks, when "Approve and keep blocking" is offered.
+    pub keep_blocking: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -406,6 +412,23 @@ pub struct AutoResolveRunDetail {
     pub person_verdict: Option<AutoResolvePersonVerdict>,
     /// Set only while a turn runs.
     pub turn: Option<AutoResolveTurnStatus>,
+    /// The case or incident the run acts for.
+    pub incident_id: Option<String>,
+    /// The entities a SIEM follow-up run was given; empty for every other run.
+    pub entities: Vec<JoinedEntity>,
+    /// The case's entities left for the run after this one.
+    pub pending_entities: Vec<JoinedEntity>,
+    /// How many times the case's new entities were folded into this run's plan.
+    pub folds: i64,
+    /// Why no standing approval covered this plan, so it waits for a person.
+    pub standing_reason: Option<String>,
+    /// Set when a standing approval approved the plan: "Auto-approved under X's standing
+    /// approval".
+    pub standing_approval: Option<String>,
+    /// What its newest plan acts on, beyond its own entities included.
+    pub targets: Vec<standing::PlanTarget>,
+    /// What its newest plan acts on could not be read, so the card cannot list it.
+    pub targets_unchecked: bool,
 }
 
 /// Who declined a run's plan and when, flattened into the run detail. Null on runs declined before
@@ -464,23 +487,44 @@ impl LiveRun {
         self.done
     }
 
+    /// The first probe, run before the response is committed so an OpenFGA outage is a 503.
+    pub async fn open(&mut self, now_us: i64) -> Result<Vec<LiveFrame>, AuthzUnavailable> {
+        match self.fetch().await {
+            Fetched::Unavailable(outage) => Err(outage),
+            fetched => Ok(self.frames(fetched, now_us)),
+        }
+    }
+
     pub async fn tick(&mut self, now_us: i64) -> Vec<LiveFrame> {
         if now_us >= self.closes_at_us {
             self.done = true;
             return Vec::new();
         }
-        let fetched = fetch(
+        let fetched = self.fetch().await;
+        self.frames(fetched, now_us)
+    }
+
+    async fn fetch(&mut self) -> Fetched {
+        fetch(
             &self.org,
             &self.run_id,
             &self.email,
             &mut self.rights,
             self.sent,
         )
-        .await;
+        .await
+    }
+
+    /// The stream has no error event, so a later outage is counted and the next probe retries.
+    fn frames(&mut self, fetched: Fetched, now_us: i64) -> Vec<LiveFrame> {
         let mut frames = Vec::new();
         let ended = match fetched {
             Fetched::Gone => Some(None),
             Fetched::Failed => None,
+            Fetched::Unavailable(outage) => {
+                unavailable::unavailable(SITE_PERMISSION_CHECK, outage);
+                None
+            }
             Fetched::Same { ended } => ended.map(Some),
             Fetched::Changed {
                 version,
@@ -513,6 +557,7 @@ impl LiveRun {
 enum Fetched {
     Gone,
     Failed,
+    Unavailable(AuthzUnavailable),
     Same {
         ended: Option<RunState>,
     },
@@ -574,29 +619,37 @@ impl Rights {
             .unwrap_or_default()
     }
 
-    async fn listable(&mut self, org: &str, email: &str) -> Option<Vec<String>> {
+    async fn listable(
+        &mut self,
+        org: &str,
+        email: &str,
+    ) -> Result<Option<Vec<String>>, AutoResolveError> {
         match &self.listable {
-            Some(listable) => listable.clone(),
+            Some(listable) => Ok(listable.clone()),
             None => {
-                let fetched = approve::permitted_connections(org, email, "LIST").await;
+                let fetched = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST").await;
                 self.keep_listable(fetched)
             }
         }
     }
 
-    /// A failed lookup hides every MCP instead of failing the page, and is asked again next time.
+    /// An OpenFGA outage fails the snapshot (503) instead of showing no MCPs; a refused lookup
+    /// hides every MCP. Neither is kept, so the next snapshot asks again.
     fn keep_listable(
         &mut self,
         fetched: anyhow::Result<Option<Vec<String>>>,
-    ) -> Option<Vec<String>> {
+    ) -> Result<Option<Vec<String>>, AutoResolveError> {
         match fetched {
             Ok(listable) => {
                 self.listable = Some(listable.clone());
-                listable
+                Ok(listable)
+            }
+            Err(e) if crate::authz::unavailable::list_unavailable(&e).is_some() => {
+                Err(AutoResolveError::Db(e))
             }
             Err(e) => {
                 log::error!("[autoresolve] MCPs the viewer may list are unknown, none named: {e}");
-                Some(Vec::new())
+                Ok(Some(Vec::new()))
             }
         }
     }
@@ -666,9 +719,14 @@ impl Loaded {
         rights: &mut Rights,
     ) -> Result<AutoResolveRunDetail, AutoResolveError> {
         let run = &self.run;
+        let context = run
+            .trigger_context
+            .as_deref()
+            .map(json_or_text)
+            .unwrap_or_default();
         let names = self.names().await?;
-        let listable = rights.listable(&run.org, email).await;
-        let (thread, tool_log) = self.thread(&names.current).await;
+        let listable = rights.listable(&run.org, email).await?;
+        let (thread, tool_log) = self.thread(&names).await;
         let mut plan = self.plan(&names, &tool_log);
         let mut outcome = self.outcome();
         if let Some(plan) = plan.as_mut() {
@@ -726,6 +784,14 @@ impl Loaded {
             added_connections: stored_json(run.added_connections.as_deref()).unwrap_or_default(),
             person_verdict: stored_json(run.person_verdict.as_deref()),
             turn: self.turn(),
+            incident_id: run.incident_id.clone(),
+            entities: incident::joined(&context["candidate_entities"]),
+            pending_entities: incident::joined(&context["candidate_entities_queued"]),
+            folds: context["candidate_folds"].as_i64().unwrap_or_default(),
+            standing_reason: context["standing_reason"].as_str().map(str::to_string),
+            standing_approval: standing::approved_under(run),
+            targets: standing::stored_targets(run),
+            targets_unchecked: standing::targets_unchecked(run),
         })
     }
 
@@ -770,11 +836,13 @@ impl Loaded {
         let listed: Vec<Listed> = names
             .current
             .iter()
-            .filter(|(id, _)| approve::is_permitted(&self.run.org, id, listable))
+            .filter(|(id, _)| {
+                crate::ai_chat::grants::is_toolset_permitted(&self.run.org, id, listable)
+            })
             .map(|(id, name)| (id.clone(), name.clone(), None))
             .collect();
         let cap = get_o2_config().autoresolve.max_connections;
-        not_connected(&listed, &self.run_ids(), cap)
+        not_connected(&listed, &names.keys, &self.run_ids(), cap)
             .into_iter()
             .map(|(_, (_, name, _))| name.clone())
             .collect()
@@ -820,6 +888,7 @@ impl Loaded {
 
     async fn names(&self) -> Result<ConnectionNames, AutoResolveError> {
         let listed = org_ai_toolsets::list_described(&self.run.org, MCP_KIND).await?;
+        let keys = connection_keys(&self.run.org, listed.iter().map(|(id, ..)| id)).await?;
         let short = listed
             .iter()
             .filter_map(|(id, _, description)| {
@@ -828,6 +897,7 @@ impl Loaded {
             .collect();
         Ok(ConnectionNames {
             current: listed.into_iter().map(|(id, name, _)| (id, name)).collect(),
+            keys,
             short,
             stored: stored_names(&self.run),
         })
@@ -858,7 +928,18 @@ impl Loaded {
             .zip(OPTION_IDS)
             .map(|(option, id)| {
                 let steps = self.option_steps(id, names);
+                let changes: Vec<standing::PlannedChange<'_>> = steps
+                    .iter()
+                    .filter(|s| standing::is_change(&s.kind))
+                    .map(|s| standing::PlannedChange {
+                        connection_id: &s.connection.id,
+                        connection_name: &s.connection.name,
+                        tool: &s.tool,
+                        arguments: s.arguments.clone(),
+                    })
+                    .collect();
                 AutoResolveOption {
+                    keep_blocking: standing::keep_blocking_kind(run, &changes),
                     id: id.to_string(),
                     title: option.title,
                     recommended: option.recommended,
@@ -978,16 +1059,13 @@ impl Loaded {
     ) -> Option<AutoResolveMissingConnection> {
         let (key, action) = parse_missing_connection(missing?)?;
         let run_ids = self.run_ids();
-        let mut found = names
-            .current
-            .iter()
-            .filter(|(_, name)| normalize_tool_name(name) == key);
-        let (id, name) = found.next()?;
+        let mut found = names.keys.iter().filter(|(_, k)| **k == key);
+        let (id, _) = found.next()?;
         if found.next().is_some() || run_ids.contains(id) {
             return None;
         }
         Some(AutoResolveMissingConnection {
-            name: name.clone(),
+            name: names.current.get(id)?.clone(),
             connection_id: id.clone(),
             action,
             can_add: false,
@@ -1011,8 +1089,8 @@ impl Loaded {
         else {
             return;
         };
-        let unlisted = names.current.iter().any(|(id, name)| {
-            normalize_tool_name(name) == key && !approve::is_permitted(&self.run.org, id, listable)
+        let unlisted = names.keys.iter().any(|(id, k)| {
+            *k == key && !crate::ai_chat::grants::is_toolset_permitted(&self.run.org, id, listable)
         });
         if unlisted {
             if let Some(outcome) =
@@ -1072,7 +1150,7 @@ impl Loaded {
 
     /// The thread and the tool log the cause is graded on, from one read of the transcript. A
     /// transcript that cannot be read leaves both empty; the plan and steps still show.
-    async fn thread(&self, names: &HashMap<String, String>) -> (RcaThread, Vec<ToolCallRecord>) {
+    async fn thread(&self, names: &ConnectionNames) -> (RcaThread, Vec<ToolCallRecord>) {
         let run = &self.run;
         let active = self.state().is_some_and(|s| s.is_live());
         let version = self.version().to_string();
@@ -1100,8 +1178,9 @@ impl Loaded {
             });
         // Raw tool output is unredacted; the step cards show the redacted result instead.
         let keys = names
-            .values()
-            .map(|name| (normalize_tool_name(name), name.clone()))
+            .keys
+            .iter()
+            .filter_map(|(id, key)| Some((key.clone(), names.current.get(id)?.clone())))
             .collect();
         let mut thread =
             rca_thread::project_autoresolve_thread(&prefix.events, &turns, active, keys);
@@ -1118,6 +1197,8 @@ impl Loaded {
 /// Display names by connection id: the org's current ones, then those the run stored at launch.
 struct ConnectionNames {
     current: HashMap<String, String>,
+    /// The current ones' agent names: the keys plans and steps use.
+    keys: HashMap<String, String>,
     /// Short descriptions of the current ones that have one.
     short: HashMap<String, String>,
     stored: HashMap<String, String>,
@@ -1138,11 +1219,13 @@ impl ConnectionNames {
 /// The page header: the connections the caller may list and a run can use, and which of them
 /// the caller may approve.
 pub async fn summary(org: &str, email: &str) -> Result<AutoResolveSummary, AutoResolveError> {
-    let listable = approve::permitted_connections(org, email, "LIST").await?;
+    let listable = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST").await?;
     let usable: Vec<(String, String)> = usable_connections(org)
         .await?
         .into_iter()
-        .filter(|(id, _)| approve::is_permitted(org, id, listable.as_deref()))
+        .filter(|(id, _)| {
+            crate::ai_chat::grants::is_toolset_permitted(org, id, listable.as_deref())
+        })
         .collect();
     let ids: Vec<String> = usable.iter().map(|(id, _)| id.clone()).collect();
     let allowed = approve::may_approve_each(org, email, &ids).await;
@@ -1161,6 +1244,7 @@ pub async fn summary(org: &str, email: &str) -> Result<AutoResolveSummary, AutoR
         region: crate::downtimes::notify::this_region(),
         triggers_fire_here: super::saved::triggers_fire_here().await,
         slack_approval_available: super::saved::slack_approval_available(org),
+        has_slack_channel: super::saved::has_slack_channel(org).await,
     })
 }
 
@@ -1234,16 +1318,30 @@ pub(crate) fn connection_ref(
     }
 }
 
+/// The trigger context names the alert as its subject, or as the alert behind an incident.
+fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
+    let context: Value = serde_json::from_str(trigger_context?).ok()?;
+    let id = match context.get("subject_type").and_then(Value::as_str) {
+        Some("alert") => context.get("subject_id"),
+        _ => context.get("alert_id"),
+    };
+    id.and_then(Value::as_str).map(str::to_string)
+}
+
 /// The org's MCP connections a run can use: a key two toolsets share reaches neither.
 async fn usable_connections(org: &str) -> Result<Vec<(String, String)>, AutoResolveError> {
     let all = org_ai_toolsets::list_kind_names(org, MCP_KIND).await?;
-    let mut per_key: HashMap<String, usize> = HashMap::new();
-    for (_, name) in &all {
-        *per_key.entry(normalize_tool_name(name)).or_default() += 1;
+    let keys = connection_keys(org, all.iter().map(|(id, _)| id)).await?;
+    let mut per_key: HashMap<&str, usize> = HashMap::new();
+    for key in keys.values() {
+        *per_key.entry(key).or_default() += 1;
     }
     Ok(all
         .into_iter()
-        .filter(|(_, name)| per_key.get(&normalize_tool_name(name)) == Some(&1))
+        .filter(|(id, _)| {
+            keys.get(id)
+                .is_some_and(|k| per_key.get(k.as_str()) == Some(&1))
+        })
         .collect())
 }
 
@@ -1277,8 +1375,8 @@ async fn fetch(
         return Fetched::Same { ended };
     }
     let data = match loaded.detail(email, rights).await {
-        Ok(detail) => serde_json::to_string(&detail).map_err(anyhow::Error::from),
-        Err(e) => Err(anyhow::anyhow!(e)),
+        Ok(detail) => serde_json::to_string(&detail).map_err(|e| AutoResolveError::Db(e.into())),
+        Err(e) => Err(e),
     };
     match data {
         Ok(data) => Fetched::Changed {
@@ -1286,11 +1384,19 @@ async fn fetch(
             data,
             ended,
         },
-        Err(e) => {
-            log::warn!("[autoresolve] live snapshot of run {run_id}: {e}");
-            Fetched::Failed
-        }
+        Err(e) => failed_snapshot(run_id, e),
     }
+}
+
+/// An OpenFGA outage is kept apart so the stream's first probe can answer 503.
+fn failed_snapshot(run_id: &str, e: AutoResolveError) -> Fetched {
+    if let AutoResolveError::Db(err) = &e
+        && let Some(outage) = unavailable::list_unavailable(err)
+    {
+        return Fetched::Unavailable(outage);
+    }
+    log::warn!("[autoresolve] live snapshot of run {run_id}: {e}");
+    Fetched::Failed
 }
 
 /// Whether the caller may add the missing connection to a run that can take one, and why not.
@@ -1430,16 +1536,6 @@ pub(crate) fn trigger_of(run: &RunRow) -> AutoResolveTrigger {
     }
 }
 
-/// The trigger context names the alert as its subject, or as the alert behind an incident.
-fn trigger_alert_id(trigger_context: Option<&str>) -> Option<String> {
-    let context: Value = serde_json::from_str(trigger_context?).ok()?;
-    let id = match context.get("subject_type").and_then(Value::as_str) {
-        Some("alert") => context.get("subject_id"),
-        _ => context.get("alert_id"),
-    };
-    id.and_then(Value::as_str).map(str::to_string)
-}
-
 fn end_frame(state: Option<RunState>) -> LiveFrame {
     LiveFrame::Event {
         name: "end",
@@ -1449,6 +1545,8 @@ fn end_frame(state: Option<RunState>) -> LiveFrame {
 
 #[cfg(test)]
 mod tests {
+    use o2_enterprise::enterprise::ai::toolsets::push::normalize_tool_name;
+
     use super::*;
     use crate::autoresolve::{
         test_support::{ORG, memory_db, new_run, new_step},
@@ -1462,8 +1560,13 @@ mod tests {
                 .map(|(id, name)| (id.to_string(), name.to_string()))
                 .collect()
         };
+        let keys = current
+            .iter()
+            .map(|(id, name)| (id.to_string(), normalize_tool_name(name)))
+            .collect();
         ConnectionNames {
             current: map(current),
+            keys,
             short: map(&[("c1", "infra repo")]),
             stored: map(stored),
         }
@@ -1614,10 +1717,10 @@ mod tests {
             ("granted on the missing MCP", granted("ai_toolsets:c9"), vec!["Postgres"]),
             ("granted only on the run's MCP", granted("ai_toolsets:c1"), vec![]),
             ("granted on every toolset of the org", granted(&every), vec!["Postgres"]),
-            ("the list fails in OpenFGA", Err(anyhow::anyhow!("unavailable")), vec![]),
+            ("OpenFGA refuses the list", Err(anyhow::anyhow!("Unauthorized Access")), vec![]),
         ];
         for (case, fetched, want) in listable {
-            let permitted = Rights::default().keep_listable(fetched);
+            let permitted = Rights::default().keep_listable(fetched).unwrap();
             let names = names(&current, &[]);
             let off_run = loaded.not_connected(&names, permitted.as_deref());
             assert_eq!(off_run, want, "{case}");
@@ -1649,6 +1752,58 @@ mod tests {
             };
             assert_eq!(shown, want, "{case}: the missing MCP");
         }
+    }
+
+    #[test]
+    fn an_openfga_outage_fails_the_listable_mcps_instead_of_hiding_them() {
+        use crate::authz::unavailable::{AuthzUnavailable, UnavailableReason};
+
+        let mut rights = Rights::default();
+        let outage = anyhow::Error::new(AuthzUnavailable::from(UnavailableReason::Timeout));
+        let failed = rights.keep_listable(Err(outage)).unwrap_err();
+        assert!(matches!(failed, AutoResolveError::Db(ref e)
+            if crate::authz::unavailable::list_unavailable(e).is_some()));
+        assert!(rights.listable.is_none(), "an outage is asked again");
+
+        let refused = rights.keep_listable(Err(anyhow::anyhow!("Unauthorized Access")));
+        assert_eq!(refused.unwrap(), Some(Vec::new()));
+        assert!(rights.listable.is_none(), "a refusal is asked again");
+
+        let granted = rights.keep_listable(Ok(Some(vec!["ai_toolsets:c9".to_string()])));
+        assert_eq!(granted.unwrap(), Some(vec!["ai_toolsets:c9".to_string()]));
+        assert_eq!(
+            rights.listable,
+            Some(Some(vec!["ai_toolsets:c9".to_string()]))
+        );
+    }
+
+    #[test]
+    fn a_snapshot_outage_is_kept_apart_from_other_failures() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let outage = anyhow::Error::new(AuthzUnavailable::from(UnavailableReason::Timeout));
+        let fetched = failed_snapshot("r1", AutoResolveError::Db(outage));
+        assert!(
+            matches!(fetched, Fetched::Unavailable(o) if o.reason == UnavailableReason::Timeout)
+        );
+        let db = failed_snapshot("r1", AutoResolveError::Db(anyhow::anyhow!("db down")));
+        assert!(matches!(db, Fetched::Failed));
+        assert!(matches!(
+            failed_snapshot("r1", AutoResolveError::RunNotFound),
+            Fetched::Failed
+        ));
+    }
+
+    #[test]
+    fn a_later_outage_keeps_the_stream_open_and_only_pings() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let outage = || Fetched::Unavailable(UnavailableReason::Timeout.into());
+        let mut live = LiveRun::new(ORG, "r1", "a@example.com", 0);
+        assert!(live.frames(outage(), 1_000_000).is_empty());
+        assert_eq!(live.frames(outage(), HEARTBEAT_AFTER_US), [LiveFrame::Ping]);
+        assert!(!live.is_done());
+        assert_eq!(live.sent, None, "the next probe builds the snapshot again");
     }
 
     #[tokio::test]

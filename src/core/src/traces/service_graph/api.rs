@@ -22,22 +22,56 @@ use std::future::Future;
 
 use axum::response::Response as HttpResponse;
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::service_graph::{
+    MetricEdge, NeighbourhoodStatus, ServiceEdge, ServiceNode, TopologyInput,
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::stream::StreamType;
+#[cfg(feature = "enterprise")]
+use infra::table::alert_incident_links;
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::alerts::{
+    incident_links::view::{Listed, visible},
+    incident_map::{
+        layer::AroundFacts,
+        stages::{
+            Asked, Context, GraphRead, apply_past_services, build, build_live, empty_graph, finish,
+            graph_with_neighbourhood, place_on, settle_without_graph,
+        },
+    },
+};
 use serde::Deserialize;
 
+#[cfg(feature = "enterprise")]
+use super::{
+    incidents,
+    v4::read::{Fetched, ReadBudget, ReadFilter, Source, TooManySeries, service_identity_complete},
+};
+#[cfg(feature = "enterprise")]
+use crate::alerts::incident_links::{listed_in_window, listed_with_subject};
 #[cfg(any(feature = "enterprise", test))]
 use crate::authz::{
     StreamAccessChecker, check_each,
     list::{
-        AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode, ObjectRef,
-        ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison, StreamAnswer,
-        StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
+        AfterError, AuthzUnavailable, Bypass, Identity, LegacyChecks, ListCaller, ListMode,
+        ObjectRef, ObjectsQuery, OrgWideCheck, SITE_SERVICE_GRAPH, Scope, ShadowComparison,
+        StreamAnswer, StreamSet, answer_in_mode_with, request_wide_answers, scoped_type_answers,
     },
 };
 
 #[cfg(feature = "enterprise")]
 const EDGE_HISTORY_WINDOW_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
+/// Past this many rows the neighbourhood read is not converted; it is checked after the engine
+/// merged them, so it bounds the response, while narrowing to the services bounds the scan.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_MAX_ROWS: usize = 3_000;
+/// Past this many services the neighbourhood is not read: its selector and scan grow with them.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_MAX_SERVICES: usize = 500;
+/// A narrowed view waits on the neighbourhood read, so the engine gives it up early.
+#[cfg(feature = "enterprise")]
+const NEIGHBOURHOOD_TIMEOUT_SECS: i64 = 10;
 // Allows clock skew while keeping every bound far from i64 overflow in the step alignment.
 #[cfg(any(feature = "enterprise", test))]
 const MAX_FUTURE_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -55,8 +89,11 @@ const TRACE_STREAM_PRELUDE: OrgWideCheck<'static> = OrgWideCheck {
     use_self_parent: false,
 };
 
+#[cfg(feature = "enterprise")]
+type Graph = (Vec<ServiceNode>, Vec<ServiceEdge>);
+
 /// Query parameters for service graph API
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 pub struct ServiceGraphQuery {
     pub start_time: Option<i64>,
     pub end_time: Option<i64>,
@@ -65,6 +102,31 @@ pub struct ServiceGraphQuery {
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
     pub agent_env: Option<String>,
+    /// Comma-separated service names; the window's whole-org graph is pruned to the edges touching
+    /// them, and only the day-long neighbourhood read is narrowed to them.
+    pub around: Option<String>,
+    /// Adds the incidents active in the window, placed on the nodes, and the links among them.
+    pub incidents: Option<bool>,
+    /// With `incidents`: as `around`, for the incidents' services.
+    pub around_incidents: Option<bool>,
+    /// With `incidents`: an incident's tab; adds its anchors, the infrastructure around them and
+    /// the impact walk.
+    pub subject: Option<String>,
+}
+
+impl ServiceGraphQuery {
+    #[cfg(any(feature = "enterprise", test))]
+    fn around_services(&self) -> Option<Vec<String>> {
+        let names: std::collections::BTreeSet<String> = self
+            .around
+            .as_deref()?
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        (!names.is_empty()).then(|| names.into_iter().collect())
+    }
 }
 
 /// Query parameters for edge trend endpoint
@@ -103,11 +165,15 @@ struct StreamScope {
         ("start_time" = Option<i64>, Query, description = "Start of the window (microseconds); with end_time, replaces the last 60 minutes"),
         ("end_time" = Option<i64>, Query, description = "End of the window (microseconds); with start_time, replaces the last 60 minutes"),
         ("stream_name" = Option<String>, Query, description = "Optional stream name to filter service graph topology"),
+        ("around" = Option<String>, Query, description = "Comma-separated service names; the window's graph, read for the whole organization, keeps only the edges touching them, and their dependencies of the day before end_time are added without traffic from a read narrowed to them"),
+        ("incidents" = Option<bool>, Query, description = "Also return the incidents active in the window, placed on the nodes, and the links among them; needs the permission to list incidents"),
+        ("around_incidents" = Option<bool>, Query, description = "With incidents: as around, for the incidents' services"),
+        ("subject" = Option<String>, Query, description = "With incidents: the id of the incident whose tab this is; it is listed whatever its key, and the impact walk runs from its graph nodes"),
     ),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::ServiceGraphData),
-        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days) or a stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, or the user may not read the requested trace stream or any trace stream", content_type = "application/json", body = String),
+        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), a stream name the metrics query cannot quote, a subject sent without incidents=true, or a subject that is not an incident of the organization", content_type = "application/json", body = String),
+        (status = 403, description = "Forbidden: an enterprise feature, the user may not read the requested trace stream or any trace stream, or incidents were asked for without the permission to list them or without the Incidents license feature", content_type = "application/json", body = String),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
         (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
             headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
@@ -123,10 +189,11 @@ pub async fn get_current_topology(
     user_id: &str,
     query: ServiceGraphQuery,
 ) -> HttpResponse {
-    let (start_time, end_time) = match resolve_window(
+    let now = chrono::Utc::now().timestamp_micros();
+    let window = match resolve_window(
         query.start_time,
         query.end_time,
-        chrono::Utc::now().timestamp_micros(),
+        now,
         super::DEFAULT_QUERY_WINDOW_MINUTES * 60 * 1_000_000,
         max_window_days(config::get_config().compact.data_retention_days),
     ) {
@@ -140,6 +207,7 @@ pub async fn get_current_topology(
             Ok(readable) => readable,
             Err(err) => return crate::authz::list::authz_unavailable_response(err),
         };
+    let viewer_streams = readable.clone();
     let Some(scope) = scope_streams(selected, readable) else {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     };
@@ -147,13 +215,20 @@ pub async fn get_current_topology(
     if let Err(e) = filter.validate() {
         return MetaHttpResponse::bad_request(e);
     }
-    match topology_v4(org_id, &filter, start_time, end_time).await {
-        Ok(data) => MetaHttpResponse::json(data),
-        Err(e) => {
-            log::warn!("[ServiceGraph] v4 topology read failed for org '{org_id}': {e}");
-            MetaHttpResponse::internal_error(e)
-        }
-    }
+    let Some(listed) = (match listed_incidents(org_id, user_id, &query, window).await {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    }) else {
+        let around = query.around_services();
+        return plain_response(org_id, &filter, around, window).await;
+    };
+    let viewer = incidents::Viewer {
+        org: org_id,
+        user_id,
+    };
+    let streams = trace_streams_to_read(org_id, &filter, &viewer_streams).await;
+    let reads = (&filter, streams.as_slice(), viewer_streams.as_deref());
+    incident_response(&viewer, &query, (listed, (window, now)), reads).await
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -180,36 +255,6 @@ pub fn trace_stream_object<'a>(stream: &'a str, placeholder: &str) -> Option<Obj
 }
 
 /// GetEdgeTrend (Enterprise)
-#[utoipa::path(
-    get,
-    path = "/{org_id}/traces/service_graph/edge/history",
-    context_path = "/api",
-    tag = "Traces",
-    operation_id = "GetServiceGraphEdgeTrend",
-    summary = "Get latency trend for a specific service graph edge",
-    description = "Returns per-step request, error and client latency points for a client→server edge (default: last 24 hours). Only the trace streams the user may read are included.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-        ("client_service" = Option<String>, Query, description = "Source service name"),
-        ("server_service" = Option<String>, Query, description = "Target service name"),
-        ("start_time" = Option<i64>, Query, description = "Start time (microseconds)"),
-        ("end_time" = Option<i64>, Query, description = "End time (microseconds)"),
-        ("stream_name" = Option<String>, Query, description = "Trace stream filter"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::service_graph::EdgeTrendResponse),
-        (status = 400, description = "Invalid time window (negative start_time, end_time not after start_time, end_time more than a day ahead, or longer than the data retention, at least 3650 days), or a service or stream name the metrics query cannot quote", content_type = "application/json", body = String),
-        (status = 403, description = "Forbidden: an enterprise feature, or the user may not read the requested trace stream or any trace stream"),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-        (status = 503, description = "Permission service unavailable", body = inline(crate::authz::list::AuthzUnavailableBody),
-            headers(("Retry-After" = u32, description = "3 seconds"), ("X-O2-Authz" = String, description = "unavailable"))),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 #[cfg(feature = "enterprise")]
 pub async fn get_edge_history(
     org_id: &str,
@@ -390,24 +435,311 @@ pub(crate) async fn readable_among<F: Future<Output = Vec<String>>>(
     }))
 }
 
+/// The trace streams `user_id` may read in `org_id`, `None` for all of them; read once per
+/// request, for the links whose evidence names streams.
 #[cfg(feature = "enterprise")]
-async fn topology_v4(
+pub async fn viewer_trace_streams(
     org_id: &str,
-    filter: &super::v4::read::ReadFilter,
-    start_time: i64,
-    end_time: i64,
-) -> Result<config::meta::service_graph::ServiceGraphData, anyhow::Error> {
-    use config::meta::service_graph::ServiceGraphData;
+    user_id: &str,
+) -> Result<Option<Vec<String>>, AuthzUnavailable> {
+    readable_trace_streams(org_id, user_id, None, &Scope::every()).await
+}
 
+/// The incidents the overlay lists when asked for; a viewer who may not list incidents is
+/// refused, on top of the graph's own check.
+#[cfg(feature = "enterprise")]
+async fn listed_incidents(
+    org_id: &str,
+    user_id: &str,
+    query: &ServiceGraphQuery,
+    window: (i64, i64),
+) -> Result<Option<Listed>, HttpResponse> {
+    if query.incidents != Some(true) {
+        return match query.subject {
+            Some(_) => Err(MetaHttpResponse::bad_request(
+                "subject needs incidents=true",
+            )),
+            None => Ok(None),
+        };
+    }
+    let allowed = crate::auth::try_check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        "LIST",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await
+    .map_err(|e| {
+        use crate::authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response};
+        unavailable_response(SITE_PERMISSION_CHECK, e)
+    })?;
+    if let Some(refusal) = incidents_refusal(allowed) {
+        return Err(refusal);
+    }
+    if !o2_enterprise::enterprise::license::check_features(&[
+        config::meta::feature::Feature::Incidents,
+    ]) {
+        return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
+    }
+    let around = query.around_services();
+    let listed = match &query.subject {
+        Some(subject) => {
+            match listed_with_subject(org_id, window, (subject, around.as_deref())).await {
+                Ok(found) => return subject_listing(found).map(Some),
+                Err(e) => Err(e),
+            }
+        }
+        None => listed_in_window(org_id, window, around.as_deref()).await,
+    };
+    match listed {
+        Ok(listed) => Ok(Some(listed)),
+        Err(e) => {
+            log::warn!("[ServiceGraph] incident listing failed for org '{org_id}': {e}");
+            Err(MetaHttpResponse::internal_error(e))
+        }
+    }
+}
+
+/// Whether the viewer may read an incident's detail, which holds the firings' labels; a failed
+/// check reads as no, so the map still loads from the group values.
+#[cfg(feature = "enterprise")]
+async fn incident_get(org_id: &str, user_id: &str) -> bool {
+    let allowed = crate::auth::try_check_permissions(
+        org_id,
+        org_id,
+        user_id,
+        "incidents",
+        "GET",
+        None,
+        true,
+        false,
+        false,
+    )
+    .await;
+    allowed.unwrap_or_else(|e| {
+        log::warn!("[ServiceGraph] incident GET check failed for org '{org_id}': {e}");
+        false
+    })
+}
+
+#[cfg(feature = "enterprise")]
+fn incidents_refusal(allowed: bool) -> Option<HttpResponse> {
+    (!allowed).then(|| MetaHttpResponse::forbidden("Unauthorized Access"))
+}
+
+/// The listing of a subject's tab; an id that is no ops incident of the org is a bad request.
+#[cfg(feature = "enterprise")]
+fn subject_listing(found: Option<Listed>) -> Result<Listed, HttpResponse> {
+    found.ok_or_else(|| {
+        MetaHttpResponse::bad_request("subject is not an incident of the organization")
+    })
+}
+
+/// The trace streams the viewer may read, narrowed to the one asked for.
+#[cfg(feature = "enterprise")]
+async fn trace_streams_to_read(
+    org_id: &str,
+    filter: &ReadFilter,
+    visible: &Option<Vec<String>>,
+) -> Vec<String> {
+    if let Some(stream) = &filter.trace_stream {
+        return vec![stream.clone()];
+    }
+    if let Some(visible) = visible {
+        return visible.clone();
+    }
+    let placeholder = &config::get_config().common.dashboard_placeholder;
+    crate::db::schema::list_streams_from_cache(org_id, StreamType::Traces)
+        .await
+        .into_iter()
+        .filter(|stream| stream != placeholder)
+        .collect()
+}
+
+/// The live graph, and when narrowed to `around`, its one-hop dependencies of the day before the
+/// window's end that carried no calls in the window.
+#[cfg(feature = "enterprise")]
+async fn plain_response(
+    org_id: &str,
+    filter: &ReadFilter,
+    around: Option<Vec<String>>,
+    (start_time, end_time): (i64, i64),
+) -> HttpResponse {
     use super::v4::read::fetch_topology;
 
-    let (input, meta) = fetch_topology(org_id, filter, start_time, end_time).await?;
-    let (nodes, edges) = o2_enterprise::enterprise::service_graph::build_topology_v4(input);
-    Ok(ServiceGraphData {
-        nodes,
-        edges,
-        meta: Some(meta),
-    })
+    let fetched = fetch_topology(org_id, filter, start_time, end_time).await;
+    let Fetched {
+        value: (input, meta, source),
+        warnings,
+    } = match fetched {
+        Ok(fetched) => fetched,
+        Err(e) => return read_failed(org_id, e),
+    };
+    let live = build_live(input, around.as_deref());
+    let built = match &around {
+        Some(names) => {
+            Some(neighbourhood(org_id, filter, names, end_time, (source, &warnings)).await)
+        }
+        None => None,
+    };
+    MetaHttpResponse::json(graph_with_neighbourhood(live, meta, built))
+}
+
+/// The response of a request for incidents: the reads, one after another, between the pure
+/// stages of `incident_map::stages`.
+#[cfg(feature = "enterprise")]
+async fn incident_response(
+    viewer: &incidents::Viewer<'_>,
+    query: &ServiceGraphQuery,
+    (listed, (window, now)): (Listed, ((i64, i64), i64)),
+    (filter, streams, readable): (&ReadFilter, &[String], Option<&[String]>),
+) -> HttpResponse {
+    let org_id = viewer.org;
+    let may_get = incident_get(org_id, viewer.user_id).await;
+    let subject = query.subject.as_deref();
+    let reads = incidents::Reads::of(viewer).await;
+    let anchored = incidents::read_live(
+        viewer,
+        (&listed, subject, may_get),
+        (streams, window),
+        &reads,
+    )
+    .await;
+    let asked = Asked {
+        subject: query.subject.clone(),
+        around: query.around_services().unwrap_or_default(),
+        around_incidents: query.around_incidents == Some(true),
+    };
+    let mut ctx = Context::new((listed, anchored), asked, may_get);
+    apply_past_services(&mut ctx, (window.1, now));
+    let (data, settled, around) = if ctx.nothing_to_read() {
+        (
+            empty_graph(),
+            settle_without_graph(&ctx),
+            AroundFacts::default(),
+        )
+    } else {
+        let fetched = super::v4::read::fetch_topology(org_id, filter, window.0, window.1).await;
+        let Fetched {
+            value: (input, meta, source),
+            warnings,
+        } = match fetched {
+            Ok(fetched) => fetched,
+            Err(e) => return read_failed(org_id, e),
+        };
+        let read = GraphRead {
+            complete: service_identity_complete(&meta, &warnings),
+            input,
+            meta,
+        };
+        let built = build(&ctx, read);
+        let quiet = match &built.seeds {
+            Some(names) => {
+                let read = (source, warnings.as_slice());
+                Some(neighbourhood(org_id, filter, names, window.1, read).await)
+            }
+            None => None,
+        };
+        let (graph, meta, settled) = built.into_parts();
+        let data = graph_with_neighbourhood(graph, meta, quiet);
+        let drawn = (&ctx, &settled, &data);
+        let around = incidents::read_drawn(
+            viewer,
+            drawn,
+            (streams, window),
+            (NEIGHBOURHOOD_MAX_SERVICES, &reads),
+        )
+        .await;
+        (data, settled, around)
+    };
+    let placed = place_on(&ctx, &data, settled, &around);
+    let stored = match alert_incident_links::among(org_id, &placed.incident_ids()).await {
+        Ok(stored) => stored,
+        Err(e) => return read_failed(org_id, e.into()),
+    };
+    MetaHttpResponse::json(finish(
+        &ctx,
+        data,
+        (placed, visible(&stored, readable, may_get)),
+    ))
+}
+
+#[cfg(feature = "enterprise")]
+fn read_failed(org_id: &str, e: anyhow::Error) -> HttpResponse {
+    log::warn!("[ServiceGraph] v4 topology read failed for org '{org_id}': {e}");
+    MetaHttpResponse::internal_error(e)
+}
+
+/// The graph of the edges touching `names` in the day before `end_time`, read from the series
+/// the live read used; none after a partial live read, whose missed edges would show no traffic.
+#[cfg(feature = "enterprise")]
+async fn neighbourhood(
+    org_id: &str,
+    filter: &ReadFilter,
+    names: &[String],
+    end_time: i64,
+    (source, live_warnings): (Source, &[String]),
+) -> Result<Graph, NeighbourhoodStatus> {
+    if names.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    if names.len() > NEIGHBOURHOOD_MAX_SERVICES {
+        log::warn!(
+            "[ServiceGraph] neighbourhood of {} services for org '{org_id}' left out, past \
+             {NEIGHBOURHOOD_MAX_SERVICES}",
+            names.len()
+        );
+        return Err(NeighbourhoodStatus::SkippedLarge);
+    }
+    if !live_warnings.is_empty() {
+        log::warn!(
+            "[ServiceGraph] live read for org '{org_id}' may be partial, neighbourhood left out: \
+             {live_warnings:?}"
+        );
+        return Err(NeighbourhoodStatus::Truncated);
+    }
+    let budget = ReadBudget {
+        max_series: NEIGHBOURHOOD_MAX_ROWS,
+        timeout_secs: NEIGHBOURHOOD_TIMEOUT_SECS,
+    };
+    let read =
+        super::v4::read::fetch_neighbourhood(org_id, filter, names, end_time, (source, budget))
+            .await;
+    let edges = settle_neighbourhood(org_id, read)?;
+    Ok(o2_enterprise::enterprise::service_graph::build_topology_v4(
+        TopologyInput {
+            edges,
+            ..Default::default()
+        },
+    ))
+}
+
+/// A truncated or partial read could leave dependencies out unseen, so it is not used.
+#[cfg(feature = "enterprise")]
+fn settle_neighbourhood(
+    org_id: &str,
+    read: anyhow::Result<Fetched<Vec<MetricEdge>>>,
+) -> Result<Vec<MetricEdge>, NeighbourhoodStatus> {
+    match read {
+        Ok(fetched) if fetched.warnings.is_empty() => Ok(fetched.value),
+        Ok(fetched) => {
+            log::warn!(
+                "[ServiceGraph] neighbourhood read for org '{org_id}' left out: {:?}",
+                fetched.warnings
+            );
+            Err(NeighbourhoodStatus::Truncated)
+        }
+        Err(e) if e.is::<TooManySeries>() => Err(NeighbourhoodStatus::SkippedLarge),
+        Err(e) => {
+            log::warn!("[ServiceGraph] neighbourhood read failed for org '{org_id}': {e}");
+            Err(NeighbourhoodStatus::Failed)
+        }
+    }
 }
 
 #[cfg(feature = "enterprise")]
@@ -524,7 +856,7 @@ async fn legacy_trace_stream_set<'s>(
         .filter(|stream| stream.as_str() != placeholder)
         .map(|stream| (StreamType::Traces, stream.clone()))
         .collect();
-    Some(check_each(checker, user_id, org_id, wanted).await)
+    Some(check_each(checker, user_id, org_id, wanted, AfterError::Continue).await)
 }
 
 /// `None` when the user may read no requested stream, which the handlers answer with 403.
@@ -1169,7 +1501,7 @@ mod tests {
             )
         };
         checker.fail_stream_read_once(user, "other");
-        assert_eq!(read().await, Ok(Some(vec!["sel".into()])));
+        assert_eq!(read().await, Err(UnavailableReason::Timeout.into()));
 
         checker.set_list_mode(user, ListMode::On);
         checker.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
@@ -1602,6 +1934,7 @@ mod tests {
                     agent_id: None,
                     agent_name: None,
                     agent_env: None,
+                    ..Default::default()
                 },
             ),
         )
@@ -1638,6 +1971,7 @@ mod tests {
             agent_id: Some("id".to_string()),
             agent_name: Some("name".to_string()),
             agent_env: env.map(str::to_string),
+            ..Default::default()
         };
         assert_eq!(trace_stream_filter(Some("all".to_string())), None);
         assert_eq!(trace_stream_filter(Some(String::new())), None);
@@ -1672,6 +2006,7 @@ mod tests {
                 agent_id: None,
                 agent_name: None,
                 agent_env: None,
+                ..Default::default()
             },
         )
         .await;
@@ -1716,6 +2051,7 @@ mod tests {
                 agent_id: None,
                 agent_name: None,
                 agent_env: None,
+                ..Default::default()
             },
         )
         .await;
@@ -1730,19 +2066,174 @@ mod tests {
     fn graph_routes_document_the_authz_unavailable_response() {
         use utoipa::Path;
 
-        for operation in [
-            __path_get_current_topology::operation(),
-            __path_get_edge_history::operation(),
-        ] {
-            let docs = serde_json::to_value(operation).unwrap();
-            let unavailable = &docs["responses"]["503"];
-            assert!(unavailable["headers"]["Retry-After"].is_object());
-            assert!(unavailable["headers"]["X-O2-Authz"].is_object());
-            let schema = &unavailable["content"]["application/json"]["schema"];
+        let docs = serde_json::to_value(__path_get_current_topology::operation()).unwrap();
+        let unavailable = &docs["responses"]["503"];
+        assert!(unavailable["headers"]["Retry-After"].is_object());
+        assert!(unavailable["headers"]["X-O2-Authz"].is_object());
+        let schema = &unavailable["content"]["application/json"]["schema"];
+        assert_eq!(
+            schema["properties"]["error_code"]["example"],
+            "authz_unavailable"
+        );
+    }
+
+    #[test]
+    fn test_around_comes_from_the_query_string() {
+        let uri: axum::http::Uri = "/x?around=%20checkout,payments,,checkout".parse().unwrap();
+        let axum::extract::Query(query) =
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(
+            query.around_services(),
+            Some(vec!["checkout".to_string(), "payments".to_string()])
+        );
+        let uri: axum::http::Uri = "/x?around=,".parse().unwrap();
+        let axum::extract::Query(query) =
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri).unwrap();
+        assert_eq!(query.around_services(), None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod incidents {
+        use axum::http::StatusCode;
+
+        use super::*;
+
+        fn query(uri: &str) -> ServiceGraphQuery {
+            let uri: axum::http::Uri = uri.parse().unwrap();
+            axum::extract::Query::<ServiceGraphQuery>::try_from_uri(&uri)
+                .unwrap()
+                .0
+        }
+
+        #[test]
+        fn test_incident_flags_come_from_the_query_string() {
+            let asked = query("/x?incidents=true&around_incidents=true");
             assert_eq!(
-                schema["properties"]["error_code"]["example"],
-                "authz_unavailable"
+                (asked.incidents, asked.around_incidents),
+                (Some(true), Some(true))
             );
+            let plain = query("/x?around=checkout");
+            assert_eq!((plain.incidents, plain.around_incidents), (None, None));
+        }
+
+        #[test]
+        fn test_a_subject_that_is_no_incident_of_the_org_is_a_bad_request() {
+            let Err(refusal) = subject_listing(None) else {
+                panic!("refused")
+            };
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST);
+            let listed = Listed {
+                rows: vec![],
+                total: 0,
+            };
+            assert!(subject_listing(Some(listed)).is_ok());
+        }
+
+        #[test]
+        fn test_a_viewer_who_may_not_list_incidents_is_refused_with_403() {
+            let refusal = incidents_refusal(false).expect("refused");
+            assert_eq!(refusal.status(), StatusCode::FORBIDDEN);
+            assert!(incidents_refusal(true).is_none());
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    mod neighbourhood {
+        use config::meta::service_graph::TopologyMeta;
+
+        use super::*;
+
+        fn metric_edge(client: &str, server: &str, requests: f64) -> MetricEdge {
+            MetricEdge {
+                client: client.to_string(),
+                server: server.to_string(),
+                requests,
+                ..Default::default()
+            }
+        }
+
+        fn built(edges: Vec<MetricEdge>) -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+            o2_enterprise::enterprise::service_graph::build_topology_v4(TopologyInput {
+                edges,
+                ..Default::default()
+            })
+        }
+
+        fn live_graph() -> (Vec<ServiceNode>, Vec<ServiceEdge>) {
+            let mut edge = metric_edge("a", "b", 10.0);
+            edge.errors = 2.0;
+            built(vec![edge])
+        }
+
+        #[test]
+        fn test_a_partial_large_or_failed_read_is_left_out_with_its_status() {
+            let edges = vec![metric_edge("a", "b", 1.0)];
+            let fetched = |warnings: Vec<String>| -> anyhow::Result<Fetched<Vec<MetricEdge>>> {
+                Ok(Fetched {
+                    value: edges.clone(),
+                    warnings,
+                })
+            };
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec![])),
+                Ok(edges.clone())
+            );
+            assert_eq!(
+                settle_neighbourhood("org", fetched(vec!["partial".to_string()])),
+                Err(NeighbourhoodStatus::Truncated)
+            );
+            let large: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(TooManySeries(3_001).into());
+            assert_eq!(
+                settle_neighbourhood("org", large),
+                Err(NeighbourhoodStatus::SkippedLarge)
+            );
+            let down: anyhow::Result<Fetched<Vec<MetricEdge>>> = Err(anyhow::anyhow!("timeout"));
+            assert_eq!(
+                settle_neighbourhood("org", down),
+                Err(NeighbourhoodStatus::Failed)
+            );
+        }
+
+        #[tokio::test]
+        async fn test_a_partial_live_read_adds_no_dependencies_without_traffic() {
+            let names = ["a".to_string()];
+            let partial = ["a querier did not answer".to_string()];
+            let read = (Source::V4, partial.as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::Truncated)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::Truncated)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
+            assert!(graph.nodes.iter().all(|n| !n.no_traffic));
+        }
+
+        #[tokio::test]
+        async fn test_a_neighbourhood_of_too_many_services_is_not_read() {
+            let names: Vec<String> = (0..=NEIGHBOURHOOD_MAX_SERVICES)
+                .map(|i| format!("svc{i}"))
+                .collect();
+            let read = (Source::V4, [].as_slice());
+            let built = neighbourhood("org", &ReadFilter::default(), &names, 0, read).await;
+            assert!(matches!(built, Err(NeighbourhoodStatus::SkippedLarge)));
+            let (nodes, edges) = live_graph();
+            let graph = graph_with_neighbourhood(
+                (nodes, edges, vec![]),
+                TopologyMeta::default(),
+                Some(built),
+            );
+            assert_eq!(
+                graph.meta.unwrap().neighbourhood,
+                Some(NeighbourhoodStatus::SkippedLarge)
+            );
+            assert!(graph.edges.iter().all(|e| !e.no_traffic));
         }
     }
 }

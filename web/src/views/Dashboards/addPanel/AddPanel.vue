@@ -390,6 +390,7 @@ import { usePanelLivePreview } from "@/composables/dashboard/usePanelLivePreview
 import { useAutoRunToggle } from "@/composables/dashboard/useAutoRunToggle";
 import {
   keepLoadedPanelChoices,
+  panelAxisLabels,
   validateConditions,
   builderQueryRejection,
   validateJoinFields,
@@ -397,13 +398,14 @@ import {
 } from "@/utils/dashboard/panelValidation";
 import { restoreDashboardPanelStreamType, saveDashboardPanelStream } from "@/utils/streamPersist";
 import { findPanelById } from "@/utils/dashboard/findPanel";
+import { restoreJoinStreamTypes } from "@/utils/dashboard/dashboardAutoQueryBuilder";
 import {
   applyEditorMountDefaults,
   applyPanelConfigDefaults,
 } from "@/utils/dashboard/panelConfigDefaults";
 import { parseCalendarToken } from "@/utils/dashboard/calendarPeriods";
 import { getVariableSuggestions } from "@/utils/dashboard/variableSuggestions";
-import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
 import { createDashboardsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import { useVariablesManager } from "@/composables/dashboard/useVariablesManager";
 import { PanelEditor } from "@/components/dashboards/PanelEditor";
@@ -983,6 +985,15 @@ export default defineComponent({
       return copy;
     };
 
+    // A join saved before the server kept its stream type gets it back from the SQL only here, so drafts compare without it.
+    const comparablePanel = (panel: any) => {
+      const copy = withoutGridLayout(panel);
+      copy.queries?.forEach((query: any) =>
+        query?.joins?.forEach((join: any) => delete join?.streamType),
+      );
+      return copy;
+    };
+
     /** Edit mode passes the server panel (undefined once deleted); a new panel passes null. */
     const findDraftToContinue = async (serverPanel: any): Promise<PanelDraft | null> => {
       if (!draftsEnabled) return null;
@@ -998,7 +1009,7 @@ export default defineComponent({
       const changedOnServer =
         editMode.value &&
         !!draft.basePanel &&
-        !isEqual(withoutGridLayout(draft.basePanel), withoutGridLayout(serverPanel));
+        !isEqual(comparablePanel(draft.basePanel), comparablePanel(serverPanel));
       const choice = await askRestore(draft, changedOnServer);
       if (editorDisposed) return null;
       if (choice === "fresh") deletePanelDraft(scope);
@@ -1091,6 +1102,7 @@ export default defineComponent({
         }
         // A newer version's choice selects no option here; Save keeps it rather than failing or dropping it.
         keepLoadedPanelChoices(dashboardPanelData.data);
+        dashboardPanelData.data.queries?.forEach(restoreJoinStreamTypes);
       } catch (e) {
         console.error("Error while parsing panel data", e);
       }
@@ -1109,8 +1121,11 @@ export default defineComponent({
     onMounted(async () => {
       // The page is route-locked and the top bar explains it; loading would only 403.
       if (dashboardsLocked.value) return;
-      // assign the route query params
-      routeQueryParamsOnMount = withoutFocusParam(JSON.parse(JSON.stringify(route?.query ?? {})));
+      // On the dashboard view a panelId opens View Panel, so the edited panel's id stays behind.
+      const { panelId: _edited, ...viewQuery } = withoutFocusParam(
+        JSON.parse(JSON.stringify(route?.query ?? {})),
+      );
+      routeQueryParamsOnMount = viewQuery;
 
       errorData.errors = [];
 
@@ -2280,18 +2295,10 @@ export default defineComponent({
       const panel = dashboardPanelData.data;
       // An alert list reads the alerts API, so its empty builder query is not a missing query.
       if (panel.type === "alert-list") return errors;
+      const labels = panelAxisLabels(t, panel.type);
       panel.queries.forEach((query: any, index: number) => {
         if (query?.customQuery) return;
-        validateSQLPanelFields(
-          t,
-          panel,
-          index,
-          t("panel.xAxisShort"),
-          t("panel.yAxisShort"),
-          errors,
-          true,
-          "dashboard",
-        );
+        validateSQLPanelFields(t, panel, index, labels.x, labels.y, errors, true, "dashboard");
         if (panel.queryType !== "promql") validateJoinFields(t, query?.joins, errors);
         // A query the builder left empty on purpose says why, not that it is empty.
         const rejection = builderQueryRejection(t, dashboardPanelData, query);

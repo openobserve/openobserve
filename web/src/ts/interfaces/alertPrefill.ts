@@ -78,6 +78,8 @@ export interface AlertPrefillConditionGroup {
 }
 
 export interface AlertPrefillAggregation {
+  /** One alert per returned row (SQL) or group; absent is one alert. */
+  multi_alert?: boolean;
   group_by: string[];
   function: string;
   having: {
@@ -219,6 +221,9 @@ export interface AlertPrefill {
 
   /** Source-specific; never read by the form. Summary / telemetry only. */
   meta?: Record<string, unknown>;
+
+  /** In-app path the form's Cancel returns to; set by `openAlertCreation` for a source that asks for it. */
+  returnTo?: string;
 }
 
 /** One suggested setting change, `from` being the value the analysis read off the alert. */

@@ -24,7 +24,7 @@
  *   4. Other  (the type icon on each row already says its type)
  */
 
-import { gt } from "@/types/i18n";
+import { gt, type I18nKey } from "@/types/i18n";
 import type { FieldAlias } from "@/services/service_streams";
 import type { FieldGroupingConfig } from "@/composables/useServiceCorrelation";
 
@@ -51,6 +51,32 @@ const CATEGORY_LABELS: Record<string, string> = {
   get [CATEGORY.OTHER]() {
     return gt("common.other");
   },
+};
+
+// Known group keys with the server's English default; only that default gives way to the user's language.
+const KNOWN_GROUP_LABELS: Record<string, [I18nKey, string]> = {
+  http: ["search.fieldGroup.http", "HTTP"],
+  db: ["search.fieldGroup.db", "Database"],
+  net: ["search.fieldGroup.net", "Network"],
+  trace: ["search.fieldGroup.trace", "Tracing"],
+  messaging: ["search.fieldGroup.messaging", "Messaging"],
+  k8s: ["search.fieldGroup.k8s", "Kubernetes"],
+  container: ["search.fieldGroup.container", "Container"],
+  cloud: ["search.fieldGroup.cloud", "Cloud"],
+  process: ["search.fieldGroup.process", "Process"],
+  runtime: ["search.fieldGroup.runtime", "Runtime"],
+  host: ["search.fieldGroup.host", "Host"],
+  system: ["search.fieldGroup.system", "System"],
+  app: ["search.fieldGroup.app", "Application"],
+  service: ["search.fieldGroup.service", "Service"],
+  server: ["search.fieldGroup.server", "Server"],
+  client: ["search.fieldGroup.client", "Client"],
+  error: ["search.fieldGroup.error", "Error"],
+  code: ["search.fieldGroup.code", "Code"],
+  node: ["search.fieldGroup.node", "Node"],
+  body: ["search.fieldGroup.body", "Body"],
+  common: ["search.fieldGroup.common", "Common"],
+  observability: ["search.fieldGroup.observability", "Observability"],
 };
 
 // Normalise a raw prefix to its canonical group key via the fetched grouping config.
@@ -190,16 +216,17 @@ export function resolveFieldGroup(
 }
 
 /**
- * Display label for a group key.
- * Checks semantic index first, then fetched group_labels, then CATEGORY_LABELS, then capitalises key.
+ * Display label for a group key: an org-set label first, the translation of a known group
+ * over its English default, then CATEGORY_LABELS, then the capitalised key.
  */
 export function getGroupLabel(groupKey: string, index: SemanticIndex | null): string {
-  if (index) {
-    const label = index.groupLabels.get(groupKey);
-    if (label) return label;
-    const fetched = index.grouping?.group_labels?.[groupKey];
-    if (fetched) return fetched;
-  }
+  const label = index?.groupLabels.get(groupKey) || index?.grouping?.group_labels?.[groupKey];
+  const known = Object.hasOwn(KNOWN_GROUP_LABELS, groupKey) ? KNOWN_GROUP_LABELS[groupKey] : null;
+  const lower = label?.toLowerCase();
+  // A capitalised key is the index's own fallback, not a label the org chose.
+  if (known && (!lower || lower === groupKey || lower === known[1].toLowerCase()))
+    return gt(known[0]);
+  if (label) return label;
   if (groupKey in CATEGORY_LABELS) return CATEGORY_LABELS[groupKey];
   return groupKey.charAt(0).toUpperCase() + groupKey.slice(1);
 }

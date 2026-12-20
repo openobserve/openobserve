@@ -146,7 +146,7 @@ impl TopKHeapStream {
         schema: SchemaRef,
         stream: SendableRecordBatchStream,
         sort_field: String,
-        descending: bool,
+        sort_options: SortOptions,
         limit: usize,
     ) -> Result<Self> {
         // Find the index of the sort column
@@ -159,11 +159,6 @@ impl TopKHeapStream {
 
         // Create RowConverter for the sort column with proper sort options
         let sort_field_ref = &schema.fields()[sort_column_index];
-        let sort_options = if descending {
-            SortOptions::default().desc()
-        } else {
-            SortOptions::default().asc()
-        };
         let sort_field =
             SortField::new_with_options(sort_field_ref.data_type().clone(), sort_options);
         let row_converter = RowConverter::new(vec![sort_field])?;
@@ -383,8 +378,8 @@ mod tests {
             schema.clone(),
             stream,
             "count".to_string(),
-            true, // descending
-            5,    // limit
+            SortOptions::default().desc(),
+            5, // limit
         )
         .unwrap();
 
@@ -453,8 +448,8 @@ mod tests {
             schema.clone(),
             stream,
             "value".to_string(),
-            false, // ascending
-            5,     // limit
+            SortOptions::default().asc(),
+            5, // limit
         )
         .unwrap();
 
@@ -525,8 +520,8 @@ mod tests {
             schema.clone(),
             stream,
             "score".to_string(),
-            true, // descending
-            2,    // limit to 2
+            SortOptions::default().desc(),
+            2, // limit to 2
         )
         .unwrap();
 
@@ -624,8 +619,8 @@ mod tests {
             schema.clone(),
             stream,
             "score".to_string(),
-            true, // descending
-            5,    // all 5 rows
+            SortOptions::default().desc(),
+            5, // all 5 rows
         )
         .unwrap();
 
@@ -746,8 +741,8 @@ mod tests {
             schema.clone(),
             stream,
             "value".to_string(),
-            true, // descending
-            3,    // limit to 3, but we have 6 batches
+            SortOptions::default().desc(),
+            3, // limit to 3, but we have 6 batches
         )
         .unwrap();
 
@@ -810,8 +805,14 @@ mod tests {
         let stream: SendableRecordBatchStream =
             Box::pin(RecordBatchStreamAdapter::new(schema.clone(), input));
 
-        let mut topk_stream =
-            TopKHeapStream::new(schema, stream, "count".to_string(), true, 5).unwrap();
+        let mut topk_stream = TopKHeapStream::new(
+            schema,
+            stream,
+            "count".to_string(),
+            SortOptions::default().desc(),
+            5,
+        )
+        .unwrap();
 
         let mut err = None;
         while let Some(result) = topk_stream.next().await {
@@ -833,7 +834,13 @@ mod tests {
         let stream: SendableRecordBatchStream =
             Box::pin(TestRecordBatchStream::new(schema.clone(), vec![]));
 
-        let res = TopKHeapStream::new(schema, stream, "missing".to_string(), true, 5);
+        let res = TopKHeapStream::new(
+            schema,
+            stream,
+            "missing".to_string(),
+            SortOptions::default().desc(),
+            5,
+        );
         assert!(res.is_err());
     }
 }

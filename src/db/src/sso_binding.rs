@@ -70,7 +70,7 @@ static UNTRUSTED_SINCE: AtomicI64 = AtomicI64::new(0);
 static ANNOUNCED: std::sync::Mutex<Vec<(String, CachedBindings)>> =
     std::sync::Mutex::new(Vec::new());
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindingState {
     /// An unproven sighting, recorded only before binding checks were always on.
@@ -91,7 +91,7 @@ impl BindingState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubjectKind {
     Upstream,
@@ -100,7 +100,7 @@ pub enum SubjectKind {
     Awaiting,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BindMethod {
     SignUp,
@@ -112,7 +112,7 @@ pub enum BindMethod {
 }
 
 /// The upstream account a Dex `sub` names: issuer, connector and subject.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Identity {
     pub issuer: String,
     pub connector_id: String,
@@ -149,7 +149,7 @@ impl Identity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Binding {
     #[serde(flatten)]
     pub identity: Identity,
@@ -192,7 +192,7 @@ pub struct Binding {
 
 /// Each region's users row ids a pair was made for; sign-ups racing for one identity leave
 /// several. A released id is one a failed sign-up never created.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RowIds {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_region: BTreeMap<String, Vec<String>>,

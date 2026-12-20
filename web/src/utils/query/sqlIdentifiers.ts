@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import store from "@/stores";
+import { addSpacesToOperators } from "@/utils/queryUtils";
 
 const SIMPLE_IDENTIFIER_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
 let cachedKeywordSource: unknown = null;
@@ -85,3 +86,46 @@ export const buildColumnIdentifierAst = (identifier: string) => {
 
   return { expr: { type, value: rawIdentifier } };
 };
+
+// Index just past the closing `quote` of the span opening at `start`; a doubled quote is an escape.
+function spanEnd(text: string, start: number, quote: string): number {
+  let i = start + 1;
+  while (i < text.length) {
+    if (text[i] === quote) {
+      if (text[i + 1] !== quote) return i + 1;
+      i += 2;
+    } else i++;
+  }
+  return text.length;
+}
+
+// Re-quotes known field names for the SQL toggle, adding quotes where needed; text inside a single-quoted literal is never touched.
+export function requoteFilterFieldNames(filter: string, fieldNames: ReadonlySet<string>): string {
+  const spaced = addSpacesToOperators(filter);
+  let out = "";
+  let i = 0;
+  while (i < spaced.length) {
+    const char = spaced[i];
+    if (char === "'") {
+      const end = spanEnd(spaced, i, "'");
+      out += spaced.slice(i, end);
+      i = end;
+    } else if (char === '"') {
+      const end = spanEnd(spaced, i, '"');
+      const raw = spaced.slice(i, end);
+      const name = stripSqlIdentifierQuotes(raw);
+      out += fieldNames.has(name) ? quoteSqlIdentifierIfNeeded(name) : raw;
+      i = end;
+    } else if (/\s/.test(char)) {
+      out += char;
+      i++;
+    } else {
+      let end = i;
+      while (end < spaced.length && !/[\s'"]/.test(spaced[end])) end++;
+      const token = spaced.slice(i, end);
+      out += fieldNames.has(token) ? quoteSqlIdentifierIfNeeded(token) : token;
+      i = end;
+    }
+  }
+  return out;
+}

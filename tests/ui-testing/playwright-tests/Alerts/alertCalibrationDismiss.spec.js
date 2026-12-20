@@ -189,10 +189,13 @@ test.describe("Alert Calibration dismiss and reopen", () => {
       await pm.alertCalibrationPage.fillDismissForm({ reason: "expected" });
       await pm.alertCalibrationPage.submitDismiss();
       await pm.alertCalibrationPage.expectDialogClosed();
+      // The Dismissed list re-reads once on mount; API writes racing that read leave it stale.
+      const listRead = pm.alertCalibrationPage.waitForDismissalsRead();
       await pm.alertCalibrationPage.showDismissed();
       await expect(page.locator(pm.alertCalibrationPage.dismiss.dismissedTable)).toContainText(
         alertName,
       );
+      expect((await listRead).ok()).toBe(true);
 
       // Another session reopens and dismisses again, so the row on screen is two revisions old.
       expect((await reopenViaApi(page, findingId, 1)).status()).toBe(200);
@@ -200,7 +203,7 @@ test.describe("Alert Calibration dismiss and reopen", () => {
         rule_id: "no_destination",
         scope_kind: "alert",
         scope_key: alertId,
-        reason: "expected",
+        reason: "known_issue",
         duration_days: 90,
       });
       expect(again.status(), await again.text()).toBe(200);
@@ -215,7 +218,11 @@ test.describe("Alert Calibration dismiss and reopen", () => {
         "warning",
         "This dismissal changed since you loaded it.",
       );
+      // The other session's reason on screen proves the row re-rendered with revision 3 before the retry.
+      await pm.alertCalibrationPage.expectDismissedRowText(alertName, "Will fix later");
+      const retry = pm.alertCalibrationPage.waitForReopenRequest();
       await mine.click();
+      expect((await retry).postDataJSON()).toEqual({ expected_revision: 3 });
       await pm.alertCalibrationPage.expectToast(
         "success",
         "Undone. The finding is shown again.",

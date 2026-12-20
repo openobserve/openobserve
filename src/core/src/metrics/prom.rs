@@ -27,7 +27,7 @@ use config::{
     meta::{
         alerts::alert,
         promql::*,
-        search::default_use_cache,
+        search::{Request, default_use_cache},
         self_reporting::usage::UsageType,
         stream::{StreamParams, StreamPartition, StreamStats, StreamType},
     },
@@ -51,7 +51,10 @@ use promql::utils::absent_label_rejects_all;
 use promql_parser::{label::MatchOp, parser};
 use proto::prometheus_rpc;
 use schema::stream_schema_exists;
-use search_service;
+use search_service::{
+    self,
+    input::{CacheMode, SearchInput},
+};
 
 use super::{
     columnar, ingest,
@@ -185,7 +188,7 @@ pub async fn remote_write(
     let mut stream_pipeline_inputs: HashMap<String, Vec<(json::Value, i64)>> = HashMap::new();
 
     // realtime alerts
-    let mut stream_alerts_map: HashMap<String, Vec<alert::Alert>> = HashMap::new();
+    let mut stream_alerts_map: HashMap<String, Vec<std::sync::Arc<alert::Alert>>> = HashMap::new();
     let mut stream_trigger_map: HashMap<String, Option<ingest::StreamTriggers>> = HashMap::new();
 
     let decoded = config::utils::snappy::decode_raw_snappy(&body, cfg.limit.req_payload_limit)
@@ -227,9 +230,13 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) =
-            db::schema::update_setting(org_id, &metric_name, StreamType::Metrics, extra_metadata)
-                .await
+        if let Err(e) = ::schema::update_stream_metadata(
+            org_id,
+            &metric_name,
+            StreamType::Metrics,
+            extra_metadata,
+        )
+        .await
         {
             log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
         }
@@ -884,30 +891,9 @@ fn normalize_series_time_range(start: i64, end: i64) -> (i64, i64) {
     (start, end)
 }
 
-fn metadata_search_request(sql: String, start: i64, end: i64) -> config::meta::search::Request {
+fn metadata_search_request(sql: String, start: i64, end: i64) -> Request {
     let (start, end) = normalize_series_time_range(start, end);
-    config::meta::search::Request {
-        query: config::meta::search::Query {
-            sql,
-            from: 0,
-            size: 1000,
-            start_time: start,
-            end_time: end,
-            ..Default::default()
-        },
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        search_type: None,
-        search_event_context: None,
-        use_cache: default_use_cache(),
-        use_index: true,
-        clear_cache: false,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
-    }
+    Request::new(sql, start, end).with_size(1000)
 }
 
 pub async fn get_series(
@@ -937,7 +923,9 @@ pub async fn get_series(
     };
 
     let req = metadata_search_request(sql, start, end);
-    let series = match search_service::search("", org_id, StreamType::Metrics, None, &req).await {
+    let input = SearchInput::internal("", org_id, StreamType::Metrics, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let series = match search_service::search(input).await {
         Err(err) => {
             log::error!("search series error: org_id: {org_id}, error: {err}");
             return Err(err);
@@ -1098,7 +1086,9 @@ pub async fn get_label_values(
     let sql = metadata_sql(&metric_name, &[&label_name], &schema, selector.as_ref());
 
     let req = metadata_search_request(sql, start, end);
-    let mut label_values = match search_service::search("", org_id, stream_type, None, &req).await {
+    let input = SearchInput::internal("", org_id, stream_type, req)
+        .with_cache(CacheMode::from_flags(default_use_cache(), false));
+    let mut label_values = match search_service::search(input).await {
         Ok(resp) => resp
             .hits
             .iter()
@@ -2626,46 +2616,32 @@ mod tests {
         .await
         .unwrap();
 
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Metrics, &long_name)
-                .is_some();
         // stale markers, float or histogram, count as written; a histogram missing buckets does not
-        let expected_written = if bounded {
-            WrittenCounts {
-                samples: 2,
-                histograms: 1,
-                exemplars: 0,
-            }
-        } else {
-            WrittenCounts {
-                samples: 3,
-                histograms: 3,
-                exemplars: 2,
-            }
+        let expected_written = WrittenCounts {
+            samples: 2,
+            histograms: 1,
+            exemplars: 0,
         };
         assert_eq!(outcome.written, expected_written);
-        match outcome.rejected {
-            Some(reason) => assert!(
-                bounded
-                    && reason.starts_with(
-                        "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
-                    ),
-                "{reason}"
+        let reason = outcome.rejected.unwrap();
+        assert!(
+            reason.starts_with(
+                "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
             ),
-            None => assert!(!bounded),
-        }
+            "{reason}"
+        );
         let labels = [WRITE_ENDPOINT, "400", org_id, "metrics", "", ""];
         let rejected_requests = config::metrics::HTTP_INCOMING_REQUESTS
             .with_label_values(&labels)
             .get();
-        assert_eq!(rejected_requests > 0, bounded);
+        assert!(rejected_requests > 0);
         let expected = [
             ("test_prom_key_len_ok".to_string(), true),
             (format!("{histogram_name}_sum"), true),
-            (long_name, !bounded),
-            (format!("{histogram_name}_count"), !bounded),
-            (format!("{histogram_name}_bucket"), !bounded),
-            (exemplars_stream_name(&histogram_name), !bounded),
+            (long_name, false),
+            (format!("{histogram_name}_count"), false),
+            (format!("{histogram_name}_bucket"), false),
+            (exemplars_stream_name(&histogram_name), false),
         ];
         for (name, created) in expected {
             let exists = infra::schema::exists(org_id, StreamType::Metrics, &name).await;

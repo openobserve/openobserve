@@ -207,7 +207,20 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 193: drop the old secret store tables and columns incl. organizations.org_incarnation;
 // rename `credential_values` back to `llm_secrets`.
 // 194: create org_secrets and org_secret_backends, the secret store tables.
-pub const DB_SCHEMA_VERSION: u64 = 194;
+// 195: add org_secret_backends.external_id for mapped AWS backends.
+// 196: one enabled user realtime pipeline per source stream, as a unique index.
+// 197: create alert_incident_links for incident links.
+// 198: AutoResolve on alerts: create autoresolve_triggers, add autoresolve_runs.analysis_run_id
+// and alert_id and autoresolve_corrections.alert_id, count a waiting run in the live indexes.
+// 199: create oncall_push_devices.
+// 200: create mobile_pairing_codes.
+// 201: create mobile_sessions.
+// 202: index mobile_sessions.prev_refresh_hash uniquely.
+// 203: create push_relay_registration, this cluster's sign-up at the push relay.
+// 204: add oncall_response_events.devices, each device's answer to a push delivery.
+// 205: add mobile_sessions.expiry_reminded_for, the expiry already emailed a reminder.
+// 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
+pub const DB_SCHEMA_VERSION: u64 = 206;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2062,7 +2075,11 @@ pub struct Http {
     pub addr: String,
     #[env_config(name = "ZO_HTTP_IPV6_ENABLED", default = false)]
     pub ipv6_enabled: bool,
-    #[env_config(name = "ZO_HTTP_TLS_SKIP_VERIFY", default = false)]
+    #[env_config(
+        name = "ZO_HTTP_TLS_SKIP_VERIFY",
+        default = false,
+        help = "If true, internal HTTP clients (such as the node heartbeat) skip certificate verification when calling other nodes. Set on all nodes."
+    )]
     pub tls_skip_verify: bool,
     #[env_config(name = "ZO_HTTP_TLS_ENABLED", default = false)]
     pub tls_enabled: bool,
@@ -2070,6 +2087,12 @@ pub struct Http {
     pub tls_cert_path: String,
     #[env_config(name = "ZO_HTTP_TLS_KEY_PATH", default = "")]
     pub tls_key_path: String,
+    #[env_config(
+        name = "ZO_HTTP_TLS_CERT_DOMAIN",
+        default = "",
+        help = "Optional name internal HTTP clients verify peer certificates against instead of the peer address. Leave empty to verify the address. Applies only when ZO_HTTP_TLS_ENABLED is true."
+    )]
+    pub tls_cert_domain: String,
     #[env_config(
         name = "ZO_HTTP_TLS_ROOT_CERTIFICATES",
         parse,
@@ -2290,12 +2313,6 @@ pub struct Search {
         help = "Enable single node optimize(used for debug, not document)"
     )]
     pub feature_single_node_optimize_enabled: bool,
-    #[env_config(
-        name = "ZO_FEATURE_PARTIAL_REDUCE_ENABLED",
-        default = true,
-        help = "Enable partial reduce aggregation to reduce data transfer to the leader"
-    )]
-    pub feature_partial_reduce_enabled: bool,
 
     #[env_config(name = "ZO_FEATURE_JOIN_MATCH_ONE_ENABLED", default = false)]
     pub feature_join_match_one_enabled: bool,
@@ -2339,18 +2356,6 @@ pub struct Search {
     pub feature_query_exclude_all: bool,
     #[env_config(name = "ZO_AGGREGATION_TOPK_ENABLED", default = true)]
     pub aggregation_topk_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_ENABLED",
-        default = true,
-        help = "Use the heap implementation for eligible aggregate TopK plans"
-    )]
-    pub aggregation_topk_heap_enabled: bool,
-    #[env_config(
-        name = "ZO_AGGREGATION_TOPK_HEAP_MAX_LIMIT",
-        default = 500,
-        help = "Maximum aggregate TopK limit that uses the heap implementation"
-    )]
-    pub aggregation_topk_heap_max_limit: u64,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2585,6 +2590,12 @@ pub struct Common {
         help = "Enable dedicated runtime with CPU binding for WAL writer threads"
     )]
     pub wal_dedicated_runtime_enabled: bool,
+    #[env_config(
+        name = "ZO_TLS_POST_QUANTUM_ENABLED",
+        default = true,
+        help = "Offer hybrid post-quantum key exchange in TLS; false keeps classical groups only. Takes effect on restart only."
+    )]
+    pub tls_post_quantum_enabled: bool,
     #[env_config(name = "ZO_TRACING_ENABLED", default = false)]
     pub tracing_enabled: bool,
     #[env_config(name = "ZO_TRACING_SEARCH_ENABLED", default = false)]
@@ -2630,6 +2641,18 @@ pub struct Common {
         help = "Comma-separated list of environment variable names to include as resource attributes in traces."
     )]
     pub tracing_extra_envs: String,
+    #[env_config(
+        name = "ZO_TRACING_TLS_SKIP_VERIFY",
+        default = false,
+        help = "Skip certificate verification when exporting traces to an https OTLP endpoint. For testing only."
+    )]
+    pub tracing_tls_skip_verify: bool,
+    #[env_config(
+        name = "ZO_TRACING_TLS_CA_BUNDLE_PATH",
+        default = "",
+        help = "Path to a PEM file of extra CA certificates trusted when exporting traces to an https OTLP endpoint."
+    )]
+    pub tracing_tls_ca_bundle_path: String,
     #[env_config(name = "ZO_TELEMETRY", default = true)]
     pub telemetry_enabled: bool,
     #[env_config(name = "ZO_TELEMETRY_URL", default = "https://e1.zinclabs.dev")]
@@ -2855,6 +2878,18 @@ pub struct Common {
         help = "Interval in seconds for syncing built-in model pricing from GitHub. Default: 6 hours (21600)."
     )]
     pub model_pricing_sync_interval_secs: u64,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_URL",
+        default = "https://openobserve-datasources-bucket.s3.amazonaws.com/alerts/",
+        help = "Base URL of the published Alert Library (manifest.json and the alert files). Point it at an internal mirror of the same files on an air-gapped install."
+    )]
+    pub alert_library_url: String,
+    #[env_config(
+        name = "ZO_ALERT_LIBRARY_SYNC_INTERVAL_SECS",
+        default = 21600,
+        help = "How often each node re-checks the Alert Library manifest ETag. Default: 6 hours (21600)."
+    )]
+    pub alert_library_sync_interval_secs: u64,
     #[env_config(name = "ZO_FAKE_ES_VERSION", default = "")]
     pub fake_es_version: String,
     #[env_config(
@@ -3111,13 +3146,6 @@ pub struct Limit {
     pub query_partition_by_secs: usize,
     #[env_config(name = "ZO_QUERY_PARTITION_MAX_NUM", default = 100)] // max number of partitions
     pub query_partition_max_num: usize,
-    // Default Config: Run Query Recommendation Analysis for last one hour for every hour
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_DURATION", default = 3600000000)] // microseconds
-    pub query_recommendation_duration: i64,
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_INTERVAL", default = 3600)] // seconds
-    pub query_recommendation_analysis_interval: i64,
-    #[env_config(name = "ZO_QUERY_RECOMMENDATION_TOP_K", default = 128)]
-    pub query_recommendation_top_k: usize,
     #[env_config(name = "ZO_INGEST_ALLOWED_UPTO", default = 5)] // in hours - in past
     pub ingest_allowed_upto: i64,
     pub ingest_allowed_upto_micro: i64,
@@ -3177,7 +3205,11 @@ pub struct Limit {
     pub wal_runtime_worker_num: usize, // equals to mem_table_bucket_num if 0
     #[env_config(name = "ZO_CALCULATE_STATS_INTERVAL", default = 600)] // seconds
     pub calculate_stats_interval: u64,
-    #[env_config(name = "ZO_HTTP_SHUTDOWN_TIMEOUT", default = 5)] // seconds
+    #[env_config(
+        name = "ZO_HTTP_SHUTDOWN_TIMEOUT",
+        default = 5,
+        help = "Seconds a stopping node waits for open HTTP requests, and then again for open gRPC calls, before it cuts them. Values below 1 count as 1."
+    )]
     pub http_shutdown_timeout: u64,
     #[env_config(name = "ZO_HTTP_SLOW_LOG_THRESHOLD", default = 5)] // seconds
     pub http_slow_log_threshold: u64,
@@ -3257,7 +3289,7 @@ pub struct Limit {
         help = "How long rows of Autobot's action ledger (Activity) are kept, in days. Their before/after snapshots are always cleared once the 24 h undo window passes. 0 or less keeps every row."
     )]
     pub ai_actions_retention_days: i64,
-    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 90)] // seconds
+    #[env_config(name = "ZO_ALERT_SCHEDULE_TIMEOUT", default = 300)] // seconds
     pub alert_schedule_timeout: i64,
     #[env_config(
         name = "ZO_ALERT_PREVIEW_TIMERANGE_MINUTES",
@@ -3350,12 +3382,6 @@ pub struct Limit {
         help = "Max anomaly-detection jobs pulled per cycle and the worker-pool size. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_CONCURRENCY."
     )]
     pub scheduler_anomaly_concurrency: i64,
-    #[env_config(
-        name = "ZO_SCHEDULER_QUERY_RECO_CONCURRENCY",
-        default = 0,
-        help = "Max query-recommendation jobs pulled per cycle and the worker-pool size. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_CONCURRENCY."
-    )]
-    pub scheduler_query_reco_concurrency: i64,
     // Per-module poll cadence in seconds. 0 = inherit ZO_ALERT_SCHEDULE_INTERVAL (the alert pull
     // frequency). Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. One var per module so each
     // puller can poll at its own rate (e.g. backfill slower, synthetics faster). The alert lane
@@ -3402,12 +3428,6 @@ pub struct Limit {
         help = "Poll cadence in seconds for the anomaly-detection puller. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_INTERVAL."
     )]
     pub scheduler_anomaly_interval: i64,
-    #[env_config(
-        name = "ZO_SCHEDULER_QUERY_RECO_INTERVAL",
-        default = 0, // seconds
-        help = "Poll cadence in seconds for the query-recommendation puller. Only used when ZO_SCHEDULER_PER_MODULE_PULLERS=true. 0 inherits ZO_ALERT_SCHEDULE_INTERVAL."
-    )]
-    pub scheduler_query_reco_interval: i64,
     #[env_config(
         name = "ZO_SCHEDULER_ALERT_CALIBRATION_INTERVAL",
         default = 0, // seconds
@@ -3505,7 +3525,7 @@ pub struct Limit {
     #[env_config(
         name = "ZO_INDEX_ALL_MAX_VALUE_LENGTH",
         default = 0,
-        help = "Maximum length of a value in the index all feature."
+        help = "Maximum string length in bytes for _all_values (0 = unlimited). Longer strings are omitted entirely, even from full-text fields, so match_all may miss them."
     )]
     pub index_all_max_value_length: usize,
     #[env_config(
@@ -3654,6 +3674,12 @@ pub struct Limit {
         help = "Never run the workflow HTTP worker on this node"
     )]
     pub workflow_hook_worker_disabled: bool,
+    #[env_config(
+        name = "O2_AUTORESOLVE_SIEM_FOLLOWUP_ENABLED",
+        default = true,
+        help = "Give every entity a SIEM firing brings to an open security case to a run of each AutoResolve the detection triggers. false starts runs only for firings that open a case."
+    )]
+    pub autoresolve_siem_followup_enabled: bool,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -3837,8 +3863,6 @@ pub struct DiskCache {
     // queries read them directly from object storage. default 0 means no limit
     #[env_config(name = "ZO_DISK_CACHE_MAX_AGE_DAYS", default = 0)]
     pub max_age_days: i64,
-    #[env_config(name = "ZO_DISK_CACHE_MULTI_DIR", default = "")] // dir1,dir2,dir3...
-    pub multi_dir: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -4942,6 +4966,14 @@ fn check_http_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
              and ZO_HTTP_TLS_KEY_PATH must be set."
         ));
     }
+    if !cfg.http.tls_cert_domain.is_empty()
+        && rustls::pki_types::ServerName::try_from(cfg.http.tls_cert_domain.as_str()).is_err()
+    {
+        return Err(anyhow::anyhow!(
+            "ZO_HTTP_TLS_CERT_DOMAIN must be a valid DNS name or IP address, got {}",
+            cfg.http.tls_cert_domain
+        ));
+    }
     Ok(())
 }
 
@@ -5147,12 +5179,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.disk_cache.gc_size *= 1024 * 1024;
     }
 
-    if cfg.disk_cache.multi_dir.contains('/') {
-        return Err(anyhow::anyhow!(
-            "ZO_DISK_CACHE_MULTI_DIR only supports a single directory level, can not contains / "
-        ));
-    }
-
     if cfg.disk_cache.bucket_num == 0 {
         // because we validate cpu_num before this
         // we can be sure here that value is sane.
@@ -5177,14 +5203,6 @@ fn check_disk_cache_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
             cfg.disk_cache.bucket_num = (threads as f64 * 1.5) as usize;
         }
     }
-    cfg.disk_cache.bucket_num = max(
-        cfg.disk_cache.bucket_num,
-        cfg.disk_cache
-            .multi_dir
-            .split(',')
-            .filter(|s| !s.trim().is_empty())
-            .count(),
-    );
     cfg.disk_cache.max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.result_max_size /= cfg.disk_cache.bucket_num;
     cfg.disk_cache.aggregation_max_size /= cfg.disk_cache.bucket_num;
@@ -6642,6 +6660,10 @@ mod tests {
         cfg.http.tls_cert_path = "/certs/server.crt".to_string();
         cfg.http.tls_key_path = "/certs/server.key".to_string();
         assert!(check_http_config(&mut cfg).is_ok());
+        for (domain, ok) in [("node.internal", true), ("not a domain!", false)] {
+            cfg.http.tls_cert_domain = domain.to_string();
+            assert_eq!(check_http_config(&mut cfg).is_ok(), ok, "{domain}");
+        }
     }
 
     #[test]

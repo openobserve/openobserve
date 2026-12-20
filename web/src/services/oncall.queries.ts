@@ -46,6 +46,9 @@ import type {
   Override,
   OwnershipRule,
   OwnershipStats,
+  DeviceView,
+  PairingCreated,
+  PairingStatus,
   PresetDescriptor,
   ResolvedSegment,
   Rotation,
@@ -58,7 +61,7 @@ import type {
   TeamOverview,
   Unavailability,
 } from "@/ts/interfaces/oncall";
-import { holderStretches } from "@/utils/oncall";
+import { holderStretches, pairingPolls } from "@/utils/oncall";
 import type { OncallTeamRoom } from "@/utils/slackAppDestination";
 
 /// Derived from the service so a new filter cannot silently fall out of the key.
@@ -403,7 +406,8 @@ export const responseHistoryQuery = (org: string, responseId: string, limit?: nu
     queryFn: async (): Promise<OnCallResponse[]> =>
       (await oncallService.responseHistory({ org_identifier: org, response_id: responseId, limit }))
         .data ?? [],
-    staleTime: NORMAL_STALE_TIME,
+    // Live: an earlier firing can still be open and be acknowledged from another tab, Slack or a phone.
+    staleTime: LIVE_STALE_TIME,
   });
 
 /** Receipts land after the page does, so this can be stale the moment it is read. */
@@ -501,6 +505,19 @@ export const contactQuery = (org: string, userEmail: string) =>
     staleTime: LIVE_STALE_TIME,
   });
 
+/** How often the add-a-phone dialog asks whether the phone has claimed or picked up its code. */
+export const PAIRING_POLL_MS = 2_000;
+
+/** One pairing code's state; polled until the server says it ended (approved, expired, burned). */
+export const pairingStatusQuery = (org: string, codeId: string) =>
+  queryOptions({
+    queryKey: oncallKeys.pairing(org, codeId),
+    queryFn: async (): Promise<PairingStatus> =>
+      (await oncallService.getPairing({ org_identifier: org, code_id: codeId })).data,
+    staleTime: LIVE_STALE_TIME,
+    refetchInterval: (query) => (pairingPolls(query.state.data?.status) ? PAIRING_POLL_MS : false),
+  });
+
 /** The org's phone provider; a settings read, and a 403 here is an answer the page shows. */
 export const telephonyQuery = (org: string) =>
   queryOptions({
@@ -566,8 +583,12 @@ export const recheckOncallReach = async (org: string) => {
 
 export const createTeamMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (data: { name: string; timezone: string; description?: string | null }) =>
-      oncallService.createTeam({ org_identifier: org, data }),
+    mutationFn: (data: {
+      name: string;
+      timezone: string;
+      description?: string | null;
+      members: string[];
+    }) => oncallService.createTeam({ org_identifier: org, data }),
     // A new team starts unstaffed, so it is part of the coverage answer at once; the first one lets incidents page.
     meta: {
       invalidates: [
@@ -622,7 +643,11 @@ export const removeTeamMemberMutation = (org: string, teamId: string) =>
   mutationOptions({
     mutationFn: (userEmail: string) =>
       oncallService.removeMember({ org_identifier: org, team_id: teamId, user_email: userEmail }),
-    meta: { invalidates: teamWriteScopes(org, teamId), silentError: true },
+    // The teams list too: removing the last member deletes the team.
+    meta: {
+      invalidates: [...teamWriteScopes(org, teamId), oncallKeys.teamsAll(org)],
+      silentError: true,
+    },
   });
 
 /// Every client schedule write is a human's, so none of it is the untouched default; one place, so no caller can forget.
@@ -878,27 +903,16 @@ export const promoteResponseMutation = (org: string) =>
   });
 
 /**
- * Creating a team is three calls, and the id only exists after the first, so
- * these two carry it in the variables instead of binding it at setup. The new
- * team has nothing cached under its own prefix yet, which is why dropping the
- * teams scope is enough.
+ * Creating a team is two calls, and the id only exists after the first, so
+ * the schedule write carries it in the variables instead of binding it at
+ * setup. The new team has nothing cached under its own prefix yet, which is
+ * why dropping the teams scope is enough.
  */
 const newTeamScopes = (org: string) => [
   oncallKeys.teamsAll(org),
   oncallKeys.coverageGaps(org),
   oncallKeys.myAll(org),
 ];
-
-export const staffNewTeamMembersMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: ({ teamId, userEmails }: { teamId: string; userEmails: string[] }) =>
-      oncallService.addMembers({
-        org_identifier: org,
-        team_id: teamId,
-        data: { user_emails: userEmails },
-      }),
-    meta: { invalidates: newTeamScopes(org), silentError: true },
-  });
 
 export const staffNewTeamScheduleMutation = (org: string) =>
   mutationOptions({
@@ -1006,6 +1020,72 @@ export const setContactMutation = (org: string, userEmail: string) =>
     mutationFn: (phone: string) =>
       oncallService.setContact({ org_identifier: org, user_email: userEmail, data: { phone } }),
     meta: { invalidates: phoneWriteScopes(org, userEmail), silentError: true },
+  });
+
+export const myDevicesQuery = (org: string) =>
+  queryOptions({
+    queryKey: oncallKeys.myDevices(org),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMyDevices({ org_identifier: org })).data?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+export const memberDevicesQuery = (org: string, userEmail: string) =>
+  queryOptions({
+    queryKey: oncallKeys.memberDevices(org, userEmail),
+    queryFn: async (): Promise<DeviceView[]> =>
+      (await oncallService.listMemberDevices({ org_identifier: org, user_email: userEmail })).data
+        ?.devices ?? [],
+    staleTime: MEDIUM_STALE_TIME,
+  });
+
+/** A removed phone also leaves every team's reachability. */
+export const deleteMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { invalidates: [oncallKeys.myDevices(org), oncallKeys.teamsAll(org)], silentError: true },
+  });
+
+/** A test changes nothing stored until the phone confirms it, so it invalidates nothing. */
+export const testMyDeviceMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.testMyDevice({ org_identifier: org, install_id: installId }),
+    meta: { silentError: true },
+  });
+
+export const deleteMemberDeviceMutation = (org: string, userEmail: string) =>
+  mutationOptions({
+    mutationFn: (installId: string) =>
+      oncallService.deleteMemberDevice({
+        org_identifier: org,
+        user_email: userEmail,
+        install_id: installId,
+      }),
+    meta: {
+      invalidates: [oncallKeys.memberDevices(org, userEmail), oncallKeys.teamsAll(org)],
+      silentError: true,
+    },
+  });
+
+/** A new code reads nothing already cached, so it invalidates nothing. */
+export const createPairingMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async (): Promise<PairingCreated> =>
+      (await oncallService.createPairing({ org_identifier: org })).data,
+    meta: { silentError: true },
+  });
+
+export const approvePairingMutation = (org: string, codeId: string) =>
+  mutationOptions({
+    mutationFn: (matchNumber: number) =>
+      oncallService.approvePairing({
+        org_identifier: org,
+        code_id: codeId,
+        match_number: matchNumber,
+      }),
+    meta: { invalidates: [oncallKeys.pairing(org, codeId)], silentError: true },
   });
 
 export const sendCodeMutation = (org: string, userEmail: string) =>

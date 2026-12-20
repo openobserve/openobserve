@@ -1,9 +1,10 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
-import { withFeatureGate } from "@/utils/enterpriseFeatures";
+import { isOssBuild, notFoundLocation, withFeatureGate } from "@/utils/enterpriseFeatures";
 import { withLicenseFeature } from "@/utils/featureGate";
 import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
+import { supportSessionsRouteGuard } from "./supportSessionsRouteGuard";
 
 const Settings = () => import("@/components/settings/index.vue");
 const ASSISTANT_TAB_PAGES = new Map([
@@ -109,15 +110,15 @@ const useManagementRoutes = () => {
     }),
   });
 
-  // Shared stand-in page for any enterprise/cloud-only route this build
-  // doesn't unlock — every `withFeatureGate` redirect lands here.
+  // Stand-in for a feature this build offers but doesn't unlock; an OSS build hides these, so old links 404.
   routes.push({
     path: "enterprise-locked",
     name: "enterpriseFeatureLocked",
     component: () => import("@/components/EnterpriseFeatureLocked.vue"),
     meta: { titleKey: "enterpriseFeature.lockedTitle" },
     beforeEnter(to: any, from: any, next: any) {
-      routeGuard(to, from, next);
+      if (isOssBuild()) next(notFoundLocation(to));
+      else routeGuard(to, from, next);
     },
   });
 
@@ -291,6 +292,15 @@ const useManagementRoutes = () => {
           beforeEnter: withFeatureGate("passwordPolicy", routeGuard),
         },
         {
+          path: "support_sessions",
+          name: "supportSessions",
+          component: () => import("@/components/settings/SupportSessions.vue"),
+          meta: {
+            titleKey: "routeTitles.supportSessions",
+          },
+          beforeEnter: withFeatureGate("supportSessions", supportSessionsRouteGuard),
+        },
+        {
           path: "correlation/:tab?",
           name: "correlationSettings",
           component: () => import("@/components/settings/CorrelationSettings.vue"),
@@ -313,6 +323,18 @@ const useManagementRoutes = () => {
   if (config.isEnterprise == "true") {
     routes[0].children.push(
       ...[
+        {
+          path: "secrets",
+          name: "secrets",
+          component: () => import("@/views/Secrets/SecretsPage.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "secrets.title",
+          },
+          beforeEnter(to: any, from: any, next: any) {
+            routeGuard(to, from, next);
+          },
+        },
         {
           path: "announcements",
           name: "announcementBanners",

@@ -113,25 +113,24 @@ the Free Software Foundation, either version 3 of the License, or
           <OSpinner size="lg" />
         </div>
 
-        <div
+        <OEmptyState
           v-else-if="loadError"
-          class="text-text-secondary flex flex-col items-center justify-center p-8"
+          size="block"
+          illustration="broken-panel"
+          variant="error"
           data-test="scorer-library-error"
-        >
-          <OIcon name="error-outline" class="mb-2 !h-[3em] !w-[3em]" />
-          <div class="text-status-error-text">{{ loadError }}</div>
-          <OButton variant="primary" size="sm" class="mt-4" @click="loadCatalog">
-            {{ t("common.retry") }}
-          </OButton>
-        </div>
+          :title="raw(loadError)"
+          :actions="[{ id: 'retry', icon: 'refresh', titleKey: 'common.retry' }]"
+          @action="loadCatalog"
+        />
 
-        <div
+        <OEmptyState
           v-else-if="providers.length === 0"
-          class="text-text-secondary flex flex-col items-center justify-center p-8"
+          size="block"
+          illustration="connect"
           data-test="scorer-library-no-providers"
-        >
-          {{ t("onlineEvals.scorerLibrary.noProvidersMessage") }}
-        </div>
+          :title="t('onlineEvals.scorerLibrary.noProvidersMessage')"
+        />
       </div>
     </div>
   </div>
@@ -147,9 +146,8 @@ import { useMutation } from "@tanstack/vue-query";
 import { queryClient } from "@/composables/query/queryClient";
 import { computed, onMounted, ref, watch } from "vue";
 import { useI18nTyped, raw } from "@/types/i18n";
-import OButton from "@/lib/core/Button/OButton.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";

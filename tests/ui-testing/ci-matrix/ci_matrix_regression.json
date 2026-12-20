@@ -29,11 +29,13 @@
       "logs-16941-editor-field-list.spec.js",
       "logs-16976-include-visualize.spec.js",
       "logs-16952-drilldown.spec.js",
+      "logs-17737-drilldown-layout.spec.js",
       "logs-query-placeholder-typewriter.spec.js",
       "logs-16941-no-fts-word-suggestions.spec.js",
       "logs-cell-menu-include-exclude.spec.js",
       "logs-drilldown-stream-switch.spec.js",
-      "logs-org-switch-mid-search.spec.js"
+      "logs-org-switch-mid-search.spec.js",
+      "logs-17656-sub-ten-second-histogram.spec.js"
     ],
     "disabled": []
   },
@@ -55,6 +57,8 @@
       "logs-17219-download-and-field-values.spec.js",
       "logs-17052-filter-bar.spec.js",
       "logs-17052-display-and-streams.spec.js",
+      "logs-17734-filter-builder-draft.spec.js",
+      "logs-17734-drilldown-sql-mode-toggle.spec.js",
       "logs-view-trace-from-row.spec.js",
       "logs-create-alert-from-logs.spec.js",
       "logs-multistream-base64-sql.spec.js",
@@ -62,7 +66,10 @@
       "logs-large-field-load-more.spec.js",
       "logs-download-last-run.spec.js",
       "logs-query-function-state.spec.js",
-      "logs-short-link-login-redirect.spec.js"
+      "logs-short-link-login-redirect.spec.js",
+      "logs-17725-stream-name-path-traversal.spec.js",
+      "logs-17289-url-stream-type-not-remembered.spec.js",
+      "logs-17755-bracketed-sql-mode.spec.js"
     ],
     "disabled": []
   },
@@ -89,9 +96,26 @@
       "alerts-15951-destination-auth-header.spec.js",
       "alerts-ent3430-template-bulk-delete-hidden-row.spec.js",
       "alerts-template-kind-removal.spec.js",
-      "alerts-834-835-promql-editor.spec.js"
+      "alerts-834-835-promql-editor.spec.js",
+      "alerts-3566-import-tz-offset-and-zero-threshold.spec.js",
+      "alerts-3479-overview-box-filters.spec.js",
+      "alerts-16687-firing-bookmark-all-folders.spec.js"
     ],
     "disabled": []
+  },
+  {
+    "testfolder": "Alerts-Regression-Form",
+    "actual_folder": "RegressionSet/Alerts",
+    "browser": "chrome",
+    "run_files": [
+      "alerts-16885-cron-from-check-every.spec.js",
+      "alerts-3566-form-save-and-edit.spec.js",
+      "alerts-16869-look-back-keeps-schedule.spec.js",
+      "alerts-17789-compare-with-past-and-import-name.spec.js",
+      "alerts-17690-empty-folder-search-all.spec.js"
+    ],
+    "disabled": [],
+    "_comment": "Alert form and list fixes from the Dec 13 fix audit; own lane so the Alerts-Regression lane stays inside its time budget."
   },
   {
     "testfolder": "Dashboard-Regression",
@@ -102,6 +126,8 @@
       "dashboard-2188-gauge-edit-layout.spec.js",
       "dashboard-cache-browser-refresh.spec.js",
       "dashboard-save-validation-message-11283.spec.js",
+      "dashboard-16387-unknown-state-timeline-display.spec.js",
+      "dashboard-17055-scoped-variables-follow-panel.spec.js",
       "dashboard-14479-variable-name-prefix.spec.js",
       "dashboard-3127-shortcut-behind-drawer.spec.js",
       "dashboard-16395-go-to-logs-aggregate-where.spec.js",
@@ -110,7 +136,20 @@
       "dashboard-16901-multi-query-empty-first.spec.js",
       "dashboard-16935-treemap.spec.js",
       "dashboard-2140-pin-after-move.spec.js",
-      "dashboard-2120-import-folder-lock.spec.js"
+      "dashboard-2120-import-folder-lock.spec.js",
+      "dashboard-17724-panel-id-link.spec.js",
+      "dashboard-17500-trellis-axis-labels.spec.js",
+      "dashboard-17437-mixed-stream-types.spec.js",
+      "dashboard-17639-leave-loading-panel.spec.js",
+      "dashboard-17770-join-metrics-stream.spec.js",
+      "dashboard-16387-unknown-line-setting.spec.js",
+      "dashboard-17389-all-folders-search.spec.js",
+      "dashboard-17050-view-panel-point-menu.spec.js",
+      "dashboard-17196-boxplot-capped-notice.spec.js",
+      "dashboard-17515-flame-graph-panel.spec.js",
+      "dashboard-3803-alert-list-panel.spec.js",
+      "dashboard-3294-bar-gauge-view-logs.spec.js",
+      "dashboard-10458-tooltip-bucket-time.spec.js"
     ],
     "disabled": []
   },
@@ -173,7 +212,11 @@
       "traces-16288-rum-span-error-tab.spec.js",
       "traces-16529-leave-mid-load.spec.js",
       "traces-16941-sidebar-filters.spec.js",
-      "traces-16961-span-links-paging.spec.js"
+      "traces-16961-span-links-paging.spec.js",
+      "traces-16661-llm-angle-bracket-placeholders.spec.js",
+      "traces-17343-llm-json-editors-on-scroll.spec.js",
+      "traces-17326-sql-mode-guards.spec.js",
+      "traces-17365-sql-mode-duration-alias.spec.js"
     ],
     "disabled": []
   },
@@ -186,7 +229,8 @@
       "metrics-14238-stale-nodata.spec.js",
       "metrics-16290-search-skips-empty-page.spec.js",
       "metrics-16405-label-values-by-prefix.spec.js",
-      "metrics-17163-prefix-counts.spec.js"
+      "metrics-17163-prefix-counts.spec.js",
+      "metrics-ent3955-search-row-narrow-column.spec.js"
     ],
     "disabled": []
   },
@@ -198,6 +242,8 @@
       "ui-regression.spec.js",
       "landing-regression.spec.js",
       "internal-route-guards.spec.js",
+      "iam-17062-ingestion-token-mask.spec.js",
+      "iam-17499-oss-user-form-no-password-complexity.spec.js",
       "datetime-paste-invalid-values-14648.spec.js",
       "iam-users-15546-edit-dialog-cancel.spec.js",
       "query-management-sql-tooltip.spec.js",
@@ -205,8 +251,8 @@
       "login-2962-entry-payload.spec.js",
       "home-16634-oss-overview-no-anomaly.spec.js",
       "home-16699-pinned-dashboard-variable-refresh.spec.js",
-      "oss-enterprise-url-upgrade-screen-16461.spec.js",
-      "oss-locked-feature-hover-16805.spec.js",
+      "oss-enterprise-url-hidden-16461.spec.js",
+      "oss-enterprise-feature-hidden-16805.spec.js",
       "org-switcher-ent1898-long-name-keeps-id.spec.js",
       "datetime-3782-relative-range-clamp-msg.spec.js"
     ],
@@ -247,6 +293,7 @@
       "logs-16782-landing-cancel.spec.js",
       "logs-16223-recent-search-new-stream.spec.js",
       "logs-16952-url-nav.spec.js",
+      "logs-17739-jump-then-relative.spec.js",
       "logs-16987-saved-view-share.spec.js",
       "logs-16964-page-back-large-rows.spec.js",
       "logs-17052-views-navigation.spec.js",
@@ -255,7 +302,12 @@
       "logs-search-around-download.spec.js",
       "logs-return-restores-search.spec.js",
       "logs-relative-range-pagination.spec.js",
-      "logs-histogram-brush-range.spec.js"
+      "logs-histogram-brush-range.spec.js",
+      "logs-ent1555-timechart-non-logs-stream.spec.js",
+      "logs-17418-add-to-dashboard-chart-switch.spec.js",
+      "logs-17216-capped-value-list-hint.spec.js",
+      "logs-17324-field-names-next-to-brackets.spec.js",
+      "logs-17546-histogram-partition-buckets.spec.js"
     ],
     "disabled": []
   },
@@ -269,7 +321,8 @@
       "enrichment-explore-context.spec.js",
       "pipeline-default-destination-guard.spec.js",
       "function-import-non-object-entry.spec.js",
-      "function-import-rejection-prompt.spec.js"
+      "function-import-rejection-prompt.spec.js",
+      "pipeline-17217-unknown-io-type-node.spec.js"
     ],
     "disabled": []
   },
@@ -297,7 +350,8 @@
       "ai-obs-3145-3154-insights-panels.spec.js",
       "ai-obs-3152-insights-empty-state.spec.js",
       "ai-obs-2642-agent-graph-stale-window.spec.js",
-      "ai-prompts-3241-append.spec.js"
+      "ai-prompts-3241-append.spec.js",
+      "ai-obs-17378-users-llm-only.spec.js"
     ],
     "disabled": []
   },

@@ -207,14 +207,14 @@ impl UserListFilter {
 
 /// One page of listed users, and how many users match the filter in total.
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UserListPage {
     pub data: Vec<ListedUser>,
     pub total: u64,
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ListedUser {
     /// The `users.id` primary key.
     pub id: String,
@@ -227,7 +227,7 @@ pub struct ListedUser {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ListedMembership {
     pub org_id: String,
     pub org_name: String,

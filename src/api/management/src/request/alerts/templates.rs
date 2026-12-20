@@ -19,11 +19,15 @@ use axum::{
     http::StatusCode,
     response::Response,
 };
-use config::meta::destinations::TemplateKind;
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    destinations::TemplateKind,
+};
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::extractors::Headers;
+use openobserve_api_common::request::bulk_change;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::{UserEmail, check_permissions};
+use openobserve_core::auth::{UserEmail, try_check_permissions};
 use openobserve_core::{
     alerts::{
         notifications::preview::{PreviewError, PreviewRequest, preview},
@@ -84,10 +88,12 @@ pub async fn save_template(Path(org_id): Path<String>, Json(tmpl): Json<Template
     };
     let tmpl = tmpl.into(&org_id);
     match templates::save("", tmpl, requested_kind, applies_to, true).await {
-        Ok(v) => MetaHttpResponse::json(
-            MetaHttpResponse::message(StatusCode::OK, "Template saved")
-                .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
-                .with_name(v.name),
+        Ok(v) => config::meta::audit::AuditChange::created(ObjectType::Template, &v.name).attach(
+            MetaHttpResponse::json(
+                MetaHttpResponse::message(StatusCode::OK, "Template saved")
+                    .with_id(v.id.map(|id| id.to_string()).unwrap_or_default())
+                    .with_name(v.name),
+            ),
         ),
         Err(e) => template_error_response(e),
     }
@@ -286,7 +292,7 @@ pub async fn list_templates(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return openobserve_core::authz::unavailable::list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -387,7 +393,7 @@ pub async fn delete_template_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             name,
             &org_id,
             &user_id,
@@ -398,9 +404,11 @@ pub async fn delete_template_bulk(
             false,
             true,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
 
@@ -421,11 +429,14 @@ pub async fn delete_template_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = successful.iter().map(|id| (ObjectType::Template, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// GetSystemTemplates
@@ -489,34 +500,6 @@ pub async fn get_system_templates(Path(org_id): Path<String>) -> Response {
     MetaHttpResponse::json(templates)
 }
 
-/// PreviewTemplate
-#[utoipa::path(
-    post,
-    path = "/{org_id}/alerts/templates/preview",
-    context_path = "/api",
-    tag = "Templates",
-    operation_id = "PreviewTemplate",
-    summary = "Preview an alert template",
-    description = "Renders a draft content-template definition for a chosen channel against a deterministic synthetic \
-                   sample, returning both the real wire payload the send path would produce and a normalized preview \
-                   model for card rendering. Uses the exact same resolve/render code path as sending a live \
-                   notification, so the preview is guaranteed to match production output for the same input.",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    request_body(content = inline(PreviewRequest), description = "Preview request", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = openobserve_core::alerts::notifications::preview::PreviewResponse),
-        (status = 400, description = "Error",   content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Templates", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn preview_template(
     Path(_org_id): Path<String>,
     Json(req): Json<PreviewRequest>,

@@ -23,7 +23,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
+        search::Request as SearchRequest,
         self_reporting::usage::{TRIGGERS_STREAM, TriggerDataType, normalize_outcome},
         stream::StreamType,
     },
@@ -36,10 +36,10 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     alerts::alert::get_by_id,
     auth::UserEmail,
+    authz::unavailable::{authz_unavailable_response, search_unavailable},
     self_reporting::triggers_schema::{self as trigger_stream, HISTORY_COLUMNS},
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use svix_ksuid::Ksuid;
 use tracing::{Instrument, Span};
@@ -352,7 +352,7 @@ pub async fn get_alert_history(
             else {
                 return MetaHttpResponse::forbidden("Unauthorized Access");
             };
-            if !openobserve_core::auth::check_permissions(
+            let answer = openobserve_core::auth::try_check_permissions(
                 anomaly_id,
                 &org_id,
                 &user_email.user_id,
@@ -363,11 +363,12 @@ pub async fn get_alert_history(
                 true,
                 false,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden(format!(
-                    "Access denied to anomaly config '{anomaly_id}'"
-                ));
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                &format!("Access denied to anomaly config '{anomaly_id}'"),
+            ) {
+                return res;
             }
         }
 
@@ -381,33 +382,16 @@ pub async fn get_alert_history(
 
         let count_sql =
             format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
-        let count_req = SearchRequest {
-            query: SearchQuery {
-                sql: count_sql,
-                start_time,
-                end_time,
-                from: 0,
-                size: 1,
-                track_total_hits: true,
-                ..Default::default()
-            },
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
-            use_cache: false,
-            ..Default::default()
-        };
-        let total_count = match SearchService::search(
-            &trace_id,
-            &org_id,
-            StreamType::Logs,
-            Some(user_email.user_id.clone()),
-            &count_req,
-        )
-        .instrument(Span::current())
-        .await
+        let count_req = SearchRequest::new(count_sql, start_time, end_time)
+            .with_size(1)
+            .with_track_total_hits(true);
+        let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+            .with_user_id(Some(user_email.user_id.as_str()));
+        let total_count = match search_service::search(input)
+            .instrument(Span::current())
+            .await
         {
-            Ok(r) => r.total,
+            Ok(r) => r.total_hits(),
             Err(e) => {
                 // Triggers stream doesn't exist yet — treat as empty.
                 let msg = e.to_string().to_lowercase();
@@ -420,9 +404,7 @@ pub async fn get_alert_history(
                     });
                 }
                 log::error!("Failed to get anomaly history count: {e}");
-                return MetaHttpResponse::internal_error(format!(
-                    "Failed to get anomaly history count: {e}"
-                ));
+                return search_failure("Failed to get anomaly history count", &e);
             }
         };
 
@@ -448,38 +430,17 @@ pub async fn get_alert_history(
             "SELECT {columns} FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause} \
              ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
         );
-        let data_req = SearchRequest {
-            query: SearchQuery {
-                sql: data_sql,
-                start_time,
-                end_time,
-                from: 0,
-                size,
-                track_total_hits: false,
-                ..Default::default()
-            },
-            regions: vec![],
-            clusters: vec![],
-            timeout: 0,
-            use_cache: false,
-            ..Default::default()
-        };
-        let search_result = match SearchService::search(
-            &trace_id,
-            &org_id,
-            StreamType::Logs,
-            Some(user_email.user_id.clone()),
-            &data_req,
-        )
-        .instrument(Span::current())
-        .await
+        let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
+        let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+            .with_user_id(Some(user_email.user_id.as_str()));
+        let search_result = match search_service::search(input)
+            .instrument(Span::current())
+            .await
         {
             Ok(r) => r,
             Err(e) => {
                 log::error!("Failed to search anomaly history: {e}");
-                return MetaHttpResponse::internal_error(format!(
-                    "Failed to search anomaly history: {e}"
-                ));
+                return search_failure("Failed to search anomaly history", &e);
             }
         };
 
@@ -595,7 +556,7 @@ pub async fn get_alert_history(
             // Same check as the alert's own GET route: a grant on the folder or on
             // `alert:{folder}/{id}` both open its history.
             let folder_id = _folder_id.clone().unwrap_or_default();
-            if !openobserve_core::auth::check_permissions(
+            let answer = openobserve_core::auth::try_check_permissions(
                 &alert_id.to_string(),
                 &org_id,
                 user_id,
@@ -606,9 +567,12 @@ pub async fn get_alert_history(
                 true,
                 false,
             )
-            .await
-            {
-                return MetaHttpResponse::forbidden(format!("Access denied to alert '{alert_id}'"));
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                &format!("Access denied to alert '{alert_id}'"),
+            ) {
+                return res;
             }
             None
         } else {
@@ -622,8 +586,19 @@ pub async fn get_alert_history(
     // Composites publish with module = "composite" and share the ordinary
     // alert outcome vocabulary, so include them in the same history read.
     // Anomaly detections are the `alerts` resource, so the alert check above already gates them.
-    let synthetics_readable =
-        query.downtime_id.is_some() && reads_every_synthetic(&org_id, &user_email.user_id).await;
+    let synthetics_readable = if query.downtime_id.is_some() {
+        match reads_every_synthetic(&org_id, &user_email.user_id).await {
+            Ok(readable) => readable,
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
+    } else {
+        false
+    };
     let modules = history_modules(query.downtime_id.is_some(), synthetics_readable);
     let triggers_schema = match read_triggers_schema(&org_id).await {
         Ok(schema) => schema,
@@ -698,10 +673,19 @@ pub async fn get_alert_history(
     }
     // If permitted_alert_ids is None, user has access to all alerts
     // No additional filter needed in WHERE clause
-    if let Some(siem_rows) = siem_rows.as_deref()
-        && !crate::request::security::security_allowed(&org_id, &user_email.user_id, "GET").await
-    {
-        where_clause.push_str(&format!(" AND NOT {siem_rows}"));
+    if let Some(siem_rows) = siem_rows.as_deref() {
+        match crate::request::security::try_security_allowed(&org_id, &user_email.user_id, "GET")
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => where_clause.push_str(&format!(" AND NOT {siem_rows}")),
+            Err(err) => {
+                return openobserve_core::authz::unavailable::unavailable_response(
+                    openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                    err,
+                );
+            }
+        }
     }
     if let Some(raw) = query.outcome.as_deref() {
         match outcome_predicate(raw) {
@@ -717,34 +701,17 @@ pub async fn get_alert_history(
     // Build count query (no LIMIT/OFFSET, will be rewritten to COUNT(*) by track_total_hits)
     let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
 
-    let count_req = SearchRequest {
-        query: SearchQuery {
-            sql: count_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: 1,                // We only need the count, not the actual records
-            track_total_hits: true, // This triggers the COUNT(*) rewrite
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let count_req = SearchRequest::new(count_sql, start_time, end_time)
+        .with_size(1)
+        .with_track_total_hits(true);
 
-    let total_count = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &count_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let total_count = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
-        Ok(result) => result.total,
+        Ok(result) => result.total_hits(),
         Err(e) => {
             // Triggers stream doesn't exist yet (no alert has ever fired in this org).
             let msg = e.to_string().to_lowercase();
@@ -757,9 +724,7 @@ pub async fn get_alert_history(
                 });
             }
             log::error!("Failed to get alert history count: {}", e);
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to get alert history count: {e}"
-            ));
+            return search_failure("Failed to get alert history count", &e);
         }
     };
 
@@ -783,40 +748,19 @@ pub async fn get_alert_history(
          ORDER BY {sort_column} {sort_order} LIMIT {size} OFFSET {from}"
     );
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false, // We already have the total, just get the data
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
 
     // Execute search against organization's own triggers stream
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(result) => result,
         Err(e) => {
             log::error!("Failed to search alert history: {}", e);
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to search alert history: {e}"
-            ));
+            return search_failure("Failed to search alert history", &e);
         }
     };
 
@@ -943,9 +887,12 @@ fn history_modules(by_downtime: bool, synthetics_readable: bool) -> String {
 
 /// Synthetics runs carry no per-check filter here, so only an org-wide synthetics read sees them.
 #[cfg(feature = "enterprise")]
-async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
+async fn reads_every_synthetic(
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     if db::user::is_root_user(user_id) || !o2_openfga::config::get_config().enabled {
-        return true;
+        return Ok(true);
     }
     let object_type = o2_openfga::meta::mapping::OFGA_MODELS
         .get("synthetics")
@@ -960,15 +907,18 @@ async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
     {
         Ok(listed) => listed,
         Err(e) => {
+            if let Some(outage) = openobserve_core::authz::unavailable::list_unavailable(&e) {
+                return Err(outage);
+            }
             log::warn!("synthetics read of {user_id} in {org_id} unreadable: {e}");
-            return false;
+            return Ok(false);
         }
     };
     every_synthetic_readable(
         listed.as_deref(),
         &format!("{object_type}:_all_{org_id}"),
         async || {
-            openobserve_core::auth::check_permissions(
+            openobserve_core::auth::try_check_permissions(
                 org_id,
                 org_id,
                 user_id,
@@ -986,8 +936,11 @@ async fn reads_every_synthetic(org_id: &str, user_id: &str) -> bool {
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn reads_every_synthetic(_org_id: &str, _user_id: &str) -> bool {
-    true
+async fn reads_every_synthetic(
+    _org_id: &str,
+    _user_id: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    Ok(true)
 }
 
 /// `None` from ListObjects means no list filtering, not a grant, so the org-wide check decides.
@@ -995,10 +948,13 @@ async fn reads_every_synthetic(_org_id: &str, _user_id: &str) -> bool {
 async fn every_synthetic_readable(
     listed: Option<&[String]>,
     all_key: &str,
-    org_wide_grant: impl AsyncFnOnce() -> bool,
-) -> bool {
+    org_wide_grant: impl AsyncFnOnce() -> Result<
+        bool,
+        openobserve_core::authz::unavailable::AuthzUnavailable,
+    >,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
     match listed {
-        Some(permitted) => permitted.iter().any(|object| object == all_key),
+        Some(permitted) => Ok(permitted.iter().any(|object| object == all_key)),
         None => org_wide_grant().await,
     }
 }
@@ -1140,32 +1096,13 @@ pub async fn get_all_anomaly_history(
          ORDER BY _timestamp DESC LIMIT {fetch_size}"
     );
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: fetch_size,
-            track_total_hits: false,
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(fetch_size);
 
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(r) => r,
         Err(e) => {
@@ -1174,9 +1111,7 @@ pub async fn get_all_anomaly_history(
                 return MetaHttpResponse::json(serde_json::json!({ "configs": {} }));
             }
             log::error!("Failed to fetch bulk anomaly history: {e}");
-            return MetaHttpResponse::internal_error(format!(
-                "Failed to fetch bulk anomaly history: {e}"
-            ));
+            return search_failure("Failed to fetch bulk anomaly history", &e);
         }
     };
 
@@ -1256,6 +1191,14 @@ pub(crate) fn validate_history_range(start_time: i64, end_time: i64) -> Result<(
     Ok(())
 }
 
+/// 503 for a permission-service outage, which is retryable; 500 for any other search failure.
+pub(crate) fn search_failure(context: &str, e: &infra::errors::Error) -> Response {
+    match search_unavailable(e) {
+        Some(outage) => authz_unavailable_response(outage),
+        None => MetaHttpResponse::internal_error(format!("{context}: {e}")),
+    }
+}
+
 /// Parses a comma-separated id list; ids are KSUIDs, so they need no SQL escaping.
 pub(crate) fn parse_alert_ids(raw: &str) -> Result<Vec<String>, String> {
     let ids: Vec<String> = raw
@@ -1295,7 +1238,7 @@ pub(crate) async fn readable_alert_ids(
         .map_or("alerts", |model| model.key);
     let listed = db::authz::list_permitted_objects(org_id, user_id, "GET", object_type)
         .await
-        .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+        .map_err(|e| openobserve_core::authz::unavailable::list_error_response(&e))?;
     let Some(listed) =
         listed.and_then(|objects| ListedAlerts::parse(&objects, object_type, org_id))
     else {
@@ -2037,12 +1980,34 @@ mod tests {
     #[tokio::test]
     async fn unfiltered_listing_is_not_a_synthetics_grant() {
         let all = "synthetics:_all_acme";
-        assert!(!every_synthetic_readable(None, all, async || false).await);
-        assert!(every_synthetic_readable(None, all, async || true).await);
+        assert_eq!(
+            every_synthetic_readable(None, all, async || Ok(false)).await,
+            Ok(false)
+        );
+        assert_eq!(
+            every_synthetic_readable(None, all, async || Ok(true)).await,
+            Ok(true)
+        );
         let listed = [all.to_string()];
-        assert!(every_synthetic_readable(Some(&listed), all, async || false).await);
+        assert_eq!(
+            every_synthetic_readable(Some(&listed), all, async || Ok(false)).await,
+            Ok(true)
+        );
         let one = ["synthetics:c1".to_string()];
-        assert!(!every_synthetic_readable(Some(&one), all, async || true).await);
+        assert_eq!(
+            every_synthetic_readable(Some(&one), all, async || Ok(true)).await,
+            Ok(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_outage_of_the_org_wide_synthetics_check_is_not_a_deny() {
+        let outage = openobserve_core::authz::unavailable::AuthzUnavailable {
+            reason: openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        };
+        let got =
+            every_synthetic_readable(None, "synthetics:_all_acme", async || Err(outage)).await;
+        assert_eq!(got, Err(outage));
     }
 
     #[test]
@@ -2103,6 +2068,21 @@ mod tests {
         );
         let missing = triggers_schema(Ok(Schema::empty())).unwrap();
         assert!(missing.field_with_name("downtime_id").is_err());
+    }
+
+    #[test]
+    fn a_search_outage_answers_503_and_other_failures_500() {
+        use infra::errors::{Error, ErrorCodes};
+        let outage = Error::ErrorCode(ErrorCodes::AuthzUnavailable("timeout".into()));
+        assert_eq!(
+            search_failure("history", &outage).status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        let other = Error::Message("db down".to_string());
+        assert_eq!(
+            search_failure("history", &other).status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]

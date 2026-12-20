@@ -23,12 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <div
         v-if="showHeader"
         data-test="traces-section-header"
-        class="border-border-default relative flex h-9 shrink-0 items-center border-b px-[0.4rem]! max-md:h-auto max-md:min-h-9 max-md:flex-wrap max-md:gap-y-1 max-md:py-0.5"
-        :class="
-          spanControlsShown
-            ? '@max-[64rem]/results:h-auto @max-[64rem]/results:min-h-9 @max-[64rem]/results:flex-wrap @max-[64rem]/results:gap-y-1 @max-[64rem]/results:py-0.5'
-            : '@max-[58rem]/results:h-auto @max-[58rem]/results:min-h-9 @max-[58rem]/results:flex-wrap @max-[58rem]/results:gap-y-1 @max-[58rem]/results:py-0.5'
-        "
+        class="border-border-default relative flex min-h-9 shrink-0 flex-wrap items-center gap-y-1 border-b px-[0.4rem]! py-0.5"
       >
         <!-- Field panel toggle — same style as logs page -->
         <OButton
@@ -233,7 +228,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
         <div
           v-if="pagerShown && !groupsShown"
-          class="flex items-center transition-opacity"
+          class="ms-auto flex shrink-0 items-center transition-opacity"
           :class="{ 'opacity-60': pagerInert }"
           :aria-disabled="regionBusy ? 'true' : undefined"
           data-test="traces-search-result-pager-group"
@@ -327,7 +322,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="traces-sql-match-all-empty"
         >
           <template #title>{{ t("traces.sqlMode.matchAllEmpty.title") }}</template>
-          <template #description>{{ t("traces.sqlMode.matchAllEmpty.description") }}</template>
+          <template #description>{{
+            hasFullTextFields === false
+              ? t("traces.sqlMode.matchAllEmpty.description")
+              : t("traces.sqlMode.matchAllEmpty.descriptionNoMatch")
+          }}</template>
           <template #actions>
             <EmptyStateActionCard
               icon="search"
@@ -371,6 +370,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
           @update:loading="(busy: boolean) => (groupsLoading = busy)"
+          @update:fetching="$emit('groups-fetching', $event)"
         />
         <TracesSearchResultList
           v-else
@@ -449,6 +449,7 @@ import {
   openEndedPageCount,
   resultKeys,
   resultShape,
+  sqlSpanStream,
   type TracesSqlShape,
 } from "@/utils/traces/tracesSql";
 import { formatLargeNumber } from "../../utils/zincutils";
@@ -541,6 +542,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Null while the stream's settings are unknown. */
+    hasFullTextFields: {
+      type: Boolean as PropType<boolean | null>,
+      default: null,
+    },
   },
   emits: [
     "update:scroll",
@@ -567,6 +573,7 @@ export default defineComponent({
     "metrics:show-spans",
     "metrics:group-by",
     "request:stream-change",
+    "groups-fetching",
   ],
   methods: {
     toggleErrorOnly() {
@@ -663,10 +670,18 @@ export default defineComponent({
       return { from: props.trace_start_time, to: props.trace_end_time };
     };
 
+    // SQL can read another stream than the stream box, so its trace lives there.
+    const sqlStream = computed(() => {
+      const sql = searchObj.data.queryResults?.sql;
+      if (searchObj.meta.searchMode !== "spans" || typeof sql !== "string") return null;
+      return sqlSpanStream(sql, tracesParser.value);
+    });
+    const traceStream = () => sqlStream.value ?? router.currentRoute.value.query.stream;
+
     const traceDetailsLocation = (props: any, from: number, to: number) => ({
       name: "traceDetails",
       query: {
-        stream: router.currentRoute.value.query.stream,
+        stream: traceStream(),
         trace_id: props.trace_id,
         ...(searchObj.meta.searchMode === "spans" ? { span_id: props.span_id } : {}),
         from,
@@ -684,7 +699,7 @@ export default defineComponent({
       return {
         name: "traceDetails",
         query: {
-          stream: router.currentRoute.value.query.stream,
+          stream: traceStream(),
           trace_id: row.trace_id,
           from,
           to,
@@ -699,11 +714,7 @@ export default defineComponent({
     // A trace can run past the page range, so a located trace opens where it ran; anything else opens the page range.
     const windowFromVerdict = (verdict: TraceVerdict | undefined) => {
       const page = pageTimeRange();
-      if (
-        verdict?.state !== "found" ||
-        verdict.stream !== searchObj.data.stream.selectedStream?.value
-      )
-        return page;
+      if (verdict?.state !== "found" || verdict.stream !== traceStream()) return page;
       const window = traceQueryWindow(
         { start_time: verdict.startUs, end_time: verdict.endUs },
         page.from,
@@ -775,7 +786,7 @@ export default defineComponent({
     };
 
     const getDashboardData = () => {
-      metricsDashboardRef?.value?.loadDashboard();
+      metricsDashboardRef?.value?.loadDashboard?.();
     };
 
     // -----------------------------------------------------------------------
@@ -818,7 +829,13 @@ export default defineComponent({
       const hints = Object.fromEntries(
         allNullColumns(hits.value, sqlKeys.value).map((key) => [key, hint]),
       );
-      return buildResultColumns(sqlKeys.value, hints, sqlInfo.value?.notDurationNames);
+      return buildResultColumns(
+        sqlKeys.value,
+        hints,
+        sqlInfo.value?.notDurationNames,
+        hits.value,
+        sqlInfo.value?.timeBucketNames,
+      );
     });
     const offerAddTraceId = computed(
       () => sqlShape.value === "rows" && !!sqlInfo.value && canAddTraceId(sqlInfo.value),
@@ -827,6 +844,8 @@ export default defineComponent({
     const sqlCapNote = computed(() => {
       const limit = sqlInfo.value?.limit ?? null;
       if (limit === null || limit <= 0 || searchObj.loading || hits.value.length < limit) return "";
+      // EXPLAIN returns plan rows, which its statement's LIMIT does not count.
+      if (sqlInfo.value?.explain) return "";
       const perTrace =
         sqlShape.value === "traces" && groupsByTraceIdOnly(searchObj.data.queryResults?.sql ?? "");
       return t(
@@ -847,12 +866,14 @@ export default defineComponent({
       Object.prototype.hasOwnProperty.call(searchObj.data.queryResults, "total"),
     );
     // match_all searches only full-text fields, so an empty result offers one field instead.
+    // The rewrite reads the editor, so text typed after the run is kept.
     const matchAllFix = computed(() => {
       const sql = searchObj.data.queryResults?.sql;
       if (!sqlInfo.value || searchObj.loading || hits.value.length || !searchPerformed.value) {
         return null;
       }
-      return matchAllToStrMatch(String(sql), MATCH_ALL_FALLBACK_FIELD);
+      if (!matchAllToStrMatch(String(sql), MATCH_ALL_FALLBACK_FIELD)) return null;
+      return matchAllToStrMatch(String(searchObj.data.editorValue ?? ""), MATCH_ALL_FALLBACK_FIELD);
     });
 
     const rowsPerPageOptions = [10, 25, 50, 100];
@@ -916,7 +937,7 @@ export default defineComponent({
       return sqlRowsOnly.value ? hits.value.length : resultTotal.value;
     });
 
-    // Another stream or mode is another count, so its previous value is never kept.
+    // Another stream, mode or count kind (SQL rows vs matches) is another count, so its value is never kept.
     // A failed count with nothing kept has no total; the page size is not one.
     const countSettled = useSettledValue<{ total: number | null; errorCount: number }>(() => {
       const results = searchObj.data.queryResults;
@@ -929,7 +950,7 @@ export default defineComponent({
               errorCount: Number(results?.errorCount ?? 0),
             },
         busy,
-        key: `${searchObj.data.stream.selectedStream.value}|${searchObj.meta.searchMode}`,
+        key: `${searchObj.data.stream.selectedStream.value}|${searchObj.meta.searchMode}|${sqlRowsOnly.value}`,
       };
     });
     const countState = computed(() => countSettled.state.value);
@@ -1047,15 +1068,15 @@ export default defineComponent({
     }
 
     function openDrillDown() {
-      metricsDashboardRef.value?.openDrillDown();
+      metricsDashboardRef.value?.openDrillDown?.();
     }
 
     function cancelDrillDown() {
-      metricsDashboardRef.value?.cancelDrillDown();
+      metricsDashboardRef.value?.cancelDrillDown?.();
     }
 
     function closeDrillDown() {
-      metricsDashboardRef.value?.closeDrillDown();
+      metricsDashboardRef.value?.closeDrillDown?.();
     }
 
     const toggleFieldList = () => {

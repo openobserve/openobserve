@@ -33,6 +33,7 @@ import {
 import { boundedChartSeries, stepsOf } from "./evidence";
 import { parseFrame } from "./frames";
 import { branchedFromOf } from "./historyRecords";
+import { generateNavigationFromToolResult } from "./navigationRoutes";
 import { foldTurns } from "./record";
 import { approvalOutcomeOf } from "./useAssistantApprovals";
 import type { ChatMessage, NavigationAction } from "@/ts/interfaces/chat";
@@ -612,6 +613,41 @@ describe("reduce: tool_result", () => {
     expect(effects[0]).toEqual({
       kind: "dashboardEvent",
       payload: { type: "panel_updated", dashboardId: "d2", folderId: "f2" },
+    });
+  });
+
+  it("links a live result to the dashboard and folder in the recorded {tool, args} shape", () => {
+    const history = JSON.parse(readFileSync(join(__dirname, "__fixtures__/history.json"), "utf8"));
+    const recorded = history["decided-approval"].turns[0].frames.find(
+      (frame: any) => frame.type === "tool_result" && frame.tool === "GetAlert",
+    );
+    const args = { folder: "f1", request_body: { title: "Checkout", dashboardId: "" } };
+    const state = makeState({ messages: [assistant()] });
+    reduce(
+      state,
+      { type: "tool_call", tool: "CreateDashboard", call_id: "call_1", context: {} },
+      makeCtx({ phase: "live" }),
+    );
+    reduce(
+      state,
+      {
+        ...recorded,
+        tool: "CreateDashboard",
+        call_id: "call_1",
+        call_args: { ...recorded.call_args, tool: "CreateDashboard", args },
+        response: { v8: { dashboardId: "d1", title: "Checkout" } },
+      },
+      makeCtx({
+        phase: "live",
+        generateNavigation: (tool, callArgs, body) =>
+          generateNavigationFromToolResult(tool, callArgs, body, t),
+      }),
+    );
+    const step = state.messages.at(-1)?.contentBlocks?.find((b) => b.call_id === "call_1");
+    expect(step?.navigationAction?.target).toEqual({
+      dashboard_id: "d1",
+      name: "Checkout",
+      folder: "f1",
     });
   });
 
@@ -1550,10 +1586,8 @@ describe("reduce: typed phases (live)", () => {
       live(),
     );
     expect(state.lastTraceId).toBe("tr1");
-    expect(state.extras).toMatchObject({
-      compacted: true,
-      usage: { input_tokens: 5, output_tokens: 2 },
-    });
+    expect(state.extras).toMatchObject({ compacted: true });
+    expect(state.extras).not.toHaveProperty("usage");
   });
 
   it("records the step and lifecycle frames without touching the transcript", () => {
@@ -1578,8 +1612,8 @@ describe("reduce: typed phases (live)", () => {
     expect(state.extras).toMatchObject({
       serverTurnId: "srv-1",
       traceId: "tr-0",
-      usage: { input_tokens: 9 },
     });
+    expect(state.extras).not.toHaveProperty("usage");
   });
 
   it("fails a denied tool step by policy, data level apart (B-02, A-01)", () => {
@@ -1798,14 +1832,20 @@ describe("reduce: evidence on the typed phases", () => {
     reduce(state, { type: "usage", usage: { total_tokens: 10, llm_calls: 2 } }, live());
     reduce(
       state,
-      { type: "complete", trace_id: "tr-1", persisted: false, context_used: ["stream"] },
+      {
+        type: "complete",
+        trace_id: "tr-1",
+        persisted: false,
+        context_used: ["stream"],
+        usage: { credits: 2, total_tokens: 10 },
+      },
       live(),
     );
     expect(blocksOf(state).map((block) => block.type)).toEqual(["query", "findings", "footer"]);
     expect(blocksOf(state)[0].query).toMatchObject({ language: "promql", from: 1, to: 2 });
     expect(blocksOf(state)[2].footer).toEqual({
       traceId: "tr-1",
-      usage: { totalTokens: 10, llmCalls: 2 },
+      usage: { credits: 2 },
       contextUsed: ["stream"],
       persisted: false,
     });

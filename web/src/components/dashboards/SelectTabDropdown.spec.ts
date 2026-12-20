@@ -13,11 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import SelectTabDropdown from "./SelectTabDropdown.vue";
 import i18n from "@/locales";
 import { createStore } from "vuex";
+import { getDashboard } from "@/utils/commons";
+import { dashboardSaveConflictState } from "@/composables/dashboard/dashboardSaveConflictState";
 
 // Stub AddTab to expose v-model:open + refresh contract used by the
 // ODialog/ODrawer-based migration of SelectTabDropdown.
@@ -236,5 +238,81 @@ describe("SelectTabDropdown", () => {
     );
     await flushPromises();
     expect(wrapper.vm.selectedTab).toBe("tab1");
+  });
+
+  describe("after a save conflict is resolved", () => {
+    const resolve = (dashboardId: string) => {
+      dashboardSaveConflictState.resolvedDashboardId = dashboardId;
+      dashboardSaveConflictState.resolvedOutcome = "reloaded";
+      dashboardSaveConflictState.resolvedSeq += 1;
+    };
+    // Earlier specs leave their components mounted, so every call must see the same server state.
+    const withTabs = (...tabIds: string[]) =>
+      vi.mocked(getDashboard).mockResolvedValue({
+        tabs: tabIds.map((tabId) => ({ name: tabId, tabId })),
+      });
+
+    afterEach(() => withTabs("tab1", "tab2"));
+
+    it("drops the tab the reload discarded and selects a remaining one", async () => {
+      withTabs("tab1", "discarded");
+      const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
+      await flushPromises();
+      wrapper.vm.selectedTab = "discarded";
+
+      withTabs("tab1");
+      resolve("dash1");
+      await flushPromises();
+
+      expect(wrapper.vm.tabList.map((tab: { value: string }) => tab.value)).toEqual(["tab1"]);
+      expect(wrapper.vm.selectedTab).toBe("tab1");
+      expect(wrapper.emitted("tab-selected")?.at(-1)).toEqual([{ label: "tab1", value: "tab1" }]);
+    });
+
+    it("keeps the selected tab when it survived the reload", async () => {
+      withTabs("tab1", "tab2");
+      const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
+      await flushPromises();
+      wrapper.vm.selectedTab = "tab2";
+
+      withTabs("tab1", "tab2");
+      resolve("dash1");
+      await flushPromises();
+
+      expect(wrapper.vm.selectedTab).toBe("tab2");
+    });
+
+    it("reruns the tab fetch when one was already running at the conflict", async () => {
+      withTabs("tab1", "discarded");
+      const wrapper = mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
+      await flushPromises();
+
+      let release: (value: unknown) => void = () => undefined;
+      vi.mocked(getDashboard).mockReturnValueOnce(new Promise((done) => (release = done)));
+      wrapper.vm.getTabList.execute();
+      withTabs("tab1");
+      resolve("dash1");
+      await flushPromises();
+      release({
+        tabs: [
+          { name: "tab1", tabId: "tab1" },
+          { name: "discarded", tabId: "discarded" },
+        ],
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.tabList.map((tab: { value: string }) => tab.value)).toEqual(["tab1"]);
+    });
+
+    it("ignores a conflict on another dashboard", async () => {
+      mountComponent({ folderId: "folder1", dashboardId: "dash1" }, store);
+      await flushPromises();
+      vi.mocked(getDashboard).mockClear();
+
+      resolve("other-dash");
+      await flushPromises();
+
+      expect(getDashboard).not.toHaveBeenCalled();
+    });
   });
 });

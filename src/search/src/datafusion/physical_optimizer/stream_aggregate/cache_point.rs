@@ -220,7 +220,6 @@ pub(crate) mod tests {
         util::pretty::pretty_format_batches,
     };
     use arrow_schema::{DataType, Field, Schema};
-    use config::datafusion::request::Request;
     use datafusion::{
         common::tree_node::Transformed,
         datasource::{MemTable, memory::MemorySourceConfig},
@@ -231,7 +230,9 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::{
-        datafusion::{context::SearchContextBuilder, datasource::empty_table::NewEmptyTable},
+        datafusion::{
+            context::SearchContextBuilder, datasource::empty_table::NewEmptyTable, request::Request,
+        },
         sql::Sql,
     };
 
@@ -316,7 +317,6 @@ pub(crate) mod tests {
             org_id: "default".to_string(),
             stream_type: config::meta::stream::StreamType::Logs,
             stream_names: vec![],
-            has_match_all: false,
             equal_items: Default::default(),
             columns: Default::default(),
             aliases: vec![],
@@ -324,7 +324,6 @@ pub(crate) mod tests {
             limit: 0,
             offset: 0,
             time_range: (0, 86_400_000_000),
-            group_by: vec![],
             order_by: vec![],
             histogram_interval: None,
             timezone: None,

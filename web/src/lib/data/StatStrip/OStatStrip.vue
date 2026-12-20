@@ -64,6 +64,8 @@ const props = withDefaults(
     compactValues?: boolean;
     /** Puts each label under its value, for strips too narrow to fit them side by side. */
     stacked?: boolean;
+    /** Card tiles with the label above a large value and no proportion bar. */
+    labelTop?: boolean;
     /** One tab stop for the chips: arrows, Home and End move between them, and a single-select strip selects the chip they land on. */
     roving?: boolean;
     /** Chips without count badges, while their counts are not known. */
@@ -348,8 +350,10 @@ const clear = () => {
   >
     <div
       v-if="kpiItems.length"
-      class="flex min-w-0 items-center max-md:flex-wrap max-md:gap-y-1"
-      :class="chipItems.length ? 'max-md:w-full' : ''"
+      class="flex min-w-0 items-center"
+      :class="
+        chipItems.length ? 'max-md:w-full max-md:flex-wrap max-md:gap-y-1' : 'flex-wrap gap-y-1'
+      "
       data-test="o-stat-strip-kpis"
     >
       <template v-for="(item, index) in kpiItems" :key="item.key">
@@ -414,8 +418,10 @@ const clear = () => {
           :selected="isPressed(item)"
           :quiet="item.key === defaultKey"
           :hint="chipHint(item)"
+          :description="item.description"
           :hide-value="hideValues"
           :dense="dense"
+          :clearable="item.clearable"
           :tabindex="chipTabindex(item)"
           :data-test="item.dataTest"
           @click="onChipClick(item)"
@@ -474,6 +480,7 @@ const clear = () => {
       :key="item.key"
       :class="['grow max-lg:shrink-0 max-lg:basis-auto', compact ? 'basis-36' : 'basis-52']"
       :stacked="stacked"
+      :label-top="labelTop"
       :label="item.label"
       :value="item.value"
       :sub="item.sub"

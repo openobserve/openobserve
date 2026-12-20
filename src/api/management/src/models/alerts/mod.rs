@@ -546,7 +546,7 @@ pub enum QueryType {
 pub struct Condition {
     pub column: String,
     pub operator: Operator,
-    #[schema(value_type = Object)]
+    #[schema(value_type = Value)]
     pub value: JsonValue,
     #[serde(default)]
     pub ignore_case: bool,

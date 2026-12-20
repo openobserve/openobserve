@@ -138,7 +138,12 @@ const store = useStore();
 const displayColumns = computed(() => {
   const timezone = store?.state?.timezone ?? "UTC";
   return props.columns.map((col) => {
-    const format = resultColumnFormat(String(col.id), timezone, col.meta?.notDuration === true);
+    const format = resultColumnFormat(
+      String(col.id),
+      timezone,
+      col.meta?.notDuration === true,
+      col.meta?.timeBucket === true,
+    );
     return format ? { ...col, meta: { ...col.meta, format } } : col;
   });
 });

@@ -1,6 +1,6 @@
 // Copyright 2026 OpenObserve Inc.
 
-import { computed, ref, watch } from "vue";
+import { computed, ref, toRef, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import useTraces, { DEFAULT_TRACE_COLUMNS } from "@/composables/useTraces";
@@ -11,21 +11,16 @@ import { logsUtils } from "@/composables/useLogs/logsUtils";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { SPAN_KIND_MAP } from "@/utils/traces/constants";
 import { buildFieldValuesRequest } from "./fieldValuesRequest";
-import { escapeSingleQuotes } from "@/utils/queryUtils";
 import { relaxConditions } from "@/utils/query/sqlFilterBuilder";
-import { analyzeTracesSql, fieldValuesSource, hasOwnCondition } from "@/utils/traces/tracesSql";
+import { analyzeTracesSql, fieldValuesSource, filterHasSubquery } from "@/utils/traces/tracesSql";
 import { activeScopePredicate, withScope } from "@/utils/traces/tracesScope";
 import type { FieldObj } from "@/utils/fieldCategories";
 import type { FieldValueEntry } from "@/composables/useFieldValuesStream";
 import DurationPercentilesBody from "./DurationPercentilesBody.vue";
-import {
-  collectActiveValues,
-  columnName,
-  type ActiveFilterValues,
-  type FieldOfOperand,
-} from "./activeFilterValues";
-import { emptyValueConditions } from "@/utils/logs/breakdownFilter";
-import { isNullValue, joinValueConditions } from "./valueFilterExpression";
+import type { ActiveFilterValues } from "./activeFilterValues";
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+import { readTracesActiveFilters, writeTracesValueFilters } from "./tracesValueFilters";
+export { buildTracesValueFilter, tracesFilterField } from "./tracesValueFilters";
 import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
 
 const STREAM_TYPE = "traces";
@@ -63,15 +58,6 @@ const NO_VALUES_FIELDS = new Set([
 const INTERNAL_TIME_FIELDS = ["_start_time_ns", "_end_time_ns"];
 
 const EMPTY_SET: Set<string> = new Set();
-
-const EMPTY_FILTERS: ActiveFilterValues = { include: {}, exclude: {} };
-
-const JSON_GET_FUNCTIONS = new Set([
-  "json_get_str",
-  "json_get_int",
-  "json_get_float",
-  "json_get_bool",
-]);
 
 // Column id "status" is the only one that differs from its stream field, span_status.
 export const TRACES_LOCKED_FIELD_NAMES: Set<string> = new Set(
@@ -131,35 +117,6 @@ export const buildTracesFieldList = (
   return [...IMPORTANT_FIELDS.map(toField), ...rest];
 };
 
-/** Includes OR together, excludes AND together; a single value needs no parentheses. */
-export const buildTracesValueFilter = (
-  fieldName: string,
-  include: string[],
-  exclude: string[],
-  fieldType?: string,
-): string => {
-  const condition = (op: string) => (value: string) =>
-    `${fieldName}${op}'${escapeSingleQuotes(value)}'`;
-  // The values stream keys "" and missing alike as the missing-value key, so that row matches both.
-  const missing = (mode: "include" | "exclude") => {
-    const conditions = emptyValueConditions(fieldName, mode, (f) => f, fieldType);
-    const joined = conditions.join(mode === "include" ? " or " : " and ");
-    return conditions.length > 1 ? `(${joined})` : joined;
-  };
-  const included = include.map((value) =>
-    isNullValue(value) ? missing("include") : condition("=")(value),
-  );
-  const excluded = exclude.map((value) =>
-    isNullValue(value) ? missing("exclude") : condition("!=")(value),
-  );
-  return joinValueConditions(
-    included,
-    excluded,
-    "lower",
-    include.some(isNullValue) ? `${fieldName} is null` : undefined,
-  );
-};
-
 export const mapSpanKindValues = (values: FieldValueEntry[]): FieldValueEntry[] =>
   values.map((value) => ({
     ...value,
@@ -168,23 +125,6 @@ export const mapSpanKindValues = (values: FieldValueEntry[]): FieldValueEntry[] 
         ? UNSPECIFIED_SPAN_KIND
         : (SPAN_KIND_MAP[value.key] ?? value.key),
   }));
-
-/** Click-to-filter writes a field stored in _all as json_get_*(_all, 'field'), so it is read back by that name. */
-export const tracesFilterField =
-  (allColumn: string): FieldOfOperand =>
-  (operand) => {
-    if (operand.type === "column_ref") return columnName(operand.column);
-    if (operand.type !== "function") return null;
-    const call = operand as {
-      name?: { name?: { value?: unknown }[] };
-      args?: { value?: { type?: string; column?: unknown; value?: unknown }[] };
-    };
-    const fn = String(call.name?.name?.[0]?.value ?? "").toLowerCase();
-    const [column, key] = call.args?.value ?? [];
-    if (!JSON_GET_FUNCTIONS.has(fn) || column?.type !== "column_ref") return null;
-    if (columnName(column.column) !== allColumn) return null;
-    return typeof key?.value === "string" ? key.value : null;
-  };
 
 /** Typed SQL without the field's own condition or any OR group holding one; it may qualify the column with its FROM alias and test it with IN or IS. */
 export const stripTypedFieldCondition = (where: string, fieldName: string): string => {
@@ -369,9 +309,11 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const typedSql = computed(() => {
     if (!searchObj.meta.sqlMode) return null;
     const analyzed = analyzeTracesSql(searchObj.data.editorValue ?? "", tracesParser.value);
-    if (analyzed.join || analyzed.withClause) return { where: "", fromClause: "" };
+    if (analyzed.join || analyzed.withClause)
+      return { where: "", fromClause: "", wholeStream: true };
     const { from, where } = fieldValuesSource(analyzed);
-    return { where, fromClause: from };
+    // The values API also drops the WHERE when FROM is a subquery.
+    return { where, fromClause: from, wholeStream: analyzed.fromSubquery };
   });
 
   // The editor holds a bare WHERE; durations and span kinds are rewritten to what the stream stores.
@@ -392,31 +334,15 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
 
   const fromFor = () => typedSql.value?.fromClause || undefined;
 
-  // In SQL mode a tick shows only the conditions the panel wrote; typed ones are the user's.
-  const ownSqlFilters = (): ActiveFilterValues => {
-    const sql = String(searchObj.data.editorValue ?? "");
-    const result: ActiveFilterValues = { include: {}, exclude: {} };
-    for (const [field, own] of Object.entries(searchObj.data.stream.sqlFieldConditions ?? {})) {
-      if (hasOwnCondition(sql, own.text)) {
-        result[own.exclude ? "exclude" : "include"][field] = [...own.values];
-      }
-    }
-    return result;
-  };
-
   // Parsed from the raw editor text so span_kind labels match the labels the values list shows.
-  const activeFilters = computed<ActiveFilterValues>(() => {
-    if (searchObj.meta.sqlMode) return ownSqlFilters();
-    const where = searchObj.data.editorValue?.trim();
-    if (!where) return EMPTY_FILTERS;
-    try {
-      const sql = `SELECT * FROM "${streamName.value || "stream"}" WHERE ${where}`;
-      const allColumn = store.state.zoConfig?.all_fields_name || "_all";
-      return collectActiveValues(fnParsedSQL(sql)?.where, tracesFilterField(allColumn));
-    } catch {
-      return EMPTY_FILTERS;
-    }
-  });
+  const activeFilters = computed<ActiveFilterValues>(() =>
+    readTracesActiveFilters(
+      searchObj,
+      fnParsedSQL,
+      store.state.zoConfig?.all_fields_name || "_all",
+      streamName.value,
+    ),
+  );
   const activeIncludeValues = computed(() => activeFilters.value.include);
   const activeExcludeValues = computed(() => activeFilters.value.exclude);
 
@@ -575,34 +501,34 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
   const valueMapper = (field: PanelField, values: FieldValueEntry[]) =>
     field.name === SPAN_KIND_FIELD ? mapSpanKindValues(values) : values;
 
+  // The values API drops a WHERE holding a subquery, so those counts also cover the whole stream.
+  const countsWholeStream = computed(
+    () => !!typedSql.value?.wholeStream || filterHasSubquery(whereClause.value, tracesParser.value),
+  );
+
   const valuesCaption = () => ({
-    text: t("traces.results.fieldValueCountsCaption"),
+    text: countsWholeStream.value
+      ? t("traces.results.fieldValueCountsWholeStreamCaption")
+      : t("traces.results.fieldValueCountsCaption"),
     testId: "traces-field-values-count-caption",
   });
 
   const addFilter = (expression: string) => {
-    searchObj.data.stream.addToFilter = expression;
+    const fieldAndRest = expression.match(/^([^=!<>\s()"]+)(\s*(?:!=|=)\s*.*)$/);
+    searchObj.data.stream.addToFilter = fieldAndRest
+      ? `${quoteSqlIdentifierIfNeeded(fieldAndRest[1])}${fieldAndRest[2]}`
+      : expression;
   };
 
-  const addValueFilters = (name: string, include: string[], exclude: string[]) => {
-    // The search bar rewrites only the one SQL condition the panel wrote for the field.
-    if (searchObj.meta.sqlMode) {
-      const excluded = include.length === 0 && exclude.length > 0;
-      searchObj.data.stream.sqlFieldFilter = {
-        field: name,
-        values: [...(excluded ? exclude : include)],
-        exclude: excluded,
-      };
-      return;
-    }
-    const fieldType = flatFields.value.find((field) => field.name === name)?.dataType;
-    const filter = buildTracesValueFilter(name, include, exclude, fieldType);
-    if (filter) addFilter(filter);
-  };
+  const addValueFilters = (name: string, include: string[], exclude: string[]) =>
+    writeTracesValueFilters(searchObj, name, include, exclude);
 
   const removeFieldFilter = (name: string) => {
     searchObj.data.stream.removeFilterField = name;
   };
+
+  // The search bar refuses a tick it cannot write; the panel then re-reads its ticks from the SQL.
+  const refusedPicks = toRef(searchObj.data.stream, "refusedSqlPicks");
 
   const filterBlockedReason = computed(() =>
     searchObj.meta.sqlMode ? t("traces.sqlMode.putConditionInWhere") : null,
@@ -653,6 +579,7 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     addFilter,
     addValueFilters,
     removeFieldFilter,
+    refusedPicks,
     filterBlockedReason,
     groupedField,
     groupByOffered,

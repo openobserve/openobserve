@@ -484,17 +484,12 @@ pub static O2_SERVICE_GRAPH_DROPPED_REQUESTS_TOTAL: Lazy<IntCounterVec> = Lazy::
     .expect("Metric created")
 });
 
-/// Usage rows the self-reporting queue REFUSED — SPEC §9B.1 row 8, alerted on
-/// by **A4**. The only observable failure in the emit path: `report_usage`
-/// spawns and returns `()`, so callers cannot see a failure; the enqueue inside
-/// the spawned task does return a `Result`, and this counts its errors.
-/// Labelled by `UsageEvent` (closed, small set), not by org.
+/// Usage rows self-reporting dropped for any reason, by `UsageEvent` (a closed set), never by org.
 pub static USAGE_ENQUEUE_FAILURES_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
             "usage_enqueue_failures_total",
-            "Usage rows the self-reporting queue rejected, by usage event.".to_owned()
-                + HELP_SUFFIX,
+            "Usage rows self-reporting dropped, by usage event.".to_owned() + HELP_SUFFIX,
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -510,6 +505,19 @@ pub static AUDIT_REQUEUE_DROPPED_TOTAL: Lazy<IntCounter> = Lazy::new(|| {
             "audit_requeue_dropped_total",
             "Audit rows dropped because the remote reporting retry buffer was full.".to_owned()
                 + HELP_SUFFIX,
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+
+/// Change rows recorded with no actor in scope; each one is an entry point missing its scope.
+pub static O2_AUDIT_UNSCOPED_TOTAL: Lazy<IntCounter> = Lazy::new(|| {
+    IntCounter::with_opts(
+        Opts::new(
+            "o2_audit_unscoped_total",
+            "Audit change rows recorded without an actor in scope.".to_owned() + HELP_SUFFIX,
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -1831,19 +1839,6 @@ pub static PIPELINE_EXEC_BATCH_SIZE: Lazy<HistogramVec> = Lazy::new(|| {
     .expect("Metric created")
 });
 
-pub static QUERY_AGGREGATION_CACHE_ITEMS: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_items",
-            "Total number of aggregation cache items",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
 // metrics for tantivy result cache
 pub static TANTIVY_RESULT_CACHE_MEMORY_USAGE: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
@@ -1902,19 +1897,6 @@ pub static TANTIVY_RESULT_CACHE_REREAD_MISS_TOTAL: Lazy<IntCounterVec> = Lazy::n
         Opts::new(
             "tantivy_result_cache_reread_miss_total",
             "Total number of misses of tantivy result cache on keys it evicted earlier",
-        )
-        .namespace(NAMESPACE)
-        .const_labels(create_const_labels()),
-        &[],
-    )
-    .expect("Metric created")
-});
-
-pub static QUERY_AGGREGATION_CACHE_BYTES: Lazy<IntGaugeVec> = Lazy::new(|| {
-    IntGaugeVec::new(
-        Opts::new(
-            "query_aggregation_cache_bytes",
-            "Total number of aggregation cache bytes",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2090,7 +2072,7 @@ pub static SELF_REPORTING_DROPPED_TRIGGERS: Lazy<IntCounterVec> = Lazy::new(|| {
     IntCounterVec::new(
         Opts::new(
             "self_reporting_dropped_triggers_total",
-            "Total number of trigger usage events dropped due to full queue",
+            "Total number of trigger rows self-reporting dropped",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
@@ -2116,11 +2098,61 @@ pub static SELF_REPORTING_QUEUE_DEPTH: Lazy<IntGaugeVec> = Lazy::new(|| {
     IntGaugeVec::new(
         Opts::new(
             "self_reporting_queue_depth",
-            "Current depth of self-reporting queues (pending items waiting to be processed)",
+            "Self-reporting rows waiting in the buffer or the retry list",
         )
         .namespace(NAMESPACE)
         .const_labels(create_const_labels()),
         &["queue_type"], // "usage" or "error"
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_ROWS_TOTAL: Lazy<IntCounterVec> = Lazy::new(|| {
+    IntCounterVec::new(
+        Opts::new(
+            "self_reporting_rows_total",
+            "Self-reporting rows by destination and outcome: written, retried or dropped",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["kind", "destination", "outcome", "reason"],
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_BUFFER_BYTES: Lazy<IntGauge> = Lazy::new(|| {
+    IntGauge::with_opts(
+        Opts::new(
+            "self_reporting_buffer_bytes",
+            "Bytes the self-reporting buffers and retry list hold against their memory quota",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_OLDEST_PENDING_SECONDS: Lazy<IntGauge> = Lazy::new(|| {
+    IntGauge::with_opts(
+        Opts::new(
+            "self_reporting_oldest_pending_seconds",
+            "Age of the oldest self-reporting row not yet written to every destination",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+    )
+    .expect("Metric created")
+});
+
+pub static SELF_REPORTING_PUBLISH_SECONDS: Lazy<HistogramVec> = Lazy::new(|| {
+    HistogramVec::new(
+        HistogramOpts::new(
+            "self_reporting_publish_seconds",
+            "Time of one self-reporting write attempt, by destination",
+        )
+        .namespace(NAMESPACE)
+        .const_labels(create_const_labels()),
+        &["destination"],
     )
     .expect("Metric created")
 });
@@ -3504,6 +3536,9 @@ pub(crate) fn register(registry: &Registry) {
         .register(Box::new(AUDIT_REQUEUE_DROPPED_TOTAL.clone()))
         .expect("Metric registered");
     registry
+        .register(Box::new(O2_AUDIT_UNSCOPED_TOTAL.clone()))
+        .expect("Metric registered");
+    registry
         .register(Box::new(TRIAL_QUOTA_FLUSH_DROPS_TOTAL.clone()))
         .expect("Metric registered");
     registry
@@ -3839,12 +3874,6 @@ pub(crate) fn register(registry: &Registry) {
     registry
         .register(Box::new(PIPELINE_EXEC_BATCH_SIZE.clone()))
         .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_ITEMS.clone()))
-        .expect("Metric registered");
-    registry
-        .register(Box::new(QUERY_AGGREGATION_CACHE_BYTES.clone()))
-        .expect("Metric registered");
 
     // metrics for tantivy result cache
     registry
@@ -3912,6 +3941,18 @@ pub(crate) fn register(registry: &Registry) {
         .expect("Metric registered");
     registry
         .register(Box::new(SELF_REPORTING_QUEUE_DEPTH.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_ROWS_TOTAL.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_BUFFER_BYTES.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_OLDEST_PENDING_SECONDS.clone()))
+        .expect("Metric registered");
+    registry
+        .register(Box::new(SELF_REPORTING_PUBLISH_SECONDS.clone()))
         .expect("Metric registered");
     registry
         .register(Box::new(SDR_REDACTED_REGIONS_TOTAL.clone()))
@@ -4104,6 +4145,7 @@ mod tests {
         let _ = SYNTHETICS_COMPOSITION_GUARD_FAILURES_TOTAL.clone();
         let _ = USAGE_ENQUEUE_FAILURES_TOTAL.clone();
         let _ = AUDIT_REQUEUE_DROPPED_TOTAL.clone();
+        let _ = O2_AUDIT_UNSCOPED_TOTAL.clone();
         let _ = TRIAL_QUOTA_FLUSH_DROPS_TOTAL.clone();
         let _ = METERING_OFFSET_AGE_SECONDS.clone();
         let _ = METERING_BILLING_ROWS.clone();
@@ -4221,8 +4263,6 @@ mod tests {
         let _ = QUERY_PARQUET_METADATA_CACHE_GC_TIME.clone();
         let _ = QUERY_DISK_CACHE_HIT_COUNT.clone();
         let _ = QUERY_DISK_CACHE_MISS_COUNT.clone();
-        let _ = QUERY_AGGREGATION_CACHE_ITEMS.clone();
-        let _ = QUERY_AGGREGATION_CACHE_BYTES.clone();
     }
 
     #[test]

@@ -18,7 +18,7 @@
 //! Correlates fired alerts into unified incidents to reduce alert fatigue.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::LazyLock,
 };
@@ -28,9 +28,9 @@ use config::{
         alerts::{
             alert::Alert,
             incidents::{
-                AlertEdge, AlertKind, AlertNode, CompositeAlertSummary, CorrelationReason,
-                EdgeType, Incident, IncidentAlert, IncidentCorrelationOutcome, IncidentEvent,
-                IncidentTopology, IncidentWithAlerts, RelatedCase,
+                AlertKind, AlertNode, CompositeAlertSummary, CorrelationReason, Incident,
+                IncidentAlert, IncidentCorrelationOutcome, IncidentEvent, IncidentTopology,
+                IncidentWithAlerts, RelatedCase,
             },
         },
         correlation::{FieldAlias, ServiceIdentityConfig},
@@ -38,6 +38,9 @@ use config::{
     utils::json::{Map, Value},
 };
 use infra::table::alert_incidents::CaseLink;
+use o2_enterprise::enterprise::alerts::incidents::{crosses_service, place_dimensions};
+
+use crate::authz::unavailable::AuthzUnavailable;
 
 /// What `extract_service_name` returns when it finds no service.
 ///
@@ -72,8 +75,6 @@ const HOUR_MICROS: i64 = 3_600_000_000;
 const DIGEST_SEND_FLOOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// How much longer a node's claim on a case digest holds than its send may run.
 const DIGEST_CLAIM_MARGIN_MICROS: i64 = 5 * 60 * 1_000_000;
-/// Window behind the alert in which a service-graph edge counts as a dependency.
-const INCIDENT_EDGE_RANGE_SECS: i64 = 3600;
 /// How many of an alert's latest firings a Firing run after a window looks through for open pages.
 const MUTED_RESOLVES_SCANNED: u64 = 10;
 /// Pause between two attempts of one incident notification.
@@ -545,6 +546,17 @@ pub struct CorrelatedIncident {
     pub notify_error: Option<String>,
     /// Whether a notification was due and had a destination to go to.
     pub notify_attempted: bool,
+    /// Each case the firing touched, one per partition; `outcome` is only the first.
+    pub cases: Vec<CaseOutcome>,
+}
+
+/// One case a firing touched, and the entity it brought there.
+#[derive(Debug, Clone)]
+pub struct CaseOutcome {
+    pub outcome: IncidentCorrelationOutcome,
+    pub entity: Option<config::meta::alerts::incidents::JoinedEntity>,
+    /// The newest event of the firing's rows on this case, else when it fired.
+    pub evidence_at_us: i64,
 }
 
 /// A finding to open or join an incident for, as the AutoObserve investigation port hands it over.
@@ -1700,7 +1712,7 @@ pub async fn correlate_alert_to_incident(
             .flatten();
         let named: Vec<&cases::Entity> = entity.iter().collect();
         record_entity_evaluations(alert, &named, triggered_at).await;
-        return retry_resolved_join(siem, || {
+        let correlated = retry_resolved_join(siem, || {
             correlate_rows(
                 alert,
                 result_row,
@@ -1714,7 +1726,11 @@ pub async fn correlate_alert_to_incident(
                 &scan,
             )
         })
-        .await;
+        .await?;
+        let rows = std::slice::from_ref(result_row);
+        let correlated = with_case(correlated, entity.as_ref(), rows, historical, triggered_at);
+        record_correlation(alert, correlated.as_ref());
+        return Ok(correlated);
     }
     let group_window = db::organization::read_org_setting(&alert.org_id, |s| s.security_cases)
         .await
@@ -1750,9 +1766,37 @@ pub async fn correlate_alert_to_incident(
             )
         })
         .await?;
+        let entity = part.entity.as_ref();
+        let correlated = with_case(
+            correlated,
+            entity,
+            &part.rows,
+            part.historical,
+            triggered_at,
+        );
+        record_correlation(alert, correlated.as_ref());
         merged = merge_correlations(merged, correlated);
     }
     Ok(merged)
+}
+
+/// The change row of a firing that opened an incident, joined one as a new alert or raised it.
+fn record_correlation(alert: &Alert, correlated: Option<&CorrelatedIncident>) {
+    use config::meta::audit::ObjectType;
+    let Some((correlated, (action, reason))) =
+        correlated.and_then(|c| Some((c, c.outcome.change(&alert.name)?)))
+    else {
+        return;
+    };
+    audit::record_change(audit::Change {
+        reason: Some(reason),
+        ..audit::Change::new(
+            &alert.org_id,
+            ObjectType::Incident,
+            correlated.outcome.incident_id(),
+            action,
+        )
+    });
 }
 
 /// Runs `correlate` again, once, when a sweep or a person resolved the security case it chose
@@ -1782,20 +1826,47 @@ fn resolved_before_join(e: &anyhow::Error) -> bool {
     })
 }
 
-/// The first partition's incident, with every partition's notification outcome.
+/// The case one `correlate_rows` call touched, for AutoResolve; a backfill partition reports none.
+fn with_case(
+    correlated: Option<CorrelatedIncident>,
+    entity: Option<&o2_enterprise::enterprise::security::cases::Entity>,
+    rows: &[Map<String, Value>],
+    historical: bool,
+    triggered_at: i64,
+) -> Option<CorrelatedIncident> {
+    use o2_enterprise::enterprise::security::cases;
+    let mut correlated = correlated?;
+    if !historical {
+        correlated.cases = vec![CaseOutcome {
+            outcome: correlated.outcome.clone(),
+            entity: entity.map(|e| config::meta::alerts::incidents::JoinedEntity {
+                kind: e.kind().to_string(),
+                value: e.value.clone(),
+            }),
+            evidence_at_us: cases::event_span(rows).map_or(triggered_at, |(_, last)| last),
+        }];
+    }
+    Some(correlated)
+}
+
+/// The first partition's incident, with every partition's notification outcome and case.
 fn merge_correlations(
     merged: Option<CorrelatedIncident>,
     next: Option<CorrelatedIncident>,
 ) -> Option<CorrelatedIncident> {
     match (merged, next) {
-        (Some(first), Some(next)) => Some(CorrelatedIncident {
-            notify_error: match (first.notify_error, next.notify_error) {
-                (Some(a), Some(b)) => Some(format!("{a}; {b}")),
-                (a, b) => a.or(b),
-            },
-            notify_attempted: first.notify_attempted || next.notify_attempted,
-            outcome: first.outcome,
-        }),
+        (Some(mut first), Some(next)) => {
+            first.cases.extend(next.cases);
+            Some(CorrelatedIncident {
+                notify_error: match (first.notify_error, next.notify_error) {
+                    (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+                    (a, b) => a.or(b),
+                },
+                notify_attempted: first.notify_attempted || next.notify_attempted,
+                outcome: first.outcome,
+                cases: first.cases,
+            })
+        }
         (first, next) => first.or(next),
     }
 }
@@ -2322,6 +2393,7 @@ async fn correlate_rows(
         &service_name,
         eval_level,
         downtime.map(|d| d.id.as_str()),
+        &semantic_groups,
     )
     .await;
     if let Some(turn) = detection_turn {
@@ -2370,6 +2442,7 @@ async fn correlate_rows(
             outcome,
             notify_error: None,
             notify_attempted: false,
+            cases: Vec::new(),
         }));
     }
     // D23: a firing joining an acknowledged incident is acknowledged too, so nobody is re-paged.
@@ -2523,6 +2596,7 @@ async fn correlate_rows(
         outcome,
         notify_error,
         notify_attempted,
+        cases: Vec::new(),
     }))
 }
 
@@ -2592,6 +2666,7 @@ pub async fn open_manual_incident(
         &service,
         None,
         None,
+        &semantic_groups,
     )
     .await?;
     let id = outcome.incident_id().to_string();
@@ -2771,6 +2846,7 @@ async fn correlate_external_event_with(
         &service_name,
         None, // external events carry no evaluated alert level
         None,
+        &semantic_groups,
     )
     .await?;
     if moved_out_since_join(org_id, &outcome, created, &subject.id).await {
@@ -2982,10 +3058,11 @@ pub async fn recover_muted_resolves(org_id: &str, alert_id: &str) -> Result<(), 
 /// other `External`-kind alert already linked to that incident is also resolved
 /// in `external_alerts` — a single source clearing shouldn't close an incident
 /// that other still-firing sources are correlated into.
+/// Returns the id of the incident it resolved, if it resolved one.
 pub async fn try_auto_resolve_incident_for_external_alert(
     org_id: &str,
     external_alert_id: &str,
-) -> Result<(), anyhow::Error> {
+) -> Result<Option<String>, anyhow::Error> {
     let Some(incident) = infra::table::alert_incidents::find_open_incident_containing_alert(
         org_id,
         external_alert_id,
@@ -2993,7 +3070,7 @@ pub async fn try_auto_resolve_incident_for_external_alert(
     )
     .await?
     else {
-        return Ok(());
+        return Ok(None);
     };
 
     let links = infra::table::alert_incidents::get_incident_alerts(&incident.id).await?;
@@ -3004,22 +3081,20 @@ pub async fn try_auto_resolve_incident_for_external_alert(
         .collect();
 
     if external_alert_ids.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
 
     let records = infra::table::external_alerts::get_by_ids(org_id, &external_alert_ids).await?;
-    let all_resolved = records.iter().all(|r| r.state == "resolved");
-
-    if all_resolved {
-        update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
-        log::info!(
-            "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
-            incident.id,
-            external_alert_ids.len()
-        );
+    if !records.iter().all(|r| r.state == "resolved") {
+        return Ok(None);
     }
-
-    Ok(())
+    update_status(org_id, &incident.id, "resolved", "system@openobserve.ai").await?;
+    log::info!(
+        "[incidents] Auto-resolved incident {} — all {} contributing external alert(s) resolved",
+        incident.id,
+        external_alert_ids.len()
+    );
+    Ok(Some(incident.id))
 }
 
 /// The lock stripe for one org's security case on `group_values`.
@@ -3504,6 +3579,15 @@ async fn recur_or_reopen(
             ..Default::default()
         });
     };
+    audit::record_change(audit::Change {
+        reason: Some("reopened: its detection fired again".to_string()),
+        ..audit::Change::new(
+            org_id,
+            config::meta::audit::ObjectType::Incident,
+            &reopened.id,
+            config::meta::audit::ChangeAction::Update,
+        )
+    });
     let event = IncidentEvent::reopened(SYSTEM_USER_EMAIL, FIRED_AGAIN_REASON);
     if let Err(e) = crate::incidents::append_event(org_id, &reopened.id, event).await {
         log::error!(
@@ -4651,15 +4735,18 @@ async fn announce_opened(
         && !config::get_config().common.local_mode
         && let Err(e) = o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
             org_id,
-            &key_type.to_string(),
-            severity,
-            serde_json::to_value(group_values)?,
-            triggered_at,
-            Some(title),
-            // Without replication the other region never gets the un-mute, so it gets no mute.
-            muted_by
-                .filter(|_| db::downtimes::replicates())
-                .map(str::to_string),
+            replicated_create_id(subject.security_case, incident_id),
+            infra::table::alert_incidents::IncidentCreate {
+                severity,
+                group_values: serde_json::to_value(group_values)?,
+                key_type: &key_type.to_string(),
+                first_alert_at: triggered_at,
+                title: Some(title),
+                // Without replication the other region never gets the un-mute, so it gets no mute.
+                muted_by_downtime_id: muted_by
+                    .filter(|_| db::downtimes::replicates())
+                    .map(str::to_string),
+            },
         )
         .await
     {
@@ -4680,6 +4767,13 @@ async fn announce_opened(
         );
     }
     Ok(())
+}
+
+/// A case replicates without its id, so a peer never holds it as an ops incident that ops
+/// permissions could resolve.
+#[cfg(feature = "enterprise")]
+fn replicated_create_id(security_case: bool, incident_id: &str) -> Option<&str> {
+    (!security_case).then_some(incident_id)
 }
 
 /// Another creator took this id first and did the creation work; the firing joins it as it is.
@@ -4921,6 +5015,7 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
     incoming: &HashMap<String, String>,
     (alert_id, triggered_at): (&str, i64),
     candidates: Vec<infra::table::alert_incidents::CorrelationCandidate>,
+    places: &HashSet<&str>,
 ) -> Result<Option<infra::table::entity::alert_incidents::Model>, infra::errors::Error> {
     if candidates.is_empty() {
         return Ok(None);
@@ -4934,10 +5029,12 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
     let (own, others): (Vec<_>, Vec<_>) =
         candidates.into_iter().partition(|c| held.contains(&c.id));
     for candidate in own.into_iter().chain(others) {
-        if !candidate_can_join(&candidate.group_values, incoming) {
+        let member = held.contains(&candidate.id);
+        if !candidate_can_join(&candidate.group_values, incoming)
+            || (!member && crosses_service(&candidate.group_values, incoming, places))
+        {
             continue;
         }
-        let member = held.contains(&candidate.id);
         let empty = stored_dimensions_empty(&candidate.group_values);
         if !join_allowed(
             member,
@@ -4969,6 +5066,7 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
         if incident.status != "resolved"
             && !incident.security_case
             && candidate_can_join(&incident.group_values, incoming)
+            && (member || !crosses_service(&incident.group_values, incoming, places))
             && join_allowed(member, empty, triggered_at, incident.first_alert_at, window)
         {
             return Ok(Some(incident));
@@ -4983,6 +5081,7 @@ async fn select_ops_incident<C: sea_orm::ConnectionTrait>(
     org_id: &str,
     incoming: &HashMap<String, String>,
     firing: (&str, i64),
+    semantic_groups: &[FieldAlias],
 ) -> Result<Option<infra::table::entity::alert_incidents::Model>, infra::errors::Error> {
     // Joining would re-key a case to ops dimensions, and its detection could no longer find it.
     let candidates = infra::table::alert_incidents::find_correlation_candidates_with(
@@ -4991,7 +5090,8 @@ async fn select_ops_incident<C: sea_orm::ConnectionTrait>(
         infra::table::alert_incidents::CaseFilter::NoCases,
     )
     .await?;
-    select_correlation_candidate(client, org_id, incoming, firing, candidates).await
+    let places = place_dimensions(semantic_groups);
+    select_correlation_candidate(client, org_id, incoming, firing, candidates, &places).await
 }
 
 /// What [announce_opened] says about an incident whose row was just written.
@@ -5432,6 +5532,8 @@ async fn correlate_finding(
         let known =
             infra::table::alert_incidents::incident_ids_for_alert(&f.org_id, &f.subject_id).await?;
         subject.incident_id = Some(finding_incident_id(f, &known));
+        let semantic_groups =
+            crate::db::system_settings::get_semantic_field_groups(&f.org_id).await;
         let Correlation { outcome, .. } = find_or_create_incident(
             &f.org_id,
             &f.dimensions,
@@ -5442,6 +5544,7 @@ async fn correlate_finding(
             UNKNOWN_SERVICE,
             None,
             None,
+            &semantic_groups,
         )
         .await?;
         return Ok(outcome);
@@ -5826,6 +5929,7 @@ async fn file_firing(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    semantic_groups: &[FieldAlias],
 ) -> Result<Correlation, anyhow::Error> {
     let correlation = {
         let _case_guard = match subject.siem_case_window {
@@ -5842,6 +5946,7 @@ async fn file_firing(
             service_name,
             eval_level,
             muted_by,
+            semantic_groups,
         )
         .await
     };
@@ -5872,6 +5977,7 @@ async fn file_firing(
             service_name,
             eval_level,
             muted_by,
+            semantic_groups,
         )
     })
     .await
@@ -5896,6 +6002,7 @@ async fn find_or_create_incident(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    semantic_groups: &[FieldAlias],
 ) -> Result<Correlation, anyhow::Error> {
     use config::meta::alerts::incidents::KeyType;
     use infra::table::alert_incidents::FiringEvent;
@@ -6109,7 +6216,9 @@ async fn find_or_create_incident(
     if key_type != KeyType::AlertId && subject.siem_case_window.is_none() {
         let client = infra::db::get_orm_client_ro().await;
         let firing = (subject.id.as_str(), triggered_at);
-        if let Some(existing) = select_ops_incident(client, org_id, group_values, firing).await? {
+        if let Some(existing) =
+            select_ops_incident(client, org_id, group_values, firing, semantic_groups).await?
+        {
             return join_ops_incident(
                 org_id,
                 existing,
@@ -6837,54 +6946,88 @@ pub async fn get_incident_with_triggers(
     org_id: &str,
     incident_id: &str,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    incident_with_alerts(org_id, incident_id, false, |_, _| std::future::ready(true)).await
+    incident_with_alerts(org_id, incident_id, false, |_, _| {
+        std::future::ready(Ok(true))
+    })
+    .await
+}
+
+/// [get_incident_with_alerts] without the RCA runs and related cases: the same alerts the user
+/// may read, for a reader of its firings and alerts only.
+pub async fn get_incident_for_reader(
+    org_id: &str,
+    incident_id: &str,
+    user_id: &str,
+) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
+    incident_with_alerts(
+        org_id,
+        incident_id,
+        false,
+        |alert_id: String, folder_id: String| async move {
+            can_read_alert(org_id, user_id, &alert_id, &folder_id).await
+        },
+    )
+    .await
 }
 
 /// Whether `user_id` may GET the alert, checked as the `GET /v2/{org}/alerts/{id}` route checks it.
 #[cfg(feature = "enterprise")]
-async fn can_read_alert(org_id: &str, user_id: &str, alert_id: &str, folder_id: &str) -> bool {
-    !o2_openfga::config::get_config().enabled
-        || crate::auth::check_permissions(
-            alert_id,
-            org_id,
-            user_id,
-            "alerts",
-            "GET",
-            Some(folder_id),
-            false,
-            true,
-            false,
-        )
-        .await
+async fn can_read_alert(
+    org_id: &str,
+    user_id: &str,
+    alert_id: &str,
+    folder_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    if !o2_openfga::config::get_config().enabled {
+        return Ok(true);
+    }
+    crate::auth::try_check_permissions(
+        alert_id,
+        org_id,
+        user_id,
+        "alerts",
+        "GET",
+        Some(folder_id),
+        false,
+        true,
+        false,
+    )
+    .await
 }
 
 #[cfg(not(feature = "enterprise"))]
-async fn can_read_alert(_org_id: &str, _user_id: &str, _alert_id: &str, _folder_id: &str) -> bool {
-    true
+async fn can_read_alert(
+    _org_id: &str,
+    _user_id: &str,
+    _alert_id: &str,
+    _folder_id: &str,
+) -> Result<bool, AuthzUnavailable> {
+    Ok(true)
 }
 
 /// The alerts, given as `(alert_id, folder_id, alert)`, and composites that `can_read` allows.
+/// An outage on any definition fails the whole answer instead of hiding the definition.
 async fn readable_definitions<F>(
     alerts: Vec<(String, String, Alert)>,
     composites: Vec<CompositeAlertSummary>,
     can_read: impl Fn(String, String) -> F,
-) -> (Vec<Alert>, Vec<CompositeAlertSummary>)
+) -> Result<(Vec<Alert>, Vec<CompositeAlertSummary>), AuthzUnavailable>
 where
-    F: Future<Output = bool>,
+    F: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let mut readable_alerts = Vec::with_capacity(alerts.len());
     for (alert_id, folder_id, alert) in alerts {
-        if can_read(alert_id, folder_id).await {
+        if can_read(alert_id, folder_id).await? {
             readable_alerts.push(alert);
         }
     }
     let mut readable_composites = Vec::with_capacity(composites.len());
     for composite in composites {
-        if can_read(composite.id.clone(), composite.folder_id.clone()).await {
+        if can_read(composite.id.clone(), composite.folder_id.clone()).await? {
             readable_composites.push(composite);
         }
     }
-    (readable_alerts, readable_composites)
+    Ok((readable_alerts, readable_composites))
 }
 
 /// `detail` adds the RCA runs and, for a security case, its related cases.
@@ -6895,7 +7038,7 @@ async fn incident_with_alerts<F>(
     can_read: impl Fn(String, String) -> F,
 ) -> Result<Option<IncidentWithAlerts>, anyhow::Error>
 where
-    F: Future<Output = bool>,
+    F: Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let incident = match infra::table::alert_incidents::get(org_id, incident_id).await? {
         Some(i) => i,
@@ -7019,20 +7162,16 @@ where
         }
     }
 
-    // Get unique alert names from triggers
-    let unique_alert_names: std::collections::HashSet<String> = incident_alerts
+    // A name repeats across streams, so each alert that fired is loaded by its own id.
+    let unique_alert_ids: std::collections::BTreeSet<&str> = incident_alerts
         .iter()
-        .map(|a| a.alert_name.clone())
+        .map(|a| a.alert_id.as_str())
         .collect();
 
-    // Fetch full alert details for each unique alert name
     let mut alerts = Vec::new();
     let mut composite_alerts = Vec::new();
-    for alert_name in unique_alert_names {
-        // We need to fetch by name, but we don't have stream_type and stream_name
-        // We'll need to get these from the alert record itself
-        // For now, let's try to get the alert by ID from the first matching trigger
-        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_name == alert_name) {
+    for alert_id in unique_alert_ids {
+        if let Some(trigger) = incident_alerts.iter().find(|a| a.alert_id == alert_id) {
             // Parse alert_id as Ksuid
             if let Ok(alert_ksuid) = trigger.alert_id.parse() {
                 match super::alert::get_by_id(
@@ -7082,7 +7221,8 @@ where
             }
         }
     }
-    let (alerts, composite_alerts) = readable_definitions(alerts, composite_alerts, can_read).await;
+    let (alerts, composite_alerts) =
+        readable_definitions(alerts, composite_alerts, can_read).await?;
     let older_case = if detail && security_case {
         explain_case(&mut incident_data, &incident_alerts).await?
     } else {
@@ -7097,6 +7237,7 @@ where
         related_cases,
         related_more,
         older_case,
+        links: None,
     }))
 }
 
@@ -7294,10 +7435,9 @@ async fn explain_listed_cases(
     Ok(())
 }
 
-/// Enrich incident with alert flow graph
+/// Enrich incident with the alert nodes its alerts fire on
 ///
 /// Called asynchronously when an alert is added to an incident.
-/// Builds a graph showing how alerts cascade across services over time.
 pub async fn enrich_with_topology(
     org_id: &str,
     incident_id: &str,
@@ -7306,9 +7446,7 @@ pub async fn enrich_with_topology(
     alert_name: &str,
     alert_fired_at: i64,
 ) -> Result<(), anyhow::Error> {
-    use AlertEdge;
     use AlertNode;
-    use EdgeType;
 
     // Get current topology or create new
     let mut topology = infra::table::alert_incidents::get_topology(org_id, incident_id)
@@ -7321,7 +7459,7 @@ pub async fn enrich_with_topology(
         .iter()
         .position(|n| n.service_name == service_name && n.alert_id == alert_id);
 
-    let (current_node_index, is_new_node) = if let Some(idx) = node_index {
+    if let Some(idx) = node_index {
         // Update existing node
         let node = &mut topology.nodes[idx];
         node.alert_count += 1;
@@ -7333,7 +7471,6 @@ pub async fn enrich_with_topology(
             node.alert_count,
             node.last_fired_at
         );
-        (idx, false)
     } else {
         // Create new node
         let new_node = AlertNode {
@@ -7346,7 +7483,6 @@ pub async fn enrich_with_topology(
             display_name: None,
         };
         topology.nodes.push(new_node);
-        let idx = topology.nodes.len() - 1;
         log::debug!(
             "[incidents] Created new node for alert {} in incident {}: service={}, fired_at={}",
             alert_id,
@@ -7354,89 +7490,18 @@ pub async fn enrich_with_topology(
             service_name,
             alert_fired_at
         );
-        (idx, true)
-    };
-
-    // Build exactly one edge for each NEW node: connect to its immediate predecessor in the
-    // global timeline. This guarantees the graph is a minimal DAG (no transitive edges).
-    if is_new_node {
-        let current_node_first_fired = topology.nodes[current_node_index].first_fired_at;
-
-        // Find the single immediate predecessor across ALL nodes (any service)
-        // Use node index as tiebreaker when timestamps are equal (handles simultaneous alerts)
-        let predecessor_idx = topology
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(idx, node)| {
-                *idx != current_node_index
-                    && (node.first_fired_at < current_node_first_fired
-                        || (node.first_fired_at == current_node_first_fired
-                            && *idx < current_node_index))
-            })
-            .max_by_key(|(idx, node)| (node.first_fired_at, *idx))
-            .map(|(idx, _)| idx);
-
-        if let Some(prev_idx) = predecessor_idx {
-            let is_same_service = topology.nodes[prev_idx].service_name
-                == topology.nodes[current_node_index].service_name;
-
-            // Determine edge type: ServiceDependency if service graph confirms the
-            // relationship, otherwise Temporal
-            let edge_type = if is_same_service {
-                EdgeType::Temporal
-            } else {
-                dependency_edge_type(
-                    org_id,
-                    &topology.nodes[prev_idx].service_name,
-                    &topology.nodes[current_node_index].service_name,
-                    alert_fired_at,
-                )
-                .await
-            };
-
-            topology.edges.push(AlertEdge {
-                from_node_index: prev_idx,
-                to_node_index: current_node_index,
-                edge_type,
-            });
-            log::debug!(
-                "[incidents] Added {edge_type:?} edge: {prev_idx} ({}) -> {current_node_index} ({})",
-                topology.nodes[prev_idx].service_name,
-                topology.nodes[current_node_index].service_name
-            );
-        }
     }
 
     // Update incident with enriched topology
     infra::table::alert_incidents::update_topology(org_id, incident_id, &topology).await?;
 
     log::info!(
-        "[incidents] Enriched incident {} with {} nodes, {} edges",
+        "[incidents] Enriched incident {} with {} nodes",
         incident_id,
-        topology.nodes.len(),
-        topology.edges.len()
+        topology.nodes.len()
     );
 
     Ok(())
-}
-
-/// Whether the service graph saw `from -> to` near `at`; an unquotable name is no dependency.
-async fn dependency_edge_type(org_id: &str, from: &str, to: &str, at: i64) -> EdgeType {
-    use crate::traces::service_graph::v4::read::{
-        edge_type_from, instant, q_edge_exists, scalar_sum,
-    };
-
-    let Ok(forward) = q_edge_exists(from, to, INCIDENT_EDGE_RANGE_SECS) else {
-        return EdgeType::Temporal;
-    };
-    match instant(org_id, &forward, at).await {
-        Ok(rows) => edge_type_from(scalar_sum(&rows)),
-        Err(e) => {
-            log::debug!("[incidents] Service graph query failed: {e}, defaulting to temporal edge");
-            EdgeType::Temporal
-        }
-    }
 }
 
 /// Whether the deployment can run an analysis at all.
@@ -8460,6 +8525,7 @@ async fn through_the_one_ack(
         // A resolved incident has nothing to acknowledge; the answer is the incident as it stands.
         Ok(()) | Err(AckError::Conflict(_)) => {}
         Err(AckError::NotFound) => anyhow::bail!("Incident not found"),
+        Err(AckError::Unavailable(err)) => return Err(err.into()),
         Err(e) => anyhow::bail!("could not change the ack of {incident_id}: {e:?}"),
     }
     let model = infra::table::alert_incidents::get(org_id, incident_id)
@@ -8510,6 +8576,10 @@ async fn change_status_in(
     let again = status == "resolved" && before.as_ref().is_some_and(|m| m.status == "resolved");
     let updated = match before {
         Some(m) if again => m,
+        #[cfg(feature = "enterprise")]
+        Some(m) if status == "resolved" && m.security_case => {
+            crate::autoresolve::approve::close_case(org_id, incident_id).await?
+        }
         _ => infra::table::alert_incidents::update_status(org_id, incident_id, status).await?,
     };
 
@@ -9114,12 +9184,15 @@ async fn publish_case_create(
     }
     o2_enterprise::enterprise::super_cluster::queue::incidents_create_with_mute(
         org_id,
-        key_type,
-        &severity.to_string(),
-        serde_json::json!({}),
-        first,
-        Some(title.to_string()),
         None,
+        infra::table::alert_incidents::IncidentCreate {
+            severity: &severity.to_string(),
+            group_values: serde_json::json!({}),
+            key_type,
+            first_alert_at: first,
+            title: Some(title.to_string()),
+            muted_by_downtime_id: None,
+        },
     )
     .await
 }
@@ -9414,45 +9487,26 @@ async fn announce_escalation(
             .await,
         );
     }
-    // Analysis waits for the page: whether L0 runs depends on the record that paged.
-    let routed = if pending(ESCALATION_PAGED_STEP) {
+    let paged = if pending(ESCALATION_PAGED_STEP) {
         match page_escalated(org_id, incident_id, case, &opening, pager).await {
-            Ok(record) => {
+            Ok(_) => {
                 let marked =
                     mark_escalation_step(org_id, incident_id, &case.id, ESCALATION_PAGED_STEP);
                 failed.extend(marked.await.err());
-                Some(record)
+                true
             }
             Err(e) => {
                 failed.push(e);
-                None
-            }
-        }
-    } else if pager.enabled() {
-        match OncallPager.record(org_id, incident_id).await {
-            Ok(record) => Some(record),
-            Err(e) => {
-                failed.push(e);
-                None
+                false
             }
         }
     } else {
-        Some(None)
+        true
     };
-    if let Some(routed) = routed
-        && pending(ESCALATION_ANALYSED_STEP)
-    {
-        let ran = start_new_incident_rca(org_id, incident_id, routed.as_ref()).await;
-        failed.extend(
-            record_escalation_step(
-                org_id,
-                incident_id,
-                &case.id,
-                ESCALATION_ANALYSED_STEP,
-                ran.map(drop),
-            )
-            .await,
-        );
+    // The incident shows its case's analysis, so the step is marked without starting one.
+    if paged && pending(ESCALATION_ANALYSED_STEP) {
+        let marked = mark_escalation_step(org_id, incident_id, &case.id, ESCALATION_ANALYSED_STEP);
+        failed.extend(marked.await.err());
     }
     failed.extend(notify_escalated(org_id, &incident, &case.id, &opening.title, &done).await);
     if failed.is_empty() {
@@ -12478,7 +12532,7 @@ mod tests {
             crate::common::infra::config::ALERTS
                 .write()
                 .await
-                .extend([(key, (Default::default(), alert))]);
+                .extend([(key, (Default::default(), std::sync::Arc::new(alert)))]);
         }
 
         #[test]
@@ -13128,9 +13182,16 @@ mod tests {
                 .await
                 .unwrap();
             let firing = ("a1", 1);
-            let found = select_correlation_candidate(&db, "default", &incoming, firing, candidates)
-                .await
-                .unwrap();
+            let found = select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                firing,
+                candidates,
+                &HashSet::new(),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 found.as_ref().map(|row| row.id.as_str()),
                 dimensions
@@ -13211,7 +13272,10 @@ mod tests {
                 let mut alert = alert.clone();
                 alert.context_attributes =
                     detection.then(|| [(SIEM_ATTRIBUTE.into(), "true".into())].into());
-                let entry = (key.clone(), (Default::default(), alert.clone()));
+                let entry = (
+                    key.clone(),
+                    (Default::default(), std::sync::Arc::new(alert.clone())),
+                );
                 async move {
                     let mut alerts = common::infra::config::ALERTS.write().await;
                     alerts.extend([entry]);
@@ -13262,12 +13326,23 @@ mod tests {
                     entity_case: None,
                     detection: None,
                 };
-                find_or_create_incident(&org, dims, key_type, &subject, 2, "t", "s", None, None)
-                    .await
-                    .unwrap()
-                    .outcome
-                    .incident_id()
-                    .to_string()
+                find_or_create_incident(
+                    &org,
+                    dims,
+                    key_type,
+                    &subject,
+                    2,
+                    "t",
+                    "s",
+                    None,
+                    None,
+                    &[],
+                )
+                .await
+                .unwrap()
+                .outcome
+                .incident_id()
+                .to_string()
             } else {
                 let fired = serde_json::Map::from_iter([("_timestamp".to_string(), 2.into())]);
                 let rows = std::slice::from_ref(&fired);
@@ -13413,10 +13488,20 @@ mod tests {
                 detection: None,
             };
             let primary = KeyType::Primary;
-            let found =
-                find_or_create_incident(&org, &api, primary, &subject, at, "t", "s", None, None)
-                    .await
-                    .unwrap();
+            let found = find_or_create_incident(
+                &org,
+                &api,
+                primary,
+                &subject,
+                at,
+                "t",
+                "s",
+                None,
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
             let joined = found.outcome.incident_id() == existing.id;
             assert_eq!(joined, joins, "{stored} {alert} newer: {newer}");
         }
@@ -13590,7 +13675,7 @@ mod tests {
             let mut definition = Alert::default();
             definition.destinations = vec![format!("{alert}-dest")];
             let key = db::alerts::alert::cache_alert_key(&org, alert);
-            let entry = (key, (Default::default(), definition));
+            let entry = (key, (Default::default(), std::sync::Arc::new(definition)));
             common::infra::config::ALERTS.write().await.extend([entry]);
         }
         // Until the verdict the joined alert is an ordinary member.
@@ -13735,6 +13820,7 @@ mod tests {
             "api",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -13806,11 +13892,17 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let found =
-                select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let found = select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                candidates,
+                &HashSet::new(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(found.id, "older");
         }
     }
@@ -13834,10 +13926,17 @@ mod tests {
             ("ns".to_string(), "prod".to_string()),
             ("cluster".to_string(), "a".to_string()),
         ]);
-        let found = select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates)
-            .await
-            .unwrap()
-            .unwrap();
+        let found = select_correlation_candidate(
+            &db,
+            "default",
+            &incoming,
+            ("a1", 1),
+            candidates,
+            &HashSet::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(found.group_values, current);
     }
 
@@ -13851,16 +13950,31 @@ mod tests {
             first_alert_at: 1,
         }];
         assert!(matches!(
-            select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates).await,
+            select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                candidates,
+                &HashSet::new()
+            )
+            .await,
             Err(infra::errors::Error::DbError(
                 infra::errors::DbError::SeaORMError(_)
             ))
         ));
         assert!(
-            select_correlation_candidate(&db, "default", &incoming, ("a1", 1), Vec::new())
-                .await
-                .unwrap()
-                .is_none()
+            select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                Vec::new(),
+                &HashSet::new()
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -13887,6 +14001,106 @@ mod tests {
                 "{row:?}"
             );
         }
+    }
+
+    fn dimensions(keys: &[&str]) -> serde_json::Value {
+        keys.iter()
+            .map(|k| (k.to_string(), serde_json::Value::from("x")))
+            .collect()
+    }
+
+    async fn select_for(
+        db: &sea_orm::DatabaseConnection,
+        incoming_keys: &[&str],
+        alert_id: &str,
+    ) -> Option<String> {
+        let incoming = serde_json::from_value(dimensions(incoming_keys)).unwrap();
+        let candidates = find_correlation_candidates_with(db, "default", CaseFilter::All)
+            .await
+            .unwrap();
+        let groups = crate::db::system_settings::get_default_semantic_field_groups();
+        let places = place_dimensions(&groups);
+        select_correlation_candidate(db, "default", &incoming, (alert_id, 1), candidates, &places)
+            .await
+            .unwrap()
+            .map(|row| row.id)
+    }
+
+    #[tokio::test]
+    async fn a_cluster_only_firing_from_a_new_alert_skips_the_service_incident() {
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
+        store_correlation_incident(&db, "service", 2, dimensions(&["service", "k8s-cluster"]))
+            .await;
+        assert_eq!(
+            select_for(&db, &["k8s-cluster"], "a1").await.as_deref(),
+            Some("cluster")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cluster_only_firing_from_a_new_alert_opens_its_own_without_a_cluster_incident() {
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "service", 1, dimensions(&["service", "k8s-cluster"]))
+            .await;
+        assert_eq!(select_for(&db, &["k8s-cluster"], "a1").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_member_alert_rejoins_its_cluster_incident_with_a_service_added() {
+        use infra::table::entity::alert_incident_alerts;
+        use sea_orm::ActiveModelTrait;
+
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
+        let link: alert_incident_alerts::ActiveModel = alert_incident_alerts::Model {
+            incident_id: "cluster".to_string(),
+            alert_id: "a1".to_string(),
+            alert_fired_at: 1,
+            alert_name: "a1".to_string(),
+            alert_kind: "internal".to_string(),
+            correlation_reason: None,
+            created_at: 1,
+            resolved_at: None,
+            labels: None,
+            severity: None,
+        }
+        .into();
+        link.reset_all().insert(&db).await.unwrap();
+        assert_eq!(
+            select_for(&db, &["service", "k8s-cluster"], "a1")
+                .await
+                .as_deref(),
+            Some("cluster")
+        );
+    }
+
+    #[tokio::test]
+    async fn correlation_selection_rechecks_a_service_added_after_the_candidate_list() {
+        use infra::table::entity::alert_incidents;
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let db = correlation_db().await;
+        let row =
+            store_correlation_incident(&db, "upgraded", 1, dimensions(&["k8s-cluster"])).await;
+        let candidates = find_correlation_candidates_with(&db, "default", CaseFilter::All)
+            .await
+            .unwrap();
+        let mut active: alert_incidents::ActiveModel = row.into();
+        active.group_values = Set(dimensions(&["service", "k8s-cluster"]));
+        active.update(&db).await.unwrap();
+        let incoming = serde_json::from_value(dimensions(&["k8s-cluster"])).unwrap();
+        let found = select_correlation_candidate(
+            &db,
+            "default",
+            &incoming,
+            ("a1", 1),
+            candidates,
+            &place_dimensions(&crate::db::system_settings::get_default_semantic_field_groups()),
+        )
+        .await
+        .unwrap();
+        assert!(found.is_none());
     }
 
     #[test]
@@ -15284,6 +15498,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15335,6 +15550,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15366,6 +15582,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15434,6 +15651,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15551,10 +15769,9 @@ mod tests {
             .map(|l| l.alert_id)
             .collect();
         assert!(
-            linked.contains(&"powershell".to_string())
-                && linked.contains(&"office-macro".to_string())
+            linked.iter().any(|l| l == "powershell") && linked.iter().any(|l| l == "office-macro")
         );
-        assert!(!linked.contains(&"rare-dns".to_string()));
+        assert!(!linked.iter().any(|l| l == "rare-dns"));
     }
 
     /// A case spans its evidence, stays historical while every firing is, and an event widens it.
@@ -15820,6 +16037,7 @@ mod tests {
         let week = o2_enterprise::enterprise::security::cases::CaseOptions::default().span_micros();
         let mut cases = Vec::new();
         let mut outcomes = Vec::new();
+        let capture = audit::capture_changes();
         // The production gap: same alert and address, 145 minutes after the case's last event.
         for at in [
             10 * HOUR,
@@ -15836,6 +16054,21 @@ mod tests {
             outcomes.push(correlated.outcome);
         }
         assert_eq!(cases[0], cases[1], "the repeat 145 minutes later joins");
+        let opened = format!("alert {} fired", alert.name);
+        let changes: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|row| (row.v2.object_id, row.v2.action, row.v2.reason))
+            .collect();
+        let created = |id: &String| {
+            let action = Some(config::meta::audit::ChangeAction::Create);
+            (Some(id.clone()), action, Some(opened.clone()))
+        };
+        assert_eq!(
+            changes,
+            [created(&cases[0]), created(&cases[2])],
+            "a repeat records nothing"
+        );
         assert!(
             matches!(
                 outcomes[1],
@@ -15896,6 +16129,7 @@ mod tests {
             };
             let alert = siem_alert(&org, "Kerberoasting", "high", attrs);
             let mut fired: Vec<(String, IncidentCorrelationOutcome)> = Vec::new();
+            let capture = audit::capture_changes();
             for (at, history_before) in [(10 * HOUR, None), (second_at, history_before)] {
                 if let Some((first, _)) = fired.first() {
                     infra::table::alert_incidents::update_status(&org, first, "resolved")
@@ -15922,6 +16156,25 @@ mod tests {
                 ));
             }
             let ((first, _), (second, outcome)) = (&fired[0], &fired[1]);
+            let changes: Vec<_> = capture
+                .take()
+                .into_iter()
+                .map(|row| (row.v2.object_id.unwrap_or_default(), row.v2.reason))
+                .collect();
+            let fired_row = format!("alert {} fired", alert.name);
+            let second_change = if live && reopen {
+                "reopened: its detection fired again"
+            } else {
+                fired_row.as_str()
+            };
+            assert_eq!(
+                changes,
+                [
+                    (first.clone(), Some(fired_row.clone())),
+                    (second.clone(), Some(second_change.to_string())),
+                ],
+                "reopen {reopen}, second at {second_at}"
+            );
             let org_id = org.as_str();
             let events = |id: String| async move {
                 infra::table::incident_events::get(org_id, &id)
@@ -16108,7 +16361,7 @@ mod tests {
         }
         common::infra::config::ALERTS.write().await.insert(
             crate::db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key()),
-            (Default::default(), alert.clone()),
+            (Default::default(), std::sync::Arc::new(alert.clone())),
         );
         let now = config::utils::time::now_micros();
         let pending = |case: String| {
@@ -16315,7 +16568,7 @@ mod tests {
             );
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, &early.get_unique_key()),
-                (Default::default(), early.clone()),
+                (Default::default(), std::sync::Arc::new(early.clone())),
             );
             let mut landed = Vec::new();
             for i in 0..6 {
@@ -16364,7 +16617,8 @@ mod tests {
                 .unwrap();
             for (id, other) in [(&whole, &own), (&own, &whole)] {
                 let row = listed.iter().find(|case| case.id == *id).unwrap();
-                let read = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+                let read =
+                    incident_with_alerts(&org, id, true, |_, _| std::future::ready(Ok(true)));
                 let read = read.await.unwrap().unwrap().incident;
                 for (shown, incident) in [("list", row), ("detail", &read)] {
                     assert!(incident.linked_ids.is_empty(), "{level} {shown}");
@@ -16476,6 +16730,7 @@ mod tests {
                 "",
                 None,
                 None,
+                &[],
             );
             let filed = filed.await.unwrap();
             assert_eq!(filed.outcome.incident_id(), whole, "reopen {reopen}");
@@ -16568,7 +16823,7 @@ mod tests {
             let alert = alert.clone();
             async move {
                 let mut cache = common::infra::config::ALERTS.write().await;
-                cache.insert(key, (Default::default(), alert));
+                cache.insert(key, (Default::default(), std::sync::Arc::new(alert)));
             }
         };
         let per_entity = [("siem_case_grouping", "entity")];
@@ -16798,7 +17053,7 @@ mod tests {
             .unwrap();
         assert_eq!(total as usize, table.len());
         for (row, id, origin, gone, older) in table {
-            let detail = incident_with_alerts(&org, id, true, |_, _| std::future::ready(true));
+            let detail = incident_with_alerts(&org, id, true, |_, _| std::future::ready(Ok(true)));
             let detail = detail.await.unwrap().unwrap();
             let listed = listed.iter().find(|i| i.id == *id).unwrap();
             for (read, incident) in [("list", listed), ("detail", &detail.incident)] {
@@ -17326,14 +17581,36 @@ mod tests {
         ];
 
         let (alerts, composites) = readable_definitions(alerts, composites, |id, folder| {
-            std::future::ready(id != "denied" && folder != "closed")
+            std::future::ready(Ok(id != "denied" && folder != "closed"))
         })
-        .await;
+        .await
+        .unwrap();
 
         let names: Vec<_> = alerts.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["allowed"]);
         let ids: Vec<_> = composites.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, ["c_allowed"]);
+    }
+
+    #[tokio::test]
+    async fn an_outage_on_one_definition_fails_the_detail_instead_of_hiding_it() {
+        use crate::authz::unavailable::UnavailableReason;
+
+        let alert = |name: &str| {
+            let mut alert = Alert::default();
+            alert.name = name.to_string();
+            alert
+        };
+        let alerts = vec![
+            ("allowed".to_string(), "open".to_string(), alert("allowed")),
+            ("down".to_string(), "open".to_string(), alert("down")),
+        ];
+        let outage = AuthzUnavailable::from(UnavailableReason::Timeout);
+        let got = readable_definitions(alerts, vec![], |id, _| {
+            std::future::ready(if id == "down" { Err(outage) } else { Ok(true) })
+        })
+        .await;
+        assert_eq!(got.unwrap_err(), outage);
     }
 
     #[test]
@@ -17385,5 +17662,61 @@ mod tests {
             3
         ));
         assert!(!retries_incident_notify(&rejected(500), 1, 0));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_only_an_ops_incident_replicates_its_create_with_its_id() {
+        assert_eq!(replicated_create_id(false, "ops-id"), Some("ops-id"));
+        assert_eq!(replicated_create_id(true, "case-id"), None);
+    }
+
+    #[test]
+    fn merge_correlations_keeps_every_case() {
+        let joined = |id: &str| IncidentCorrelationOutcome::NewAlertTypeJoined {
+            incident_id: id.to_string(),
+            service_name: String::new(),
+        };
+        let opened = |id: &str| IncidentCorrelationOutcome::NewIncidentCreated {
+            incident_id: id.to_string(),
+            service_name: String::new(),
+        };
+        let correlated = |outcomes: Vec<IncidentCorrelationOutcome>| {
+            Some(CorrelatedIncident {
+                outcome: outcomes[0].clone(),
+                notify_error: None,
+                notify_attempted: false,
+                cases: outcomes
+                    .into_iter()
+                    .map(|outcome| CaseOutcome {
+                        outcome,
+                        entity: None,
+                        evidence_at_us: 0,
+                    })
+                    .collect(),
+            })
+        };
+        // (merged so far, next partition, the episode's incident, every case in order)
+        let cases = [
+            (None, correlated(vec![opened("a")]), "a", vec!["a"]),
+            (correlated(vec![joined("a")]), None, "a", vec!["a"]),
+            (
+                correlated(vec![joined("a")]),
+                correlated(vec![opened("b")]),
+                "a",
+                vec!["a", "b"],
+            ),
+            (
+                correlated(vec![joined("a"), opened("b")]),
+                correlated(vec![joined("c")]),
+                "a",
+                vec!["a", "b", "c"],
+            ),
+        ];
+        for (merged, next, first, all) in cases {
+            let got = merge_correlations(merged, next).unwrap();
+            let ids: Vec<&str> = got.cases.iter().map(|c| c.outcome.incident_id()).collect();
+            assert_eq!((got.outcome.incident_id(), ids), (first, all));
+        }
     }
 }

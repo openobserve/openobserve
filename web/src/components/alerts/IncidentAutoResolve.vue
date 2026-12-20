@@ -14,10 +14,10 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The incident's AutoResolve: its one run, the saved AutoResolves of its alerts, and a new run. -->
+<!-- A case's or incident's response: its runs and entities, saved AutoResolves of its alerts, a new run. -->
 <template>
   <section
-    v-if="enabled && !forbidden"
+    v-if="enabled && (!forbidden || record === 'case')"
     data-test="incident-autoresolve"
     :aria-labelledby="headingId"
     class="flex flex-col"
@@ -26,7 +26,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
         {{ t("autoresolve.incident.title") }}
       </h3>
-      <span class="text-text-secondary text-xs">{{ t("autoresolve.incident.note") }}</span>
+      <span class="text-text-secondary text-xs" data-test="incident-autoresolve-note">{{
+        noteText
+      }}</span>
       <OTooltip
         v-if="incident.data.value && !composing"
         :content="lockedReason"
@@ -42,7 +44,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="incident-autoresolve-new-run"
             @click="openComposer"
           >
-            {{ t("autoresolve.incident.newRun") }}
+            {{ t(recordKey(record, "newRun")) }}
           </OButton>
         </span>
       </OTooltip>
@@ -57,6 +59,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OSpinner variant="dots" size="xs" />
       {{ t("autoresolve.incident.loading") }}
     </p>
+    <OEmptyState
+      v-else-if="forbidden"
+      size="inline"
+      icon="lock"
+      :title="t('autoresolve.response.noAccess')"
+      data-test="incident-autoresolve-no-access"
+    />
     <OBanner
       v-else-if="incident.isError.value"
       data-test="incident-autoresolve-load-failed"
@@ -66,7 +75,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       inline-actions
     >
       <p class="text-banner-error-soft-text m-0 text-sm font-semibold">
-        {{ t("autoresolve.incident.loadFailed") }}
+        {{ t(recordKey(record, "loadFailed")) }}
       </p>
       <template #actions>
         <OButton
@@ -90,8 +99,63 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="incident-autoresolve-error"
       />
 
+      <AutoResolveStandingBanner
+        v-for="group in standing"
+        :key="group.id"
+        :org-id="orgId"
+        :autoresolve-id="group.id"
+        :grants="group.grants"
+      />
+
+      <section
+        v-for="group in linkedCases"
+        :key="group.incident_id"
+        class="flex min-w-0 flex-col gap-1.5"
+        data-test="incident-autoresolve-linked-case"
+      >
+        <h4 class="text-text-secondary m-0 text-xs font-semibold tracking-wide uppercase">
+          <i18n-t keypath="autoresolve.response.linkedCase" tag="span" scope="global">
+            <template #case>
+              <RouterLink
+                :to="caseLink(group.incident_id)"
+                class="text-text-link hover:underline"
+                >{{ group.title || t("alerts.incidents.rcaRun.fromCase.theCase") }}</RouterLink
+              >
+            </template>
+          </i18n-t>
+        </h4>
+        <AutoResolveResponseBody
+          v-if="group.runs.length || group.entities.length"
+          :org-id="orgId"
+          :runs="group.runs"
+          :entities="group.entities"
+        />
+        <p
+          v-else
+          class="text-text-secondary m-0 text-sm"
+          data-test="incident-autoresolve-linked-empty"
+        >
+          {{ t("autoresolve.response.linkedEmpty") }}
+        </p>
+      </section>
+
+      <section v-if="runs.length || responseEntities.length" class="flex min-w-0 flex-col gap-1.5">
+        <h4
+          v-if="linkedCases.length"
+          class="text-text-secondary m-0 text-xs font-semibold tracking-wide uppercase"
+        >
+          {{ t("autoresolve.response.thisIncident") }}
+        </h4>
+        <AutoResolveResponseBody
+          :org-id="orgId"
+          :runs="runs"
+          :entities="responseEntities"
+          :entity-count="entityCount"
+        />
+      </section>
+
       <div
-        v-if="run"
+        v-if="run && !runs.length"
         data-test="incident-autoresolve-run"
         class="rounded-default border-border-default bg-surface-base flex items-start gap-3 border px-3 py-2.5"
       >
@@ -124,7 +188,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
       <div v-if="related.length" class="flex flex-col gap-1.5">
         <h4 :id="relatedId" class="text-text-secondary m-0 text-xs font-semibold">
-          {{ t("autoresolve.incident.related") }}
+          {{ t(recordKey(record, "related")) }}
         </h4>
         <ol
           :aria-labelledby="relatedId"
@@ -153,7 +217,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ connectionsSentence(item.connections, t) }}
               </p>
             </div>
-            <OTooltip :content="lockedReason" :disabled="!live" side="left">
+            <OTooltip
+              v-if="linkedAlertState(item) !== 'hidden'"
+              :content="lockedReason"
+              :disabled="!live"
+              side="left"
+            >
               <span class="inline-flex shrink-0">
                 <OButton
                   variant="outline"
@@ -172,8 +241,59 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ol>
       </div>
 
+      <div
+        v-if="empty && record === 'case'"
+        class="rounded-surface border-border-default flex flex-col gap-3 border border-dashed p-4"
+        data-test="incident-autoresolve-empty"
+      >
+        <div class="flex items-start gap-3">
+          <OIcon name="auto-fix-high" size="md" class="text-text-secondary shrink-0" />
+          <div class="flex flex-col gap-0.5">
+            <p class="text-text-heading m-0 text-sm font-semibold">
+              {{ t("autoresolve.response.case.emptyTitle") }}
+            </p>
+            <p class="text-text-secondary m-0 text-xs">
+              {{ t("autoresolve.response.case.empty") }}
+            </p>
+          </div>
+        </div>
+        <ul
+          v-if="detections.length"
+          class="rounded-surface border-border-default divide-border-subtle m-0 flex list-none flex-col divide-y border p-0"
+        >
+          <li
+            v-for="d in shownDetections"
+            :key="d.id"
+            class="flex items-center gap-3 px-3 py-2"
+            data-test="incident-autoresolve-detection"
+          >
+            <span class="text-text-heading min-w-0 flex-1 truncate text-sm">{{ d.name }}</span>
+            <OButton
+              variant="outline"
+              size="sm"
+              icon-left="add"
+              :data-test="`incident-autoresolve-attach-${d.id}`"
+              @click="attaching = d"
+            >
+              {{ t("autoresolve.response.attach") }}
+            </OButton>
+          </li>
+          <li
+            v-if="detections.length > shownDetections.length"
+            class="text-text-secondary px-3 py-2 text-xs"
+          >
+            {{
+              t(
+                "autoresolve.response.moreDetections",
+                { n: detections.length - shownDetections.length },
+                detections.length - shownDetections.length,
+              )
+            }}
+          </li>
+        </ul>
+      </div>
       <p
-        v-if="!run && !related.length && !composing"
+        v-else-if="empty"
         data-test="incident-autoresolve-empty"
         class="text-text-secondary text-compact m-0"
       >
@@ -204,13 +324,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
     </div>
+    <AlertAutoResolveDrawer
+      v-if="attaching"
+      :open="!!attaching"
+      :alert="attaching"
+      @update:open="(open) => !open && onAttached()"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
-import { useRouter } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -220,13 +346,19 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import AutoResolveGoalBox from "@/components/autoresolve/AutoResolveGoalBox.vue";
+import AutoResolveResponseBody from "@/components/autoresolve/AutoResolveResponseBody.vue";
+import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
+import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
 import {
   autoresolveErrorMessage,
   autoresolveErrorStatus,
   DEFAULT_MAX_CONNECTIONS,
   isForbidden,
   type AutoResolveIncidentRelated,
+  type AutoResolveStandingGrant,
 } from "@/services/autoresolve";
 import {
   autoresolveIncidentQuery,
@@ -236,9 +368,26 @@ import {
 } from "@/services/autoresolve.queries";
 import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
+import { linkedAlertState } from "@/utils/autoresolve/alertAutoResolve";
 import { connectionsSentence } from "@/utils/autoresolve/autoresolveText";
+import { recordKey, type ResponseRecord } from "@/utils/autoresolve/responseText";
 
-const props = defineProps<{ orgId: string; incidentId: string }>();
+/** Detections listed in a case's empty state, each with its own Attach. */
+const SHOWN_DETECTIONS = 3;
+
+const props = withDefaults(
+  defineProps<{
+    orgId: string;
+    incidentId: string;
+    /** What the panel sits on; a case also says why it is refused instead of hiding. */
+    record?: ResponseRecord;
+    /** How many entities the case holds; the ones in no response are counted. */
+    entityCount?: number | null;
+    /** The case's detections, offered in its empty state. */
+    detections?: readonly { id: string; name: string }[];
+  }>(),
+  { record: "incident", entityCount: null, detections: () => [] },
+);
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -260,17 +409,64 @@ const incident = useQuery(() =>
 const forbidden = computed(() => isForbidden(incident.error.value));
 const run = computed(() => incident.data.value?.run ?? null);
 const related = computed(() => incident.data.value?.related ?? []);
-const live = computed(() => run.value?.live === true);
-const lockedReason = computed(() =>
-  run.value?.live
-    ? t("autoresolve.incident.runLocked", { run: raw(run.value.name || run.value.goal) })
-    : undefined,
+const runs = computed(() => incident.data.value?.runs ?? []);
+const responseEntities = computed(() => incident.data.value?.entities ?? []);
+const linkedCases = computed(() => incident.data.value?.linked_cases ?? []);
+// An incident a case's escalation opened shows that case's response; its new runs file there.
+// The Analysis tab's banner names the case, so the panel only says it is shared.
+const home = computed(() => incident.data.value?.home_incident_id ?? null);
+const noteText = computed(() => {
+  if (home.value) return t("autoresolve.response.sharedNote");
+  const linked = linkedCases.value.length;
+  return linked ? t("autoresolve.response.linkedNote", linked) : t(recordKey(props.record, "note"));
+});
+const standing = computed(() => {
+  const groups = new Map<string, AutoResolveStandingGrant[]>();
+  for (const grant of incident.data.value?.standing ?? []) {
+    groups.set(grant.autoresolve_id, [...(groups.get(grant.autoresolve_id) ?? []), grant]);
+  }
+  return [...groups].map(([id, grants]) => ({ id, grants }));
+});
+const live = computed(() => run.value?.live === true || runs.value.some((r) => r.live));
+const lockedReason = computed(() => {
+  const current = runs.value.find((r) => r.live) ?? (run.value?.live ? run.value : null);
+  return current
+    ? t(recordKey(props.record, "runLocked"), { run: raw(current.name || current.goal) })
+    : undefined;
+});
+const empty = computed(
+  () =>
+    !run.value &&
+    !runs.value.length &&
+    !responseEntities.value.length &&
+    !linkedCases.value.length &&
+    !related.value.length &&
+    !composing.value,
 );
+const shownDetections = computed(() => props.detections.slice(0, SHOWN_DETECTIONS));
+const attaching = ref<{ id: string; name: string } | null>(null);
+const onAttached = () => {
+  attaching.value = null;
+  void incident.refetch();
+};
+const caseLink = (id: string) => ({
+  name: "securityCases",
+  query: { org_identifier: props.orgId, case: id, tab: "response" },
+});
 
 const kindLabel = (item: AutoResolveIncidentRelated): I18nText => {
+  const hidden = linkedAlertState(item) === "hidden";
   const alert = raw(item.alert_name ?? item.alert_id);
-  if (item.trigger_kind === "incident") return t("autoresolve.incident.suggestedFor", { alert });
-  if (item.trigger_kind === "alert") return t("autoresolve.incident.startsOn", { alert });
+  if (item.trigger_kind === "incident") {
+    return hidden
+      ? t("autoresolve.incident.suggestedForHidden")
+      : t("autoresolve.incident.suggestedFor", { alert });
+  }
+  if (item.trigger_kind === "alert") {
+    return hidden
+      ? t("autoresolve.incident.startsOnHidden")
+      : t("autoresolve.incident.startsOn", { alert });
+  }
   return t("autoresolve.saved.kind.person");
 };
 

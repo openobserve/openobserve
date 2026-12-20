@@ -21,8 +21,7 @@ use axum::{
 use chrono::{Duration, Utc};
 use config::{
     meta::{
-        search::{Query as SearchQuery, Request as SearchRequest},
-        self_reporting::usage::TRIGGERS_STREAM,
+        search::Request as SearchRequest, self_reporting::usage::TRIGGERS_STREAM,
         stream::StreamType,
     },
     utils::{sql::quote_like_pattern, time::now_micros},
@@ -30,12 +29,15 @@ use config::{
 #[cfg(feature = "enterprise")]
 use o2_openfga::{config::get_config as get_openfga_config, meta::mapping::OFGA_MODELS};
 use openobserve_api_common::extractors::Headers;
+#[cfg(feature = "enterprise")]
+use openobserve_core::authz::unavailable::{
+    AuthzUnavailable, list_error_response, require_permission,
+};
 use openobserve_core::{
     auth::UserEmail, pipeline::list_user_pipelines,
     self_reporting::triggers_schema as trigger_stream,
 };
-use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::{input::SearchInput, query_range::get_settings_max_query_range};
 use serde::{Deserialize, Serialize};
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -274,7 +276,7 @@ pub async fn get_pipeline_history(
                     pipeline_name
                 );
 
-                let has_permission = o2_openfga::authorizer::authz::is_allowed(
+                let answer = o2_openfga::authorizer::authz::try_is_allowed(
                     &org_id,
                     user_id,
                     "GET",
@@ -285,12 +287,13 @@ pub async fn get_pipeline_history(
                     false,
                     true,
                 )
-                .await;
-
-                if !has_permission {
-                    return MetaHttpResponse::forbidden(format!(
-                        "Access denied to pipeline '{pipeline_name}'"
-                    ));
+                .await
+                .map_err(AuthzUnavailable::from);
+                if let Err(res) = require_permission(
+                    answer,
+                    &format!("Access denied to pipeline '{pipeline_name}'"),
+                ) {
+                    return res;
                 }
 
                 // Means the user has the permission
@@ -364,7 +367,7 @@ pub async fn get_pipeline_history(
                         None
                     }
                     Err(e) => {
-                        return MetaHttpResponse::forbidden(e.to_string());
+                        return list_error_response(&e);
                     }
                 }
             }
@@ -414,34 +417,17 @@ pub async fn get_pipeline_history(
     let count_sql = format!("SELECT _timestamp FROM \"{TRIGGERS_STREAM}\" WHERE {where_clause}");
     log::info!("Pipeline history sql {count_sql}");
 
-    let count_req = SearchRequest {
-        query: SearchQuery {
-            sql: count_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size: 1,                // We only need the count, not the actual records
-            track_total_hits: true, // This triggers the COUNT(*) rewrite
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let count_req = SearchRequest::new(count_sql, start_time, end_time)
+        .with_size(1)
+        .with_track_total_hits(true);
 
-    let total_count = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &count_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, count_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let total_count = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
-        Ok(result) => result.total,
+        Ok(result) => result.total_hits(),
         Err(e) => {
             // Triggers stream doesn't exist yet (no pipeline has ever fired in this org).
             let msg = e.to_string().to_lowercase();
@@ -491,32 +477,13 @@ pub async fn get_pipeline_history(
     );
     log::info!("Pipeline history data_sql: {data_sql}");
 
-    let data_req = SearchRequest {
-        query: SearchQuery {
-            sql: data_sql,
-            start_time,
-            end_time,
-            from: 0,
-            size,
-            track_total_hits: false, // We already have the total, just get the data
-            ..Default::default()
-        },
-        regions: vec![],
-        clusters: vec![],
-        timeout: 0,
-        use_cache: false,
-        ..Default::default()
-    };
+    let data_req = SearchRequest::new(data_sql, start_time, end_time).with_size(size);
 
-    let search_result = match SearchService::search(
-        &trace_id,
-        &org_id,
-        StreamType::Logs,
-        Some(user_email.user_id.clone()),
-        &data_req,
-    )
-    .instrument(Span::current())
-    .await
+    let input = SearchInput::internal(&trace_id, &org_id, StreamType::Logs, data_req)
+        .with_user_id(Some(user_email.user_id.as_str()));
+    let search_result = match search_service::search(input)
+        .instrument(Span::current())
+        .await
     {
         Ok(result) => result,
         Err(e) => {

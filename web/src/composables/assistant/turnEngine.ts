@@ -1471,7 +1471,6 @@ function freshMeta(turnId: string, now: number): TurnMeta {
     firstByteAt: null,
     traceId: null,
     lastSeq: null,
-    usage: null,
     contextUsed: null,
     lastFrameAt: now,
     lastByteAt: now,
@@ -1540,7 +1539,7 @@ function liveCtx(t: TranslateFn, deps: Pick<TurnEngineDeps, "capability">): Redu
   };
 }
 
-// HT-07 AC 8: `usage`, `compacted` and the trace id of `complete` are kept on the turn.
+// HT-07 AC 8: `compacted` and the trace id of `complete` are kept on the turn.
 function mirrorExtras(meta: TurnMeta, stream: StreamState): void {
   const extras = stream.extras;
   const traceId = stream.lastTraceId ?? extras?.traceId;
@@ -1548,14 +1547,6 @@ function mirrorExtras(meta: TurnMeta, stream: StreamState): void {
   if (!extras) return;
   if (extras.serverTurnId) meta.serverTurnId = extras.serverTurnId;
   if (extras.compacted) meta.compacted = true;
-  const usage = extras.usage;
-  if (usage)
-    meta.usage = {
-      tokensIn: usage.input_tokens ?? 0,
-      tokensOut: usage.output_tokens ?? 0,
-      ...(typeof usage.cached_tokens === "number" && { cachedTokens: usage.cached_tokens }),
-      ...(typeof usage.llm_calls === "number" && { llmCalls: usage.llm_calls }),
-    };
 }
 
 function progressOf(stream: StreamState): { steps: number; partial: boolean } {

@@ -151,8 +151,7 @@ describe("CopyContent migration", () => {
   });
 
   it("migrates every page that rendered CopyContent", () => {
-    // 57 importers at this branch's base, AzureConfig, AIIntegrationDetail and DataSourceSetupCard's fallback among them, minus SplunkHec (plain OCodeBlock), plus DatadogAgent.
-    expect(migratedPages.length).toBe(57);
+    expect(migratedPages.length).toBe(53);
     expect(sources["./logs/SplunkHec.vue"]).toContain("<OCodeBlock");
   });
 

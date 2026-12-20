@@ -64,7 +64,7 @@ function namespaceTablePanel(id, key, where = '') {
   };
 }
 
-async function createDashboard(title, { panels, variables = [] }) {
+async function createDashboard(title, { panels, variables = [], tabs }) {
   const res = await fetch(`${BASE}/api/${ORG()}/dashboards?folder=default`, {
     method: 'POST',
     headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
@@ -73,7 +73,7 @@ async function createDashboard(title, { panels, variables = [] }) {
       title,
       description: 'auto run e2e',
       variables: { list: variables, showDynamicFilters: false },
-      tabs: [{ tabId: 'default', name: 'Default', panels }],
+      tabs: tabs || [{ tabId: 'default', name: 'Default', panels }],
     }),
   });
   const body = await res.json().catch(() => ({}));
@@ -132,12 +132,12 @@ async function readHomePin() {
 }
 
 // ZO_AUTO_QUERY_ENABLED is read once at server start, so it is pinned in the config response instead of needing its own shard.
-async function pinAutoQuery(page, enabled) {
+async function pinAutoQuery(page, enabled, extra = {}) {
   await page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch();
     const body = await response.json().catch(() => ({}));
-    await route.fulfill({ response, json: { ...body, auto_query_enabled: enabled } });
+    await route.fulfill({ response, json: { ...body, auto_query_enabled: enabled, ...extra } });
   });
 }
 

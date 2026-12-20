@@ -26,13 +26,13 @@ use crate::{
 };
 
 /// Request payload for linking Azure Marketplace subscription
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize)]
 pub struct LinkSubscriptionRequest {
     pub token: String,
 }
 
 /// Response from link-subscription endpoint
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize)]
 pub struct LinkSubscriptionResponse {
     pub success: bool,
     pub customer_identifier: String,
@@ -40,34 +40,6 @@ pub struct LinkSubscriptionResponse {
     pub message: Option<String>,
 }
 
-/// LinkAzureMarketplaceSubscription
-#[utoipa::path(
-    post,
-    path = "/{org_id}/azure-marketplace/link-subscription",
-    context_path = "/api",
-    tag = "Azure Marketplace",
-    operation_id = "LinkAzureMarketplaceSubscription",
-    params(
-        ("org_id" = String, Path, description = "Organization name"),
-    ),
-    summary = "Link Azure Marketplace subscription to organization",
-    description = "Processes the token provided by azure and links the subscription to organization",
-    security(
-        ("Authorization" = [])
-    ),
-    request_body(content = LinkSubscriptionRequest),
-    responses(
-        (status = 201, description = "Success", content_type = "application/json", body = inline(MetaHttpResponse)),
-        (status = 400, description = "Bad Request (token expired, invalid)", content_type = "application/json", body = ()),
-        (status = 403, description = "Forbidden (not admin)", content_type = "application/json", body = ()),
-        (status = 409, description = "Conflict (already subscribed)", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Billings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn link_subscription(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -101,7 +73,8 @@ pub async fn link_subscription(
         );
     }
 
-    // 3. Check if org is free tier (cannot link paid orgs)
+    // 3. Any billing that holds a subscription blocks the link, a free one too: save_subscription
+    // refuses it, and only after the subscription was activated at Azure.
     let subscription = match billings::get_billing_by_org_id(org_id).await {
         Ok(v) => v,
         Err(e) => {
@@ -110,11 +83,9 @@ pub async fn link_subscription(
         }
     };
 
-    if let Some(sub) = subscription
-        && !sub.subscription_type.is_free_sub()
-    {
+    if subscription.is_some() {
         return MetaHttpResponse::bad_request(
-            "Only free tier organizations can be linked to Azure Marketplace",
+            "This organization already has a subscription and cannot be linked to Azure Marketplace",
         );
     }
 

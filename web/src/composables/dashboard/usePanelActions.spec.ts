@@ -77,6 +77,21 @@ describe("usePanelActions", () => {
       expect(wrapCsvValue("a\nb")).toBe('"a\nb"');
       expect(wrapCsvValue("plain")).toBe("plain");
     });
+
+    it("guards text a spreadsheet would run as a formula", () => {
+      expect(wrapCsvValue("=SUM(1)")).toBe("'=SUM(1)");
+      expect(wrapCsvValue("+cmd")).toBe("'+cmd");
+      expect(wrapCsvValue("-x")).toBe("'-x");
+      expect(wrapCsvValue("@me")).toBe("'@me");
+      expect(wrapCsvValue("=a,b")).toBe('"\'=a,b"');
+    });
+
+    it("leaves numbers and numeric text unguarded", () => {
+      expect(wrapCsvValue(-5)).toBe("-5");
+      expect(wrapCsvValue("-5")).toBe("-5");
+      expect(wrapCsvValue("+1.5")).toBe("+1.5");
+      expect(wrapCsvValue("a=b")).toBe("a=b");
+    });
   });
 
   describe("flattenPanelResult", () => {
@@ -968,17 +983,17 @@ describe("usePanelActions", () => {
   });
 
   describe("usePanelDownload", () => {
+    const sqlRows = [
+      [
+        { a: 1, b: "x" },
+        { a: 2, b: "y" },
+      ],
+    ];
+    const promqlRows = [{ result: [{ value: [1, "10"] }] }];
     const makeDeps = () => ({
-      panelSchema: { value: { type: "line", queryType: "sql" } },
-      data: {
-        value: [
-          [
-            { a: 1, b: "x" },
-            { a: 2, b: "y" },
-          ],
-        ],
-      },
-      filteredData: { value: [{ result: [{ value: [1, "10"] }] }] },
+      panelSchema: { value: { type: "line", queryType: "sql" } as Record<string, unknown> },
+      data: { value: sqlRows as unknown[] },
+      filteredData: { value: sqlRows as unknown[] },
       tableRendererRef: {
         value: {
           downloadTableAsCSV: vi.fn(),
@@ -1260,6 +1275,7 @@ describe("usePanelActions", () => {
     it("exports a PromQL instant result as CSV", () => {
       const deps = makeDeps();
       deps.panelSchema.value.queryType = "promql";
+      deps.filteredData.value = promqlRows;
       (downloadFile as any).mockReturnValue(true);
       usePanelDownload(deps as any).downloadDataAsCSV("instant");
 
@@ -1283,6 +1299,7 @@ describe("usePanelActions", () => {
     it("exports PromQL filtered data as JSON", () => {
       const deps = makeDeps();
       deps.panelSchema.value.queryType = "promql";
+      deps.filteredData.value = promqlRows;
       (downloadFile as any).mockReturnValue(true);
       const api = usePanelDownload(deps as any);
 
@@ -1297,6 +1314,118 @@ describe("usePanelActions", () => {
         "Chart data downloaded as a JSON file",
         { timeout: 2000 },
       );
+    });
+
+    describe("a bar chart with a hidden second query", () => {
+      const visible = [{ host: "a", count: 1 }];
+      const hidden = [{ host: "b", count: 99 }];
+      const hiddenDeps = () => {
+        const deps = makeDeps();
+        deps.panelSchema.value = { type: "bar", queryType: "sql" };
+        deps.data.value = [visible, hidden];
+        // The renderer's filteredData drops the hidden query.
+        deps.filteredData.value = [visible];
+        vi.mocked(downloadFile).mockReturnValue(true);
+        return deps;
+      };
+
+      it("exports only the visible query's rows as CSV", async () => {
+        await usePanelDownload(hiddenDeps() as any).downloadDataAsCSV("bar");
+
+        expect(downloadFile).toHaveBeenCalledWith("bar.csv", "count,host\r\n1,a", "text/csv");
+      });
+
+      it("exports only the visible query's rows as JSON", async () => {
+        await usePanelDownload(hiddenDeps() as any).downloadDataAsJSON("bar");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "bar.json",
+          JSON.stringify([visible], null, 2),
+          "application/json",
+        );
+      });
+
+      it("leaves the hidden query out of the report CSV", () => {
+        expect(usePanelDownload(hiddenDeps() as any).getPanelCsvString()).toBe("count,host\r\n1,a");
+      });
+    });
+
+    describe("NULL and empty groups", () => {
+      const groupDeps = (rows: Record<string, unknown>[]) => {
+        const deps = makeDeps();
+        deps.panelSchema.value = {
+          type: "bar",
+          queryType: "sql",
+          queries: [
+            {
+              fields: {
+                x: [{ alias: "host" }],
+                y: [{ alias: "count" }],
+                breakdown: [{ alias: "region" }],
+              },
+            },
+          ],
+        };
+        deps.data.value = [rows];
+        deps.filteredData.value = [rows];
+        vi.mocked(downloadFile).mockReturnValue(true);
+        return deps;
+      };
+
+      it("exports a NULL and an empty group as two distinguishable rows", async () => {
+        const deps = groupDeps([
+          { host: null, region: "", count: 1 },
+          { host: "", region: null, count: 2 },
+          { region: "eu", count: 3 },
+        ]);
+
+        await usePanelDownload(deps as any).downloadDataAsCSV("groups");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "groups.csv",
+          "count,host,region\r\n1,(null),(empty)\r\n2,(empty),(null)\r\n3,(null),eu",
+          "text/csv",
+        );
+      });
+
+      it("keeps a missing value cell blank", async () => {
+        const deps = groupDeps([
+          { host: "a", count: null },
+          { host: "b", count: 2 },
+        ]);
+
+        await usePanelDownload(deps as any).downloadDataAsCSV("values");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "values.csv",
+          "count,host\r\n,a\r\n2,b",
+          "text/csv",
+        );
+      });
+
+      it("guards a formula group but not a negative count", async () => {
+        const deps = groupDeps([{ host: "=SUM(1)", count: -5 }]);
+
+        await usePanelDownload(deps as any).downloadDataAsCSV("guard");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "guard.csv",
+          "count,host\r\n-5,'=SUM(1)",
+          "text/csv",
+        );
+      });
+
+      it("guards a column header a spreadsheet would run as a formula", async () => {
+        const deps = groupDeps([{ '=HYPERLINK("http://x","y")': 1 }]);
+
+        await usePanelDownload(deps as any).downloadDataAsCSV("header");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "header.csv",
+          '"\'=HYPERLINK(""http://x"",""y"")"\r\n1',
+          "text/csv",
+        );
+      });
     });
   });
 });

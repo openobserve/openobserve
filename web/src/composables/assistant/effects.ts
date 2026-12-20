@@ -362,8 +362,9 @@ function endedProps(
     ttfb_ms: ttfbOf(session),
     tool_calls: scope.toolCalls,
     tool_errors: scope.toolErrors,
-    tokens_in: meta.usage?.tokensIn ?? null,
-    tokens_out: meta.usage?.tokensOut ?? null,
+    // The server keeps token counts to itself, so the browser never has them to report.
+    tokens_in: null,
+    tokens_out: null,
     credits: null,
     container_at_end: deps.container?.() ?? "home",
     seen: sessionView(session, store.state.shell).visible,

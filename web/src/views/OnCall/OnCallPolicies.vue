@@ -67,21 +67,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #toolbar>
-        <div class="flex flex-1 items-center gap-2 max-md:contents">
+        <div class="flex min-w-0 flex-1 items-center gap-2 max-md:contents">
           <OSearchInput
             v-model="search"
-            class="flex-1"
+            class="min-w-48 flex-1"
             clearable
             :placeholder="t('oncall.searchTeams')"
             data-test="oncall-policies-search"
           />
-          <OStatStrip
-            v-if="lgUp"
-            :items="summaryStats"
-            :loading="loading"
-            inline
-            class="shrink-0"
-          />
+          <OStatStrip v-if="lgUp" :items="summaryStats" :loading="loading" inline />
         </div>
       </template>
 

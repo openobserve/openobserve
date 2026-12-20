@@ -115,7 +115,7 @@ async fn experiment_body(
 
 /// Scores come from search, so while it is blocked the list renders without them.
 fn summary_wanted(requested: Option<bool>, org_id: &str) -> bool {
-    requested.unwrap_or(false) && search_service::check_org_search_allowed(org_id).is_ok()
+    requested.unwrap_or(false) && search_service::gate::check_org_search_allowed(org_id).is_ok()
 }
 
 fn experiment_error_response(error: ExperimentError) -> Response {
@@ -464,7 +464,7 @@ async fn require_experiment_visibility(
         "experiment",
     )
     .await
-    .map_err(|error| MetaHttpResponse::forbidden(error.to_string()))?;
+    .map_err(|error| openobserve_core::authz::unavailable::list_error_response(&error))?;
     if !experiment_is_visible(org_id, experiment_id, permitted_objects.as_deref()) {
         return Err(MetaHttpResponse::forbidden("Unauthorized Access"));
     }
@@ -691,7 +691,7 @@ pub async fn list_experiments(
     .await
     {
         Ok(list) => list,
-        Err(error) => return MetaHttpResponse::forbidden(error.to_string()),
+        Err(error) => return openobserve_core::authz::unavailable::list_error_response(&error),
     };
     // One names-only Dataset query for the whole list — no per-experiment lookups or aggregates.
     let dataset_names = datasets::list_names(&org_id).await.unwrap_or_default();
@@ -2066,8 +2066,12 @@ mod tests {
     struct DeniesResource(&'static str);
 
     impl openobserve_core::auth::ReadCheck for DeniesResource {
-        async fn can_read(&self, resource: &str, _: &str) -> bool {
-            resource != self.0
+        async fn try_can_read(
+            &self,
+            resource: &str,
+            _: &str,
+        ) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+            Ok(resource != self.0)
         }
     }
 

@@ -496,4 +496,27 @@ describe("createTreeVisualizationEngine generateEChartsOptions", () => {
     expect(root.lineStyle.opacity).toBeUndefined();
     expect(root.children[0].lineStyle.opacity).toBeUndefined();
   });
+  it("centres a lone node on the depth axis, and only a lone node", () => {
+    const { generateEChartsOptions } = createTreeVisualizationEngine();
+    const seriesOf = (
+      treeData: Parameters<typeof generateEChartsOptions>[0]["treeData"],
+      layoutType: "horizontal" | "vertical",
+    ) =>
+      generateEChartsOptions(
+        {
+          treeData,
+          getNodeLabel: (n) => n.name,
+          getNodeTooltip: () => "",
+          getNodeErrorRate: () => 0,
+        },
+        { layoutType, isDarkMode: false, nodeSize: "fixed" },
+      ).series[0];
+    const lone = [{ id: "a", name: "a", value: 1 }];
+    const pair = [{ id: "a", name: "a", value: 1, children: [{ id: "a1", name: "a1", value: 1 }] }];
+
+    expect(seriesOf(lone, "horizontal").left).toBe("50%");
+    expect(seriesOf(lone, "vertical").top).toBe("50%");
+    expect(seriesOf(pair, "horizontal").left).toBe("3%");
+    expect(seriesOf(pair, "vertical").top).toBe("8%");
+  });
 });

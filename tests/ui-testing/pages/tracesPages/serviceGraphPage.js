@@ -230,12 +230,13 @@ export class ServiceGraphPage {
 
   // ===== TOPOLOGY API =====
 
-  async getTopologyViaAPI() {
+  async getTopologyViaAPI(params) {
     const orgId = process.env['ORGNAME'] || 'default';
     const baseUrl = process.env['INGESTION_URL'] || process.env['ZO_BASE_URL'];
     const response = await this.page.request.get(
       `${baseUrl}/api/${orgId}/traces/service_graph/topology/current`,
       {
+        params,
         headers: {
           Authorization: 'Basic ' + Buffer.from(
             `${process.env['ZO_ROOT_USER_EMAIL']}:${process.env['ZO_ROOT_USER_PASSWORD']}`
@@ -252,6 +253,21 @@ export class ServiceGraphPage {
     return { status: response.status(), data };
   }
 
+  /** Polls the topology API until every named node is present. */
+  async waitForTopologyNodes(names, { timeout = 480000, interval = 15000 } = {}) {
+    await expect
+      .poll(
+        async () => {
+          const result = await this.getTopologyViaAPI();
+          const data = result.data?.nodes ? result.data : result.data?.data;
+          const present = new Set((data?.nodes || []).map((n) => n.id || n.label));
+          return names.every((n) => present.has(n));
+        },
+        { timeout, intervals: [interval], message: `service graph nodes ${names.join(', ')}` }
+      )
+      .toBe(true);
+  }
+
   async getNodeCount() {
     const result = await this.getTopologyViaAPI();
     return result.data?.nodes?.length || result.data?.data?.nodes?.length || 0;
@@ -262,8 +278,8 @@ export class ServiceGraphPage {
     return result.data?.edges?.length || result.data?.data?.edges?.length || 0;
   }
 
-  async findNodeByLabel(label) {
-    const result = await this.getTopologyViaAPI();
+  async findNodeByLabel(label, params) {
+    const result = await this.getTopologyViaAPI(params);
     const nodes = result.data?.nodes || result.data?.data?.nodes || [];
     return nodes.find(n => n.label === label || n.id === label);
   }
@@ -516,9 +532,10 @@ export class ServiceGraphPage {
   }
 
   async getOperationsTableRowCount() {
-    const table = this.page.locator(this.operationsTable);
-    await table.locator('[data-test="service-graph-operations-loading-indicator"]').waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
-    return await table.locator('tbody tr').count();
+    // OTable skeleton rows carry no data-test, so only loaded operation rows match.
+    const rows = this.page.locator(`${this.operationsTable} tr[data-test^="o2-table-row-"]`);
+    await expect(rows.first(), 'side panel operations must load').toBeVisible({ timeout: 30000 });
+    return await rows.count();
   }
 
   /** Waits for the side panel's first operation row to show `count`, then clicks it to hand off to Traces. */
@@ -622,6 +639,18 @@ export class ServiceGraphPage {
     await this.page.waitForTimeout(300);
     const selector = type === 'logs' ? this.sidePanelViewRelatedLogsBtn : this.sidePanelViewRelatedTracesBtn;
     await this.page.locator(selector).click();
+  }
+
+  async openViewRelatedMenu() {
+    await this.page.locator(this.sidePanelViewRelatedBtn).click();
+  }
+
+  getViewRelatedLogsItem() {
+    return this.page.locator(this.sidePanelViewRelatedLogsBtn);
+  }
+
+  getViewRelatedTracesItem() {
+    return this.page.locator(this.sidePanelViewRelatedTracesBtn);
   }
 
   /** The traces page keeps its filter base64-encoded in ?query=, with '.' standing in for '=' padding. */

@@ -20,7 +20,6 @@ import { useStore } from "vuex";
 import { useRouter, type LocationQueryRaw, type RouteLocationRaw } from "vue-router";
 import { copyToClipboard } from "@/utils/clipboard";
 import type { TranslateFn } from "@/types/i18n";
-import { getOrSetServiceColor as registryGetOrSetServiceColor } from "@/utils/traces/serviceColorRegistry";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { escapeSingleQuotes } from "@/utils/queryUtils";
 import {
@@ -41,6 +40,7 @@ import searchService from "@/services/search";
 import type { PageLoad, PageRequest, PendingPageSelection } from "@/utils/pageCrossing";
 import {
   decodeTracesListState,
+  DEFAULT_TRACES_SORT,
   encodeTracesListState,
   TRACES_LIST_URL_KEYS,
 } from "@/plugins/traces/tracesUrlState";
@@ -173,7 +173,6 @@ const defaultObject = {
       },
     },
     scrollInfo: {},
-    serviceColors: {} as any,
     redirectedFromLogs: false,
     searchApplied: false,
     lastRunAt: undefined as number | undefined,
@@ -231,6 +230,8 @@ const defaultObject = {
         string,
         { text: string; values: string[]; exclude: boolean }
       >,
+      /** Bumped when the search bar cannot write a sidebar tick into the SQL. */
+      refusedSqlPicks: 0,
       removeFilterField: "",
       functions: [],
       filters: [] as any[],
@@ -488,6 +489,10 @@ const useTraces = () => {
       scope: mode === "spans" ? searchObj.meta.scope : "all",
       groupBy: mode === "spans" && !searchObj.meta.sqlMode ? searchObj.meta.groupBy : "",
       groupsSort: searchObj.meta.groupsSort,
+      sort: {
+        by: searchObj.meta.resultGrid.sortBy || DEFAULT_TRACES_SORT.by,
+        order: searchObj.meta.resultGrid.sortOrder || DEFAULT_TRACES_SORT.order,
+      },
     });
   }
 
@@ -499,6 +504,13 @@ const useTraces = () => {
     searchObj.meta.scope = decoded.scope ?? "all";
     searchObj.meta.groupBy = decoded.groupBy ?? "";
     searchObj.meta.groupsSort = decoded.groupsSort ?? { ...DEFAULT_GROUPS_SORT };
+    // The Traces view sorts by start time or duration only.
+    const sortable =
+      searchObj.meta.searchMode !== "traces" ||
+      ["start_time", "duration"].includes(decoded.sort?.by ?? "");
+    const sort = (sortable && decoded.sort) || DEFAULT_TRACES_SORT;
+    searchObj.meta.resultGrid.sortBy = sort.by;
+    searchObj.meta.resultGrid.sortOrder = sort.order;
     urlColumns = decoded.columns
       ? {
           mode: searchObj.meta.searchMode,
@@ -530,10 +542,12 @@ const useTraces = () => {
         query: b64EncodeUnicode(searchObj.data.editorValue),
       });
     }
-    // Columns belong to the URL's stream, which only a run moves to the selected one.
+    // Columns and the sort on them belong to the URL's stream, which only a run moves to the selected one.
     if (route.query.stream !== searchObj.data.stream.selectedStream.value) {
-      if (route.query.columns === undefined) delete query.columns;
-      else query.columns = route.query.columns;
+      for (const key of ["columns", "sort_by", "sort_order"]) {
+        if (route.query[key] === undefined) delete query[key];
+        else query[key] = route.query[key];
+      }
     }
     const current = route.query as Record<string, unknown>;
     const keys = new Set([...Object.keys(current), ...Object.keys(query)]);
@@ -556,6 +570,8 @@ const useTraces = () => {
         searchObj.meta.scope,
         searchObj.meta.groupBy,
         searchObj.meta.groupsSort,
+        searchObj.meta.resultGrid.sortBy,
+        searchObj.meta.resultGrid.sortOrder,
         searchObj.data.stream.selectedFields.join("\u0000"),
       ],
       write,
@@ -678,39 +694,8 @@ const useTraces = () => {
     return shareURL;
   });
 
-  /**
-   * Assign service colors for raw hits from either traces or spans mode.
-   * - Traces mode: service_name is an array of strings or objects with a service_name property.
-   * - Spans mode: service_name is a plain string.
-   */
-  const setServiceColors = (hits: any[]): void => {
-    hits.forEach((hit: any) => {
-      const serviceNames = Array.isArray(hit.service_name)
-        ? hit.service_name
-        : hit.service_name
-          ? [hit.service_name]
-          : [];
-      serviceNames.forEach((service: any) => {
-        const serviceName = typeof service === "string" ? service : service.service_name;
-        if (serviceName && !searchObj.meta.serviceColors[serviceName]) {
-          searchObj.meta.serviceColors[serviceName] = registryGetOrSetServiceColor(serviceName);
-        }
-      });
-    });
-  };
-
-  const getOrSetServiceColor = (serviceName: string): string => {
-    const color = registryGetOrSetServiceColor(serviceName);
-    if (serviceName && !searchObj.meta.serviceColors[serviceName]) {
-      searchObj.meta.serviceColors[serviceName] = color;
-    }
-    return searchObj.meta.serviceColors[serviceName] ?? color;
-  };
-
   const formatTracesMetaData = (traces: any[]): any[] => {
     if (!traces.length) return [];
-
-    setServiceColors(traces);
 
     return traces.map((trace) => {
       const _trace = {
@@ -884,8 +869,6 @@ const useTraces = () => {
     navigateToCorrelatedLogs,
     tracesShareURL,
     formatTracesMetaData,
-    setServiceColors,
-    getOrSetServiceColor,
     tracesParser,
     loadTracesParser,
     sqlTexts: tracesSqlTexts.sqlTexts,

@@ -33,6 +33,52 @@ pub const MAX_ALERTS_PER_REQUEST: usize = 200;
 /// Maximum request body size accepted for these routes (bytes).
 pub const MAX_BODY_BYTES: usize = 1_048_576;
 
+/// The incident changes of one request: one row per incident, a resolve replacing an earlier one.
+#[cfg(feature = "enterprise")]
+#[derive(Debug, Default)]
+struct IncidentChanges(
+    std::collections::BTreeMap<String, (config::meta::audit::ChangeAction, String)>,
+);
+
+#[cfg(feature = "enterprise")]
+impl IncidentChanges {
+    fn correlated(
+        &mut self,
+        outcome: &config::meta::alerts::incidents::IncidentCorrelationOutcome,
+        source: &str,
+        title: &str,
+    ) {
+        let Some(change) = outcome.change(&format!("{title} ({source})")) else {
+            return;
+        };
+        self.0
+            .entry(outcome.incident_id().to_string())
+            .or_insert(change);
+    }
+
+    fn resolved(&mut self, incident_id: String) {
+        let reason = "auto-resolved: all external alerts resolved".to_string();
+        self.0.insert(
+            incident_id,
+            (config::meta::audit::ChangeAction::Resolve, reason),
+        );
+    }
+
+    fn record(self, org_id: &str) {
+        for (incident_id, (action, reason)) in self.0 {
+            audit::record_change(audit::Change {
+                reason: Some(reason),
+                ..audit::Change::new(
+                    org_id,
+                    config::meta::audit::ObjectType::Incident,
+                    &incident_id,
+                    action,
+                )
+            });
+        }
+    }
+}
+
 /// Extracts the integration token from either the `Authorization: Bearer` header
 /// or a path-embedded token, preferring the header when both are present.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
@@ -152,7 +198,22 @@ async fn handle_events(
     if let Some(resp) = inactive_org_response(&integration.org_id).await {
         return resp;
     }
+    let ctx = config::meta::audit::AuditCtx::webhook(
+        integration.id.clone(),
+        integration.name.clone(),
+        config::ider::generate_trace_id(),
+    );
+    config::meta::audit::audit_ctx::scope(ctx, ingest_for(org_id, integration, headers, body)).await
+}
 
+/// Ingests one request's events for its integration, as that integration's actor.
+#[cfg(feature = "enterprise")]
+async fn ingest_for(
+    org_id: String,
+    integration: infra::table::incident_integrations::IncidentIntegrationRecord,
+    headers: HeaderMap,
+    body: serde_json::Value,
+) -> Response {
     let now = chrono::Utc::now().timestamp_micros();
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok());
     let detected = if integration.source_type == "auto" {
@@ -197,6 +258,7 @@ async fn handle_events(
 
     let (mut accepted, mut rejected, mut saw_resolved) = (0u32, 0u32, false);
     let mut errors: Vec<serde_json::Value> = Vec::new();
+    let mut changes = IncidentChanges::default();
     for (i, ev) in events.iter().enumerate() {
         if ev.status == config::meta::alerts::incidents::ExternalAlertStatus::Resolved {
             saw_resolved = true;
@@ -212,30 +274,37 @@ async fn handle_events(
             Ok((record, outcome)) => {
                 accepted += 1;
                 use infra::table::external_alerts::UpsertOutcome::*;
-                if matches!(outcome, Inserted | Refreshed | Reopened)
-                    && let Err(e) = openobserve_core::alerts::incidents::correlate_external_event(
+                if matches!(outcome, Inserted | Refreshed | Reopened) {
+                    match openobserve_core::alerts::incidents::correlate_external_event(
                         &org_id,
                         &record,
                         base_destinations.clone(),
                         integration.oncall_team.as_deref(),
                     )
                     .await
-                {
-                    log::warn!(
-                        "[external_alerts] correlation failed for {}: {e}",
-                        record.id
-                    );
-                } else if matches!(outcome, ResolvedApplied)
-                    && let Err(e) =
-                        openobserve_core::alerts::incidents::try_auto_resolve_incident_for_external_alert(
-                            &org_id, &record.id,
-                        )
-                        .await
-                {
-                    log::warn!(
-                        "[external_alerts] auto-resolve check failed for {}: {e}",
-                        record.id
-                    );
+                    {
+                        Ok(Some(correlated)) => {
+                            changes.correlated(&correlated, detected.as_str(), &record.title)
+                        }
+                        Ok(None) => {}
+                        Err(e) => log::warn!(
+                            "[external_alerts] correlation failed for {}: {e}",
+                            record.id
+                        ),
+                    }
+                } else if matches!(outcome, ResolvedApplied) {
+                    match openobserve_core::alerts::incidents::try_auto_resolve_incident_for_external_alert(
+                        &org_id, &record.id,
+                    )
+                    .await
+                    {
+                        Ok(Some(incident_id)) => changes.resolved(incident_id),
+                        Ok(None) => {}
+                        Err(e) => log::warn!(
+                            "[external_alerts] auto-resolve check failed for {}: {e}",
+                            record.id
+                        ),
+                    }
                 }
             }
             Err(e) => {
@@ -244,6 +313,7 @@ async fn handle_events(
             }
         }
     }
+    changes.record(&org_id);
     let sender_label = openobserve_core::alerts::external_alerts::derive_sender_label(&events);
     let _ = infra::table::incident_integrations::touch_sender(
         infra::table::incident_integrations::TouchSenderParams {
@@ -363,6 +433,75 @@ mod tests {
         assert_eq!(
             resp.map(|r| r.status()),
             Some(axum::http::StatusCode::FORBIDDEN)
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_one_request_records_one_change_per_incident_and_a_resolve_wins() {
+        use config::meta::{
+            alerts::incidents::IncidentCorrelationOutcome as O, audit::ChangeAction,
+        };
+        let outcome = |new: bool, id: &str| {
+            let (incident_id, service_name) = (id.to_string(), String::new());
+            match new {
+                true => O::NewIncidentCreated {
+                    incident_id,
+                    service_name,
+                },
+                false => O::NewAlertTypeJoined {
+                    incident_id,
+                    service_name,
+                },
+            }
+        };
+        let capture = audit::capture_changes();
+        let mut changes = IncidentChanges::default();
+        changes.correlated(&outcome(true, "i1"), "source-a", "disk full");
+        changes.correlated(&outcome(false, "i1"), "source-a", "cpu high");
+        changes.correlated(
+            &O::repeated("i2".into(), String::new(), false),
+            "source-a",
+            "x",
+        );
+        changes.correlated(&outcome(false, "i3"), "source-a", "cpu high");
+        let escalated = O::SeverityEscalated {
+            incident_id: "i4".into(),
+            service_name: String::new(),
+        };
+        changes.correlated(&escalated, "source-a", "cpu high");
+        changes.resolved("i3".to_string());
+        changes.record("ext-events-org");
+        let rows: Vec<_> = capture
+            .take()
+            .into_iter()
+            .map(|r| {
+                (
+                    r.v2.object_id.unwrap(),
+                    r.v2.action.unwrap(),
+                    r.v2.reason.unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    "i1".into(),
+                    ChangeAction::Create,
+                    "alert disk full (source-a) fired".into()
+                ),
+                (
+                    "i3".into(),
+                    ChangeAction::Resolve,
+                    "auto-resolved: all external alerts resolved".into()
+                ),
+                (
+                    "i4".into(),
+                    ChangeAction::Update,
+                    "alert cpu high (source-a) fired at a higher severity".into()
+                ),
+            ]
         );
     }
 

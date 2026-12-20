@@ -85,6 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :view-only="true"
           :show-tabs="true"
           :allow-point-explore="true"
+          :auto-tooltip-time-format="true"
           :frame="false"
           :dashboard-data="dashboardData"
           :current-time-obj="currentTimeObj"

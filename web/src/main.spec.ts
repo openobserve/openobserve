@@ -9,6 +9,7 @@ const setInitialVersion = vi.hoisted(() => vi.fn());
 const bindAccess = vi.hoisted(() => vi.fn());
 const appMount = vi.hoisted(() => vi.fn());
 const reoInit = vi.hoisted(() => vi.fn());
+const warmLocaleSections = vi.hoisted(() => vi.fn());
 
 vi.mock("@/services/config.queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/config.queries")>()),
@@ -29,8 +30,9 @@ vi.mock("./locales", () => ({
   default: { global: { t: (key: string) => key } },
   applyDocumentLocale: vi.fn(),
   getLocale: () => "en-US",
-  loadLocaleMessages: () => Promise.resolve(),
-  loadLazyLocaleBlocks: vi.fn().mockResolvedValue(undefined),
+  // Fails, as with a language file that cannot download: the app must still open, in English.
+  loadLocaleMessages: () => Promise.reject(new Error("offline")),
+  warmLocaleSections,
 }));
 vi.mock("./aws-exports", () => ({ default: {} }));
 vi.mock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
@@ -89,6 +91,16 @@ describe("main.ts access store", () => {
     expect(boundStore).toBe(store);
     await vi.waitFor(() => expect(appMount).toHaveBeenCalled());
     expect(bindAccess.mock.invocationCallOrder[0]).toBeLessThan(
+      appMount.mock.invocationCallOrder[0],
+    );
+  });
+});
+
+describe("main.ts text", () => {
+  it("mounts although the language file failed, and only then fetches the other text", async () => {
+    await vi.waitFor(() => expect(warmLocaleSections).toHaveBeenCalledTimes(1));
+    expect(appMount).toHaveBeenCalled();
+    expect(warmLocaleSections.mock.invocationCallOrder[0]).toBeGreaterThan(
       appMount.mock.invocationCallOrder[0],
     );
   });

@@ -60,7 +60,8 @@
       "alerts-ui-operations.spec.js",
       "alerts-vrl-encoding.spec.js",
       "alertsPagination.spec.js",
-      "list-quick-filter-cards.spec.js"
+      "list-quick-filter-cards.spec.js",
+      "alerts-list-tag-filter.spec.js"
     ],
     "disabled": [
       {
@@ -78,6 +79,24 @@
     ]
   },
   {
+    "testfolder": "Alerts-Form",
+    "_comment": "The sectioned Add Alert form (#17703): sections, chips, dry runs, library drawer, Edit JSON, Logs entry point and one real delivery. alerts-form-library-anomaly-ent.spec.js runs only through the ENT overlay.",
+    "actual_folder": "Alerts",
+    "group": "Alerts",
+    "browser": "chrome",
+    "paths": [
+      "web/src/plugins/logs/**"
+    ],
+    "run_files": [
+      "alerts-form-dry-run.spec.js",
+      "alerts-form-edit-json.spec.js",
+      "alerts-form-flows.spec.js",
+      "alerts-form-library-drawer.spec.js",
+      "alerts-form-sections.spec.js"
+    ],
+    "disabled": []
+  },
+  {
     "testfolder": "Dashboards-Charts",
     "_comment": "Dashboard panel tests are grouped by feature so each shard stays under the ephemeral-runner endurance window. A single combined 16-spec shard ran ~40 min and got reclaimed mid-run ('runner lost communication'). Add new specs to the shard of the feature they cover.",
     "actual_folder": "Dashboards",
@@ -85,6 +104,7 @@
     "browser": "chrome",
     "run_files": [
       "custom-charts.spec.js",
+      "dashboard-config-hostmap.spec.js",
       "dashboard-geoMap.spec.js",
       "dashboard-html-chart.spec.js",
       "dashboard-maps.spec.js",
@@ -107,6 +127,7 @@
       "dashboard-config-legends.spec.js",
       "dashboard-config-line-style.spec.js",
       "dashboard-config-markline.spec.js",
+      "dashboard-config-tooltip-time-format.spec.js",
       "dashboard-config-unit-locale.spec.js",
       "dashboard-legends-copy.spec.js",
       "dashboard-multi-y-axis.spec.js",
@@ -134,7 +155,8 @@
       "dashboard-config-promql.spec.js",
       "dashboard-config-state-timeline.spec.js",
       "dashboard-config-sunburst.spec.js",
-      "dashboard-config-trellis.spec.js"
+      "dashboard-config-trellis.spec.js",
+      "dashboard-config-trellis-y-axis.spec.js"
     ],
     "disabled": []
   },
@@ -161,6 +183,7 @@
       "dashboard-create-alert.spec.js",
       "dashboard-general-setting.spec.js",
       "dashboard-layout-edit-mode.spec.js",
+      "dashboard-panel-data-view.spec.js",
       "dashboard-panel-live-preview.spec.js",
       "dashboard-panel-unsaved-changes.spec.js",
       "dashboard-print-layout.spec.js",
@@ -328,7 +351,9 @@
       "functions-form-validation.spec.js",
       "functions-import-export.spec.js",
       "functions-pipeline-usage.spec.js",
-      "functions-test-panel-and-errors.spec.js"
+      "functions-js-switch-refused-meta.spec.js",
+      "functions-test-panel-and-errors.spec.js",
+      "functions-editor-drafts-and-links.spec.js"
     ],
     "disabled": [],
     "paths": [
@@ -355,7 +380,8 @@
       "login-form-validation.spec.js",
       "stale-build-toast.spec.js",
       "oselect-search-scroll-reset.spec.js",
-      "navRailHeaderKeyboard.spec.js"
+      "navRailHeaderKeyboard.spec.js",
+      "crossFeatureNavigation.spec.js"
     ],
     "disabled": [
       {
@@ -376,6 +402,7 @@
     "run_files": [
       "iam-form-validation.spec.js",
       "serviceAccount.spec.js",
+      "serviceAccountRemoveAccess.spec.js",
       "users.spec.js",
       "settings-form-validation.spec.js",
       "theme.spec.js",
@@ -412,7 +439,8 @@
       "logspage.spec.js",
       "logsquickmode.spec.js",
       "searchPatternsMultiStream.spec.js",
-      "streamsExploreLogsTypePersistence.spec.js"
+      "streamsExploreLogsTypePersistence.spec.js",
+      "logsDefaultStreamPreselect.spec.js"
     ],
     "disabled": [
       {
@@ -507,12 +535,7 @@
       "timezoneDisplay.spec.js",
       "unflattened.spec.js"
     ],
-    "disabled": [
-      {
-        "file": "searchJobInspector.spec.js",
-        "reason": "TODO: update for new correlation feature"
-      }
-    ]
+    "disabled": []
   },
   {
     "_comment": "Own shard because isSelectStarForTable() only exists when the server runs with ZO_QUICK_MODE_ENABLED=true. That flag is read once at process start, so it cannot vary between tests sharing a backend \u2014 each shard gets its own OpenObserve process. Every other shard omits quick_mode_enabled and keeps the default (false).",
@@ -698,7 +721,8 @@
       "enrichment.spec.js",
       "schema.spec.js",
       "first-event-status.spec.js",
-      "ingestion-setup-card-tracing.spec.js"
+      "ingestion-setup-card-tracing.spec.js",
+      "ingestion-network-devices.spec.js"
     ],
     "disabled": []
   },
@@ -760,7 +784,8 @@
       "diagnosis.spec.js",
       "first-event.spec.js",
       "legacy-pages.spec.js",
-      "token-picker.spec.js"
+      "token-picker.spec.js",
+      "empty-org-first-run.spec.js"
     ],
     "disabled": []
   },

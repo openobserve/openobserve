@@ -24,7 +24,8 @@ use axum::{
 use infra::table::workflow_http_triggers::AuthMode;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
-    auth::{UserEmail, check_permissions},
+    auth::{UserEmail, try_check_permissions},
+    authz::unavailable::{AuthzUnavailable, SITE_PERMISSION_CHECK, unavailable_response},
     workflows::http_trigger::{
         enqueue,
         manage::{self, EndpointPermissions, ManageError, UpsertOutcome, UpsertRequest},
@@ -42,7 +43,7 @@ const NO_STORE: &str = "no-store, private";
 const REVEAL_ACTION: &str = "reveal a workflow endpoint credential";
 const ROTATE_ACTION: &str = "mint a workflow endpoint credential";
 
-#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[derive(serde::Deserialize)]
 pub struct PutHttpTriggerBody {
     pub enabled: bool,
     pub auth_mode: String,
@@ -50,12 +51,12 @@ pub struct PutHttpTriggerBody {
     pub rate_limit_per_minute: Option<i32>,
 }
 
-#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[derive(serde::Deserialize)]
 pub struct RotateBody {
     pub overlap_seconds: i64,
 }
 
-#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[derive(serde::Deserialize)]
 pub struct HttpTriggerTestBody {
     #[serde(default)]
     pub data: Vec<serde_json::Value>,
@@ -65,7 +66,7 @@ pub struct HttpTriggerTestBody {
     pub run_destinations: bool,
 }
 
-#[derive(serde::Serialize, utoipa::ToSchema)]
+#[derive(serde::Serialize)]
 pub struct SecretResponse<T: serde::Serialize> {
     #[serde(flatten)]
     pub body: T,
@@ -82,37 +83,14 @@ struct NotConfiguredBody {
     secrets_encrypted_at_rest: bool,
 }
 
-/// GetWorkflowHttpTrigger
-#[utoipa::path(
-    get,
-    path = "/{org_id}/workflows/{id}/http_trigger",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "getWorkflowHttpTrigger",
-    summary = "Get the HTTP endpoint of a workflow",
-    description = "Configuration, live credentials (display prefix only) and what the caller may do",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id"),
-    ),
-    responses(
-        (status = 200, description = "Success", content_type = "application/json", body = manage::TriggerView),
-        (status = 404, description = "No endpoint is configured (not_configured)", content_type = "application/json", body = Object),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn get_http_trigger(
     Headers(user): Headers<UserEmail>,
     Path((org_id, id)): Path<(String, String)>,
 ) -> Response {
-    let permissions = endpoint_permissions(&org_id, &id, &user.user_id).await;
+    let permissions = match endpoint_permissions(&org_id, &id, &user.user_id).await {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     match manage::get(&org_id, &id, permissions).await {
         Ok(view) => MetaHttpResponse::json(view),
         Err(ManageError::NotConfigured) => {
@@ -133,36 +111,6 @@ pub async fn get_http_trigger(
     }
 }
 
-/// PutWorkflowHttpTrigger
-#[utoipa::path(
-    put,
-    path = "/{org_id}/workflows/{id}/http_trigger",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "putWorkflowHttpTrigger",
-    summary = "Turn on, update or switch the mode of a workflow's HTTP endpoint",
-    description = "Creating the endpoint or switching its mode mints a credential and returns it once in `secret`",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id (published or draft)"),
-    ),
-    request_body(content = PutHttpTriggerBody, description = "Endpoint settings", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Updated; a mode switch also carries the new `secret`", content_type = "application/json", body = SecretResponse<manage::TriggerView>),
-        (status = 201, description = "Created, with the new `secret`", content_type = "application/json", body = SecretResponse<manage::TriggerView>),
-        (status = 400, description = "invalid_limit or invalid_auth_mode", content_type = "application/json", body = ()),
-        (status = 403, description = "Minting a credential needs credential access", content_type = "application/json", body = ()),
-        (status = 404, description = "workflow_not_found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error, e.g. stored secrets are off", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn put_http_trigger(
     Headers(user): Headers<UserEmail>,
     Path((org_id, id)): Path<(String, String)>,
@@ -181,7 +129,10 @@ pub async fn put_http_trigger(
         max_body_bytes: body.max_body_bytes,
         rate_limit_per_minute: body.rate_limit_per_minute,
     };
-    let permissions = endpoint_permissions(&org_id, &id, &user.user_id).await;
+    let permissions = match endpoint_permissions(&org_id, &id, &user.user_id).await {
+        Ok(permissions) => permissions,
+        Err(err) => return unavailable_response(SITE_PERMISSION_CHECK, err),
+    };
     let access = credential_access(&org_id, &user.user_id).await;
     match manage::upsert(&org_id, &id, req, &user.user_id, permissions, access).await {
         Ok(UpsertOutcome::Created { config, secret }) => {
@@ -198,32 +149,6 @@ pub async fn put_http_trigger(
     }
 }
 
-/// DeleteWorkflowHttpTrigger
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/workflows/{id}/http_trigger",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "deleteWorkflowHttpTrigger",
-    summary = "Delete a workflow's HTTP endpoint",
-    description = "Revokes every credential, deletes their stored secrets and the queued runs",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id"),
-    ),
-    responses(
-        (status = 204, description = "Deleted"),
-        (status = 404, description = "not_configured", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn delete_http_trigger(Path((org_id, id)): Path<(String, String)>) -> Response {
     match manage::delete(&org_id, &id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
@@ -231,36 +156,6 @@ pub async fn delete_http_trigger(Path((org_id, id)): Path<(String, String)>) -> 
     }
 }
 
-/// RotateWorkflowHttpCredential
-#[utoipa::path(
-    post,
-    path = "/{org_id}/workflows/{id}/http_trigger/credentials",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "rotateWorkflowHttpCredential",
-    summary = "Mint a new credential for a workflow's HTTP endpoint",
-    description = "The old credential stays valid for `overlap_seconds` (0, 3600, 86400 or 604800), or is revoked at once for 0",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id"),
-    ),
-    request_body(content = RotateBody, description = "Overlap of the old credential", content_type = "application/json"),
-    responses(
-        (status = 201, description = "The new credential with its `secret`", content_type = "application/json", body = SecretResponse<manage::CredentialView>),
-        (status = 400, description = "invalid_overlap", content_type = "application/json", body = ()),
-        (status = 403, description = "Minting a credential needs credential access", content_type = "application/json", body = ()),
-        (status = 404, description = "not_configured", content_type = "application/json", body = ()),
-        (status = 409, description = "credential_retiring: revoke the retiring credential first", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn rotate_http_credential(
     Headers(user): Headers<UserEmail>,
     Path((org_id, id)): Path<(String, String)>,
@@ -275,33 +170,6 @@ pub async fn rotate_http_credential(
     }
 }
 
-/// RevokeWorkflowHttpCredential
-#[utoipa::path(
-    delete,
-    path = "/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "revokeWorkflowHttpCredential",
-    summary = "Revoke a credential of a workflow's HTTP endpoint",
-    description = "",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id"),
-        ("cred_id" = String, Path, description = "Credential id"),
-    ),
-    responses(
-        (status = 204, description = "Revoked"),
-        (status = 404, description = "not_configured or credential_not_found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn revoke_http_credential(
     Path((org_id, id, cred_id)): Path<(String, String, String)>,
 ) -> Response {
@@ -312,33 +180,6 @@ pub async fn revoke_http_credential(
 }
 
 /// PUT row plus `require_credential_access`; never cached; audits every successful reveal.
-#[utoipa::path(
-    get,
-    path = "/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "revealWorkflowHttpCredentialSecret",
-    summary = "Show the value of a live credential of a workflow's HTTP endpoint",
-    description = "Audited; never cached",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id"),
-        ("cred_id" = String, Path, description = "Credential id"),
-    ),
-    responses(
-        (status = 200, description = "The credential and its `secret`", content_type = "application/json", body = manage::RevealView),
-        (status = 403, description = "Needs credential access", content_type = "application/json", body = ()),
-        (status = 404, description = "not_configured or credential_not_found", content_type = "application/json", body = ()),
-        (status = 500, description = "The stored secret is missing or unreadable", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn reveal_http_credential_secret(
     Headers(user): Headers<UserEmail>,
     headers: HeaderMap,
@@ -371,34 +212,6 @@ pub async fn reveal_http_credential_secret(
     no_store((StatusCode::OK, Json(view)).into_response())
 }
 
-/// TestWorkflowHttpTrigger
-#[utoipa::path(
-    post,
-    path = "/{org_id}/workflows/{id}/http_trigger/test",
-    context_path = "/api",
-    tag = "Workflows",
-    operation_id = "testWorkflowHttpTrigger",
-    summary = "Run a workflow on a sample HTTP call",
-    description = "Runs the saved version of the workflow, not unsaved editor changes. The steps get the input a real call gets; destinations are suppressed unless `run_destinations` is true",
-    security(
-        ("Authorization"= [])
-    ),
-    params(
-        ("org_id" = String, Path, description = "Organization id"),
-        ("id" = String, Path, description = "Workflow id (the draft is used when it is not published)"),
-    ),
-    request_body(content = HttpTriggerTestBody, description = "Sample data", content_type = "application/json"),
-    responses(
-        (status = 200, description = "Per-node inputs, outputs and errors", content_type = "application/json", body = WorkflowTestResult),
-        (status = 400, description = "The workflow could not run", content_type = "application/json", body = ()),
-        (status = 404, description = "not_configured or workflow_not_found", content_type = "application/json", body = ()),
-        (status = 500, description = "Internal Server Error", content_type = "application/json", body = ()),
-    ),
-    extensions(
-        ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": false})),
-    )
-)]
 pub async fn test_http_trigger(
     Headers(user): Headers<UserEmail>,
     Path((org_id, id)): Path<(String, String)>,
@@ -442,9 +255,9 @@ async fn endpoint_permissions(
     org_id: &str,
     workflow_id: &str,
     user_id: &str,
-) -> EndpointPermissions {
+) -> Result<EndpointPermissions, AuthzUnavailable> {
     let allowed = |method: &'static str| {
-        check_permissions(
+        try_check_permissions(
             workflow_id,
             org_id,
             user_id,
@@ -456,13 +269,13 @@ async fn endpoint_permissions(
             false,
         )
     };
-    let edit = allowed("PUT").await;
-    let test = allowed("POST").await;
-    EndpointPermissions {
+    let edit = allowed("PUT").await?;
+    let test = allowed("POST").await?;
+    Ok(EndpointPermissions {
         edit,
         test,
         reveal: edit && credential_access(org_id, user_id).await,
-    }
+    })
 }
 
 async fn credential_access(org_id: &str, user_id: &str) -> bool {

@@ -26,6 +26,21 @@ import mockOverview from "@/test/unit/mockData/overview";
 // own state; the factories below stay data-free to survive vi.mock hoisting.
 
 const upgradeDialogOpen = vi.hoisted(() => vi.fn());
+// Shared so the failed-chunk test can put the stub back after its throwing mock.
+const panelStub = vi.hoisted(() => () => ({
+  __esModule: true,
+  default: {
+    name: "ServiceGraphNodeSidePanel",
+    props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
+    emits: ["close", "view-traces"],
+    methods: {
+      breaks() {
+        throw new Error("a bug inside the panel");
+      },
+    },
+    template: '<div data-test="overview-service-panel-stub" @click="breaks" />',
+  },
+}));
 vi.mock("@/composables/useEnterpriseUpgradeDialog", () => ({
   useEnterpriseUpgradeDialog: () => ({ open: upgradeDialogOpen }),
 }));
@@ -101,14 +116,7 @@ vi.mock("@/lib/core/RefreshButton/ORefreshButton.vue", () => ({
     template: '<button data-test="overview-refresh-btn-stub" @click="$emit(\'click\')" />',
   },
 }));
-vi.mock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => ({
-  default: {
-    name: "ServiceGraphNodeSidePanel",
-    props: ["selectedNode", "graphData", "timeRange", "visible", "streamFilter"],
-    emits: ["close", "view-traces"],
-    template: '<div data-test="overview-service-panel-stub" />',
-  },
-}));
+vi.mock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
 // __esModule lets defineAsyncComponent unwrap `default`; without it the drawer never resolves to the stub
 vi.mock("@/components/alerts/AlertHistoryDrawer.vue", () => ({
   __esModule: true,
@@ -726,28 +734,20 @@ describe("OverviewTab", () => {
   });
 
   // Incidents/Services are gated behind the `incidents` FeatureKey (shared by
-  // both — Services is the service-graph half of the same bundle). On a build
-  // that doesn't unlock it, the real content is replaced by a locked
-  // placeholder card, not omitted outright — this pins that it's still
-  // discoverable from OSS rather than silently absent.
-  describe("locked sections on a build without the incidents license", () => {
+  // both — Services is the service-graph half of the same bundle). A build
+  // that doesn't offer it at all omits both sections, locked or not.
+  describe("sections on a build without the incidents feature", () => {
     const INCIDENTS_LOCKED = '[data-test="overview-incidents-locked"]';
     const SERVICES_LOCKED = '[data-test="overview-services-locked"]';
 
-    it("should show a locked placeholder for Incidents and Services instead of hiding them", async () => {
+    it("should omit Incidents and Services entirely, with no locked placeholder", async () => {
       wrapper = mountOverviewTab();
       await flushPromises();
 
       expect(wrapper.find(INCIDENTS).exists()).toBe(false);
       expect(wrapper.find(SERVICES).exists()).toBe(false);
-      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(true);
-      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(true);
-      expect(wrapper.find(INCIDENTS_LOCKED).text()).toContain(
-        i18n.global.t("enterpriseFeature.pitch.incidents"),
-      );
-      expect(wrapper.find(SERVICES_LOCKED).text()).toContain(
-        i18n.global.t("enterpriseFeature.pitch.incidents"),
-      );
+      expect(wrapper.find(INCIDENTS_LOCKED).exists()).toBe(false);
+      expect(wrapper.find(SERVICES_LOCKED).exists()).toBe(false);
     });
 
     it("should never fetch incidents/services data when the feature is locked", async () => {
@@ -1055,6 +1055,7 @@ describe("OverviewTab", () => {
       wrapper = mountOverviewTab();
       await flushPromises();
       await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
       const panel = () => wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" });
       expect(panel().props("selectedNode")).toMatchObject({ id: "checkout", error_rate: 0.5 });
 
@@ -1069,6 +1070,72 @@ describe("OverviewTab", () => {
       });
     });
 
+    it("keeps the service panel open when something inside it throws, and closes it on its close event", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
+      } as any);
+      const errorHandler = vi.fn();
+      wrapper = mount(OverviewTab, {
+        global: { plugins: [i18n, store, router], config: { errorHandler } },
+      });
+      await flushPromises();
+      await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
+      await wrapper.get('[data-test="overview-service-panel-stub"]').trigger("click");
+      expect(errorHandler).toHaveBeenCalled();
+      const panel = wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" });
+      expect(panel.props("visible")).toBe(true);
+
+      panel.vm.$emit("close");
+      await flushPromises();
+      expect(wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" }).exists()).toBe(false);
+      expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
+    });
+
+    // It loads the whole tab again, which can outlast the default limit on a busy runner.
+    it(
+      "reports a failed service panel chunk to the app error handler and keeps the cards working",
+      { timeout: 60000 },
+      async () => {
+        // A fresh module graph, so this OverviewTab has not cached the panel an earlier test loaded.
+        vi.resetModules();
+        vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", () => {
+          throw new Error("chunk gone");
+        });
+        try {
+          (await import("@/aws-exports")).default.isEnterprise = "true";
+          const { default: freshGraph } = await import("@/services/service_graph");
+          vi.mocked(freshGraph.getCurrentTopology).mockResolvedValue({
+            data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
+          } as never);
+          const toast = vi.spyOn(await import("@/lib/feedback/Toast/useToast"), "toast");
+          const { default: FreshOverview } = await import("./OverviewTab.vue");
+          const errorHandler = vi.fn();
+          wrapper = mount(FreshOverview, {
+            global: { plugins: [i18n, store, router], config: { errorHandler } },
+          });
+          await flushPromises();
+          const card = '[data-test="overview-service-card-checkout"]';
+          await wrapper.find(card).trigger("click");
+          await flushPromises();
+          await vi.dynamicImportSettled();
+          await flushPromises();
+          expect(errorHandler).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            expect.stringContaining("async component loader"),
+          );
+          expect(wrapper.find('[data-test="overview-service-panel-stub"]').exists()).toBe(false);
+          expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+          expect(wrapper.find(".fixed.inset-0").exists()).toBe(false);
+          expect(wrapper.find(card).exists()).toBe(true);
+        } finally {
+          vi.doMock("@/plugins/traces/ServiceGraphNodeSidePanel.vue", panelStub);
+          vi.resetModules();
+        }
+      },
+    );
+
     it("should close the service panel when a refresh no longer returns its service", async () => {
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
         data: { nodes: [{ id: "checkout", label: "checkout", error_rate: 2 }], edges: [] },
@@ -1076,6 +1143,7 @@ describe("OverviewTab", () => {
       wrapper = mountOverviewTab();
       await flushPromises();
       await wrapper.find('[data-test="overview-service-card-checkout"]').trigger("click");
+      await flushPromises();
       expect(wrapper.findComponent({ name: "ServiceGraphNodeSidePanel" }).exists()).toBe(true);
 
       vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
@@ -2420,15 +2488,6 @@ describe("OverviewTab", () => {
       ).toBeTruthy();
     });
 
-    it("places the incidents upsell below the alerts and data health grid on OSS", async () => {
-      wrapper = mountOverviewTab();
-      await flushPromises();
-
-      const locked = wrapper.get('[data-test="overview-incidents-locked"]').element;
-      const grid = wrapper.get('[data-test="overview-alerts-health-grid"]').element;
-      expect(grid.compareDocumentPosition(locked) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
     it("keeps the incidents box and empty message hidden until a late zoConfig load settles", async () => {
       config.isEnterprise = "true";
       store.commit("setConfig", { ...store.state.zoConfig, incidents_enabled: false });
@@ -2532,12 +2591,12 @@ describe("OverviewTab", () => {
       expect(wrapper.find(msg("anomalies")).exists()).toBe(true);
     });
 
-    it("shows the locked affordance, not an empty message, for incidents and services on OSS", async () => {
+    it("shows neither a locked affordance nor an empty message for incidents and services on OSS", async () => {
       wrapper = mountOverviewTab();
       await flushPromises();
 
-      expect(wrapper.find('[data-test="overview-incidents-locked"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="overview-services-locked"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="overview-incidents-locked"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="overview-services-locked"]').exists()).toBe(false);
       expect(wrapper.find(msg("incidents")).exists()).toBe(false);
       expect(wrapper.find(msg("services")).exists()).toBe(false);
     });

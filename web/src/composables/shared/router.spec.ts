@@ -538,6 +538,19 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
+  describe("parentRoutes — AI toolset OAuth callback", () => {
+    it("exposes the toolset callback view with localized metadata", () => {
+      const { parentRoutes } = useRoutes();
+      const callbackRoute = parentRoutes.find(
+        (route: any) => route.path === "/ai/toolsets/oauth/callback",
+      );
+
+      expect(callbackRoute.name).toBe("aiToolsetOAuthCallback");
+      expect(callbackRoute.component).toBeDefined();
+      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting toolset");
+    });
+  });
+
   describe("parentRoutes — Slack link pages", () => {
     it.each([
       ["/slack/link", "slackLink", "Link Slack account"],
@@ -1051,12 +1064,31 @@ describe("useRoutes (router.ts)", () => {
     const GATED = ["dbmDeadlocks", "dbmBlocking", "dbmTableHealth"] as const;
     const OPEN = ["dbmDatabases", "dbmQueries", "dbmSamples", "dbmActivity"] as const;
 
-    it.each(GATED)("sends %s to the upgrade screen on an OSS build", (name) => {
+    it.each(GATED)("sends %s to the not-found page on an OSS build", (name) => {
       config.isEnterprise = "false";
       const { homeChildRoutes } = useRoutes();
       const next = vi.fn();
       findRoute(homeChildRoutes, name).beforeEnter(
-        { query: { range: "360" }, fullPath: "/x" },
+        { path: "/x", query: { range: "360" }, fullPath: "/x" },
+        {},
+        next,
+      );
+      expect(next).toHaveBeenCalledWith({
+        name: "notFound",
+        params: { catchAll: ["x"] },
+        query: { range: "360" },
+        hash: undefined,
+        replace: true,
+      });
+    });
+
+    it.each(GATED)("sends %s to the locked page on a pure cloud build", (name) => {
+      config.isEnterprise = "false";
+      config.isCloud = "true";
+      const { homeChildRoutes } = useRoutes();
+      const next = vi.fn();
+      findRoute(homeChildRoutes, name).beforeEnter(
+        { path: "/x", query: {}, fullPath: "/x" },
         {},
         next,
       );
@@ -1082,14 +1114,11 @@ describe("useRoutes (router.ts)", () => {
       const { homeChildRoutes } = useRoutes();
       const next = vi.fn();
       findRoute(homeChildRoutes, "dbmDeadlocks").beforeEnter(
-        { query: {}, fullPath: "/x" },
+        { path: "/x", query: {}, fullPath: "/x" },
         {},
         next,
       );
-      expect(next).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "dbmInsights", org_identifier: undefined, redirect: "/x" },
-      });
+      expect(next).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
     });
 
     /** The four OSS tabs must stay reachable — the gate is three routes, not the section. */
@@ -1578,7 +1607,7 @@ describe("useRoutes (router.ts)", () => {
       delete (window as any).store;
     });
 
-    it("should send addAnomalyDetection to the upgrade screen when not enterprise and not cloud", () => {
+    it("should send addAnomalyDetection to the not-found page when not enterprise and not cloud", () => {
       (window as any).store = {
         state: { zoConfig: { build_type: "enterprise" } },
       };
@@ -1590,13 +1619,14 @@ describe("useRoutes (router.ts)", () => {
       const route = findRoute(homeChildRoutes, "addAnomalyDetection");
 
       const mockNext = vi.fn();
-      const mockTo = { query: { org_identifier: "test_org" }, fullPath: "/x" };
+      const mockTo = {
+        path: "/x",
+        query: { org_identifier: "test_org" },
+        fullPath: "/x",
+      };
       route.beforeEnter(mockTo, {}, mockNext);
 
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "test_org", redirect: "/x" },
-      });
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
 
       delete (window as any).store;
     });
@@ -1666,7 +1696,7 @@ describe("useRoutes (router.ts)", () => {
       delete (window as any).store;
     });
 
-    it("should send editAnomalyDetection to the upgrade screen when not enterprise and not cloud", () => {
+    it("should send editAnomalyDetection to the not-found page when not enterprise and not cloud", () => {
       (window as any).store = {
         state: { zoConfig: { build_type: "enterprise" } },
       };
@@ -1678,13 +1708,14 @@ describe("useRoutes (router.ts)", () => {
       const route = findRoute(homeChildRoutes, "editAnomalyDetection");
 
       const mockNext = vi.fn();
-      const mockTo = { query: { org_identifier: "my_org" }, fullPath: "/x" };
+      const mockTo = {
+        path: "/x",
+        query: { org_identifier: "my_org" },
+        fullPath: "/x",
+      };
       route.beforeEnter(mockTo, {}, mockNext);
 
-      expect(mockNext).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature: "anomalyDetection", org_identifier: "my_org", redirect: "/x" },
-      });
+      expect(mockNext).toHaveBeenCalledWith(expect.objectContaining({ name: "notFound" }));
 
       delete (window as any).store;
     });
@@ -2713,7 +2744,7 @@ describe("useRoutes (router.ts)", () => {
   // 23. Edge cases
   // =========================================================================
   describe("Edge Cases", () => {
-    it("should have exactly these 13 parentRoutes, the anonymous public pages included", () => {
+    it("should have exactly these 14 parentRoutes, the anonymous public pages included", () => {
       const { parentRoutes } = useRoutes();
       expect(parentRoutes.map((r: any) => r.path)).toEqual([
         "/login",
@@ -2723,6 +2754,7 @@ describe("useRoutes (router.ts)", () => {
         "/ai/public/:token",
         "/close-tab",
         "/slack/oauth/callback",
+        "/ai/toolsets/oauth/callback",
         "/slack/link",
         "/slack/link/callback",
         "/slack/connect/callback",
@@ -2971,7 +3003,7 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
-  describe("enterprise-only pages land on the upgrade screen on OSS", () => {
+  describe("enterprise-only pages land on the not-found page on OSS", () => {
     const GATED: Array<[string, string]> = [
       ["searchJobInspector", "searchInspector"],
       ["pipelineBackfill", "pipelineBackfill"],
@@ -2993,7 +3025,11 @@ describe("useRoutes (router.ts)", () => {
       ["dbmTableHealth", "dbmInsights"],
       ["sharedChat", "aiAssistant"],
     ];
-    const to = { query: { org_identifier: "acme" }, fullPath: "/x?org_identifier=acme" };
+    const to = {
+      path: "/x",
+      query: { org_identifier: "acme" },
+      fullPath: "/x?org_identifier=acme",
+    };
 
     const enter = (route: any) => {
       const next = vi.fn();
@@ -3001,13 +3037,16 @@ describe("useRoutes (router.ts)", () => {
       return next;
     };
 
-    it.each(GATED)("sends %s to the locked screen for %s on OSS", (name, feature) => {
+    it.each(GATED)("sends %s to the not-found page for %s on OSS", (name) => {
       config.isEnterprise = "false";
       config.isCloud = "false";
       const next = enter(findRoute(useRoutes().homeChildRoutes, name));
       expect(next).toHaveBeenCalledWith({
-        name: "enterpriseFeatureLocked",
-        query: { feature, org_identifier: "acme", redirect: to.fullPath },
+        name: "notFound",
+        params: { catchAll: ["x"] },
+        query: { org_identifier: "acme" },
+        hash: undefined,
+        replace: true,
       });
     });
 
@@ -3517,5 +3556,35 @@ describe("useRoutes lazy loading", () => {
         if (route.children) walk(route.children);
       });
     walk([...parentRoutes, ...homeChildRoutes]);
+  });
+
+  it("loads the sign-in page only when a sign-in route opens", async () => {
+    const { parentRoutes } = useRoutes();
+    for (const path of ["/login", "/cb", "/logout"]) {
+      const component = parentRoutes.find((r: any) => r.path === path).component;
+      expect(typeof component, path).toBe("function");
+      expect((await component()).default, path).toBe(Login);
+    }
+  });
+
+  it("hands a failed sign-in page chunk to the router error handler", async () => {
+    const login = useRoutes().parentRoutes.find((r: any) => r.path === "/login");
+    vi.doMock("@/views/Login.vue", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    try {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }, login],
+      });
+      const onError = vi.fn();
+      router.onError(onError);
+      await router.push("/");
+      await router.push("/login").catch(() => {});
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.path).toBe("/");
+    } finally {
+      vi.doMock("@/views/Login.vue", () => ({ default: Login }));
+    }
   });
 });

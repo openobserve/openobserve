@@ -17,7 +17,17 @@
 
 use sea_orm::entity::prelude::*;
 
-#[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    DeriveEntityModel,
+    serde::Serialize,
+    serde::Deserialize,
+    utoipa::ToSchema,
+)]
+#[schema(as = TelemetryAdvisorIgnore)]
 #[sea_orm(table_name = "advisor_ignores")]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]

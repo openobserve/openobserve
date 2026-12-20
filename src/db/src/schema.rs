@@ -45,7 +45,20 @@ pub async fn merge(
     schema: &Schema,
     min_ts: Option<i64>,
 ) -> Result<Option<(Schema, Vec<Field>)>, anyhow::Error> {
-    let ret = infra::schema::merge(org_id, stream_name, stream_type, schema, min_ts).await?;
+    let merged = merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
+    Ok(merged.map(|(schema, delta, _)| (schema, delta)))
+}
+
+/// [merge], also saying whether it created or changed the stored schema.
+pub async fn merge_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    schema: &Schema,
+    min_ts: Option<i64>,
+) -> Result<Option<(Schema, Vec<Field>, infra::schema::MergeChange)>, anyhow::Error> {
+    let ret =
+        infra::schema::merge_with_change(org_id, stream_name, stream_type, schema, min_ts).await?;
 
     // super cluster
     #[cfg(feature = "enterprise")]
@@ -70,8 +83,25 @@ pub async fn update_setting(
     stream_type: StreamType,
     metadata: impl Into<Metadata>,
 ) -> Result<(), anyhow::Error> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool, anyhow::Error> {
     let metadata: Metadata = metadata.into();
-    infra::schema::update_setting(org_id, stream_name, stream_type, metadata.clone()).await?;
+    let created = infra::schema::update_setting_with_change(
+        org_id,
+        stream_name,
+        stream_type,
+        metadata.clone(),
+    )
+    .await?;
 
     // super cluster
     #[cfg(feature = "enterprise")]
@@ -87,7 +117,7 @@ pub async fn update_setting(
         .map_err(|e| Error::Message(e.to_string()))?;
     }
 
-    Ok(())
+    Ok(created)
 }
 
 pub async fn set_stream_is_llm(
@@ -553,7 +583,7 @@ pub async fn cache() -> Result<(), anyhow::Error> {
         }
         let latest_schema = latest_schema.last().unwrap();
         let settings = unwrap_stream_settings(latest_schema).unwrap_or_default();
-        if (settings.store_original_data || settings.index_original_data)
+        if settings.store_original_data
             && let dashmap::Entry::Vacant(entry) =
                 STREAM_RECORD_ID_GENERATOR.entry(item_key.to_string())
         {

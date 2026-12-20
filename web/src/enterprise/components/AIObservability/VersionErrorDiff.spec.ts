@@ -90,16 +90,19 @@ describe("VersionErrorDiff", () => {
     expect(wrapper.find('[data-test="version-error-diff-group-shared"]').exists()).toBe(true);
   });
 
-  it("shows the muted note when insufficient", () => {
+  it("shows the shared inline empty state when insufficient", () => {
     const wrapper = mountDiff(fullDiff({ insufficient: true }));
     expect(wrapper.find('[data-test="version-error-diff-empty"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="version-error-diff-empty"]').text()).toBe(
       "No failure data to compare in this window.",
     );
+    expect(wrapper.find('[data-test="version-error-diff-empty"]').classes()).toContain(
+      "o2-empty-state",
+    );
     expect(wrapper.find('[data-test="version-error-diff-group-introduced"]').exists()).toBe(false);
   });
 
-  it("shows the muted note when errorDiff is null", () => {
+  it("shows the empty state when errorDiff is null", () => {
     const wrapper = mountDiff(null);
     expect(wrapper.find('[data-test="version-error-diff-empty"]').exists()).toBe(true);
   });

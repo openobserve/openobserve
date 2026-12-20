@@ -11,8 +11,8 @@ const { getAuthHeaders, getOrgIdentifier } = require('../utils/cloud-auth.js');
 // Covers:
 //   • AddDestination  — empty submit, webhook + empty URL, invalid URL format, valid create
 //   • AddTemplate     — empty submit, valid create
-//   • ImportAlert     — submit without file → error or button disabled
-//   • ImportDestination — submit without file → error or button disabled
+//   • ImportAlert     — submit without JSON or file → "Choose a valid JSON file or paste JSON to import" error
+//   • ImportDestination — submit without JSON or file → "JSON string is empty" error
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -191,12 +191,8 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       // Use Slack type — it has a URL field with a validator in PrebuiltDestinationForm
       await fvPage.openAddDestinationSlack();
 
-      // Fill the destination name first (visible only in create + prebuilt flow)
-      const nameField = fvPage.getDestNameInputFieldLocator();
-      const nameFieldVisible = await nameField.isVisible().catch(() => false);
-      if (nameFieldVisible) {
-        await nameField.fill('test_fv_alerts_slack_001');
-      }
+      // SlackDestinationSetup.vue always renders the name field on a new Slack destination.
+      await fvPage.fillDestinationName('test_fv_alerts_slack_001');
 
       // Fill an invalid (non-URL) value in the Slack webhook field
       await fvPage.fillSlackWebhookUrl('not-a-valid-url');
@@ -204,7 +200,6 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       // Attempt to save — the PrebuiltDestinationForm.validate() should fire
       await fvPage.clickDestinationSubmit();
 
-      // Either the webhook error becomes visible OR the name-related error fires first.
       await fvPage.waitForSlackWebhookError();
       const webhookError = fvPage.getSlackWebhookErrorLocator();
       await expect(webhookError).toBeVisible();
@@ -216,36 +211,29 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
     test('should successfully create a destination when all required fields are valid', {
       tag: ['@alerts-form-validation', '@P0', '@smoke'],
     }, async ({ page }) => {
+      const destinationName = `test_fv_alerts_dest_valid_${RUN_ID}`;
+      const destinationUrl = 'https://hooks.example.com/valid-webhook-001';
       await fvPage.navigateToDestinations();
       await fvPage.openAddDestinationCustom();
 
-      // Fill all required fields for a custom webhook destination
-      await fvPage.fillDestinationName('test_fv_alerts_dest_valid_001');
-      await fvPage.fillDestinationUrl('https://hooks.example.com/valid-webhook-001');
+      await fvPage.fillDestinationName(destinationName);
+      await fvPage.fillDestinationUrl(destinationUrl);
 
-      // Template select is required for custom destinations in Alerts mode.
-      // If no templates exist the field is present but empty — the template error fires.
+      // Picking Custom clears the template (AddDestination.vue), and the schema requires one for alerts.
       await fvPage.clickDestinationSubmit();
+      await fvPage.waitForDestinationTemplateError();
+      await expect(fvPage.getDestTemplateSelectErrorLocator()).toContainText('Template is required!');
 
-      // Either a success toast appears (templates exist) or a template error fires
-      const successToast = fvPage.getToastSuccessLocator();
-      const templateError = fvPage.getDestTemplateSelectErrorLocator();
+      await fvPage.selectDestinationTemplate(seedTemplateName);
+      await fvPage.clickDestinationSubmit();
+      await expect(fvPage.getToastSuccessLocator()).toBeVisible({ timeout: 8000 });
 
-      const result = await Promise.race([
-        successToast.waitFor({ state: 'visible', timeout: 8000 }).then(() => 'success'),
-        templateError.waitFor({ state: 'visible', timeout: 8000 }).then(() => 'template-error'),
-      ]).catch(() => 'timeout');
+      const saved = await fvPage.getSavedDestination(destinationName);
+      expect(saved.url).toBe(destinationUrl);
+      expect(saved.template).toBe(seedTemplateName);
+      testLogger.info('Destination created and read back', { destinationName });
 
-      expect(['success', 'template-error']).toContain(result);
-
-      if (result === 'success') {
-        await expect(successToast).toBeVisible();
-        testLogger.info('Destination created successfully');
-      } else if (result === 'template-error') {
-        await expect(templateError).toBeVisible();
-        await expect(templateError).toContainText('Template is required!');
-        testLogger.info('Template required error shown — no templates exist yet');
-      }
+      await fvPage.deleteDestinationViaApi(destinationName);
     });
   });
 
@@ -307,27 +295,18 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
   test.describe('ImportAlert form validation', () => {
     test.describe.configure({ mode: 'parallel' });
 
-    test('should show error or keep import button disabled when no file or JSON is provided', {
+    test('should refuse an import with no file or JSON provided', {
       tag: ['@alerts-form-validation', '@P0', '@smoke'],
     }, async ({ page }) => {
       await fvPage.navigateToAlertsList();
 
       await fvPage.openImportAlert();
 
-      const importBtn = fvPage.getAlertImportJsonBtnLocator();
-      const isDisabled = await importBtn.isDisabled().catch(() => false);
-
-      if (isDisabled) {
-        await expect(importBtn).toBeDisabled();
-        testLogger.info('Alert import button is disabled when no content provided');
-      } else {
-        await fvPage.clickAlertImportSubmit();
-        await expect(fvPage.getToastErrorLocator()).toBeVisible({ timeout: 8000 });
-        testLogger.info('Alert import error shown when submitting empty form');
-      }
+      await fvPage.expectEmptyAlertImportRefused();
+      testLogger.info('Alert import refused an empty editor');
     });
 
-    test('should show error or keep import button disabled when switching to file tab without uploading a file', {
+    test('should refuse an import on the file tab without an uploaded file', {
       tag: ['@alerts-form-validation', '@P0', '@smoke'],
     }, async ({ page }) => {
       await fvPage.navigateToAlertsList();
@@ -335,17 +314,8 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       await fvPage.openImportAlert();
       await fvPage.switchToAlertFileTab();
 
-      const importBtn = fvPage.getAlertImportJsonBtnLocator();
-      const isDisabled = await importBtn.isDisabled().catch(() => false);
-
-      if (isDisabled) {
-        await expect(importBtn).toBeDisabled();
-        testLogger.info('Alert import button disabled on file tab with no file');
-      } else {
-        await fvPage.clickAlertImportSubmit();
-        await expect(fvPage.getToastErrorLocator()).toBeVisible({ timeout: 8000 });
-        testLogger.info('Alert import error shown when submitting without file');
-      }
+      await fvPage.expectEmptyAlertImportRefused();
+      testLogger.info('Alert import refused the file tab with no file');
     });
   });
 
@@ -366,19 +336,17 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       await fvPage.conditions.waitReady();
     };
 
-    test('should render the condition builder with a Where line and the field picker', {
+    test('should render the empty horizontal condition builder and the field picker', {
       tag: ['@alertsFormValidation', '@P1'],
     }, async ({ page }) => {
       await openRules();
 
-      // An empty rule shows one "Where · Choose a field" line plus the add buttons.
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('empty-row'))).toBeVisible();
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('add-condition')).first()).toBeVisible();
-      await expect(fvPage.conditions.root.locator(fvPage.conditions.id('add-group')).first()).toBeVisible();
+      // 48e220f385 made the alert builder horizontal: an empty rule is the bar input, with no Where row or add buttons.
+      await fvPage.expectEmptyConditionBuilder();
 
       // Opening it lists the stream's fields.
       await fvPage.openFilterConditionColumnPopover();
-      await expect(fvPage.conditions.suggestList).toBeVisible();
+      await fvPage.expectFieldPickerListsFields();
     });
 
     test('should toggle AND/OR operator in filter condition', {
@@ -445,43 +413,25 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
   test.describe('ImportDestination form validation', () => {
     test.describe.configure({ mode: 'parallel' });
 
-    test('should show error or keep import button disabled when no file or JSON is provided', {
+    test('should refuse an import with no file or JSON provided', {
       tag: ['@alerts-form-validation', '@P0', '@smoke'],
     }, async ({ page }) => {
       await fvPage.navigateToDestinations();
       await fvPage.openImportDestination();
 
-      const importBtn = fvPage.getDestImportJsonBtnLocator();
-      const isDisabled = await importBtn.isDisabled().catch(() => false);
-
-      if (isDisabled) {
-        await expect(importBtn).toBeDisabled();
-        testLogger.info('Destination import button is disabled when no content provided');
-      } else {
-        await fvPage.clickDestinationImportSubmit();
-        await expect(fvPage.getToastErrorLocator()).toBeVisible({ timeout: 8000 });
-        testLogger.info('Destination import error shown when submitting empty form');
-      }
+      await fvPage.expectEmptyDestinationImportRefused();
+      testLogger.info('Destination import refused an empty editor');
     });
 
-    test('should show error or keep import button disabled when switching to file tab without uploading a file', {
+    test('should refuse an import on the file tab without an uploaded file', {
       tag: ['@alerts-form-validation', '@P0', '@smoke'],
     }, async ({ page }) => {
       await fvPage.navigateToDestinations();
       await fvPage.openImportDestination();
       await fvPage.switchToDestinationFileTab();
 
-      const importBtn = fvPage.getDestImportJsonBtnLocator();
-      const isDisabled = await importBtn.isDisabled().catch(() => false);
-
-      if (isDisabled) {
-        await expect(importBtn).toBeDisabled();
-        testLogger.info('Destination import button disabled on file tab with no file');
-      } else {
-        await fvPage.clickDestinationImportSubmit();
-        await expect(fvPage.getToastErrorLocator()).toBeVisible({ timeout: 8000 });
-        testLogger.info('Destination import error shown when submitting without file');
-      }
+      await fvPage.expectEmptyDestinationImportRefused();
+      testLogger.info('Destination import refused the file tab with no file');
     });
   });
 
@@ -555,12 +505,10 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       await fvPage.selectWizardStreamType('Logs');
       await fvPage.selectWizardStreamName('e2e_automate');
 
-      // Advance from step 1 to step 2 (QueryConfig)
+      // Build It Myself shows the query rows; cooldown sits in section 2's folded optional settings.
       await fvPage.clickWizardNext();
       await fvPage.getQueryModeCustomTabLocator().waitFor({ state: 'visible', timeout: 15000 });
-
-      // Advance from step 2 to step 3 (AlertSettings)
-      await fvPage.clickWizardNext();
+      await fvPage.openOptionalConditionSettings();
       await fvPage.getAlertSettingsSilenceDurationLocator().waitFor({ state: 'visible', timeout: 15000 });
     });
 
@@ -581,26 +529,23 @@ test.describe('Alerts Form Validation', { tag: ['@alerts-form-validation', '@P0'
       testLogger.info('Refresh destinations button is visible and clickable');
     });
 
-    test('should show error or disabled state when silence duration is set to 0', {
+    // en-US alerts.validation.silenceNonNegative (#13227, unchanged by #17703): "greater than or equal to 0".
+    test('should reject a negative silence duration and accept 0', {
       tag: ['@alerts-form-validation', '@P1'],
     }, async ({ page }) => {
       const silenceInput = fvPage.getAlertSettingsSilenceDurationLocator();
-      await silenceInput.fill('0');
-      // Blur the field to trigger validation
-      await silenceInput.press('Tab');
-
-      // Either a validation error appears or the save button becomes disabled
       const silenceError = fvPage.getAlertSettingsSilenceErrorLocator();
-      const errorVisible = await silenceError.isVisible().catch(() => false);
+      await silenceInput.fill('-1');
+      await silenceInput.press('Tab');
+      await expect(silenceError).toBeVisible({ timeout: 10000 });
+      await expect(silenceError).toContainText('Cooldown period should be greater than or equal to 0');
 
-      if (errorVisible) {
-        await expect(silenceError).toBeVisible();
-        await expect(silenceError).toContainText('This field is required');
-        testLogger.info('Silence duration error shown for value 0');
-      } else {
-        // No inline error — acceptable if the UI prevents saving another way
-        testLogger.info('No inline silence duration error for value 0 — UI may block save elsewhere');
-      }
+      // The -1 error proved the hook and its timing, so its removal is the signal that 0 validated.
+      await silenceInput.fill('0');
+      await silenceInput.press('Tab');
+      await expect(silenceInput).toHaveValue('0');
+      await expect(silenceError).toHaveCount(0, { timeout: 10000 });
+      testLogger.info('Silence duration -1 rejected, 0 accepted');
     });
   });
 });

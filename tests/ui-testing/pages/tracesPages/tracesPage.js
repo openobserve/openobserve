@@ -9,6 +9,7 @@ const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHel
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
 const { orgId } = require('../../playwright-tests/utils/traces-api.js');
+const { decodeSearchSql } = require('../../playwright-tests/utils/auto-run-helpers.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -283,7 +284,7 @@ export class TracesPage {
     this.sidebarAttributesViewTable = '[data-test="trace-details-sidebar-attributes-view-table"]';
     this.sidebarAttributesTable = '[data-test="trace-details-sidebar-attributes-tenstack-table"]';
     this.sidebarAttributesJson = '[data-test="trace-details-sidebar-attributes-table"]';
-    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service-name"]';
+    this.sidebarServiceName = '[data-test="trace-details-sidebar-header-toolbar-service"]';
     this.sidebarAttributeFieldCell = '[data-test="o2-table-cell-field"]';
     this.sidebarAttributeRow = '[data-test^="o2-table-row-"]';
     this.attributeValueDropdownBtn = '[data-test="attribute-value-cell-dropdown-btn"]';
@@ -2202,12 +2203,12 @@ export class TracesPage {
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 
-  /** @returns {Promise<{ name: string }[]>} the field panels in render order, most different first */
+  /** @returns {Promise<{ name: string, kind: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
     // Panels draw just after the grid appears, so read them once the first one is there.
     await this.page.locator(this.comparisonFieldCards).first().waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
-      cards.map((c) => ({ name: c.getAttribute('data-field') || '' })),
+      cards.map((c) => ({ name: c.getAttribute('data-field') || '', kind: c.getAttribute('data-kind') || '' })),
     );
   }
 
@@ -3022,6 +3023,23 @@ export class TracesPage {
     return this.page.locator(this.llmIoSection).nth(1);
   }
 
+  getLlmInputJsonMessages() {
+    return this.getLlmInputPane().locator('.message-content-json');
+  }
+
+  /** Monaco editors mounted inside `scope` (default: the whole LLM Input pane). */
+  getLlmInputEditors(scope = this.getLlmInputPane()) {
+    return scope.locator('.monaco-editor');
+  }
+
+  getLlmInputJsonPlaceholders() {
+    return this.getLlmInputPane().locator('[data-test="traces-llm-content-renderer-json-placeholder"]');
+  }
+
+  getLlmInputScriptTags() {
+    return this.getLlmInputPane().locator('script');
+  }
+
   /**
    * Open the sidebar for the span whose trace-tree operation name contains
    * `operationName`, by clicking that span row's select button.
@@ -3255,6 +3273,22 @@ export class TracesPage {
 
   // ----- Search windows, saved views and the shared error state (#15130) -----
 
+  // Traces sends its SQL base64-encoded, so a request body is only searchable once decoded.
+  trackSearchSql() {
+    const sent = [];
+    this.page.on('request', (request) => {
+      if (request.method() !== 'POST' || !/\/_search/.test(request.url())) return;
+      let body = null;
+      try {
+        body = JSON.parse(request.postData() || '{}');
+      } catch {
+        body = null;
+      }
+      if (body?.query?.sql) sent.push(decodeSearchSql(body));
+    });
+    return sent;
+  }
+
   // Records every traces search the page sends; `panel` is the RED chart name or 'results'.
   captureSearchRequests() {
     const requests = [];
@@ -3465,7 +3499,7 @@ export class TracesPage {
   }
 
   async expectSavedViewsPinTitle(title) {
-    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('title', title);
+    await expect(this.page.locator(this.menuPinSavedViewsButton)).toHaveAttribute('aria-label', title);
   }
 
   async expectPinnedSavedViewsInToolbar() {
@@ -3567,7 +3601,7 @@ export class TracesPage {
 
   async expectTraceDetailsSelectedSpan(spanId) {
     await expect(this.page.locator(this.traceDetailsHeader)).toBeVisible({ timeout: 30000 });
-    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toContainText(spanId, { timeout: 30000 });
+    await expect(this.page.locator(this.traceDetailsSpanIdLabel).first()).toHaveAttribute('aria-label', new RegExp(spanId), { timeout: 30000 });
   }
 
   // The typewriter types each example once and rests on the last, so recording must start before navigation.
@@ -3697,13 +3731,14 @@ export class TracesPage {
     await expect(this.page).toHaveURL(/prefill=traces/, { timeout: 30000 });
     await expect(
       this.page.locator('[data-test="add-alert-stream-type-select-dropdown"]').first()
-    ).toContainText('traces', { timeout: 30000 });
+    ).toContainText(/traces/i, { timeout: 30000 });
     await expect(
       this.page.locator('[data-test="alert-trigger-threshold-input-field"]').first()
     ).toHaveValue('1');
+    // The operator shows as words ("at least"), so check the stored value, not the label.
     await expect(
-      this.page.locator('[data-test="alert-trigger-operator-select"]').first()
-    ).toContainText('>=');
+      this.page.locator('[data-test="alert-trigger-operator-select"] select').first()
+    ).toHaveValue('>=');
   }
 
   /** Open the explorer for `streamName` on `tab`; the `stream` param makes the page search on load. */
@@ -4173,6 +4208,10 @@ export class TracesPage {
 
   getSqlResultTable() {
     return this.page.locator('[data-test="traces-sql-result-table"]');
+  }
+
+  getSqlResultFirstCell() {
+    return this.getSqlResultTable().locator('[data-test^="o2-table-row-"]').first().locator('td').first();
   }
 
   // The caption lives in the tooltip of the info icon after the Rate chart title.

@@ -95,6 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :label="t('autoresolve.approval.optionsLabel')"
       :disabled="!waiting"
       class="grid grid-cols-2 max-md:grid-cols-1"
+      :class="{ '[&_[role=radio]]:hidden': !waiting }"
       data-test="autoresolve-approval-options"
       @update:model-value="(value) => (pickedId = String(value))"
     >
@@ -275,6 +276,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </p>
     </div>
 
+    <div
+      v-if="waiting && !denied && !pickedBlocked && keepText"
+      class="rounded-default border-border-default bg-surface-subtle flex flex-col gap-0.5 border px-3 py-2"
+      data-test="autoresolve-approval-keep"
+    >
+      <OCheckbox
+        v-model="keepBlocking"
+        :label="keepText.label"
+        :disabled="submitting"
+        data-test="autoresolve-approval-keep-checkbox"
+      />
+      <p class="text-text-secondary m-0 ps-6 text-xs">{{ keepText.hint }}</p>
+    </div>
+
     <AutoResolveCorrectionPanel
       v-if="waiting && asking === 'correct'"
       :run="run"
@@ -333,6 +348,60 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
 
     <div
+      v-else-if="waiting && asking === 'decline'"
+      class="flex flex-col gap-2"
+      data-test="autoresolve-approval-decline-form"
+    >
+      <OTextarea
+        v-model="declineReason"
+        autogrow
+        :min-rows="2"
+        :max-rows="WRITING_ROWS_MAX"
+        :maxlength="MAX_REASON_CHARS"
+        :label="t('autoresolve.approval.declineReasonLabel')"
+        :placeholder="t('autoresolve.approval.declineReasonPlaceholder')"
+        :error="declineMissing"
+        :error-message="
+          run.incident_id
+            ? t('autoresolve.approval.declineReasonTimeline')
+            : t('autoresolve.approval.declineReasonRequired')
+        "
+        required
+        :disabled="submitting"
+        autofocus
+        data-test="autoresolve-approval-decline-reason"
+      />
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <OInlineNotice
+          v-if="notice"
+          :variant="notice.variant"
+          wrap
+          :text="notice.text"
+          class="min-w-0 flex-1"
+          data-test="autoresolve-approval-action-notice"
+        />
+        <OButton
+          variant="outline"
+          size="sm-action"
+          :disabled="submitting"
+          data-test="autoresolve-approval-decline-cancel"
+          @click="asking = null"
+        >
+          {{ t("common.cancel") }}
+        </OButton>
+        <OButton
+          variant="primary"
+          size="sm-action"
+          :loading="submitting"
+          data-test="autoresolve-approval-decline-send"
+          @click="sendDecline"
+        >
+          {{ t("autoresolve.approval.decline") }}
+        </OButton>
+      </div>
+    </div>
+
+    <div
       v-else-if="waiting && pickedBlocked"
       class="flex min-w-0 flex-wrap items-center justify-between gap-3"
       data-test="autoresolve-approval-removed"
@@ -350,7 +419,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm-action"
           :disabled="submitting"
           data-test="autoresolve-approval-decline"
-          @click="emit('decline')"
+          @click="askDecline"
         >
           {{ t("autoresolve.approval.decline") }}
         </OButton>
@@ -389,9 +458,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="wrap-anywhere">{{
             t("autoresolve.approval.canApprove", { names: approvers })
           }}</span>
-          <span v-if="run.approval_deadline_us">
-            {{ deadlineText(run.approval_deadline_us, LAPSES_KEYS, t) }}
-          </span>
+          <span
+            v-if="lapsesText"
+            class="text-status-warning-text"
+            data-test="autoresolve-approval-lapses"
+            >{{ lapsesText }}</span
+          >
         </p>
         <OInlineNotice
           variant="error"
@@ -409,7 +481,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm-action"
           :disabled="submitting"
           data-test="autoresolve-approval-decline"
-          @click="emit('decline')"
+          @click="askDecline"
         >
           {{ t("autoresolve.approval.decline") }}
         </OButton>
@@ -428,7 +500,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :loading="submitting"
           :disabled="!picked"
           data-test="autoresolve-approval-approve"
-          @click="picked && emit('approve', picked.id)"
+          @click="picked && emit('approve', picked.id, !!keepText && keepBlocking)"
         >
           {{ t("autoresolve.approval.approve") }}
         </OButton>
@@ -453,7 +525,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm-action"
         :disabled="submitting"
         data-test="autoresolve-approval-decline"
-        @click="emit('decline')"
+        @click="askDecline"
       >
         {{ t("autoresolve.approval.decline") }}
       </OButton>
@@ -514,13 +586,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </span>
     </div>
 
-    <p
-      v-else-if="run.state === 'declined'"
-      class="text-text-secondary m-0 text-sm"
-      data-test="autoresolve-approval-declined"
-    >
-      {{ t("autoresolve.approval.declined") }}
-    </p>
+    <div v-else-if="run.state === 'declined'" class="flex flex-col gap-1">
+      <p class="text-text-secondary m-0 text-sm" data-test="autoresolve-approval-declined">
+        {{ t("autoresolve.approval.declined") }}
+      </p>
+      <p
+        v-if="declinedReason"
+        class="text-text-heading bg-surface-subtle rounded-surface m-0 px-3 py-2 text-sm whitespace-pre-wrap"
+        data-test="autoresolve-approval-declined-reason"
+      >
+        {{ t("autoresolve.approval.declinedReason", { reason: raw(declinedReason) }) }}
+      </p>
+    </div>
   </section>
 </template>
 
@@ -535,6 +612,7 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import ORadioGroup from "@/lib/forms/Radio/ORadioGroup.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
+import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import type { InlineNoticeVariant } from "@/lib/feedback/InlineNotice/OInlineNotice.types";
 import RcaConfidenceBand from "@/components/alerts/rca/RcaConfidenceBand.vue";
 import AutoResolveCorrectionPanel from "@/components/autoresolve/AutoResolveCorrectionPanel.vue";
@@ -560,6 +638,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   approversSentence,
   approvingChangesText,
+  autoresolveDuration,
   changedSinceText,
   deadlineText,
   investigationSummary,
@@ -573,8 +652,10 @@ import {
   WRITING_ROWS_MAX,
   WRITING_ROWS_REST,
 } from "@/utils/autoresolve/autoresolveText";
+import { keepBlockingText, MAX_REASON_CHARS } from "@/utils/autoresolve/responseText";
+import { securityClock, securityTime } from "@/utils/security/time";
+import { useNow } from "@/composables/useNow";
 
-const LAPSES_KEYS = ["autoresolve.approval.lapsesAt", "autoresolve.approval.lapsesOn"] as const;
 const LAPSED_KEYS = ["autoresolve.approval.lapsedAt", "autoresolve.approval.lapsedOn"] as const;
 
 const props = defineProps<{
@@ -592,9 +673,11 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  approve: [optionId: string];
+  /** `keepBlocking`: also approve later plans that make the same change for a new entity. */
+  approve: [optionId: string, keepBlocking: boolean];
   replan: [body: AutoResolveReplanInput];
-  decline: [];
+  /** Why the person declined; it goes on the record's timeline. */
+  decline: [reason: string];
   /** Open the investigation at the cause's evidence. */
   "show-evidence": [];
 }>();
@@ -626,6 +709,10 @@ const unverifiedText = computed(() => {
   return count ? t("autoresolve.approval.unverified", { count }, count) : null;
 });
 const waiting = computed(() => props.run.state === "waiting_approval");
+// The server keeps the decliner's reason, or "Case closed" for a close, as the run's error.
+const declinedReason = computed(() =>
+  props.run.state === "declined" ? props.run.outcome?.error?.trim() || null : null,
+);
 
 // Stable sort: the recommended option leads, the rest keep the plan's order.
 const options = computed<AutoResolveOption[]>(() =>
@@ -643,11 +730,31 @@ watch(
   { immediate: true },
 );
 const picked = computed(() => options.value.find((o) => o.id === pickedId.value));
+const keepText = computed(() => (picked.value ? keepBlockingText(picked.value, t) : null));
+// Offered ticked, as the standing approval is the usual answer; a new plan offers it ticked again.
+const keepBlocking = ref(true);
+watch(
+  () => plan.value?.fingerprint,
+  () => (keepBlocking.value = true),
+);
 const anyChanges = computed(() => options.value.some((o) => o.changes.length));
 
 // "removed" asks for a plan without a removed connection; "correct" says what is wrong with this one.
-const asking = ref<"correct" | "removed" | null>(null);
+const asking = ref<"correct" | "removed" | "decline" | null>(null);
 const note = ref("");
+const declineReason = ref("");
+// The empty reason is flagged only after a send, not while the box first opens.
+const declineTried = ref(false);
+const declineMissing = computed(() => declineTried.value && !declineReason.value.trim());
+const askDecline = () => {
+  declineTried.value = false;
+  asking.value = "decline";
+};
+const sendDecline = () => {
+  declineTried.value = true;
+  const reason = declineReason.value.trim();
+  if (reason) emit("decline", reason);
+};
 // A fast replan can go from one waiting plan to the next without a snapshot in between.
 watch(
   [waiting, () => props.run.revision, () => plan.value?.fingerprint, () => props.replansSent],
@@ -772,6 +879,23 @@ const heldText = computed(() => {
   );
 });
 
+const now = useNow();
+// The app's 12-hour clock, dated only on another day, and the minutes left on the shared clock.
+const lapsesText = computed(() => {
+  const us = props.run.approval_deadline_us;
+  if (!us) return null;
+  const ms = us / 1000;
+  const today = new Date(ms).toDateString() === new Date(now.value).toDateString();
+  const when = today
+    ? t("autoresolve.approval.lapsesAt", { time: raw(securityClock(ms)) })
+    : t("autoresolve.approval.lapsesOn", { time: raw(securityTime(ms)) });
+  if (ms <= now.value) return when;
+  const minutes = Math.ceil((ms - now.value) / 60_000);
+  return t("autoresolve.approval.lapsesLeft", {
+    when,
+    left: autoresolveDuration(minutes * 60_000_000, t),
+  });
+});
 const lapsedTitle = computed(() =>
   props.run.approval_deadline_us
     ? deadlineText(props.run.approval_deadline_us, LAPSED_KEYS, t)

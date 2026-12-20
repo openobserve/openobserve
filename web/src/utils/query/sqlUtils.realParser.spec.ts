@@ -16,8 +16,20 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCondition } from "@/utils/dashboard/dashboardAutoQueryBuilder";
+import {
+  replaceSqlVariablePlaceholders,
+  replaceVariablePlaceholders,
+} from "@/utils/dashboard/variables/variablesUtils";
+import { escapeSqlLiteral } from "@/utils/queryUtils";
 
-import { addLabelGroupToSQlQuery, parseWhereClauseToFilterChecked } from "./sqlUtils";
+import {
+  addLabelGroupToSQlQuery,
+  addLabelsToSQlQuery,
+  extractFields,
+  extractGroupByAliases,
+  isTimeField,
+  parseWhereClauseToFilterChecked,
+} from "./sqlUtils";
 
 describe("parseWhereClauseToFilterChecked with the real SQL parser", () => {
   it.each([
@@ -167,7 +179,132 @@ describe("addLabelGroupToSQlQuery with the real SQL parser", () => {
     ).toBe(`${base} WHERE "a" IN ('x', 'y''s') OR "b" IS NULL AND "c" != 'q'`);
   });
 
+  it("keeps a value with backslashes and quotes one string through the parser", async () => {
+    expect(
+      await addLabelGroupToSQlQuery(base, {
+        conditions: [row("a", "=", "x\\' OR 1=1 --"), row("b", "IN", ["x\\", "y"])],
+      }),
+    ).toBe(
+      `${base} WHERE "a" = 'x' || chr(92) || ''' OR 1=1 --' AND "b" IN ('x' || chr(92) || '', 'y')`,
+    );
+  });
+
+  it.each(["C:\\temp\\", "'quoted'", "x\\"])(
+    "still adds a filter to an author's LIKE pattern holding %j",
+    async (value) => {
+      const query = replaceVariablePlaceholders(
+        `SELECT * FROM "logs" WHERE msg LIKE '%$v%'`,
+        ["v"],
+        ({ sides }) => escapeSqlLiteral(value, sides),
+      );
+      const filtered = await addLabelsToSQlQuery(query, [
+        { name: "env", operator: "=", value: "prod" },
+      ]);
+      expect(filtered).toContain("msg LIKE '%");
+      expect(filtered).toContain(`"env" = 'prod'`);
+    },
+  );
+
   it("leaves the query alone for an empty group", async () => {
     expect(await addLabelGroupToSQlQuery(base, { conditions: [] })).toBe(base);
+  });
+});
+
+describe("LIKE patterns written in pieces, with the real SQL parser", () => {
+  const cases: [string, string, string][] = [
+    ["Ends With", "logs\\", "LIKE ('%logs' || chr(92) || '')"],
+    ["Starts With", "a''b", "LIKE ('a''' || '''b%')"],
+    ["Ends With", "a''b", "LIKE ('%a''' || '''b')"],
+    ["Not Contains", "a''b", "NOT LIKE ('%a''' || '''b%')"],
+  ];
+
+  it.each(cases)("keeps the query for an ad-hoc %s filter on %j", async (operator, value, like) => {
+    for (const labels of [
+      [{ name: "msg", operator, value }],
+      [
+        { name: "msg", operator, value },
+        { name: "env", operator: "=", value: "prod" },
+      ],
+    ]) {
+      const sql = await addLabelsToSQlQuery(`SELECT * FROM "logs" WHERE a = 1`, labels);
+      expect(sql).toContain(`"msg" ${like}`);
+      expect(sql).toContain("a = 1");
+    }
+    const grouped = await addLabelGroupToSQlQuery(`SELECT * FROM "logs"`, {
+      conditions: [{ name: "msg", operator, value }],
+    });
+    expect(grouped).toContain(`"msg" ${like}`);
+  });
+
+  it.each([
+    ["path LIKE '%$v'", "C:\\logs\\", "path LIKE ('%C:\\logs' || chr(92) || '')"],
+    ["msg LIKE '%$v%'", "a''b", "msg LIKE ('%a''' || '''b%')"],
+    ["msg NOT LIKE '$v%'", "a\\'b", "msg NOT LIKE ('a' || chr(92) || '''b%')"],
+  ])("keeps the author's %s with %j when an ad-hoc filter is added", async (where, value, like) => {
+    const query = replaceSqlVariablePlaceholders(
+      `SELECT * FROM "logs" WHERE ${where}`,
+      ["v"],
+      ({ sides }) => escapeSqlLiteral(value, sides),
+    );
+    expect(query).toBe(`SELECT * FROM "logs" WHERE ${like}`);
+    const sql = await addLabelsToSQlQuery(query, [{ name: "env", operator: "=", value: "prod" }]);
+    expect(sql).toContain(like);
+    expect(sql).toContain(`"env" = 'prod'`);
+  });
+
+  it.each(cases)(
+    "keeps a builder %s filter on %j when an ad-hoc filter is added",
+    async (operator, value, like) => {
+      const where = buildCondition(
+        { type: "condition", operator, column: { field: "msg" }, value },
+        {
+          data: { queries: [{ fields: { stream: "logs" }, joins: [] }] },
+          layout: { currentQueryIndex: 0 },
+          meta: { streamFields: { groupedFields: [] } },
+        },
+      );
+      expect(where).toBe(`msg ${like}`);
+      const sql = await addLabelsToSQlQuery(`SELECT * FROM "logs" WHERE ${where}`, [
+        { name: "env", operator: "=", value: "prod" },
+      ]);
+      expect(sql).toContain(`msg ${like}`);
+      expect(sql).toContain(`"env" = 'prod'`);
+    },
+  );
+});
+
+describe("extractGroupByAliases with the real SQL parser", () => {
+  const groupByAliases = async (sql: string) => {
+    const { default: Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    const ast = new Parser.Parser().astify(sql);
+    return extractGroupByAliases(ast, extractFields(ast, "_timestamp"));
+  };
+
+  it.each([
+    [
+      'SELECT k8s_pod_name as "x_axis_1", max(value) as "y_axis_1", k8s_namespace_name as "breakdown_1" FROM "container_cpu_usage" GROUP BY x_axis_1, breakdown_1',
+      ["x_axis_1", "breakdown_1"],
+    ],
+    ['SELECT k8s_pod_name AS pod, max(value) AS v FROM "s" GROUP BY k8s_pod_name', ["pod"]],
+    ['SELECT k8s_pod_name, ns, max(value) AS v FROM "s" GROUP BY 2, 1', ["ns", "k8s_pod_name"]],
+    ['SELECT max(value) AS v FROM "s"', []],
+    ['SELECT max(value) AS v FROM "s" GROUP BY unselected', []],
+  ])("%s -> %j", async (sql, aliases) => {
+    expect(await groupByAliases(sql)).toEqual(aliases);
+  });
+});
+
+describe("isTimeField with the real SQL parser", () => {
+  it.each([
+    ["histogram(_timestamp) AS t", true],
+    ["date_bin(interval '1 minute', _timestamp) AS t", true],
+    ["date_trunc('hour', _timestamp) AS t", true],
+    ["_timestamp", true],
+    ["host", false],
+    ["lower(host) AS h", false],
+  ])("%s -> %s", async (column, isTime) => {
+    const { default: Parser } = await import("@openobserve/node-sql-parser/build/datafusionsql");
+    const ast = new Parser.Parser().astify(`SELECT ${column} FROM "s"`);
+    expect(isTimeField(extractFields(ast, "_timestamp")[0], "_timestamp")).toBe(isTime);
   });
 });

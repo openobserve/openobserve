@@ -42,8 +42,15 @@ pub struct Memory {
     pub index: IndexCache,
     pub metrics: MetricsCache,
     pub queue: MemoryQueue,
+    pub self_reporting: SelfReportingBuffer,
     #[cfg(feature = "enterprise")]
     pub mcp: McpCache,
+    #[cfg(feature = "enterprise")]
+    pub telemetry_advisor: TelemetryAdvisorSample,
+    #[cfg(feature = "enterprise")]
+    pub autoobserve: AutoObserveListenerCache,
+    #[cfg(feature = "enterprise")]
+    pub service_versions: ServiceVersionsDetect,
     pub allocation: Allocation,
 }
 
@@ -95,12 +102,6 @@ pub struct DataFusion {
         help = "Share of the memory budget for the DataFusion file statistics cache on queriers: an integer 0-100."
     )]
     pub file_stat_ratio: u32,
-    #[env_config(
-        name = "ZO_MEMORY_RATIO_STREAMING_AGGS_CACHE",
-        default = 1,
-        help = "Share of the memory budget for the streaming aggs cache metadata (cache file lists and partition plans) on queriers: an integer 0-100."
-    )]
-    pub streaming_aggs_ratio: u32,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -202,6 +203,16 @@ pub struct MemoryQueue {
     pub ratio: u32,
 }
 
+#[derive(Serialize, EnvConfig, Default)]
+pub struct SelfReportingBuffer {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SELF_REPORTING",
+        default = 5,
+        help = "Share of the memory budget for usage and trigger rows waiting to be written, and for their retries, on every node: an integer 1-100. Rows past it are dropped and counted."
+    )]
+    pub ratio: u32,
+}
+
 #[cfg(feature = "enterprise")]
 #[derive(Serialize, EnvConfig, Default)]
 pub struct McpCache {
@@ -211,6 +222,39 @@ pub struct McpCache {
         help = "Share of the memory budget for the MCP OAuth client metadata document cache on every node: an integer 0-100; 0 keeps nothing cached."
     )]
     pub client_metadata_ratio: u32,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct TelemetryAdvisorSample {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
+        default = 1,
+        help = "Share of the memory budget for Telemetry Advisor row samples being read on scheduler and querier nodes, while O2_TELEMETRY_ADVISOR_ENABLED is true: an integer 0-100; 0 turns sampling off on the node."
+    )]
+    pub ratio: u32,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct AutoObserveListenerCache {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_AUTOOBSERVE_LISTENER",
+        default = 2,
+        help = "Share of the memory budget for the AutoObserve listener's caches on scheduler nodes: an integer 0-100. It applies only while O2_AUTOOBSERVE_ENABLED is shadow or on; otherwise the listener gets nothing and the other shares are unchanged."
+    )]
+    pub listener_ratio: u32,
+}
+
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct ServiceVersionsDetect {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_SERVICE_VERSIONS_DETECT",
+        default = 1,
+        help = "Share of the memory budget for the day of pods, K8s images and verdict events a scheduler keeps for deploy detection, while ZO_SERVICE_VERSIONS_ENABLED is true: an integer 0-100. One quota is shared by all orgs on the scheduler, first come first kept. An org whose day does not fit reads it from storage every window; 0 keeps no day."
+    )]
+    pub detect_ratio: u32,
 }
 
 #[expect(
@@ -256,6 +300,13 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
         switches: Switches {
             file_cache: memory.file_cache.enabled,
             memory_queue: cfg.common.queue_store == "memory",
+            // The switch is enterprise config, which this crate cannot depend on.
+            telemetry_advisor: std::env::var("O2_TELEMETRY_ADVISOR_ENABLED")
+                .is_ok_and(|on| on.trim().eq_ignore_ascii_case("true")),
+            autoobserve_listener: autoobserve_listener_runs(
+                &std::env::var("O2_AUTOOBSERVE_ENABLED").unwrap_or_default(),
+            ),
+            service_versions: cfg.service_versions.enabled,
         },
         merge_threads: cfg.limit.file_merge_thread_num,
         pool_unbounded: matches!(
@@ -264,6 +315,15 @@ fn budget_inputs(cfg: &Config) -> BudgetInputs {
         ),
         settings: MemoryConsumer::ALL.map(|consumer| consumer_setting(memory, consumer, &defaults)),
     }
+}
+
+/// The enterprise listener's run condition, which this crate cannot import: only `shadow` and
+/// `on` run it, and any other value of the switch leaves it off.
+pub(super) fn autoobserve_listener_runs(enabled: &str) -> bool {
+    matches!(
+        enabled.trim().to_ascii_lowercase().as_str(),
+        "shadow" | "on"
+    )
 }
 
 fn consumer_setting(
@@ -294,10 +354,16 @@ fn consumer_setting(
         MemoryConsumer::BloomFooterCache => memory.index.bloom_footer_ratio,
         MemoryConsumer::MetricsResultCache => memory.metrics.result_ratio,
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
-        MemoryConsumer::StreamingAggsCache => memory.datafusion.streaming_aggs_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
+        MemoryConsumer::SelfReporting => memory.self_reporting.ratio,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample => memory.telemetry_advisor.ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveListener => memory.autoobserve.listener_ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect => memory.service_versions.detect_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -478,12 +544,12 @@ mod tests {
 
     #[test]
     fn test_mem_table_sizes_derive_from_the_memtable_quota() {
-        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 130 / 4 = 252 MB,
-        // or / 131 = 250 MB where the enterprise MCP cache takes ratio 1.
+        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 135 / 4 = 242 MB,
+        // or / 136 = 240 MB where the enterprise MCP cache takes ratio 1.
         let file_size = if cfg!(feature = "enterprise") {
-            250
+            240
         } else {
-            252
+            242
         } * MB;
         let ingester = resolved_at("ingester", 2 * GB, |_| {});
         assert_eq!(ingester.limit.max_file_size_in_memory, file_size);
@@ -544,10 +610,16 @@ mod tests {
             (BloomFooterCache, "1"),
             (MetricsResultCache, "1"),
             (IndexResultCache, "0"),
-            (StreamingAggsCache, "1"),
             (MemoryQueue, "1"),
+            (SelfReporting, "5"),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, "1"),
+            #[cfg(feature = "enterprise")]
+            (TelemetryAdvisorSample, "1"),
+            #[cfg(feature = "enterprise")]
+            (AutoObserveListener, "2"),
+            #[cfg(feature = "enterprise")]
+            (ServiceVersionsDetect, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

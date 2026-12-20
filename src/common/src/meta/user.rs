@@ -17,7 +17,6 @@ use config::meta::user::{DBUser, User, UserOrg, UserRole};
 #[cfg(feature = "cloud")]
 use o2_enterprise::enterprise::cloud::OrgInviteStatus;
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "enterprise")]
 use strum::IntoEnumIterator;
 use utoipa::ToSchema;
 
@@ -231,7 +230,7 @@ pub struct UserList {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InviteStatus {
     #[serde(rename = "pending")]
     Pending,
@@ -256,7 +255,7 @@ impl From<&OrgInviteStatus> for InviteStatus {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInvite {
     pub org_name: String,
     pub org_id: String,
@@ -268,7 +267,7 @@ pub struct UserInvite {
 }
 
 #[cfg(feature = "cloud")]
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserInviteList {
     pub data: Vec<UserInvite>,
 }
@@ -447,9 +446,8 @@ pub struct UserRoleRequest {
 
 impl From<&UserRoleRequest> for UserOrgRole {
     fn from(role: &UserRoleRequest) -> Self {
-        let standard_role = get_roles()
-            .into_iter()
-            .find(|user_role| user_role.to_string().eq_ignore_ascii_case(&role.role));
+        let standard_role =
+            builtin_role(&role.role).filter(|builtin| get_roles().contains(builtin));
 
         let custom_role = if let Some(role) = role.custom.as_ref() {
             Some(role.clone())
@@ -466,6 +464,13 @@ impl From<&UserRoleRequest> for UserOrgRole {
             custom_role,
         }
     }
+}
+
+/// The built-in role a requested name means. Only the comparison trims and ignores case: a name
+/// that matches no built-in role keeps its exact spelling as a custom role.
+pub fn builtin_role(name: &str) -> Option<UserRole> {
+    let name = name.trim();
+    UserRole::iter().find(|role| role.to_string().eq_ignore_ascii_case(name))
 }
 
 #[cfg(feature = "enterprise")]

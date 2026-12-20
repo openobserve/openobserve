@@ -430,7 +430,7 @@ describe("OnboardingStepGuide", () => {
       expect(pg.steps[anchor].id).toBe("verify");
       for (const s of pg.steps.slice(0, anchor + 1)) expect(done(s.id)).toBe("true");
       const after = pg.steps.slice(anchor + 1).map((s) => s.id);
-      expect(after).toContain("dbm-grant");
+      expect(after).toContain("verify-dbm");
       for (const id of after) expect(done(id)).toBe("false");
     });
 
@@ -777,12 +777,12 @@ describe("OnboardingStepGuide", () => {
       expect(title(w).exists()).toBe(false);
     });
 
-    it("is an AI page's card hero, or the guide name while a forbidden passcode hides the card", async () => {
+    it("is left to an AI page, which titles itself even while a forbidden passcode hides the card", async () => {
       const w = await mountGuide(false, undefined, guideAt("llm", "openai", "openai"));
       expect(title(w).exists()).toBe(false);
       store.state.organizationData.organizationPasscodeForbidden = true;
       await flushPromises();
-      expect(title(w).text()).toBe("OpenAI");
+      expect(title(w).exists()).toBe(false);
     });
   });
 });

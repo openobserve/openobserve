@@ -29,7 +29,7 @@ use {
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
             get_or_create_trace_id, get_search_event_context_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request,
         },
     },
     crate::search::{
@@ -48,7 +48,6 @@ use {
     hashbrown::HashMap,
     infra::table::entity::search_jobs::Model as JobModel,
     search_service::search_jobs::get_result,
-    tracing::Span,
 };
 
 #[cfg(feature = "enterprise")]
@@ -104,11 +103,8 @@ pub async fn submit_job(
     {
         let cfg = get_config();
 
-        let http_span = if cfg.common.should_create_span() {
-            tracing::info_span!("/api/{org_id}/_search", org_id = org_id.clone())
-        } else {
-            Span::none()
-        };
+        let http_span =
+            super::context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
 
         let trace_id = get_or_create_trace_id(&headers, &http_span);
         let user_id = _user_email.user_id;
@@ -146,10 +142,6 @@ pub async fn submit_job(
         if let Err(e) = req.decode() {
             return MetaHttpResponse::bad_request(e);
         }
-
-        req.use_cache = get_use_cache_from_request(&query);
-        // search jobs never refresh the shared result cache
-        req.clear_cache = false;
 
         // update timeout
         if req.timeout == 0 {
@@ -502,18 +494,16 @@ pub async fn get_job_result(
 
         if let Some(msg) = model.error_message {
             MetaHttpResponse::internal_error(format!("job_id: {job_id} error: {msg}",))
-        } else if model.result_path.is_none() || model.cluster.is_none() {
-            MetaHttpResponse::not_found(format!(
-                "[Job_Id: {job_id}] don't have result_path or cluster"
-            ))
-        } else {
-            let path = model.result_path.unwrap();
-            let cluster = model.cluster.unwrap();
+        } else if let (Some(path), Some(cluster)) = (model.result_path, model.cluster) {
             let response = get_result(&path, &cluster, from, size).await;
             if let Err(e) = response {
                 return MetaHttpResponse::internal_error(e);
             }
             Json(response.unwrap()).into_response()
+        } else {
+            MetaHttpResponse::not_found(format!(
+                "[Job_Id: {job_id}] don't have result_path or cluster"
+            ))
         }
     }
 
@@ -777,13 +767,22 @@ async fn check_unredacted_access(job: &JobModel, org_id: &str, user_id: &str) ->
     let stream_type = StreamType::from(job.stream_type.as_str());
     let allowed = match json::from_str::<Request>(&job.payload) {
         Ok(req) => {
-            search_service::raw_streams::may_read_unredacted(
+            match search_service::raw_streams::try_may_read_unredacted(
                 org_id,
                 stream_type,
                 &req.query.sql,
                 user_id,
             )
             .await
+            {
+                Ok(allowed) => allowed,
+                Err(e) => {
+                    return Some(openobserve_core::authz::unavailable::unavailable_response(
+                        openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                        e.into(),
+                    ));
+                }
+            }
         }
         Err(_) => false,
     };

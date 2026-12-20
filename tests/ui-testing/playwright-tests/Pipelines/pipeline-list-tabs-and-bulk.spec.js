@@ -70,6 +70,8 @@ test.describe('Pipeline list: type tabs and bulk actions', { tag: ['@pipelines',
     await list.bulkAction('resume');
     await expect.poll(() => pm.apiCleanup.pipelinesEnabledByPrefix(prefix), { timeout: 20000 })
       .toEqual({ [realtime[0]]: true, [realtime[1]]: true, [scheduled]: true });
+    // The list clears the selection and reloads after a bulk action; rows picked before that shift under the click.
+    for (const name of realtime) await expect(list.pipelineStateBadge(name)).toContainText('Active');
 
     for (const name of [realtime[0], scheduled]) await list.selectListRow(name);
     await list.bulkAction('delete');

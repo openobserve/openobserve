@@ -25,8 +25,9 @@
 // rasterizes to canvas — an EXTERNAL url there can render blank or taint the
 // canvas, whereas a self-contained data: URI always renders. Light + dark
 // variants are both captured so the graph can pick per theme.
+// Only the slugs MODEL_VENDOR_RULES can return: every other folder's logo would be dead base64.
 const logoModules = import.meta.glob(
-  "@/assets/ai-datasource-content/generated/*/*.{svg,png,webp,jpg,jpeg}",
+  "@/assets/ai-datasource-content/generated/{openai,anthropic,gemini,mistral,litellm,openrouter}/*.{svg,png,webp,jpg,jpeg}",
   { query: "?inline", import: "default", eager: true },
 ) as Record<string, string>;
 

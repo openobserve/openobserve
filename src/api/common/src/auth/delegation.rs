@@ -37,10 +37,13 @@ use config::{
     },
     utils::delegation::{Claims, DelegationError, Keys, SCOPE_ASSISTANT, verify},
 };
-use openobserve_core::auth::AuthExtractor;
+use openobserve_core::{
+    auth::AuthExtractor,
+    authz::{try_check_permissions, unavailable::AuthzUnavailable},
+};
 
 use self::Seg::{Id, Lit, Param, Stream};
-use super::validator::{AuthError, AuthValidationResult, RequestData, check_permissions};
+use super::validator::{AuthError, AuthValidationResult, RequestData};
 use crate::common::meta::user::get_default_user_role;
 
 const V2_API_PREFIX: &str = "v2";
@@ -92,6 +95,7 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "auto_investigate",
     "bulk",
     "composites",
+    "evaluate",
     "generate_sql",
     "history",
     "incidents",
@@ -99,7 +103,21 @@ const ALERT_ID_LITERALS: &[&str] = &[
     "rca_runs",
     "tags",
 ];
+/// Router literals that axum hands to their own routes instead of the `{pipeline_id}` slot.
+const PIPELINE_ID_LITERALS: &[&str] = &["backfill", "bulk", "history", "streams"];
+/// Router literals that axum hands to their own routes instead of the synthetic `{id}` slot.
+const SYNTHETIC_ID_LITERALS: &[&str] = &[
+    "agent",
+    "agent-setup",
+    "agent-tokens",
+    "environments",
+    "jobs",
+    "locations",
+    "variables",
+];
 const ALERT_ID: Seg = Id(ALERT_ID_LITERALS);
+const PIPELINE_ID: Seg = Id(PIPELINE_ID_LITERALS);
+const SYNTHETIC_ID: Seg = Id(SYNTHETIC_ID_LITERALS);
 const GET: &[&str] = &["GET"];
 const POST: &[&str] = &["POST"];
 const GET_POST: &[&str] = &["GET", "POST"];
@@ -205,25 +223,121 @@ const SLACK_ACTION_SCOPE: &[ScopeRoute] = &[
     // Run on an incident trigger's proposal.
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("run")], POST),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoresolve"), Lit("saved"), Param, Lit("standing"), Lit("stop")], POST),
 ];
 
 /// An AutoResolve turn's reads and its run's internal routes; no approve, decline or settings route.
 #[rustfmt::skip]
 const AUTORESOLVE_SCOPE: &[ScopeRoute] = &[
+    v1(&[Param, Lit("_search")], POST),
     v1(&[Param, Lit("_search_stream")], POST),
     v1(&[Param, Lit("_search_multi_stream")], POST),
-    v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
+    v1(&[Param, Lit("query_functions")], GET),
     v1(&[Param, Lit("streams")], GET),
     v1(&[Param, Lit("streams"), Param, Lit("schema")], GET),
     v1(&[Param, Stream, Lit("_values")], GET),
     v1(&[Param, Stream, Lit("_around")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("latest")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("latest_stream")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("session")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("session"), Lit("details")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("user")], GET),
+    v1(&[Param, Stream, Lit("traces"), Lit("time_range")], GET),
+    v1(&[Param, Stream, Lit("traces"), Param, Lit("details")], GET),
+    v1(&[Param, Stream, Lit("traces"), Param, Lit("dag")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("meta")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("tag_values")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("series")], GET),
+    v1(&[Param, Stream, Lit("profiles"), Lit("merge")], GET),
     v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query")], GET_POST),
     v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query_range")], GET_POST),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("query_exemplars")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("format_query")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("metadata")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("series")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("labels")], GET),
+    v1(&[Param, Lit("prometheus"), Lit("api"), Lit("v1"), Lit("label"), Param, Lit("values")], GET),
     v2(&[Param, Lit("alerts")], GET),
     v2(&[Param, Lit("alerts"), ALERT_ID], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("acks")], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("composite-references")], GET),
+    v2(&[Param, Lit("alerts"), ALERT_ID, Lit("composite-timeline")], GET),
+    // `history` is an ALERT_ID literal, so its routes are named here.
+    v2(&[Param, Lit("alerts"), Lit("history")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("alerts"), Lit("history"), Lit("summary")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents")], GET),
     v2(&[Param, Lit("alerts"), Lit("incidents"), Param], GET),
+    v2(&[Param, Lit("alerts"), Lit("incidents"), Param, Lit("rca"), Lit("runs")], GET),
+    v1(&[Param, Lit("alerts"), Lit("deduplication"), Lit("semantic-groups")], GET),
+    v2(&[Param, Lit("downtimes")], GET),
+    v2(&[Param, Lit("downtimes"), Param], GET),
+    v1(&[Param, Lit("dashboards")], GET),
+    v1(&[Param, Lit("dashboards"), Param], GET),
+    v1(&[Param, Lit("dashboards"), Param, Lit("annotations")], GET),
+    v1(&[Param, Lit("slos")], GET),
+    v1(&[Param, Lit("slos"), Param], GET),
+    v1(&[Param, Lit("slos"), Param, Lit("groups")], GET),
+    v1(&[Param, Lit("synthetics")], GET),
+    v1(&[Param, Lit("synthetics"), SYNTHETIC_ID, Lit("runs")], GET),
+    v1(&[Param, Lit("synthetics"), SYNTHETIC_ID, Lit("runs"), Param], GET),
+    v1(&[Param, Lit("pipelines")], GET),
+    v1(&[Param, Lit("pipelines"), PIPELINE_ID], GET),
+    v1(&[Param, Lit("pipelines"), Lit("history")], GET),
+    v1(&[Param, Lit("pipelines"), Lit("streams")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("activity")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("blocking")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("databases")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("deadlocks")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("instance_metrics")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("instances")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("queries")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("endpoints")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("history")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("query"), Lit("insights")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("samples")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("server_queries")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("server_samples")], GET),
+    v1(&[Param, Lit("db_monitoring"), Lit("table_health")], GET),
+    v1(&[Param, Lit("service_streams"), Lit("_analytics")], GET),
+    v1(&[Param, Lit("service_versions")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("deploys")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("verdicts")], GET),
+    v1(&[Param, Lit("service_versions"), Lit("_services")], GET),
     v1(&[Param, Lit("mcp")], GET_POST),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("service_streams")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("service_streams"), Lit("config"), Lit("identity")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("traces"), Lit("service_graph"), Lit("topology"), Lit("current")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("anomaly_detection")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("anomaly_detection"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("collectors")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("collectors"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("fleets")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("fleets"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("rollouts")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("rollouts"), Param], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("summary")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("pipelines")], GET),
+    #[cfg(feature = "enterprise")]
+    v1(&[Param, Lit("fleet"), Lit("audit")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoobserve"), Lit("incidents")], GET),
+    #[cfg(feature = "enterprise")]
+    v2(&[Param, Lit("autoobserve"), Lit("marks")], GET),
     #[cfg(feature = "enterprise")]
     v2(&[Param, Lit("autoresolve"), Lit("runs"), Param, Lit("plan")], POST),
     #[cfg(feature = "enterprise")]
@@ -413,6 +527,7 @@ pub async fn validate_delegated(
             jti: claims.jti,
             scope: claims.scope,
         }),
+        mobile: None,
     })
 }
 
@@ -518,25 +633,32 @@ async fn permitted_with<C, F>(
 ) -> Result<AuthValidationResult, AuthError>
 where
     C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
-    F: std::future::Future<Output = bool>,
+    F: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     let role = result.user_role.clone().unwrap_or(get_default_user_role());
-    let allowed = auth_info.bypass_check
-        || check_permissions(
+    let answer = if auth_info.bypass_check {
+        Ok(true)
+    } else {
+        check_permissions(
             result.user_email.clone(),
             auth_info.clone(),
             role,
             !result.is_internal_user,
         )
-        .await;
-    if !allowed {
-        log::debug!("delegated token refused: permission denied");
-        return Err(AuthError::RoleRefused {
-            user_email: result.user_email,
-            message: "Unauthorized Access".to_string(),
-        });
+        .await
+    };
+    match answer {
+        Ok(true) => Ok(result),
+        Ok(false) => {
+            log::debug!("delegated token refused: permission denied");
+            Err(AuthError::RoleRefused {
+                user_email: result.user_email,
+                message: "Unauthorized Access".to_string(),
+                mobile: result.mobile.map(|mobile| mobile.caller),
+            })
+        }
+        Err(err) => Err(AuthError::authz_unavailable(Some(result.user_email), err)),
     }
-    Ok(result)
 }
 
 /// The signature, then the route, then `grant::check`, then the route's RBAC. On a REST route
@@ -552,7 +674,7 @@ pub(crate) async fn validate_mcp_with<C, F>(
 ) -> Result<AuthValidationResult, AuthError>
 where
     C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
-    F: std::future::Future<Output = bool>,
+    F: std::future::Future<Output = Result<bool, AuthzUnavailable>>,
 {
     use config::utils::mcp_marker::read_only_tool_method;
     use openobserve_core::{
@@ -585,7 +707,14 @@ where
         Ok(Ok(caller)) => caller,
         Ok(Err(Refusal::McpDisabled)) => return Err(AuthError::McpDisabled),
         Ok(Err(refusal)) => return Err(mcp_refused(refusal.code())),
-        Err(e) => return Err(mcp_unavailable(e)),
+        Err(e) => {
+            return Err(
+                match openobserve_core::authz::unavailable::list_unavailable(&e) {
+                    Some(outage) => AuthError::authz_unavailable(None, outage),
+                    None => mcp_unavailable(e),
+                },
+            );
+        }
     };
     if caller.access == ACCESS_READ
         && tool
@@ -601,6 +730,7 @@ where
         token_name: None,
         delegation: None,
         mcp: Some(caller),
+        mobile: None,
     };
     // On `/mcp` the grant check already asked, and passed, this question for this member.
     if tool.is_none() && openobserve_core::mcp_oauth::grant_check_asked(org, auth_info) {
@@ -642,8 +772,13 @@ fn loopback_tool(
     }
 }
 
-async fn route_rbac(email: String, auth: AuthExtractor, role: UserRole, external: bool) -> bool {
-    check_permissions(&email, auth, role, external).await
+async fn route_rbac(
+    email: String,
+    auth: AuthExtractor,
+    role: UserRole,
+    external: bool,
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(&email, auth, role, external).await
 }
 
 const fn v1(segments: &'static [Seg], methods: &'static [&'static str]) -> ScopeRoute {
@@ -978,7 +1113,7 @@ mod tests {
             ) => 403,
             Err(AuthError::NotFound(_)) => 404,
             Err(AuthError::Locked { .. }) => 429,
-            Err(AuthError::Unavailable(_)) => 503,
+            Err(AuthError::Unavailable(_) | AuthError::AuthzUnavailable { .. }) => 503,
         }
     }
 
@@ -1568,6 +1703,38 @@ mod tests {
         assert_eq!(status(failed.await), 503);
     }
 
+    #[tokio::test]
+    async fn a_route_check_outage_is_a_503_and_only_a_deny_is_refused() {
+        let caller = || AuthValidationResult {
+            user_email: "alice@acme.io".to_string(),
+            user_role: Some(UserRole::Editor),
+            is_internal_user: true,
+            token_name: None,
+            delegation: None,
+            mcp: None,
+            mobile: None,
+        };
+        let route = AuthExtractor {
+            bypass_check: false,
+            ..AuthExtractor::bypass(String::new(), String::new())
+        };
+        let outage = AuthzUnavailable::from(
+            openobserve_core::authz::unavailable::UnavailableReason::Timeout,
+        );
+        let answers = [(Ok(true), 200), (Ok(false), 403), (Err(outage), 503)];
+        for (answer, want) in answers {
+            let rbac = move |_, _, _, _| async move { answer };
+            let result = permitted_with(caller(), &route, rbac).await;
+            if want == 503 {
+                assert!(matches!(result, Err(AuthError::AuthzUnavailable { .. })));
+            }
+            assert_eq!(status(result), want, "{answer:?}");
+        }
+        let bypass = AuthExtractor::bypass(String::new(), String::new());
+        let never = |_, _, _, _| async { Err::<bool, _>(outage) };
+        assert_eq!(status(permitted_with(caller(), &bypass, never).await), 200);
+    }
+
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn the_oss_build_refuses_every_delegated_token() {
@@ -1575,5 +1742,72 @@ mod tests {
         let result =
             validate_delegated(&token, "/api/default/streams", "/api/", &Method::GET).await;
         assert_eq!(status(result), 401);
+    }
+
+    /// A5-R8: a role refusal of an `o2m.` result carries the session the token resolved to.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_refused_mobile_result_names_its_caller() {
+        const CHILD: &str = "O2_MOBILE_ROLE_REFUSED_CHILD";
+        // The OpenFGA switch is read once per process, so only a child can turn it on.
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "auth::delegation::tests::a_refused_mobile_result_names_its_caller",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "1")
+                .env("O2_OPENFGA_ENABLED", "true")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let caller = super::super::mobile::MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        let result = AuthValidationResult {
+            user_email: "ana@example.com".into(),
+            user_role: Some(config::meta::user::UserRole::Viewer),
+            is_internal_user: true,
+            token_name: None,
+            delegation: None,
+            mcp: None,
+            mobile: Some(super::super::mobile::MobileAuth {
+                caller: caller.clone(),
+                device_public_key: "k1".into(),
+                access_token: "o2m.token".into(),
+                prev_pending: false,
+            }),
+        };
+        // An unmapped route is denied before OpenFGA is asked, so no server is needed.
+        let auth = AuthExtractor {
+            auth: String::new(),
+            method: "POST".into(),
+            o2_type: String::new(),
+            org_id: "acme".into(),
+            bypass_check: false,
+            parent_id: String::new(),
+            use_all_org: false,
+            use_self_context: false,
+            use_self_parent: false,
+            feature: None,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        match runtime.block_on(authorize(result, &auth)) {
+            Err(AuthError::RoleRefused { mobile, .. }) => assert_eq!(mobile, Some(caller)),
+            Err(other) => panic!("expected a role refusal, got {other}"),
+            Ok(_) => panic!("an unmapped route was allowed"),
+        }
     }
 }

@@ -16,13 +16,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <section class="flex min-h-0 min-w-0 flex-1 flex-col" data-test="quality-score-pane">
-    <div
+    <OEmptyState
       v-if="!score && !loading"
-      class="text-text-secondary flex flex-1 items-center justify-center p-6 text-sm"
+      size="inline"
+      :backdrop="false"
+      class="flex-1"
       data-test="quality-score-pane-empty"
-    >
-      {{ t("onlineEvals.quality.pane.noneSelected") }}
-    </div>
+      :title="t('onlineEvals.quality.pane.noneSelected')"
+    />
     <template v-else>
       <!-- While the scores page loads there is no score yet: the frame stays and each part shows a skeleton. -->
       <!-- The selected row shows the value, input and time, and the footer opens the target, so the header shows only the health and rule. -->
@@ -62,19 +63,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             size="icon-sm"
             icon-left="chevron-left"
             :disabled="!canPrev"
-            :title="t('onlineEvals.quality.pane.previous')"
             data-test="quality-score-pane-prev"
             @click="emit('prev')"
-          />
+          >
+            <OTooltip :content="t('onlineEvals.quality.pane.previous')" />
+          </OButton>
           <OButton
             variant="ghost"
             size="icon-sm"
             icon-left="chevron-right"
             :disabled="!canNext"
-            :title="t('onlineEvals.quality.pane.next')"
             data-test="quality-score-pane-next"
             @click="emit('next')"
-          />
+          >
+            <OTooltip :content="t('onlineEvals.quality.pane.next')" />
+          </OButton>
         </div>
       </header>
 
@@ -294,6 +297,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRouter, type RouteLocationRaw } from "vue-router";
+import { useQuery } from "@tanstack/vue-query";
 import { useI18nTyped } from "@/types/i18n";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { toggleFullscreen } from "@/utils/dom";
@@ -302,12 +306,15 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ReviewContentBox from "@/enterprise/views/AIObservability/ReviewContentBox.vue";
 import AddToDatasetDrawer from "@/enterprise/components/AIObservability/AddToDatasetDrawer.vue";
 import AiTraceDrawer from "@/plugins/traces/AiTraceDrawer.vue";
 import type { QualityScore } from "@/services/online-evals.service";
+import { judgeSpanQuery } from "@/services/online-evals.service.queries";
+import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import {
   evaluatorDrawerTrace,
   evaluatorTraceLink,
@@ -408,7 +415,29 @@ function navigate(location: RouteLocationRaw) {
 const traceDrawerOpen = ref(false);
 const traceDrawerView = ref<"trace" | "evaluator">("trace");
 const drawerTrace = computed(() => (props.score ? targetDrawerTrace(props.score) : null));
-const drawerEvaluator = computed(() => (props.score ? evaluatorDrawerTrace(props.score) : null));
+const evaluatorRun = computed(() => (props.score ? evaluatorDrawerTrace(props.score) : null));
+// The run's trace holds every judge call; select the one that wrote this score.
+const judgeSpanRunner = useLLMStreamQuery({ cancelOnServer: true });
+const judgeSpan = useQuery(() => {
+  const run = evaluatorRun.value;
+  return Object.assign(
+    judgeSpanQuery(
+      orgId.value,
+      run?.traceId ?? "",
+      props.score?.id ?? "",
+      run?.startTime ?? 0,
+      run?.endTime ?? 0,
+      judgeSpanRunner,
+    ),
+    {
+      enabled:
+        traceDrawerOpen.value && traceDrawerView.value === "evaluator" && !!orgId.value && !!run,
+    },
+  );
+});
+const drawerEvaluator = computed(() =>
+  props.score ? evaluatorDrawerTrace(props.score, judgeSpan.data.value) : null,
+);
 
 function openTraceDrawer(view: "trace" | "evaluator") {
   traceDrawerView.value = view;
@@ -434,4 +463,5 @@ function toggleIoFullscreen() {
 
 onMounted(() => document.addEventListener("fullscreenchange", syncFullscreen));
 onBeforeUnmount(() => document.removeEventListener("fullscreenchange", syncFullscreen));
+onBeforeUnmount(judgeSpanRunner.cancelAll);
 </script>

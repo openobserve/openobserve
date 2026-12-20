@@ -452,6 +452,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="export-dashboard"
                   icon-left="download"
                   shortcut-id="dashboardExport"
+                  :disabled="!dashboardLoaded"
                   @select="exportDashboard"
                 >
                   {{ t("dashboard.export") }}
@@ -470,6 +471,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-setting-btn"
                   icon-left="settings"
+                  :disabled="!dashboardLoaded"
                   @select="openSettingsDialog"
                 >
                   {{ settingsButtonLabel }}
@@ -477,6 +479,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   data-test="dashboard-json-edit-btn"
                   icon-left="code"
+                  :disabled="!dashboardLoaded"
                   @select="openJsonEditor"
                 >
                   {{ t("dashboard.editJson") }}
@@ -612,6 +615,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :selectedDateForViewPanel="selectedDate"
           :allowAlertCreation="true"
           :allowPointExplore="!store.state.printMode && !kioskMode"
+          :autoTooltipTimeFormat="true"
           @onDeletePanel="onDeletePanel"
           @onMovePanel="onMovePanel"
           @updated:data-zoom="onDataZoom"
@@ -800,7 +804,8 @@ import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import { useDraftLabel } from "@/components/common/drafts/useDraftLabel";
 import { useLoading } from "@/composables/useLoading";
 import { isEqual } from "lodash-es";
-import { panelRefreshTargets } from "@/utils/dashboard/convertCustomChartData";
+import { panelRefreshTargets } from "@/utils/dashboard/customChartRun";
+import { findPanelById } from "@/utils/dashboard/findPanel";
 import { getUUID } from "@/utils/zincutils";
 import { createDashboardsContextProvider, contextRegistry } from "@/composables/contextProviders";
 import {
@@ -941,6 +946,12 @@ export default defineComponent({
       data: {},
     });
     useDeployMarkerClicks(() => currentDashboardData.data);
+    // The data keeps the previous dashboard until the one in the URL has loaded; actions that read it wait.
+    const dashboardLoaded = computed(
+      () =>
+        !!currentDashboardData.data?.dashboardId &&
+        currentDashboardData.data.dashboardId === route.query.dashboard,
+    );
     const showScheduledReportsDialog = ref(false);
     const { locked: reportsLocked, lockedReason: reportsLockedReason } = useLicenseLock("reports");
 
@@ -968,7 +979,8 @@ export default defineComponent({
       error: () => false,
     };
 
-    const { showPositiveNotification, showErrorNotification } = useNotifications();
+    const { showPositiveNotification, showErrorNotification, showWarningNotification } =
+      useNotifications();
     const saveConflict = useDashboardSaveConflict();
 
     // Variables manager will be initialized by RenderDashboardCharts
@@ -1118,6 +1130,11 @@ export default defineComponent({
     const selectedTabId: any = ref(route.query.tab ?? null);
     // provide it to child components
     provide("selectedTabId", selectedTabId);
+
+    // The panel a link's panelId opens in View Panel; the URL keeps panelId only while that view is open.
+    const linkedPanelId = ref<string | null>(
+      route.query.panelId ? String(route.query.panelId) : null,
+    );
 
     const { isAutoRunAvailable, isAutoRunOn, toggleAutoRun } = useAutoRunToggle();
     // A wall screen has no Refresh button to apply a variable change, so kiosk applies it live.
@@ -1328,6 +1345,43 @@ export default defineComponent({
     // A query-only replace resolves against this view and would cancel a pending redirect to the list.
     let isLeavingForList = false;
 
+    const dropLinkedPanel = () => {
+      linkedPanelId.value = null;
+      if (route.query.panelId === undefined) return;
+      const { panelId: _dropped, ...query } = route.query;
+      router.replace({ query });
+    };
+
+    // A panelId this dashboard lacks is dropped with a warning, so the dashboard opens as usual.
+    const resolveLinkedPanel = (dashboard: any) => {
+      if (!linkedPanelId.value) return undefined;
+      const linked = findPanelById(dashboard, linkedPanelId.value, route.query.tab);
+      if (!linked) {
+        showWarningNotification(t("dashboard.viewDashboard.linkedPanelNotFound"));
+        dropLinkedPanel();
+      }
+      return linked;
+    };
+
+    // ViewPanel reads its tab from the URL as it mounts, so the linked panel waits for the URL to show it.
+    watch(
+      () =>
+        !!linkedPanelId.value &&
+        route.query.tab === selectedTabId.value &&
+        !!renderDashboardChartsRef.value,
+      () => renderDashboardChartsRef.value.onViewPanel(linkedPanelId.value),
+      { once: true },
+    );
+
+    // Sync, so an edit that closes View Panel and then navigates starts after this replace and wins.
+    watch(
+      () => renderDashboardChartsRef.value?.showViewPanel,
+      (open, wasOpen) => {
+        if (wasOpen && !open && linkedPanelId.value) dropLinkedPanel();
+      },
+      { flush: "sync" },
+    );
+
     const loadDashboard = async (onlyIfRequired = false) => {
       zonePendingPanels.value = {};
       // check if drilldown or soft-refresh request
@@ -1428,8 +1482,10 @@ export default defineComponent({
 
       // set selected tab from query params
       const selectedTab = dashboard?.tabs?.find((tab: any) => tab.tabId === route.query.tab);
+      const linkedPanel = resolveLinkedPanel(dashboard);
 
-      selectedTabId.value = selectedTab ? selectedTab.tabId : dashboard?.tabs?.[0]?.tabId;
+      selectedTabId.value =
+        linkedPanel?.tab.tabId ?? (selectedTab ? selectedTab.tabId : dashboard?.tabs?.[0]?.tabId);
 
       // if variables data is null, set it to empty list
       if (!(dashboard?.variables && dashboard?.variables?.list.length)) {
@@ -1509,6 +1565,7 @@ export default defineComponent({
     // [END] cancel running queries
 
     const openSettingsDialog = () => {
+      if (!dashboardLoaded.value) return;
       showDashboardSettingsDialog.value = true;
     };
 
@@ -1928,6 +1985,8 @@ export default defineComponent({
       () => route.query.tab,
       (newTabId) => {
         if (newTabId && newTabId !== selectedTabId.value) {
+          // A drilldown to another tab leaves panelId out; the URL sync must not write it back.
+          if (route.query.panelId === undefined) linkedPanelId.value = null;
           selectedTabId.value = newTabId;
           // Variable re-reading is handled by the var-* watcher below
         }
@@ -1943,6 +2002,8 @@ export default defineComponent({
         if (!oldDashboardId) return;
         if (newDashboardId && newDashboardId !== oldDashboardId) {
           openingUrlRefresh = { value: route.query.refresh };
+          // Only an opening link's panelId opens View Panel; a drilldown carries the old dashboard's.
+          dropLinkedPanel();
           isDashboardLoading.value = true;
           try {
             await loadDashboard();
@@ -2474,6 +2535,7 @@ export default defineComponent({
           print: store.state.printMode,
           searchtype: route.query.searchtype,
           ...cellParams, // Keep cell-explorer deep link intact
+          ...(linkedPanelId.value ? { panelId: linkedPanelId.value } : {}),
           ...(kioskMode.value
             ? { ...pickKioskParams(route.query), ...pickPlaylistParams(route.query) }
             : {}),
@@ -2603,6 +2665,7 @@ export default defineComponent({
     const onDashboardShared = () => analytics.track("dashboard_shared");
 
     const exportDashboard = async () => {
+      if (!dashboardLoaded.value) return;
       const dashboard = await getDashboard(
         store,
         currentDashboardData.data?.dashboardId,
@@ -2965,39 +3028,49 @@ export default defineComponent({
     const showJsonEditorDialog = ref(false);
 
     const openJsonEditor = () => {
+      if (!dashboardLoaded.value) return;
       showJsonEditorDialog.value = true;
     };
 
-    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
-      try {
-        // Update the dashboard data
-        currentDashboardData.data = JSON.parse(JSON.stringify(updatedJson));
+    // axum answers a body it cannot read with plain text; the API's own errors carry a message.
+    const rejectionText = (error: any): string => {
+      const body = error?.response?.data;
+      if (typeof body === "string" && body.trim()) return body;
+      return body?.message || error?.message || t("dashboard.viewDashboard.failedToSaveChanges");
+    };
 
-        // Add a wait time for state update
-        await nextTick();
+    // The page takes the JSON only once the server accepts it, so the editor's text survives a rejection.
+    const saveJsonDashboard = useLoading(async (updatedJson: any) => {
+      let rejection: unknown = null;
+      try {
+        const edited = JSON.parse(JSON.stringify(updatedJson));
 
         // Save changes using existing renderDashboardChartsRef
         if (renderDashboardChartsRef?.value?.saveDashboardData?.execute) {
           const saved = await renderDashboardChartsRef.value.saveDashboardData.execute(
             t("dashboard.saveConflict.change.editedJson"),
+            { dashboard: edited, onRejected: (error: unknown) => (rejection = error) },
           );
-          // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
-          if (!saved) return;
+          if (saved) {
+            // Reload the dashboard to reflect changes
+            await loadDashboard();
 
-          // Reload the dashboard to reflect changes
-          await loadDashboard();
-
-          // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
-          await nextTick();
-          renderDashboardChartsRef.value?.syncGridToLayout?.();
+            // The grid rebuilds only when panel ids change, so a layout-only JSON edit must move the widgets itself.
+            await nextTick();
+            renderDashboardChartsRef.value?.syncGridToLayout?.();
+          } else if (!rejection) {
+            // A conflict opened the dialog with my JSON; reloading here would replace it on screen with the latest.
+            currentDashboardData.data = edited;
+          }
         } else {
           showErrorNotification(t("dashboard.viewDashboard.failedToUpdateJson"));
         }
       } catch (error) {
         showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToSaveChanges"));
-      } finally {
-        showJsonEditorDialog.value = false;
       }
+      // useLoading keeps the thrown error, and the editor, left open, shows it under the user's JSON.
+      if (rejection) throw new Error(rejectionText(rejection));
+      showJsonEditorDialog.value = false;
     });
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
@@ -3115,6 +3188,7 @@ export default defineComponent({
       dashboardShareURL,
       onDashboardShared,
       exportDashboard,
+      dashboardLoaded,
       kioskSetupOpen,
       kioskSetupChosen,
       onMoreOptionsClosed,

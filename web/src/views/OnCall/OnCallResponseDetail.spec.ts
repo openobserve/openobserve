@@ -54,6 +54,7 @@ vi.mock("@/services/oncall", () => ({
     resolvedSchedule: vi.fn(),
     responseReport: vi.fn(),
     escalateNow: vi.fn(),
+    escalationPreview: vi.fn(),
   },
 }));
 
@@ -86,6 +87,10 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 
 const push = vi.fn();
+// Links out of the page open beside it, so they resolve to an href instead of pushing.
+const resolve = vi.fn((to: { name: string; params?: Record<string, string> }) => ({
+  href: `/web/${to.name}/${Object.values(to.params ?? {}).join("/")}`,
+}));
 // Reactive, because the origin and history links change the id on THIS
 // instance; a plain object could never exercise that path.
 const routeState = vi.hoisted(() => ({
@@ -95,7 +100,7 @@ vi.mock("vue-router", async () => {
   const { reactive } = await import("vue");
   return {
     useRoute: () => reactive(routeState),
-    useRouter: () => ({ push }),
+    useRouter: () => ({ push, resolve }),
   };
 });
 
@@ -148,30 +153,44 @@ const stubs = {
   },
   OnCallPriorCauses: {
     name: "OnCallPriorCauses",
-    props: ["groups"],
+    props: ["groups", "loading"],
     template: "<div />",
   },
-  OnCallWhatFired: {
-    name: "OnCallWhatFired",
-    props: ["alert"],
+  OnCallOverview: {
+    name: "OnCallOverview",
+    props: [
+      "response",
+      "events",
+      "alert",
+      "alertMissing",
+      "alertFailed",
+      "heldUntilMicros",
+      "hasReport",
+      "triageRuns",
+      "aiPending",
+      "incidentAlert",
+      "incidentAlertId",
+      "incidentAlertLoading",
+    ],
+    emits: ["open-tab", "open-response"],
     template: "<div />",
   },
   OStatStrip: {
     name: "OStatStrip",
-    props: ["items"],
+    props: ["items", "loading", "resetKey"],
     template: "<div />",
   },
   OContent: { name: "OContent", template: "<div><slot /></div>" },
   OTimeCell: { name: "OTimeCell", props: ["value"], template: "<span />" },
   // Every panel renders regardless of which tab is "active": the tests are
   // about what each panel holds, not about the tab-switching mechanic.
-  OTabs: { name: "OTabs", template: "<div><slot /></div>" },
+  OTabs: { name: "OTabs", props: ["modelValue"], template: "<div><slot /></div>" },
   OTab: { name: "OTab", props: ["name", "label"], template: "<button>{{ label }}</button>" },
   OTabPanels: { name: "OTabPanels", template: "<div><slot /></div>" },
   OTabPanel: { name: "OTabPanel", props: ["name"], template: "<div><slot /></div>" },
   OnCallFiringHistory: {
     name: "OnCallFiringHistory",
-    props: ["firings"],
+    props: ["firings", "loading"],
     template: "<div />",
   },
   OnCallDeliveryLedger: {
@@ -179,7 +198,6 @@ const stubs = {
     props: ["records", "total", "loading"],
     template: "<div />",
   },
-  OnCallVerdictCard: { name: "OnCallVerdictCard", props: ["events"], template: "<div />" },
   OnCallReachAlarm: {
     name: "OnCallReachAlarm",
     props: [
@@ -336,6 +354,7 @@ describe("OnCallResponseDetail", () => {
     service.getPolicy.mockResolvedValue(axiosReply(null));
     service.teamReachability.mockResolvedValue(axiosReply({ smtp_configured: true }));
     service.resolvedSchedule.mockResolvedValue(axiosReply([]));
+    service.escalationPreview.mockResolvedValue(axiosReply(null));
   });
 
   /// "Why did this page me" was answerable only by scrolling the timeline.
@@ -442,6 +461,22 @@ describe("OnCallResponseDetail", () => {
     reactive(routeState).params.responseId = "resp_1";
   });
 
+  it("keeps the history and deliveries loading until their reads answer, never empty first", async () => {
+    const teams = deferredReply();
+    service.listTeams.mockReturnValue(teams.promise);
+    const wrapper = await renderWith();
+    const loading = () =>
+      ["OnCallPriorCauses", "OnCallFiringHistory", "OnCallDeliveryLedger"].map((name) =>
+        wrapper.findComponent({ name }).props("loading"),
+      );
+
+    expect(loading()).toEqual([true, true, true]);
+
+    teams.answer([{ id: "team_1", name: "Platform" }]);
+    await flushPromises();
+    expect(loading()).toEqual([false, false, false]);
+  });
+
   it("loads the past firings alongside the causes", async () => {
     service.responseHistory.mockResolvedValue(
       axiosReply([{ id: "resp_0", state: "resolved", opened_at: 1, acked_by: null, cause: null }]),
@@ -486,6 +521,29 @@ describe("OnCallResponseDetail", () => {
     const wrapper = await renderWith();
 
     expect(wrapper.findComponent({ name: "OnCallAboutPage" }).props("subjectStream")).toBe(null);
+  });
+
+  it("tells the Overview a forbidden alert read failed rather than leaving it loading", async () => {
+    alerts.get_by_alert_id.mockRejectedValue({ response: { status: 403 } });
+    const wrapper = await renderWith();
+
+    expect(wrapper.findComponent({ name: "OnCallOverview" }).props("alertFailed")).toBe(true);
+    expect(wrapper.findComponent({ name: "OnCallOverview" }).props("alertMissing")).toBe(false);
+  });
+
+  it("keeps the shown alert when a refresh fails to re-read it", async () => {
+    const wrapper = await renderWith();
+    const overview = () => wrapper.findComponent({ name: "OnCallOverview" });
+    const shown = overview().props("alert");
+    expect(shown).toBeTruthy();
+
+    alerts.get_by_alert_id.mockRejectedValue({ response: { status: 503 } });
+    await wrapper.find('[data-test="oncall-response-refresh"]').trigger("click");
+    await flushPromises();
+
+    expect(alerts.get_by_alert_id.mock.calls.length).toBeGreaterThan(1);
+    expect(overview().props("alert")).toEqual(shown);
+    expect(overview().props("alertFailed")).toBe(false);
   });
 
   // An incident subject names no alert, so nothing is fetched for it.
@@ -1077,12 +1135,14 @@ describe("OnCallResponseDetail", () => {
       );
       const wrapper = await renderWith();
 
+      const open = vi.spyOn(window, "open").mockReturnValue(null);
+
       wrapper.findComponent({ name: "OnCallPriorCauses" }).vm.$emit("open", "resp_0");
       await flushPromises();
 
-      expect(push).toHaveBeenCalledWith(
-        expect.objectContaining({ params: { responseId: "resp_0" } }),
-      );
+      expect(open).toHaveBeenCalledWith("/web/onCallResponseDetail/resp_0", "_blank", "noopener");
+      expect(push).not.toHaveBeenCalled();
+      open.mockRestore();
     });
 
     it("still renders the page when history cannot be loaded", async () => {
@@ -1346,10 +1406,17 @@ describe("OnCallResponseDetail", () => {
     /// The elapsed duration already rides the title tags — "opened" repeats it
     /// as a clock time rather than a second "N ago".
     it("shows the clock time the page opened, not how long ago", async () => {
-      const wrapper = await renderWith();
+      const wrapper = await renderWith({ opened_at: Date.now() * 1000 });
       const opened = wrapper.find('[data-test="oncall-response-opened"]');
 
       expect(opened.text()).toMatch(/^\d{2}:\d{2}$/);
+    });
+
+    it("names the day for a page that opened before today", async () => {
+      const wrapper = await renderWith();
+      const opened = wrapper.find('[data-test="oncall-response-opened"]');
+
+      expect(opened.text()).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}$/);
     });
   });
 
@@ -1383,25 +1450,32 @@ describe("OnCallResponseDetail", () => {
       expect(wrapper.findComponent({ name: "OnCallEscalation" }).exists()).toBe(false);
     });
 
-    /// The alert fetched for the subject is the same one "what fired" reads
-    /// its condition from.
-    it("hands the fetched alert to the what-fired card", async () => {
+    // The alert fetched for the subject is the one the Overview's What fired reads.
+    it("hands the fetched alert to the Overview", async () => {
       alerts.get_by_alert_id.mockResolvedValue(
         axiosReply({ name: "checkout_error_ratio", query_condition: { sql: "count(*) > 10" } }),
       );
       const wrapper = await renderWith();
 
-      expect(wrapper.findComponent({ name: "OnCallWhatFired" }).props("alert")).toEqual(
+      expect(wrapper.findComponent({ name: "OnCallOverview" }).props("alert")).toEqual(
         expect.objectContaining({ name: "checkout_error_ratio" }),
       );
     });
 
-    /// A manually-opened page has no alert rule behind it — nothing "fired".
-    it("has no what-fired card for a non-alert subject", async () => {
+    // A manually-opened page has no alert rule behind it, so nothing is fetched.
+    it("hands the Overview no alert for a non-alert subject", async () => {
       const wrapper = await renderWith({
         subject: { subject_type: "manual", source_id: "m1", firing: 1 },
       });
 
+      expect(alerts.get_by_alert_id).not.toHaveBeenCalled();
+      expect(wrapper.findComponent({ name: "OnCallOverview" }).props("alert")).toBeNull();
+    });
+
+    it("drops the verdict card above the tabs and the rail's what-fired card", async () => {
+      const wrapper = await renderWith();
+
+      expect(wrapper.findComponent({ name: "OnCallVerdictCard" }).exists()).toBe(false);
       expect(wrapper.findComponent({ name: "OnCallWhatFired" }).exists()).toBe(false);
     });
   });
@@ -1846,6 +1920,71 @@ describe("OnCallResponseDetail — responding", () => {
     service.teamReachability.mockResolvedValue(axiosReply({ smtp_configured: true }));
     service.resolvedSchedule.mockResolvedValue(axiosReply([]));
     alerts.get_by_alert_id.mockResolvedValue(axiosReply({}));
+  });
+
+  describe("a page the policy only records", () => {
+    const emptyLadder = () =>
+      service.getPolicy.mockResolvedValue(
+        axiosReply({ rungs: [{ priority: 1, channels: ["email"], steps: [] }] }),
+      );
+
+    it("says nobody was paged and counts its age as neutral, even once marked exhausted", async () => {
+      emptyLadder();
+      const wrapper = await renderWith({ exhausted_at: 1_700_000_000_000_000 });
+
+      expect(
+        wrapper
+          .find(
+            '[data-test="oncall-response-phrase"] [data-test="oncall-response-phrase-record-only"]',
+          )
+          .text(),
+      ).toBe("Recorded · nobody paged");
+      const stat = (
+        wrapper.findComponent({ name: "OStatStrip" }).props("items") as {
+          key: string;
+          label: string;
+          tone: string;
+        }[]
+      ).find((item) => item.key === "ack");
+      expect(stat).toMatchObject({ label: "Open for", tone: "neutral" });
+    });
+
+    it("shows no urgency until the policy that decides it has answered", async () => {
+      const answer = deferredReply();
+      service.getPolicy.mockReturnValue(answer.promise);
+      const wrapper = await renderWith();
+      const strip = () => wrapper.findComponent({ name: "OStatStrip" });
+
+      expect(strip().props("loading")).toBe(true);
+      expect(
+        (strip().props("items") as { key: string; tone: string }[]).find((i) => i.key === "ack"),
+      ).toMatchObject({ label: "Open for", tone: "neutral" });
+
+      answer.answer({ rungs: [{ priority: 1, channels: ["email"], steps: [] }] });
+      await flushPromises();
+      expect(strip().props("loading")).toBe(false);
+      expect(
+        (strip().props("items") as { key: string; tone: string }[]).find((i) => i.key === "ack"),
+      ).toMatchObject({ label: "Open for", tone: "neutral" });
+    });
+
+    it("waits for nothing on a page somebody already acknowledged", async () => {
+      service.getPolicy.mockReturnValue(deferredReply().promise);
+      const wrapper = await renderWith({
+        state: "acknowledged",
+        acked_by: "ana@acme.io",
+        acked_at: 1_700_000_060_000_000,
+      });
+
+      expect(wrapper.findComponent({ name: "OStatStrip" }).props("loading")).toBe(false);
+    });
+
+    it("is not record-only once its first rung reached someone", async () => {
+      emptyLadder();
+      const wrapper = await renderWith({ reached_rung_micros: 0 });
+
+      expect(wrapper.find('[data-test="oncall-response-phrase-record-only"]').exists()).toBe(false);
+    });
   });
 
   describe("a page nobody answered", () => {
@@ -2484,13 +2623,137 @@ describe("OnCallResponseDetail — responding", () => {
     });
   });
 
-  it("puts the activity, deliveries and causes tabs in the header", async () => {
+  it("puts the overview, activity, deliveries and causes tabs in the header", async () => {
     const wrapper = await renderWith();
     const header = wrapper.find('[data-test="stub-header-tabs"]');
 
+    expect(header.find('[data-test="oncall-response-tab-overview"]').exists()).toBe(true);
     expect(header.find('[data-test="oncall-response-tab-activity"]').exists()).toBe(true);
     expect(header.find('[data-test="oncall-response-tab-deliveries"]').exists()).toBe(true);
     expect(header.find('[data-test="oncall-response-tab-causes"]').exists()).toBe(true);
+  });
+
+  describe("what the Overview is handed", () => {
+    const overview = (wrapper: VueWrapper) => wrapper.findComponent({ name: "OnCallOverview" });
+
+    it.each([
+      ["an available agent that holds the page", { mode: "gate", available: true }, true],
+      ["an agent turned off for this priority", { mode: "off", available: true }, false],
+      ["no agent reachable on this deployment", { mode: "parallel", available: false }, false],
+    ])("says triage runs for %s", async (_name, l0, expected) => {
+      service.escalationPreview.mockResolvedValue(
+        axiosReply({ rungs: [], l0: { ...l0, triage_budget_seconds: 60 } }),
+      );
+      const wrapper = await renderWith({ opened_at: Date.now() * 1000 - 60_000_000 });
+      await flushPromises();
+
+      expect(overview(wrapper).props("triageRuns")).toBe(expected);
+    });
+
+    it("does not ask the ladder about triage for a page past its triage window", async () => {
+      const wrapper = await renderWith();
+
+      expect(service.escalationPreview).not.toHaveBeenCalled();
+      expect(overview(wrapper).props("triageRuns")).toBe(false);
+    });
+
+    it("keeps the same alert through a refresh, never blanking it in between", async () => {
+      alerts.get_by_alert_id.mockImplementation(() =>
+        Promise.resolve(axiosReply({ name: "checkout_error_ratio", stream_name: "default" })),
+      );
+      const wrapper = await renderWith();
+      const before = overview(wrapper).props("alert");
+      const seen: unknown[] = [];
+      const { watch } = await import("vue");
+      watch(
+        () => overview(wrapper).props("alert"),
+        (alert) => seen.push(alert),
+        { flush: "sync" },
+      );
+
+      await wrapper.find('[data-test="oncall-response-refresh"]').trigger("click");
+      await flushPromises();
+
+      expect(alerts.get_by_alert_id).toHaveBeenCalledTimes(2);
+      expect(overview(wrapper).props("alert")).toBe(before);
+      expect(seen).toEqual([]);
+    });
+  });
+
+  describe("the opening tab", () => {
+    const tab = (wrapper: VueWrapper) =>
+      wrapper.findComponent({ name: "OTabs" }).props("modelValue");
+
+    const note = { kind: "note", at: 2, actor: "ana@acme.io", body: "rolled back" };
+
+    it.each([
+      ["a triggered page", "triggered", [], "overview"],
+      ["an acknowledged page with notes", "acknowledged", [note], "overview"],
+      ["a resolved page nobody wrote on", "resolved", [], "overview"],
+      ["a resolved page with a note", "resolved", [note], "overview"],
+    ])("opens %s on %s", async (_name, state, events, expected) => {
+      service.getResponse.mockResolvedValue(axiosReply({ response: record({ state }), events }));
+      const wrapper = render();
+      await flushPromises();
+
+      expect(tab(wrapper)).toBe(expected);
+    });
+
+    it("keeps the tab the reader chose when the page refreshes", async () => {
+      const wrapper = await renderWith();
+      wrapper.findComponent({ name: "OnCallOverview" }).vm.$emit("open-tab", "causes");
+      await flushPromises();
+
+      await wrapper.find('[data-test="oncall-response-refresh"]').trigger("click");
+      await flushPromises();
+
+      expect(tab(wrapper)).toBe("causes");
+    });
+
+    it("counts the notes on the Activity tab", async () => {
+      service.getResponse.mockResolvedValue(
+        axiosReply({
+          response: record(),
+          events: [
+            { kind: "note", at: 2, actor: "ana@acme.io", body: "looking" },
+            { kind: "note", at: 3, actor: "bo@acme.io", body: "rolled back" },
+            { kind: "sys", at: 1, actor: "o2-engine", body: "opened" },
+          ],
+        }),
+      );
+      const wrapper = render();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="oncall-response-tab-activity"]').text()).toBe(
+        "Activity · 2",
+      );
+    });
+
+    it("leaves the Activity label plain with no notes", async () => {
+      const wrapper = await renderWith();
+
+      expect(wrapper.find('[data-test="oncall-response-tab-activity"]').text()).toBe("Activity");
+    });
+  });
+
+  it("opens the team's reachability in a new tab from the reach alarm", async () => {
+    const wrapper = await renderWith();
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+
+    wrapper.findComponent({ name: "OnCallReachAlarm" }).vm.$emit("open-reachability");
+    await flushPromises();
+
+    expect(open).toHaveBeenCalledWith("/web/onCallTeamDetail/team_1/members", "_blank", "noopener");
+    expect(push).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it("opens the team page in a new tab from the subtitle", async () => {
+    const wrapper = await renderWith();
+
+    const link = wrapper.find('[data-test="oncall-response-team-link"]');
+    expect(link.attributes("target")).toBe("_blank");
+    expect(link.attributes("rel")).toBe("noopener");
   });
 
   it("names the incident by its title in the rail", async () => {
@@ -2500,6 +2763,83 @@ describe("OnCallResponseDetail — responding", () => {
     expect(wrapper.findComponent({ name: "OnCallAboutPage" }).props("incidentTitle")).toBe(
       "Checkout outage",
     );
+  });
+
+  describe("an incident page's alert", () => {
+    const overview = (wrapper: VueWrapper) => wrapper.findComponent({ name: "OnCallOverview" });
+    const incidentSubject = {
+      incident_id: "inc_9",
+      subject: { subject_type: "incident", source_id: "inc_9", firing: 1 },
+    };
+
+    it("reads the incident's earliest own alert for the Overview", async () => {
+      incidentsGet.mockResolvedValue(
+        axiosReply({
+          title: "Checkout outage",
+          alerts: [],
+          triggers: [
+            { alert_id: "al_late", alert_fired_at: 20 },
+            { alert_id: "ext_first", alert_kind: "external", alert_fired_at: 5 },
+            { alert_id: "al_first", alert_kind: "internal", alert_fired_at: 10 },
+          ],
+        }),
+      );
+      alerts.get_by_alert_id.mockResolvedValue(axiosReply({ name: "cpu", stream_name: "m" }));
+      const wrapper = await renderWith(incidentSubject);
+
+      expect(alerts.get_by_alert_id).toHaveBeenCalledWith(
+        expect.any(String),
+        "al_first",
+        undefined,
+        { silentForbidden: true },
+      );
+      expect(overview(wrapper).props()).toMatchObject({
+        incidentAlert: { name: "cpu", stream_name: "m" },
+        incidentAlertId: "al_first",
+        incidentAlertLoading: false,
+      });
+    });
+
+    it("keeps the link alone when the incident's alert cannot be read", async () => {
+      incidentsGet.mockResolvedValue(
+        axiosReply({ title: "x", triggers: [{ alert_id: "al_gone", alert_fired_at: 1 }] }),
+      );
+      alerts.get_by_alert_id.mockRejectedValue({ response: { status: 404 } });
+      const wrapper = await renderWith(incidentSubject);
+
+      expect(overview(wrapper).props()).toMatchObject({
+        incidentAlert: null,
+        incidentAlertId: null,
+        incidentAlertLoading: false,
+      });
+    });
+  });
+
+  it("reads no incident alert for an alert page that joined an incident", async () => {
+    incidentsGet.mockResolvedValue(
+      axiosReply({ title: "x", triggers: [{ alert_id: "al_other", alert_fired_at: 1 }] }),
+    );
+    await renderWith({ incident_id: "inc_9" });
+
+    expect(alerts.get_by_alert_id).not.toHaveBeenCalledWith(
+      expect.any(String),
+      "al_other",
+      undefined,
+      { silentForbidden: true },
+    );
+  });
+
+  it("holds the Overview's AI line until the escalation progress answers", async () => {
+    const answer = deferredReply();
+    service.escalationProgress.mockReturnValue(answer.promise);
+    const wrapper = await renderWith();
+    const overview = () => wrapper.findComponent({ name: "OnCallOverview" });
+
+    expect(overview().props("aiPending")).toBe(true);
+
+    answer.answer(null);
+    await flushPromises();
+    expect(overview().props("aiPending")).toBe(false);
   });
 
   /// A raw id is the one thing a responder cannot read, so the rail waits rather than flashing it.

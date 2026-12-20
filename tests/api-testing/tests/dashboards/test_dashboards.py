@@ -61,11 +61,12 @@ def test_dashboard_search_stream_query(create_session, base_url):
     """Test logs search stream endpoint with SQL query - validates SSE streaming response"""
     session = create_session
 
-    # Skip test if no data stream exists
-    # This test requires a pre-existing stream with data
-    # Get current time for query range (last 15 minutes for recent data)
-    end_time = int(time.time() * 1000000)  
+    # A UI histogram needs a stream that exists and a query without LIMIT, so seed one row.
+    stream = f"dashboard_search_stream_{int(time.time())}"
+    end_time = int(time.time() * 1000000)
     start_time = end_time - (15 * 60 * 1000000)  # 15 minutes ago
+    ingest = session.post(f"{base_url}api/{ORG_ID}/{stream}/_json", json=[{"_timestamp": end_time, "msg": "x"}])
+    assert ingest.status_code == 200, f"Ingestion failed: {ingest.status_code} {ingest.text}"
 
     # Build the search stream URL with query parameters
     url = f"{base_url}api/{ORG_ID}/_search_stream"
@@ -77,25 +78,22 @@ def test_dashboard_search_stream_query(create_session, base_url):
         "is_ui_histogram": "true"
     }
 
-    # SQL query payload - using a generic query that works with any stream
-    # Note: This test will be skipped if no streams exist
     payload = {
         "query": {
-            "sql": 'SELECT * FROM "_default" LIMIT 1',
+            "sql": f'SELECT * FROM "{stream}"',
             "query_fn": None,
             "sql_mode": "full",
             "start_time": start_time,
-            "end_time": end_time,
+            "end_time": end_time + 1,
             "size": 1
         }
     }
 
     # Make POST request - note: NO stream=True for this test, we'll parse the SSE response
-    resp = session.post(url, params=params, json=payload)
-
-    # If stream not found, skip this test
-    if resp.status_code == 400 and "not found" in resp.text.lower():
-        pytest.skip("No data stream available for testing - skipping search stream query test")
+    try:
+        resp = session.post(url, params=params, json=payload)
+    finally:
+        session.delete(f"{base_url}api/{ORG_ID}/streams/{stream}", params={"type": "logs"})
 
     assert resp.status_code == 200, f"Search stream query failed: {resp.status_code} {resp.text}"
 

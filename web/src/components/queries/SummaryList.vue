@@ -16,39 +16,38 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <OTable
-    v-if="isMetaOrg"
     :frame="false"
-    data-test="running-queries-table"
+    data-test="running-queries-summary-table"
     :data="rows"
     :columns="columns"
     row-key="row_id"
-    :loading="loadingState"
+    :loading="loading"
     :forbidden="forbidden"
+    :error="error"
     pagination="client"
+    :page-size="50"
+    :page-size-options="[20, 50, 100]"
+    sorting="client"
     selection="multiple"
-    v-model:selected-ids="selectedIds"
-    @row-click="getAllUserQueries"
-    class="w-full"
+    :selected-ids="selectedIds"
     :show-global-filter="false"
     :default-columns="false"
-    show-index
     :enable-column-resize="true"
     :persist-columns="true"
-    table-id="settings-query-management-summary"
+    table-id="settings-query-management-users"
+    :row-actions="rowActions"
+    row-actions-more-data-test="running-queries-summary-row-more-actions"
+    expansion="multiple"
+    :expand-on-row-click="true"
+    v-model:expanded-ids="expandedIds"
+    @update:selected-ids="$emit('update:selectedIds', $event)"
+    @retry="$emit('retry')"
   >
     <template #toolbar>
-      <div class="flex min-w-0 flex-1 items-center">
-        <slot name="filters" />
-      </div>
+      <slot name="toolbar" />
     </template>
     <template #toolbar-trailing>
-      <ORefreshButton
-        layout="inline"
-        variant="outline"
-        :last-run-at="lastRefreshedAt"
-        data-test="summary-list-refresh-btn"
-        @click="$emit('refresh')"
-      />
+      <slot name="toolbar-trailing" />
     </template>
     <template #empty>
       <OEmptyState
@@ -59,29 +58,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @action="(id) => id === 'clear-filters' && $emit('clear:filters')"
       />
     </template>
-    <template #cell-actions="{ row }">
-      <OButton
-        variant="ghost-destructive"
-        size="icon-xs-sq"
-        :title="t('queries.cancelQuery')"
-        data-test="cancelQuery-btn"
-        @click.stop="confirmDeleteAction({ row })"
-        icon-left="close"
+    <template #cell-user_id="{ row }">
+      <OUserCell :value="row.user_id" :empty-label="t('queries.noUser')" />
+    </template>
+    <template #cell-waiting="{ row }">
+      <span :class="row.waiting ? '' : 'text-text-muted'">{{ row.waiting }}</span>
+    </template>
+    <template #cell-sources="{ row }">
+      <OTruncatedText>{{ sourceList(row.sources) }}</OTruncatedText>
+    </template>
+    <template #cell-longest="{ row }">
+      <RunningDuration
+        :seconds="row.oldest_started_at ? runningSeconds(row.oldest_started_at, now) : null"
       />
     </template>
-    <template #cell-user_id="{ row }">
-      <OUserCell :value="row.user_id" />
-    </template>
-    <!-- `search_type_label` is the machine value ("dashboards" / "ui" / "Others") kept
-         for sorting; only the rendered text is translated. -->
-    <template #cell-search_type_label="{ row }">
-      {{ searchTypeLabel(row.search_type_label) }}
-    </template>
-    <template #cell-duration="{ row }">
-      {{ durationFormatter(row.duration) }}
-    </template>
-    <template #cell-queryRange="{ row }">
-      {{ durationFormatter(row.queryRange) }}
+    <template #expansion="{ row }: { row: UserQueryGroup }">
+      <UserQueriesTable
+        :rows="row.queries"
+        :now="now"
+        @open="$emit('open', $event)"
+        @cancel="$emit('cancel:query', $event)"
+      />
     </template>
 
     <template #selection-actions>
@@ -89,193 +86,126 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="qm-multiple-cancel-query-btn"
         variant="outline-destructive"
         size="sm"
-        @click="handleMultiQueryCancel"
+        @click="$emit('cancel:selected')"
       >
-        {{ t("queries.cancelQuery") }}
+        {{ t("queries.cancelQueries") }}
       </OButton>
     </template>
   </OTable>
 </template>
 
-<script lang="ts">
-import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { ref, defineComponent, computed, type PropType } from "vue";
+<script setup lang="ts">
+import { ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OUserCell from "@/lib/core/Table/cells/OUserCell.vue";
-import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
-import OButton from "@/lib/core/Button/OButton.vue";
-import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
-import { durationFormatter } from "@/utils/zincutils";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import type { ForbiddenState } from "@/utils/featureGate";
+import RunningDuration from "./RunningDuration.vue";
+import UserQueriesTable from "./UserQueriesTable.vue";
+import {
+  runningSeconds,
+  type QuerySource,
+  type RunningQueryRow,
+  type UserQueryGroup,
+} from "./queryRows";
+import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
-export default defineComponent({
-  name: "RunningQueriesList",
-  components: { OEmptyState, OTable, OUserCell, OButton, ORefreshButton },
-  props: {
-    rows: {
-      type: Array,
-      required: true,
-    },
-    selectedRows: {
-      type: Array,
-      required: true,
-    },
-    forbidden: {
-      type: [Boolean, Array] as PropType<ForbiddenState>,
-      default: false,
-    },
-    filtered: {
-      type: Boolean,
-      default: false,
-    },
-    lastRefreshedAt: {
-      type: Number as PropType<number | null>,
-      default: null,
-    },
+defineProps<{
+  rows: UserQueryGroup[];
+  now: number;
+  selectedIds: string[];
+  loading?: boolean;
+  forbidden?: ForbiddenState;
+  error?: I18nText | null;
+  filtered?: boolean;
+}>();
+
+const emit = defineEmits<{
+  open: [row: RunningQueryRow];
+  cancel: [row: UserQueryGroup];
+  "cancel:query": [row: RunningQueryRow];
+  "cancel:selected": [];
+  "update:selectedIds": [ids: string[]];
+  "clear:filters": [];
+  retry: [];
+}>();
+
+const { t } = useI18nTyped();
+
+const sourceLabel = useQuerySourceLabel();
+const expandedIds = ref<string[]>([]);
+const sourceList = (sources: QuerySource[]) => sources.map(sourceLabel).join(", ");
+
+const columns: OTableColumnDef<UserQueryGroup>[] = [
+  {
+    id: "user_id",
+    header: t("queries.user"),
+    accessorKey: "user_id",
+    size: COL.email,
+    minSize: 160,
+    sortable: true,
+    resizable: true,
+    meta: { align: "left", flex: true },
   },
-  emits: [
-    "cancel:hideform",
-    "filter:queries",
-    "update:selectedRows",
-    "delete:queries",
-    "clear:filters",
-    "refresh",
-  ],
-  setup(props, { emit }) {
-    const { isMetaOrg } = useIsMetaOrg();
-    const { t } = useI18nTyped();
-    const loadingState = ref(false);
-
-    /**
-     * Display label for the Search Type column. Mirrors the map RunningQueriesList
-     * already uses; the row value stays the machine token so sorting is unaffected.
-     */
-    const searchTypeLabel = (value: string): I18nText => {
-      if (value === "dashboards") return t("queries.searchTypeDashboards");
-      if (value === "ui") return t("queries.searchTypeUi");
-      if (value === "Others") return t("queries.searchTypeOthers");
-      return raw(value ?? "");
-    };
-
-    const deleteDialog = ref({
-      show: false,
-      title: t("queries.deleteRunningQueryTitle"),
-      message: t("queries.deleteRunningQueryMessage"),
-      data: null as any,
-    });
-
-    const showListSchemaDialog = ref(false);
-
-    const pageSize = ref(20);
-    const pageSizeOptions = [5, 10, 20, 50, 100];
-
-    const columns = ref<OTableColumnDef[]>([
-      {
-        id: "user_id",
-        header: t("user.email"),
-        accessorKey: "user_id",
-        size: COL.email,
-        sortable: true,
-        hideable: true,
-        meta: { align: "left", autoWidth: true },
-      },
-      {
-        id: "search_type_label",
-        header: t("queries.searchType"),
-        accessorKey: "search_type_label",
-        size: 130,
-        sortable: true,
-        hideable: true,
-        meta: { align: "left" },
-      },
-      {
-        id: "numOfQueries",
-        header: t("queries.numOfQueries"),
-        accessorKey: "numOfQueries",
-        size: 170,
-        sortable: true,
-        hideable: true,
-        meta: { align: "right" },
-      },
-      {
-        id: "duration",
-        header: t("queries.totalDuration"),
-        accessorKey: "duration",
-        size: 190,
-        cell: " ",
-        sortable: true,
-        hideable: true,
-        meta: { align: "left" },
-      },
-      {
-        id: "queryRange",
-        header: t("queries.totalTimeRange"),
-        accessorKey: "queryRange",
-        size: 170,
-        cell: " ",
-        sortable: true,
-        hideable: true,
-        meta: { align: "left" },
-      },
-      {
-        id: "actions",
-        header: t("common.actions"),
-        isAction: true,
-        size: 100,
-        meta: { align: "center", actionCount: 1 },
-      },
-    ]);
-
-    const selectedIds = computed({
-      get: () => (props.selectedRows as any[]).map((row: any) => row.row_id),
-      set: (ids: string[]) => {
-        const rows = (props.rows as any[]).filter((row: any) => ids.includes(row.row_id));
-        emit("update:selectedRows", rows);
-      },
-    });
-
-    const selectedRow = computed(() => props.selectedRows);
-
-    const confirmDeleteAction = (props: any) => {
-      emit("delete:queries", props.row.queries || []);
-    };
-
-    const handleMultiQueryCancel = () => {
-      emit("delete:queries");
-    };
-
-    const getAllUserQueries = (row: any) => {
-      emit("filter:queries", row);
-    };
-
-    return {
-      t,
-      searchTypeLabel,
-      columns,
-      confirmDeleteAction,
-      deleteDialog,
-      pageSize,
-      pageSizeOptions,
-      showListSchemaDialog,
-      cancel: "cancel",
-      loadingState,
-      isMetaOrg,
-      selectedIds,
-      selectedRow,
-      handleMultiQueryCancel,
-      getAllUserQueries,
-      durationFormatter,
-    };
+  {
+    id: "count",
+    header: t("queries.queries"),
+    accessorKey: "count",
+    size: 110,
+    sortable: true,
+    hideable: true,
+    meta: { align: "right" },
   },
-});
+  {
+    id: "waiting",
+    header: t("queries.waiting"),
+    accessorKey: "waiting",
+    size: 110,
+    sortable: true,
+    hideable: true,
+    meta: { align: "right" },
+  },
+  {
+    id: "sources",
+    header: t("queries.sources"),
+    accessorFn: (row) => row.sources.join(","),
+    size: 220,
+    hideable: true,
+    meta: { align: "left" },
+  },
+  {
+    id: "longest",
+    header: t("queries.longestRunning"),
+    // Same order as Running for in the query list: longest run first, users with only waiting queries last.
+    accessorFn: (row) =>
+      row.oldest_started_at ? -row.oldest_started_at : Number.NEGATIVE_INFINITY,
+    size: 160,
+    sortable: true,
+    hideable: true,
+    meta: { align: "left" },
+  },
+  {
+    id: "actions",
+    header: raw(""),
+    isAction: true,
+    pinned: "right",
+    size: 90,
+  },
+];
+
+const rowActions: OTableRowAction<UserQueryGroup>[] = [
+  {
+    id: "cancel",
+    label: t("queries.cancelUserQueries"),
+    icon: "cancel",
+    tone: "destructive",
+    onSelect: (row) => emit("cancel", row),
+    dataTest: () => "cancelQuery-btn",
+  },
+];
 </script>
-
-<style scoped>
-/* keep(complex-state): :deep override of a child empty-state image's spacing */
-:deep(.no-data-image) {
-  margin-bottom: 0.5rem;
-}
-</style>

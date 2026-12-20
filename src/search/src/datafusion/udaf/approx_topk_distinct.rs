@@ -28,7 +28,7 @@ use datafusion::{
     error::Result,
     functions_aggregate::approx_distinct::ApproxDistinct,
     logical_expr::{
-        Accumulator, AggregateUDFImpl, ColumnarValue, Signature, TypeSignature, Volatility,
+        Accumulator, AggregateUDFImpl, ColumnarValue, Signature, Volatility,
         function::{AccumulatorArgs, StateFieldsArgs},
         utils::format_state_name,
     },
@@ -36,6 +36,8 @@ use datafusion::{
     scalar::ScalarValue,
 };
 use hashbrown::HashMap;
+
+use super::coerce_topk_args;
 
 const APPROX_TOPK_DISTINCT: &str = "approx_topk_distinct";
 // Bounds k/cap so pre-allocation can't request an allocation large enough to abort the process.
@@ -61,45 +63,7 @@ pub struct ApproxTopKDistinct(Signature);
 
 impl ApproxTopKDistinct {
     pub fn new() -> Self {
-        Self(Signature::one_of(
-            vec![
-                // top_field, value_field, k
-                TypeSignature::Exact(vec![DataType::Utf8, DataType::Utf8, DataType::Int64]),
-                TypeSignature::Exact(vec![DataType::LargeUtf8, DataType::Utf8, DataType::Int64]),
-                TypeSignature::Exact(vec![DataType::Utf8, DataType::LargeUtf8, DataType::Int64]),
-                TypeSignature::Exact(vec![
-                    DataType::LargeUtf8,
-                    DataType::LargeUtf8,
-                    DataType::Int64,
-                ]),
-                // top_field, value_field, k, cap
-                TypeSignature::Exact(vec![
-                    DataType::Utf8,
-                    DataType::Utf8,
-                    DataType::Int64,
-                    DataType::Int64,
-                ]),
-                TypeSignature::Exact(vec![
-                    DataType::LargeUtf8,
-                    DataType::Utf8,
-                    DataType::Int64,
-                    DataType::Int64,
-                ]),
-                TypeSignature::Exact(vec![
-                    DataType::Utf8,
-                    DataType::LargeUtf8,
-                    DataType::Int64,
-                    DataType::Int64,
-                ]),
-                TypeSignature::Exact(vec![
-                    DataType::LargeUtf8,
-                    DataType::LargeUtf8,
-                    DataType::Int64,
-                    DataType::Int64,
-                ]),
-            ],
-            Volatility::Immutable,
-        ))
+        Self(Signature::user_defined(Volatility::Immutable))
     }
 }
 
@@ -118,9 +82,13 @@ impl AggregateUDFImpl for ApproxTopKDistinct {
         &self.0
     }
 
+    fn coerce_types(&self, arg_types: &[DataType]) -> Result<Vec<DataType>> {
+        coerce_topk_args(APPROX_TOPK_DISTINCT, 2, arg_types)
+    }
+
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
         match &arg_types[0] {
-            DataType::Utf8 | DataType::LargeUtf8 => {
+            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
                 // Return array of structs: [{value: string, count: int64}]
                 Ok(DataType::List(Arc::new(Field::new(
                     "item",
@@ -173,9 +141,10 @@ impl AggregateUDFImpl for ApproxTopKDistinct {
         let value_field_data_type = args.exprs[1].data_type(args.schema)?;
 
         match (&top_field_data_type, &value_field_data_type) {
-            (DataType::Utf8 | DataType::LargeUtf8, DataType::Utf8 | DataType::LargeUtf8) => {
-                Ok(Box::new(ApproxTopKDistinctAccumulator::new(k, cap)))
-            }
+            (
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View,
+            ) => Ok(Box::new(ApproxTopKDistinctAccumulator::new(k, cap))),
             (other_top, other_value) => {
                 not_impl_err!(
                     "Support for 'APPROX_TOPK_DISTINCT' for data types {other_top:?}, {other_value:?} is not implemented"
@@ -392,6 +361,11 @@ impl ApproxTopKDistinctAccumulator {
                     .map(|v| v.unwrap_or_default().to_string())
                     .collect())
             }
+            DataType::Utf8View => Ok(values
+                .as_string_view()
+                .iter()
+                .map(|v| v.unwrap_or_default().to_string())
+                .collect()),
             other => {
                 internal_err!("APPROX_TOPK_DISTINCT received unexpected type {other:?}")
             }
@@ -595,7 +569,10 @@ impl Accumulator for ApproxTopKDistinctAccumulator {
 
 #[cfg(test)]
 mod tests {
-    use arrow::array::StringArray;
+    use arrow::{
+        array::{StringArray, StringViewArray},
+        util::pretty::pretty_format_batches,
+    };
     use datafusion::{
         datasource::MemTable, logical_expr::AggregateUDF, physical_expr::expressions::Literal,
         prelude::SessionContext,
@@ -742,5 +719,53 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].num_columns(), 1);
         assert_eq!(results[0].num_rows(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_approx_topk_distinct_reads_mixed_string_types_without_cast() {
+        let users = ["user1", "user1", "user1", "user2", "user3", "user3"];
+        let sessions = ["s1", "s2", "s1", "s3", "s4", "s4"];
+        let columns: [(ArrayRef, ArrayRef); 3] = [
+            (
+                Arc::new(StringViewArray::from(users.to_vec())),
+                Arc::new(StringViewArray::from(sessions.to_vec())),
+            ),
+            (
+                Arc::new(StringViewArray::from(users.to_vec())),
+                Arc::new(LargeStringArray::from(sessions.to_vec())),
+            ),
+            (
+                Arc::new(StringArray::from(users.to_vec())),
+                Arc::new(StringViewArray::from(sessions.to_vec())),
+            ),
+        ];
+
+        for (user_array, session_array) in columns {
+            let types = format!("{} / {}", user_array.data_type(), session_array.data_type());
+            let schema = Arc::new(Schema::new(vec![
+                Field::new("user_id", user_array.data_type().clone(), false),
+                Field::new("session_id", session_array.data_type().clone(), false),
+            ]));
+            let batch =
+                RecordBatch::try_new(Arc::clone(&schema), vec![user_array, session_array]).unwrap();
+            let ctx = SessionContext::new();
+            ctx.register_table(
+                "t",
+                Arc::new(MemTable::try_new(schema, vec![vec![batch]]).unwrap()),
+            )
+            .unwrap();
+            ctx.register_udaf(AggregateUDF::from(ApproxTopKDistinct::new()));
+
+            let sql = "SELECT approx_topk_distinct(user_id, session_id, 1) AS top FROM t";
+            let explain = ctx.sql(&format!("EXPLAIN {sql}")).await.unwrap();
+            let plan = pretty_format_batches(&explain.collect().await.unwrap())
+                .unwrap()
+                .to_string();
+            assert!(!plan.contains("CAST"), "{types}\n{plan}");
+
+            let results = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+            let out = pretty_format_batches(&results).unwrap().to_string();
+            assert!(out.contains("{value: user1, count: 2}"), "{types}\n{out}");
+        }
     }
 }

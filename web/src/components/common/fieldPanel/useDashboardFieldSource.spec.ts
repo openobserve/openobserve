@@ -898,6 +898,137 @@ describe("stream picker", () => {
     expect(fields().stream).toBe("error_logs");
   });
 
+  describe("join clause fields that read the panel's own stream (#17954)", () => {
+    const withJoin = () => {
+      query().joins = [
+        {
+          stream: "metric_stream",
+          streamAlias: "stream_0",
+          streamType: "metrics",
+          joinType: "left",
+          conditions: [
+            {
+              leftField: { streamAlias: "", field: "k8s_app_name" },
+              rightField: { streamAlias: "stream_0", field: "service" },
+              logicalOperator: "AND",
+              operation: "=",
+            },
+            {
+              leftField: { field: "host" },
+              rightField: { streamAlias: "stream_0", field: "host" },
+              logicalOperator: "AND",
+              operation: "=",
+            },
+          ],
+        },
+      ];
+      return () =>
+        (query().joins[0] as { conditions: Record<string, { field: string }>[] }).conditions.map(
+          (c) => [c.leftField.field, c.rightField.field],
+        );
+    };
+
+    it("clears them when another stream is picked", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.selectStreams(["error_logs"]);
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("clears them when the stream type changes", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.changeStreamType("traces");
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("clears the fields of a join that follows the panel's type when that type changes", () => {
+      withJoin();
+      const joins = query().joins as { conditions: Record<string, { field: string }>[] }[];
+      joins.push({
+        stream: "app_logs",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [
+          {
+            leftField: { streamAlias: "stream_0", field: "service" },
+            rightField: { streamAlias: "stream_1", field: "service" },
+          },
+        ],
+      } as never);
+      const source = mountSource()();
+
+      source.changeStreamType("traces");
+
+      const clauses = joins.map((join) =>
+        join.conditions.map((c) => [c.leftField.field, c.rightField.field]),
+      );
+      expect(clauses).toEqual([
+        [
+          ["", "service"],
+          ["", "host"],
+        ],
+        [["service", ""]],
+      ]);
+    });
+
+    it("drops the chart fields of a join that follows the panel's type when that type changes", () => {
+      withJoin();
+      (query().joins as unknown[]).push({
+        stream: "app_logs",
+        streamAlias: "stream_1",
+        joinType: "inner",
+        conditions: [],
+      });
+      const fieldArg = (field: string, streamAlias?: string) => ({
+        type: "field",
+        value: { field, streamAlias },
+      });
+      fields().y = [
+        { alias: "y_axis_1", functionName: "count", args: [fieldArg("value", "stream_1")] },
+        { alias: "y_axis_2", functionName: "avg", args: [fieldArg("value", "stream_0")] },
+        { alias: "y_axis_3", functionName: "count", args: [fieldArg("_timestamp")] },
+      ];
+      const source = mountSource()();
+
+      source.changeStreamType("traces");
+
+      expect((fields().y as { alias: string }[]).map((item) => item.alias)).toEqual([
+        "y_axis_2",
+        "y_axis_3",
+      ]);
+    });
+
+    it("clears them when the loaded list no longer holds the panel's stream", async () => {
+      const clauses = withJoin();
+      fields().stream = "deleted_logs";
+      mountSource("dashboard", true);
+      await flushPromises();
+
+      expect(fields().stream).toBe("app_logs");
+      expect(clauses()).toEqual([
+        ["", "service"],
+        ["", "host"],
+      ]);
+    });
+
+    it("keeps them when the same stream is picked again", () => {
+      const clauses = withJoin();
+      const source = mountSource()();
+      source.selectStreams(["app_logs"]);
+      expect(clauses()).toEqual([
+        ["k8s_app_name", "service"],
+        ["host", "host"],
+      ]);
+    });
+  });
+
   it("badges a metrics stream with its type initial", () => {
     fields().stream_type = "metrics";
     panel().meta.stream.streamResults = [
@@ -1269,6 +1400,22 @@ describe("values", () => {
     };
     openLevel();
     expect(sentSql()).toBe('SELECT * FROM "app_logs" WHERE (status = 200)');
+  });
+
+  it("asks a joined stream of another type for its values with that type (#9945)", () => {
+    query().joins = [{ stream: "cpu", streamAlias: "stream_0", streamType: "metrics" }];
+    withGroups(appGroup(), {
+      name: "cpu",
+      stream_alias: "stream_0",
+      schema: [{ name: "host", type: "Utf8" }],
+      settings: {},
+    });
+    const source = mountSource()();
+    source.openField(rowNamed(source, "host"));
+    expect(valuesMock.fetchFieldValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fields: ["host"], stream_name: "cpu", stream_type: "metrics" }),
+      expect.anything(),
+    );
   });
 
   it("ignores the builder filter once the query joins another stream", () => {
@@ -1855,6 +2002,50 @@ describe("values", () => {
       row._uid,
     );
     expect(source.valuesRequest(row)).toMatchObject(window);
+  });
+
+  it("reads a joined enrichment table's values around its documents (#9945)", () => {
+    const stats = { doc_time_min: 10_000_000_000, doc_time_max: 20_000_000_000 };
+    query().joins = [{ stream: "geo", streamAlias: "stream_0", streamType: "enrichment_tables" }];
+    withGroups(appGroup(), {
+      name: "geo",
+      stream_alias: "stream_0",
+      schema: [{ name: "country", type: "Utf8" }],
+      settings: {},
+      stats,
+    });
+    const source = mountSource()();
+    const row = rowNamed(source, "country");
+    source.openField(row);
+    const window = enrichmentValuesRange(stats);
+    expect(valuesMock.fetchFieldValues).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        stream_name: "geo",
+        stream_type: "enrichment_tables",
+        start_time: window.startTime,
+        end_time: window.endTime,
+      }),
+      row._uid,
+    );
+    expect(source.valuesRequest(row)).toMatchObject({
+      streamType: "enrichment_tables",
+      ...window,
+    });
+  });
+
+  it("describes a joined stream's values request with its own type (#9945)", () => {
+    query().joins = [{ stream: "cpu", streamAlias: "stream_0", streamType: "metrics" }];
+    withGroups(appGroup(), {
+      name: "cpu",
+      stream_alias: "stream_0",
+      schema: [{ name: "host", type: "Utf8" }],
+      settings: {},
+    });
+    const source = mountSource()();
+    expect(source.valuesRequest(rowNamed(source, "host"))).toMatchObject({
+      streamName: "cpu",
+      streamType: "metrics",
+    });
   });
 
   it("closes an open field whose row left the list", async () => {

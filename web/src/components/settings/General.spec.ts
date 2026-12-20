@@ -90,7 +90,6 @@ import configService from "@/services/config";
 import DOMPurify from "dompurify";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
-import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import { confirmLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { applyThemeColors } from "@/utils/theme";
@@ -366,6 +365,74 @@ describe("General", () => {
     });
   });
 
+  /// A6-R13, MP-15: the two lock-screen settings, only with on-call on, saved by the page's Save.
+  describe("Mobile app section", () => {
+    const section = (wrapper: any) =>
+      wrapper.find('[data-test="general-settings-mobile-app-section"]');
+    const withOnCall = (on: boolean | undefined, pushOn: boolean | undefined) => {
+      (mockStore.state.zoConfig as any).oncall_enabled = on;
+      (mockStore.state.zoConfig as any).oncall_push_on = pushOn;
+      onTestFinished(() => {
+        delete (mockStore.state.zoConfig as any).oncall_enabled;
+        delete (mockStore.state.zoConfig as any).oncall_push_on;
+      });
+    };
+
+    it("is hidden while on-call is off", () => {
+      withOnCall(false, true);
+      expect(section(createWrapper()).exists()).toBe(false);
+    });
+
+    /// The settings shape only what the app shows, so they wait until this deployment sends push.
+    it.each([false, undefined])("is hidden while oncall_push_on is %s", (pushOn) => {
+      withOnCall(true, pushOn);
+      expect(section(createWrapper()).exists()).toBe(false);
+    });
+
+    it("seeds the stored values and posts both fields with the page's save", async () => {
+      withOnCall(true, true);
+      mockStore.state.organizationData.organizationSettings = {
+        scrape_interval: 30,
+        oncall_lock_screen: "full",
+        oncall_require_unlock: false,
+      } as any;
+      const wrapper = createWrapper();
+      expect(section(wrapper).text()).toContain("Lock-screen content");
+      expect(section(wrapper).text()).toContain("Require unlock to acknowledge");
+      const form = wrapper.findComponent({ name: "OForm" }).vm.form;
+      expect(form.state.values.oncall_lock_screen).toBe("full");
+
+      form.setFieldValue("oncall_lock_screen", "title");
+      form.setFieldValue("oncall_require_unlock", true);
+      await nextTick();
+      expect((wrapper.vm as any).changeCount).toBe(2);
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(mockOrganizations.post_organization_settings).toHaveBeenCalledWith(
+        "test-org",
+        expect.objectContaining({ oncall_lock_screen: "title", oncall_require_unlock: true }),
+      );
+    });
+
+    it.each([
+      [false, true],
+      [true, false],
+    ])(
+      "posts neither field while the section is hidden (on-call %s, push %s)",
+      async (on, pushOn) => {
+        withOnCall(on, pushOn);
+        const wrapper = createWrapper();
+        await wrapper.findComponent({ name: "OForm" }).vm.form.handleSubmit();
+        await flushPromises();
+
+        const body = mockOrganizations.post_organization_settings.mock.calls[0][1];
+        expect(body).not.toHaveProperty("oncall_lock_screen");
+        expect(body).not.toHaveProperty("oncall_require_unlock");
+      },
+    );
+  });
+
   describe("Form submission (real OForm)", () => {
     it("should save organization settings successfully", async () => {
       const wrapper = createWrapper();
@@ -577,10 +644,8 @@ describe("General", () => {
     });
   });
 
-  // customBranding is self-hosted-only (cloudOffers: false): OSS sees the
-  // section locked-but-visible (disabled controls + lock), pure Cloud doesn't
-  // see it at all — same split as the other cloudOffers:false gates (e.g.
-  // cipherKeys in settings/index.vue).
+  // customBranding is self-hosted-only (cloudOffers: false): OSS and pure Cloud
+  // do not see the section at all, Enterprise gets the working controls.
   describe("Custom branding gating", () => {
     const originalIsEnterprise = config.isEnterprise;
     const originalIsCloud = config.isCloud;
@@ -590,38 +655,17 @@ describe("General", () => {
       config.isCloud = originalIsCloud;
     });
 
-    it("should keep the branding section visible but locked on OSS", () => {
+    it("should hide the branding section entirely on OSS", () => {
       mockStore.state.zoConfig.meta_org = "test-org";
       config.isEnterprise = "false";
       config.isCloud = "false";
       const wrapper = createWrapper();
 
-      expect(wrapper.find("#enterpriseFeature").exists()).toBe(true);
-      const lockedText = wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]');
-      expect(lockedText.exists()).toBe(true);
-      // Clickable (not disabled) — the wrapping row opens the upgrade dialog
-      // on click instead of the field being an inert disabled control.
-      expect(lockedText.find("input").attributes("disabled")).toBeUndefined();
-      expect(
-        wrapper.find('[data-test="setting_ent_custom_logo_img_file_upload_locked"]').exists(),
-      ).toBe(true);
-      expect(
-        wrapper.find('[data-test="setting_ent_custom_logo_dark_img_file_upload_locked"]').exists(),
-      ).toBe(true);
-      // The functional controls must not render alongside the locked ones.
+      expect(wrapper.find("#enterpriseFeature").exists()).toBe(false);
+      expect(wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]').exists()).toBe(
+        false,
+      );
       expect(wrapper.find('[data-test="settings_ent_logo_custom_text"]').exists()).toBe(false);
-    });
-
-    it("opens the upgrade dialog when a locked branding row is clicked", async () => {
-      mockStore.state.zoConfig.meta_org = "test-org";
-      config.isEnterprise = "false";
-      config.isCloud = "false";
-      const wrapper = createWrapper();
-
-      const { isOpen, close } = useEnterpriseUpgradeDialog();
-      close();
-      await wrapper.find('[data-test="settings_ent_logo_custom_text_locked"]').trigger("click");
-      expect(isOpen.value).toBe(true);
     });
 
     it("should hide the branding section entirely on a pure Cloud build", () => {

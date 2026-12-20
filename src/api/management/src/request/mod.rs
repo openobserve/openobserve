@@ -62,6 +62,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod license;
 pub mod metrics_usage;
+pub mod mobile;
 pub mod model_pricing;
 pub mod oncall;
 pub mod organization;
@@ -141,7 +142,7 @@ pub struct OutboundTarget {
 impl OutboundTarget {
     pub fn new(url: &str, outcome: OutboundOutcome) -> Self {
         Self {
-            origin: url_origin_or_redacted(url),
+            origin: config::utils::audit_redact::url_origin_or_redacted(url),
             outcome,
         }
     }
@@ -185,7 +186,6 @@ pub(super) enum LoginFailure {
     InvalidCredentials,
     AccountLocked,
     InvalidLoginLink,
-    LoginLinkExpired,
     InvalidLoginState,
     LoginStateStoreFailed,
     TokenExchangeFailed,
@@ -209,7 +209,6 @@ impl LoginFailure {
             Self::InvalidCredentials => "invalid_credentials",
             Self::AccountLocked => "account_locked",
             Self::InvalidLoginLink => "invalid_login_link",
-            Self::LoginLinkExpired => "login_link_expired",
             Self::InvalidLoginState => "invalid_login_state",
             Self::LoginStateStoreFailed => "login_state_store_failed",
             Self::TokenExchangeFailed => "token_exchange_failed",
@@ -233,16 +232,6 @@ impl LoginFailure {
             Self::SsoIdentityRefused(refusal) => refusal.named_page(),
             _ => None,
         }
-    }
-}
-
-/// The origin, or `[REDACTED]` when the URL does not parse or its host carries the key.
-pub fn url_origin_or_redacted(raw: &str) -> String {
-    let origin = config::utils::str::url_origin(raw);
-    if origin.is_empty() {
-        "[REDACTED]".to_string()
-    } else {
-        origin
     }
 }
 

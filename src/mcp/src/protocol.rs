@@ -40,6 +40,7 @@ use super::{
 /// Answer given to tool calls when the MCP tool registry was never built.
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
+const RUN_SCOPE_REFUSAL: &str = "This tool is not available to AutoResolve.";
 const ROLE_READ_REFUSAL: &str = "This tool changes data, and your role can only read through MCP.";
 const GRANT_READ_REFUSAL: &str = "This connection is read-only. To make changes, reconnect the app and choose What your role allows, or ask an admin of your organization if you can't choose it.";
 
@@ -356,7 +357,7 @@ fn refuse_change(
     access: ToolAccess,
     metadata: &rmcp_openapi::ToolMetadata,
 ) -> Result<(), RpcError> {
-    if access == ToolAccess::ReadOnly && !is_read_only(metadata) {
+    if matches!(access, ToolAccess::ReadOnly(_)) && !is_read_only(metadata) {
         return Err(RpcError {
             code: MCPErrorCode::InvalidRequest,
             message: READ_ONLY_REFUSAL.to_string(),
@@ -408,17 +409,19 @@ fn visible(access: ToolAccess, tools: impl IntoIterator<Item = MCPTool>) -> Vec<
         .collect()
 }
 
-/// A person whose role or connection only reads is told which one refuses a write tool.
+/// A caller is told what refuses the tool: a run's scope, or a person's read-only role or
+/// connection.
 fn callable(access: ToolAccess, tool_name: &str) -> Result<rmcp_openapi::ToolMetadata, RpcError> {
     let metadata = get_tool_metadata(tool_name)
         .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {tool_name}")))?;
     if access.allows(tool_name) {
         return Ok(metadata);
     }
-    let message = if access == ToolAccess::GrantReadOnly {
-        GRANT_READ_REFUSAL
-    } else {
-        ROLE_READ_REFUSAL
+    let message = match access {
+        ToolAccess::ReadOnly(_) if is_read_only(&metadata) => RUN_SCOPE_REFUSAL,
+        ToolAccess::ReadOnly(_) => READ_ONLY_REFUSAL,
+        ToolAccess::GrantReadOnly => GRANT_READ_REFUSAL,
+        _ => ROLE_READ_REFUSAL,
     };
     Err(RpcError {
         code: MCPErrorCode::InvalidRequest,
@@ -651,13 +654,15 @@ fn structured_content(content_text: &str) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-/// A clone of `client` carrying the caller's own credential and this call's loopback marker.
+/// A clone of `client` carrying the caller's own credential, this call's loopback marker and
+/// the assistant session the call is for.
 fn signed_client(
     client: &rmcp_openapi::HttpClient,
     auth_token: Option<&str>,
     org_id: &str,
     metadata: &rmcp_openapi::ToolMetadata,
     arguments: &Value,
+    origin: Option<&Origin>,
 ) -> rmcp_openapi::HttpClient {
     use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 
@@ -673,6 +678,13 @@ fn signed_client(
         .and_then(|marker| HeaderValue::from_str(&marker).ok());
     match marker {
         Some(mut value) => {
+            let session = origin
+                .and_then(|origin| value.to_str().ok().map(|m| (m, &origin.session_id)))
+                .map(|(marker, session)| mcp_marker::sign_session(marker, session))
+                .and_then(|session| HeaderValue::from_str(&session).ok());
+            if let Some(session) = session {
+                headers.insert(mcp_marker::SESSION_HEADER, session);
+            }
             value.set_sensitive(true);
             headers.insert(mcp_marker::HEADER, value);
         }
@@ -815,7 +827,7 @@ async fn execute_tool(
     };
 
     // Signed only now, so the ledger pre-read does not age the marker toward its 30 s window.
-    let client = signed_client(client, auth_token, org_id, metadata, &arguments);
+    let client = signed_client(client, auth_token, org_id, metadata, &arguments, origin);
     let http_response = match client.execute_tool_call(metadata, &arguments).await {
         Ok(response) => response,
         Err(ToolCallError::Validation(e)) => {
@@ -1061,7 +1073,13 @@ mod tests {
         let mut arguments = json!({"org_id": "acme", "dashboard_id": dashboard_id});
         encode_path_parameters(&metadata, &mut arguments).unwrap();
         let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
-        signed_client(&client, None, "acme", &metadata, &arguments)
+        let origin = Origin {
+            user_email: "u@example.com".to_string(),
+            session_id: "0b6c2c1e-8f5a-4f4e-9a57-3d1f0c2b9e11".to_string(),
+            turn_id: None,
+            approval: None,
+        };
+        signed_client(&client, None, "acme", &metadata, &arguments, Some(&origin))
             .execute_tool_call(&metadata, &arguments)
             .await
             .unwrap();
@@ -1079,6 +1097,15 @@ mod tests {
             mcp_marker::verify(markers[0], "acme", "GET", routed, "", now).as_deref(),
             Some("GetDashboard"),
             "{request_line}"
+        );
+        let session = head
+            .lines()
+            .find_map(|line| line.strip_prefix("x-o2-mcp-session: "))
+            .and_then(|session| mcp_marker::verify_session(session, markers[0]));
+        assert_eq!(
+            session.as_deref(),
+            Some(origin.session_id.as_str()),
+            "{head}"
         );
         request_line
     }
@@ -1914,9 +1941,9 @@ mod tests {
         let change = operation("CreateDashboard", "POST", "/api/{org_id}/dashboards");
         let list = operation("StreamList", "GET", "/api/{org_id}/streams");
         let cases = [
-            ("run token, change", ReadOnly, &change, false),
-            ("run token, GET read", ReadOnly, &list, true),
-            ("run token, search", ReadOnly, &search, true),
+            ("run token, change", ReadOnly(|_, _| true), &change, false),
+            ("run token, GET read", ReadOnly(|_, _| true), &list, true),
+            ("run token, search", ReadOnly(|_, _| true), &search, true),
             ("person, change", Any, &change, true),
         ];
         for (case, access, tool, runs) in cases {

@@ -49,10 +49,7 @@ import useStreams from "@/composables/useStreams";
 import { gt } from "@/types/i18n";
 import { getEnrichmentTableRange } from "@/utils/dashboard/streamLifetime";
 
-import {
-  isSkippedByPanelRefresh,
-  settlePanelRefresh,
-} from "@/utils/dashboard/convertCustomChartData";
+import { isSkippedByPanelRefresh, settlePanelRefresh } from "@/utils/dashboard/customChartRun";
 import { usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { usePanelSearchHandlers } from "./usePanelSearchHandlers";
 import { DASHBOARD_FRESH_PANEL_TIME } from "./dashboardFreshPanelTime";
@@ -593,8 +590,7 @@ export const usePanelDataLoader = (
       if (panelSchema.value.queryType == "promql") {
         await executePromQL(startISOTimestamp, endISOTimestamp, runController);
       } else if (panelSchema.value.queries.length > 1) {
-        const pageType = panelSchema.value.queries[0]?.fields?.stream_type;
-        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController, pageType);
+        await executeMultiSQL(startISOTimestamp, endISOTimestamp, runController);
       } else {
         await executeSQL(startISOTimestamp, endISOTimestamp, runController);
       }

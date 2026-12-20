@@ -22,8 +22,8 @@ import createRouter from "./router";
 import i18n, {
   applyDocumentLocale,
   getLocale,
-  loadLazyLocaleBlocks,
   loadLocaleMessages,
+  warmLocaleSections,
 } from "./locales";
 import "./styles/tailwind.css";
 import "./styles/rtl.css";
@@ -43,6 +43,7 @@ import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
 import { captureInviteProof } from "@/utils/inviteProof";
+import { loadAICardContent } from "@/components/ingestion/ai/content";
 
 installFetchLicenseReceiver();
 // Before the router, whose sign-in redirect saves the current URL.
@@ -274,12 +275,17 @@ window.addEventListener("vite:preloadError", async (event) => {
   }
 });
 
-// Load the active locale and the lazy en-US blocks before the first render; a failed
-// chunk falls back to the bundled en-us messages (no console noise) and the app still mounts.
-Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
+// Load the active locale before the first render; a failed chunk falls back to the
+// bundled en-us messages (no console noise) and the app still mounts.
+Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
+  warmLocaleSections();
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
-  const startReo = () => void reoInit();
+  const startReo = () => {
+    void reoInit();
+    // Folder pickers and detections share the card logos and js-yaml; fetch them now, not on the first click.
+    loadAICardContent().catch(() => {});
+  };
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();
   else if (typeof requestIdleCallback !== "undefined")
     requestIdleCallback(startReo, { timeout: 5000 });

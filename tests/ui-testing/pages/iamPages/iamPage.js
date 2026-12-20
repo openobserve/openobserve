@@ -64,6 +64,8 @@ export class IamPage {
         // Confirmation dialog (delete + refresh share the same ODialog primary / secondary buttons)
         this.confirmOkButton = page.locator('[data-test="o-dialog-primary-btn"]');
         this.confirmCancelButton = page.locator('[data-test="o-dialog-secondary-btn"]');
+        this.deleteDialogOkButton = page.locator('[data-test="service-accounts-list-delete-dialog"] [data-test="o-dialog-primary-btn"]');
+        this.deleteDialogCancelButton = page.locator('[data-test="service-accounts-list-delete-dialog"] [data-test="o-dialog-secondary-btn"]');
 
         // System SRE Agent row markers (used for SRE Agent System Account Protection test)
         this.systemAccountLabel = page.locator('[data-test="service-accounts-system-account-label"]');
@@ -115,6 +117,13 @@ export class IamPage {
         this.systemRowUpdateButton = this.systemAccountRow.locator('[data-test="service-accounts-edit"]');
         this.systemRowSelectCell = this.systemAccountRow.locator('td[data-test="o2-table-select-cell"]');
         this.systemRowCheckbox = this.systemRowSelectCell.locator('button[role="checkbox"]');
+    }
+
+    // The unauthenticated /config is what the store's zoConfig.build_type is loaded from.
+    async detectBuildType() {
+        const base = (process.env.ZO_BASE_URL || 'http://localhost:5080').replace(/\/+$/, '');
+        const response = await this.page.request.get(`${base}/config`);
+        return (await response.json()).build_type;
     }
 
     async gotoIamPage() {
@@ -380,6 +389,57 @@ export class IamPage {
 
 
 
+    async openServiceAccountRow(emailName) {
+        await this.gotoIamPage();
+        await this.iamPageServiceAccountsTab();
+        await this.searchServiceAccount(emailName);
+        await this.verifyServiceAccountInList(emailName);
+    }
+
+    async confirmDeleteServiceAccount(emailName) {
+        const deleteResp = this.page.waitForResponse(
+            (r) => r.request().method() === 'DELETE' && r.url().includes(`/service_accounts/${emailName}`)
+        );
+        await this.deleteDialogOkButton.click();
+        return (await deleteResp).status();
+    }
+
+    async cancelDeleteServiceAccount() {
+        await expect(this.deleteDialogOkButton).toBeVisible();
+        await this.deleteDialogCancelButton.click();
+        await expect(this.deleteDialogOkButton).toBeHidden();
+    }
+
+    trackDeleteRequests(emailName) {
+        const tracker = { count: 0 };
+        const onRequest = (r) => {
+            if (r.method() === 'DELETE' && r.url().includes(`/service_accounts/${emailName}`)) tracker.count++;
+        };
+        this.page.on('request', onRequest);
+        tracker.dispose = () => this.page.off('request', onRequest);
+        return tracker;
+    }
+
+    async failDeleteRequests(emailName, message) {
+        const tracker = { count: 0 };
+        await this.page.route(`**/service_accounts/${emailName}`, (route) => {
+            if (route.request().method() !== 'DELETE') return route.continue();
+            tracker.count++;
+            return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ message }) });
+        });
+        return tracker;
+    }
+
+    async expectToast(variant, text) {
+        await expect(
+            this.page.locator(`[data-test-variant="${variant}"] [data-test="o-toast-message"]`).filter({ hasText: text })
+        ).toBeVisible({ timeout: 15000 });
+    }
+
+    async expectNoToast(text) {
+        await expect(this.toastMessages.filter({ hasText: text })).toHaveCount(0);
+    }
+
     async requestServiceAccountCancel() {
         // Wait for the cancel confirmation button to be visible and click it
         await this.confirmCancelButton.waitFor({ state: 'visible', timeout: 10000 });
@@ -518,7 +578,7 @@ export class IamPage {
      * Returns true when the SRE Agent system-account row is present in the
      * service accounts table. The SRE Agent row is identified by the
      * static `service-accounts-system-account-label` data-test (added on the
-     * "AI SRE Agent" label inside the email cell when row.is_system is true).
+     * system-account label inside the email cell when row.is_system is true).
      */
     async sreAgentSystemAccountExists() {
         return (await this.systemAccountLabel.count()) > 0;

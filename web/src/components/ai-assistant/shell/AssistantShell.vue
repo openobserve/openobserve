@@ -360,7 +360,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :sid="activeSid"
             :opening="opening"
             @select-starter="onStarter"
-            @open-chat="onOpenChat"
           >
             <template v-if="packsOffered" #before-starters>
               <StarterPackCatalogGate :org="org">
@@ -570,12 +569,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </AssistantComposer>
           </slot>
-          <AssistantNewChatBelow
-            v-if="belowShown"
-            class="px-3 pt-5"
-            @ask="onAskStarter"
-            @open-chat="(sid) => onOpenChat({ sid })"
-          />
+          <AssistantNewChatBelow v-if="belowShown" class="px-3 pt-5" @ask="onAskStarter" />
         </div>
       </div>
       <AssistantWalkthroughPane
@@ -962,7 +956,9 @@ const chromeClasses = computed(() => {
         ? "bg-surface-tint-accent [&_[data-test=assistant-thread-title]]:text-text-heading"
         : "bg-surface-panel [&_[data-test=assistant-thread-title]]:text-text-secondary",
     ];
-  return [base, props.sheet ? "h-11" : "h-10 max-md:h-11"];
+  if (props.sheet) return [base, "h-11"];
+  if (props.placement === "sidebar") return [base, "h-toolbar-row"];
+  return [base, "h-10 max-md:h-11"];
 });
 const readingWidth = computed(() =>
   props.placement === "full" ? "mx-auto w-full max-w-180" : undefined,
@@ -1846,14 +1842,6 @@ function openAutoresolveRun(runId: string | null): void {
 
 function onAskStarter(prompt: string): void {
   void composer.value?.sendPrompt(prompt);
-}
-
-// A deleted chat shows its own state; any other failure says so instead of doing nothing.
-function onOpenChat(target: { sid: Sid } | { chatId: number }): void {
-  void openChat(target).catch((err: { code?: string } | null) => {
-    if (err?.code === "deleted_elsewhere") return;
-    void toast({ variant: "error", message: t("assistant.history.openFailed") });
-  });
 }
 
 function openChat(target: { sid: Sid } | { chatId: number }): Promise<Sid> {

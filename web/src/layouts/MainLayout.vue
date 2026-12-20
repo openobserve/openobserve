@@ -91,6 +91,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="!menuReady"
         :mini-mode="miniMode"
         @menu-hover="handleMenuHover"
+        @focusin="prefetchMenuTarget"
+        @pointerdown="prefetchMenuTarget"
       />
 
       <!-- Not seamless: the scrim gives tap-outside-to-close a target. -->
@@ -133,6 +135,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :flat="store.state.solutionMode === 'security'"
             :visible="true"
             @menu-hover="handleMenuHover"
+            @focusin="prefetchMenuTarget"
+            @pointerdown="prefetchMenuTarget"
           />
         </div>
       </ODrawer>
@@ -166,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @open="firstDataNotice.open"
                 @dismiss="firstDataNotice.dismiss"
               />
-              <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
+              <!-- Enter-only fade, skipped on a return. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
                 <router-view v-else v-slot="{ Component }">
@@ -182,21 +186,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </router-view>
               </FeatureLockBoundary>
             </div>
+            <!-- Same box and skeleton as a loading page, so the hand-off to the page frame does not jump. -->
             <div
               v-else
               data-test="main-content-pending"
-              class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
-              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
-              <OSkeleton class="h-8 w-full" aria-hidden="true" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
+              <OPageLayout class="h-full">
+                <template #title>
+                  <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+                </template>
+                <div class="flex flex-col gap-3">
+                  <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+                  <OSkeleton class="h-8 w-full" aria-hidden="true" />
+                  <OSkeleton v-for="n in 6" :key="n" class="h-9 w-full" aria-hidden="true" />
+                </div>
+              </OPageLayout>
             </div>
           </div>
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode">
+        <template v-if="!store.state.kioskMode && !focusMode && assistantReady">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
@@ -212,6 +223,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
+    <SupportSessionEndedDialog v-if="config.isEnterprise === 'true'" />
     <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
     <CommunitySlackInvite v-if="!focusMode" />
     <PredefinedThemes />
@@ -221,7 +233,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :links="navLinks"
       :flat="store.state.solutionMode === 'security'"
     />
-    <VersionCompareDrawerHost />
+    <VersionCompareDrawerHost v-if="versionCompareMounted" />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -292,7 +304,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
-import { askOrigin } from "@/composables/assistant/pure";
+import { askOrigin, runtimeHandle } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -318,7 +330,6 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -336,16 +347,19 @@ import {
   useFirstDataNotice,
   type OrgStreamList,
 } from "@/composables/firstEvent/useFirstDataNotice";
-import { openobserveRum } from "@openobserve/browser-rum";
 import { initBrowserRum } from "@/utils/rum/initBrowserRum";
+import { callRum } from "@/utils/rum/rumSdk";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue";
 import WebinarBanner from "@/components/WebinarBanner.vue";
 import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
+import SupportSessionEndedDialog from "@/components/supportSession/SupportSessionEndedDialog.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
+import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -387,6 +401,7 @@ export default defineComponent({
     WebinarBanner,
     AnnouncementBanner,
     PasswordExpiryBanner,
+    SupportSessionEndedDialog,
     LicenseSearchBanner,
     LicenseExpiryBanner,
     "keep-alive": KeepAlive,
@@ -406,6 +421,7 @@ export default defineComponent({
     SampleDataProgressDock,
     ODrawer,
     OButton,
+    OPageLayout,
     OSkeleton,
     FirstDataNotice,
     EditorDraftSignOutDialog,
@@ -697,6 +713,34 @@ export default defineComponent({
 
     // The URL decides the mode, so a shared /security link or a /logs jump shows the matching nav.
     const route = useRoute();
+
+    // The side panel's large code loads once the browser is idle, or at once when a link or a click opens the panel.
+    const assistantReady = ref(false);
+    const assistantRuntime = runtimeHandle();
+    watch(
+      () => !!route.query.assistant || !!assistantRuntime.value?.store.anyContainerVisible(),
+      (open) => {
+        if (open) assistantReady.value = true;
+      },
+      { immediate: true },
+    );
+    onMounted(() => {
+      const load = () => (assistantReady.value = true);
+      if (typeof window.requestIdleCallback === "function")
+        window.requestIdleCallback(load, { timeout: 3000 });
+      else setTimeout(load, 1500);
+    });
+
+    // The compare drawer opens from the URL, so its host loads the first time a link asks for it.
+    const versionCompareMounted = ref(false);
+    watch(
+      () => route.query.cmp,
+      (cmp) => {
+        if (cmp) versionCompareMounted.value = true;
+      },
+      { immediate: true },
+    );
+
     const securityGated = ref(false);
     // Not reactive: only the org watcher reads it, to skip a list that did not change.
     const orgListSnapshot = markRaw({ value: "" });
@@ -1000,13 +1044,15 @@ export default defineComponent({
       ],
       ([identifier, name, subscriptionType, createdAt, rumEnabled]) => {
         if (!identifier || !rumEnabled) return;
-        openobserveRum.setAccount({
-          id: identifier,
-          name,
-          subscription_type: subscriptionType,
-          // Unix microseconds, the same unit as _timestamp.
-          created_at: createdAt || undefined,
-        });
+        callRum((rum) =>
+          rum.setAccount({
+            id: identifier,
+            name,
+            subscription_type: subscriptionType,
+            // Unix microseconds, the same unit as _timestamp.
+            created_at: createdAt || undefined,
+          }),
+        );
       },
       { immediate: true },
     );
@@ -1043,12 +1089,8 @@ export default defineComponent({
       linksList.value.splice(at, 0, { ...item, licenseLocked: state === "locked" });
     };
 
-    // Shows the entry — locked, if this edition doesn't unlock `featureKey` —
-    // whenever `enabledByRuntimeFlag` is true OR the edition flat-out doesn't
-    // unlock it (so the locked entry stays discoverable rather than only
-    // appearing once an admin has also flipped the runtime flag on). Hides it
-    // only when the edition allows the feature but the runtime flag is off —
-    // that's a deployment choice, not something to upsell.
+    // Shown when the runtime flag is on or the edition offers it locked; hidden
+    // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
       featureKey: "incidents" | "workflows",
@@ -1064,7 +1106,8 @@ export default defineComponent({
       // The real page renders locked, so a license lock keeps the entry navigable.
       const licenseLocked = license === "locked";
       const lockedMessage = access.message;
-      const shouldShow = license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
+      const shouldShow =
+        access.visible && license !== "hidden" && (enabledByRuntimeFlag || locked || licenseLocked);
 
       if (!shouldShow) {
         if (existingIndex !== -1) linksList.value.splice(existingIndex, 1);
@@ -1660,6 +1703,9 @@ export default defineComponent({
             defaultSettings.ai_rca_thread_tool_output,
           data_retention: orgSettings?.data?.data?.data_retention,
           resolved_data_retention: orgSettings?.data?.resolved_data_retention,
+          // Left unset when absent: General's mobile-app section owns the defaults.
+          oncall_lock_screen: orgSettings?.data?.data?.oncall_lock_screen,
+          oncall_require_unlock: orgSettings?.data?.data?.oncall_require_unlock,
         });
 
         if (
@@ -1742,7 +1788,7 @@ export default defineComponent({
             linksList.value = layoutMixin.leftNavigationLinks(linksList, t);
           }
 
-          // Before setConfig, so watchers that react to rum.enabled find the SDK running.
+          // Before setConfig, so watchers that react to rum.enabled find the SDK started or loading.
           initBrowserRum(res.data.rum, store.state.API_ENDPOINT);
           store.dispatch("setConfig", res.data);
           fullConfigOrg = orgIdentifier;
@@ -1800,14 +1846,16 @@ export default defineComponent({
       if (store.state.zoConfig?.rum?.enabled == true) {
         const userInfo = store.state.userInfo;
         // Set user information first
-        openobserveRum.setUser({
-          id: userInfo.email,
-          name: userInfo.given_name + " " + userInfo.family_name,
-          email: userInfo.email,
+        callRum((rum) => {
+          rum.setUser({
+            id: userInfo.email,
+            name: userInfo.given_name + " " + userInfo.family_name,
+            email: userInfo.email,
+          });
+          // Start session replay recording after user is identified
+          // This handles cases where user refreshes the page or accesses app directly
+          rum.startSessionReplayRecording({ force: true });
         });
-        // Start session replay recording after user is identified
-        // This handles cases where user refreshes the page or accesses app directly
-        openobserveRum.startSessionReplayRecording({ force: true });
       }
     };
 
@@ -1860,6 +1908,13 @@ export default defineComponent({
       prefetchRoute(routePath);
     };
 
+    // Keyboard focus and the press itself start the download too, ahead of the click.
+    const prefetchMenuTarget = (event: Event) => {
+      const href = (event.target as Element | null)?.closest?.("a[href]")?.getAttribute("href");
+      const base = router.options.history.base;
+      if (href) prefetchRoute(href.startsWith(base) ? href.slice(base.length) || "/" : href);
+    };
+
     // Sync the user-clicked org with the selected org
     watch(
       selectedOrg,
@@ -1896,6 +1951,8 @@ export default defineComponent({
 
     useShortcuts([{ id: "timeRangeOpen", handler: openPrimaryTimeRangePicker }]);
     return {
+      assistantReady,
+      versionCompareMounted,
       commandPaletteOpen,
       signOutDraftsOpen,
       signOutDraftCount,
@@ -1957,6 +2014,7 @@ export default defineComponent({
       openShortcutsList,
       isPredefinedThemesOpen,
       handleMenuHover,
+      prefetchMenuTarget,
     };
   },
   computed: {

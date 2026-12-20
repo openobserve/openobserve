@@ -760,6 +760,7 @@ version = "0.47.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "07d6f157065c3461096d51aacde0c326fa49f3f6e0199e204c566842cdaa5299"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
  "bytes",
  "futures-util",
@@ -770,7 +771,6 @@ dependencies = [
  "portable-atomic",
  "rand 0.8.7",
  "regex",
- "ring",
  "rustls-native-certs",
  "rustls-pki-types",
  "rustls-webpki",
@@ -2534,6 +2534,7 @@ dependencies = [
  "o2_dex",
  "o2_enterprise",
  "o2_openfga",
+ "openobserve-tls",
  "opentelemetry",
  "opentelemetry-proto",
  "parking_lot 0.12.5",
@@ -2689,6 +2690,7 @@ dependencies = [
  "rand 0.10.4",
  "regex",
  "reqwest 0.13.4",
+ "rustls",
  "ryu",
  "sea-orm",
  "serde",
@@ -4598,6 +4600,7 @@ dependencies = [
  "rayon",
  "reqwest 0.13.4",
  "schema",
+ "search",
  "search_service",
  "serde",
  "serde_json",
@@ -5956,6 +5959,10 @@ dependencies = [
  "async-nats",
  "async-recursion",
  "async-trait",
+ "aws-config",
+ "aws-credential-types",
+ "aws-sdk-sts",
+ "aws-smithy-types",
  "base64 0.22.1",
  "bytes",
  "chrono",
@@ -5970,9 +5977,12 @@ dependencies = [
  "hex",
  "hmac 0.12.1",
  "http 1.5.0",
+ "http-body-util",
  "itertools 0.14.0",
+ "jsonwebtoken",
  "log",
  "object_store",
+ "openobserve-tls",
  "opentelemetry",
  "parking_lot 0.12.5",
  "parquet",
@@ -7931,6 +7941,7 @@ dependencies = [
  "openobserve-jobs",
  "openobserve-mcp",
  "openobserve-node",
+ "openobserve-tls",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry-proto",
@@ -7995,6 +8006,7 @@ dependencies = [
  "utoipa-swagger-ui",
  "wal",
  "web",
+ "webpki-root-certs",
  "webpki-roots 1.0.11",
  "zip 9.1.3",
  "zstd 0.13.3",
@@ -8127,6 +8139,7 @@ dependencies = [
  "rcgen",
  "regex",
  "reqwest 0.13.4",
+ "rustix 1.1.4",
  "sea-orm",
  "search",
  "search_service",
@@ -8225,6 +8238,7 @@ dependencies = [
  "openobserve-sourcemaps",
  "openobserve-synthetics",
  "opentelemetry",
+ "promql-parser",
  "promql-service",
  "proto",
  "regex",
@@ -8560,8 +8574,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
- "aws-config",
- "aws-credential-types",
  "bytes",
  "chrono",
  "config",
@@ -8632,9 +8644,13 @@ dependencies = [
  "config",
  "itertools 0.14.0",
  "log",
+ "rcgen",
  "reqwest 0.13.4",
  "rustls",
  "rustls-native-certs",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
  "webpki-roots 1.0.11",
 ]
 
@@ -10846,9 +10862,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc9de9fc1c7cb74c76c770e9ae5454c050aead66420ad59cdad7544e1a5d85fc"
+checksum = "52c77b02e0e17f68e7a63d7206fa669037afb117e96e4ad1684362167b57271a"
 dependencies = [
  "rust-embed-for-web-impl",
  "rust-embed-for-web-utils",
@@ -10857,9 +10873,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-impl"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8527f04d3f734ff9ebab526fcc3e03d61d66386975b2cf898d6b2a221f7dee29"
+checksum = "804cb53a09b20ac25be1ea14d7ae1f5647ad868b789f0349ac7be57a0f3c58dd"
 dependencies = [
  "brotli 8.0.4",
  "flate2",
@@ -10874,9 +10890,9 @@ dependencies = [
 
 [[package]]
 name = "rust-embed-for-web-utils"
-version = "11.4.1"
+version = "11.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d05939009fc97b73cd5ccee07f5af565b2e3f676a60de30fe8c29419dd33b2c2"
+checksum = "b4c6bd59bd773394a56a20cdb9f6ab2ace8eb0c0138928738b039dc09ce65736"
 dependencies = [
  "base85rs",
  "chrono",
@@ -11131,6 +11147,7 @@ dependencies = [
  "anyhow",
  "arrow-schema",
  "async-trait",
+ "audit",
  "common",
  "config",
  "dashmap",
@@ -11455,6 +11472,7 @@ dependencies = [
  "rand 0.10.4",
  "rayon",
  "search",
+ "serde",
  "serde_json",
  "sqlparser",
  "tokio",
@@ -12342,6 +12360,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arrow-schema",
+ "audit",
  "axum",
  "chrono",
  "common",
@@ -13120,6 +13139,7 @@ version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f591660438b3038dd04d16c938271c79e7e06260ad2ea2885a4861bfb238605d"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.22.1",
  "bytes",
  "futures-core",
@@ -13127,7 +13147,6 @@ dependencies = [
  "http 1.5.0",
  "httparse",
  "rand 0.8.7",
- "ring",
  "rustls-pki-types",
  "tokio",
  "tokio-rustls",

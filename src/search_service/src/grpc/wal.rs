@@ -52,10 +52,9 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::{
     datafusion::{datasource::memtable::NewMemTable, sort_order::FileSortOrder},
-    generate_filter_from_equal_items, generate_search_schema_diff,
+    file_match::{generate_filter_from_equal_items, match_source},
     index::IndexCondition,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    match_source,
 };
 
 /// search in local WAL, which haven't been sync to object storage
@@ -794,6 +793,25 @@ fn adapt_batch(
     (RecordBatch::try_new(schema, cols).unwrap(), diff_fields)
 }
 
+// generate parquet file search schema
+fn generate_search_schema_diff(
+    schema: &Schema,
+    latest_schema_map: &HashMap<&String, &Arc<Field>>,
+) -> HashMap<String, DataType> {
+    // calculate the diff between latest schema and group schema
+    let mut diff_fields = HashMap::new();
+
+    for field in schema.fields().iter() {
+        if let Some(latest_field) = latest_schema_map.get(field.name())
+            && field.data_type() != latest_field.data_type()
+        {
+            diff_fields.insert(field.name().clone(), latest_field.data_type().clone());
+        }
+    }
+
+    diff_fields
+}
+
 #[cfg(test)]
 mod tests {
     use arrow::array::{Array, BooleanArray, Int32Array, Int64Array, StringArray};
@@ -1145,5 +1163,35 @@ mod tests {
         assert_eq!(id_col.value(0), 1);
         assert!(id_col.is_null(1));
         assert_eq!(id_col.value(2), 3);
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_no_diff() {
+        let field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let schema = Schema::new(vec![field.clone()]);
+        let map: HashMap<&String, &Arc<Field>> = [(field.name(), &field)].into_iter().collect();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert!(diff.is_empty());
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_detects_type_change() {
+        let old_field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let new_field = Arc::new(Field::new("col1", DataType::Int64, false));
+        let schema = Schema::new(vec![old_field.clone()]);
+        let map: HashMap<&String, &Arc<Field>> =
+            [(new_field.name(), &new_field)].into_iter().collect();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert_eq!(diff.len(), 1);
+        assert_eq!(diff.get("col1").unwrap(), &DataType::Int64);
+    }
+
+    #[test]
+    fn test_generate_search_schema_diff_missing_in_latest() {
+        let field = Arc::new(Field::new("col1", DataType::Utf8, false));
+        let schema = Schema::new(vec![field]);
+        let map: HashMap<&String, &Arc<Field>> = HashMap::new();
+        let diff = generate_search_schema_diff(&schema, &map);
+        assert!(diff.is_empty());
     }
 }

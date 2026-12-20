@@ -26,6 +26,9 @@
 
 use std::{future::Future, pin::Pin, sync::OnceLock};
 
+use config::meta::autoobserve::detector_state::{
+    DetectorStateRow, MODULE_SYNTHETICS, STATE_FAILED, STATE_MISSED_RUNS, STATE_RECOVERED,
+};
 use infra::table::synthetics_checks::AlertState;
 
 /// The same shape as `futures::future::BoxFuture`, which this crate does not depend on.
@@ -45,6 +48,12 @@ static MUTE_CHECK: OnceLock<MuteCheck> = OnceLock::new();
 pub type MayMute = fn(org: &str) -> bool;
 
 static MAY_MUTE: OnceLock<MayMute> = OnceLock::new();
+
+/// Takes each committed alert-state change of a check; the server registers it, as this crate
+/// cannot reach the AutoObserve writer.
+pub type StateChanged = fn(DetectorStateRow);
+
+static STATE_CHANGED: OnceLock<StateChanged> = OnceLock::new();
 
 /// What a completed run is, before any suppression is applied.
 ///
@@ -212,6 +221,10 @@ pub fn register_mute_check(f: MuteCheck, may_mute: MayMute) {
     let _ = MAY_MUTE.set(may_mute);
 }
 
+pub fn register_state_changed(f: StateChanged) {
+    let _ = STATE_CHANGED.set(f);
+}
+
 /// False when nothing is registered, as in OSS or with downtimes off, so no row is loaded for it.
 pub fn may_mute(org: &str) -> bool {
     MAY_MUTE.get().is_some_and(|f| f(org))
@@ -252,6 +265,50 @@ pub fn suppressed_state(prior: AlertState, next: AlertState) -> AlertState {
         },
         gap_resumed_at: 0,
         ..next
+    }
+}
+
+/// The state changes one committed decision made; a muted run never opens `alerting`, so it has
+/// none. A gap is named by its start, so a notice retried after a failed send keeps its id.
+pub fn state_changes(
+    org_id: &str,
+    check_id: &str,
+    prior: &AlertState,
+    next: &AlertState,
+    gap_notice: Option<GapNotice>,
+    now_us: i64,
+) -> Vec<DetectorStateRow> {
+    let mut changes = Vec::new();
+    match (prior.alerting, next.alerting) {
+        (false, true) => changes.push((STATE_FAILED, now_us)),
+        (true, false) => changes.push((STATE_RECOVERED, now_us)),
+        _ => {}
+    }
+    if let Some(GapNotice::Opened { since }) = gap_notice {
+        changes.push((STATE_MISSED_RUNS, since));
+    }
+    changes
+        .into_iter()
+        .map(|(state, since_us)| {
+            DetectorStateRow::new(MODULE_SYNTHETICS, org_id, check_id, state, since_us, now_us)
+        })
+        .collect()
+}
+
+/// Nothing happens unless a writer is registered, which only an AutoObserve deployment does.
+pub fn report_state_changes(
+    org_id: &str,
+    check_id: &str,
+    prior: &AlertState,
+    next: &AlertState,
+    gap_notice: Option<GapNotice>,
+    now_us: i64,
+) {
+    let Some(report) = STATE_CHANGED.get() else {
+        return;
+    };
+    for row in state_changes(org_id, check_id, prior, next, gap_notice, now_us) {
+        report(row);
     }
 }
 
@@ -1411,5 +1468,34 @@ mod tests {
         assert_eq!(gap_length(23 * MIN), "23 minutes");
         assert_eq!(gap_length(60 * MIN), "1 hour");
         assert_eq!(gap_length(125 * MIN), "2 hours 5 minutes");
+    }
+
+    #[test]
+    fn each_committed_transition_is_one_detector_state_row() {
+        let (up, down) = (state(0, 0, false), state(3, 5 * MIN, true));
+        let opened = Some(GapNotice::Opened { since: 3 * MIN });
+        let resumed = Some(GapNotice::Resumed {
+            since: 3 * MIN,
+            until: 9 * MIN,
+        });
+        let cases = [
+            (up, down, None, vec![(STATE_FAILED, 10 * MIN)]),
+            (down, up, None, vec![(STATE_RECOVERED, 10 * MIN)]),
+            (down, down, None, vec![]),
+            (up, up, opened, vec![(STATE_MISSED_RUNS, 3 * MIN)]),
+            (up, up, resumed, vec![]),
+        ];
+        for (prior, next, gap, want) in cases {
+            let rows = state_changes("o", "c1", &prior, &next, gap, 10 * MIN);
+            let got: Vec<_> = rows
+                .iter()
+                .map(|r| (r.state.as_str(), r.since_us))
+                .collect();
+            assert_eq!(got, want, "{prior:?} -> {next:?}, {gap:?}");
+            assert!(
+                rows.iter()
+                    .all(|r| r.module == MODULE_SYNTHETICS && r.object_id == "c1")
+            );
+        }
     }
 }

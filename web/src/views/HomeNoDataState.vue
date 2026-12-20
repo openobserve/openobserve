@@ -68,8 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sublabel="
           t('home.noDataState.tracesDesc', {
             product1: raw('OTLP'),
-            product2: raw('Jaeger'),
-            product3: raw('Zipkin'),
+            product2: raw('OpenTelemetry'),
           })
         "
         icon-variant="purple"

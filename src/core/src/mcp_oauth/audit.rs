@@ -132,8 +132,10 @@ async fn write(call: Call<'_>, org: &str, user_id: &str, line: String) {
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: Some(line),
+        v2: Default::default(),
     })
     .await;
 }

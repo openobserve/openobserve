@@ -53,46 +53,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OButton>
           </span>
         </OTooltip>
-        <!-- Add button — routes to anomaly creation on anomaly tab, alert creation otherwise -->
-        <span v-else class="inline-flex">
-          <OButton
-            data-test="alert-list-add-alert-btn"
-            variant="primary"
-            size="sm"
-            :disabled="!templates.length"
-            :focusable-unavailable="newAlertNeedsTemplate"
-            :aria-label="
-              hasNewDraft ? t('common.editorDraft.newDot', { label: t('alerts.add') }) : undefined
-            "
-            @click="
-              activeTab === 'anomalyDetection'
-                ? router.push({
-                    name: 'addAnomalyDetection',
-                    query: {
-                      org_identifier: store.state.selectedOrganization.identifier,
-                      folder: activeFolderId,
-                      tab: activeTab,
-                    },
-                  })
-                : showAddUpdateFn({})
-            "
-            >{{ t(`alerts.add`) }}
-            <!-- Its bubble would cover the reason's; the button's name still says draft. -->
-            <EditorDraftDot
-              v-if="hasNewDraft"
-              :saved-at="newDraftSavedAt"
-              corner
-              :tooltip="!newAlertNeedsTemplate"
-              data-test="alert-list-add-alert-draft-dot"
-            />
-            <template #unavailable-reason>{{ t("alerts.noTemplatesMsg") }}</template>
-          </OButton>
-          <OTooltip
-            v-if="newAlertNeedsTemplate"
-            side="bottom"
-            :content="t('alerts.noTemplatesMsg')"
-          />
-        </span>
+        <AlertStarter
+          v-else
+          ref="alertStarterRef"
+          :alert-type="activeTab === 'anomalyDetection' ? 'anomaly_detection' : 'scheduled'"
+          :disabled="!templates.length"
+          :unavailable-reason="newAlertNeedsTemplate ? t('alerts.noTemplatesMsg') : undefined"
+          :has-draft="hasNewDraft"
+          :draft-saved-at="newDraftSavedAt"
+          @open-form="openNewAlertForm"
+        />
       </template>
 
       <template #actions-overflow>
@@ -104,7 +74,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="importAlert"
           data-test="alert-import"
-          icon-left="upload-file"
+          icon-left="file-import"
         >
           <template v-if="!isCompactToolbar">{{ t(`dashboard.import`) }}</template>
           <OTooltip
@@ -113,18 +83,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             side="bottom"
             shortcut-id="alertsImport"
           />
-        </OButton>
-        <OButton
-          v-if="showAlertLibrary"
-          :class="isCompactToolbar ? 'min-w-0! px-2! py-0!' : ''"
-          variant="outline"
-          size="sm"
-          icon-left="menu-book"
-          data-test="alert-list-alert-library-btn"
-          @click="goToAlertLibrary"
-        >
-          <template v-if="!isCompactToolbar">{{ t("alerts.alertLibrary") }}</template>
-          <OTooltip v-if="isCompactToolbar" :content="t('alerts.alertLibrary')" side="bottom" />
         </OButton>
       </template>
 
@@ -180,6 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               table-id="alerts-alert-list"
               :row-class="alertRowClass"
               :get-row-style="alertRowStyle"
+              :active-row-index="landedRowIndex"
               @row-click="triggerExpand"
             >
               <!-- A level from an Overview link has no chip, so it shows as a removable filter here. -->
@@ -358,6 +317,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :lease="lease"
                     :data-test="`alert-list-${row.name}-lease-${lease.kind}`"
                   />
+                  <AlertListAutoResolveChip
+                    :saved="alertAutoResolve.savedFor(row.alert_id)"
+                    :data-test="`alert-list-${row.name}-autoresolve-chip`"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <template v-if="row.alert_type === 'Composite'">
                     <OTag
                       variant="warning-soft"
@@ -369,7 +333,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       class="text-text-secondary text-xs whitespace-nowrap"
                       :data-test="`alert-list-child-count-${row.alert_id}`"
                     >
-                      {{ t("alerts.composite.childrenCount", { count: row.child_count }) }}
+                      {{ t("alerts.composite.subAlertCount", { count: row.child_count }) }}
                     </span>
                   </template>
                   <span
@@ -566,7 +530,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     row.groups_observed !== undefined &&
                     row.groups_observed !== null
                   "
-                  class="flex flex-wrap items-center gap-1"
+                  class="flex items-center gap-1 whitespace-nowrap"
                   :data-test="`alert-list-${row.name}-groups`"
                 >
                   <OTag
@@ -593,12 +557,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                   <span class="text-text-secondary text-2xs">
                     {{
-                      t("alerts.groups.ofNGroups", {
-                        count: formatGroupCount(
-                          row.groups_observed,
-                          row.groups_observed_is_lower_bound,
-                        ),
-                      })
+                      t(
+                        "alerts.groups.ofNGroups",
+                        {
+                          count: formatGroupCount(
+                            row.groups_observed,
+                            row.groups_observed_is_lower_bound,
+                          ),
+                        },
+                        Number(row.groups_observed),
+                      )
                     }}
                   </span>
                 </div>
@@ -651,6 +619,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :data-test="`alert-list-${row.name}-last-outcome`"
                   />
                 </OTooltip>
+                <OTooltip
+                  v-else-if="row.enabled && row.is_real_time === true"
+                  :content="realtimeChipOf(row).tooltip"
+                >
+                  <OTag
+                    variant="default-soft"
+                    size="sm"
+                    :label="realtimeChipOf(row).label"
+                    :data-test="`alert-list-${row.name}-last-outcome`"
+                  />
+                </OTooltip>
+                <OTag
+                  v-else-if="
+                    !statusUnavailable &&
+                    row.enabled &&
+                    row.is_real_time === false &&
+                    !row.last_outcome
+                  "
+                  variant="default-soft"
+                  size="sm"
+                  :label="t('alerts.editMode.state.notRun')"
+                  :data-test="`alert-list-${row.name}-last-outcome`"
+                />
                 <span v-else class="text-text-body">—</span>
               </template>
 
@@ -663,46 +654,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #cell-actions="{ row }">
                 <div class="actions-container flex items-center">
                   <OTooltip
-                    v-if="anomalyRowLocked(row)"
-                    side="bottom"
-                    :content="anomalyLockedReason"
-                  >
-                    <span class="ms-1 inline-flex max-md:hidden">
-                      <OButton
-                        :data-row-action="row.enabled ? 'pause' : 'resume'"
-                        :data-test="`alert-list-${row.name}-pause-start-alert`"
-                        :aria-label="row.enabled ? t('alerts.pause') : t('alerts.start')"
-                        variant="ghost"
-                        size="icon-sm"
-                        icon-left="lock"
-                        disabled
-                      />
-                    </span>
-                  </OTooltip>
-                  <OButton
-                    v-else
-                    :data-row-action="row.enabled ? 'pause' : 'resume'"
-                    :data-test="`alert-list-${row.name}-pause-start-alert`"
-                    class="ms-1 max-md:hidden"
-                    :variant="row.enabled ? 'ghost-destructive' : 'ghost-success'"
-                    size="icon-xs-sq"
-                    :icon-left="row.enabled ? 'pause' : 'play-arrow'"
-                    :loading="!!alertStateLoadingMap[row.uuid]"
-                    @click.stop="toggleAlertState(row)"
-                  >
-                    <OTooltip
-                      side="bottom"
-                      exclusive
-                      :content="row.enabled ? t('alerts.pause') : t('alerts.start')"
-                      :shortcut-id="row.enabled ? 'alertsRowPause' : undefined"
-                    />
-                  </OButton>
-                  <OTooltip
                     v-if="rowAnomalyLocked(row)"
                     side="bottom"
                     :content="anomalyLockedReason"
                   >
-                    <span class="inline-flex max-md:hidden">
+                    <span class="ms-1 inline-flex max-md:hidden">
                       <OButton
                         data-row-action="edit"
                         :data-test="`alert-list-${row.name}-update-alert`"
@@ -721,7 +677,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     variant="ghost"
                     size="icon-xs-sq"
                     icon-left="edit"
-                    class="max-md:hidden"
+                    class="ms-1 max-md:hidden"
                     @click.stop="editAlert(row)"
                   >
                     <OTooltip
@@ -767,6 +723,47 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       />
                     </OButton>
                   </span>
+                  <OTooltip
+                    v-if="anomalyRowLocked(row)"
+                    side="bottom"
+                    :content="anomalyLockedReason"
+                  >
+                    <span class="inline-flex max-md:hidden">
+                      <OButton
+                        :data-row-action="row.enabled ? 'pause' : 'resume'"
+                        :data-test="`alert-list-${row.name}-pause-start-alert`"
+                        :aria-label="row.enabled ? t('alerts.pause') : t('alerts.resume')"
+                        variant="ghost"
+                        size="icon-sm"
+                        icon-left="lock"
+                        disabled
+                      />
+                    </span>
+                  </OTooltip>
+                  <OButton
+                    v-else
+                    :data-row-action="row.enabled ? 'pause' : 'resume'"
+                    :data-test="`alert-list-${row.name}-pause-start-alert`"
+                    class="max-md:hidden"
+                    variant="ghost"
+                    size="icon-xs-sq"
+                    :icon-left="row.enabled ? 'pause' : 'play-arrow'"
+                    :aria-label="row.enabled ? t('alerts.pause') : t('alerts.resume')"
+                    :loading="!!alertStateLoadingMap[row.uuid]"
+                    @click.stop="toggleAlertState(row)"
+                  >
+                    <OTooltip
+                      side="bottom"
+                      exclusive
+                      :content="row.enabled ? t('alerts.pause') : t('alerts.resume')"
+                      :shortcut-id="row.enabled ? 'alertsRowPause' : undefined"
+                    />
+                  </OButton>
+                  <AlertListAutoResolveAction
+                    v-if="alertAutoResolve.shown"
+                    v-bind="alertAutoResolve.action(row)"
+                    @open="alertAutoResolve.open(row)"
+                  />
                   <!-- Hidden proxies so the row-hover shortcuts work for
                          actions that live in the more-menu dropdown (which is
                          teleported out of the row DOM): x = export, Del = delete. -->
@@ -814,25 +811,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     />
                     <ODropdownItem
                       class="md:hidden"
-                      :disabled="!!alertStateLoadingMap[row.uuid] || anomalyRowLocked(row)"
-                      :focusable-unavailable="anomalyRowLocked(row)"
-                      :description="anomalyRowLocked(row) ? anomalyLockedReason : undefined"
-                      :data-test="`alert-list-${row.name}-pause-start-alert-menu`"
-                      @select="toggleAlertState(row)"
-                    >
-                      <template #icon-left>
-                        <OIcon
-                          :class="anomalyRowLocked(row) ? 'lock-chip' : undefined"
-                          :name="
-                            anomalyRowLocked(row) ? 'lock' : row.enabled ? 'pause' : 'play-arrow'
-                          "
-                          size="sm"
-                        />
-                      </template>
-                      {{ row.enabled ? t("alerts.pause") : t("alerts.start") }}
-                    </ODropdownItem>
-                    <ODropdownItem
-                      class="md:hidden"
                       :disabled="rowAnomalyLocked(row)"
                       :focusable-unavailable="rowAnomalyLocked(row)"
                       :description="rowAnomalyLocked(row) ? anomalyLockedReason : undefined"
@@ -865,6 +843,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                       {{ t("alerts.clone") }}
                     </ODropdownItem>
+                    <ODropdownItem
+                      class="md:hidden"
+                      :disabled="!!alertStateLoadingMap[row.uuid] || anomalyRowLocked(row)"
+                      :focusable-unavailable="anomalyRowLocked(row)"
+                      :description="anomalyRowLocked(row) ? anomalyLockedReason : undefined"
+                      :data-test="`alert-list-${row.name}-pause-start-alert-menu`"
+                      @select="toggleAlertState(row)"
+                    >
+                      <template #icon-left>
+                        <OIcon
+                          :class="anomalyRowLocked(row) ? 'lock-chip' : undefined"
+                          :name="
+                            anomalyRowLocked(row) ? 'lock' : row.enabled ? 'pause' : 'play-arrow'
+                          "
+                          size="sm"
+                        />
+                      </template>
+                      {{ row.enabled ? t("alerts.pause") : t("alerts.resume") }}
+                    </ODropdownItem>
+                    <AlertListAutoResolveAction
+                      v-if="alertAutoResolve.shown"
+                      menu
+                      v-bind="alertAutoResolve.action(row)"
+                      @open="alertAutoResolve.open(row)"
+                    />
                     <ODropdownSeparator class="md:hidden" />
                     <ODropdownItem
                       :disabled="anomalyRowLocked(row)"
@@ -1076,12 +1079,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.searchAllFoldersAction") }}
                     </OButton>
                     <OButton
+                      v-if="!stateFilters.length && alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="md"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
                       v-if="!stateFilters.length"
                       variant="outline"
                       size="md"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
@@ -1147,7 +1160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <template v-else-if="!listFiltered" #actions>
                     <OButton
                       v-if="showAlertLibrary"
-                      variant="primary"
+                      variant="outline"
                       size="lg"
                       icon-left="menu-book"
                       data-test="alert-list-empty-alert-library"
@@ -1156,34 +1169,63 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("alerts.alertLibrary") }}
                     </OButton>
                     <OButton
-                      v-if="!showAlertLibrary"
-                      variant="primary"
+                      v-if="alertStarterRef?.aiReady"
+                      variant="outline"
+                      size="lg"
+                      icon-left="assistant-spark"
+                      data-test="alert-list-empty-create-with-ai"
+                      @click="alertStarterRef.askAssistant($event.currentTarget as HTMLElement)"
+                    >
+                      {{ t("alertStarter.shell.createWithAi") }}
+                    </OButton>
+                    <OButton
+                      :variant="showAlertLibrary ? 'outline' : 'primary'"
                       size="lg"
                       icon-left="add"
                       data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                      @click="startFromEmptyState"
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                     <OButton
                       variant="outline"
                       size="lg"
-                      icon-left="upload-file"
+                      icon-left="file-import"
                       data-test="alert-list-empty-import"
                       @click="importAlert"
                     >
                       {{ t("alerts.importAlert") }}
                     </OButton>
-                    <OButton
-                      v-if="showAlertLibrary"
-                      variant="outline"
-                      size="lg"
-                      icon-left="add"
-                      data-test="alert-list-empty-new-alert"
-                      @click="showAddUpdateFn({})"
+                  </template>
+                  <template v-if="showSetupSteps" #extra>
+                    <OStepper
+                      :model-value="setupStep"
+                      class="w-full max-w-xl"
+                      data-test="alert-list-setup-steps"
                     >
-                      {{ t("emptyState.noAlerts.action") }}
-                    </OButton>
+                      <OStep :name="1" :title="t('alerts.setupSteps.template')" done />
+                      <OStep
+                        :name="2"
+                        :title="t('alerts.setupSteps.destination')"
+                        :done="destinations.length > 0"
+                      >
+                        <div class="flex flex-col items-center gap-2 pt-1">
+                          <p class="text-text-secondary m-0 text-xs">
+                            {{ t("alerts.alertSettings.noDestinationNote") }}
+                          </p>
+                          <OButton
+                            variant="outline"
+                            size="sm"
+                            icon-left="add"
+                            data-test="alert-list-setup-new-destination"
+                            @click="routeTo('alertDestinations')"
+                          >
+                            {{ t("alert_destinations.add") }}
+                          </OButton>
+                        </div>
+                      </OStep>
+                      <OStep :name="3" :title="t('alerts.setupSteps.alert')" />
+                    </OStepper>
                   </template>
                 </OEmptyState>
               </template>
@@ -1301,6 +1343,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </OPageLayout>
     <template v-else-if="showAddAlertDialog && !showImportAlertDialog">
       <AddAlert
+        :key="editorKey"
         v-model="formData"
         :isUpdated="isUpdated"
         :destinations="destinations"
@@ -1328,6 +1371,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('alerts.deleteAlertTitle')"
       message-keypath="alerts.deleteAlertMessage"
       :message-name="selectedDelete?.name"
+      :warning-message="alertAutoResolve.deleteWarning(selectedDelete)"
       ok-variant="destructive"
       @update:ok="deleteAlertByAlertId"
       @update:cancel="confirmDelete = false"
@@ -1352,6 +1396,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :conflict-code="referenceConflictCode"
       @update:open="referenceDrawerOpen = $event"
       @navigate="navigateToReference"
+    />
+
+    <AlertAutoResolveDrawer
+      v-if="alertAutoResolve.drawer"
+      v-bind="alertAutoResolve.drawer"
+      @update:open="alertAutoResolve.setOpen"
     />
 
     <template>
@@ -1398,6 +1448,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @folder-selected="updateFolderIdToBeCloned"
             :activeFolderId="folderIdToBeCloned"
           />
+          <p
+            v-if="alertAutoResolve.savedFor(toBeClonedID).length"
+            class="text-text-secondary m-0 text-xs"
+            data-test="to-be-clone-autoresolve-note"
+          >
+            {{ t("alerts.autoresolve.cloneNote") }}
+          </p>
         </div>
       </ODialog>
       <MoveAcrossFolders
@@ -1489,6 +1546,8 @@ import {
   convertUnixToDateFormat as convertUnixToFormat,
   formatTimestampInTimezoneOrLocal,
 } from "@/utils/date";
+import { realtimeRunChip, runClock } from "@/utils/alerts/recentRuns";
+import { useViewerTimezone } from "@/composables/downtimes/useViewerTimezone";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import {
   isErrorOutcome,
@@ -1517,6 +1576,8 @@ import {
 import sloService from "@/services/slos";
 import { templatesQuery } from "@/services/alert_templates.queries";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
+import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
@@ -1534,6 +1595,10 @@ import MoveAcrossFolders from "../common/sidebar/MoveAcrossFolders.vue";
 import MutedChip from "./downtimes/MutedChip.vue";
 import LeaseChip from "./LeaseChip.vue";
 import AckChip from "./AckChip.vue";
+import AlertAutoResolveDrawer from "./AlertAutoResolveDrawer.vue";
+import AlertListAutoResolveAction from "./AlertListAutoResolveAction.vue";
+import AlertListAutoResolveChip from "./AlertListAutoResolveChip.vue";
+import { useAlertListAutoResolve } from "./useAlertListAutoResolve";
 import AlertMuteUntilDialog from "./AlertMuteUntilDialog.vue";
 import {
   useAlertActions,
@@ -1585,7 +1650,9 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
+import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -1594,8 +1661,15 @@ import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import { isAnomalyDataReadinessStatus } from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.schema";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
+import AlertStarter from "@/components/alerts/starter/AlertStarter.vue";
+import {
+  justAddedAlerts,
+  takeJustAdded,
+  type JustAddedAlerts,
+} from "@/utils/alerts/justAddedAlerts";
 import { matchesAnyKey, readFilterKeys, toggleFilterKey } from "@/utils/filterKeys";
 import { ALERT_LIST_ALL_FOLDERS, ALERT_LIST_ALL_STATES } from "@/utils/alerts/alertListLink";
+import { ALERT_LIST_SAVED_NEW, savedAlertId } from "@/utils/alerts/alertListLanding";
 import {
   ALERT_DRAFT_KIND,
   ANOMALY_DRAFT_VARIANT,
@@ -1623,6 +1697,8 @@ const ALERT_STATE_KEYS = [
   "notify_failed",
 ] as const;
 const ALERT_LEVEL_FILTERS = ["critical", "warning"] as const;
+// Long enough to find a row after the panel closes and the list reloads.
+const JUST_ADDED_MARK_MS = 4000;
 // Tiles counted from run state, which the server omits when `status_unavailable` is set.
 const LIVE_STATE_KEYS: readonly AlertStateKey[] = [
   "firing",
@@ -1656,6 +1732,9 @@ export default defineComponent({
     MutedChip,
     LeaseChip,
     AckChip,
+    AlertAutoResolveDrawer,
+    AlertListAutoResolveAction,
+    AlertListAutoResolveChip,
     AlertMuteUntilDialog,
     MuteMenuItems,
     RowMuteMenu,
@@ -1667,7 +1746,10 @@ export default defineComponent({
     AiEntryButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
+    AlertStarter,
     OEmptyState,
+    OStepper,
+    OStep,
     ConfirmDialog,
     ImportAlert,
     FolderList,
@@ -1817,6 +1899,13 @@ export default defineComponent({
     // The current scope's read failed: its rows and counts are unknown, so nothing may claim it is quiet.
     const listLoadFailed = ref(false);
     const oTableRef: any = ref(null);
+    // A save hands its alert here (`?saved=` from the route editor); the list opens on that row's page.
+    const pendingLanding = ref<string | null>(
+      typeof router.currentRoute.value.query.saved === "string"
+        ? router.currentRoute.value.query.saved
+        : null,
+    );
+    const landedRowIndex = ref<number | null>(null);
     // The table's own progress line is the region's one loader while it keeps rows, so the refresh button keeps its age.
     const tableKeepsRows = computed(() => !!oTableRef.value?.keepingRows);
     // The first real load lands after mount and races TanStack's own auto-reset-on-data-change, which resolves through its own deferred microtask queue — setTimeout(0) runs strictly after that queue drains, so the restored page reliably wins.
@@ -1908,6 +1997,10 @@ export default defineComponent({
     const activeFolderId = ref<any>(router.currentRoute.value.query.folder ?? "default");
     // An alert found by a search across folders lives in its own folder, not the open tab's.
     const editFolderId = ref("");
+    // Add and edit share the form, which reads its alert only on mount.
+    const editorKey = computed(() =>
+      isUpdated.value ? String((formData.value as { id?: string } | undefined)?.id ?? "") : "new",
+    );
     const showMoveAlertDialog = ref(false);
     // Clicking a row opens the alert's own status page. It replaced a side
     // drawer: a multi-alert's per-group table, group history and cap banner
@@ -1943,11 +2036,13 @@ export default defineComponent({
     );
     const { locked: anomalyLicenseLocked, lockedReason: anomalyLockedReason } =
       useLicenseLock("anomaly_detection");
+    const anomalyEditionAccess = useLockedAffordance("anomalyDetection");
     const anomalyDetectionTabVisible = computed(
       () =>
-        !anomalyDetectionEntitled.value ||
-        store.state.zoConfig.anomaly_detection_enabled === true ||
-        anomalyLicenseLocked.value,
+        anomalyEditionAccess.value.visible &&
+        (!anomalyDetectionEntitled.value ||
+          store.state.zoConfig.anomaly_detection_enabled === true ||
+          anomalyLicenseLocked.value),
     );
     const isAnomalyDetectionEnabled = computed(
       () =>
@@ -2011,6 +2106,7 @@ export default defineComponent({
     // Every action on an anomaly row calls the anomaly detection API; SLO alerts only edit through it.
     const anomalyRowLocked = (row: any): boolean =>
       anomalyLicenseLocked.value && row?.type === "anomaly";
+    const alertAutoResolve = useAlertListAutoResolve(rowAnomalyLocked, anomalyLockedReason);
 
     /** id -> name for every SLO in the org. `list_slos` is unpaginated and
      *  folder-agnostic when asked without a folder, so ONE call resolves every
@@ -2068,6 +2164,11 @@ export default defineComponent({
     // advertise "Firing" indefinitely.
     const showRunOutcome = (row: any): boolean =>
       shouldShowRunOutcome(row?.enabled, row?.last_outcome);
+    const viewerZone = useViewerTimezone();
+    const realtimeChipOf = (row: { last_satisfied_at_raw?: number | null }) =>
+      realtimeRunChip(t, row.last_satisfied_at_raw, (ms) =>
+        runClock(ms, viewerZone.value, Date.now()),
+      );
 
     // A firing that an active downtime keeps quiet: the state stays Firing, only the badge goes quiet.
     const isMutedFiring = (row: { active_downtime?: unknown; last_outcome?: unknown }): boolean =>
@@ -2102,9 +2203,15 @@ export default defineComponent({
     // Full-row highlight — only the EXCEPTIONS get a wash, so attention goes to
     // what's off, not what's fine: failed=light red, paused=muted grey, active
     // stays clean (its state still reads from the green left rail).
+    // Rows a starter just created; an outline marks them without taking space or a status colour.
+    const justAddedNames = ref<ReadonlySet<string>>(new Set());
     const alertRowClass = (row: any): string => {
       const s = alertOperationalState(row);
-      return s === "failed" ? "!bg-status-error-bg" : s === "paused" ? "!bg-surface-panel" : "";
+      const wash =
+        s === "failed" ? "!bg-status-error-bg" : s === "paused" ? "!bg-surface-panel" : "";
+      return justAddedNames.value.has(row?.name)
+        ? `${wash} outline-accent outline-2 -outline-offset-2 outline-solid`
+        : wash;
     };
 
     // Extreme-left state rail — a full-height colour bar at the very start of the
@@ -2392,6 +2499,17 @@ export default defineComponent({
         !!(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) ||
         stateFilterEmptied.value,
     );
+    // An alert notifies no one until a destination exists, so first run lays out what comes before it.
+    // Only All reads the whole folder, and a list not yet read (or forbidden) claims no step.
+    const showSetupSteps = computed(
+      () =>
+        activeTab.value === "all" &&
+        !listFiltered.value &&
+        !allAlerts.value.length &&
+        templatesRead.value &&
+        destinationsRead.value,
+    );
+    const setupStep = computed(() => (destinations.value.length ? 3 : 2));
     // The live tiles read "—" while run state is unknown, so a table they emptied is a failure, not "nothing firing".
     const statusErrorEmpty = computed(
       () =>
@@ -2718,9 +2836,10 @@ export default defineComponent({
         },
       ];
 
-      // insert folder_name column after the name column if applicable
+      // Folder goes after the state columns, so Last Outcome to Groups keep their place in both views.
       if (searchAcrossFolders.value) {
-        baseColumns.splice(1, 0, {
+        const afterGroups = baseColumns.findIndex((c) => c.id === "groups") + 1;
+        baseColumns.splice(afterGroups || 1, 0, {
           id: "folder_name",
           accessorKey: "folder_name",
           header: t("alerts.folder"),
@@ -2737,7 +2856,9 @@ export default defineComponent({
     });
 
     const destinations = ref([]);
+    const destinationsRead = ref(false);
     const templates = ref([0]);
+    const templatesRead = ref(false);
     const selectedAlertIds = ref<string[]>([]);
     const selectedAlerts = computed({
       get: () =>
@@ -3209,7 +3330,8 @@ export default defineComponent({
             filteredResults.value = [];
           }
         }
-        if (!forbidden.value) {
+        // An outage already raised the shared outage toast; a second toast would only repeat it.
+        if (!forbidden.value && !isAuthzOutageError(error)) {
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhilePullingAlerts"),
@@ -3259,7 +3381,7 @@ export default defineComponent({
       return false;
     };
 
-    const getAlertById = async (id: string, folderId: string) => {
+    const getAlertById = async (id: string, folderId?: string) => {
       const dismiss = toast({
         variant: "loading",
         message: t("toastMessages.alerts.pleaseWaitWhileLoadingAlert"),
@@ -3637,9 +3759,22 @@ export default defineComponent({
         const alertId = router.currentRoute.value.query.alert_id as string;
         editFolderId.value = String(router.currentRoute.value.query.folder ?? "");
         try {
-          const alert = await getAlertById(alertId, editFolderId.value || activeFolderId.value);
+          // Without ?folder= the read names no folder, as /alerts/edit/<id> does: the sidebar's is not the alert's.
+          const alert = await getAlertById(alertId, editFolderId.value || undefined);
           if (!(await divertSloAlert(alert))) {
-            showAddUpdateFn({ row: alert });
+            // A link without ?folder= edits, saves and returns to the alert's own folder, as /alerts/edit/<id> does.
+            const ownFolder = editFolderId.value
+              ? ""
+              : String(alert?.folder_id || alert?.folderId || "");
+            if (ownFolder) editFolderId.value = ownFolder;
+            await showAddUpdateFn({ row: alert });
+            // Only once the URL names it: the folder-list watcher resets a folder the URL does not name.
+            if (ownFolder && ownFolder !== activeFolderId.value) {
+              activeFolderId.value = ownFolder;
+              // The folder watcher skips a folder the URL already names, so its list is loaded here.
+              await getAlertsByFolderId(store, ownFolder);
+              filterAlertsByTab();
+            }
           }
         } catch (error: any) {
           console.error("AlertList: Failed to load alert", error);
@@ -3719,9 +3854,11 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           destinations.value = list as any;
+          destinationsRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
-          if (err?.response?.status === 403) return;
+          destinationsRead.value = false;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingDestinations"),
@@ -3745,9 +3882,11 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           templates.value = list;
+          templatesRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
-          if (err?.response?.status === 403) return;
+          templatesRead.value = false;
+          if (err?.response?.status === 403 || isAuthzOutageError(err)) return;
           toast({
             variant: "error",
             message: t("toastMessages.alerts.errorWhileFetchingTemplates"),
@@ -3834,6 +3973,47 @@ export default defineComponent({
         }
       }
     };
+    let landingTimer: ReturnType<typeof setTimeout> | undefined;
+    const markLandedRow = (rowIndex: number) => {
+      clearTimeout(landingTimer);
+      landedRowIndex.value = rowIndex;
+      document
+        .querySelector(`[data-test="alert-list-table"] [data-test="o2-table-row-${rowIndex}"]`)
+        ?.scrollIntoView({ block: "center" });
+      landingTimer = setTimeout(() => (landedRowIndex.value = null), 2000);
+    };
+    // Waits for rows read after the save; the table's own reset-on-data-change runs first, hence the timeout.
+    const landOnSavedAlert = () => {
+      const saved = pendingLanding.value;
+      const table = oTableRef.value?.table;
+      if (!saved || !table || loading.value || refreshing.value || !displayedAlerts.value.length)
+        return;
+      pendingLanding.value = null;
+      if (router.currentRoute.value.query.saved !== undefined) {
+        const { saved: _saved, ...rest } = router.currentRoute.value.query;
+        void router.replace({ query: rest });
+      }
+      // The newest across the folder, not the tab: an alert the tab hides must not hand off to another.
+      const id = savedAlertId(
+        (allAlerts.value ?? []).map((r: any) => String(r?.alert_id)),
+        saved,
+        Date.now() / 1000,
+      );
+      const rows = table.getPrePaginationRowModel().rows;
+      const index = rows.findIndex((r: any) => String(r.original?.alert_id) === id);
+      if (!id || index < 0) return;
+      const page = Math.floor(index / pageSize.value) + 1;
+      currentPage.value = page;
+      setTimeout(async () => {
+        oTableRef.value?.restorePage?.(page);
+        await nextTick();
+        markLandedRow(rows[index].index);
+      }, 0);
+    };
+    watch([pendingLanding, displayedAlerts, loading, refreshing, oTableRef], landOnSavedAlert, {
+      flush: "post",
+    });
+    onBeforeUnmount(() => clearTimeout(landingTimer));
     // Unfiltered: a tile or search left set would hide the new, never-evaluated alert. Scope goes first,
     // or the forced read refreshes the org-wide list and the folder reopens from its pre-save cache.
     const showSavedAlert = async (folderId: string) => {
@@ -4052,6 +4232,7 @@ export default defineComponent({
     };
     const refreshList = async (folderId?: string, options?: AlertSavedOptions) => {
       const resolvedFolderId = folderId || activeFolderId.value || "default";
+      const { action, alert_id: editedId } = router.currentRoute.value.query;
       // An editor save lands here, and the editor opens alerts from their detail
       // cache (getAlertById): mark those stale, or a reopen within a minute shows
       // the pre-save copy.
@@ -4068,6 +4249,8 @@ export default defineComponent({
       }
       await showSavedAlert(resolvedFolderId);
       await hideForm();
+      pendingLanding.value =
+        action === "update" && editedId ? String(editedId) : ALERT_LIST_SAVED_NEW;
     };
     const hideForm = async () => {
       showAddAlertDialog.value = false;
@@ -4307,7 +4490,7 @@ export default defineComponent({
     let withdrawLeftFilterNote: (() => void) | null = null;
     // A write that settles after the page is left must not announce on the page the user went to.
     let leftFilterNoteOwned = true;
-    // The polite line is the screen reader's confirmation; sighted users have the tag and the tile counts, so there is no toast.
+    // A bulk write has no one row to undo, so the polite line is its only confirmation.
     const announceLeftFilter = (names: string[], enabled: boolean) => {
       if (!leftFilterNoteOwned || !names.length) return;
       const params = { name: raw(names[0]), count: names.length };
@@ -4343,7 +4526,39 @@ export default defineComponent({
       if (hit) store.dispatch("setAllAlertsListByFolderId", next);
     };
 
-    const toggleAlertState = (row: any) => {
+    // One toast per row write is its confirmation and the way back from a misclick; an undo offers no second undo.
+    const confirmRowWrite = (
+      row: any,
+      enabled: boolean,
+      leftFilter: boolean,
+      undoable: boolean,
+    ) => {
+      const params = { name: raw(row.name), count: 1 };
+      const message = enabled
+        ? leftFilter
+          ? t("alerts.rowAction.resumedLeftFilter", params, 1)
+          : t("alerts.rowAction.resumed", params)
+        : leftFilter
+          ? t("alerts.rowAction.pausedLeftFilter", params, 1)
+          : t("alerts.rowAction.paused", params);
+      const close = toast({
+        variant: "success",
+        message,
+        ...(undoable
+          ? {
+              action: {
+                label: t("alerts.rowAction.undo"),
+                handler: () => {
+                  close();
+                  void setAlertState(row, !enabled, false);
+                },
+              },
+            }
+          : {}),
+      });
+    };
+
+    const setAlertState = (row: any, enabled: boolean, undoable = true) => {
       if (anomalyRowLocked(row)) return;
       alertStateLoadingMap.value[row.uuid] = true;
 
@@ -4353,13 +4568,13 @@ export default defineComponent({
       return toggle
         .mutateAsync({
           alertId: row.alert_id,
-          enabled: !row?.enabled,
+          enabled,
           folderId: rowFolderId(row),
         })
         .then((res: any) => {
           const isEnabled = res.data.enabled;
-          if (applyConfirmedState(row.alert_id, isEnabled))
-            announceLeftFilter([row.name], isEnabled);
+          const left = applyConfirmedState(row.alert_id, isEnabled);
+          confirmRowWrite(row, isEnabled, left && leftFilterNoteOwned, undoable);
         })
         .catch(() => {
           /* the mutation handler already toasts the failure; this only keeps the rejection handled */
@@ -4368,6 +4583,8 @@ export default defineComponent({
           alertStateLoadingMap.value[row.uuid] = false;
         });
     };
+
+    const toggleAlertState = (row: any) => setAlertState(row, !row?.enabled);
 
     const routeTo = (name: string) => {
       router.push({
@@ -4396,6 +4613,71 @@ export default defineComponent({
         },
       });
     };
+
+    const alertStarterRef = ref<InstanceType<typeof AlertStarter> | null>(null);
+    // Push a route, not just swap the view, so Back and discard return to the list.
+    const openNewAlertForm = () => {
+      if (activeTab.value !== "anomalyDetection") {
+        showAddUpdateFn({});
+        return;
+      }
+      router.push({
+        name: "addAnomalyDetection",
+        query: {
+          org_identifier: store.state.selectedOrganization.identifier,
+          folder: activeFolderId.value,
+          tab: activeTab.value,
+        },
+      });
+    };
+    // New alert opens the starter; with the button locked away, the form opens as before.
+    const startNewAlert = () =>
+      alertStarterRef.value ? alertStarterRef.value.openStarter() : showAddUpdateFn({});
+    // The empty state already lists the other ways to start, so its New alert goes straight to the form.
+    const startFromEmptyState = () =>
+      anomalyTabLicenseLocked.value ? showAddUpdateFn({}) : openNewAlertForm();
+
+    let justAddedTimer: ReturnType<typeof setTimeout> | undefined;
+    // Client paging: the first marked row's page is found in the table's own sort order.
+    const revealJustAdded = async (names: ReadonlySet<string>) => {
+      const rows = oTableRef.value?.table?.getSortedRowModel?.().rows ?? [];
+      const at = rows.findIndex((r: any) => names.has(r.original?.name));
+      if (at < 0) return;
+      const page = Math.floor(at / pageSize.value) + 1;
+      if (page !== currentPage.value) {
+        currentPage.value = page;
+        oTableRef.value?.restorePage?.(page);
+      }
+      await nextTick();
+      document
+        .querySelector(
+          `[data-test="alert-list-table"] [data-test="o2-table-row-${rows[at].index}"]`,
+        )
+        ?.scrollIntoView({ block: "nearest" });
+    };
+    const showJustAdded = async (added: JustAddedAlerts) => {
+      await showSavedAlert(added.folderId);
+      const names: ReadonlySet<string> = new Set(added.names);
+      // A tab that hides every new alert would leave nothing to mark.
+      if (activeTab.value !== "all" && !displayedAlerts.value.some((r: any) => names.has(r.name)))
+        await onAlertTabChange("all");
+      clearTimeout(justAddedTimer);
+      justAddedNames.value = names;
+      await nextTick();
+      await revealJustAdded(names);
+      justAddedTimer = setTimeout(() => (justAddedNames.value = new Set()), JUST_ADDED_MARK_MS);
+    };
+    // The starter's creations wait while the form covers the list, then land in their folder, marked.
+    watch(
+      [justAddedAlerts, showAddAlertDialog],
+      ([added, formShown]) => {
+        if (!added || formShown) return;
+        const taken = takeJustAdded();
+        if (taken) void showJustAdded(taken);
+      },
+      { immediate: true },
+    );
+    onBeforeUnmount(() => clearTimeout(justAddedTimer));
 
     // Raw split (no trim), the same rule AlertSectionTabs hides the Library tab by.
     const showAlertLibrary = computed(
@@ -4576,6 +4858,8 @@ export default defineComponent({
         }
         await getAlertsByFolderId(store, newVal);
         filterAlertsByTab();
+        // A folder set while this one reloaded (an old edit link's own folder) is newer; don't restore this one over it.
+        if (activeFolderId.value != newVal) return;
       }
       // When restoring state from a prior navigation, skip clearing search filters
       if (isRestoringState.value) {
@@ -5086,17 +5370,29 @@ export default defineComponent({
             alertsService.bulkDelete(org, { ids: rows.map((a: any) => a.alert_id) }, folder),
           ),
         );
-        // Only when every folder's request failed is it the request's error; otherwise those rows count as failed.
+        // A 503 mid-batch still lists the alerts it deleted; those must leave the list.
+        const deletedBeforeFailure = (result: PromiseSettledResult<any>): string[] => {
+          if (result.status !== "rejected") return [];
+          const done = result.reason?.response?.data?.successful;
+          return Array.isArray(done) ? done.map(String) : [];
+        };
+        // Only when every folder's request failed outright is it the request's error; otherwise those rows count as failed.
         const rejected = results.find((r) => r.status === "rejected");
-        if (rejected && results.every((r) => r.status === "rejected")) throw rejected.reason;
-        const replies = results.map((result, i) =>
-          result.status === "fulfilled"
-            ? result.value?.data
-            : {
-                successful: [],
-                unsuccessful: groups[i][1].map((a: any) => ({ alert_id: a.alert_id })),
-              },
-        );
+        if (
+          rejected &&
+          results.every((r) => r.status === "rejected" && !deletedBeforeFailure(r).length)
+        )
+          throw rejected.reason;
+        const replies = results.map((result, i) => {
+          if (result.status === "fulfilled") return result.value?.data;
+          const done = new Set(deletedBeforeFailure(result));
+          return {
+            successful: [...done],
+            unsuccessful: groups[i][1]
+              .filter((a: any) => !done.has(String(a.alert_id)))
+              .map((a: any) => ({ alert_id: a.alert_id })),
+          };
+        });
 
         dismiss();
 
@@ -5180,9 +5476,7 @@ export default defineComponent({
       {
         id: "alertsCreate",
         handler: () => {
-          if (isInputFocused()) return;
-          // Mirror the Add button so the URL updates (action=add / route push),
-          // otherwise "go back"/discard can't return to the list.
+          if (isInputFocused() || anomalyTabLicenseLocked.value) return;
           if (!templates.value.length) {
             // The editor and import screens replace the list, so `n` there has no button to explain.
             const listShown = !showAddAlertDialog.value && !showImportAlertDialog.value;
@@ -5191,18 +5485,7 @@ export default defineComponent({
             }
             return;
           }
-          if (activeTab.value === "anomalyDetection") {
-            router.push({
-              name: "addAnomalyDetection",
-              query: {
-                org_identifier: store.state.selectedOrganization.identifier,
-                folder: activeFolderId.value,
-                tab: activeTab.value,
-              },
-            });
-          } else {
-            showAddUpdateFn({});
-          }
+          startNewAlert();
         },
       },
       {
@@ -5230,6 +5513,8 @@ export default defineComponent({
     return {
       alertDoor,
       alertRca,
+      alertAutoResolve,
+      toBeClonedID,
       assistantGlyph,
       downtimesEnabled,
       muteDialogOpen,
@@ -5248,6 +5533,7 @@ export default defineComponent({
       recencyLevel,
       alertRowClass,
       alertRowStyle,
+      landedRowIndex,
       typeIconName,
       typeIconClass,
       isSloRow,
@@ -5259,6 +5545,8 @@ export default defineComponent({
       showDashReason,
       stateFilters,
       stateFilterEmptied,
+      showSetupSteps,
+      setupStep,
       emptyFolderElsewhere,
       listFiltered,
       statusErrorEmpty,
@@ -5295,7 +5583,12 @@ export default defineComponent({
       addAlert,
       isUpdated,
       showAddUpdateFn,
+      alertStarterRef,
+      openNewAlertForm,
+      startNewAlert,
+      startFromEmptyState,
       editFolderId,
+      editorKey,
       handleActionQuery,
       showDeleteDialogFn,
       duplicateAlert,
@@ -5335,6 +5628,7 @@ export default defineComponent({
       splitterModel,
       alertStateLoadingMap,
       showRunOutcome,
+      realtimeChipOf,
       isMutedFiring,
       isAnomalyDataReadinessStatus,
       isAckedFiring,

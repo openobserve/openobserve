@@ -34,6 +34,7 @@ use futures::future::BoxFuture;
 use o2_enterprise::enterprise::status_pages::cert_store::{
     PageGate, PageRef, Readiness, StoreEntry,
 };
+use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -46,7 +47,6 @@ use tokio_rustls::{
     rustls::{
         ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
         client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        crypto::ring,
         pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
         sign::{CertifiedKey, Signer, SigningKey},
     },
@@ -61,6 +61,8 @@ use super::{
 
 pub(super) const HOST: &str = "status.brand.test";
 pub(super) const SLUG: &str = "brand-status";
+/// The largest test holds 400 connections, two descriptors each, besides the process's own.
+const OPEN_FILES: u64 = 1024;
 
 /// An in-memory `Directory`; every certificate it hands out counts the signatures made with it.
 pub(super) struct Fake {
@@ -185,7 +187,7 @@ impl Fake {
         let made = rcgen::generate_simple_self_signed(vec![hostname.to_string()]).unwrap();
         let private =
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
-        let inner = ring::default_provider()
+        let inner = openobserve_tls::crypto_provider(true)
             .key_provider
             .load_private_key(private)
             .unwrap();
@@ -375,14 +377,14 @@ impl ServerCertVerifier for AnyCertificate {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        ring::default_provider()
+        openobserve_tls::crypto_provider(true)
             .signature_verification_algorithms
             .supported_schemes()
     }
 }
 
 pub(super) fn client_config(alpn: &[&[u8]]) -> ClientConfig {
-    let mut config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let mut config = ClientConfig::builder_with_provider(openobserve_tls::crypto_provider(true))
         .with_safe_default_protocol_versions()
         .unwrap()
         .dangerous()
@@ -502,6 +504,24 @@ pub(super) fn local_plan(proxy: Proxy) -> Plan {
 pub(super) fn free_port() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.local_addr().unwrap()
+}
+
+/// Raises the soft open-file limit to `OPEN_FILES`: a macOS shell starts at 256, too few for a test
+/// that holds hundreds of connections.
+pub(super) fn raise_open_file_limit() {
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current.is_some_and(|current| current < OPEN_FILES) {
+        let raised = Rlimit {
+            current: Some(OPEN_FILES),
+            maximum: limit.maximum,
+        };
+        setrlimit(Resource::Nofile, raised).unwrap_or_else(|e| {
+            panic!(
+                "needs {OPEN_FILES} open files; hard limit {:?}: {e}",
+                limit.maximum
+            )
+        });
+    }
 }
 
 /// One plain HTTP/1 request, after whatever bytes `preface` holds; the status and the response.

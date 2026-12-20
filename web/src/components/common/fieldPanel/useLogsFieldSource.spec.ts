@@ -8,6 +8,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { searchState } from "@/composables/useLogs/searchState";
 import { useStreamFields } from "@/composables/useLogs/useStreamFields";
+import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { useHideInternalStreams } from "@/composables/useHideInternalStreams";
 import { b64DecodeUnicode } from "@/utils/zincutils";
 import { LOGS_FIELD_VALUES_PARITY } from "@/test/unit/mockData/logsFieldValuesParity";
@@ -18,6 +19,7 @@ import useLogsFieldSource, {
 } from "./useLogsFieldSource";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import { MISSING_VALUE_KEY } from "./valueFilterExpression";
+import { EMPTY_TEXT_KEY, NULL_CELL_KEY } from "@/utils/query/fieldValueKeys";
 import type { PanelField } from "./fieldPanel.types";
 
 const sent = vi.hoisted(() => [] as Record<string, unknown>[]);
@@ -29,8 +31,11 @@ const inFlight = vi.hoisted(
     }[],
 );
 const onStreamChangeMock = vi.hoisted(() => vi.fn());
+const toastMock = vi.hoisted(() => vi.fn(() => () => undefined));
 const getStreamsMock = vi.hoisted(() => vi.fn(async () => ({ list: [] as unknown[] })));
 const keyFields = vi.hoisted(() => ({ logs: { fields: ["host"], groups: [] as string[] } }));
+
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: toastMock }));
 
 vi.mock("@/stores", async () => ({
   default: (await import("@/test/unit/helpers/store")).default,
@@ -197,6 +202,7 @@ describe("useLogsFieldSource", () => {
     searchObj.data.streamResults = { list: [] };
     store.state.zoConfig = zoConfig;
     vi.restoreAllMocks();
+    toastMock.mockClear();
   });
 
   // ─── Stream picker ───────────────────────────────────────────────
@@ -738,6 +744,101 @@ describe("useLogsFieldSource", () => {
       source.toggleColumn(field("level"));
       expect(searchObj.data.stream.selectedFields).toEqual([]);
       expect(source.tableColumns!.value).toEqual([]);
+    });
+
+    describe("in quick mode", () => {
+      const seedQuickRows = () => {
+        seed([stream("app")]);
+        searchObj.data.stream.selectedStreamFields = [
+          { name: "String", label: true, group: "type_string" },
+          {
+            name: "host",
+            group: "type_string",
+            isInterestingField: false,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+          {
+            name: "level",
+            group: "type_string",
+            isInterestingField: true,
+            isSchemaField: true,
+            streams: ["app"],
+          },
+        ];
+        searchObj.data.stream.interestingFieldList = ["level"];
+        streamSchemaFieldsIndexMapping.value = { String: 0, host: 1, level: 2 };
+        searchObj.meta.quickMode = true;
+      };
+      const host = () => field("host", { streams: ["app"], isInterestingField: false });
+
+      it("adds a column that quick mode would leave out to the interesting fields and asks for a run", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual(["host"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level", "host"]);
+        expect(request).toHaveBeenCalledWith("filter");
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone for a column they already hold", () => {
+        seedQuickRows();
+        source.toggleColumn(field("level", { streams: ["app"], isInterestingField: true }));
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("does not warn for the timestamp column", () => {
+        seedQuickRows();
+        source.toggleColumn(field("_timestamp", { streams: ["app"], isInterestingField: false }));
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone when the column is removed", () => {
+        seedQuickRows();
+        searchObj.data.stream.selectedFields = ["host"];
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.selectedFields).toEqual([]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("leaves the interesting fields alone with quick mode off", () => {
+        seedQuickRows();
+        searchObj.meta.quickMode = false;
+        searchObj.meta.sqlMode = true;
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(toastMock).not.toHaveBeenCalled();
+      });
+
+      it("warns once, and neither stars nor runs, for a hand-written SQL query", () => {
+        seedQuickRows();
+        searchObj.meta.sqlMode = true;
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(host());
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(onInterestingFieldChange).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+        expect(toastMock).toHaveBeenCalledWith({
+          variant: "warning",
+          message: i18n.global.t("search.quickModeColumnBlank"),
+        });
+      });
+
+      it("warns once, and neither stars nor runs, for a field that is not backed by the schema", () => {
+        seedQuickRows();
+        const request = vi.spyOn(useLogsAutoRun(), "request");
+        source.toggleColumn(
+          field("vrl_out", { streams: ["app"], isInterestingField: false, isSchemaField: false }),
+        );
+        expect(searchObj.data.stream.selectedFields).toEqual(["vrl_out"]);
+        expect(searchObj.data.stream.interestingFieldList).toEqual(["level"]);
+        expect(request).not.toHaveBeenCalled();
+        expect(toastMock).toHaveBeenCalledTimes(1);
+      });
     });
 
     it("resets every column and persists the empty selection", () => {
@@ -1284,6 +1385,87 @@ describe("useLogsFieldSource", () => {
         endTime: 1700003600000000,
       });
     });
+
+    describe("whole-stream caption", () => {
+      const caption = async (query: string, streams = ["s1"]) => {
+        seed((query.includes('"s2"') ? ["s1", "s2"] : ["s1"]).map((name) => stream(name)));
+        await nextTick();
+        searchObj.meta.sqlMode = true;
+        searchObj.data.query = query;
+        open("level", streams);
+        return source.valuesCaption?.(field("level", { streams })) ?? null;
+      };
+
+      it.each([
+        ["a JOIN", `SELECT * FROM "s1" a JOIN "s2" b ON a.id = b.id WHERE a.level = 'x'`],
+        ["a comma join", `SELECT * FROM "s1", "s2" WHERE level = 'x'`],
+        ["a WITH", `WITH t AS (SELECT * FROM "s1") SELECT * FROM t WHERE level = 'x'`],
+        ["a subquery in FROM", `SELECT * FROM (SELECT * FROM "s1") WHERE level = 'x'`],
+        [
+          "a subquery in WHERE",
+          `SELECT * FROM "s1" WHERE method IN (SELECT method FROM "s1" WHERE code = 500)`,
+        ],
+        ["a subquery in the SELECT list", `SELECT (SELECT 1) AS one, * FROM "s1"`],
+        [
+          "a subquery in HAVING",
+          `SELECT level, count(*) FROM "s1" GROUP BY level HAVING count(*) > (SELECT 1)`,
+        ],
+        ["an EXISTS", `SELECT * FROM "s1" WHERE EXISTS (SELECT 1 FROM "s1" WHERE code = 500)`],
+        ["a table function in FROM", `SELECT * FROM generate_series(1, 3)`],
+        [
+          "a UNION over one stream",
+          `SELECT * FROM "s1" WHERE level = 'x' UNION ALL SELECT * FROM "s1" WHERE level = 'y'`,
+        ],
+      ])("says the counts cover the whole stream for a query with %s", async (_label, query) => {
+        expect(await caption(query)).toEqual({
+          text: "Counts ignore your filters and cover the whole stream in the current range",
+          testId: "logs-field-values-whole-stream-caption",
+        });
+      });
+
+      it("says so for a JOIN over several streams", async () => {
+        expect(
+          await caption(`SELECT * FROM "s1" a JOIN "s2" b ON a.id = b.id WHERE a.level = 'x'`, [
+            "s1",
+            "s2",
+          ]),
+        ).not.toBeNull();
+      });
+
+      it("reads each stream's own UNION branch, so a subquery in one marks only its fields", async () => {
+        const union = `SELECT * FROM "s1" WHERE method IN (SELECT method FROM "s1") UNION ALL SELECT * FROM "s2" WHERE method = 'GET'`;
+        expect(await caption(union, ["s1", "s2"])).not.toBeNull();
+        expect(await caption(union, ["s2"])).toBeNull();
+      });
+
+      it("says so for a quick-mode filter holding a subquery", async () => {
+        seed([stream("s1")]);
+        await nextTick();
+        searchObj.data.query = `method IN (SELECT method FROM "s1" WHERE code = 500)`;
+        open("level", ["s1"]);
+        expect(source.valuesCaption?.(field("level"))).not.toBeNull();
+      });
+
+      it("keeps the caption of the request an open field was counted with, and drops it on close", async () => {
+        expect(
+          await caption(`SELECT * FROM "s1" WHERE method IN (SELECT method FROM "s1")`),
+        ).not.toBeNull();
+        searchObj.data.query = `SELECT * FROM "s1" WHERE level = 'x'`;
+        expect(source.valuesCaption?.(field("level"))).not.toBeNull();
+        source.closeField("level");
+        expect(source.valuesCaption?.(field("level"))).toBeNull();
+      });
+
+      it("shows no caption for a plain WHERE or a UNION giving each stream its own WHERE", async () => {
+        expect(await caption(`SELECT * FROM "s1" WHERE level = 'x'`)).toBeNull();
+        expect(
+          await caption(
+            `SELECT * FROM "s1" WHERE level = 'x' UNION ALL BY NAME SELECT * FROM "s2" WHERE method = 'GET'`,
+            ["s1", "s2"],
+          ),
+        ).toBeNull();
+      });
+    });
   });
 
   // ─── Filters ─────────────────────────────────────────────────────
@@ -1441,6 +1623,26 @@ describe("useLogsFieldSource", () => {
       expect(searchObj.data.stream.removeFilterField).toBe("level");
     });
 
+    it("keeps a cell's exact '' or null pick apart from the blank row", async () => {
+      seed([stream("s1")]);
+      searchObj.data.query = "level = ''";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [EMPTY_TEXT_KEY] });
+      source.addValueFilters("level", [EMPTY_TEXT_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level = '' OR level = 'info')");
+      searchObj.data.query = "level is null";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
+      source.addValueFilters("level", [NULL_CELL_KEY, "info"], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = 'info')");
+      // Ticking the blank row over an exact pick writes the blank row once.
+      source.addValueFilters("level", [NULL_CELL_KEY, MISSING_VALUE_KEY], []);
+      expect(searchObj.data.stream.addToFilter).toBe("(level is null OR level = '')");
+      searchObj.data.query = "(level is null OR level = '')";
+      await nextTick();
+      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
+    });
+
     it("pre-checks the values the query holds, with embedded quotes undoubled", async () => {
       seed([stream("s1")]);
       searchObj.data.query = "level='it''s' or level='b'";
@@ -1451,11 +1653,14 @@ describe("useLogsFieldSource", () => {
       expect(source.activeExcludeValues.value).toEqual({ level: ["it's"] });
       searchObj.data.query = "level='' AND code IS NULL";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ code: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({
+        level: [EMPTY_TEXT_KEY],
+        code: [NULL_CELL_KEY],
+      });
       expect(source.activeExcludeValues.value).toEqual({});
       searchObj.data.query = "(level is null AND (level != 'c' OR level is null))";
       await nextTick();
-      expect(source.activeIncludeValues.value).toEqual({ level: [MISSING_VALUE_KEY] });
+      expect(source.activeIncludeValues.value).toEqual({ level: [NULL_CELL_KEY] });
       expect(source.activeExcludeValues.value).toEqual({ level: ["c"] });
       searchObj.data.query = "level = 'null' AND ok is not true";
       await nextTick();

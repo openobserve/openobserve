@@ -14,14 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { computed } from "vue";
 
 import { contextRegistry } from "@/composables/contextProviders/registry";
 import OFile from "@/lib/forms/File/OFile.vue";
 import { requestOverviewFocus } from "@/composables/goto/goToRequests";
 
-import type { CapabilityAgent, GateCode, Starter } from "@/composables/assistant";
+import type { CapabilityAgent, ContextChip, GateCode, Starter } from "@/composables/assistant";
 import { MAX_PROMPT_CHARS, readRecentMentions } from "@/composables/assistant";
 import { raw } from "@/types/i18n";
 
@@ -622,6 +622,90 @@ describe("AssistantLauncher", () => {
     });
   });
 
+  describe("@ menu side", () => {
+    const BELOW = "md:top-full!";
+    const CHIP: ContextChip = {
+      id: "mention:stream:logs:app",
+      kind: "stream",
+      label: raw("app"),
+      ref: { type: "stream", id: "app", org: "default", streamType: "logs" },
+      sizeBytes: 3,
+      provenance: "mention",
+      sent: "whitelist",
+    };
+    let rects: MockInstance<HTMLElement["getBoundingClientRect"]> | undefined;
+
+    // At 1440×900 the issue measured Home's clip at 138 and the menu's top at 85, so the field starts at 409.
+    // The textarea sits 8 under the field's top, or 48 once a chip row fills the strip above it.
+    async function openAt(clipTop: number | null, fieldTop: number, chips: ContextChip[] = []) {
+      const host = document.createElement("div");
+      if (clipTop !== null) host.style.overflowY = "hidden";
+      document.body.append(host);
+      rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+      rects.mockImplementation(function (this: HTMLElement) {
+        const strip = host.querySelector('[data-test="assistant-launcher-chip-row"]') ? 48 : 8;
+        const top =
+          this === host
+            ? (clipTop ?? 0)
+            : this.hasAttribute("data-assistant-keep-clear")
+              ? fieldTop
+              : this.tagName === "TEXTAREA"
+                ? fieldTop + strip
+                : 0;
+        return {
+          top,
+          bottom: top,
+          left: 0,
+          right: 0,
+          x: 0,
+          y: top,
+          width: 0,
+          height: 0,
+        } as DOMRect;
+      });
+      fake.current = fakeAssistant("available");
+      const wrapper = mount(AssistantLauncher, {
+        global: { plugins: [fakeRouter([]), fakeVuex()] },
+        attachTo: host,
+      });
+      mounted.push(wrapper);
+      await flushPromises();
+      if (chips.length) {
+        wrapper.vm.fill("why ", undefined, chips);
+        await flushPromises();
+        expect(wrapper.find('[data-test="assistant-launcher-chip-row"]').exists()).toBe(true);
+      }
+      await input(wrapper).setValue("why @default");
+      await flushPromises();
+      return wrapper.get('[data-test="assistant-mention-panel"]').classes();
+    }
+
+    afterEach(() => {
+      rects?.mockRestore();
+      document.documentElement.style.fontSize = "";
+    });
+
+    it("opens below when the clipping panel above the field has no room for it", async () => {
+      expect(await openAt(138, 409)).toContain(BELOW);
+    });
+
+    it("opens above wherever the room above the field holds the menu, else below", async () => {
+      expect(await openAt(null, 409)).not.toContain(BELOW);
+      expect(await openAt(138, 520)).not.toContain(BELOW);
+      expect(await openAt(null, 380)).not.toContain(BELOW);
+      expect(await openAt(null, 300)).toContain(BELOW);
+    });
+
+    it("sizes the room in rem, so a larger browser font still opens the menu below", async () => {
+      document.documentElement.style.fontSize = "20px";
+      expect(await openAt(null, 380)).toContain(BELOW);
+    });
+
+    it("measures from the field's top, so a chip row above the textarea cannot overstate the room", async () => {
+      expect(await openAt(138, 438, [CHIP])).toContain(BELOW);
+    });
+  });
+
   it("keeps an unmatched @query as text and lists context only in the @ menu", async () => {
     mentionPick.current = null;
     const { wrapper } = setupOn({});
@@ -856,6 +940,20 @@ describe("AssistantLauncher", () => {
     expect(reason.text()).toBe("Type a question or attach an image to ask");
     await input(wrapper).setValue("why?");
     expect(ask().attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("picks the agent named in `agent=` once the roster can answer, then drops the key", async () => {
+    const { wrapper, router } = setupOn({});
+    await router.replace({ name: "home", query: { period: "7d", agent: "sre" } });
+    await flushPromises();
+    expect(router.currentRoute.value.query).toHaveProperty("agent", "sre");
+    fake.current.capability.value = { ...fake.current.capability.value, agents: ROSTER };
+    await flushPromises();
+    expect(wrapper.get('[data-test="assistant-launcher-agent"]').attributes("data-agent")).toBe(
+      "sre",
+    );
+    expect(router.currentRoute.value).toMatchObject({ name: "home", query: { period: "7d" } });
+    expect(router.currentRoute.value.query).not.toHaveProperty("agent");
   });
 
   it("does nothing on an empty Enter on Home but say why, and keeps Home's URL", async () => {

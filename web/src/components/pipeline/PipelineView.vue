@@ -85,7 +85,7 @@ export default defineComponent({
     const lockedNodes = computed(() => {
       return props.pipeline.nodes.map((node: PipelineNode) => ({
         ...node,
-        type: node.io_type,
+        type: node.io_type === "input" || node.io_type === "output" ? node.io_type : "default",
       }));
     });
 

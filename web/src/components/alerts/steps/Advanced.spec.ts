@@ -26,14 +26,20 @@
 
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { defineComponent, nextTick } from "vue";
+import { defineComponent, nextTick, provide, ref } from "vue";
 import Advanced from "./Advanced.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import { createAdvancedSchema } from "@/components/alerts/AddAlert.schema";
+import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import { tierIsSet, type AlertSettingId } from "@/components/alerts/alertSettingTiers";
+import {
+  ALERT_SETTING_TIERS_KEY,
+  useAlertSettingTiers,
+} from "@/composables/alerts/useAlertSettingTiers";
 
 const listTeamsMock = vi.fn().mockResolvedValue({ data: [] });
 vi.mock("@/services/oncall", () => ({
@@ -120,13 +126,24 @@ describe("Advanced — descendant (binds into ancestor OForm) mode", () => {
     expect(host.findComponent(Advanced).emitted("update:contextAttributes")).toBeFalsy();
   });
 
+  it("keeps a ready-made alert's provenance out of the rows while the form still saves it", async () => {
+    const host = mountDescendant([
+      { id: "1", key: "library_id", value: "k8s/oom" },
+      { id: "2", key: "library_hash", value: "abc" },
+    ]);
+    await flushPromises();
+    expect(host.findAll('[data-test="alert-variables-key-input"]')).toHaveLength(0);
+    expect(host.find('[data-test="alert-variables-add-btn"]').exists()).toBe(true);
+    expect(hostForm(host).state.values.context_attributes).toHaveLength(2);
+  });
+
   it("typing description / row template writes into the PARENT form", async () => {
     const host = mountDescendant();
     const parentForm = hostForm(host);
 
-    const textareas = host.findAll("textarea");
-    // first textarea = description, second = row template
-    await textareas[0].setValue("a description");
+    await host
+      .find('[data-test="add-alert-description-textarea"] textarea')
+      .setValue("a description");
     await flushPromises();
     expect(parentForm.state.values.description).toBe("a description");
 
@@ -134,6 +151,19 @@ describe("Advanced — descendant (binds into ancestor OForm) mode", () => {
     await flushPromises();
     expect(parentForm.state.values.row_template).toBe("row tmpl");
   });
+
+  it.each(["add-alert-description-textarea", "add-alert-row-input-textarea"])(
+    "a focused %s scrolls itself back into view after it grows",
+    async (dataTest) => {
+      const host = mountDescendant();
+      const reveal = vi.fn();
+      const field = host.find(`[data-test="${dataTest}"] textarea`);
+      (field.element as HTMLElement).scrollIntoView = reveal;
+      await field.trigger("focusin");
+      await flushPromises();
+      expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
+    },
+  );
 
   it("template select + row-template-type toggle write into the PARENT form", async () => {
     const host = mountDescendant();
@@ -244,6 +274,16 @@ describe("Advanced — on-call team picker", () => {
     expect(listTeamsMock).not.toHaveBeenCalled();
   });
 
+  it("gives the Priority select the team picker's width, so 'Not set (pages as P2)' is not cut", async () => {
+    setOnCall(true);
+    const host = mountDescendant();
+    await flushPromises();
+
+    const selects = host.findAllComponents({ name: "OFormSelect" });
+    const widthOf = (name: string) => selects.find((s) => s.props("name") === name)?.props("width");
+    expect(widthOf("priority")).toBe(widthOf("oncall_team"));
+  });
+
   it("renders the team options when on-call is enabled", async () => {
     setOnCall(true);
     listTeamsMock.mockResolvedValueOnce({
@@ -287,13 +327,25 @@ describe("Advanced — on-call team picker", () => {
     const options = (host: any) =>
       host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions;
     let savedConfig: any;
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
 
     beforeEach(() => {
       savedConfig = store.state.zoConfig;
+      config.isEnterprise = "true";
       lockOnCall();
     });
     afterEach(() => {
       store.state.zoConfig = savedConfig;
+      Object.assign(config, edition);
+    });
+
+    it("shows nothing, not even a lock, on an OSS build", async () => {
+      config.isEnterprise = "false";
+      config.isCloud = "false";
+      const host = mountDescendant();
+      await seedTeam(host, "tm_sre", { tm_sre: "Platform SRE" });
+      expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(false);
+      expect(host.find('[data-test="alert-oncall-team-locked"]').exists()).toBe(false);
     });
 
     it("shows a kept team by name with the lock, and fetches nothing", async () => {
@@ -351,5 +403,146 @@ describe("Advanced — on-call team picker", () => {
 
     expect(host.find('[data-test="alert-oncall-team-select"]').exists()).toBe(true);
     expect(host.findComponent({ name: "Step6Advanced" }).vm.oncallTeamOptions).toEqual([]);
+  });
+});
+
+// The sectioned editor: tiers decide which rows show, the section slots decide where.
+describe("Advanced — in the sectioned editor", () => {
+  const slot = () => document.body.appendChild(document.createElement("div"));
+  const mountSectioned = (values: Record<string, unknown> = {}, reveal: AlertSettingId[] = []) => {
+    const targets = { advancedOncall: slot(), advancedDetails: slot() };
+    const advanced = {
+      template: slot(),
+      rowTemplate: slot(),
+      variables: slot(),
+    };
+    const defaultValues = {
+      template: "",
+      context_attributes: [],
+      description: "",
+      row_template: "",
+      row_template_type: "String",
+      ...values,
+    };
+    const Host = defineComponent({
+      components: { OForm, Advanced },
+      setup() {
+        const tiers = useAlertSettingTiers({
+          available: () => true,
+          isSet: (id) => tierIsSet(id, { form: defaultValues, anomaly: null }),
+          showAll: ref(false),
+        });
+        reveal.forEach(tiers.reveal);
+        for (const [id, el] of Object.entries(advanced))
+          tiers.setAdvancedSlot(id as AlertSettingId, el);
+        provide(ALERT_SETTING_TIERS_KEY, tiers);
+        return { schema: createAdvancedSchema(), defaultValues, targets };
+      },
+      template: `<OForm :schema="schema" :default-values="defaultValues" @submit="() => {}">
+        <Advanced :section-targets="targets" />
+      </OForm>`,
+    });
+    const host = mount(Host, { ...globalCfg, attachTo: document.body });
+    const has = (target: HTMLElement, dt: string) => !!target.querySelector(`[data-test="${dt}"]`);
+    return { host, targets, advanced, has };
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("row template and the template's refresh sit in their Advanced tab slots", () => {
+    const { host, targets, advanced, has } = mountSectioned({}, ["template", "rowTemplate"]);
+    expect(has(advanced.rowTemplate, "add-alert-row-input-textarea")).toBe(true);
+    expect(has(targets.advancedDetails, "add-alert-row-input-textarea")).toBe(false);
+    (
+      advanced.template.querySelector('[data-test="advanced-template-refresh-btn"]') as HTMLElement
+    ).click();
+    expect(host.findComponent(Advanced).emitted("refresh:templates")).toHaveLength(1);
+  });
+
+  it("the message rows always show on the Advanced tab, none behind a link", () => {
+    const { advanced, has } = mountSectioned();
+    expect(has(advanced.rowTemplate, "add-alert-row-input-textarea")).toBe(true);
+    expect(has(advanced.template, "advanced-template-override-select")).toBe(true);
+    expect(has(advanced.variables, "advanced-variables-info-btn")).toBe(true);
+  });
+
+  it("description always shows and grows on focus", async () => {
+    const { host, targets } = mountSectioned();
+    const box = () => targets.advancedDetails.querySelector("textarea") as HTMLTextAreaElement;
+    box().value = "page the payments team";
+    box().dispatchEvent(new Event("input"));
+    await flushPromises();
+    expect(hostForm(host).state.values.description).toBe("page the payments team");
+    expect(box().rows).toBe(3);
+    box().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(box().rows).toBeGreaterThan(3);
+  });
+
+  it.each([
+    ["alert-tags-input", {}, true],
+    ["alert-tags-input", { tags: ["a"] }, true],
+    ["alert-priority-select", {}, true],
+    ["alert-priority-select", { priority: 2 }, true],
+  ])("%s with %o shows: %s (Advanced rows always render)", (dt, values, shown) => {
+    const { host } = mountSectioned(values);
+    expect(host.find(`[data-test="${dt}"]`).exists()).toBe(shown);
+  });
+});
+
+describe("Advanced — runbook URL", () => {
+  it("writes the link into the PARENT form", async () => {
+    const host = mountDescendant();
+
+    await host
+      .find('[data-test="alert-runbook-url-input"] input')
+      .setValue("https://wiki.example.com/rb");
+    await flushPromises();
+
+    expect(hostForm(host).state.values.runbook_url).toBe("https://wiki.example.com/rb");
+  });
+
+  it("sits directly after the description", () => {
+    const host = mountDescendant();
+    const row = host.find('[data-test="add-alert-runbook-url-row"]').element;
+
+    expect(
+      row.previousElementSibling?.querySelector('textarea[aria-label="Description"]'),
+    ).not.toBeNull();
+  });
+
+  it("checks the link when the field is left, then clears the message as it is fixed", async () => {
+    const host = mountDescendant();
+    const input = host.find('[data-test="alert-runbook-url-input"] input');
+    const message = () => host.find('[data-test="alert-runbook-url-input"]').text();
+    const schemeError = i18n.global.t("alerts.validation.runbookUrlScheme");
+
+    await input.setValue("wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+
+    await input.trigger("blur");
+    await flushPromises();
+    expect(message()).toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors.length).toBeGreaterThan(0);
+
+    await input.setValue("https://wiki.example.com/rb");
+    await flushPromises();
+    expect(message()).not.toContain(schemeError);
+    expect(hostForm(host).getFieldMeta("runbook_url").errors).toEqual([]);
+
+    await input.setValue("https://wiki example.com");
+    await flushPromises();
+    expect(message()).toContain(i18n.global.t("alerts.validation.runbookUrlWhitespace"));
+  });
+
+  it("is absent on a composite alert, which stores no runbook", async () => {
+    const host = mountDescendant();
+    hostForm(host).setFieldValue("is_real_time", "composite");
+    await flushPromises();
+
+    expect(host.find('[data-test="alert-runbook-url-input"]').exists()).toBe(false);
   });
 });

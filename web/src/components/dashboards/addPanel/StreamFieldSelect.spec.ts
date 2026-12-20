@@ -378,6 +378,19 @@ describe("StreamFieldSelect", () => {
       expect(() => wrapper.unmount()).not.toThrow();
     });
 
+    it("loads a joined stream of another type with its own type (#9945)", async () => {
+      wrapper = createWrapper({
+        streams: [
+          { stream: "default_stream" },
+          { stream: "cpu", streamAlias: "stream_0", streamType: "metrics" },
+        ],
+      });
+      await flushPromises();
+
+      expect(getStreamMock).toHaveBeenCalledWith("default_stream", "logs", true);
+      expect(getStreamMock).toHaveBeenCalledWith("cpu", "metrics", true);
+    });
+
     it("should handle multiple stream updates", async () => {
       wrapper = createWrapper();
       await flushPromises();

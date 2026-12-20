@@ -17,6 +17,12 @@ import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { TranslateFn } from "@/types/i18n";
 
+// The agents API is Enterprise/Cloud-only; CI has no .env to turn it on.
+vi.mock("@/aws-exports", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@/aws-exports")>();
+  return { default: { ...mod.default, isEnterprise: "true" } };
+});
+
 vi.mock("vuex", () => ({
   useStore: () => ({ state: { selectedOrganization: { identifier: "default" } } }),
 }));
@@ -31,15 +37,17 @@ vi.mock("@/services/gen-ai-agent-mapping.service", () => ({
   default: {
     listAgents: async () => ({
       agents: [
-        { name: "omp", source_stream: "agents_stream" },
-        { name: "shared", source_stream: "agents_stream" },
-        { name: "shared", source_stream: "other_stream" },
+        { name: "omp", source_stream: "agents_stream", env: "staging" },
+        { name: "claude-code", source_stream: "agents_stream", tracks_subagents: true },
+        { name: "shared", source_stream: "agents_stream", env: "prod" },
+        { name: "shared", source_stream: "other_stream", env: "prod" },
       ],
     }),
   },
 }));
 
 import { useLlmPageScope } from "./useLlmPageScope";
+import { ALL_AGENTS_VALUE } from "@/plugins/traces/llmAgentFilter";
 
 describe("useLlmPageScope", () => {
   async function loaded() {
@@ -60,11 +68,46 @@ describe("useLlmPageScope", () => {
     expect(scope.value).toBe("");
   });
 
+  // Before, Users and Budgets scoped by gen_ai_agent_name alone and missed subagent spend.
+  it("includes the picked agent's subagents when its stream stores the root agent", async () => {
+    const { agentName, scope } = await loaded();
+    agentName.value = "claude-code";
+    expect(scope.value).toContain("gen_ai_root_agent_name = 'claude-code'");
+    agentName.value = "omp";
+    expect(scope.value).not.toContain("gen_ai_root_agent_name");
+    expect(scope.value).toContain("gen_ai_agent_name = 'omp'");
+  });
+
   it("keeps the agent when the new stream has it too", async () => {
     const { stream, agentName } = await loaded();
     agentName.value = "shared";
     stream.value = "other_stream";
     await nextTick();
     expect(agentName.value).toBe("shared");
+  });
+
+  // Before, the env stayed in the SQL with no env picker on the new stream to clear it.
+  it("drops an env the new stream's agents never report", async () => {
+    const { stream, env, scope } = await loaded();
+    env.value = "staging";
+    stream.value = "other_stream";
+    await nextTick();
+    expect(env.value).toBe(ALL_AGENTS_VALUE);
+    expect(scope.value).toBe("");
+  });
+
+  it("keeps an env the new stream reports too", async () => {
+    const { stream, env } = await loaded();
+    env.value = "prod";
+    stream.value = "other_stream";
+    await nextTick();
+    expect(env.value).toBe("prod");
+  });
+
+  it("drops a carried-over env the loaded stream never reports", async () => {
+    const scope = useLlmPageScope(((key: string) => key) as unknown as TranslateFn);
+    scope.env.value = "gone";
+    await scope.load(1, 2);
+    expect(scope.env.value).toBe(ALL_AGENTS_VALUE);
   });
 });

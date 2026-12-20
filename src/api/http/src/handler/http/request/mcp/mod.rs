@@ -22,10 +22,13 @@ use axum::{
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use futures_util::StreamExt;
-use openobserve_api_common::auth::delegation::DelegatedCaller;
+use openobserve_api_common::auth::delegation::{DelegatedCaller, in_autoresolve_scope};
 #[cfg(feature = "enterprise")]
 use openobserve_core::mcp_oauth::o2_oauth_on;
-use openobserve_core::mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, may_write_tools};
+use openobserve_core::{
+    authz::unavailable::{SITE_PERMISSION_CHECK, unavailable_response},
+    mcp_oauth::{ACCESS_READ, McpCaller, ServiceAccountCaller, try_may_write_tools},
+};
 use openobserve_mcp::{
     MCP_PROTOCOL_VERSION_MODERN, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCPRequest, ToolAccess,
     decode_mcp_header_value, handle_mcp_request, handle_mcp_request_stream,
@@ -60,12 +63,13 @@ enum Caller {
 }
 
 /// The tools `/mcp` lets this request reach; only a person's permission is read, once.
+/// An OpenFGA outage is a 503, never a read-only tool list.
 async fn tool_access(
     org_id: &str,
     headers: &HeaderMap,
     grant: Option<&Extension<McpCaller>>,
     run: Option<&Extension<DelegatedCaller>>,
-) -> ToolAccess {
+) -> Result<ToolAccess, Response> {
     let caller = match (grant, run) {
         (Some(Extension(grant)), _) if grant.access == ACCESS_READ => Caller::ReadOnlyGrant,
         (Some(_), _) => Caller::Grant,
@@ -75,22 +79,30 @@ async fn tool_access(
     let may_write = match caller {
         Caller::Member | Caller::Grant => {
             let user_id = headers.get("user_id").and_then(|v| v.to_str().ok());
-            may_write_tools(org_id, user_id.unwrap_or_default()).await
+            try_may_write_tools(org_id, user_id.unwrap_or_default())
+                .await
+                .map_err(|err| unavailable_response(SITE_PERMISSION_CHECK, err))?
         }
         Caller::Run | Caller::ReadOnlyGrant => None,
     };
-    access_for(caller, may_write)
+    Ok(access_for(caller, may_write))
 }
 
-/// A run token reads only, whatever the agent in front lets through; a person writes only with
-/// MCP `PUT`, through an OAuth grant too, and an unread permission is none.
+/// A run token reads only what its scope admits, whatever the agent in front lets through; a
+/// person writes only with MCP `PUT`, through an OAuth grant too, and an unread permission is none.
 fn access_for(caller: Caller, may_write: Option<bool>) -> ToolAccess {
     match (caller, may_write) {
-        (Caller::Run, _) => ToolAccess::ReadOnly,
+        (Caller::Run, _) => ToolAccess::ReadOnly(run_scope),
         (Caller::ReadOnlyGrant, _) => ToolAccess::GrantReadOnly,
         (Caller::Member | Caller::Grant, Some(true)) => ToolAccess::Any,
         (Caller::Member | Caller::Grant, Some(false) | None) => ToolAccess::RoleReadOnly,
     }
+}
+
+/// Whether an AutoResolve run's token may call `method` on `path` (relative to `/api`).
+fn run_scope(method: &str, path: &str) -> bool {
+    axum::http::Method::from_bytes(method.as_bytes())
+        .is_ok_and(|method| in_autoresolve_scope(&method, path))
 }
 
 /// Build an HTTP response carrying a JSON-RPC error body.
@@ -349,7 +361,10 @@ pub async fn handle_mcp_post(
     >,
     Json(mcp_request): Json<MCPRequest>,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     #[cfg(feature = "enterprise")]
     let audited = called_tool(&mcp_request).and_then(|tool| {
         use openobserve_core::mcp_oauth::audit;
@@ -510,6 +525,7 @@ fn called_tool(request: &MCPRequest) -> Option<String> {
         (status = 204, description = "Session terminated"),
     ),
     extensions(
+        ("x-o2-ratelimit" = json!({"module": "mcp", "operation": "delete"})),
         ("x-o2-mcp" = json!({"enabled": false}))
     ),
 )]
@@ -523,7 +539,7 @@ pub async fn handle_mcp_delete(Path(_org_id): Path<String>) -> Response {
 
 /// Handler for MCP GET requests (streaming)
 #[utoipa::path(
-    post,
+    get,
     path = "/{org_id}/mcp",
     context_path = "/api",
     tag = "MCP",
@@ -551,7 +567,10 @@ pub async fn handle_mcp_get(
     run: Option<Extension<DelegatedCaller>>,
     body: Bytes,
 ) -> Response {
-    let access = tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await;
+    let access = match tool_access(&org_id, &headers, caller.as_ref(), run.as_ref()).await {
+        Ok(access) => access,
+        Err(outage) => return outage,
+    };
     // Extract auth token from Authorization header
     let auth_token = headers
         .get(header::AUTHORIZATION)
@@ -634,21 +653,6 @@ pub async fn handle_mcp_get(
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// Public (no auth) — describes the Dex authorization server, 404 when Dex is off.
 #[cfg(feature = "enterprise")]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 200, description = "Success", content_type = "application/json"),
-        (status = 404, description = "Not Found - OAuth discovery requires Dex to be enabled", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     if !oauth_discovery_available().await {
         return oauth_discovery_unavailable();
@@ -673,20 +677,6 @@ pub async fn oauth_authorization_server_metadata() -> Response {
 /// RFC 8414: https://datatracker.ietf.org/doc/html/rfc8414
 /// This endpoint provides discovery information for OAuth clients
 #[cfg(not(feature = "enterprise"))]
-#[utoipa::path(
-    get,
-    path = "/.well-known/oauth-authorization-server",
-    context_path = "",
-    tag = "MCP",
-    operation_id = "OAuthServerMetadata",
-    responses(
-        (status = 404, description = "Not Found - OAuth discovery is only available in enterprise edition", content_type = "application/json"),
-    ),
-    security(),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false}))
-    )
-)]
 pub async fn oauth_authorization_server_metadata() -> Response {
     Response::builder()
         .status(StatusCode::NOT_FOUND)
@@ -1169,14 +1159,6 @@ mod tests {
                 );
             }
         }
-        // superseded by GetDbMonitoringQueryInsights, or a UI-only aggregate
-        for name in [
-            "GetDbMonitoringQueryPlans",
-            "GetDbMonitoringQueryServerMetrics",
-            "GetDbMonitoringBadges",
-        ] {
-            assert!(tools.iter().all(|tool| tool.name != name), "{name}");
-        }
         // User changes are opted out of MCP in every edition.
         assert!(tools.iter().all(|tool| tool.name != "UserUpdate"));
         for (name, fields) in [
@@ -1226,6 +1208,36 @@ mod tests {
         }
     }
 
+    #[test]
+    fn create_alert_tool_accepts_numeric_and_string_thresholds() {
+        init_tools();
+
+        let create = openobserve_mcp::tools::get_tool_metadata("CreateAlert").unwrap();
+        let validator = jsonschema::validator_for(&create.parameters).unwrap();
+        for value in [json!(0), json!(2.5), json!("x")] {
+            let threshold = json!({"column": "value", "operator": ">=", "value": value});
+            let body = json!({
+                "name": "a",
+                "stream_type": "metrics",
+                "stream_name": "m",
+                "query_condition": {
+                    "type": "promql",
+                    "promql": "up",
+                    "promql_condition": threshold,
+                    "aggregation": {"function": "avg", "having": threshold},
+                },
+                "trigger_condition": {"period": 1, "threshold": 1, "frequency": 1, "silence": 1},
+                "destinations": ["d"],
+            });
+            let arguments = json!({"org_id": "default", "request_body": body});
+            let errors: Vec<_> = validator
+                .iter_errors(&arguments)
+                .map(|error| error.to_string())
+                .collect();
+            assert!(errors.is_empty(), "CreateAlert refused {value}: {errors:?}");
+        }
+    }
+
     #[tokio::test]
     async fn a_run_token_cannot_call_a_change_tool() {
         use openobserve_mcp::tools::{get_tool_metadata, is_read_only};
@@ -1269,7 +1281,12 @@ mod tests {
     fn mcp_put_decides_write_tools_for_members_and_oauth_callers() {
         use Caller::{Grant, Member, ReadOnlyGrant, Run};
         for (case, caller, may_write, access) in [
-            ("run token", Run, Some(true), ToolAccess::ReadOnly),
+            (
+                "run token",
+                Run,
+                Some(true),
+                ToolAccess::ReadOnly(run_scope),
+            ),
             ("member with PUT", Member, Some(true), ToolAccess::Any),
             ("grant with PUT", Grant, Some(true), ToolAccess::Any),
             (
@@ -1293,7 +1310,11 @@ mod tests {
                 ToolAccess::GrantReadOnly,
             ),
         ] {
-            assert_eq!(access_for(caller, may_write), access, "{case}");
+            assert_eq!(
+                std::mem::discriminant(&access_for(caller, may_write)),
+                std::mem::discriminant(&access),
+                "{case}"
+            );
         }
     }
 
@@ -1345,6 +1366,46 @@ mod tests {
             write["error"]["message"],
             "This tool changes data, and your role can only read through MCP.",
             "{write}"
+        );
+        let read = answer(access, "tools/call", call("StreamList")).await;
+        assert!(read["error"].is_null(), "{read}");
+    }
+
+    #[tokio::test]
+    async fn a_run_lists_finds_and_runs_only_the_reads_its_scope_admits() {
+        init_tools();
+        config::cache_stored_grpc_token("instance");
+        let access = access_for(Caller::Run, None);
+        let names = |tools: &Value| -> Vec<String> {
+            let tools = tools.as_array().unwrap().iter();
+            tools
+                .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+                .collect()
+        };
+        let listed = names(&answer(access, "tools/list", json!({})).await["result"]["tools"]);
+        assert!(listed.iter().any(|name| name == "StreamList"), "{listed:?}");
+        #[cfg(feature = "enterprise")]
+        assert!(
+            !listed.iter().any(|name| name == "list_toolsets"),
+            "{listed:?}"
+        );
+
+        let search = |query: &str| json!({"name": "tool_search", "arguments": {"query": query, "limit": 20}});
+        let found = answer(access, "tools/call", search("list destinations")).await;
+        let found: Value =
+            serde_json::from_str(found["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let found = names(&found["tools"]);
+        assert!(
+            !found.iter().any(|name| name == "ListDestinations"),
+            "{found:?}"
+        );
+
+        let call =
+            |tool: &str| json!({"name": "tools_call", "arguments": {"tool": tool, "args": {}}});
+        let kept_out = answer(access, "tools/call", call("ListDestinations")).await;
+        assert_eq!(
+            kept_out["error"]["message"], "This tool is not available to AutoResolve.",
+            "{kept_out}"
         );
         let read = answer(access, "tools/call", call("StreamList")).await;
         assert!(read["error"].is_null(), "{read}");

@@ -84,6 +84,12 @@ class OpenObserveClient:
     def patch(self, path: str, **kw: Any) -> requests.Response:  return self.request("PATCH", path, **kw)
     def delete(self, path: str, **kw: Any) -> requests.Response: return self.request("DELETE", path, **kw)
 
+    def build_type(self) -> str:
+        """The server's edition from `/config`: `opensource`, `enterprise` or `cloud`."""
+        resp = self.get("config", prefix="")
+        assert resp.status_code == 200, f"GET /config: {resp.status_code} {resp.text[:200]}"
+        return resp.json()["build_type"]
+
     # ----- endpoint groups (lazy import + construction) -----
 
     @property

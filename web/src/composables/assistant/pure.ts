@@ -161,6 +161,7 @@ export type {
   ProposalProvenance,
 } from "./useEditorProposal";
 export {
+  MAX_CHART_POINTS,
   MAX_HIT_ROWS,
   answerDataAt,
   answerQueriesAllEmpty,
@@ -184,6 +185,7 @@ export {
   MARKDOWN_LINK_ROUTES,
   rebuildMarkdownTarget,
   buildNavigationRoute,
+  navigationObjectKey,
   type LinkKind,
   type LinkTarget,
 } from "./navigationRoutes";

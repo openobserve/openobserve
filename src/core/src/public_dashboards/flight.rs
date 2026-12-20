@@ -68,8 +68,10 @@ pub struct Built {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
     Panic,
-    /// The authorization service or the membership read failed; serve nothing.
+    /// The membership read, a check or a wait failed; serve nothing.
     Unavailable,
+    /// The authorization service could not answer a permission check; serve nothing.
+    AuthzUnavailable,
     /// Paused, expired, revoked, departed publisher or range removed: the file is gone.
     NotServable,
 }
@@ -90,7 +92,12 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// Publishes the build's estimate from the search partition call.
+    #[cfg(test)]
+    pub fn waiters(&self) -> u32 {
+        self.waiters.load(Ordering::SeqCst)
+    }
+
+    /// Publishes the build's estimate from the panels' scan sizes.
     pub fn set_estimate(&self, secs: u64) {
         self.estimate_secs.store(secs, Ordering::Relaxed);
     }
@@ -317,7 +324,7 @@ impl TraceFamily {
     pub async fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         // The prefix itself is never registered, so only the children are aborted.
-        search_service::abort_trace_family(&self.org_id, &self.prefix).await;
+        search_service::query_manager::abort_trace_family(&self.org_id, &self.prefix).await;
     }
 }
 

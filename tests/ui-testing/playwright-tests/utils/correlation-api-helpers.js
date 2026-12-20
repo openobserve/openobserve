@@ -28,6 +28,7 @@ const {
   authedRequest,
 } = require("./cloud-auth.js");
 const { ingestBase } = require("./ingest-url.js");
+const { ingestWithRetry } = require("./ingest-retry.js");
 
 const BASE = process.env.ZO_BASE_URL || "http://localhost:5080";
 
@@ -149,10 +150,11 @@ async function deleteOrg(page, org) {
 async function ingestLogs(page, org, stream, records) {
   const ts = nowMicros();
   const data = records.map((r) => ({ _timestamp: ts, ...r }));
-  const res = await page.request.post(`${ingestBase(BASE)}/api/${org}/${stream}/_json`, {
-    headers: await ingestHeaders(page, org),
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(`${ingestBase(BASE)}/api/${org}/${stream}/_json`, {
+    headers,
     data,
-  });
+  }), { label: `correlation logs ${stream}` });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(
@@ -190,10 +192,11 @@ async function ingestMetrics(page, org, records) {
     value: 1,
     ...r,
   }));
-  const res = await page.request.post(
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(
     `${ingestBase(BASE)}/api/${org}/ingest/metrics/_json`,
-    { headers: await ingestHeaders(page, org), data },
-  );
+    { headers, data },
+  ), { label: 'correlation metrics' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok() || body.code !== 200) {
     throw new Error(`ingestMetrics failed: ${res.status()} ${JSON.stringify(body)}`);
@@ -249,10 +252,11 @@ async function ingestTraces(page, org, serviceName, attrs, childCount = 1) {
       },
     ],
   };
-  const res = await page.request.post(`${ingestBase(BASE)}/api/${org}/v1/traces`, {
-    headers: await ingestHeaders(page, org),
+  const headers = await ingestHeaders(page, org);
+  const res = await ingestWithRetry(() => page.request.post(`${ingestBase(BASE)}/api/${org}/v1/traces`, {
+    headers,
     data,
-  });
+  }), { label: 'correlation traces' });
   if (!res.ok()) {
     throw new Error(`ingestTraces failed: ${res.status()} ${await res.text()}`);
   }
@@ -421,6 +425,15 @@ async function searchLogs(page, org, sql) {
   return body.hits || [];
 }
 
+/** Number of series the PromQL instant query `metric` returns in `org` (0 while it is not queryable). */
+async function countMetricSeries(page, org, metric) {
+  const res = await page.request.get(
+    `${BASE}/api/${org}/prometheus/api/v1/query?query=${metric}`,
+    { headers: getAuthHeaders() },
+  );
+  return ((await res.json().catch(() => ({})))?.data?.result ?? []).length;
+}
+
 /** Build `SELECT * FROM "stream" WHERE f1='v1' AND ...` from a filters map. */
 function sqlForFilters(stream, filters) {
   const where = Object.entries(filters)
@@ -453,6 +466,7 @@ module.exports = {
   seedDetectionRuleCandidates,
   deleteLogStream,
   ingestMetrics,
+  countMetricSeries,
   ingestTraces,
   listServices,
   correlate,

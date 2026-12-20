@@ -21,7 +21,13 @@ if (import.meta.env.DEV && !form) {
 </script>
 
 <template>
-  <component v-if="form" :is="form.Field" :name="props.name">
+  <component
+    v-if="form"
+    :is="form.Field"
+    :name="props.name"
+    :validators="props.validators"
+    :listeners="props.listeners"
+  >
     <template #default="{ field }">
       <OInput
         v-bind="$attrs"
@@ -49,6 +55,7 @@ if (import.meta.env.DEV && !form) {
         :id="props.id"
         :size="props.size"
         :width="props.width"
+        :fit-content="props.fitContent"
         :model-value="field.state.value"
         :error="shown(field).invalid"
         :error-message="
@@ -75,6 +82,9 @@ if (import.meta.env.DEV && !form) {
         </template>
         <template v-if="$slots.tooltip" #tooltip>
           <slot name="tooltip" />
+        </template>
+        <template v-if="$slots['label-end']" #label-end>
+          <slot name="label-end" />
         </template>
         <template v-if="$slots.append" #append>
           <slot name="append" />

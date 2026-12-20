@@ -40,7 +40,7 @@ use utoipa::openapi::OpenApi;
 
 use super::{
     schema::simplify_schema,
-    types::{MCPTool, SummaryFieldsConfig, ToolAccess},
+    types::{MCPTool, RunScope, SummaryFieldsConfig, ToolAccess},
 };
 
 /// Extension key for MCP configuration
@@ -442,8 +442,8 @@ pub(crate) fn search_in(
 
     // A narrowed caller ranks every tool, so hidden ones cannot crowd out what it may see.
     let pool = match access {
-        ToolAccess::Any | ToolAccess::ReadOnly => limit,
-        ToolAccess::RoleReadOnly | ToolAccess::GrantReadOnly => {
+        ToolAccess::Any => limit,
+        ToolAccess::ReadOnly(_) | ToolAccess::RoleReadOnly | ToolAccess::GrantReadOnly => {
             search_index.tools_by_name.len().max(limit)
         }
     };
@@ -786,10 +786,36 @@ pub fn find_tool_metadata(name: &str) -> Option<rmcp_openapi::ToolMetadata> {
     TOOL_METADATA_CACHE.get()?.get(name).cloned()
 }
 
-/// A GET, or a search on its search route (SearchSQL runs there).
 pub fn is_read_only(metadata: &rmcp_openapi::ToolMetadata) -> bool {
-    let method = metadata.method.to_ascii_uppercase();
-    method == "GET" || (method == "POST" && metadata.path == SEARCH_PATH)
+    is_read_only_route(&metadata.method, &metadata.path)
+}
+
+/// A GET, or a search on its search route (SearchSQL runs there).
+pub fn is_read_only_route(method: &str, path: &str) -> bool {
+    let method = method.to_ascii_uppercase();
+    method == "GET" || (method == "POST" && path == SEARCH_PATH)
+}
+
+/// Whether a run token may call the registered tool `name`: a read on a route its scope admits.
+pub(crate) fn run_may_call(name: &str, in_scope: RunScope) -> bool {
+    TOOL_METADATA_CACHE
+        .get()
+        .and_then(|tools| tools.get(name))
+        .is_some_and(|metadata| {
+            let method = metadata.method.to_ascii_uppercase();
+            is_read_only_route(&method, &metadata.path)
+                && in_scope(&method, &scope_path(&metadata.path))
+        })
+}
+
+/// A tool's route as a delegated token's scope reads it: relative to `/api`, each `{param}` filled.
+pub fn scope_path(path: &str) -> String {
+    let segments: Vec<&str> = path
+        .trim_start_matches("/api/")
+        .split('/')
+        .map(|s| if s.starts_with('{') { "zz" } else { s })
+        .collect();
+    segments.join("/")
 }
 
 /// Get the summary fields config for a tool (if configured via x-o2-mcp extension)
@@ -819,6 +845,7 @@ pub(crate) fn loopback_client_builder() -> Result<(reqwest::ClientBuilder, url::
     let mut client_builder = reqwest::Client::builder()
         .user_agent(format!("openobserve/{}", config::VERSION))
         .timeout(std::time::Duration::from_secs(30))
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none());
     if zo_config.http.tls_enabled {
         // Loopback to our own listener, whose cert is issued for the service name, not localhost

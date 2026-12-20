@@ -260,7 +260,7 @@ fn merge_trigger_rows(
     trigger_slots: &mut HashMap<String, TriggerSlot>,
     key: &str,
     labels: u64,
-    alert: &alert::Alert,
+    alert: &std::sync::Arc<alert::Alert>,
     rows: Vec<config::utils::json::Map<String, config::utils::json::Value>>,
 ) {
     match trigger_slots.get_mut(key) {
@@ -534,7 +534,7 @@ mod tests {
             &mut slots,
             "k",
             1,
-            &alert::Alert::default(),
+            &std::sync::Arc::new(alert::Alert::default()),
             vec![labelled_row("east")],
         );
         assert_eq!(triggers.len(), 1);
@@ -547,7 +547,7 @@ mod tests {
         // Every label set is its own series, and the reported bug loses all but the first.
         let mut triggers: TriggerAlertData = Vec::new();
         let mut slots = HashMap::new();
-        let alert = alert::Alert::default();
+        let alert = std::sync::Arc::new(alert::Alert::default());
         for (labels, name) in [(1u64, "east"), (2, "west"), (3, "north")] {
             merge_trigger_rows(
                 &mut triggers,
@@ -572,7 +572,7 @@ mod tests {
         // One series repeats its labels per sample, which must not add a row each time.
         let mut triggers: TriggerAlertData = Vec::new();
         let mut slots = HashMap::new();
-        let alert = alert::Alert::default();
+        let alert = std::sync::Arc::new(alert::Alert::default());
         for value in ["t1", "t2", "t3"] {
             merge_trigger_rows(
                 &mut triggers,
@@ -596,7 +596,7 @@ mod tests {
             &mut slots,
             "a",
             1,
-            &alert::Alert::default(),
+            &std::sync::Arc::new(alert::Alert::default()),
             vec![labelled_row("x")],
         );
         merge_trigger_rows(
@@ -604,7 +604,7 @@ mod tests {
             &mut slots,
             "b",
             1,
-            &alert::Alert::default(),
+            &std::sync::Arc::new(alert::Alert::default()),
             vec![labelled_row("y")],
         );
         assert_eq!(triggers.len(), 2);
@@ -616,7 +616,7 @@ mod tests {
     fn merge_trigger_rows_stops_at_the_label_limit() {
         let mut triggers: TriggerAlertData = Vec::new();
         let mut slots = HashMap::new();
-        let alert = alert::Alert::default();
+        let alert = std::sync::Arc::new(alert::Alert::default());
         for i in 0..(TRIGGER_LABEL_LIMIT + 25) {
             merge_trigger_rows(
                 &mut triggers,
@@ -634,7 +634,7 @@ mod tests {
     fn trigger_wants_labels_gates_on_seen_and_capacity() {
         let mut triggers: TriggerAlertData = Vec::new();
         let mut slots = HashMap::new();
-        let alert = alert::Alert::default();
+        let alert = std::sync::Arc::new(alert::Alert::default());
         assert!(
             trigger_wants_labels(&slots, "k", 1),
             "an alert with nothing yet takes any label set"
@@ -752,5 +752,73 @@ mod tests {
             signature_without_labels(&never_had_the_label, METRICS_HASH_EXCLUDED_LABELS),
             "the stale hash must not contribute to the recomputed signature"
         );
+    }
+
+    /// One ingest of a new metric over `path`, the way its HTTP handler calls the service.
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    async fn ingest_metric(path: &str, org_id: &str, name: &str) {
+        use prost::Message;
+        use proto::prometheus_rpc;
+
+        let user = ingestion_common::IngestUser::from_user_email("a@a.com");
+        match path {
+            "json" => {
+                let body = json::json!([{"__name__": name, "__type__": "gauge", "value": 1}]);
+                let resp = super::json::ingest(org_id, None, body.to_string().into(), user).await;
+                assert_eq!(resp.unwrap().code, 200, "{path}");
+            }
+            "otlp" => {
+                let now = config::utils::time::now_micros() * 1000;
+                let point = json::json!({"timeUnixNano": now.to_string(), "asDouble": 1.0});
+                let metric = json::json!({"name": name, "gauge": {"dataPoints": [point]}});
+                let body =
+                    json::json!({"resourceMetrics": [{"scopeMetrics": [{"metrics": [metric]}]}]});
+                let resp = super::otlp::otlp_json(org_id, body.to_string().into(), user).await;
+                assert!(resp.status().is_success(), "{path}: {}", resp.status());
+            }
+            _ => {
+                let request = prometheus_rpc::WriteRequest {
+                    timeseries: vec![],
+                    metadata: vec![prometheus_rpc::MetricMetadata {
+                        r#type: prometheus_rpc::metric_metadata::MetricType::Gauge as i32,
+                        metric_family_name: name.to_string(),
+                        ..Default::default()
+                    }],
+                };
+                let body = snap::raw::Encoder::new()
+                    .compress_vec(&request.encode_to_vec())
+                    .unwrap();
+                let written = super::prom::remote_write(org_id, body.into(), user).await;
+                assert!(written.is_ok(), "{path}: {:?}", written.err());
+            }
+        }
+    }
+
+    // cloud builds reject the unknown test org at the trial check
+    #[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+    #[tokio::test]
+    async fn a_metrics_stream_created_by_ingestion_is_recorded_once() {
+        infra::db::create_table().await.unwrap();
+        let org_id = "test_org_id";
+        let run = config::utils::time::now_micros();
+        let capture = audit::capture_changes();
+        for path in ["json", "otlp", "prom_metadata_first"] {
+            let name = format!("created_once_{path}_{run}");
+            let created = (
+                "job:ingestion".to_string(),
+                Some(config::meta::audit::ChangeAction::Create),
+                Some(format!("metrics/{name}")),
+            );
+            for want in [vec![created], vec![]] {
+                ingest_metric(path, org_id, &name).await;
+                let got: Vec<_> = capture
+                    .take()
+                    .into_iter()
+                    .map(|row| (row.user_email, row.v2.action, row.v2.object_id))
+                    .filter(|(_, _, object)| object.as_deref() == Some(&format!("metrics/{name}")))
+                    .collect();
+                assert_eq!(got, want, "{path}");
+            }
+        }
     }
 }

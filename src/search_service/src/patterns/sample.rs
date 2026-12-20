@@ -25,7 +25,7 @@ use super::{
     SliceSearch, run_slices, slice_request,
     slices::{can_slice_extraction, count_and_split, extraction_slice_ranges, fetch_share},
 };
-use crate::streaming::execution::apply_range_warning;
+use crate::streaming::apply_range_warning;
 
 /// How one time slice is read for the extraction sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub(super) async fn fetch_extraction_sample(
 
     let fetched: usize = responses.iter().map(|r| r.hits.len()).sum();
     for res in &mut responses {
-        apply_range_warning(res, range_error, window.0, window.1);
+        apply_range_warning(res, range_error, window);
     }
 
     log::info!(

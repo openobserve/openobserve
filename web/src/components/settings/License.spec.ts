@@ -94,6 +94,15 @@ vi.mock("@/services/config", async (importOriginal) => {
   });
 });
 
+vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
+  __esModule: true,
+  default: {
+    name: "ChartRenderer",
+    template: '<div data-test-stub="chart-renderer"></div>',
+    props: ["data"],
+  },
+}));
+
 // Mock the LicensePeriod component
 vi.mock("@/enterprise/components/billings/LicensePeriod.vue", () => ({
   default: {
@@ -148,6 +157,10 @@ describe("License.vue", () => {
         zoConfig: {
           license_server_url: "https://license.example.com",
           license_expiry: null,
+          ingestion_history: [
+            { ts: "2026-05-02T00:00:00", value: 3072 },
+            { ts: "2026-05-01T00:00:00", value: 2048 },
+          ],
         },
       },
     });
@@ -2330,35 +2343,43 @@ describe("License.vue", () => {
       );
       wrapper = createWrapper();
       await flushPromises();
-      return wrapper.vm.usageDashboardData.tabs[0].panels[0].config.mark_line.map(
-        (line: { value: number }) => line.value,
+      return wrapper.vm.chartData.options.series[0].markLine?.data.map(
+        (line: { yAxis: number }) => line.yAxis,
       );
     };
 
     it.each([
-      ["a live 200 GB key at its own limit", "PerDayCount", 200, false, [204800]],
-      ["an expired 200 GB key at the free limit", "PerDayCount", 200, true, [51200]],
-      ["an expired Unlimited key at the free limit", "Unlimited", 0, true, [51200]],
-      ["a live Unlimited key without a line", "Unlimited", 0, false, []],
+      ["a live 200 GB key at its own limit", "PerDayCount", 200, false, [200]],
+      ["an expired 200 GB key at the free limit", "PerDayCount", 200, true, [50]],
+      ["an expired Unlimited key at the free limit", "Unlimited", 0, true, [50]],
+      ["a live Unlimited key without a line", "Unlimited", 0, false, undefined],
     ])("draws %s", async (_name, typ, value, expired, expected) => {
       expect(await limitLine(typ, value, expired)).toEqual(expected);
     });
 
     it("says the same limit in the summary as the line draws for an expired key", async () => {
-      expect(await limitLine("Unlimited", 0, true)).toEqual([51200]);
+      expect(await limitLine("Unlimited", 0, true)).toEqual([50]);
 
       expect(wrapper.text()).toContain("50 GB of data ingestion per day");
     });
 
-    it("places the line in the panel's megabytes and labels it in GB", async () => {
+    it("draws the days from zoConfig.ingestion_history in order, in GB", async () => {
       await limitLine("PerDayCount", 200, false);
 
-      const panel = wrapper.vm.usageDashboardData.tabs[0].panels[0];
-      expect(panel.config.unit).toBe("megabytes");
-      expect(panel.config.mark_line[0]).toMatchObject({
-        value: 200 * 1024,
-        label_formatter: "{b}:200 GB",
-      });
+      const { xAxis, series } = wrapper.vm.chartData.options;
+      expect(xAxis.data).toEqual(["1", "2"]);
+      expect(series[0].data.map((d: { value: number }) => d.value)).toEqual([2, 3]);
+      expect(wrapper.find('[data-test-stub="chart-renderer"]').exists()).toBe(true);
+    });
+
+    it("shows no chart when the server sent no ingestion history", async () => {
+      vi.mocked(licenseServer.get_license).mockResolvedValue(createAxiosResponse(mockLicenseData));
+      wrapper = createWrapper();
+      store.state.zoConfig.ingestion_history = [];
+      await flushPromises();
+
+      expect(wrapper.vm.chartData).toBeNull();
+      expect(wrapper.find('[data-test-stub="chart-renderer"]').exists()).toBe(false);
     });
   });
 

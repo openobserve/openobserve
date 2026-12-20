@@ -9,10 +9,10 @@
 // anomaly-detection-form-validation spec.
 //
 // ENTERPRISE-ONLY. `anomaly_detection_enabled` is false unless the binary is
-// built with --features enterprise, and OSS CI is not, so every test here skips
-// there. Deliberately absent from the OSS ci_matrix.json — build-ci-matrix.js
-// rejects a spec listed in both the base and the overlay — and registered in
-// o2-enterprise's ci_matrix.ent.json under `append.Alerts` instead.
+// built with --features enterprise, so every test here fails on OSS by design.
+// Deliberately absent from the OSS ci_matrix.json — build-ci-matrix.js
+// rejects a spec listed in both the base and the overlay — and run from
+// o2-enterprise's ci_matrix.ent.json `Alerts-Anomaly` shard instead.
 
 const http = require('http');
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
@@ -71,10 +71,8 @@ test.describe('Anomaly Detection', () => {
       ).toBe(true);
     }
 
-    // Presence of the tab is the only honest feature check — AlertList coerces
-    // activeTab back to "all" without rewriting ?tab=, so the URL always lies.
-    const available = await pm.anomalyDetectionPage.isAnomalyDetectionAvailable();
-    test.skip(!available, 'Anomaly Detection is disabled on this build (OSS, or ZO_ANOMALY_DETECTION_DISABLED)');
+    // This spec runs only in the ENT overlay (Alerts-Anomaly shard), so a missing tab is a broken build, not a skip.
+    expect(await pm.anomalyDetectionPage.isAnomalyDetectionAvailable(), 'anomaly detection must be on; this spec runs only in the ENT overlay').toBe(true);
 
     await pm.anomalyDetectionPage.navigateToAnomalyTab();
   });
@@ -100,9 +98,7 @@ test.describe('Anomaly Detection', () => {
       await pm.anomalyDetectionPage.save();
 
       await expect(pm.anomalyDetectionPage.getNameErrorLocator()).toHaveText('Anomaly name is required.');
-      await expect(
-        pm.anomalyDetectionPage.getToastLocator(/fix the highlighted fields/i),
-      ).toBeVisible();
+      await pm.anomalyDetectionPage.expectSaveNamesIssues();
 
       await pm.anomalyDetectionPage.cancel();
     });
@@ -416,25 +412,39 @@ test.describe('Anomaly Detection', () => {
       await expect(rows).toHaveCount(initial);
     });
 
-    test('the SQL preview reflects the builder configuration', {
+    // #17703 removed the read-only SQL preview; switching to SQL now seeds the editor with the builder's query.
+    test('switching to SQL carries the builder configuration into the query', {
       tag: ['@anomaly', '@P0', '@smoke', '@all'],
     }, async () => {
-      await pm.anomalyDetectionPage.selectDetectionFunction('count');
-      await pm.anomalyDetectionPage.setHistogramInterval(5, 'm');
+      // Every pick differs from the default (count, 5m, no filter), so only a real carry-over can produce them.
+      await pm.anomalyDetectionPage.selectDetectionFunction('avg');
+      await pm.anomalyDetectionPage.selectDetectionFunctionField('took');
+      await pm.anomalyDetectionPage.setHistogramInterval(7, 'm');
+      await pm.anomalyDetectionPage.addFilter('kubernetes_namespace_name', '=', 'ziox');
 
-      const sql = await pm.anomalyDetectionPage.getSqlPreviewText();
+      const sql = await pm.anomalyDetectionPage.getBuilderSqlViaSqlMode();
       // The anomaly query must alias its time column as time_bucket and its
-      // measure as value — that contract is what the preview proves.
-      expect(sql).toContain('time_bucket');
+      // measure as value — that contract is what the seeded query proves.
+      expect(sql).toContain("histogram(_timestamp, '7m') AS time_bucket");
+      expect(sql).toContain('avg(took) AS value');
+      expect(sql).toMatch(/WHERE\s+kubernetes_namespace_name = 'ziox'/);
       expect(sql).toContain(testStreamName);
+      expect(sql).not.toContain('count(*)');
+      for (const [value, unit] of [[7, 'm'], [5, 'm']]) {
+        expect(sql.trim()).not.toBe(pm.anomalyDetectionPage.anomalyDefaultSql(testStreamName, value, unit));
+      }
     });
 
-    test('the SQL preview is hidden in custom_sql mode', {
+    test('custom_sql mode swaps the builder measure for the SQL editor', {
       tag: ['@anomaly', '@P2', '@functional', '@all'],
     }, async ({ page }) => {
-      await expect(pm.anomalyDetectionPage.getSqlPreviewLocator()).toBeVisible();
+      await expect(pm.anomalyDetectionPage.getDetectionFunctionLocator()).toBeVisible();
+      await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeHidden();
       await pm.anomalyDetectionPage.selectQueryMode('custom_sql');
-      await expect(pm.anomalyDetectionPage.getSqlPreviewLocator()).toBeHidden();
+      await expect(pm.anomalyDetectionPage.getCustomSqlLocator()).toBeVisible();
+      // The fixed measure alias the server builds and reads (src/core/src/anomaly_detection.rs `AS value`).
+      await expect(pm.anomalyDetectionPage.getMeasureSqlValueLocator()).toHaveText('value');
+      await expect(pm.anomalyDetectionPage.getDetectionFunctionLocator()).toBeHidden();
     });
 
     test('the Detection Function label explains p50/p95/p99 measure a field, not sensitivity', {
@@ -489,7 +499,7 @@ test.describe('Anomaly Detection', () => {
       await pm.anomalyDetectionPage.cancel();
     });
 
-    test('the preview caption appears once a stream is chosen and points at Detection results', {
+    test('the preview caption appears once a stream is chosen and says unusual values are marked after training', {
       tag: ['@anomaly', '@P1', '@functional', '@all'],
     }, async () => {
       await pm.anomalyDetectionPage.openAddAnomalyWizard();
@@ -501,7 +511,9 @@ test.describe('Anomaly Detection', () => {
 
       const caption = pm.anomalyDetectionPage.getDataPreviewCaptionLocator();
       await expect(caption).toBeVisible();
-      await expect(caption).toContainText('Detection results');
+      // en-US alerts.anomaly.previewCaption, reworded in 48e220f385 (no longer points at Detection results).
+      await expect(caption).toContainText('A sample of the data this alert will watch');
+      await expect(caption).toContainText('Unusual values are marked after training finishes.');
 
       await pm.anomalyDetectionPage.cancel();
     });
@@ -674,11 +686,10 @@ test.describe('Anomaly Detection', () => {
         await expect(pm.anomalyDetectionPage.getNameValueLocator()).toContainText(name);
 
         await pm.anomalyDetectionPage.openConfigTab();
-        // The level readback only exists where the tier controls do; on
-        // older builds the edit-load path is still covered by the name above.
-        if (await pm.anomalyDetectionPage.hasSensitivityTiers()) {
-          expect(await pm.anomalyDetectionPage.getSensitivityLevel()).toBe('3');
-        }
+        // Saved with band width 3, so the edit form must reopen on the tier controls holding that level.
+        expect(await pm.anomalyDetectionPage.hasSensitivityTiers()).toBe(true);
+        expect(await pm.anomalyDetectionPage.getSensitivityLevel()).toBe('3');
+        expect(await pm.anomalyDetectionPage.getActiveSensitivityTier()).toBe(3);
 
         await pm.anomalyDetectionPage.cancel();
       });
@@ -744,58 +755,6 @@ test.describe('Anomaly Detection', () => {
         const history = await getAnomalyHistory(page, id);
         expect(history.status).toBe(200);
         expect(Array.isArray(history.data)).toBe(true);
-      });
-
-      test.fixme('a completed detection run lands in history (history endpoint is a stub — src/core/src/anomaly_detection.rs:1494)', {
-        tag: ['@anomaly', '@P2', '@api', '@all'],
-      }, async ({ page }) => {
-        test.slow();
-
-        // The per-config history endpoint is a placeholder that always returns
-        // an empty array (core get_detection_history has a TODO and returns
-        // Ok(Vec::new())), so even a successful detection never lands there.
-        // Un-fixme once it queries the _anomalies stream; the assertions below
-        // then prove a completed run actually appears in this config's history.
-
-        // A successful detection needs a trained model, and a model needs
-        // backdated history — the shared e2e_automate stream is all stamped
-        // "now" and cannot train.
-        const seededStream = `anomaly_history_${randomValue}`;
-        const seed = await seedAnomalyStream(page, seededStream, {
-          hours: 4,
-          bucketSeconds: 60,
-          baseline: 10,
-          spikeValue: 120,
-          spikeBuckets: 4,
-          spikeOffset: 70,
-        });
-        expect(seed.status, `seeding ${seededStream} failed: ${JSON.stringify(seed.data)}`).toBe(200);
-        await waitForStream(page, seededStream);
-
-        const name = anomalyName('apihistory');
-        const id = await createAnomalyViaApi(page, name, {
-          streamName: seededStream,
-          histogramInterval: '1m',
-        });
-
-        const trainStarted = await triggerAnomalyTraining(page, id);
-        expect([200, 202]).toContain(trainStarted.status);
-        const trained = await waitForAnomalyTrained(page, id);
-        expect(trained.is_trained).toBe(true);
-
-        const detected = await triggerAnomalyDetection(page, id);
-        expect(detected.status).toBe(200);
-
-        // The assertion the title promises: the completed run must be visible
-        // in this config's history. The endpoint is scoped to `id`, so a
-        // non-empty array is a row for this config.
-        const history = await getAnomalyHistory(page, id);
-        expect(history.status).toBe(200);
-        expect(Array.isArray(history.data)).toBe(true);
-        expect(
-          history.data.length,
-          'a completed detection must leave a history entry',
-        ).toBeGreaterThan(0);
       });
 
       test('deletes an anomaly', {
@@ -1416,14 +1375,6 @@ test.describe('Anomaly Detection', () => {
       await pm.anomalyDetectionPage.openConfigTab();
     });
 
-    // The boundary test saves successfully (wizard closes), so cancel only when
-    // the wizard is still open rather than failing on a missing cancel button.
-    test.afterEach(async () => {
-      if (await pm.anomalyDetectionPage.getSaveBtnLocator().isVisible()) {
-        await pm.anomalyDetectionPage.cancel();
-      }
-    });
-
     test('a detection window below the floor blocks save and names the minimum', {
       tag: ['@anomaly', '@anomaly-detection-lookback-window', '@P0', '@smoke', '@all'],
     }, async () => {
@@ -1435,16 +1386,20 @@ test.describe('Anomaly Detection', () => {
 
       const error = pm.anomalyDetectionPage.getDetectionWindowErrorLocator();
       await expect(error).toBeVisible();
-      await expect(error).toContainText('at least 1h 5m');
+      // en-US alerts.anomaly.lookBackWindowFloor, reworded in 48e220f385.
+      await expect(error).toContainText('Look back over 1h 5m at least');
       // Rejected save keeps the wizard open — it did not create a config.
       await expect(pm.anomalyDetectionPage.getSaveBtnLocator()).toBeVisible();
+      await pm.anomalyDetectionPage.cancel();
     });
 
-    test('a new config defaults the detection window to 3 hours', {
+    test('a new config defaults the detection window to 30 minutes', {
       tag: ['@anomaly', '@anomaly-detection-lookback-window', '@P1', '@functional', '@all'],
     }, async () => {
-      expect(await pm.anomalyDetectionPage.getDetectionWindowValue()).toBe('3');
-      expect(await pm.anomalyDetectionPage.getDetectionWindowUnit()).toBe('h');
+      // 48e220f385: anomalySchedule() in utils/alerts/alertIntents.ts, 2 × (5m check + 5m bucket) + 10m = 30m.
+      expect(await pm.anomalyDetectionPage.getDetectionWindowValue()).toBe('30');
+      expect(await pm.anomalyDetectionPage.getDetectionWindowUnit()).toBe('m');
+      await pm.anomalyDetectionPage.cancel();
     });
 
     test('a window exactly at the floor is accepted', {

@@ -29,8 +29,10 @@ vi.mock("@/utils/zincutils", () => ({
   getUUID: vi.fn(() => "test-uuid-1234-5678-9012"),
 }));
 
+const { notifyAuthzUnavailable } = vi.hoisted(() => ({ notifyAuthzUnavailable: vi.fn() }));
 vi.mock("@/services/http", () => ({
   attemptTokenRefresh: vi.fn(),
+  notifyAuthzUnavailable,
 }));
 
 // Mock Web Worker
@@ -83,6 +85,7 @@ Object.defineProperty(window, "Worker", {
 vi.stubGlobal("Worker", WorkerConstructor);
 
 import { attemptTokenRefresh } from "@/services/http";
+import appStore from "@/stores";
 
 describe("useHttpStreaming", () => {
   beforeEach(async () => {
@@ -212,6 +215,76 @@ describe("useHttpStreaming", () => {
       expect(mockHandlers.data).toHaveBeenCalledTimes(1);
 
       await streamPromise;
+    });
+
+    it("keeps the HTTP status when the error body has a status of its own", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: vi.fn().mockResolvedValue({ status: "error", error: "invalid promql query" }),
+        body: new MockReadableStream() as any,
+      });
+
+      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      await flushPromises();
+
+      expect(mockHandlers.error).toHaveBeenCalledWith(
+        mockData,
+        expect.objectContaining({ content: expect.objectContaining({ status: 400 }) }),
+      );
+    });
+
+    it.each([
+      ["the x-o2-authz header", { "x-o2-authz": "unavailable" }, "{}"],
+      ["the authz_unavailable error_code", {}, '{"error_code":"authz_unavailable"}'],
+      ["the header on a non-JSON body", { "x-o2-authz": "unavailable" }, "<html>down</html>"],
+    ])(
+      "raises the shared outage toast for a 503 named by %s and still reports the error",
+      async (_, headers, body) => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        mockFetch.mockResolvedValueOnce(new Response(body, { status: 503, headers }));
+
+        await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+        await flushPromises();
+
+        expect(notifyAuthzUnavailable).toHaveBeenCalledTimes(1);
+        expect(mockHandlers.error).toHaveBeenCalledWith(
+          mockData,
+          expect.objectContaining({ content: expect.objectContaining({ status: 503 }) }),
+        );
+      },
+    );
+
+    it("shows no outage toast and reports nothing when the search is cancelled while the 503 body is read", async () => {
+      let rejectBody: (e: unknown) => void = () => {};
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers({ "x-o2-authz": "unavailable" }),
+        json: () => new Promise((_, reject) => (rejectBody = reject)),
+      });
+
+      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      await flushPromises();
+      httpStreaming.cancelStreamQueryBasedOnRequestId({
+        trace_id: mockData.traceId,
+        org_id: mockData.org_id,
+      });
+      rejectBody(new DOMException("aborted", "AbortError"));
+      await flushPromises();
+
+      expect(notifyAuthzUnavailable).not.toHaveBeenCalled();
+      expect(mockHandlers.error).not.toHaveBeenCalled();
+    });
+
+    it("shows no outage toast for a 503 that is not a permission-service outage", async () => {
+      mockFetch.mockResolvedValueOnce(new Response('{"error_code":"draining"}', { status: 503 }));
+
+      await httpStreaming.fetchQueryDataWithHttpStream(mockData, mockHandlers);
+      await flushPromises();
+
+      expect(notifyAuthzUnavailable).not.toHaveBeenCalled();
+      expect(mockHandlers.error).toHaveBeenCalledTimes(1);
     });
 
     it("lets a caller skip the result cache without the clear_cache flag", async () => {
@@ -662,6 +735,21 @@ describe("useHttpStreaming", () => {
         expect(onErrorSpy).not.toHaveBeenCalled();
       });
 
+      it("opens the ended dialog without a refresh or retry when a root session gets a 401", async () => {
+        // The composable was imported after resetModules, so this is its copy of the flag.
+        const { supportSessionEnded } = await import("@/utils/supportSession");
+        (appStore.state as any).zoConfig = { support_session: { actor: "eng@staff.test" } };
+        mockFetch.mockResolvedValueOnce({ ok: false, status: 401, json: vi.fn() });
+
+        await httpStreaming.fetchQueryDataWithHttpStream(mockData401, mock401Handlers);
+        await flushPromises();
+        delete (appStore.state as any).zoConfig;
+
+        expect(supportSessionEnded.value).toBe(true);
+        expect(attemptTokenRefresh).not.toHaveBeenCalled();
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
       // TODO: The mid-stream 401 path (Path 2) fires inside the async IIFE that
       // reads the stream via a ReadableStream reader. Reaching that catch block
       // requires the fetch to succeed and then the reader to throw an object with
@@ -707,6 +795,97 @@ describe("useHttpStreaming", () => {
       expect(handlers.data).not.toHaveBeenCalled();
       expect(httpStreaming.traceMap.value["trace-empty"]).toBeUndefined();
       vi.restoreAllMocks();
+    });
+  });
+
+  describe("a dashboard panel stream that ends with or without [[DONE]]", () => {
+    const hitsEvent =
+      'event: search_response_hits\ndata: {"results":{"hits":[{"a":1}]},"time_offset":{}}\n\n';
+
+    const runPanelStream = async (body: string) => {
+      // The worker module binds to `self`; the Worker URL is resolved against `self.location`.
+      const workerSelf: { onmessage: ((e: { data: unknown }) => void) | null } & Record<
+        string,
+        unknown
+      > = { onmessage: null, location: window.location };
+      workerSelf.postMessage = (msg: unknown) => mockWorker.onmessage?.({ data: msg });
+      vi.stubGlobal("self", workerSelf);
+      await import("@/workers/streamWorker.js");
+      vi.stubGlobal("Worker", function () {
+        return mockWorker;
+      });
+      vi.mocked(mockWorker.postMessage).mockImplementation((msg: unknown) =>
+        workerSelf.onmessage?.({ data: msg }),
+      );
+
+      const { usePanelSearchHandlers } = await import("./dashboard/usePanelSearchHandlers");
+      const state = {
+        data: [] as unknown[],
+        resultMetaData: [] as unknown[],
+        loading: true,
+        loadingTotal: 0,
+        loadingCompleted: 0,
+        loadingProgressPercentage: 0,
+        isPartialData: false,
+        isOperationCancelled: false,
+        errorDetail: { message: "", code: "" },
+        metadata: { queries: [] },
+      };
+      const saveCurrentStateToCache = vi.fn();
+      const panel = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache,
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        body: new MockReadableStream([new TextEncoder().encode(body)]) as any,
+      });
+      await httpStreaming.fetchQueryDataWithHttpStream(
+        {
+          queryReq: { query: { sql: 'SELECT a FROM "default"', start_time: 1, end_time: 2 } },
+          type: "search",
+          traceId: "trace-panel",
+          org_id: "test-org",
+          searchType: "dashboards",
+          pageType: "logs",
+          meta: { currentQueryIndex: 0 },
+        },
+        {
+          data: panel.handleSearchResponse,
+          error: panel.handleSearchError,
+          complete: panel.handleSearchClose,
+        },
+      );
+      await flushPromises();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { state, saveCurrentStateToCache };
+    };
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("keeps the panel partial and uncached when the body ends before [[DONE]]", async () => {
+      const { state, saveCurrentStateToCache } = await runPanelStream(hitsEvent);
+
+      expect(state.data[0]).toEqual([{ a: 1 }]);
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
+      expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+      expect(httpStreaming.traceMap.value["trace-panel"]).toBeUndefined();
+    });
+
+    it("completes and caches the panel when the body carries [[DONE]]", async () => {
+      const { state, saveCurrentStateToCache } = await runPanelStream(
+        `${hitsEvent}data: [[DONE]]\n\n`,
+      );
+
+      expect(state.data[0]).toEqual([{ a: 1 }]);
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(false);
+      expect(saveCurrentStateToCache).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -175,17 +175,19 @@ export const CLASSES = {
   // One step above the text-sm body at most, so a heading never outweighs the conclusion line.
   h2: "text-base font-semibold text-text-heading leading-6 mt-4 mb-1.5 first:mt-0",
   h3: "text-sm font-semibold text-text-heading leading-6 mt-3 mb-1 first:mt-0",
-  code: "rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs",
+  // One step darker than the subtle fill, which is about 1.1:1 on the white answer and reads as no pill.
+  code: "rounded-default bg-surface-subtle-hover text-code-text px-1 py-px font-mono text-xs",
   strong: "font-semibold text-text-heading",
   link: "text-text-link font-medium no-underline underline-offset-2 hover:underline",
   host: "text-text-secondary ms-1 text-xs",
   meta: "text-text-secondary text-xs",
   image: "rounded-default my-1 max-h-80 max-w-full",
   tableWrap: "my-2 min-w-0 overflow-x-auto",
+  // OTable's dense header and row divider tokens, so an answer's table matches a tool result's.
   table:
-    "w-full border-collapse text-sm tabular-nums [&_td]:border-b [&_td]:border-border-default [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:border-b [&_th]:border-border-default [&_th]:px-2 [&_th]:py-1 [&_th]:font-semibold [&_th]:text-text-heading",
+    "w-full border-collapse text-sm tabular-nums [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:py-1 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
   tableSplit:
-    "w-max min-w-full table-fixed border-collapse text-sm tabular-nums [&_td]:w-32 [&_td]:border-b [&_td]:border-border-default [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:w-32 [&_th]:border-b [&_th]:border-border-default [&_th]:px-2 [&_th]:py-1 [&_th]:font-semibold [&_th]:text-text-heading",
+    "w-max min-w-full table-fixed border-collapse text-sm tabular-nums [&_td]:w-32 [&_td]:border-table-row-divider [&_td]:text-text-body [&_td]:border-b [&_td]:px-2 [&_td]:py-1 [&_td]:align-top [&_th]:w-32 [&_th]:bg-table-header-bg [&_th]:text-table-header-text [&_th]:border-table-header-border [&_th]:h-8 [&_th]:py-1 [&_th]:border-b [&_th]:px-2 [&_th]:text-xs [&_th]:font-medium",
   claimGlue: "whitespace-nowrap",
   cellStart: "text-start",
   cellEnd: "text-end",

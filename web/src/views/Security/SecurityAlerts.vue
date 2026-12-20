@@ -78,7 +78,10 @@ import type { SourceType } from "@/services/securitySources";
 import SecurityEvidenceEvent from "@/components/security/SecurityEvidenceEvent.vue";
 import { detectionEvidenceQuery } from "@/services/securitySigma.queries";
 import type { EvidenceGroup } from "@/services/securitySigma";
-import { useQueryClient } from "@tanstack/vue-query";
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
+import config from "@/aws-exports";
+import { autoresolveIncidentQuery } from "@/services/autoresolve.queries";
+import { isForbidden } from "@/services/autoresolve";
 import { normalizeEvents } from "@/utils/security/normalize";
 import { b64EncodeUnicode, formatEventCount } from "@/utils/formatters";
 import { matchesAnyKey, readFilterKeys } from "@/utils/filterKeys";
@@ -911,6 +914,41 @@ const selectedCase = computed(() => {
   const id = selected.value?.detection?.alert.id;
   return id ? (triage.caseByAlert.value[String(id)] ?? null) : null;
 });
+// The firing's case response, read once per opened case; the firing keeps no copy of its own.
+const autoresolveOn = computed(
+  () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
+);
+const caseResponse = useQuery(() => ({
+  ...autoresolveIncidentQuery(orgId.value, selectedCase.value?.id ?? ""),
+  enabled: autoresolveOn.value && !!selectedCase.value,
+}));
+const caseResponseLive = computed(() =>
+  (caseResponse.data.value?.runs ?? []).filter((r) => r.live),
+);
+const caseResponseWaiting = computed(
+  () => caseResponseLive.value.filter((r) => r.state === "waiting_approval").length,
+);
+/** The chip's registry value and label; a failed read says so instead of showing nothing. */
+const caseResponseChip = computed(() => {
+  if (caseResponse.isError.value && !isForbidden(caseResponse.error.value)) {
+    return { value: "unavailable", label: undefined };
+  }
+  const waiting = caseResponseWaiting.value;
+  if (waiting) {
+    return { value: "waiting", label: t("siem.alerts.response.waiting", { n: waiting }, waiting) };
+  }
+  return caseResponseLive.value.length
+    ? { value: "running", label: t("siem.alerts.response.running") }
+    : null;
+});
+function openCaseResponse() {
+  const c = selectedCase.value;
+  if (!c) return;
+  router.push({
+    path: "/security/cases",
+    query: { org_identifier: orgId.value, case: c.id, tab: "response" },
+  });
+}
 const canTriageSelected = computed(
   () => canTriage.value && !!selected.value?.detection && isSignal(selected.value),
 );
@@ -1271,6 +1309,37 @@ onUnmounted(() => {
       </template>
 
       <template #tab-overview>
+        <div
+          v-if="autoresolveOn && selectedCase"
+          class="rounded-surface border-border-default flex min-w-0 items-center gap-2 border px-3 py-2"
+          data-test="security-alerts-drawer-case-response"
+        >
+          <OIcon name="folder-open" size="sm" class="text-text-secondary shrink-0" />
+          <span class="text-text-secondary shrink-0 text-xs">{{
+            t("siem.alerts.response.inCase")
+          }}</span>
+          <span class="text-text-heading min-w-0 truncate text-sm font-medium">{{
+            selectedCase.title || t("alerts.incidents.rcaRun.fromCase.theCase")
+          }}</span>
+          <OTag
+            v-if="caseResponseChip"
+            type="caseResponse"
+            :value="caseResponseChip.value"
+            :label="caseResponseChip.label"
+            size="xs"
+            class="shrink-0"
+            data-test="security-alerts-drawer-case-response-state"
+          />
+          <OButton
+            variant="ghost-primary"
+            size="sm"
+            icon-right="chevron-right"
+            class="ms-auto shrink-0"
+            data-test="security-alerts-drawer-case-response-open"
+            @click="openCaseResponse"
+            >{{ t("siem.alerts.response.open") }}</OButton
+          >
+        </div>
         <section
           v-if="canTriageSelected && selectedCase"
           class="flex flex-col gap-2"

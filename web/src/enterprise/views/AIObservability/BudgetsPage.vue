@@ -19,28 +19,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <AiPageShell
     data-test="ai-budgets"
     :title="t('aiBudgets.title')"
-    :subtitle="t('aiBudgets.subtitle')"
     icon="account-balance"
-    :date-state="dateState"
     :last-run-at="lastRunAt"
     :is-loading="loading"
-    date-disabled
-    @date-change="onDateStateChange"
+    :view-key="stream"
     @refresh="reload"
+    @cancel="cancel"
   >
-    <div class="px-page-edge flex min-h-0 flex-1 flex-col gap-2 py-2">
-      <div class="flex items-center gap-2">
-        <OSelect
-          v-model="stream"
-          :options="availableStreams.map((s) => ({ value: s, label: raw(s) }))"
-          :label="t('llmAttribution.users.stream')"
-          label-position="inside"
-          size="sm"
-          width="sm"
-          data-test="ai-budgets-stream"
-          @update:model-value="reload"
-        />
-        <span class="text-2xs text-text-secondary flex-1">{{ t("aiBudgets.signalNote") }}</span>
+    <!-- Refresh sits where the sibling Users tab has it, so switching tabs does not move it. -->
+    <template #actions="{ shownRunAt }">
+      <ORefreshAge
+        :last-run-at="shownRunAt"
+        :loading="loading"
+        data-test="ai-budgets-refresh-age"
+      />
+      <AiRefreshControls
+        data-test="ai-budgets"
+        size="header"
+        shortcut-id="aiPageRefresh"
+        :is-loading="loading"
+        :last-run-at="lastRunAt"
+        @refresh="reload"
+        @cancel="cancel"
+      />
+    </template>
+    <div class="flex min-h-0 flex-1 flex-col gap-2 py-2">
+      <div class="px-page-edge flex items-center gap-2">
+        <div class="w-56 shrink-0">
+          <OSelect
+            v-model="stream"
+            :options="availableStreams.map((s) => ({ value: s, label: raw(s) }))"
+            :label="t('llmAttribution.users.stream')"
+            label-position="inside"
+            size="sm"
+            class="w-full"
+            data-test="ai-budgets-stream"
+            @update:model-value="reload"
+          />
+        </div>
+        <div class="flex-1" />
         <OButton
           variant="primary"
           size="sm"
@@ -56,6 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Spend is read from an LLM trace stream; without one nothing can be budgeted. -->
       <OBanner
         v-if="noStream"
+        class="mx-page-edge"
         variant="info"
         icon="info"
         dense
@@ -68,6 +86,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- One compact line, as the page's other notes: the message, then its action. -->
       <OBanner
         v-if="unpricedTraces > 0"
+        class="mx-page-edge"
         variant="warning"
         icon="warning"
         dense
@@ -88,91 +107,93 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OBanner>
 
-      <OTable
-        :data="rows"
-        :columns="columns"
-        row-key="alertId"
-        :loading="loading"
-        :show-global-filter="false"
-        pagination="none"
-        class="min-h-0 flex-1"
-        :empty-message="t('aiBudgets.empty')"
-        :forbidden="forbidden"
-        forbidden-resource="alert_folders"
-        data-test="ai-budgets-table"
-      >
-        <template #cell-budget="{ row }">
-          <div class="flex flex-col">
-            <span class="text-compact text-text-body font-medium">{{ row.name }}</span>
-            <span class="text-2xs text-text-secondary">{{ scopeLabel(row) }}</span>
-          </div>
-        </template>
-        <template #cell-spent="{ row }">
-          <div
-            v-if="row.error"
-            class="flex flex-col gap-1"
-            :data-test="`ai-budgets-spend-error-${row.name}`"
-          >
-            <span class="text-compact">—</span>
-            <span class="text-2xs text-text-secondary">{{
-              row.error === "forbidden"
-                ? t("aiBudgets.noAccess", { stream: row.stream })
-                : t("aiBudgets.readFailed")
-            }}</span>
-          </div>
-          <div v-else class="flex flex-col gap-1">
-            <span class="text-compact">{{ spentLabel(row) }}</span>
-            <OProgressBar
-              :value="Math.min(100, (row.shown / Math.max(row.limitUsd, 0.0001)) * 100)"
-              :variant="
-                row.state === 'over' ? 'danger' : row.state === 'warning' ? 'warning' : 'default'
-              "
-              size="sm"
-              class="w-48"
-              aria-hidden="true"
-            />
-          </div>
-        </template>
-        <template #cell-state="{ row }">
-          <OBadge
-            :variant="stateVariant(row)"
-            size="sm"
-            :data-test="`ai-budgets-state-${row.name}`"
-          >
-            {{ stateLabel(row) }}
-          </OBadge>
-        </template>
-        <template #cell-actions="{ row }">
-          <ODropdown side="bottom" align="end">
-            <template #trigger>
-              <OButton
-                :aria-label="t('common.moreActions')"
-                icon-left="more-vert"
-                variant="ghost"
-                size="icon-xs-sq"
-                :data-test="`ai-budgets-actions-${row.name}`"
-                @click.stop
+      <AiCancelGate class="min-h-0 flex-1" data-test="ai-budgets-cancelled">
+        <OTable
+          :data="rows"
+          :columns="columns"
+          row-key="alertId"
+          :loading="loading"
+          :show-global-filter="false"
+          pagination="none"
+          class="min-h-0 flex-1"
+          :empty-message="t('aiBudgets.empty')"
+          :forbidden="forbidden"
+          forbidden-resource="alert_folders"
+          data-test="ai-budgets-table"
+        >
+          <template #cell-budget="{ row }">
+            <div class="flex flex-col">
+              <span class="text-compact text-text-body font-medium">{{ row.name }}</span>
+              <span class="text-2xs text-text-secondary">{{ scopeLabel(row) }}</span>
+            </div>
+          </template>
+          <template #cell-spent="{ row }">
+            <div
+              v-if="row.error"
+              class="flex flex-col gap-1"
+              :data-test="`ai-budgets-spend-error-${row.name}`"
+            >
+              <span class="text-compact">—</span>
+              <span class="text-2xs text-text-secondary">{{
+                row.error === "forbidden"
+                  ? t("aiBudgets.noAccess", { stream: row.stream })
+                  : t("aiBudgets.readFailed")
+              }}</span>
+            </div>
+            <div v-else class="flex flex-col gap-1">
+              <span class="text-compact">{{ spentLabel(row) }}</span>
+              <OProgressBar
+                :value="Math.min(1, row.shown / Math.max(row.limitUsd, 0.0001))"
+                :variant="
+                  row.state === 'over' ? 'danger' : row.state === 'warning' ? 'warning' : 'default'
+                "
+                size="sm"
+                class="w-48"
+                aria-hidden="true"
               />
-            </template>
-            <ODropdownItem
-              icon-left="edit"
-              :disabled="row.legacy"
-              :description="row.legacy ? t('aiBudgets.legacyEdit') : null"
-              :data-test="`ai-budgets-edit-${row.name}`"
-              @select="openEdit(row)"
+            </div>
+          </template>
+          <template #cell-state="{ row }">
+            <OBadge
+              :variant="stateVariant(row)"
+              size="sm"
+              :data-test="`ai-budgets-state-${row.name}`"
             >
-              {{ t("common.edit") }}
-            </ODropdownItem>
-            <ODropdownItem
-              icon-left="delete"
-              :data-test="`ai-budgets-delete-${row.name}`"
-              @select="remove(row)"
-            >
-              {{ t("common.delete") }}
-            </ODropdownItem>
-          </ODropdown>
-        </template>
-      </OTable>
+              {{ stateLabel(row) }}
+            </OBadge>
+          </template>
+          <template #cell-actions="{ row }">
+            <ODropdown side="bottom" align="end">
+              <template #trigger>
+                <OButton
+                  :aria-label="t('common.moreActions')"
+                  icon-left="more-vert"
+                  variant="ghost"
+                  size="icon-xs-sq"
+                  :data-test="`ai-budgets-actions-${row.name}`"
+                  @click.stop
+                />
+              </template>
+              <ODropdownItem
+                icon-left="edit"
+                :disabled="row.legacy"
+                :description="row.legacy ? t('aiBudgets.legacyEdit') : null"
+                :data-test="`ai-budgets-edit-${row.name}`"
+                @select="openEdit(row)"
+              >
+                {{ t("common.edit") }}
+              </ODropdownItem>
+              <ODropdownItem
+                icon-left="delete"
+                :data-test="`ai-budgets-delete-${row.name}`"
+                @select="remove(row)"
+              >
+                {{ t("common.delete") }}
+              </ODropdownItem>
+            </ODropdown>
+          </template>
+        </OTable>
+      </AiCancelGate>
     </div>
 
     <ODialog
@@ -188,7 +209,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @click:primary="submit"
       @click:secondary="dialogOpen = false"
     >
-      <div class="flex flex-col gap-3">
+      <div class="flex flex-col gap-4">
         <OInput
           v-model="draft.name"
           :label="t('aiBudgets.name')"
@@ -216,14 +237,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :options="valueSelectOptions"
           :label="t(`aiBudgets.scopes.${draft.scope}`)"
           :loading="valueOptionsLoading"
-          :help-text="
-            !valueOptionsLoading && !valueOptions.length ? t('aiBudgets.noValues') : undefined
-          "
           searchable
           creatable
           data-test="ai-budgets-value"
           @create="(typed: string) => (draft.value = typed.trim())"
-        />
+        >
+          <template v-if="!valueOptionsLoading && !valueOptions.length" #tooltip>
+            <OTooltip :content="t('aiBudgets.noValues')" max-width="20rem" />
+          </template>
+        </OSelect>
         <div class="grid grid-cols-2 gap-3">
           <OInput
             v-model.number="draft.limitUsd"
@@ -246,22 +268,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-model="destination"
           :options="destinationOptions"
           :label="t('aiBudgets.destination')"
-          :help-text="t('aiBudgets.destinationHelp')"
           :placeholder="t('aiAlertPack.noDestination')"
           clearable
           data-test="ai-budgets-destination"
-        />
+        >
+          <template #tooltip>
+            <OTooltip side="right" max-width="18.75rem" :content="t('aiBudgets.destinationHelp')" />
+          </template>
+        </OSelect>
       </div>
     </ODialog>
   </AiPageShell>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import ORefreshAge from "@/lib/core/RefreshButton/ORefreshAge.vue";
 import AiPageShell from "@/enterprise/components/AIObservability/AiPageShell.vue";
+import AiCancelGate from "@/enterprise/components/AIObservability/AiCancelGate.vue";
+import AiRefreshControls from "@/enterprise/components/AIObservability/AiRefreshControls.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import { COL, type OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -271,6 +299,7 @@ import OProgressBar from "@/lib/data/ProgressBar/OProgressBar.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -282,6 +311,7 @@ import { createFolderByType, getFoldersListByType } from "@/utils/commons";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { useAiDateController } from "@/enterprise/composables/useAiDateController";
 import { useLlmPageScope } from "@/enterprise/composables/useLlmPageScope";
+import { storedScope } from "@/enterprise/composables/useAgentScope";
 import { useLLMStreamQuery } from "@/plugins/traces/composables/useLLMStreamQuery";
 import { pricingGapsRoute, type TimeWindow } from "@/plugins/traces/llmDataTrust.utils";
 import {
@@ -317,9 +347,14 @@ const store = useStore();
 const router = useRouter();
 const { getStream } = useStreams(t);
 const { executeQuery } = useLLMStreamQuery();
+// The spend reads, apart from the dialog's value lookups, so Cancel stops only the page load.
+const spendQuery = useLLMStreamQuery({ cancelOnServer: true });
 const { confirm } = useConfirmDialog();
-const { dateState, timeRange, onDateChange: onDateStateChange } = useAiDateController();
+// Budgets carry their own day or month window; the page window only scopes the agent list.
+const { timeRange } = useAiDateController();
 const { stream, availableStreams, load: loadScope } = useLlmPageScope(t);
+// The scope picked on another AI page carries over; the loader drops a stream the org no longer has.
+stream.value = storedScope()?.stream ?? "";
 
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 type Def = BudgetDef & {
@@ -502,8 +537,11 @@ async function folderId(create: boolean): Promise<string | null> {
   return created?.data?.folderId ?? "default";
 }
 
+let reloadSeq = 0;
 async function reload() {
+  const mine = ++reloadSeq;
   await loadScope(timeRange.value.startTime, timeRange.value.endTime);
+  if (mine !== reloadSeq) return;
   streamsLoaded.value = true;
   loading.value = true;
   forbidden.value = false;
@@ -541,42 +579,66 @@ async function reload() {
     );
     const now = Date.now() * 1000;
     // A failed read is an unknown spend, never $0 "under".
-    rows.value = await Promise.all(
+    const read = await Promise.all(
       defs.map(async (b) => {
-        const result = await executeQuery(
-          isEach(b.scope) ? budgetSummarySql(b) : budgetSql(b),
-          now - PERIOD_MINUTES[b.period] * 60_000_000,
-          now,
-        ).then((hits) => hits as BudgetRow[], spendError);
+        const result = await spendQuery
+          .executeQuery(
+            isEach(b.scope) ? budgetSummarySql(b) : budgetSql(b),
+            now - PERIOD_MINUTES[b.period] * 60_000_000,
+            now,
+          )
+          .then((hits) => hits as BudgetRow[], spendError);
         return { ...b, ...budgetReading(b, result) };
       }),
     );
-    await loadUnpriced(now);
+    if (mine !== reloadSeq) return;
+    rows.value = read;
+    await loadUnpriced(now, mine);
   } catch (e) {
+    if (mine !== reloadSeq) return;
     // Budgets live in an alert folder: without access to it there is nothing to list or create.
     const denied = forbiddenState(e);
     if (!denied) throw e;
     forbidden.value = denied;
     rows.value = [];
   } finally {
-    loading.value = false;
-    lastRunAt.value = Date.now();
+    if (mine === reloadSeq) {
+      loading.value = false;
+      lastRunAt.value = Date.now();
+    }
   }
 }
 
-// Budgets count priced calls only: name what is missing this month.
-async function loadUnpriced(now: number) {
-  unpricedTraces.value = 0;
-  if (!stream.value) return;
+// Keeps the budgets on screen; the cancelled spend streams never settle, so the load is dropped.
+function cancel() {
+  reloadSeq++;
+  spendQuery.cancelAll();
+  loading.value = false;
+}
+onBeforeUnmount(cancel);
+
+// Budgets count priced calls only: name what is missing this month. The last count stays until a new one lands.
+async function loadUnpriced(now: number, mine: number) {
+  if (!stream.value) {
+    unpricedTraces.value = 0;
+    return;
+  }
   const start = now - PERIOD_MINUTES.month * 60_000_000;
-  unpricedWindow.value = { start, end: now };
   const schema = await getStream(stream.value, "traces", true).catch(() => null);
-  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) return;
-  const hits = (await executeQuery(
-    `SELECT COUNT(*) AS n FROM "${stream.value}" WHERE gen_ai_usage_cost_status = 'unpriced'`,
-    start,
-    now,
-  ).catch(() => [])) as any[];
+  if (mine !== reloadSeq) return;
+  if (!(schema?.schema ?? []).some((f: any) => f.name === "gen_ai_usage_cost_status")) {
+    unpricedTraces.value = 0;
+    return;
+  }
+  const hits = (await spendQuery
+    .executeQuery(
+      `SELECT COUNT(*) AS n FROM "${stream.value}" WHERE gen_ai_usage_cost_status = 'unpriced'`,
+      start,
+      now,
+    )
+    .catch(() => [])) as any[];
+  if (mine !== reloadSeq) return;
+  unpricedWindow.value = { start, end: now };
   unpricedTraces.value = Number(hits[0]?.n) || 0;
 }
 

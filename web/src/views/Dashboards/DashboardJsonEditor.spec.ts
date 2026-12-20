@@ -35,7 +35,9 @@ vi.mock("vue-i18n", async () => {
   };
 });
 
-vi.mock("@/utils/zincutils", () => ({
+// Partial, since the dashboard utils reach @/stores, which reads zincutils on load.
+vi.mock("@/utils/zincutils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/utils/zincutils")>()),
   getImageURL: vi.fn((path: string) => `mocked-${path}`),
 }));
 
@@ -132,7 +134,8 @@ const mockStore = {
   },
 };
 
-vi.mock("vuex", () => ({
+vi.mock("vuex", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vuex")>()),
   useStore: () => mockStore,
 }));
 
@@ -683,6 +686,45 @@ describe("DashboardJsonEditor", () => {
 
     const expectedJson = JSON.stringify(newDashboardData, null, 2);
     expect(wrapper.vm.jsonContent).toBe(expectedJson);
+  });
+
+  it("shows the server's message under my unchanged JSON when the save is rejected (#17954)", async () => {
+    const mockValidate = await import("@/utils/dashboard/panelValidation");
+    vi.mocked(mockValidate.validateDashboardJson).mockReturnValue([]);
+    const serverText = "unknown variant `bogus`, expected one of `logs`, `metrics`";
+    mockSaveJsonDashboard.error = ref(null);
+    mockSaveJsonDashboard.execute.mockImplementation(async () => {
+      mockSaveJsonDashboard.error.value = new Error(serverText);
+    });
+    wrapper = createWrapper();
+    const edited = JSON.stringify({ ...mockDashboardData, title: "Edited" }, null, 2);
+    wrapper.vm.jsonContent = edited;
+
+    await wrapper.vm.saveChanges();
+
+    expect(wrapper.vm.jsonContent).toBe(edited);
+    expect(wrapper.vm.validationErrors).toEqual([`Failed during JSON save: ${serverText}`]);
+  });
+
+  it("drops the server's message once a retry saves (#17954)", async () => {
+    const mockValidate = await import("@/utils/dashboard/panelValidation");
+    vi.mocked(mockValidate.validateDashboardJson).mockReturnValue([]);
+    mockSaveJsonDashboard.error = ref(null);
+    mockSaveJsonDashboard.execute
+      .mockImplementationOnce(async () => {
+        mockSaveJsonDashboard.error.value = new Error("Service unavailable");
+      })
+      .mockImplementationOnce(async () => {
+        mockSaveJsonDashboard.error.value = null;
+      });
+    wrapper = createWrapper();
+    wrapper.vm.jsonContent = JSON.stringify(mockDashboardData, null, 2);
+
+    await wrapper.vm.saveChanges();
+    expect(wrapper.vm.validationErrors).toEqual(["Failed during JSON save: Service unavailable"]);
+
+    await wrapper.vm.saveChanges();
+    expect(wrapper.vm.validationErrors).toEqual([]);
   });
 
   describe("unsupported choice values", () => {

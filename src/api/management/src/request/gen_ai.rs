@@ -24,7 +24,7 @@ use axum::{
     extract::{Path, Query},
     response::Response,
 };
-use config::meta::gen_ai::{GenAiAgentMappingConfig, HarnessStripRequest, HarnessStripResponse};
+use config::meta::gen_ai::{GenAiAgentMappingConfig, HarnessStripRequest};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::llm_evaluations::agents;
 #[cfg(feature = "enterprise")]
@@ -35,13 +35,13 @@ pub use o2_enterprise::enterprise::llm_evaluations::agents::{
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
+use openobserve_core::auth::try_check_permissions;
 #[cfg(feature = "enterprise")]
 use openobserve_core::authz::{
     StreamAccessChecker,
     list::{
         self, AuthzUnavailable, LegacyChecks, ObjectsQuery, SITE_GEN_AI, Scope, TodayChecks,
-        authz_unavailable_response, gen_ai_object, gen_ai_query, objects_in_mode,
+        authz_unavailable_response, gen_ai_object, gen_ai_query, objects_in_mode, unavailable,
     },
 };
 #[cfg(not(feature = "enterprise"))]
@@ -79,6 +79,12 @@ pub struct GenAiAgentListItem {
     pub version: Option<String>,
     pub first_seen: Option<i64>,
     pub last_seen: Option<i64>,
+    /// The source stream stores root agents, so this agent's filter can include its subagents.
+    pub tracks_subagents: bool,
+    /// The source stream has `gen_ai_agent_name`; a destination of subagent spans alone may not.
+    pub has_owner_column: bool,
+    /// The source stream has `gen_ai_agent_env`; a destination may lack it, independently.
+    pub has_env_column: bool,
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -135,7 +141,7 @@ pub async fn get_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -146,9 +152,11 @@ pub async fn get_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         // Settings editor shows the user's SAVED config (empty when none) — not
@@ -191,7 +199,7 @@ pub async fn save_agent_mapping(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -202,9 +210,11 @@ pub async fn save_agent_mapping(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         let config = match agents::validate_agent_mapping_config(body) {
@@ -232,26 +242,6 @@ pub async fn save_agent_mapping(
 }
 
 /// Hide harness text in messages with the same code the Sessions list uses.
-#[utoipa::path(
-    post,
-    path = "/{org_id}/settings/gen_ai/harness_strip",
-    context_path = "/api",
-    tag = "GenAI Settings",
-    operation_id = "StripGenAiHarnessText",
-    params(("org_id" = String, Path, description = "Organization ID")),
-    request_body(content = HarnessStripRequest, description = "Harness patterns and the messages to hide them in"),
-    responses(
-        (status = 200, description = "Each message with its harness text hidden", body = HarnessStripResponse),
-        (status = 400, description = "Invalid pattern or too many messages"),
-        (status = 401, description = "Unauthorized"),
-        (status = 403, description = "Forbidden")
-    ),
-    security(("Authorization" = [])),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "GenAI Settings", "operation": "get"}))
-    )
-)]
 pub async fn strip_harness_text(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -260,7 +250,7 @@ pub async fn strip_harness_text(
     // Reading the saved patterns needs settings read access; trying them needs the same.
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -271,9 +261,11 @@ pub async fn strip_harness_text(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -321,15 +313,25 @@ pub async fn list_scored_agents(
 
         if let (Some(source_stream), Some(source_stream_type)) =
             (&query.source_stream, &query.source_stream_type)
-            && !can_read_stream(
+        {
+            let answer = try_check_permissions(
+                source_stream,
                 &org_id,
                 &user_email.user_id,
-                source_stream,
                 source_stream_type,
+                "GET",
+                None,
+                false,
+                false,
+                true,
             )
-            .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            .await;
+            if let Err(res) = openobserve_core::authz::unavailable::require_permission(
+                answer,
+                "Unauthorized Access",
+            ) {
+                return res;
+            }
         }
 
         match load_agent_list(&org_id, &user_email.user_id, &query).await {
@@ -374,7 +376,7 @@ pub async fn clear_agent_registry(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        if !check_permissions(
+        let answer = try_check_permissions(
             &org_id,
             &org_id,
             &user_email.user_id,
@@ -385,9 +387,11 @@ pub async fn clear_agent_registry(
             false,
             false,
         )
-        .await
+        .await;
+        if let Err(res) =
+            openobserve_core::authz::unavailable::require_permission(answer, "Unauthorized Access")
         {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+            return res;
         }
 
         if let Err(e) = agents::validate_clear_agent_registry_query(&query) {
@@ -435,7 +439,7 @@ pub(crate) async fn agent_stream_permissions_with<'a, F, Fut>(
 ) -> Result<HashMap<(String, String), bool>, AuthzUnavailable>
 where
     F: Fn(&'a str, &'a str) -> Fut + Send + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>> + Send,
 {
     let query = gen_ai_query(org_id, user_id);
     let mut seen = HashSet::new();
@@ -445,14 +449,17 @@ where
         .filter_map(|(stream_type, name)| gen_ai_object(stream_type, name))
         .collect();
     let mut permission_cache = HashMap::new();
+    let mut legacy_error = None;
     let readable = objects_in_mode(
         checker,
         &query,
         &objects,
         &Scope::every(),
         |objects| async {
-            permission_cache =
-                legacy_agent_stream_permissions(legacy, &query, pairs, &fallback).await;
+            match legacy_agent_stream_permissions(legacy, &query, pairs, &fallback).await {
+                Ok(cache) => permission_cache = cache,
+                Err(err) => legacy_error = Some(err),
+            }
             Some(
                 objects
                     .into_iter()
@@ -467,6 +474,9 @@ where
         },
     )
     .await?;
+    if let Some(err) = legacy_error {
+        return Err(unavailable(SITE_GEN_AI, err));
+    }
     for (stream_type, name) in pairs {
         let key = (stream_type.clone(), name.clone());
         // Legacy may have run before the list path answered, so `readable` decides every object.
@@ -476,7 +486,9 @@ where
             }),
             None => match permission_cache.get(&key) {
                 Some(allowed) => *allowed,
-                None => fallback_agent_stream(&fallback, stream_type, name).await,
+                None => fallback_agent_stream(&fallback, stream_type, name)
+                    .await
+                    .map_err(|err| unavailable(SITE_GEN_AI, err))?,
             },
         };
         permission_cache.insert(key, allowed);
@@ -525,13 +537,35 @@ async fn load_agent_list(
     )
     .await?;
     let mut items = Vec::with_capacity(rows.len());
+    // A stream gets the root-agent column on its first ingest after the column was added.
+    let mut stream_columns: HashMap<(String, String), (bool, bool, bool)> = HashMap::new();
 
     for row in rows {
         let permission_key = (row.stream_type.clone(), row.stream_name.clone());
         if permission_cache.get(&permission_key) != Some(&true) {
             continue;
         }
-        if let Some(item) = agent_item_from_registry_row(row) {
+        let (tracked, has_owner, has_env) = match stream_columns.get(&permission_key) {
+            Some(columns) => *columns,
+            None => {
+                let columns = infra::schema::get_cache(
+                    org_id,
+                    &row.stream_name,
+                    config::meta::stream::StreamType::from(row.stream_type.as_str()),
+                )
+                .await
+                .map_or((false, false, false), |schema| {
+                    (
+                        schema.contains_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN),
+                        schema.contains_field("gen_ai_agent_name"),
+                        schema.contains_field("gen_ai_agent_env"),
+                    )
+                });
+                stream_columns.insert(permission_key, columns);
+                columns
+            }
+        };
+        if let Some(item) = agent_item_from_registry_row(row, tracked, has_owner, has_env) {
             items.push(item);
         }
     }
@@ -557,10 +591,10 @@ async fn legacy_agent_stream_permissions<'a, F, Fut>(
     query: &ObjectsQuery<'_>,
     pairs: &'a [(String, String)],
     fallback: &F,
-) -> HashMap<(String, String), bool>
+) -> Result<HashMap<(String, String), bool>, AuthzUnavailable>
 where
     F: Fn(&'a str, &'a str) -> Fut + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>> + Send,
 {
     let mut permission_cache = HashMap::new();
     for (stream_type, name) in pairs {
@@ -572,14 +606,11 @@ where
             Some(object) => list::legacy_object_outcome(checks, query, &object)
                 .await
                 .allowed(),
-            None => {
-                list::without_error_denials(fallback_agent_stream(fallback, stream_type, name))
-                    .await
-            }
+            None => fallback_agent_stream(fallback, stream_type, name).await?,
         };
         permission_cache.insert(key, allowed);
     }
-    permission_cache
+    Ok(permission_cache)
 }
 
 #[cfg(feature = "enterprise")]
@@ -587,10 +618,10 @@ async fn fallback_agent_stream<'a, F, Fut>(
     fallback: &F,
     stream_type: &'a str,
     name: &'a str,
-) -> bool
+) -> Result<bool, AuthzUnavailable>
 where
     F: Fn(&'a str, &'a str) -> Fut + Sync,
-    Fut: Future<Output = bool> + Send,
+    Fut: Future<Output = Result<bool, AuthzUnavailable>> + Send,
 {
     config::metrics::authz::AUTHZ_FALLBACK_CHECKS_TOTAL
         .with_label_values(&[SITE_GEN_AI])
@@ -604,8 +635,8 @@ async fn can_read_stream(
     user_id: &str,
     source_stream: &str,
     source_stream_type: &str,
-) -> bool {
-    check_permissions(
+) -> Result<bool, AuthzUnavailable> {
+    try_check_permissions(
         source_stream,
         org_id,
         user_id,
@@ -622,6 +653,9 @@ async fn can_read_stream(
 #[cfg(feature = "enterprise")]
 fn agent_item_from_registry_row(
     row: infra::table::entity::gen_ai_agents::Model,
+    tracks_subagents: bool,
+    has_owner_column: bool,
+    has_env_column: bool,
 ) -> Option<GenAiAgentListItem> {
     let name = row.agent_name.clone().or_else(|| row.agent_id.clone())?;
 
@@ -634,6 +668,9 @@ fn agent_item_from_registry_row(
         version: row.agent_version,
         first_seen: Some(row.first_seen),
         last_seen: Some(row.last_seen),
+        tracks_subagents,
+        has_owner_column,
+        has_env_column,
     })
 }
 
@@ -673,8 +710,8 @@ mod tests {
         );
     }
 
-    fn deny_fallback(_: &str, _: &str) -> std::future::Ready<bool> {
-        ready(false)
+    fn deny_fallback(_: &str, _: &str) -> std::future::Ready<Result<bool, AuthzUnavailable>> {
+        ready(Ok(false))
     }
 
     #[tokio::test]
@@ -707,7 +744,8 @@ mod tests {
                     &deny_fallback,
                 ),
             )
-            .await;
+            .await
+            .unwrap();
             fake.set_list_mode(user, ListMode::On);
             let actual = within_budget(
                 7,
@@ -763,62 +801,88 @@ mod tests {
             &pairs,
             &deny_fallback,
         )
-        .await;
+        .await
+        .unwrap();
         let calls = fake.calls(user);
         assert_eq!(calls.lists, 0);
         assert!(calls.object_checks <= fake.calls(off_user).object_checks);
     }
 
     #[tokio::test]
-    async fn a_failed_fallback_check_keeps_the_legacy_answer() {
+    async fn a_failed_fallback_check_is_unavailable_and_a_denied_one_hides_the_agent() {
         let user = "gen-ai-fallback-error@example.com";
         let pairs = stream_pairs(&[("logs", "allowed"), ("logs", "denied"), ("foo", "fallback")]);
         let fake = FakeStreamChecker::default();
         let checker = &fake;
         grant(&fake, user, StreamType::Logs, "allowed");
-        grant(&fake, user, StreamType::Logs, "fallback");
         let fallback = |_: &str, name: &str| {
             let stream = TypedStream {
                 org_id: ORG.to_string(),
                 stream_type: StreamType::Logs,
                 name: name.to_string(),
             };
-            async move { checker.can_read_stream(user, &stream).await }
+            async move {
+                let (allowed, denials) =
+                    list::error_denials_of(checker.can_read_stream(user, &stream)).await;
+                denials
+                    .first()
+                    .map_or(Ok(allowed), |reason| Err(AuthzUnavailable::from(reason)))
+            }
         };
+        let timeout: Result<HashMap<(String, String), bool>, AuthzUnavailable> =
+            Err(UnavailableReason::Timeout.into());
+
         fake.fail_stream_read_once(user, "fallback");
-        let expected = legacy_agent_stream_permissions(
+        let legacy = legacy_agent_stream_permissions(
             &CheckerChecks(&fake),
             &gen_ai_query(ORG, user),
             &pairs,
             &fallback,
         )
         .await;
-
-        fake.set_list_mode(user, ListMode::On);
-        fake.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
-        fake.fail_stream_read_once(user, "fallback");
-        let actual = agent_stream_permissions_with(
-            &fake,
+        assert_eq!(legacy, timeout);
+        let denied = legacy_agent_stream_permissions(
             &CheckerChecks(&fake),
-            ORG,
-            user,
+            &gen_ai_query(ORG, user),
             &pairs,
-            fallback,
+            &fallback,
         )
         .await
         .unwrap();
+        assert!(denied[&pairs[0]]);
+        assert!(!denied[&pairs[1]]);
+        assert!(!denied[&pairs[2]]);
 
-        assert_eq!(actual, expected);
-        assert!(actual[&pairs[0]]);
-        assert!(!actual[&pairs[1]]);
-        assert!(!actual[&pairs[2]]);
-        let calls = fake.calls(user);
-        assert_eq!(calls.streams, 2);
-        assert_eq!((calls.types_access, calls.lists), (0, 0));
+        for mode in [ListMode::Off, ListMode::On] {
+            fake.set_list_mode(user, mode);
+            fake.set_small_request_objects(user, SMALL_REQUEST_OBJECTS);
+            fake.fail_stream_read_once(user, "fallback");
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &pairs,
+                fallback,
+            )
+            .await;
+            assert_eq!(actual, timeout, "{mode:?}");
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &pairs,
+                fallback,
+            )
+            .await
+            .unwrap();
+            assert_eq!(actual, denied, "{mode:?}");
+        }
     }
 
     #[tokio::test]
-    async fn off_and_shadow_keep_legacy_answers_and_deduplicate_checks() {
+    async fn off_and_shadow_answer_a_legacy_outage_and_deduplicate_checks() {
         let _slot = SHADOW_TESTS.lock().await;
         let user = "gen-ai-legacy@example.com";
         let pairs = stream_pairs(&[
@@ -839,7 +903,8 @@ mod tests {
                 &pairs,
                 &deny_fallback,
             )
-            .await;
+            .await
+            .unwrap();
             fake.fail_object_check_once(user, UnavailableReason::Timeout);
             fake.fail_types_access_once(user, UnavailableReason::Timeout);
             fake.set_list_mode(user, mode);
@@ -859,15 +924,14 @@ mod tests {
                             .lock()
                             .unwrap()
                             .push((stream_type.to_string(), name.to_string()));
-                        ready(false)
+                        ready(Ok(false))
                     },
                 ),
             )
-            .await
-            .unwrap();
-            assert_eq!(actual, expected, "{mode:?}");
-            assert!(!actual[&("logs".to_string(), "first".to_string())]);
-            assert!(actual[&("logs".to_string(), "second".to_string())]);
+            .await;
+            // The bare legacy map drops `first`; served, that hidden outage must be a 503.
+            assert!(!expected[&("logs".to_string(), "first".to_string())]);
+            assert_eq!(actual, Err(UnavailableReason::Timeout.into()), "{mode:?}");
             assert_eq!(
                 *fallbacks.lock().unwrap(),
                 stream_pairs(&[("foo", "fallback")])
@@ -876,6 +940,19 @@ mod tests {
             if mode == ListMode::Off {
                 assert_eq!(fake.calls(user).types_access, 0);
             }
+            let denied = stream_pairs(&[("logs", "second"), ("logs", "denied")]);
+            let actual = agent_stream_permissions_with(
+                &fake,
+                &CheckerChecks(&fake),
+                ORG,
+                user,
+                &denied,
+                deny_fallback,
+            )
+            .await
+            .unwrap();
+            assert!(actual[&denied[0]], "{mode:?}");
+            assert!(!actual[&denied[1]], "{mode:?}");
         }
     }
 
@@ -941,7 +1018,7 @@ mod tests {
                         .lock()
                         .unwrap()
                         .push((stream_type.to_string(), name.to_string()));
-                    ready(stream_type == "enrichment_tables")
+                    ready(Ok(stream_type == "enrichment_tables"))
                 },
             ),
         )
@@ -981,7 +1058,8 @@ mod tests {
                 &pairs,
                 &deny_fallback,
             )
-            .await;
+            .await
+            .unwrap();
             fake.set_list_mode(user, ListMode::On);
             let actual = within_budget(
                 4,
@@ -1045,7 +1123,7 @@ mod tests {
                 &pairs,
                 |_, _| {
                     *fallbacks.lock().unwrap() += 1;
-                    ready(false)
+                    ready(Ok(false))
                 },
             ),
         )

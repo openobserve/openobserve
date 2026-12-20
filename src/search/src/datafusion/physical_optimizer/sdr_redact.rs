@@ -21,13 +21,17 @@ use std::{
 };
 
 #[cfg(feature = "enterprise")]
-use config::meta::{search::RawStreams, sql::TableReferenceExt, stream::StreamType};
-use config::{ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME, meta::search::SDR_REDACT_UDF_NAME};
-#[cfg(feature = "enterprise")]
-use datafusion::common::TableReference;
+use config::meta::sql::TableReferenceExt;
+use config::{
+    ALL_VALUES_COL_NAME, ORIGINAL_DATA_COL_NAME,
+    meta::{
+        search::{RawStreams, SDR_REDACT_UDF_NAME},
+        stream::StreamType,
+    },
+};
 use datafusion::{
     common::{
-        Result, ScalarValue,
+        Result, ScalarValue, TableReference,
         config::ConfigOptions,
         tree_node::{Transformed, TreeNode},
     },
@@ -79,27 +83,6 @@ impl PhysicalOptimizerRule for LiftRedaction {
     }
 }
 
-/// Columns of a stream whose index terms or values hold raw protected data; empty when the
-/// stream is unprotected or the pattern manager is not ready, which the scanning node rechecks.
-#[cfg(feature = "enterprise")]
-pub fn protected_columns(
-    org_id: &str,
-    stream_type: StreamType,
-    stream_name: &str,
-) -> HashSet<String> {
-    let Some(manager) = PATTERN_MANAGER.get() else {
-        return HashSet::new();
-    };
-    match manager.search_protection(org_id, stream_type, stream_name) {
-        Ok(Some(protection)) => protection
-            .fields
-            .into_iter()
-            .chain(RAW_COPY_COLUMNS.iter().map(|c| c.to_string()))
-            .collect(),
-        _ => HashSet::new(),
-    }
-}
-
 /// Part of a cache key: results are stored redacted, so a pattern change must miss them. `None`
 /// when no stream read is redacted; a raw stream reads like an unprotected one and shares its key.
 #[cfg(feature = "enterprise")]
@@ -128,6 +111,17 @@ pub fn redaction_digest(
         })
         .collect();
     (!parts.is_empty()).then(|| format!("sdr={}", parts.join(";")))
+}
+
+/// Without SDR no stream is redacted, so every read shares the unprotected key.
+#[cfg(not(feature = "enterprise"))]
+pub fn redaction_digest(
+    _org_id: &str,
+    _stream_type: StreamType,
+    _streams: &[TableReference],
+    _raw_streams: Option<&RawStreams>,
+) -> Option<String> {
+    None
 }
 
 /// Filters the scan may evaluate: one reading a redacted column would run on the raw value,

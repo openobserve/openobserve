@@ -412,6 +412,40 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should keep a double quote inside a single-quoted literal when converting to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["stream1"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [{ name: "message" }];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["message"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = `message LIKE '%"%'`;
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toContain(`WHERE message LIKE '%"%'`);
+  });
+
+  it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = "shared='x'";
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      "SELECT _timestamp,foo_only FROM \"foo\" WHERE shared = 'x'" +
+        " UNION ALL BY NAME SELECT _timestamp,bar_only FROM \"bar\" WHERE shared = 'x'",
+    );
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
@@ -936,6 +970,26 @@ describe("Logs Index", async () => {
     updateUrlQueryParamsSpy.mockRestore();
   });
 
+  it("Should select only each stream's own interesting fields when quick mode is enabled for several streams", async () => {
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.meta.sqlMode = true;
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.data.query = 'SELECT * FROM "foo" UNION ALL BY NAME SELECT * FROM "bar"';
+
+    await wrapper.vm.handleQuickModeChange();
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      'SELECT _timestamp,foo_only FROM "foo" UNION ALL BY NAME SELECT _timestamp,bar_only FROM "bar"',
+    );
+  });
+
   it("Should quote only reserved newly added interesting fields after enabling quick mode in SQL mode", async () => {
     wrapper.vm.searchObj.meta.sqlMode = true;
     wrapper.vm.searchObj.meta.quickMode = true;
@@ -1142,6 +1196,29 @@ describe("Logs Index", async () => {
     expect(wrapper.vm.searchObj.data.editorValue).toBe("");
   });
 
+  it("fullSQLMode false clears an AI-written SELECT even while the AI bar (nlpMode) stays open", async () => {
+    try {
+      wrapper.vm.searchObj.shouldIgnoreWatcher = true;
+      wrapper.vm.searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      const aiSql = "-- show error logs\nSELECT * FROM \"k8s_e2e_logs\" WHERE level = 'error'";
+      wrapper.vm.searchObj.meta.nlpMode = true;
+      wrapper.vm.searchObj.data.query = aiSql;
+      wrapper.vm.searchObj.data.editorValue = aiSql;
+      wrapper.vm.searchObj.meta.sqlModeEditTransition = false;
+
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(wrapper.vm.searchObj.data.query).toBe("");
+      expect(wrapper.vm.searchObj.data.editorValue).toBe("");
+    } finally {
+      wrapper.vm.searchObj.meta.nlpMode = false;
+      wrapper.vm.searchObj.shouldIgnoreWatcher = false;
+    }
+  });
+
   it("fullSQLMode true -> must NOT overwrite the restored query while a URL/share-link restore is in progress (shouldIgnoreWatcher guard)", async () => {
     const setQuerySpy = vi.spyOn(wrapper.vm, "setQuery");
     const updateSpy = vi.spyOn(wrapper.vm, "updateUrlQueryParams");
@@ -1196,6 +1273,105 @@ describe("Logs Index", async () => {
     } finally {
       (config as any).isCloud = originalIsCloud;
     }
+  });
+
+  describe("search by field", () => {
+    const request = {
+      streams: ["app", "nginx"],
+      conditions: [{ field: "status", op: "eq" as const, value: "500", numeric: true }],
+    };
+
+    beforeEach(() => {
+      (analytics as any).track = vi.fn();
+      streamChangeCalls.length = 0;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+      wrapper.vm.searchObj.data.stream.addToFilter = "";
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    let querySelection: unknown;
+    beforeEach(() => {
+      querySelection = store.state.zoConfig.query_on_stream_selection;
+    });
+    afterEach(() => {
+      store.state.zoConfig.query_on_stream_selection = querySelection;
+      wrapper.vm.searchObj.meta.sqlMode = false;
+      wrapper.vm.searchObj.meta.sqlModeManualTrigger = false;
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.stream.selectedStream = [];
+      wrapper.vm.searchObj.data.queryResults = { hits: [] };
+      wrapper.vm.searchObj.data.query = "";
+      wrapper.vm.searchObj.data.editorValue = "";
+    });
+
+    it("selects the streams, adds the conditions as a filter and runs once", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField(request);
+
+      expect(wrapper.vm.searchObj.data.stream.selectedStream).toEqual(["app", "nginx"]);
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.setSqlMode).not.toHaveBeenCalled();
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("runs the SQL view's query verbatim in SQL mode", async () => {
+      store.state.zoConfig.query_on_stream_selection = true;
+      const searchBar = {
+        handleRunQueryFn: vi.fn(),
+        setSqlMode: vi.fn((on: boolean) => {
+          wrapper.vm.searchObj.meta.sqlMode = on;
+        }),
+      };
+      wrapper.vm.searchBarRef = searchBar as any;
+      const sql = `SELECT *\nFROM "app"\nWHERE status = 500`;
+
+      await wrapper.vm.onSearchField({ ...request, streams: ["app"], sql });
+
+      expect(searchBar.setSqlMode).toHaveBeenCalledWith(true);
+      expect(streamChangeCalls).toEqual([[sql, { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).not.toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("falls back to a filter when the page refuses SQL mode", async () => {
+      const searchBar = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() };
+      wrapper.vm.searchBarRef = searchBar as any;
+
+      await wrapper.vm.onSearchField({ ...request, sql: 'SELECT * FROM "app"' });
+
+      expect(streamChangeCalls).toEqual([["", { origin: "selector" }]]);
+      expect(wrapper.vm.searchObj.data.query).toContain("status = 500");
+      expect(searchBar.handleRunQueryFn).toHaveBeenCalledTimes(1);
+    });
+
+    it("tracks the run only after it ends without an error", async () => {
+      wrapper.vm.searchBarRef = { handleRunQueryFn: vi.fn(), setSqlMode: vi.fn() } as any;
+      wrapper.vm.searchObj.data.errorMsg = "";
+
+      await wrapper.vm.onSearchField(request);
+      expect((analytics as any).track).not.toHaveBeenCalledWith(
+        "logs_field_search_run",
+        expect.anything(),
+      );
+
+      wrapper.vm.searchObj.data.queryResults = { hits: [{ status: 500 }] };
+      wrapper.vm.searchObj.loading = true;
+      await flushPromises();
+      wrapper.vm.searchObj.loading = false;
+      await flushPromises();
+
+      expect((analytics as any).track).toHaveBeenCalledWith("logs_field_search_run", {
+        mode: "builder",
+        has_results: true,
+        conditions: 1,
+        streams: 2,
+      });
+    });
   });
 
   describe("paging analytics", () => {
@@ -1791,6 +1967,39 @@ describe("Logs Index", async () => {
       expect(noStreamSelected().exists()).toBe(true);
     });
 
+    const searchBar = () => wrapper.findComponent({ name: "ComponentSearchSearchBar" });
+
+    it("tells the search bar the org has no data while its only stream is internal", async () => {
+      await setStreams([calibration]);
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+      const run = wrapper.find('[data-test="logs-search-bar-refresh-btn"]');
+      expect(run.attributes("aria-disabled")).toBe("true");
+      expect(run.attributes("disabled")).toBeUndefined();
+    });
+
+    it("leaves the search bar enabled while the picked stream's fields load", async () => {
+      await setStreams([]);
+      wrapper.vm.searchObj.loadingStream = true;
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
+    // The first ingested stream arrives through the stream list, so nothing needs a reload.
+    it("enables the search bar again as soon as a user stream appears", async () => {
+      await setStreams([calibration]);
+      expect(searchBar().props("noStreamsInOrg")).toBe(true);
+
+      wrapper.vm.searchObj.data.stream.streamLists = [
+        calibration,
+        { label: "app_logs", value: "app_logs", internal: false },
+      ];
+      await flushPromises();
+
+      expect(searchBar().props("noStreamsInOrg")).toBe(false);
+    });
+
     it("keeps an explicitly selected internal stream out of the empty-org state", async () => {
       await setStreams([calibration], { selectedStream: [calibration.value] });
 
@@ -1838,6 +2047,9 @@ describe("Logs Index", async () => {
     };
 
     const dashboard = () => wrapper.findComponent({ name: "LogsDrillDown" });
+    // Turning SQL mode off requests a grid run. With no server its search fails at once, and
+    // that run ending brings the panels back, so these tests hold it open.
+    const holdGridRuns = () => wrapper.vm.autoRun.setExecutors({ logs: vi.fn() });
 
     it("turns the top run button into Cancel query while Drill down analyses, and cancels it", async () => {
       await enterDrillDown();
@@ -2456,6 +2668,98 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-sql-mode-text"]').exists()).toBe(false);
     });
 
+    it("drops the old panels once SQL mode is turned off and the query is cleared", async () => {
+      await enterDrillDown();
+      expect(dashboard().exists()).toBe(true);
+      holdGridRuns();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      expect(searchObj.data.query).toBe("");
+      expect(dashboard().exists()).toBe(false);
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("brings the panels back when the next run finishes", async () => {
+      await enterDrillDown();
+      holdGridRuns();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+      expect(dashboard().exists()).toBe(false);
+
+      const runKey = wrapper.vm.drillDownRunKey;
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(false);
+      expect(wrapper.vm.drillDownRunKey).toBe(runKey + 1);
+    });
+
+    it("keeps the panels dropped when a search finished on another tab before SQL mode was turned off", async () => {
+      await enterDrillDown();
+      holdGridRuns();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      await flushPromises();
+      searchObj.loading = true;
+      await flushPromises();
+      searchObj.loading = false;
+      await flushPromises();
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(wrapper.vm.drillDownCleared).toBe(true);
+      expect(dashboard().exists()).toBe(false);
+    });
+
+    it("drops the old panels when SQL mode is turned off on another tab, before Drill down opens", async () => {
+      await enterDrillDown();
+      holdGridRuns();
+      const { searchObj } = wrapper.vm;
+      searchObj.meta.liveMode = false;
+      searchObj.shouldIgnoreWatcher = false;
+      searchObj.meta.logsVisualizeToggle = "logs";
+      searchObj.meta.sqlModeManualTrigger = false;
+      searchObj.meta.sqlMode = true;
+      await flushPromises();
+      searchObj.meta.sqlMode = false;
+      await flushPromises();
+
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      await flushPromises();
+
+      expect(dashboard().exists()).toBe(false);
+    });
+
     it("asks to run a query when no search has been applied yet", async () => {
       await enterDrillDown({ withHits: false, searchApplied: false });
 
@@ -2549,26 +2853,71 @@ describe("Logs Index", async () => {
       expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
     });
 
-    it("keeps the stream select above the pick-a-stream state", async () => {
+    it("keeps the stream select in its own row above the pick-a-stream state", async () => {
       await enterDrillDown({ withHits: false, selectedStream: [] });
 
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
       expect(
         wrapper
           .find('[data-test="logs-drill-down-stream-row"]')
           .find('[data-test="logs-drilldown-stream-select-trigger"]')
           .exists(),
       ).toBe(true);
+      expect(wrapper.findAll('[data-test="logs-drilldown-stream-select-trigger"]')).toHaveLength(1);
       expect(streamSelect().attributes("data-test-selected-value")).toBe("");
     });
 
-    it("holds a disabled Compare button beside the stream select when Drill down is not mounted", async () => {
+    it.each([
+      ["the field list is hidden", { showFields: false, sqlMode: false }],
+      ["SQL mode is on", { showFields: true, sqlMode: true }],
+    ])("keeps the stream select in its own row, not the rail, when %s", async (_, opts) => {
+      wrapper.vm.searchObj.meta.showFields = opts.showFields;
+      await enterDrillDown({ withHits: false, searchApplied: true, sqlMode: opts.sqlMode });
+
+      expect(wrapper.find('[data-test="logs-drilldown-dimensions"]').exists()).toBe(false);
+      expect(
+        wrapper
+          .find('[data-test="logs-drill-down-stream-row"]')
+          .find('[data-test="logs-drilldown-stream-select-trigger"]')
+          .exists(),
+      ).toBe(true);
+      wrapper.vm.searchObj.meta.showFields = true;
+    });
+
+    it("keeps the field rail beside the no-events state and pins a field from it", async () => {
+      wrapper.vm.searchObj.meta.showFields = true;
       await enterDrillDown({ withHits: false, searchApplied: true });
 
-      const row = wrapper.find('[data-test="logs-drill-down-stream-row"]');
-      expect(row.find('[data-test="logs-drilldown-stream-select-trigger"]').exists()).toBe(true);
-      const compare = row.find('[data-test="logs-drill-down-stream-row-compare"]');
-      expect(compare.text()).toBe("Compare");
-      expect(compare.attributes("disabled")).toBeDefined();
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(rail.exists()).toBe(true);
+      expect(wrapper.find('[data-test="logs-drill-down-stream-row"]').exists()).toBe(false);
+      wrapper.vm.searchObj.meta.drillDownDimensions = [];
+      rail.vm.$emit("toggle", "level");
+      await flushPromises();
+      expect(wrapper.vm.searchObj.meta.drillDownDimensions).toEqual(["level"]);
+    });
+
+    it("lists the stream's comparable fields in the rail, sorted, with pins checked", async () => {
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "_timestamp" },
+        { name: "service" },
+        { name: "_internal" },
+        { name: "Logs", label: true },
+        { name: "level" },
+      ];
+      wrapper.vm.searchObj.meta.drillDownDimensions = ["service"];
+      wrapper.vm.searchObj.meta.showFields = true;
+      await enterDrillDown({ withHits: false, searchApplied: true });
+
+      const rail = wrapper.findComponent({ name: "DrilldownDimensionList" });
+      expect(
+        rail
+          .props("items")
+          .map((item: { field: string; checked: boolean }) => [item.field, item.checked]),
+      ).toEqual([
+        ["level", false],
+        ["service", true],
+      ]);
     });
 
     it("says what Drill down needs when no query has run yet", async () => {
@@ -2882,6 +3231,7 @@ describe("Logs Index", async () => {
     it("offers the Explain door once Drill down reports its findings", async () => {
       await enterDrillDown();
       expect(wrapper.vm.drillDownSummary).toBeNull();
+      expect(dashboard().vm.$slots["header-end"]).toBeUndefined();
 
       dashboard().vm.$emit("summary", {
         sides: { mode: "none", common: "", selection: "", baseline: "" },

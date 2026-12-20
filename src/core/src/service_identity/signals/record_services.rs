@@ -29,7 +29,7 @@ use arrow_schema::DataType;
 use config::{
     meta::{
         correlation::{FieldAlias, ServiceIdentityConfig},
-        search,
+        search::Request,
         service_identity::{service_key, service_key_spellings},
         stream::StreamType,
     },
@@ -39,6 +39,7 @@ use config::{
     },
 };
 use lru::LruCache;
+use search_service::input::SearchInput;
 
 /// The identity config's implicit service dimension, the one notion shared with discovery.
 pub const SERVICE_DIMENSION: &str = "service";
@@ -267,27 +268,11 @@ impl<'a> Live<'a> {
     }
 
     /// A search the engine itself stops once the hold has given up, in whole seconds.
-    fn request(
-        &self,
-        sql: String,
-        (start_time, end_time): (i64, i64),
-        now: Instant,
-    ) -> search::Request {
+    fn request(&self, sql: String, (start_time, end_time): (i64, i64), now: Instant) -> Request {
         let left = self.1.saturating_duration_since(now);
-        search::Request {
-            query: search::Query {
-                sql,
-                start_time,
-                end_time,
-                size: MAX_SERVICES as i64 + 1,
-                ..Default::default()
-            },
-            timeout: left.as_millis().div_ceil(1000).max(1) as i64,
-            use_cache: false,
-            regions: vec![],
-            clusters: vec![],
-            ..Default::default()
-        }
+        Request::new(sql, start_time, end_time)
+            .with_size(MAX_SERVICES as i64 + 1)
+            .with_timeout(left.as_millis().div_ceil(1000).max(1) as i64)
     }
 }
 
@@ -323,8 +308,8 @@ impl StreamSource for Live<'_> {
             trace_id: config::ider::generate_trace_id(),
             answered: false,
         };
-        let response =
-            crate::search::search(&pending.trace_id, self.0, stream_type, None, &request).await;
+        let input = SearchInput::internal(&pending.trace_id, self.0, stream_type, request);
+        let response = search_service::search(input).await;
         pending.answered = true;
         let response = response?;
         anyhow::ensure!(!response.is_partial, "partial record search");
@@ -347,9 +332,9 @@ impl Drop for Pending<'_> {
         let (org_id, trace_id) = (self.org.to_string(), std::mem::take(&mut self.trace_id));
         tokio::spawn(async move {
             #[cfg(feature = "enterprise")]
-            let _ = crate::search::cancel_query(&org_id, &trace_id).await;
+            let _ = crate::search::query_manager::cancel_query(&org_id, &trace_id).await;
             #[cfg(not(feature = "enterprise"))]
-            crate::search::abort_trace_family(&org_id, &trace_id).await;
+            crate::search::query_manager::abort_trace_family(&org_id, &trace_id).await;
         });
     }
 }
@@ -486,7 +471,7 @@ pub async fn correlate_with_places(
             identity,
             groups,
         )
-        .await
+        .await?
         .into_iter()
         .collect();
     }
@@ -511,6 +496,7 @@ pub async fn correlate_with_places(
 }
 
 /// The location's service that the spans `reader` may read vote for; a failure gives none.
+/// `Err` only for an authorization outage, so hidden spans never silently change the vote.
 #[cfg(feature = "enterprise")]
 async fn span_candidate(
     org_id: &str,
@@ -520,20 +506,22 @@ async fn span_candidate(
     (window, recent): ((i64, i64), bool),
     identity: &ServiceIdentityConfig,
     groups: &[FieldAlias],
-) -> Option<String> {
+) -> Result<Option<String>, crate::authz::list::AuthzUnavailable> {
     // The span vote runs a search, so a refused search leaves correlate its other ranks.
-    search_service::check_org_search_allowed(org_id).ok()?;
+    if search_service::gate::check_org_search_allowed(org_id).is_err() {
+        return Ok(None);
+    }
     let started = Instant::now();
     // One candidate needs no vote: correlate names it anyway.
     if located.len() < 2 {
-        return None;
+        return Ok(None);
     }
     let names: Vec<String> = located.iter().map(|c| c.service.clone()).collect();
     let readable = match reader {
         Reader::System => None,
         Reader::User(user_id) => {
             let wanted = located.iter().flat_map(|c| c.trace_streams.iter().cloned());
-            Some(readable_trace_streams(org_id, user_id, wanted.collect()).await)
+            readable_trace_streams(org_id, user_id, wanted.collect()).await?
         }
     };
     let streams = searchable_trace_streams(
@@ -542,7 +530,7 @@ async fn span_candidate(
     );
     // Spans the caller may not read must not name the service, even indirectly.
     if streams.is_empty() {
-        return None;
+        return Ok(None);
     }
     let scope = Scope {
         org: org_id,
@@ -557,30 +545,23 @@ async fn span_candidate(
         streams.len(),
         started.elapsed()
     );
-    found
+    Ok(found)
 }
 
 /// The trace `streams` the user may read, by the per-stream check the search path applies.
+/// `None` reads every stream.
 #[cfg(feature = "enterprise")]
 async fn readable_trace_streams(
     org_id: &str,
     user_id: &str,
     streams: Vec<String>,
-) -> HashSet<String> {
-    use config::meta::service_streams::{RelatedStreams, StreamInfo};
-    let related = RelatedStreams {
-        logs: vec![],
-        traces: streams.into_iter().map(StreamInfo::new).collect(),
-        metrics: vec![],
-        profiles: vec![],
-    };
-    let checker = crate::authz::active_checker();
-    crate::authz::legacy_readable_related_streams(checker.as_ref(), user_id, org_id, related)
-        .await
-        .traces
+) -> Result<Option<HashSet<String>>, crate::authz::list::AuthzUnavailable> {
+    let wanted = streams
         .into_iter()
-        .map(|info| info.stream_name)
-        .collect()
+        .map(|name| (StreamType::Traces, name))
+        .collect();
+    let readable = crate::authz::try_readable_org_streams(user_id, org_id, wanted).await?;
+    Ok(readable.map(|readable| readable.into_iter().map(|(_, name)| name).collect()))
 }
 
 /// Each distinct candidate trace stream `may_read` keeps, sorted so equal sets look up alike.

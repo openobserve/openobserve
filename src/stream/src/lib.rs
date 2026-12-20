@@ -26,7 +26,8 @@ use common::meta::{
 #[cfg(feature = "enterprise")]
 use config::meta::stream::{PatternAssociation, UpdateSettingsWrapper};
 use config::{
-    META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config, is_local_disk_storage,
+    ALL_VALUES_COL_NAME, META_ORG_ID, SIZE_IN_MB, TIMESTAMP_COL_NAME, get_config,
+    is_local_disk_storage,
     meta::{
         promql,
         promql::get_metadata_from_schema as get_prom_metadata_from_schema,
@@ -259,6 +260,13 @@ pub async fn create_stream(
             violation,
         ));
     }
+    if let Some(message) = negative_setting_message([
+        ("data_retention", Some(stream.settings.data_retention)),
+        ("max_query_range", Some(stream.settings.max_query_range)),
+        ("flatten_level", stream.settings.flatten_level),
+    ]) {
+        return Ok(MetaHttpResponse::bad_request(message));
+    }
 
     // check if the stream already exists
     let schema = match infra::schema::get(org_id, stream_name, stream_type).await {
@@ -478,6 +486,13 @@ pub async fn update_stream_settings(
             format!("stream '{stream_name}' is reserved and cannot be modified"),
         ));
     }
+    if let Some(message) = negative_setting_message([
+        ("data_retention", new_settings.data_retention),
+        ("max_query_range", new_settings.max_query_range),
+        ("flatten_level", new_settings.flatten_level),
+    ]) {
+        return Ok(MetaHttpResponse::bad_request(message));
+    }
     let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await else {
         return Ok(MetaHttpResponse::not_found("stream not found"));
     };
@@ -539,10 +554,13 @@ pub async fn update_stream_settings(
     ) {
         return Ok(MetaHttpResponse::bad_request(message));
     }
-    if let Some(v) = new_settings.index_original_data {
-        settings.index_original_data = v;
-    }
+    // `_all_values` is a derived FTS field, so turning it on is an FTS add
     if let Some(v) = new_settings.index_all_values {
+        if v && !settings.index_all_values {
+            settings
+                .index_fields_updated_at
+                .insert(ALL_VALUES_COL_NAME.to_string(), now_micros());
+        }
         settings.index_all_values = v;
     }
     if let Some(v) = new_settings.enable_log_patterns_extraction {
@@ -986,12 +1004,22 @@ async fn delete_associated_metadata_streams(
             continue;
         }
 
-        if let Err(e) =
-            db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await
-        {
-            log::warn!(
+        match db::schema::delete(org_id, &metadata_stream, Some(StreamType::Metadata)).await {
+            Ok(()) => {
+                #[cfg(feature = "enterprise")]
+                audit::record_change(audit::Change {
+                    reason: Some(format!("deleted with stream {stream_type}/{source_stream}")),
+                    ..audit::Change::new(
+                        org_id,
+                        config::meta::audit::ObjectType::Stream,
+                        &format!("{}/{metadata_stream}", StreamType::Metadata),
+                        config::meta::audit::ChangeAction::Delete,
+                    )
+                });
+            }
+            Err(e) => log::warn!(
                 "failed to delete associated metadata stream schema {org_id}/{metadata_stream}: {e}"
-            );
+            ),
         }
         if let Err(e) = db::compact::retention::delete_stream(
             org_id,
@@ -1138,6 +1166,15 @@ pub async fn delete_stream_data_by_time_range(
         ended_at: 0,
     };
     db::compact::compactor_manual_jobs::add_job(job).await
+}
+
+/// Readers treat a value below 0 like 0 (the default), so storing one only misleads the reader.
+fn negative_setting_message(values: [(&str, Option<i64>); 3]) -> Option<String> {
+    values.into_iter().find_map(|(name, value)| {
+        value
+            .filter(|v| *v < 0)
+            .map(|v| format!("{name} must not be negative, got {v}"))
+    })
 }
 
 /// Applies the dynamic partition switch, then a level set by hand; refused while the switch is on.
@@ -1668,7 +1705,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_delete_fields_allows_uds_columns_when_feature_disabled() {
-        // _original is only reserved when store_original_data/index_original_data is set
+        // _original is only reserved when store_original_data is set
         let result = delete_fields(
             "org1",
             "stream1",
@@ -1719,15 +1756,7 @@ mod tests {
     #[tokio::test]
     async fn test_create_stream_rejects_a_stream_key_too_long() {
         infra::db::create_table().await.unwrap();
-        // unique per run: where the key is not bounded the stream is created and a rerun would
-        // clash
-        let name = format!(
-            "{}{}",
-            config::utils::time::now_micros(),
-            "s".repeat(infra::file_list::STREAM_KEY_MAX_LEN)
-        );
-        let bounded =
-            infra::file_list::stream_key_violation("org1", StreamType::Logs, &name).is_some();
+        let name = "s".repeat(infra::file_list::STREAM_KEY_MAX_LEN);
         let stream = StreamCreate {
             fields: vec![],
             settings: StreamSettings::default(),
@@ -1735,16 +1764,40 @@ mod tests {
         let resp = create_stream("org1", &name, StreamType::Logs, stream)
             .await
             .unwrap();
-        let expected = if bounded {
-            http::StatusCode::BAD_REQUEST
-        } else {
-            http::StatusCode::OK
-        };
-        assert_eq!(resp.status(), expected);
-        assert_eq!(
-            infra::schema::exists("org1", StreamType::Logs, &name).await,
-            !bounded
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        assert!(!infra::schema::exists("org1", StreamType::Logs, &name).await);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_stream_delete_records_each_metadata_stream_it_takes_with_it() {
+        infra::db::create_table().await.unwrap();
+        let name = format!("with_meta_{}", now_micros());
+        let distinct = get_distinct_stream_name(StreamType::Logs, &name);
+        let fields = Schema::new(vec![Field::new("count", DataType::Int64, true)]);
+        db::schema::merge("org1", &distinct, StreamType::Metadata, &fields, None)
+            .await
+            .unwrap();
+
+        let capture = audit::capture_changes();
+        let deleted = (
+            format!("metadata/{distinct}"),
+            format!("deleted with stream logs/{name}"),
         );
+        for want in [vec![deleted], vec![]] {
+            delete_associated_metadata_streams("org1", &name, StreamType::Logs).await;
+            let rows: Vec<_> = capture.take().into_iter().map(|row| row.v2).collect();
+            let got: Vec<_> = rows
+                .into_iter()
+                .map(|r| (r.object_type, r.object_id, r.action, r.reason))
+                .collect();
+            let delete = Some(config::meta::audit::ChangeAction::Delete);
+            let want: Vec<_> = want
+                .into_iter()
+                .map(|(id, reason)| (Some("stream".to_string()), Some(id), delete, Some(reason)))
+                .collect();
+            assert_eq!(got, want);
+        }
     }
 
     async fn create_update_fields_test_stream(name: &str) {
@@ -2259,6 +2312,53 @@ mod tests {
         let settings = settings_test_stream(name).await;
         assert!(settings.enable_distinct_fields);
         assert_eq!(settings.data_retention, 17);
+    }
+
+    #[tokio::test]
+    async fn test_negative_settings_are_refused_and_not_stored() {
+        let name = &format!("negative_{}", now_micros());
+        create_settings_test_stream(name, &[]).await;
+        for update in [
+            UpdateStreamSettings {
+                data_retention: Some(-5),
+                ..Default::default()
+            },
+            UpdateStreamSettings {
+                max_query_range: Some(-3),
+                ..Default::default()
+            },
+            UpdateStreamSettings {
+                flatten_level: Some(-1),
+                ..Default::default()
+            },
+        ] {
+            let resp = update_stream_settings(SETTINGS_TEST_ORG, name, StreamType::Logs, update)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
+        }
+        let settings = settings_test_stream(name).await;
+        assert_eq!(
+            (
+                settings.data_retention,
+                settings.max_query_range,
+                settings.flatten_level
+            ),
+            (0, 0, None)
+        );
+
+        let stream = StreamCreate {
+            fields: vec![],
+            settings: StreamSettings {
+                data_retention: -5,
+                ..Default::default()
+            },
+        };
+        let other = &format!("negative_create_{}", now_micros());
+        let resp = create_stream(SETTINGS_TEST_ORG, other, StreamType::Logs, stream)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::BAD_REQUEST);
     }
 
     #[test]

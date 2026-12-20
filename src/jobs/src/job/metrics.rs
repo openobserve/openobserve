@@ -311,7 +311,8 @@ async fn update_memory_budget_metrics() {
     }
 }
 
-/// `None` for the DataFusion pools, which update their gauge as they reserve.
+/// `None` for the DataFusion pools, which update their gauge as they reserve, and for the
+/// AutoObserve listener, whose enterprise caches set their own.
 async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
     let used = match consumer {
         MemoryConsumer::MemTable => metrics::INGEST_MEMTABLE_ARROW_BYTES
@@ -334,17 +335,23 @@ async fn memory_consumer_used_bytes(consumer: MemoryConsumer) -> Option<usize> {
         }
         MemoryConsumer::MetricsResultCache => promql_service::search::get_cache_stats().await.2,
         MemoryConsumer::IndexResultCache => search::tantivy::cache::GLOBAL_CACHE.memory_size(),
-        MemoryConsumer::StreamingAggsCache => {
-            search::datafusion::physical_plan::streaming_aggs_exec::registry::GLOBAL_CACHE
-                .id_cache
-                .memory_size()
-        }
         MemoryConsumer::MemoryQueue => metrics::QUEUE_MEMORY_USED_BYTES
             .with_label_values(&[infra::queue::memory::BACKEND_LABEL])
             .get() as usize,
+        MemoryConsumer::SelfReporting => metrics::SELF_REPORTING_BUFFER_BYTES.get() as usize,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache => {
             openobserve_core::mcp_oauth::metadata_doc::used_bytes()
+        }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample => {
+            openobserve_core::telemetry_advisor::port::sample_bytes_held()
+        }
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::AutoObserveListener => return None,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::ServiceVersionsDetect => {
+            openobserve_core::service_identity::signals::deploys::history_bytes()
         }
     };
     Some(used)

@@ -1182,7 +1182,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         crate::db::delete_if_exists(&prefix, true, infra::db::NO_NEED_WATCH).await?;
     }
     crate::db::metrics::delete_by_org(org_id).await?;
-    if !search_service::cluster::cacher::delete_cached_results(org_id.to_string(), 0).await {
+    if !search_service::cache::delete::delete_cached_results(org_id.to_string(), 0).await {
         return Err(anyhow::anyhow!(
             "the query result cache delete failed on at least one querier"
         ));
@@ -1953,6 +1953,7 @@ async fn emit_status_audit(org_id: &str, actor: &str, from: &str, to: &str) {
             _timestamp: config::utils::time::now_micros(),
             protocol: auditor::Protocol::Http,
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
             response_meta: auditor::ResponseMeta {
@@ -1964,6 +1965,7 @@ async fn emit_status_audit(org_id: &str, actor: &str, from: &str, to: &str) {
                 error_msg: None,
                 trace_id: None,
             },
+            v2: Default::default(),
         })
         .await;
     }

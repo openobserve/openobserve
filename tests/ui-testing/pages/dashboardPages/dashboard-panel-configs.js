@@ -4,6 +4,9 @@
 import { expect } from "@playwright/test";
 import { SELECTORS, visibleOnly } from "./dashboard-selectors.js";
 
+// Footer copy "{start}-{end} of {total}".
+const ROW_COUNT_RANGE = /^\s*(\d+)-(\d+) of (\d+)\s*$/;
+
 export default class DashboardPanelConfigs {
   constructor(page) {
     this.page = page;
@@ -143,6 +146,7 @@ export default class DashboardPanelConfigs {
     this.tablePaginationInTable = page.locator('[data-test="dashboard-panel-table"] [data-test="dashboard-table-pagination"]');
     this.tableRowsPerPageLabel = page.locator('[data-test="dashboard-table-rows-per-page-label"]');
     this.tableRowCount = page.locator('[data-test="dashboard-table-row-count"]');
+    this.tablePaginationNextPage = page.locator('[data-test="dashboard-table-pagination-next-page"]');
     // Generic role=tooltip (e.g. rows-per-page info icon hover tooltip)
     this.infoTooltip = page.locator('[role="tooltip"]');
 
@@ -181,6 +185,21 @@ export default class DashboardPanelConfigs {
     this.stateTimelineShowStateText = page.locator('[data-test="dashboard-config-state-timeline-show-state-text"]');
     this.stateValueAlign = page.locator(`[data-test="${this.stateValueAlignId}"]`);
     this.stateValueAlignOptions = page.locator(`[data-test="${this.stateValueAlignId}-option"]`);
+
+    //Host map locators: the toggle groups' base ids, keyed by the control name the spec passes in
+    this.hostmapToggleIds = {
+      reduction: "dashboard-config-hostmap-reduction",
+      groupSort: "dashboard-config-hostmap-group-sort",
+      cellSort: "dashboard-config-hostmap-cell-sort",
+      cellShape: "dashboard-config-hostmap-cell-shape",
+      cellLabel: "dashboard-config-hostmap-cell-label",
+    };
+    this.hostmapToggleLocator = (id) => page.locator(`[data-test="${id}"]`);
+    this.hostmapToggleOptions = (id) => page.locator(`[data-test="${id}-option"]`);
+    this.hostmapEntityLabel = page.locator('[data-test="dashboard-config-hostmap-entity-label"]');
+    this.hostmapGroupByFirst = page.locator('[data-test="dashboard-config-hostmap-group-by-1"]');
+    this.hostmapGroupBySecond = page.locator('[data-test="dashboard-config-hostmap-group-by-2"]');
+    this.hostmapCellLabelHint = page.locator('[data-test="dashboard-config-hostmap-cell-label-hint"]');
     //Distribution locators (OInput wrapper, its inner -field input and -error message)
     this.distributionBucketCount = page.locator('[data-test="dashboard-config-distribution_bucket_count"]');
     this.distributionBucketCountField = page.locator('[data-test="dashboard-config-distribution_bucket_count-field"]');
@@ -304,6 +323,10 @@ export default class DashboardPanelConfigs {
     this.trellisTrigger = page.locator('[data-test="dashboard-trellis-chart-trigger"]');
     this.trellisNumColumns = page.locator('[data-test="trellis-chart-num-of-columns"]');
     this.trellisGroupByYAxis = page.locator('[data-test="dashboard-config-trellis-group-by-y-axis"]');
+    this.trellisNumColumnsField = page.locator('[data-test="trellis-chart-num-of-columns"] [data-test$="-field"]');
+    this.trellisYAxisModeId = "dashboard-config-trellis-y-axis-mode";
+    this.trellisYAxisMode = page.locator(`[data-test="${this.trellisYAxisModeId}"]`);
+    this.trellisYAxisModeOptions = page.locator(`[data-test="${this.trellisYAxisModeId}-option"]`);
 
     // General settings
     this.customUnit = page.locator('[data-test="dashboard-config-custom-unit"]');
@@ -351,6 +374,7 @@ export default class DashboardPanelConfigs {
 
     // PromQL settings
     this.stepValue = page.locator('[data-test="dashboard-config-step-value"]');
+    this.stepValueField = page.locator('[data-test="dashboard-config-step-value-field"]');
     this.promqlLegendInfo = page.locator('[data-test="dashboard-config-promql-legend-info"]');
     this.aggregation = page.locator('[data-test="dashboard-config-aggregation"]');
     this.promqlTableMode = page.locator('[data-test="dashboard-config-promql-table-mode"]');
@@ -423,6 +447,12 @@ export default class DashboardPanelConfigs {
   async setPromqlSeriesLimit(limit) {
     await this.scrollSidebarToElement(this.promqlSeriesLimit);
     await this.promqlSeriesLimitField.fill(String(limit));
+  }
+
+  /** Types a PromQL step (e.g. "1s") into the config sidebar input. */
+  async setStepValue(step) {
+    await this.scrollSidebarToElement(this.stepValue);
+    await this.stepValueField.fill(String(step));
   }
 
   /** Picks Range or Instant in the PromQL custom-mode query type select. */
@@ -768,6 +798,31 @@ export default class DashboardPanelConfigs {
     await expect(trigger).toBeEnabled({ timeout: 15000 });
     await trigger.click();
     await this._clickVirtualOption("dashboard-trellis-chart", layout);
+  }
+
+  async selectCustomTrellisLayout(columns) {
+    await this.selectTrellisLayout("Custom");
+    await this.scrollSidebarToElement(this.trellisNumColumnsField);
+    await this.trellisNumColumnsField.fill(String(columns));
+    await this.trellisNumColumnsField.blur();
+  }
+
+  async selectTrellisYAxisMode(label, value) {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await this._clickVirtualOption(this.trellisYAxisModeId, label);
+    await expect(this.trellisYAxisMode).toHaveAttribute("data-test-selected-value", value);
+  }
+
+  /** Assert the trellis Y-axis scale's committed value, retrying while a reopened panel hydrates. */
+  async expectTrellisYAxisMode(value) {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await expect(this.trellisYAxisMode).toHaveAttribute("data-test-selected-value", value, { timeout: 15000 });
+  }
+
+  async getTrellisYAxisModeLabels() {
+    await this.scrollSidebarToElement(this.trellisYAxisMode);
+    await this.trellisYAxisModeOptions.first().waitFor({ state: "visible", timeout: 10000 });
+    return this.trellisYAxisModeOptions.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
   }
 
   //GEO Map Configs
@@ -1459,6 +1514,34 @@ export default class DashboardPanelConfigs {
     return this.stateValueAlignOptions.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
   }
 
+  hostmapToggle(control) {
+    const id = this.hostmapToggleIds[control];
+    if (!id) throw new Error(`Unknown host map control: ${control}`);
+    return this.hostmapToggleLocator(id);
+  }
+
+  async selectHostmapOption(control, label, value) {
+    const toggle = this.hostmapToggle(control);
+    await this.scrollSidebarToElement(toggle);
+    await this._clickVirtualOption(this.hostmapToggleIds[control], label);
+    await expect(toggle).toHaveAttribute("data-test-selected-value", value);
+  }
+
+  /** Assert a host map toggle's committed value, retrying while a reopened panel hydrates. */
+  async expectHostmapOption(control, value) {
+    const toggle = this.hostmapToggle(control);
+    await this.scrollSidebarToElement(toggle);
+    await expect(toggle).toHaveAttribute("data-test-selected-value", value, { timeout: 15000 });
+  }
+
+  async getHostmapOptionLabels(control) {
+    const toggle = this.hostmapToggle(control);
+    const options = this.hostmapToggleOptions(this.hostmapToggleIds[control]);
+    await this.scrollSidebarToElement(toggle);
+    await options.first().waitFor({ state: "visible", timeout: 10000 });
+    return options.evaluateAll((els) => els.map((el) => el.getAttribute("data-test-label")));
+  }
+
   /** Assert a config OSelect's committed value, retrying while a reopened panel hydrates. */
   async expectConfigSelectValue(trigger, value) {
     await this.scrollSidebarToElement(trigger);
@@ -2118,6 +2201,27 @@ export default class DashboardPanelConfigs {
     await this.rowsPerPageWrapper.waitFor({ state: "visible" });
     await this.rowsPerPageField.click();
     await this.rowsPerPageField.fill(String(value));
+  }
+
+  /**
+   * Waits for the table footer to read "{start}-{end} of {total}" and returns the parsed numbers.
+   * @returns {Promise<{start: number, end: number, total: number, text: string}>}
+   */
+  async expectRowCountRange({ timeout = 15000 } = {}) {
+    await expect(this.tableRowCount).toHaveText(ROW_COUNT_RANGE, { timeout });
+    const text = (await this.tableRowCount.textContent()).trim();
+    const [, start, end, total] = text.match(ROW_COUNT_RANGE);
+    return { start: Number(start), end: Number(end), total: Number(total), text };
+  }
+
+  /**
+   * Turns to the next table page and waits until the footer starts at `expectedStart`.
+   * @param {number} expectedStart
+   */
+  async goToNextTablePage(expectedStart) {
+    await expect(this.tablePaginationNextPage).toBeVisible();
+    await this.tablePaginationNextPage.click();
+    await expect(this.tableRowCount).toHaveText(new RegExp(`^\\s*${expectedStart}-`));
   }
 
   /**

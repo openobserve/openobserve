@@ -19,13 +19,19 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use config::meta::function::{FunctionList, TestVRLRequest, Transform};
-use openobserve_api_common::extractors::Headers;
+use config::meta::{
+    audit::{ChangeAction, ObjectType},
+    function::{FunctionList, TestVRLRequest, Transform},
+};
+use openobserve_api_common::{extractors::Headers, request::bulk_change};
 use openobserve_core::auth::UserEmail;
 #[cfg(feature = "enterprise")]
-use openobserve_core::auth::check_permissions;
-#[cfg(feature = "enterprise")]
 use openobserve_core::background_access::StreamReadCheck;
+#[cfg(feature = "enterprise")]
+use openobserve_core::{
+    auth::try_check_permissions,
+    authz::unavailable::{list_error_response, require_permission},
+};
 
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
@@ -80,6 +86,10 @@ pub async fn save_function(
     let mut transform = func;
     transform.name = transform.name.trim().to_string();
     transform.function = transform.function.trim().to_string();
+    let change = config::meta::audit::AuditChange::created(
+        config::meta::audit::ObjectType::Function,
+        &transform.name,
+    );
     #[cfg(feature = "enterprise")]
     let saved = {
         let org = org_id.clone();
@@ -92,7 +102,7 @@ pub async fn save_function(
     #[cfg(not(feature = "enterprise"))]
     let saved = openobserve_core::functions::save_function(org_id, transform).await;
     match saved {
-        Ok(resp) => resp,
+        Ok(resp) => change.attach(resp),
         Err(e) => MetaHttpResponse::internal_error(e.to_string()),
     }
 }
@@ -150,7 +160,7 @@ pub async fn list_functions(
                 _permitted = list;
             }
             Err(e) => {
-                return common::meta::http::HttpResponse::forbidden(e.to_string());
+                return list_error_response(&e);
             }
         }
         // Get List of allowed objects ends
@@ -261,7 +271,7 @@ pub async fn delete_function_bulk(
 
     #[cfg(feature = "enterprise")]
     for name in &req.ids {
-        if !check_permissions(
+        let answer = try_check_permissions(
             name,
             &org_id,
             &_user_id,
@@ -272,21 +282,24 @@ pub async fn delete_function_bulk(
             false,
             true,
         )
-        .await
-        {
-            return MetaHttpResponse::forbidden("Unauthorized Access");
+        .await;
+        if let Err(res) = require_permission(answer, "Unauthorized Access") {
+            return res;
         }
     }
 
     let mut successful = Vec::with_capacity(req.ids.len());
     let mut unsuccessful = Vec::with_capacity(req.ids.len());
     let mut err = None;
+    let mut deleted = Vec::new();
 
     for name in req.ids {
         match openobserve_core::functions::delete_function(&org_id, &name).await {
-            Ok(_) | Err(FunctionDeleteError::NotFound) => {
+            Ok(_) => {
+                deleted.push(name.clone());
                 successful.push(name);
             }
+            Err(FunctionDeleteError::NotFound) => successful.push(name),
             Err(FunctionDeleteError::FunctionInUse(e))
             | Err(FunctionDeleteError::PipelineDependencies(e)) => {
                 log::error!("error in deleting function {org_id}/{name} : {e}");
@@ -296,11 +309,14 @@ pub async fn delete_function_bulk(
         }
     }
 
-    MetaHttpResponse::json(BulkDeleteResponse {
-        successful,
-        unsuccessful,
-        err,
-    })
+    let deleted = deleted.iter().map(|id| (ObjectType::Function, id));
+    bulk_change(&org_id, ChangeAction::Delete, deleted).attach(MetaHttpResponse::json(
+        BulkDeleteResponse {
+            successful,
+            unsuccessful,
+            err,
+        },
+    ))
 }
 
 /// UpdateFunction
