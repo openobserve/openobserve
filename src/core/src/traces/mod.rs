@@ -1144,21 +1144,17 @@ pub async fn handle_otlp_request(
                     },
                 };
 
-                // Service graph processing is handled by periodic daemon
-                // No inline processing during trace ingestion
-
-                let mut value: json::Value = json::to_value(local_val).unwrap();
-                // add timestamp
-                let record = value.as_object_mut().unwrap();
+                let mut record = local_val.into_json_record();
                 record.insert(
                     TIMESTAMP_COL_NAME.to_string(),
                     json::Value::Number(timestamp.into()),
                 );
-                set_o2_ingest_ts(record);
+                set_o2_ingest_ts(&mut record);
                 if let Some(stamp) = &service_stamp {
-                    stamp.apply(record);
+                    stamp.apply(&mut record);
                 }
 
+                let value = json::Value::Object(record);
                 if !executable_pipelines.is_empty() {
                     stream_pipeline_inputs.push(value);
                 } else if !finalize_and_buffer_trace_span(

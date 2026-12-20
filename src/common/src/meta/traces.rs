@@ -44,6 +44,52 @@ pub struct Span {
     pub links: String,
 }
 
+impl Span {
+    pub fn into_json_record(self) -> json::Map<String, json::Value> {
+        let Self {
+            trace_id,
+            span_id,
+            flags,
+            span_status,
+            span_kind,
+            operation_name,
+            start_time,
+            end_time,
+            duration,
+            reference,
+            service_name,
+            attributes,
+            service,
+            events,
+            links,
+        } = self;
+        // Match serde's flatten order. On a collision the last value wins at the first key's
+        // position.
+        let mut record =
+            json::Map::with_capacity(12 + reference.len() + attributes.len() + service.len());
+        record.insert("trace_id".into(), trace_id.into());
+        record.insert("span_id".into(), span_id.into());
+        record.insert("flags".into(), flags.into());
+        record.insert("span_status".into(), span_status.into());
+        record.insert("span_kind".into(), span_kind.into());
+        record.insert("operation_name".into(), operation_name.into());
+        record.insert("start_time".into(), start_time.into());
+        record.insert("end_time".into(), end_time.into());
+        record.insert("duration".into(), duration.into());
+        record.extend(
+            reference
+                .into_iter()
+                .map(|(key, value)| (key, value.into())),
+        );
+        record.insert("service_name".into(), service_name.into());
+        record.extend(attributes);
+        record.extend(service);
+        record.insert("events".into(), events.into());
+        record.insert("links".into(), links.into());
+        record
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub name: String,
@@ -162,6 +208,63 @@ mod tests {
         assert_eq!(span.service_name, "test-service");
         assert_eq!(span.events, "[]");
         assert_eq!(span.links, "[]");
+    }
+
+    #[test]
+    fn owned_span_record_matches_serde_flatten_order() {
+        let mut span = Span {
+            trace_id: "trace".into(),
+            span_id: "span".into(),
+            flags: u8::MAX,
+            span_status: "OK".into(),
+            span_kind: "2".into(),
+            operation_name: "GET /api".into(),
+            start_time: 0,
+            end_time: u64::MAX,
+            duration: 23,
+            reference: HashMap::new(),
+            service_name: "gateway".into(),
+            attributes: HashMap::new(),
+            service: HashMap::new(),
+            events: "[]".into(),
+            links: "[]".into(),
+        };
+        for key in [
+            "trace_id",
+            "service_name",
+            "events",
+            "links",
+            "$serde_json::private::Number",
+            "escaped\n\"🚀",
+        ] {
+            for mask in 0..8 {
+                span.reference.clear();
+                span.attributes.clear();
+                span.service.clear();
+                if mask & 1 != 0 {
+                    span.reference.insert(key.into(), "reference".into());
+                }
+                if mask & 2 != 0 {
+                    span.attributes
+                        .insert(key.into(), json::json!({"nested": [null, true, 2.5]}));
+                }
+                if mask & 4 != 0 {
+                    span.service.insert(key.into(), "resource".into());
+                }
+                let owned = span.clone();
+                let original = owned.operation_name.as_ptr();
+                let expected = json::to_value(&owned).unwrap();
+                let actual = json::Value::Object(owned.into_json_record());
+                assert_eq!(
+                    json::to_vec(&actual).unwrap(),
+                    json::to_vec(&expected).unwrap()
+                );
+                assert_eq!(
+                    actual["operation_name"].as_str().unwrap().as_ptr(),
+                    original
+                );
+            }
+        }
     }
 
     #[test]
