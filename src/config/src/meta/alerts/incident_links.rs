@@ -652,8 +652,14 @@ mod tests {
 
     #[test]
     fn a_net_device_and_a_cable_serialize_in_the_contract_shape() {
-        assert_eq!(serde_json::to_value(InfraKind::NetDevice).unwrap(), "net_device");
-        assert_eq!(serde_json::to_value(InfraEdgeKind::Cabled).unwrap(), "cabled");
+        assert_eq!(
+            serde_json::to_value(InfraKind::NetDevice).unwrap(),
+            "net_device"
+        );
+        assert_eq!(
+            serde_json::to_value(InfraEdgeKind::Cabled).unwrap(),
+            "cabled"
+        );
         let node = InfraNode {
             id: "net:00:aa".to_string(),
             kind: InfraKind::NetDevice,

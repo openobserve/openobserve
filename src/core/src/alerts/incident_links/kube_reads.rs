@@ -428,6 +428,7 @@ mod tests {
                 host_metrics: true,
                 kubernetes,
                 flows: false,
+                fabric: false,
             },
             budget,
             limiter,

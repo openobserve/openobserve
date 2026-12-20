@@ -15,6 +15,7 @@
 
 //! Links between incidents on services one call apart, drawn from the service graph's calls.
 
+mod fabric_reads;
 mod job;
 mod kube_reads;
 mod reads;

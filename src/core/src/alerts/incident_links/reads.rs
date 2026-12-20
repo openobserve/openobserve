@@ -52,7 +52,10 @@ use o2_enterprise::enterprise::alerts::{
 use search_service::input::SearchInput;
 use serde_json::Value;
 
-use super::kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy};
+use super::{
+    fabric_reads::{read_first, read_rest, run_instant, run_range},
+    kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy},
+};
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
 
 /// Stages 5 to 7 read together: the drawn services' placement, hosts' liveness, pods and flows;
@@ -143,9 +146,18 @@ where
     };
     let ((), unhealthy) = tokio::join!(firings, unhealthy);
     let mut lookups = Lookups::of(&found, incidents, scope);
-    let (liveness, kube) = tokio::join!(
+    let instant = |query: String, at: i64| run_instant(scope, query, at);
+    let range = |query: String, window: (i64, i64, i64)| run_range(scope, query, window);
+    let fabric_first = async {
+        match &lookups.fabric {
+            Some(lookup) => Some(read_first(&instant, lookup).await),
+            None => None,
+        }
+    };
+    let (liveness, kube, fabric_first) = tokio::join!(
         read_liveness(scope, &lookups.hosts),
-        read_kube(scope, &lookups, unhealthy)
+        read_kube(scope, &lookups, unhealthy),
+        fabric_first
     );
     lookups.record_kube(&mut found, kube);
     let names = found
@@ -161,9 +173,16 @@ where
         (calls, answers, heard)
     };
     let query = Query::Placement(&placement);
-    let (services, (calls, answers, heard)) =
-        tokio::join!(read_placement(scope, &query), answering);
+    let fabric_rest = async {
+        match (&lookups.fabric, fabric_first) {
+            (Some(lookup), Some(first)) => Some(read_rest((&instant, &range), lookup, first).await),
+            _ => None,
+        }
+    };
+    let (services, (calls, answers, heard), fabric) =
+        tokio::join!(read_placement(scope, &query), answering, fabric_rest);
     lookups.record(&mut found, ((liveness, services, calls, answers), heard));
+    lookups.record_fabric(&mut found, fabric);
     found
 }
 
@@ -303,6 +322,9 @@ async fn per_stream(
     scope: &ReadScope<'_>,
     query: &Query<'_>,
 ) -> Result<Vec<(String, Value)>, String> {
+    if scope.trace_streams.is_empty() {
+        return Ok(Vec::new());
+    }
     if !scope.allowed.traces {
         return Err("traces are not licensed".to_string());
     }
@@ -424,6 +446,7 @@ mod tests {
                 host_metrics: false,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -435,6 +458,7 @@ mod tests {
         let incidents = [IncidentLabels {
             id: "i1",
             group_values: &values,
+            opened_at: 0,
         }];
         let fields = Arc::new(GroupFields::new(
             &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
@@ -468,6 +492,7 @@ mod tests {
                 host_metrics: false,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -479,6 +504,7 @@ mod tests {
         let incidents = [IncidentLabels {
             id: "i1",
             group_values: &values,
+            opened_at: 0,
         }];
         let fields = Arc::new(GroupFields::new(
             &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
@@ -546,6 +572,7 @@ mod tests {
                     host_metrics: false,
                     kubernetes: false,
                     flows: false,
+                    fabric: false,
                 },
                 budget: &budget,
                 limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -557,6 +584,7 @@ mod tests {
             let incidents = [IncidentLabels {
                 id: "i1",
                 group_values: &values,
+                opened_at: 0,
             }];
             let fields = Arc::new(GroupFields::new(
                 &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
@@ -592,6 +620,7 @@ mod tests {
                 host_metrics,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             budget: &shared.budget,
             limiter: &shared.limiter,
@@ -797,6 +826,7 @@ mod tests {
                 host_metrics: false,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -823,6 +853,7 @@ mod tests {
                 host_metrics: false,
                 kubernetes: false,
                 flows: false,
+                fabric: false,
             },
             budget: &budget,
             limiter: &Semaphore::new(STREAMS_IN_FLIGHT),
@@ -834,6 +865,7 @@ mod tests {
         let incidents = [IncidentLabels {
             id: "i1",
             group_values: &values,
+            opened_at: 0,
         }];
         let fields = Arc::new(GroupFields::new(
             &o2_enterprise::enterprise::common::semantic_config::load_defaults_from_file(),
