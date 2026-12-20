@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Something went wrong",
       "description": "We couldn't load this data. It's usually temporary — give it another try in a moment.",
+      "reloadPage": "Part of this page did not download. Reload the page to try again.",
       "action": "Retry",
       "actionDesc": "Try loading the data again"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Showing records around a line: run the query to return to results",
     "autoRunStaleTooltip": "Run the query to update results",
     "searchCancelledNotice": "Search cancelled.",
+    "invalidQueryInLink": "This link's query could not be read and was left out. Ask the sender for a new link.",
     "linePermalink": {
       "disabledFunction": "Turn off the function to link a single line",
       "disabledTimestampRewrite": "This query rewrites the timestamp",
@@ -4459,7 +4461,8 @@
     "memberAllChanged": "{count} are already members of {org}. All {count} are {role} now.",
     "memberShowList": "Show list",
     "notInvitedHeader": "{count} user was not invited | {count} users were not invited",
-    "notInvitedFreeOrgLimit": "Already in {limit} free organization: {emails} | Already in {limit} free organizations: {emails}",
+    "notInvitedFreeOrgLimit": "Can't be invited to another free organization: {emails}",
+    "notInvitedFreeOrgLimitWhy": "One person can be in up to {limit} free organization, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization. | One person can be in up to {limit} free organizations, and addresses that differ only by a +tag or letter case count as one person. Ask them to leave a free organization, or invite them from a paid organization.",
     "notInvitedDomain": "Email domain not allowed: {emails} | Email domains not allowed: {emails}",
     "notInvitedInvalid": "Not a valid email address: {emails} | Not valid email addresses: {emails}",
     "notInvitedOther": "Not invited: {emails}",
@@ -5524,6 +5527,8 @@
     "add": "New stream",
     "dataRetention": "Data Retention (in days)",
     "streamNameRequired": "Stream name is required",
+    "streamNameTooLong": "Stream name can be at most {max} characters",
+    "noStatsYet": "No stats yet",
     "streamTypeRequired": "Please select a stream type",
     "dataRetentionMin": "Data retention must be at least 1 day",
     "indexType": "Index Type",
@@ -6775,6 +6780,7 @@
     "uploadFile": "Upload File",
     "fromUrl": "From URL",
     "addFunction": "Add Function",
+    "editFunction": "Edit Function",
     "import": {
       "title": "Import Function",
       "outputMessages": "Output Messages",
@@ -8155,7 +8161,7 @@
     "snmpTroubleTrapsQ": "No traps arrive",
     "snmpTroubleTrapsA": "Set the device's trap destination to the collector's IP on UDP 162, and allow that port through any firewall. On Docker or Kubernetes, NAT can rewrite the sender IP unless you use host networking or `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Remove the SNMP collector",
-    "gnmiTagline": "Interface traffic, errors, discards and status streamed from routers, switches and firewalls that support gNMI, collected with Telegraf.",
+    "gnmiTagline": "Interface traffic, errors, discards and status streamed from routers, switches and firewalls that support gNMI, labelled with the device's host name and each port's LLDP neighbor, collected with Telegraf.",
     "gnmiRuntime": "Linux, Docker or Kubernetes",
     "gnmiDashboardBadge": "gNMI dashboard",
     "gnmiInstallTitle": "Install the gNMI collector",
@@ -8180,15 +8186,15 @@
     "gnmiK8sInstallNote": "Re-run the command to change the device list; it builds the config in a temporary directory and deletes it once the secret holds it.",
     "gnmiManualHint": "Prefer to write the Telegraf config yourself? Use the [Manual](#manual) setup instead.",
     "gnmiConfigTitle": "Write the Telegraf config",
-    "gnmiConfigDesc": "Save this as `gnmi-telegraf.conf`. List your devices in `addresses` and set the `username` and `password`. For a private CA or a self-signed certificate, uncomment `tls_ca` or `insecure_skip_verify`.",
-    "gnmiConfigNote": "Every device in a block shares its credentials, so add one block per set of credentials. Keep the status processor: it turns the OpenConfig status names into numbers.",
+    "gnmiConfigDesc": "Save this as `gnmi-telegraf.conf`. In all three `[[inputs.gnmi]]` blocks, list your devices in `addresses` and set the `username` and `password`. For a private CA or a self-signed certificate, uncomment `tls_ca` or `insecure_skip_verify` in each.",
+    "gnmiConfigNote": "Every device in a block shares its credentials, so for each set of credentials add the three blocks again with those devices. Keep both processors: the Starlark one adds the host name and LLDP neighbor labels, and the status one turns the OpenConfig status names into numbers.",
     "gnmiRunTitle": "Run Telegraf",
     "gnmiRunDesc": "Start Telegraf with the config from the previous step.",
     "gnmiRunLinuxNote": "This replaces the whole `telegraf.conf`, including a source set up this way before; the first run keeps the package's original as `telegraf.conf.orig`. To keep an existing config or run several sources on one host, use the script, which runs a separate `openobserve-gnmi` service.",
     "gnmiRunDockerNote": "If you set `tls_ca`, add a `-v` option to both `docker run` commands that mounts the CA file at the path the config names.",
     "gnmiRunK8sNote": "The manifest runs one Telegraf pod. If you set `tls_ca`, save the CA as `ca.pem` next to `gnmi-telegraf.conf`; the command adds it to the secret, which the manifest mounts at `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Samples land as `gnmi_interface_*` streams within a minute or two. When they arrive we add the **gNMI devices** dashboard to your Default folder.",
-    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port.",
+    "gnmiVerifyNote": "The `source` label is the device address as you wrote it, without the port. The `hostname`, `chassis_id` and `neighbor_*` labels appear when the device serves the OpenConfig system and LLDP models.",
     "pillGnmiTraffic": "Interface traffic",
     "pillGnmiErrors": "Errors and discards",
     "pillGnmiStatus": "Interface status",
@@ -8201,6 +8207,8 @@
     "gnmiTroubleAuthA": "The username or password is wrong, or that user may not use gNMI. Check them on the device.",
     "gnmiTroubleTlsQ": "The log says \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "The device uses a self-signed certificate or one from a private CA. Use the Self-signed certificate option, or the Devices file option with `tls_ca` set to the CA file.",
+    "gnmiTroubleLabelsQ": "Metrics have no host name or LLDP neighbor labels",
+    "gnmiTroubleLabelsA": "The device does not serve the OpenConfig system or LLDP model, which the log shows as an `[inputs.gnmi::system]` or `[inputs.gnmi::lldp]` error, or the port has no LLDP neighbor. Interface metrics keep flowing either way, and the collector retries a refused subscription every 5 minutes.",
     "gnmiUninstallLabel": "Remove the gNMI collector",
     "redfishTagline": "Temperatures, fan speeds, power consumption and component health from server management controllers (BMCs) that speak Redfish, collected with Telegraf.",
     "redfishRuntime": "Linux, Docker or Kubernetes",
@@ -12109,8 +12117,7 @@
     "viewInTarget": "View in {target}",
     "viewTarget": "View {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Or try one of these"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -12133,13 +12140,6 @@
         "description": "Alerts and ingest-time VRL pipelines.",
         "prompt": "Help me create an alert or pipeline"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Write VRL to parse JSON from my nginx logs",
-      "regexRedact": "Generate a regex pattern to redact emails",
-      "mapStreamSchema": "Map my \"default\" stream schema",
-      "promqlCpu": "Write PromQL for pods using > 80% CPU",
-      "lastAlertFired": "Why was my last alert fired?"
     },
     "placeholderRotation": {
       "one": "Show me errors from the last hour…",
@@ -13480,6 +13480,7 @@
       "createFailed": "Alert - {index}: \"{name}\" creation failed --> \n Reason: {reason}",
       "unknownError": "Unknown Error",
       "jsonStringEmpty": "JSON string is empty",
+      "nothingToImport": "Choose a valid JSON file or paste JSON to import",
       "invalidJsonFormat": "Invalid JSON format",
       "invalidSemanticGroupFormat": "Invalid semantic group format",
       "v2ConditionFieldsRequired": "Alert - {index}: V2 condition must have column, operator, and value.",
@@ -14850,8 +14851,42 @@
         "reason": {
           "noService": "No service",
           "notInGraph": "Service not in the service graph",
+          "notDrawn": "Left off the map to keep it readable",
           "tabNoService": "This incident has no service, so it cannot be placed on the service graph.",
-          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window."
+          "tabNotInGraph": "Its service, {service}, is not on the service graph in this window.",
+          "tabNotDrawn": "The map left out what this incident sits on, to keep it readable."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Managed database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes node"
+          },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} more unhealthy or anchored pod not shown | {count} more unhealthy or anchored pods not shown",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Failing",
+            "warning": "Warning",
+            "ok": "Healthy",
+            "unknown": "State unknown"
+          },
+          "suspect": "Suspect: unhealthy, with no alert of its own",
+          "namedBy": "Named by"
         },
         "nodeIncidents": "Incidents",
         "nodeIncidentsEmpty": "No incidents on this service in the window.",
@@ -14860,6 +14895,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Untitled incident",
         "more": "{count} more incident is not shown. | {count} more incidents are not shown.",
+        "degraded": "Part of this map may be missing: some of its data could not be read or was left out.",
         "neighbourhoodMissing": "Dependencies with no traffic in this window couldn't be loaded, so they aren't shown.",
         "relation": {
           "causedBy": "Likely caused by",
@@ -17052,6 +17088,7 @@
       "alsoMatch": "Also match {values}",
       "lead": "What to know",
       "loading": {
+        "metric": "Reading the labels of {stream}.",
         "field": "Reading recent events in {stream} to suggest a field. You can also pick one now.",
         "label": "Reading recent series of {stream} to suggest a label. You can also pick one now.",
         "value": "Reading recent values of {field} to suggest one. You can also pick one now."
@@ -17078,6 +17115,7 @@
         "waitsFieldValue": "Pick a field and value in {row} first",
         "waitsLabelValue": "Pick a label and value in {row} first",
         "waitsValue": "Pick a value in {row} first",
+        "fieldsFailed": "Could not load the labels of {stream}. Select {chip} again to retry.",
         "waitsMeasure": "Pick a field in {row} first",
         "aggOfMeasure": "{agg} of {measure}",
         "aggOfRate": "{agg} of {metric} per second"
@@ -20197,7 +20235,12 @@
         "rpc": "RPC",
         "agent": "Agents",
         "tool": "Tools",
-        "model": "Models"
+        "model": "Models",
+        "host": "Hosts",
+        "managed_db": "Managed databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes nodes"
       },
       "loading": "Loading service graph...",
       "retry": "Retry",
@@ -20530,7 +20573,7 @@
       "cancel": "Cancel",
       "changeStreamMessage": "This will also update the stream in the Traces/Spans tab and reset existing query.",
       "errorGettingFunctions": "Error while getting functions",
-      "errorPullingIndex": "Error while pulling index for selected organization{message}",
+      "errorPullingIndex": "Error while pulling index for selected organization: {message}",
       "linkQueryUnreadable": "The query in this link could not be read",
       "errorGettingStreams": "Error while getting streams",
       "errorLoadingStreams": "Error while loading streams",
@@ -21032,8 +21075,10 @@
     "groupReadsHelp": "Only read data, never change it.",
     "groupChanges": "Tools that make changes",
     "groupChangesHelp": "Can create, edit or delete in the connected service, so chat only.",
-    "groupSaved": "Saved tools",
-    "groupSavedHelp": "Couldn't reach the server, so these are the tools saved last time. Turn one off to stop it; it stays here so you can turn it back on.",
+    "groupSaved": "Chosen tools",
+    "groupSavedHelp": "Couldn't reach the server, so these are the tools chosen so far. Turn one off to stop it; it stays here so you can turn it back on.",
+    "groupSavedHelpUnlisted": "Not checked against the server yet. Connect to see every tool and what it does.",
+    "groupSavedHelpListed": "No tool the server listed matches these, such as a pattern or a tool the server dropped. Turn one off to stop it; it stays here so you can turn it back on.",
     "groupOnOf": "{on} of {total} on",
     "setAll": "Set all",
     "cannotUndo": "Cannot be undone",
@@ -21058,6 +21103,86 @@
     "skillDefinition": "Skill definition",
     "presetParamRequired": "This field is required",
     "oauthClientCredentials": "OAuth client credentials (optional)",
+    "authMethod": {
+      "label": "Authentication method",
+      "token": "Token",
+      "apiKey": "API key",
+      "oauthCode": "OAuth (sign in with {vendor})",
+      "oauthClientCredentials": "OAuth client credentials",
+      "clientCredentialsHint": "The agent signs in with this client ID and secret and renews its token on its own.",
+      "reconnectHint": "When the vendor rejects the saved refresh token, the toolset shows \"Reconnect required\" until you connect again."
+    },
+    "oauth": {
+      "title": "OAuth connection",
+      "hint": "Connect with an OAuth app you registered with the vendor. The agent acts as the connected account for everyone in this organization, so use a dedicated service or bot account with only the permissions the tools need.",
+      "authorizeUrl": "Authorize URL",
+      "authorizeUrlRequired": "Authorize URL is required",
+      "authorizeUrlHttps": "Authorize URL must be a valid https:// URL",
+      "tokenUrlRequired": "Token URL is required",
+      "clientIdRequired": "Client ID is required",
+      "redirectUri": "Redirect URI",
+      "redirectUriHelp": "Register this URL as the redirect (callback) URL of your OAuth app. It belongs to this region.",
+      "redirectUriCopy": "Copy",
+      "redirectUriFailed": "Could not load the redirect URI",
+      "connect": "Connect",
+      "reconnect": "Reconnect",
+      "disconnect": "Disconnect",
+      "connectedAs": "Connected as {name}",
+      "connected": "Connected",
+      "notConnected": "Not connected",
+      "reconnectRequired": "Reconnect required: the vendor rejected the saved connection.",
+      "regionNote": "Connection state is per region. Connect and Disconnect apply to this region only; connect each region on its own.",
+      "changeDisconnects": "Saving a different MCP URL, client ID, scope, authorize URL or token URL disconnects this toolset.",
+      "saveFirst": "Save the toolset, then open it again to connect.",
+      "saveChangesFirst": "Save your changes before connecting.",
+      "popupBlocked": "Your browser blocked the authorization window. Allow popups for this site and try again.",
+      "startFailed": "The connection could not be started. Check the authorize URL, client ID and secret, then try again.",
+      "authorizationDenied": "Access was not granted. Choose Connect to try again.",
+      "exchangeFailed": "The authorization could not be completed. Please try again.",
+      "connectedToast": "Toolset connected",
+      "disconnectedToast": "Toolset disconnected in this region",
+      "reloadFailed": "The change was made, but the toolset could not be reloaded. Refresh the page.",
+      "disconnectFailed": "The toolset could not be disconnected. Please try again.",
+      "callbackTitle": "Connecting toolset",
+      "callbackWorking": "Finishing the connection…",
+      "callbackError": "This connection cannot be completed. Close this window and try again."
+    },
+    "sharedApps": {
+      "tab": "Shared OAuth apps",
+      "tabToolsets": "Toolsets",
+      "description": "Register one OAuth app per vendor for the whole installation. Every organization then connects its own workspace through it, without registering an app of its own. Tokens stay in each organization.",
+      "redirectUri": "Redirect URI of this region",
+      "regionNote": "Register this URL as the redirect (callback) URL of each vendor app. Each region is configured on its own: save the app in every region, with that region's URL.",
+      "allowOverride": "Allow orgs to use their own app",
+      "allowOverrideHint": "When off, an organization cannot save a toolset with its own app for any vendor listed here at its default address, even before that vendor's app is set up. A custom address may still use its own app. Connected toolsets keep working.",
+      "configured": "Configured",
+      "notConfigured": "Not configured",
+      "setUp": "Set up",
+      "secretKeepHint": "*** keeps the stored client secret. Type a new one to replace it.",
+      "saved": "{name} app saved",
+      "saveFailed": "The app could not be saved. Please try again.",
+      "changedSinceEdit": "This app was changed after you opened it. Cancel and edit it again to load the latest values.",
+      "deleteTitle": "Delete the {name} app?",
+      "deleteMessage": "Toolsets that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
+      "deleted": "{name} app deleted",
+      "deleteFailed": "The app could not be deleted. Please try again.",
+      "settingFailed": "The setting could not be changed. Please try again.",
+      "loadFailed": "The shared OAuth apps could not be loaded.",
+      "use": {
+        "shared": "Use this installation's app",
+        "own": "Use our own app",
+        "sharedNote": "Connects through this installation's {vendor} app.",
+        "needsAdmin": "An administrator must set up the {vendor} app for this installation.",
+        "sharedHelp": "This installation's {vendor} app is already set up; choose Connect and sign in as a dedicated account.",
+        "ownRefused": "This installation does not allow its own {vendor} app at the default URL, so saving is refused. Use this installation's app.",
+        "customUrl": "A custom MCP URL needs your own {vendor} app. This installation's app serves the default URL only.",
+        "noShared": "This installation has no {vendor} app yet, so use your own. An administrator can set one up once for every organization."
+      },
+      "errors": {
+        "not_set_up": "This installation has no app for this vendor yet. An administrator must set it up.",
+        "override_disabled": "This installation does not allow its own app here. Use this installation's app."
+      }
+    },
     "oauthHint": "Fill in the client ID to use these instead of an Authorization header.",
     "tokenUrl": "Token URL",
     "tokenUrlRequired": "Token URL is required with a client ID",
@@ -21068,9 +21193,10 @@
     "clientSecretRequired": "Client secret is required with a client ID",
     "scope": "Scope",
     "authorizationWithOauth": "Remove the Authorization header; the client credentials set it",
-    "reenterSecretForUrl": "Enter this again: a URL it is sent to has changed",
+    "reenterSecretForUrl": "Enter this again: several related inputs have been modified",
     "regionOnly": "This region only",
     "regionOnlyHint": "Don't copy this toolset to other regions or take their changes to it",
+    "setupGuide": "Setup guide",
     "resync": "Re-sync AI settings",
     "resyncMessage": "Send this org's @:{'brand.autobot'} toolsets and recent deletes to the other regions again? Nothing is deleted that another region still has.",
     "resynced": "Sent {count} updates to the other regions",
@@ -27861,7 +27987,8 @@
       "invalidJsonFormat": "Invalid JSON format",
       "invalidJsonFormatInTheUrl": "Invalid JSON format in the URL",
       "errorParsingJsonFromFile": "Error parsing JSON from file {fileName}",
-      "noUrlToShare": "No URL to share"
+      "noUrlToShare": "No URL to share",
+      "authzUnavailable": "Permission service is temporarily unavailable. Please retry in a few seconds."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Folder added successfully",
@@ -28589,6 +28716,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Support sessions",
+    "navDesc": "Time-limited root access for troubleshooting, set by an approver.",
+    "subtitle": "Time-limited root access for troubleshooting. An approver sets the hours; everything is recorded under your email.",
+    "actionFailed": "The request could not be completed. Try again.",
+    "request": {
+      "title": "Request a support session",
+      "description": "Root access in every organization, for the hours an approver sets (1 to 8).",
+      "org": "Organization",
+      "orgPlaceholder": "Select an organization",
+      "orgHelp": "Recorded with the request. The session opens here.",
+      "orgsFailed": "Couldn't load organizations.",
+      "orgsRetry": "Retry",
+      "orgRequired": "Choose an organization.",
+      "reason": "Reason",
+      "reasonPlaceholder": "What you need to do and why, for example a ticket number and how long you need",
+      "reasonHelp": "The approver reads this. It also shows in your session strip.",
+      "reasonShort": "Enter at least 10 characters.",
+      "reasonLong": "Use 500 characters or fewer.",
+      "footnote": "Nobody is notified. After you send it, tell an approver.",
+      "send": "Send request",
+      "sent": "Request sent. Nobody is notified, so tell an approver."
+    },
+    "open": {
+      "title": "Open requests",
+      "descEveryone": "Waiting, approved and running requests from everyone.",
+      "descOwn": "Your waiting, approved and running requests.",
+      "emptyEveryone": "Nothing is waiting or running.",
+      "emptyOwn": "No open requests. Send one above."
+    },
+    "closed": {
+      "title": "Closed in the last 24 hours",
+      "descEveryone": "Ended and expired requests, from the audit log.",
+      "descOwn": "Your ended and expired requests, from the audit log.",
+      "empty": "Nothing closed in the last 24 hours.",
+      "loadFailed": "Couldn't load closed requests.",
+      "openAuditLog": "Open audit log",
+      "ended": "Ended",
+      "expired": "Expired",
+      "endedBy": "by {who}, {time}",
+      "endedByYou": "by you, {time}",
+      "notApproved": "not approved in time, {time}",
+      "neverStarted": "approved, never started, {time}",
+      "lastActive": "last active {time}",
+      "requestAgain": "Request again"
+    },
+    "column": {
+      "requestedBy": "Requested by",
+      "organization": "Organization",
+      "reason": "Reason",
+      "state": "State",
+      "time": "Time",
+      "outcome": "Outcome"
+    },
+    "you": "You",
+    "state": {
+      "pending": "Waiting for approval",
+      "approved": "Approved · {hours} h",
+      "active": "Active"
+    },
+    "time": {
+      "pending": "Expires {time}",
+      "pendingNote": "if not approved",
+      "ends": "Ends {time}",
+      "notStarted": "· not started",
+      "left": "· {left} left"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approve",
+    "end": "End",
+    "start": "Start session",
+    "startDialog": {
+      "title": "Start support session",
+      "body": "This browser switches from your own sign-in to a root session until {time}. You land in {org}. When the session ends, you sign in again.",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} from now"
+    },
+    "approveDialog": {
+      "title": "Approve support session",
+      "sent": "Sent",
+      "sentValue": "{sent} · expires {time} if not approved",
+      "hours": "Hours",
+      "hoursOption": "{hours} h",
+      "custom": "Custom",
+      "customHours": "Hours",
+      "hoursUnit": "hours",
+      "help": "Time counts from approval, even if the session starts later.",
+      "helpEnds": "Ends at {time}. Time counts from approval, even if the session starts later.",
+      "hoursInvalid": "Enter a whole number of hours from 1 to 8.",
+      "note": "The session is root in every organization. It can be ended early only after it starts.",
+      "approved": "Approved for {hours} hour. Ends at {time}. | Approved for {hours} hours. Ends at {time}."
+    },
+    "endDialog": {
+      "title": "End support session",
+      "body": "{email} loses root access at their next action. A response that is already streaming finishes. This can't be undone.",
+      "confirm": "End session",
+      "ended": "Ended the session of {email}."
+    },
+    "notice": {
+      "unavailable": "Support sessions aren't available",
+      "loadFailed": "Couldn't load support sessions",
+      "loadFailedText": "Running sessions are not affected.",
+      "signOut": "Sign out",
+      "endSession": "End session",
+      "retry": "Retry"
+    },
+    "strip": {
+      "rootAs": "Root as {email}",
+      "timeLeft": "{left} left",
+      "underFive": "5 minutes left",
+      "endSession": "End session",
+      "details": "Support session",
+      "actingAs": "Acting as",
+      "actingAsValue": "root, recorded as {email}",
+      "organization": "Organization",
+      "reason": "Reason",
+      "ends": "Ends",
+      "endsValue": "{time} · {left} left",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Support session ended",
+      "endedShort": "Ended",
+      "endedSub": "Sign in to keep working",
+      "endTitle": "End support session",
+      "endBody": "You stop acting as root and are signed out. To come back, sign in and send a new request."
+    },
+    "ended": {
+      "title": "Support session ended",
+      "body": "Your support session has ended. Sign in and send a new request.",
+      "signIn": "Sign in"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexity",
     "complexityDesc": "What every new password must contain.",
@@ -28704,9 +28966,11 @@
     "reportDetail": "Report",
     "sharedChat": "Shared chat",
     "passwordPolicy": "Password Policy",
+    "supportSessions": "Support sessions",
     "dashboardTvPlaylist": "TV playlist",
     "loginCallback": "Login Callback",
     "slackOAuthCallback": "Connecting Slack",
+    "aiToolsetOAuthCallback": "Connecting toolset",
     "emptyStateDemo": "Empty State Demo",
     "searchScheduler": "Search Scheduler",
     "traceDetails": "Trace Details",
@@ -40832,7 +41096,11 @@
         "failingSince": "Failing since {when}",
         "never": "Never used",
         "ok": "OK",
-        "okIn": "OK · {ms} ms"
+        "okIn": "OK · {ms} ms",
+        "reconnectRequired": "Reconnect required",
+        "refreshFailed": "Failed",
+        "refreshRetrying": "Failed refresh - retrying with backoff",
+        "refreshing": "Refreshing"
       },
       "test": "Test",
       "testFailed": "Test failed for {name}: {cause}",
@@ -40963,8 +41231,6 @@
         "replace": "Replace"
       },
       "starter": {
-        "otherToolToO2": "Convert a query from another tool to OpenObserve SQL",
-        "mapStreamSchema": "Map the schema of `{stream}`",
         "alerts": {
           "1": "Which alerts fired most in the past 24 hours?",
           "2": "Draft an alert for errors in `{stream}`",
@@ -41141,8 +41407,7 @@
       "copyQuery": "Copy query",
       "seriesCount": "{count} series",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Series"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Sent · the agent reads it at its next step",
@@ -42243,6 +42508,8 @@
       "lastRun": "Last run finished {time}, took {took}, covered {covered} of {total} streams.",
       "storedNote": "Results are stored in this organization's own streams. The Advisor sends no notification and changes nothing by itself.",
       "rulesHeading": "How findings are decided",
+      "patternRuleLabel": "Log pattern",
+      "patternRule": "Logs. The 20 largest groups in the sampled full-text-search field holding the most text. Listed when its condition matches all of its own sampled rows, and other rows are at most 5% of its matches",
       "rulesNote": "These rules are the same for every organization. If one finding does not fit your case, ignore that finding."
     },
     "rule": {
@@ -42339,6 +42606,9 @@
       "pipelineCreate": "The Advisor creates the realtime pipeline {name} on this stream to drop these rows. It takes the stream's only pipeline slot.",
       "pipelineExtend": "The Advisor adds this rule to its pipeline {name}, which drops these rows.",
       "pipelineAutoNote": "The Advisor writes this condition itself: it keeps a record when any of these terms is true. Ingest is still metered.",
+      "pipelineCreateField": "The Advisor saves the function {function}, which deletes this field, then creates the realtime pipeline {name} on this stream to run it. It takes the stream's only pipeline slot.",
+      "pipelineExtendField": "The Advisor deletes this field in its function {function}, run by its pipeline {name}.",
+      "pipelineAutoNoteField": "The Advisor writes this function itself: it deletes the field from every record. Ingest is still metered.",
       "draftSaved": "Saved as a Fleet draft and tracked under Applied. Publish and roll it out in Fleet.",
       "pipelineSaved": "The pipeline is saved and the rule is tracked under Applied"
     },

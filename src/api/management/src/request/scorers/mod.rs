@@ -28,6 +28,7 @@ use openobserve_core::{
     },
     authz::unavailable::{
         AuthzUnavailable, SITE_PERMISSION_CHECK, list_error_response, unavailable_response,
+        writable_ids,
     },
 };
 
@@ -47,9 +48,6 @@ use crate::{
 
 /// Most scorers one request may name; each costs a permission check before anything runs.
 pub(crate) const MAX_SCORERS_PER_REQUEST: usize = 50;
-
-/// Per-scorer PUT checks in flight at once when the org-wide one fails.
-const PERMISSION_CONCURRENCY: usize = 16;
 
 /// A provider read refused by the scorer rules, or unanswered because OpenFGA is unavailable.
 #[cfg(feature = "enterprise")]
@@ -103,38 +101,24 @@ async fn redact_unwritable(
     user_id: &str,
     scorers: &mut [ScorerResponseBody],
 ) -> Result<(), AuthzUnavailable> {
-    use futures::StreamExt;
-
-    let mut ids: Vec<String> = scorers
+    let ids: Vec<String> = scorers
         .iter()
         .filter(|s| s.has_credentials())
         .map(|s| s.entity_id.clone())
         .collect();
-    if ids.is_empty()
-        || try_check_permissions(
-            org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    let every = try_check_permissions(
+        org_id, org_id, user_id, "scorers", "PUT", None, true, false, false,
+    );
+    let writable = writable_ids(ids, every, |id| async move {
+        try_check_permissions(
+            &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
         )
-        .await?
-    {
+        .await
+    })
+    .await?;
+    let Some(writable) = writable else {
         return Ok(());
-    }
-    ids.sort_unstable();
-    ids.dedup();
-    let answers: Vec<_> = futures::stream::iter(ids)
-        .map(|id| async move {
-            try_check_permissions(
-                &id, org_id, user_id, "scorers", "PUT", None, false, false, true,
-            )
-            .await
-            .map(|allowed| allowed.then_some(id))
-        })
-        .buffer_unordered(PERMISSION_CONCURRENCY)
-        .collect()
-        .await;
-    let mut writable = std::collections::HashSet::new();
-    for answer in answers {
-        writable.extend(answer?);
-    }
+    };
     for scorer in scorers
         .iter_mut()
         .filter(|s| s.has_credentials() && !writable.contains(&s.entity_id))

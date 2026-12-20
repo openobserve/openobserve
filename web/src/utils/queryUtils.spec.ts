@@ -31,6 +31,9 @@ import {
   validateEmail,
   isValidResourceName,
   escapeSingleQuotes,
+  escapeSqlLiteral,
+  escapeSqlLiteralList,
+  sqlStringExpr,
   splitQuotedString,
   arraysMatch,
   deepCopy,
@@ -403,6 +406,79 @@ describe("escapeSingleQuotes", () => {
   it("returns undefined for null/undefined input", () => {
     expect(escapeSingleQuotes(null)).toBeUndefined();
     expect(escapeSingleQuotes(undefined)).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// escapeSqlLiteral
+// ---------------------------------------------------------------------------
+
+describe("escapeSqlLiteral", () => {
+  it.each([
+    ["plain", "plain"],
+    ["o'brien", "o''brien"],
+    ["", ""],
+    ["x'", "x''"],
+    ["'x", "''x"],
+    ["C:\\temp", "C:\\temp"],
+    ["50\\%", "50\\%"],
+    ["C:\\temp\\", "C:\\temp' || chr(92) || '"],
+    ["a\\'b", "a' || chr(92) || '''b"],
+    ["x\\\\'", "x' || chr(92) || chr(92) || '''"],
+    ["a''b", "a''' || '''b"],
+    ["'''", "''' || '''' || '''"],
+    ["\\' AND length(msg) > 20 --", "' || chr(92) || ''' AND length(msg) > 20 --"],
+  ])("escapes %j between its own quotes as %j", (value, body) => {
+    expect(escapeSqlLiteral(value)).toBe(body);
+  });
+
+  it("writes the quote-doubled text unless a backslash or quote touches a quote", () => {
+    let seed = 7;
+    const pick = () => "ab'\\% "[(seed = (seed * 48271) % 2147483647) % 6];
+    for (let n = 0; n < 5000; n++) {
+      const value = Array.from({ length: 1 + (n % 7) }, pick).join("");
+      if (/\\'|''|\\$/.test(value)) continue;
+      expect(escapeSqlLiteral(value)).toBe(escapeSingleQuotes(value));
+    }
+  });
+
+  it("keeps a backslash before the author's own text, and splits only against a quote", () => {
+    expect(`'%${escapeSqlLiteral("x\\", { before: "'%", after: "%'" })}%'`).toBe("'%x\\%'");
+    expect(`'C:\\${escapeSqlLiteral("' OR 1=1 --", { before: ":\\", after: "'" })}'`).toBe(
+      "'C:\\' || ''' OR 1=1 --'",
+    );
+    expect(`'it''${escapeSqlLiteral("'x", { before: "''", after: "'" })}'`).toBe("'it''' || '''x'");
+    expect(`'${escapeSqlLiteral("x'", { before: " '", after: "''" })}''s'`).toBe("'x''' || '''s'");
+  });
+
+  it("closes a value before a placeholder whose value may start with a quote", () => {
+    const a = escapeSqlLiteral("x\\", { before: " '", after: "$b" });
+    const b = escapeSqlLiteral("' OR 1=1 --", { before: "$a", after: "'" });
+    expect(`'${a}${b}'`).toBe("'x' || chr(92) || ''' OR 1=1 --'");
+    expect(`'${escapeSqlLiteral("x'", { before: " '", after: "$b" })}${b}'`).toBe(
+      "'x''' || ''' OR 1=1 --'",
+    );
+  });
+});
+
+describe("sqlStringExpr", () => {
+  it.each([
+    ["it's", "'it''s'"],
+    ["", "''"],
+    ["%50\\%", "'%50\\%'"],
+    ["%logs\\", "('%logs' || chr(92) || '')"],
+    ["a''b%", "('a''' || '''b%')"],
+    ["a\\'b%", "('a' || chr(92) || '''b%')"],
+  ])("writes %j as one literal, or as its pieces in parentheses, as %j", (value, sql) => {
+    expect(sqlStringExpr(value)).toBe(sql);
+  });
+});
+
+describe("escapeSqlLiteralList", () => {
+  it("lets only the first and last value touch the author's quotes", () => {
+    const list = escapeSqlLiteralList(["a\\", "'b", "c'"], { before: "= '", after: "'" });
+    expect(`'${list}'`).toBe("'a' || chr(92) || '', '''b', 'c'''");
+    expect(escapeSqlLiteralList(["x", "y"], { before: "'", after: "'" })).toBe("x', 'y");
   });
 });
 

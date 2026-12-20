@@ -35,6 +35,11 @@ export const ENTITY_KINDS = [
   "agent",
   "tool",
   "model",
+  "host",
+  "managed_db",
+  "pod",
+  "workload",
+  "k8s_node",
 ] as const;
 
 export type EntityKind = (typeof ENTITY_KINDS)[number];
@@ -49,6 +54,8 @@ export interface ServiceGraphNode {
   requests?: number | null;
   value?: number | null;
   no_traffic?: boolean;
+  /** An infrastructure entity: it has no calls, so it is in no health tier. */
+  entity?: unknown;
 }
 
 export interface ServiceGraphEdge {
@@ -75,7 +82,7 @@ export function countNodesByHealth(
 ): Record<ServiceHealthStatus, number> {
   const counts = { healthy: 0, degraded: 0, warning: 0, critical: 0 };
   for (const node of nodes) {
-    if (node.is_group || node.no_traffic) continue;
+    if (node.is_group || node.no_traffic || node.entity) continue;
     counts[nodeHealthTier(node)]++;
   }
   return counts;
@@ -94,6 +101,11 @@ export function countNodesByKind(
     agent: 0,
     tool: 0,
     model: 0,
+    host: 0,
+    managed_db: 0,
+    pod: 0,
+    workload: 0,
+    k8s_node: 0,
     total: 0,
   };
   for (const node of nodes) {
@@ -128,7 +140,9 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const byHealth = tierSet.size
     ? new Set(
         graph.nodes
-          .filter((n) => !n.is_group && !n.no_traffic && tierSet.has(nodeHealthTier(n)))
+          .filter(
+            (n) => !n.is_group && !n.no_traffic && !n.entity && tierSet.has(nodeHealthTier(n)),
+          )
           .map((n) => n.id),
       )
     : null;
@@ -139,6 +153,9 @@ export function filterServiceGraph<N extends ServiceGraphNode, E extends Service
   const keep = new Set<string | null>(edges.flatMap((e) => [e.from, e.to]));
   if (byHealth) {
     for (const id of byHealth) if (!bySearch || bySearch.has(id)) keep.add(id);
+  } else if (bySearch) {
+    // An entity may be the only thing the response drew, with no edge to keep it.
+    for (const n of graph.nodes) if (n.entity && bySearch.has(n.id)) keep.add(n.id);
   }
   return { nodes: graph.nodes.filter((n) => keep.has(n.id)), edges };
 }

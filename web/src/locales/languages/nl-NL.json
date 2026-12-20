@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Er is iets misgegaan",
       "description": "We konden deze gegevens niet laden. Het is meestal tijdelijk — probeer het zo meteen nog eens.",
+      "reloadPage": "Een deel van deze pagina is niet gedownload. Herlaad de pagina om het opnieuw te proberen.",
       "action": "Probeer het opnieuw",
       "actionDesc": "Probeer de gegevens opnieuw te laden"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Er worden records rond een regel getoond: voer de query uit om terug te keren naar de resultaten",
     "autoRunStaleTooltip": "Voer de query uit om de resultaten bij te werken",
     "searchCancelledNotice": "Zoeken geannuleerd.",
+    "invalidQueryInLink": "De query van deze link kon niet worden gelezen en is weggelaten. Vraag de afzender om een nieuwe link.",
     "linePermalink": {
       "disabledFunction": "Schakel de functie uit om één regel te koppelen",
       "disabledTimestampRewrite": "Deze query herschrijft de tijdstempel",
@@ -4459,7 +4461,8 @@
     "memberAllChanged": "{count} zijn al lid van {org}. Alle {count} zijn nu {role}.",
     "memberShowList": "Lijst tonen",
     "notInvitedHeader": "{count} gebruiker is niet uitgenodigd | {count} gebruikers zijn niet uitgenodigd",
-    "notInvitedFreeOrgLimit": "Al in {limit} gratis organisatie: {emails} | Al in {limit} gratis organisaties: {emails}",
+    "notInvitedFreeOrgLimit": "Kan niet worden uitgenodigd voor een andere gratis organisatie: {emails}",
+    "notInvitedFreeOrgLimitWhy": "Iemand kan in maximaal {limit} gratis organisatie zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie. | Iemand kan in maximaal {limit} gratis organisaties zitten, en adressen die alleen verschillen door een +tag of hoofdlettergebruik tellen als één persoon. Vraag hen een gratis organisatie te verlaten, of nodig hen uit vanuit een betaalde organisatie.",
     "notInvitedDomain": "E-maildomein niet toegestaan: {emails} | E-maildomeinen niet toegestaan: {emails}",
     "notInvitedInvalid": "Geen geldig e-mailadres: {emails} | Geen geldige e-mailadressen: {emails}",
     "notInvitedOther": "Niet uitgenodigd: {emails}",
@@ -5524,6 +5527,8 @@
     "add": "Stream toevoegen",
     "dataRetention": "Bewaring van gegevens (in dagen)",
     "streamNameRequired": "Streamnaam is verplicht",
+    "streamNameTooLong": "Streamnaam mag maximaal {max} tekens bevatten",
+    "noStatsYet": "Nog geen statistieken",
     "streamTypeRequired": "Selecteer een streamtype",
     "dataRetentionMin": "Gegevensbewaring moet minimaal 1 dag zijn",
     "indexType": "Indextype",
@@ -6775,6 +6780,7 @@
     "uploadFile": "Bestand uploaden",
     "fromUrl": "Van URL",
     "addFunction": "Functie toevoegen",
+    "editFunction": "Functie bewerken",
     "import": {
       "title": "Functie importeren",
       "outputMessages": "Uitvoerberichten",
@@ -8155,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Er komen geen traps binnen",
     "snmpTroubleTrapsA": "Stel de trapbestemming van het apparaat in op het IP-adres van de collector op UDP 162 en sta die poort toe in elke firewall. Op Docker of Kubernetes kan NAT het afzender-IP herschrijven, tenzij je hostnetwerk of `externalTrafficPolicy: Local` gebruikt.",
     "snmpUninstallLabel": "SNMP-collector verwijderen",
-    "gnmiTagline": "Interfaceverkeer, fouten, discards en status die worden gestreamd vanaf routers, switches en firewalls die gNMI ondersteunen, verzameld met Telegraf.",
+    "gnmiTagline": "Interfaceverkeer, fouten, discards en status worden gestreamd vanaf routers, switches en firewalls die gNMI ondersteunen, gelabeld met de hostnaam van het apparaat en de LLDP-buur van elke poort, verzameld met Telegraf.",
     "gnmiRuntime": "Linux, Docker of Kubernetes",
     "gnmiDashboardBadge": "gNMI-dashboard",
     "gnmiInstallTitle": "Installeer de gNMI-collector",
@@ -8180,15 +8186,15 @@
     "gnmiK8sInstallNote": "Voer de opdracht opnieuw uit om de apparatenlijst te wijzigen; de opdracht bouwt de configuratie in een tijdelijke map en verwijdert die zodra de secret deze bevat.",
     "gnmiManualHint": "Schrijf je de Telegraf-configuratie liever zelf? Gebruik dan in plaats daarvan de [handmatige](#manual) configuratie.",
     "gnmiConfigTitle": "Schrijf de Telegraf-configuratie",
-    "gnmiConfigDesc": "Sla dit op als `gnmi-telegraf.conf`. Vermeld je apparaten in `addresses` en stel de `username` en `password` in. Haal voor een privé-CA of een zelfondertekend certificaat de commentaartekens weg bij `tls_ca` of `insecure_skip_verify`.",
-    "gnmiConfigNote": "Elk apparaat in een blok deelt de inloggegevens, dus voeg één blok toe per set inloggegevens. Behoud de statusprocessor: deze zet de OpenConfig-statusnamen om in getallen.",
+    "gnmiConfigDesc": "Sla dit op als `gnmi-telegraf.conf`. Geef in alle drie de `[[inputs.gnmi]]`-blokken je apparaten op in `addresses` en stel `username` en `password` in. Voor een privé-CA of een zelfondertekend certificaat verwijder je het commentaarteken bij `tls_ca` of `insecure_skip_verify` in elk blok.",
+    "gnmiConfigNote": "Alle apparaten in een blok delen dezelfde inloggegevens, dus voeg voor elke set inloggegevens de drie blokken opnieuw toe met die apparaten. Behoud beide processors: de Starlark-processor voegt de hostnaam- en LLDP-buur-labels toe, en de statusprocessor zet de OpenConfig-statusnamen om in getallen.",
     "gnmiRunTitle": "Voer Telegraf uit",
     "gnmiRunDesc": "Start Telegraf met de configuratie uit de vorige stap.",
     "gnmiRunLinuxNote": "Dit vervangt de volledige `telegraf.conf`, inclusief een bron die eerder op deze manier is ingesteld; de eerste uitvoering bewaart het origineel van het pakket als `telegraf.conf.orig`. Gebruik het script om een bestaande configuratie te behouden of meerdere bronnen op één host te draaien; het script draait een afzonderlijke service `openobserve-gnmi`.",
     "gnmiRunDockerNote": "Als je `tls_ca` instelt, voeg dan aan beide `docker run`-opdrachten een `-v`-optie toe die het CA-bestand koppelt op het pad dat de configuratie vermeldt.",
     "gnmiRunK8sNote": "Het manifest draait één Telegraf-pod. Als je `tls_ca` instelt, sla de CA dan op als `ca.pem` naast `gnmi-telegraf.conf`; de opdracht voegt deze toe aan de secret, die het manifest koppelt op `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Metingen verschijnen binnen een minuut of twee als `gnmi_interface_*`-streams. Zodra ze binnenkomen, voegen we het dashboard **gNMI-apparaten** toe aan je Default-map.",
-    "gnmiVerifyNote": "Het label `source` is het adres van het apparaat zoals je het hebt opgegeven, zonder de poort.",
+    "gnmiVerifyNote": "Het label `source` is het adres van het apparaat zoals je het hebt opgegeven, zonder de poort. De labels `hostname`, `chassis_id` en `neighbor_*` verschijnen wanneer het apparaat de OpenConfig-system- en LLDP-modellen aanbiedt.",
     "pillGnmiTraffic": "Interfaceverkeer",
     "pillGnmiErrors": "Fouten en verwerpingen",
     "pillGnmiStatus": "Interfacestatus",
@@ -8201,6 +8207,8 @@
     "gnmiTroubleAuthA": "De gebruikersnaam of het wachtwoord is onjuist, of die gebruiker mag gNMI niet gebruiken. Controleer ze op het apparaat.",
     "gnmiTroubleTlsQ": "De log meldt \"certificate signed by unknown authority\"",
     "gnmiTroubleTlsA": "Het apparaat gebruikt een zelfondertekend certificaat of een certificaat van een privé-CA. Gebruik de optie Zelfondertekend certificaat, of de optie Apparatenbestand met `tls_ca` ingesteld op het CA-bestand.",
+    "gnmiTroubleLabelsQ": "Metrieken hebben geen labels voor hostnaam of LLDP-buur.",
+    "gnmiTroubleLabelsA": "Het apparaat biedt het OpenConfig-system- of LLDP-model niet aan, wat in de log verschijnt als een `[inputs.gnmi::system]`- of `[inputs.gnmi::lldp]`-fout, of de poort heeft geen LLDP-buur. Interfacemetrieken blijven in beide gevallen doorstromen, en de collector vraagt een geweigerd abonnement elke 5 minuten opnieuw aan.",
     "gnmiUninstallLabel": "Verwijder de gNMI-collector",
     "redfishTagline": "Temperaturen, ventilatorsnelheden, stroomverbruik en componentstatus van serverbeheercontrollers (BMC's) die Redfish spreken, verzameld met Telegraf.",
     "redfishRuntime": "Linux, Docker of Kubernetes",
@@ -12111,8 +12119,7 @@
     "viewInTarget": "Bekijk in {target}",
     "viewTarget": "Bekijk {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Of probeer een van deze"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -12135,13 +12142,6 @@
         "description": "Alarmen en VRL-pipelines tijdens ingestie.",
         "prompt": "Help me een alarm of pipeline aan te maken"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Schrijf VRL om JSON uit mijn nginx-logs te parseren",
-      "regexRedact": "Genereer een regex-patroon om e-mails te redigeren",
-      "mapStreamSchema": "Breng het schema van mijn stream \"default\" in kaart",
-      "promqlCpu": "Schrijf PromQL voor pods met een CPU van > 80%",
-      "lastAlertFired": "Waarom is mijn laatste alarm afgegaan?"
     },
     "placeholderRotation": {
       "one": "Laat me fouten zien van het afgelopen uur...",
@@ -13482,6 +13482,7 @@
       "createFailed": "Alarm - {index}: \"{name}\" aanmaken mislukt --> \n Reden: {reason}",
       "unknownError": "Onbekende fout",
       "jsonStringEmpty": "JSON-string is leeg",
+      "nothingToImport": "Kies een geldig JSON-bestand of plak JSON om te importeren",
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidSemanticGroupFormat": "Ongeldige semantische groepindeling",
       "v2ConditionFieldsRequired": "Alarm - {index}: V2-voorwaarde moet kolom, operator en waarde bevatten.",
@@ -14852,8 +14853,42 @@
         "reason": {
           "noService": "Geen service",
           "notInGraph": "Service niet in de servicegrafiek",
+          "notDrawn": "Van de kaart weggelaten om deze leesbaar te houden",
           "tabNoService": "Dit incident heeft geen service en kan daarom niet op de servicegrafiek worden geplaatst.",
-          "tabNotInGraph": "De service ervan, {service}, staat niet op de servicegrafiek in dit venster."
+          "tabNotInGraph": "De service ervan, {service}, staat niet op de servicegrafiek in dit venster.",
+          "tabNotDrawn": "De kaart heeft weggelaten waar dit incident op draait, om deze leesbaar te houden."
+        },
+        "infra": {
+          "kind": {
+            "host": "Host",
+            "managed_db": "Beheerde database",
+            "pod": "Pod",
+            "workload": "Workload",
+            "k8s_node": "Kubernetes-node"
+          },
+          "cluster": "Cluster: {value}",
+          "namespace": "Namespace: {value}",
+          "controller": "Controller: {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} meer ongezonde of verankerde pod niet weergegeven | {count} meer ongezonde of verankerde pods niet weergegeven",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "Storing",
+            "warning": "Waarschuwing",
+            "ok": "Gezond",
+            "unknown": "Status onbekend"
+          },
+          "suspect": "Verdacht: ongezond, zonder eigen alarm",
+          "namedBy": "Genoemd door"
         },
         "nodeIncidents": "Incidenten",
         "nodeIncidentsEmpty": "Geen incidenten op deze service in het venster.",
@@ -14862,6 +14897,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Incident zonder titel",
         "more": "Nog {count} incident wordt niet weergegeven. | Nog {count} incidenten worden niet weergegeven.",
+        "degraded": "Een deel van deze kaart kan ontbreken: sommige gegevens konden niet worden gelezen of zijn weggelaten.",
         "neighbourhoodMissing": "Afhankelijkheden zonder verkeer in dit venster konden niet worden geladen en worden daarom niet weergegeven.",
         "relation": {
           "causedBy": "Waarschijnlijk veroorzaakt door",
@@ -17054,6 +17090,7 @@
       "alsoMatch": "Match ook {values}",
       "lead": "Wat je moet weten",
       "loading": {
+        "metric": "Labels van {stream} worden gelezen.",
         "field": "Recente gebeurtenissen in {stream} lezen om een veld voor te stellen. Je kunt er nu ook een kiezen.",
         "label": "Recente reeksen van {stream} lezen om een label voor te stellen. Je kunt er nu ook een kiezen.",
         "value": "Recente waarden van {field} lezen om er een voor te stellen. Je kunt er nu ook een kiezen."
@@ -17080,6 +17117,7 @@
         "waitsFieldValue": "Kies eerst een veld en waarde in {row}",
         "waitsLabelValue": "Kies eerst een label en waarde in {row}",
         "waitsValue": "Kies eerst een waarde in {row}",
+        "fieldsFailed": "De labels van {stream} konden niet worden geladen. Selecteer {chip} opnieuw om het nog eens te proberen.",
         "waitsMeasure": "Kies eerst een veld in {row}",
         "aggOfMeasure": "{agg} van {measure}",
         "aggOfRate": "{agg} van {metric} per seconde"
@@ -20199,7 +20237,12 @@
         "rpc": "RPC",
         "agent": "Agenten",
         "tool": "Tools",
-        "model": "Modellen"
+        "model": "Modellen",
+        "host": "Hosts",
+        "managed_db": "Beheerde databases",
+        "pod": "Pods",
+        "workload": "Workloads",
+        "k8s_node": "Kubernetes-nodes"
       },
       "loading": "Servicegraph laden...",
       "retry": "Opnieuw proberen",
@@ -20532,7 +20575,7 @@
       "cancel": "Annuleren",
       "changeStreamMessage": "Dit zal ook de stream in het tabblad Traces/Spans bijwerken en de bestaande query resetten.",
       "errorGettingFunctions": "Fout bij ophalen van functies",
-      "errorPullingIndex": "Fout bij ophalen van index voor geselecteerde organisatie{message}",
+      "errorPullingIndex": "Fout bij het ophalen van de index voor de geselecteerde organisatie: {message}",
       "linkQueryUnreadable": "De query in deze link kon niet worden gelezen",
       "errorGettingStreams": "Fout bij ophalen van streams",
       "errorLoadingStreams": "Fout bij laden van streams",
@@ -21034,8 +21077,10 @@
     "groupReadsHelp": "Lezen alleen gegevens en wijzigen ze nooit.",
     "groupChanges": "Tools die wijzigingen maken",
     "groupChangesHelp": "Kunnen maken, bewerken of verwijderen in de gekoppelde service, dus alleen in chat.",
-    "groupSaved": "Opgeslagen tools",
-    "groupSavedHelp": "De server was niet bereikbaar, dus dit zijn de tools die de vorige keer zijn opgeslagen. Zet er een uit om hem te stoppen; hij blijft hier zodat je hem weer aan kunt zetten.",
+    "groupSaved": "Gekozen tools",
+    "groupSavedHelp": "De server was niet bereikbaar, dus dit zijn de tools die tot nu toe zijn gekozen. Schakel er een uit om het te stoppen; het blijft hier staan zodat je het weer kunt inschakelen.",
+    "groupSavedHelpUnlisted": "Nog niet met de server gecontroleerd. Maak verbinding om alle tools en wat ze doen te zien.",
+    "groupSavedHelpListed": "Geen enkele tool die de server heeft vermeld komt hiermee overeen, bijvoorbeeld een patroon of een tool die de server heeft verwijderd. Schakel er een uit om het te stoppen; het blijft hier staan zodat je het weer kunt inschakelen.",
     "groupOnOf": "{on} van {total} aan",
     "setAll": "Alles instellen",
     "cannotUndo": "Kan niet ongedaan worden gemaakt",
@@ -21060,6 +21105,86 @@
     "skillDefinition": "Skilldefinitie",
     "presetParamRequired": "Dit veld is verplicht",
     "oauthClientCredentials": "OAuth-clientreferenties (optioneel)",
+    "authMethod": {
+      "label": "Authenticatiemethode",
+      "token": "Token",
+      "apiKey": "API-sleutel",
+      "oauthCode": "OAuth (aanmelden met {vendor})",
+      "oauthClientCredentials": "OAuth-clientcredentials",
+      "clientCredentialsHint": "De agent meldt zich aan met deze client-ID en dit secret en verlengt zijn token zelf.",
+      "reconnectHint": "Wanneer de leverancier het opgeslagen refresh token afwijst, toont de toolset \"Opnieuw verbinden vereist\" totdat je opnieuw verbindt."
+    },
+    "oauth": {
+      "title": "OAuth-verbinding",
+      "hint": "Maak verbinding met een OAuth-app die je bij de leverancier hebt geregistreerd. De agent handelt als het verbonden account voor iedereen in deze organisatie, dus gebruik een speciaal service- of botaccount met alleen de rechten die de tools nodig hebben.",
+      "authorizeUrl": "Autorisatie-URL",
+      "authorizeUrlRequired": "Autorisatie-URL is verplicht",
+      "authorizeUrlHttps": "Autorisatie-URL moet een geldige https://-URL zijn",
+      "tokenUrlRequired": "Token-URL is verplicht",
+      "clientIdRequired": "Client-ID is verplicht",
+      "redirectUri": "Redirect-URI",
+      "redirectUriHelp": "Registreer deze URL als de redirect-URL (callback-URL) van je OAuth-app. Deze hoort bij deze regio.",
+      "redirectUriCopy": "Kopiëren",
+      "redirectUriFailed": "De redirect-URI kon niet worden geladen",
+      "connect": "Verbinden",
+      "reconnect": "Opnieuw verbinden",
+      "disconnect": "Verbreken",
+      "connectedAs": "Verbonden als {name}",
+      "connected": "Verbonden",
+      "notConnected": "Niet verbonden",
+      "reconnectRequired": "Opnieuw verbinden vereist: de leverancier heeft de opgeslagen verbinding afgewezen.",
+      "regionNote": "De verbindingsstatus is per regio. Verbinden en Verbreken gelden alleen voor deze regio; verbind elke regio afzonderlijk.",
+      "changeDisconnects": "Als je een andere MCP-URL, client-ID, scope, autorisatie-URL of token-URL opslaat, wordt deze toolset verbroken.",
+      "saveFirst": "Sla de toolset op en open deze opnieuw om verbinding te maken.",
+      "saveChangesFirst": "Sla je wijzigingen op voordat je verbinding maakt.",
+      "popupBlocked": "Je browser heeft het autorisatievenster geblokkeerd. Sta pop-ups toe voor deze site en probeer het opnieuw.",
+      "startFailed": "De verbinding kon niet worden gestart. Controleer de autorisatie-URL, client-ID en secret en probeer het opnieuw.",
+      "authorizationDenied": "Toegang is niet verleend. Kies Verbinden om het opnieuw te proberen.",
+      "exchangeFailed": "De autorisatie kon niet worden voltooid. Probeer het opnieuw.",
+      "connectedToast": "Toolset verbonden",
+      "disconnectedToast": "Toolset verbroken in deze regio",
+      "reloadFailed": "De wijziging is doorgevoerd, maar de toolset kon niet opnieuw worden geladen. Vernieuw de pagina.",
+      "disconnectFailed": "De toolset kon niet worden verbroken. Probeer het opnieuw.",
+      "callbackTitle": "Toolset verbinden",
+      "callbackWorking": "De verbinding wordt voltooid…",
+      "callbackError": "Deze verbinding kan niet worden voltooid. Sluit dit venster en probeer het opnieuw."
+    },
+    "sharedApps": {
+      "tab": "Gedeelde OAuth-apps",
+      "tabToolsets": "Toolsets",
+      "description": "Registreer één OAuth-app per leverancier voor de hele installatie. Elke organisatie verbindt vervolgens haar eigen werkruimte via die app, zonder zelf een app te registreren. Tokens blijven in elke organisatie.",
+      "redirectUri": "Redirect-URI van deze regio",
+      "regionNote": "Registreer deze URL als de redirect-URL (callback-URL) van elke leveranciersapp. Elke regio wordt afzonderlijk geconfigureerd: sla de app in elke regio op, met de URL van die regio.",
+      "allowOverride": "Organisaties toestaan hun eigen app te gebruiken",
+      "allowOverrideHint": "Als dit uit staat, kan een organisatie geen toolset met een eigen app opslaan voor een leverancier die hier wordt vermeld op het standaardadres, zelfs niet voordat de app van die leverancier is ingesteld. Een aangepast adres mag nog steeds een eigen app gebruiken. Gekoppelde toolsets blijven werken.",
+      "configured": "Geconfigureerd",
+      "notConfigured": "Niet geconfigureerd",
+      "setUp": "Instellen",
+      "secretKeepHint": "*** behoudt de opgeslagen client secret. Typ een nieuwe om deze te vervangen.",
+      "saved": "{name}-app opgeslagen",
+      "saveFailed": "De app kon niet worden opgeslagen. Probeer het opnieuw.",
+      "changedSinceEdit": "Deze app is gewijzigd nadat je deze hebt geopend. Annuleer en bewerk de app opnieuw om de nieuwste waarden te laden.",
+      "deleteTitle": "De {name}-app verwijderen?",
+      "deleteMessage": "Toolsets die deze app gebruiken, tonen 'Opnieuw verbinden vereist' en doen geen aanroepen naar de leverancier totdat er opnieuw een app is ingesteld en ze opnieuw verbinden.",
+      "deleted": "{name}-app verwijderd",
+      "deleteFailed": "De app kon niet worden verwijderd. Probeer het opnieuw.",
+      "settingFailed": "De instelling kon niet worden gewijzigd. Probeer het opnieuw.",
+      "loadFailed": "De gedeelde OAuth-apps konden niet worden geladen.",
+      "use": {
+        "shared": "De app van deze installatie gebruiken",
+        "own": "Onze eigen app gebruiken",
+        "sharedNote": "Maakt verbinding via de {vendor}-app van deze installatie.",
+        "needsAdmin": "Een beheerder moet de {vendor}-app voor deze installatie instellen.",
+        "sharedHelp": "De {vendor}-app van deze installatie is al ingesteld; kies Verbinden en meld je aan met een speciaal account.",
+        "ownRefused": "Deze installatie staat geen eigen {vendor}-app toe op de standaard-URL, dus opslaan wordt geweigerd. Gebruik de app van deze installatie.",
+        "customUrl": "Een aangepaste MCP-URL vereist je eigen {vendor}-app. De app van deze installatie bedient alleen de standaard-URL.",
+        "noShared": "Deze installatie heeft nog geen {vendor}-app, dus gebruik je eigen app. Een beheerder kan er één instellen voor alle organisaties."
+      },
+      "errors": {
+        "not_set_up": "Deze installatie heeft nog geen app voor deze leverancier. Een beheerder moet deze instellen.",
+        "override_disabled": "Deze installatie staat hier geen eigen app toe. Gebruik de app van deze installatie."
+      }
+    },
     "oauthHint": "Vul de client-ID in om deze te gebruiken in plaats van een Authorization-header.",
     "tokenUrl": "Token-URL",
     "tokenUrlRequired": "Token-URL is verplicht bij een client-ID",
@@ -21070,9 +21195,10 @@
     "clientSecretRequired": "Clientgeheim is verplicht bij een client-ID",
     "scope": "Scope",
     "authorizationWithOauth": "Verwijder de Authorization-header; de clientreferenties stellen deze in.",
-    "reenterSecretForUrl": "Voer dit opnieuw in: een URL waarnaar het wordt verzonden, is gewijzigd",
+    "reenterSecretForUrl": "Voer dit opnieuw in: meerdere gerelateerde invoervelden zijn gewijzigd.",
     "regionOnly": "Alleen deze regio",
     "regionOnlyHint": "Kopieer deze toolset niet naar andere regio's en neem hun wijzigingen er niet in over.",
+    "setupGuide": "Installatiehandleiding",
     "resync": "AI-instellingen opnieuw synchroniseren",
     "resyncMessage": "De @:{'brand.autobot'}-toolsets en recente verwijderingen van deze organisatie opnieuw naar de andere regio's sturen? Niets wordt verwijderd dat een andere regio nog heeft.",
     "resynced": "{count} updates naar de andere regio's verzonden",
@@ -27863,7 +27989,8 @@
       "invalidJsonFormat": "Ongeldig JSON-formaat",
       "invalidJsonFormatInTheUrl": "Ongeldig JSON-formaat in de URL",
       "errorParsingJsonFromFile": "Fout bij het parseren van JSON uit bestand {fileName}",
-      "noUrlToShare": "Geen URL om te delen"
+      "noUrlToShare": "Geen URL om te delen",
+      "authzUnavailable": "De machtigingsservice is tijdelijk niet beschikbaar. Probeer het over een paar seconden opnieuw."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Map succesvol toegevoegd",
@@ -28591,6 +28718,141 @@
       "exponentName": "Exponent"
     }
   },
+  "supportSessions": {
+    "title": "Ondersteuningssessies",
+    "navDesc": "Tijdelijke root-toegang voor probleemoplossing, ingesteld door een goedkeurder.",
+    "subtitle": "Tijdelijke root-toegang voor probleemoplossing. Een goedkeurder stelt de uren in; alles wordt vastgelegd onder je e-mailadres.",
+    "actionFailed": "De aanvraag kon niet worden voltooid. Probeer het opnieuw.",
+    "request": {
+      "title": "Ondersteuningssessie aanvragen",
+      "description": "Root-toegang in elke organisatie, voor de uren die een goedkeurder instelt (1 tot 8).",
+      "org": "Organisatie",
+      "orgPlaceholder": "Selecteer een organisatie",
+      "orgHelp": "Vastgelegd bij de aanvraag. De sessie wordt hier geopend.",
+      "orgsFailed": "Kon organisaties niet laden.",
+      "orgsRetry": "Opnieuw proberen",
+      "orgRequired": "Kies een organisatie.",
+      "reason": "Reden",
+      "reasonPlaceholder": "Wat je moet doen en waarom, bijvoorbeeld een ticketnummer en hoeveel tijd je nodig hebt",
+      "reasonHelp": "De goedkeurder leest dit. Het verschijnt ook in je sessiebalk.",
+      "reasonShort": "Voer minimaal 10 tekens in.",
+      "reasonLong": "Gebruik maximaal 500 tekens.",
+      "footnote": "Niemand wordt op de hoogte gesteld. Laat het na het versturen weten aan een goedkeurder.",
+      "send": "Aanvraag versturen",
+      "sent": "Aanvraag verstuurd. Niemand wordt op de hoogte gesteld, dus laat het een goedkeurder weten."
+    },
+    "open": {
+      "title": "Openstaande aanvragen",
+      "descEveryone": "Wachtende, goedgekeurde en lopende aanvragen van iedereen.",
+      "descOwn": "Je wachtende, goedgekeurde en lopende aanvragen.",
+      "emptyEveryone": "Er zijn geen wachtende of lopende aanvragen.",
+      "emptyOwn": "Geen openstaande aanvragen. Verstuur er hierboven een."
+    },
+    "closed": {
+      "title": "Gesloten in de afgelopen 24 uur",
+      "descEveryone": "Beëindigde en verlopen aanvragen, uit het auditlog.",
+      "descOwn": "Je beëindigde en verlopen aanvragen, uit het auditlog.",
+      "empty": "Er is niets gesloten in de afgelopen 24 uur.",
+      "loadFailed": "Kon gesloten aanvragen niet laden.",
+      "openAuditLog": "Auditlog openen",
+      "ended": "Beëindigd",
+      "expired": "Verlopen",
+      "endedBy": "door {who}, {time}",
+      "endedByYou": "door jou, {time}",
+      "notApproved": "niet op tijd goedgekeurd, {time}",
+      "neverStarted": "goedgekeurd, nooit gestart, {time}",
+      "lastActive": "laatst actief {time}",
+      "requestAgain": "Opnieuw aanvragen"
+    },
+    "column": {
+      "requestedBy": "Aangevraagd door",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "state": "Status",
+      "time": "Tijd",
+      "outcome": "Resultaat"
+    },
+    "you": "Jij",
+    "state": {
+      "pending": "In afwachting van goedkeuring",
+      "approved": "Goedgekeurd · {hours} u",
+      "active": "Actief"
+    },
+    "time": {
+      "pending": "Verloopt {time}",
+      "pendingNote": "indien niet goedgekeurd",
+      "ends": "Eindigt {time}",
+      "notStarted": "· nog niet gestart",
+      "left": "· nog {left}"
+    },
+    "duration": {
+      "hoursMinutes": "{h} u {m} min",
+      "minutes": "{m} min",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Goedkeuren",
+    "end": "Beëindigen",
+    "start": "Sessie starten",
+    "startDialog": {
+      "title": "Ondersteuningssessie starten",
+      "body": "Deze browser schakelt over van je eigen aanmelding naar een rootsessie tot {time}. Je komt terecht in {org}. Wanneer de sessie eindigt, meld je je opnieuw aan.",
+      "ends": "Eindigt",
+      "endsValue": "{time} · over {left}"
+    },
+    "approveDialog": {
+      "title": "Ondersteuningssessie goedkeuren",
+      "sent": "Verzonden",
+      "sentValue": "{sent} · verloopt {time} indien niet goedgekeurd",
+      "hours": "Uren",
+      "hoursOption": "{hours} u",
+      "custom": "Aangepast",
+      "customHours": "Uren",
+      "hoursUnit": "uur",
+      "help": "De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "helpEnds": "Eindigt om {time}. De tijd telt vanaf goedkeuring, zelfs als de sessie later start.",
+      "hoursInvalid": "Voer een geheel aantal uren in van 1 tot en met 8.",
+      "note": "De sessie is root in elke organisatie. Deze kan alleen voortijdig worden beëindigd nadat hij is gestart.",
+      "approved": "Goedgekeurd voor {hours} uur. Eindigt om {time}. | Goedgekeurd voor {hours} uur. Eindigt om {time}."
+    },
+    "endDialog": {
+      "title": "Ondersteuningssessie beëindigen",
+      "body": "{email} verliest roottoegang bij de volgende actie. Een antwoord dat al wordt gestreamd, wordt nog afgerond. Dit kan niet ongedaan worden gemaakt.",
+      "confirm": "Sessie beëindigen",
+      "ended": "De sessie van {email} is beëindigd."
+    },
+    "notice": {
+      "unavailable": "Ondersteuningssessies zijn niet beschikbaar",
+      "loadFailed": "Kon ondersteuningssessies niet laden",
+      "loadFailedText": "Lopende sessies worden niet beïnvloed.",
+      "signOut": "Uitloggen",
+      "endSession": "Sessie beëindigen",
+      "retry": "Opnieuw proberen"
+    },
+    "strip": {
+      "rootAs": "Root als {email}",
+      "timeLeft": "nog {left}",
+      "underFive": "5 minuten over",
+      "endSession": "Sessie beëindigen",
+      "details": "Ondersteuningssessie",
+      "actingAs": "Handelend als",
+      "actingAsValue": "root, geregistreerd als {email}",
+      "organization": "Organisatie",
+      "reason": "Reden",
+      "ends": "Eindigt",
+      "endsValue": "{time} · nog {left}",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Supportsessie beëindigd",
+      "endedShort": "Beëindigd",
+      "endedSub": "Log in om verder te werken",
+      "endTitle": "Supportsessie beëindigen",
+      "endBody": "Je stopt met handelen als root en wordt uitgelogd. Om terug te komen, log je in en stuur je een nieuw verzoek."
+    },
+    "ended": {
+      "title": "Supportsessie beëindigd",
+      "body": "Je supportsessie is beëindigd. Log in en stuur een nieuw verzoek.",
+      "signIn": "Inloggen"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexiteit",
     "complexityDesc": "Waar elk nieuw wachtwoord aan moet voldoen.",
@@ -28706,9 +28968,11 @@
     "reportDetail": "Rapport",
     "sharedChat": "Gedeelde chat",
     "passwordPolicy": "Wachtwoordbeleid",
+    "supportSessions": "Supportsessies",
     "dashboardTvPlaylist": "TV-afspeellijst",
     "loginCallback": "Login-callback",
     "slackOAuthCallback": "Slack verbinden",
+    "aiToolsetOAuthCallback": "Toolset verbinden",
     "emptyStateDemo": "Lege-statusdemo",
     "searchScheduler": "Planner voor zoektaken",
     "traceDetails": "Tracedetails",
@@ -40834,7 +41098,11 @@
         "failingSince": "Faalt sinds {when}",
         "never": "Nooit gebruikt",
         "ok": "OK",
-        "okIn": "OK · {ms} ms"
+        "okIn": "OK · {ms} ms",
+        "reconnectRequired": "Opnieuw verbinden vereist",
+        "refreshFailed": "Mislukt",
+        "refreshRetrying": "Vernieuwen mislukt - opnieuw proberen met backoff",
+        "refreshing": "Bezig met vernieuwen"
       },
       "test": "Testen",
       "testFailed": "Test mislukt voor {name}: {cause}",
@@ -40965,8 +41233,6 @@
         "replace": "Vervangen"
       },
       "starter": {
-        "otherToolToO2": "Zet een query uit een ander hulpmiddel om naar OpenObserve SQL",
-        "mapStreamSchema": "Breng het schema van `{stream}` in kaart",
         "alerts": {
           "1": "Welke alarms zijn de afgelopen 24 uur het vaakst afgegaan?",
           "2": "Stel een alarm op voor fouten in `{stream}`",
@@ -41143,8 +41409,7 @@
       "copyQuery": "Query kopiëren",
       "seriesCount": "{count} reeksen",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Reeksen"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Verstuurd · de agent leest het bij de volgende stap",
@@ -42239,6 +42504,8 @@
       "lastRun": "Laatste run voltooid {time}, duurde {took}, omvatte {covered} van {total} streams.",
       "storedNote": "Resultaten worden opgeslagen in de eigen streams van deze organisatie. De Advisor verstuurt geen meldingen en wijzigt zelf niets.",
       "rulesHeading": "Hoe bevindingen worden bepaald",
+      "patternRuleLabel": "Logpatroon",
+      "patternRule": "Logs. De 20 grootste groepen in het bemonsterde fulltextzoekveld met de meeste tekst. Getoond wanneer de voorwaarde overeenkomt met al zijn eigen bemonsterde rijen en andere rijen maximaal 5% van de overeenkomsten vormen.",
       "rulesNote": "Deze regels zijn hetzelfde voor elke organisatie. Als een bevinding niet bij je situatie past, negeer die bevinding."
     },
     "rule": {
@@ -42335,6 +42602,9 @@
       "pipelineCreate": "De Advisor maakt de realtime pipeline {name} op deze stream om deze rijen te verwijderen. Het gebruikt de enige pipeline-slot van de stream.",
       "pipelineExtend": "De Advisor voegt deze regel toe aan zijn pipeline {name}, die deze rijen verwijdert.",
       "pipelineAutoNote": "De Advisor schrijft deze conditie zelf: het behoudt een record wanneer een van deze termen waar is. Ingestie wordt nog steeds gemeten.",
+      "pipelineCreateField": "De Advisor slaat de functie {function} op, die dit veld verwijdert, en maakt vervolgens de realtime pipeline {name} aan op deze stream om die uit te voeren. Hiermee wordt de enige pipeline-slot van de stream ingenomen.",
+      "pipelineExtendField": "De Advisor verwijdert dit veld in zijn functie {function}, uitgevoerd door zijn pipeline {name}.",
+      "pipelineAutoNoteField": "De Advisor schrijft deze functie zelf: deze verwijdert het veld uit elk record. Ingestie wordt nog steeds gemeten.",
       "draftSaved": "Opgeslagen als Fleet-concept en gevolgd onder Toegepast. Publiceer en rol het uit in Fleet.",
       "pipelineSaved": "De pipeline is opgeslagen en de regel wordt gevolgd onder Toegepast"
     },

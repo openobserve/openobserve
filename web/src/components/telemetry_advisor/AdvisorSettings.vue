@@ -85,7 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="telemetry-advisor-settings-rules"
           >
             <template v-for="rule in rules" :key="rule.key">
-              <dt class="font-medium">{{ t(`telemetryAdvisor.kind.${rule.key}`) }}</dt>
+              <dt class="font-medium">{{ rule.label }}</dt>
               <dd class="text-text-secondary">{{ rule.text }}</dd>
             </template>
           </dl>
@@ -147,9 +147,18 @@ const lastRunLine = computed(() => {
   });
 });
 
-const rules = computed(() =>
-  FINDING_KINDS.map((key) => ({ key, text: t(`telemetryAdvisor.rules.${key}`) })),
-);
+const rules = computed(() => [
+  ...FINDING_KINDS.map((key) => ({
+    key,
+    label: t(`telemetryAdvisor.kind.${key}`),
+    text: t(`telemetryAdvisor.rules.${key}`),
+  })),
+  {
+    key: "log_pattern",
+    label: t("telemetryAdvisor.settings.patternRuleLabel"),
+    text: t("telemetryAdvisor.settings.patternRule"),
+  },
+]);
 
 async function runNow() {
   try {

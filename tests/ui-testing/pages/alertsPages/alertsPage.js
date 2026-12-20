@@ -3146,6 +3146,8 @@ export class AlertsPage {
     async getAlertNameValue() {
         const valueEl = this.getAlertNameValueLocator();
         await valueEl.waitFor({ state: 'visible', timeout: 30000 });
+        // An empty name renders the "Add a name" placeholder in this same span until a prefill lands.
+        await expect(valueEl, 'the header never showed an alert name').not.toHaveClass(/\btext-text-placeholder\b/, { timeout: 30000 });
         return ((await valueEl.textContent()) ?? '').trim();
     }
 
@@ -4343,6 +4345,8 @@ export class AlertsPage {
      * @returns {Promise<string>}
      */
     async getMeasureColumnSelectedValue() {
+        // A new metrics alert opens on its sentence, which hides the measure row; showing the rows leaves the query as is.
+        await showAlertQueryRows(this.page);
         const trigger = this.page
             .locator('button[name="query_condition.aggregation.having.column"]:visible')
             .first();

@@ -51,6 +51,7 @@
           >
             {{ title }}<span v-if="required" class="text-text-body"> *</span>
           </h2>
+          <slot name="title-suffix" />
           <span
             v-if="info"
             tabindex="0"
@@ -76,7 +77,10 @@
       </div>
     </div>
     <!-- Rows carry the inset so their rules reach the card edge; other content keeps the body's. -->
-    <div class="px-4 py-3 has-[[data-o-setting-row]]:p-0 [&_[data-o-setting-row]]:px-4">
+    <div v-if="bleed">
+      <slot />
+    </div>
+    <div v-else class="px-4 py-3 has-[[data-o-setting-row]]:p-0 [&_[data-o-setting-row]]:px-4">
       <slot />
     </div>
   </div>
@@ -142,6 +146,8 @@ const props = withDefaults(
     description?: I18nText;
     /** `danger` marks a destructive section; it applies to the plain variant only. */
     tone?: "default" | "danger";
+    /** The plain variant's body without its inset, for a table that runs to the card edge. */
+    bleed?: boolean;
     dataTest?: string;
   }>(),
   { variant: "accent", tone: "default" },

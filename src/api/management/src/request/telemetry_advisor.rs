@@ -1094,11 +1094,20 @@ pub async fn apply_advisor_rule(
 #[cfg(feature = "enterprise")]
 async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
     use crate::request::alert_grants::try_org_wide_allows;
-    let (fleet_read, fleet_write, pipeline_create, pipeline_update) = tokio::join!(
+    let (
+        fleet_read,
+        fleet_write,
+        pipeline_create,
+        pipeline_update,
+        function_create,
+        function_update,
+    ) = tokio::join!(
         try_org_wide_allows(org_id, user_id, "fleet_configs", "GET"),
         try_org_wide_allows(org_id, user_id, "fleet_configs", "PUT"),
         try_org_wide_allows(org_id, user_id, "pipelines", "POST"),
         try_org_wide_allows(org_id, user_id, "pipelines", "PUT"),
+        try_org_wide_allows(org_id, user_id, "functions", "POST"),
+        try_org_wide_allows(org_id, user_id, "functions", "PUT"),
     );
     let unavailable = |e| {
         openobserve_core::authz::unavailable::unavailable_response(
@@ -1111,6 +1120,8 @@ async fn rights(org_id: &str, user_id: &str) -> Result<Rights, Response> {
         fleet_write: fleet_write.map_err(unavailable)?,
         pipeline_create: pipeline_create.map_err(unavailable)?,
         pipeline_update: pipeline_update.map_err(unavailable)?,
+        function_create: function_create.map_err(unavailable)?,
+        function_update: function_update.map_err(unavailable)?,
     })
 }
 

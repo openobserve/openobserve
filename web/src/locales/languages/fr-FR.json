@@ -396,6 +396,7 @@
     "loadError": {
       "title": "Une erreur s'est produite",
       "description": "Nous n'avons pas pu charger ces données. C'est généralement temporaire. Réessayez dans un instant.",
+      "reloadPage": "Une partie de cette page n'a pas été téléchargée. Rechargez la page pour réessayer.",
       "action": "Réessayer",
       "actionDesc": "Recharger les données"
     },
@@ -2039,6 +2040,7 @@
     "autoRunSearchAroundActive": "Affichage des enregistrements autour d'une ligne : lancez la requête pour revenir aux résultats",
     "autoRunStaleTooltip": "Lancez la requête pour mettre à jour les résultats",
     "searchCancelledNotice": "Recherche annulée.",
+    "invalidQueryInLink": "La requête de ce lien n'a pas pu être lue et a été ignorée. Demandez à l'expéditeur un nouveau lien.",
     "linePermalink": {
       "disabledFunction": "Désactivez la fonction pour lier une seule ligne",
       "disabledTimestampRewrite": "Cette requête réécrit l'horodatage",
@@ -4459,7 +4461,8 @@
     "memberAllChanged": "{count} sont déjà membres de {org}. Tous les {count} sont désormais {role}.",
     "memberShowList": "Afficher la liste",
     "notInvitedHeader": "{count} utilisateur n'a pas été invité | {count} utilisateurs n'ont pas été invités",
-    "notInvitedFreeOrgLimit": "Déjà dans {limit} organisation gratuite : {emails} | Déjà dans {limit} organisations gratuites : {emails}",
+    "notInvitedFreeOrgLimit": "Impossible d'inviter dans une autre organisation gratuite : {emails}",
+    "notInvitedFreeOrgLimitWhy": "Une personne peut être membre de jusqu'à {limit} organisation gratuite, et les adresses qui ne diffèrent que par un +tag ou la casse comptent comme une seule personne. Demandez-lui de quitter une organisation gratuite ou invitez-la depuis une organisation payante. | Une personne peut être membre de jusqu'à {limit} organisations gratuites, et les adresses qui ne diffèrent que par un +tag ou la casse comptent comme une seule personne. Demandez-lui de quitter une organisation gratuite ou invitez-la depuis une organisation payante.",
     "notInvitedDomain": "Domaine de messagerie non autorisé : {emails} | Domaines de messagerie non autorisés : {emails}",
     "notInvitedInvalid": "Adresse e-mail non valide : {emails} | Adresses e-mail non valides : {emails}",
     "notInvitedOther": "Non invités : {emails}",
@@ -5524,6 +5527,8 @@
     "add": "Nouveau flux",
     "dataRetention": "Rétention des données (en jours)",
     "streamNameRequired": "Le nom du flux est obligatoire",
+    "streamNameTooLong": "Le nom du flux peut comporter au maximum {max} caractères",
+    "noStatsYet": "Pas encore de statistiques",
     "streamTypeRequired": "Veuillez sélectionner un type de flux",
     "dataRetentionMin": "La rétention des données doit être d'au moins 1 jour",
     "indexType": "Type d'index",
@@ -6775,6 +6780,7 @@
     "uploadFile": "Charger un fichier",
     "fromUrl": "À partir de l'URL",
     "addFunction": "Ajouter une fonction",
+    "editFunction": "Modifier la fonction",
     "import": {
       "title": "Importer une fonction",
       "outputMessages": "Messages de sortie",
@@ -8155,7 +8161,7 @@
     "snmpTroubleTrapsQ": "Aucun trap n'arrive",
     "snmpTroubleTrapsA": "Définissez la destination des traps de l'équipement sur l'IP du collecteur via UDP 162, et autorisez ce port dans tout pare-feu. Sur Docker ou Kubernetes, le NAT peut réécrire l'IP de l'émetteur, sauf si vous utilisez le réseau hôte ou `externalTrafficPolicy: Local`.",
     "snmpUninstallLabel": "Supprimer le collecteur SNMP",
-    "gnmiTagline": "Trafic, erreurs, rejets et état des interfaces remontés en continu depuis les routeurs, commutateurs et pare-feu compatibles gNMI, collectés avec Telegraf.",
+    "gnmiTagline": "Trafic, erreurs, rejets et état des interfaces diffusés depuis les routeurs, commutateurs et pare-feux prenant en charge gNMI, étiquetés avec le nom d'hôte de l'appareil et le voisin LLDP de chaque port, collectés avec Telegraf.",
     "gnmiRuntime": "Linux, Docker ou Kubernetes",
     "gnmiDashboardBadge": "Tableau de bord gNMI",
     "gnmiInstallTitle": "Installer le collecteur gNMI",
@@ -8180,15 +8186,15 @@
     "gnmiK8sInstallNote": "Relancez la commande pour modifier la liste des équipements ; elle construit la configuration dans un répertoire temporaire et le supprime une fois le secret créé.",
     "gnmiManualHint": "Vous préférez écrire vous-même la configuration Telegraf ? Utilisez plutôt l'installation [Manuelle](#manual).",
     "gnmiConfigTitle": "Écrire la configuration Telegraf",
-    "gnmiConfigDesc": "Enregistrez ceci sous `gnmi-telegraf.conf`. Listez vos équipements dans `addresses` et définissez `username` et `password`. Pour une AC privée ou un certificat auto-signé, décommentez `tls_ca` ou `insecure_skip_verify`.",
-    "gnmiConfigNote": "Tous les équipements d'un bloc partagent ses identifiants ; ajoutez donc un bloc par jeu d'identifiants. Conservez le processeur status : il convertit les noms d'état OpenConfig en nombres.",
+    "gnmiConfigDesc": "Enregistrez ceci sous `gnmi-telegraf.conf`. Dans les trois blocs `[[inputs.gnmi]]`, listez vos appareils dans `addresses` et définissez `username` et `password`. Pour une AC privée ou un certificat auto-signé, décommentez `tls_ca` ou `insecure_skip_verify` dans chacun.",
+    "gnmiConfigNote": "Tous les appareils d'un bloc partagent ses identifiants ; pour chaque jeu d'identifiants, ajoutez donc à nouveau les trois blocs avec ces appareils. Conservez les deux processeurs : celui en Starlark ajoute les libellés de nom d'hôte et de voisin LLDP, et celui de statut convertit les noms de statut OpenConfig en nombres.",
     "gnmiRunTitle": "Exécuter Telegraf",
     "gnmiRunDesc": "Démarrez Telegraf avec la configuration de l'étape précédente.",
     "gnmiRunLinuxNote": "Cela remplace l'intégralité de `telegraf.conf`, y compris une source configurée ainsi auparavant ; la première exécution conserve l'original du paquet sous `telegraf.conf.orig`. Pour conserver une configuration existante ou exécuter plusieurs sources sur un même hôte, utilisez le script, qui lance un service `openobserve-gnmi` distinct.",
     "gnmiRunDockerNote": "Si vous définissez `tls_ca`, ajoutez aux deux commandes `docker run` une option `-v` qui monte le fichier de l'AC au chemin indiqué dans la configuration.",
     "gnmiRunK8sNote": "Le manifeste exécute un pod Telegraf. Si vous définissez `tls_ca`, enregistrez l'AC sous `ca.pem` à côté de `gnmi-telegraf.conf` ; la commande l'ajoute au secret, que le manifeste monte dans `/etc/openobserve-gnmi`.",
     "gnmiVerifyDesc": "Les échantillons arrivent sous forme de flux `gnmi_interface_*` en une ou deux minutes. À leur arrivée, nous ajoutons le tableau de bord **Équipements gNMI** à votre dossier par défaut.",
-    "gnmiVerifyNote": "Le label `source` correspond à l'adresse de l'équipement telle que vous l'avez saisie, sans le port.",
+    "gnmiVerifyNote": "Le libellé `source` est l'adresse de l'appareil telle que vous l'avez saisie, sans le port. Les libellés `hostname`, `chassis_id` et `neighbor_*` apparaissent lorsque l'appareil expose les modèles système et LLDP d'OpenConfig.",
     "pillGnmiTraffic": "Trafic d'interface",
     "pillGnmiErrors": "Erreurs et rejets",
     "pillGnmiStatus": "État des interfaces",
@@ -8201,6 +8207,8 @@
     "gnmiTroubleAuthA": "Le nom d'utilisateur ou le mot de passe est incorrect, ou cet utilisateur n'est pas autorisé à utiliser gNMI. Vérifiez-les sur l'équipement.",
     "gnmiTroubleTlsQ": "Le journal affiche « certificate signed by unknown authority »",
     "gnmiTroubleTlsA": "L'équipement utilise un certificat auto-signé ou émis par une AC privée. Utilisez l'option Certificat auto-signé, ou l'option Fichier d'équipements avec `tls_ca` pointant vers le fichier de l'AC.",
+    "gnmiTroubleLabelsQ": "Les métriques n'ont pas de libellés de nom d'hôte ni de voisin LLDP",
+    "gnmiTroubleLabelsA": "L'appareil n'expose pas le modèle système ou LLDP d'OpenConfig, ce que le journal indique par une erreur `[inputs.gnmi::system]` ou `[inputs.gnmi::lldp]`, ou le port n'a pas de voisin LLDP. Les métriques d'interface continuent d'affluer dans les deux cas, et le collecteur réessaie toutes les 5 minutes un abonnement refusé.",
     "gnmiUninstallLabel": "Supprimer le collecteur gNMI",
     "redfishTagline": "Températures, vitesses de ventilation, consommation électrique et état des composants remontés par les contrôleurs de gestion de serveur (BMC) compatibles Redfish, collectés avec Telegraf.",
     "redfishRuntime": "Linux, Docker ou Kubernetes",
@@ -12111,8 +12119,7 @@
     "viewInTarget": "Voir dans {target}",
     "viewTarget": "Voir {target}",
     "welcome": {
-      "taglineHighlight": "@:{'brand.askAutobot'}",
-      "tryOneOfThese": "Ou essayez l'une de ces suggestions"
+      "taglineHighlight": "@:{'brand.askAutobot'}"
     },
     "capabilities": {
       "query": {
@@ -12135,13 +12142,6 @@
         "description": "Alertes et pipelines VRL à l'ingestion.",
         "prompt": "Aidez-moi à créer une alerte ou un pipeline"
       }
-    },
-    "suggestions": {
-      "vrlParseJson": "Écrivez du VRL pour analyser le JSON de mes logs nginx",
-      "regexRedact": "Générez un motif regex pour expurger les e-mails",
-      "mapStreamSchema": "Mapper le schéma de mon flux « default »",
-      "promqlCpu": "Écrivez une requête PromQL pour les pods qui utilisent plus de 80 % de CPU",
-      "lastAlertFired": "Pourquoi ma dernière alerte s'est-elle déclenchée ?"
     },
     "placeholderRotation": {
       "one": "Montrez-moi les erreurs de la dernière heure...",
@@ -13482,6 +13482,7 @@
       "createFailed": "Alerte - {index} : la création de « {name} » a échoué --> \n Raison : {reason}",
       "unknownError": "Erreur inconnue",
       "jsonStringEmpty": "La chaîne JSON est vide",
+      "nothingToImport": "Choisissez un fichier JSON valide ou collez du JSON à importer",
       "invalidJsonFormat": "Format JSON invalide",
       "invalidSemanticGroupFormat": "Format de groupe sémantique invalide",
       "v2ConditionFieldsRequired": "Alerte - {index} : La condition V2 doit avoir une colonne, un opérateur et une valeur.",
@@ -14852,8 +14853,42 @@
         "reason": {
           "noService": "Aucun service",
           "notInGraph": "Service absent du graphe des services",
+          "notDrawn": "Omis de la carte pour rester lisible",
           "tabNoService": "Cet incident n'a aucun service, il ne peut donc pas être placé sur le graphe des services.",
-          "tabNotInGraph": "Son service, {service}, ne figure pas sur le graphe des services dans cette fenêtre."
+          "tabNotInGraph": "Son service, {service}, ne figure pas sur le graphe des services dans cette fenêtre.",
+          "tabNotDrawn": "La carte a omis ce sur quoi repose cet incident, pour rester lisible."
+        },
+        "infra": {
+          "kind": {
+            "host": "Hôte",
+            "managed_db": "Base de données managée",
+            "pod": "Pod",
+            "workload": "Charge de travail",
+            "k8s_node": "Nœud Kubernetes"
+          },
+          "cluster": "Cluster : {value}",
+          "namespace": "Espace de noms : {value}",
+          "controller": "Contrôleur : {kind}",
+          "controllerKind": {
+            "deployment": "Deployment",
+            "statefulset": "StatefulSet",
+            "daemonset": "DaemonSet",
+            "job": "Job"
+          },
+          "more": "{count} autre pod en mauvaise santé ou ancré non affiché | {count} autres pods en mauvaise santé ou ancrés non affichés",
+          "managedDb": "{provider} · {role} · {region}",
+          "role": {
+            "instance": "Instance",
+            "cluster": "Cluster"
+          },
+          "state": {
+            "failing": "En échec",
+            "warning": "Avertissement",
+            "ok": "Sain",
+            "unknown": "État inconnu"
+          },
+          "suspect": "Suspect : en mauvaise santé, sans alerte propre",
+          "namedBy": "Nommé par"
         },
         "nodeIncidents": "Incidents",
         "nodeIncidentsEmpty": "Aucun incident sur ce service dans la fenêtre.",
@@ -14862,6 +14897,7 @@
         "linkItem": "{service} · {title}",
         "untitled": "Incident sans titre",
         "more": "{count} autre incident n'est pas affiché. | {count} autres incidents ne sont pas affichés.",
+        "degraded": "Une partie de cette carte peut être manquante : certaines de ses données n'ont pas pu être lues ou ont été omises.",
         "neighbourhoodMissing": "Les dépendances sans trafic sur cette fenêtre n'ont pas pu être chargées et ne sont donc pas affichées.",
         "relation": {
           "causedBy": "Probablement causé par",
@@ -17054,6 +17090,7 @@
       "alsoMatch": "Correspondre aussi à {values}",
       "lead": "À savoir",
       "loading": {
+        "metric": "Lecture des étiquettes de {stream}.",
         "field": "Lecture des événements récents dans {stream} pour suggérer un champ. Vous pouvez aussi en choisir un maintenant.",
         "label": "Lecture des séries récentes de {stream} pour suggérer une étiquette. Vous pouvez aussi en choisir une maintenant.",
         "value": "Lecture des valeurs récentes de {field} pour en suggérer une. Vous pouvez aussi en choisir une maintenant."
@@ -17080,6 +17117,7 @@
         "waitsFieldValue": "Choisissez d'abord un champ et une valeur dans {row}",
         "waitsLabelValue": "Choisissez d'abord une étiquette et une valeur dans {row}",
         "waitsValue": "Choisissez d'abord une valeur dans {row}",
+        "fieldsFailed": "Impossible de charger les étiquettes de {stream}. Sélectionnez à nouveau {chip} pour réessayer.",
         "waitsMeasure": "Choisissez d'abord un champ dans {row}",
         "aggOfMeasure": "{agg} de {measure}",
         "aggOfRate": "{agg} de {metric} par seconde"
@@ -20199,7 +20237,12 @@
         "rpc": "RPC",
         "agent": "Agents",
         "tool": "Outils",
-        "model": "Modèles"
+        "model": "Modèles",
+        "host": "Hôtes",
+        "managed_db": "Bases de données managées",
+        "pod": "Pods",
+        "workload": "Charges de travail",
+        "k8s_node": "Nœuds Kubernetes"
       },
       "loading": "Chargement du graphe de services...",
       "retry": "Réessayer",
@@ -20532,7 +20575,7 @@
       "cancel": "Annuler",
       "changeStreamMessage": "Cela mettra également à jour le flux dans l'onglet Traces/Spans et réinitialisera la requête existante.",
       "errorGettingFunctions": "Erreur lors de la récupération des fonctions",
-      "errorPullingIndex": "Erreur lors de l'extraction de l'index pour l'organisation sélectionnée{message}",
+      "errorPullingIndex": "Erreur lors de la récupération de l'index pour l'organisation sélectionnée : {message}",
       "linkQueryUnreadable": "La requête de ce lien n'a pas pu être lue",
       "errorGettingStreams": "Erreur lors de la récupération des flux",
       "errorLoadingStreams": "Erreur lors du chargement des flux",
@@ -21034,8 +21077,10 @@
     "groupReadsHelp": "Lecture seule des données, sans jamais les modifier.",
     "groupChanges": "Outils de modification",
     "groupChangesHelp": "Peuvent créer, modifier ou supprimer dans le service connecté, donc uniquement dans le chat.",
-    "groupSaved": "Outils enregistrés",
-    "groupSavedHelp": "Impossible de joindre le serveur ; voici les outils enregistrés la dernière fois. Désactivez-en un pour l'arrêter ; il reste ici pour que vous puissiez le réactiver.",
+    "groupSaved": "Outils choisis",
+    "groupSavedHelp": "Impossible de joindre le serveur ; voici les outils choisis jusqu'à présent. Désactivez-en un pour l'arrêter ; il reste ici pour que vous puissiez le réactiver.",
+    "groupSavedHelpUnlisted": "Pas encore vérifié auprès du serveur. Connectez-vous pour voir tous les outils et ce qu'ils font.",
+    "groupSavedHelpListed": "Aucun outil répertorié par le serveur ne correspond à ceux-ci, par exemple un motif ou un outil que le serveur a supprimé. Désactivez-en un pour l'arrêter ; il reste ici pour que vous puissiez le réactiver.",
     "groupOnOf": "{on} sur {total} activés",
     "setAll": "Tout configurer",
     "cannotUndo": "Impossible d'annuler",
@@ -21060,6 +21105,86 @@
     "skillDefinition": "Définition de la compétence",
     "presetParamRequired": "Ce champ est obligatoire",
     "oauthClientCredentials": "Identifiants client OAuth (facultatif)",
+    "authMethod": {
+      "label": "Méthode d'authentification",
+      "token": "Jeton",
+      "apiKey": "Clé API",
+      "oauthCode": "OAuth (connexion avec {vendor})",
+      "oauthClientCredentials": "Identifiants client OAuth",
+      "clientCredentialsHint": "L'agent se connecte avec cet ID client et ce secret et renouvelle son jeton de lui-même.",
+      "reconnectHint": "Lorsque le fournisseur rejette le jeton de rafraîchissement enregistré, l'ensemble d'outils affiche « Reconnexion requise » jusqu'à ce que vous vous reconnectiez."
+    },
+    "oauth": {
+      "title": "Connexion OAuth",
+      "hint": "Connectez-vous avec une application OAuth que vous avez enregistrée auprès du fournisseur. L'agent agit en tant que compte connecté pour tous les membres de cette organisation ; utilisez donc un compte de service ou de bot dédié, avec uniquement les autorisations dont les outils ont besoin.",
+      "authorizeUrl": "URL d'autorisation",
+      "authorizeUrlRequired": "L'URL d'autorisation est requise",
+      "authorizeUrlHttps": "L'URL d'autorisation doit être une URL https:// valide",
+      "tokenUrlRequired": "L'URL du jeton est requise",
+      "clientIdRequired": "L'ID client est requis",
+      "redirectUri": "URI de redirection",
+      "redirectUriHelp": "Enregistrez cette URL comme URL de redirection (callback) de votre application OAuth. Elle appartient à cette région.",
+      "redirectUriCopy": "Copier",
+      "redirectUriFailed": "Impossible de charger l'URI de redirection",
+      "connect": "Connecter",
+      "reconnect": "Reconnecter",
+      "disconnect": "Déconnecter",
+      "connectedAs": "Connecté en tant que {name}",
+      "connected": "Connecté",
+      "notConnected": "Non connecté",
+      "reconnectRequired": "Reconnexion requise : le fournisseur a rejeté la connexion enregistrée.",
+      "regionNote": "L'état de la connexion est propre à chaque région. Connecter et Déconnecter ne s'appliquent qu'à cette région ; connectez chaque région séparément.",
+      "changeDisconnects": "Enregistrer une autre URL MCP, un autre ID client, un autre scope, une autre URL d'autorisation ou une autre URL de jeton déconnecte cet ensemble d'outils.",
+      "saveFirst": "Enregistrez l'ensemble d'outils, puis rouvrez-le pour vous connecter.",
+      "saveChangesFirst": "Enregistrez vos modifications avant de vous connecter.",
+      "popupBlocked": "Votre navigateur a bloqué la fenêtre d'autorisation. Autorisez les fenêtres pop-up pour ce site et réessayez.",
+      "startFailed": "La connexion n'a pas pu être démarrée. Vérifiez l'URL d'autorisation, l'ID client et le secret, puis réessayez.",
+      "authorizationDenied": "L'accès n'a pas été accordé. Choisissez Connecter pour réessayer.",
+      "exchangeFailed": "L'autorisation n'a pas pu être terminée. Veuillez réessayer.",
+      "connectedToast": "Ensemble d'outils connecté",
+      "disconnectedToast": "Ensemble d'outils déconnecté dans cette région",
+      "reloadFailed": "La modification a été effectuée, mais l'ensemble d'outils n'a pas pu être rechargé. Actualisez la page.",
+      "disconnectFailed": "L'ensemble d'outils n'a pas pu être déconnecté. Veuillez réessayer.",
+      "callbackTitle": "Connexion de l'ensemble d'outils",
+      "callbackWorking": "Finalisation de la connexion…",
+      "callbackError": "Cette connexion ne peut pas être terminée. Fermez cette fenêtre et réessayez."
+    },
+    "sharedApps": {
+      "tab": "Applications OAuth partagées",
+      "tabToolsets": "Ensembles d'outils",
+      "description": "Enregistrez une application OAuth par fournisseur pour toute l'installation. Chaque organisation connecte ensuite son propre espace de travail via celle-ci, sans enregistrer sa propre application. Les jetons restent dans chaque organisation.",
+      "redirectUri": "URI de redirection de cette région",
+      "regionNote": "Enregistrez cette URL comme URL de redirection (callback) de chaque application fournisseur. Chaque région est configurée séparément : enregistrez l'application dans chaque région, avec l'URL de cette région.",
+      "allowOverride": "Autoriser les organisations à utiliser leur propre application",
+      "allowOverrideHint": "Lorsque cette option est désactivée, une organisation ne peut pas enregistrer un ensemble d'outils avec sa propre application pour aucun fournisseur listé ici à son adresse par défaut, même avant que l'application de ce fournisseur ne soit configurée. Une adresse personnalisée peut toujours utiliser sa propre application. Les ensembles d'outils connectés continuent de fonctionner.",
+      "configured": "Configuré",
+      "notConfigured": "Non configuré",
+      "setUp": "Configurer",
+      "secretKeepHint": "*** conserve le secret client enregistré. Saisissez-en un nouveau pour le remplacer.",
+      "saved": "Application {name} enregistrée",
+      "saveFailed": "L'application n'a pas pu être enregistrée. Veuillez réessayer.",
+      "changedSinceEdit": "Cette application a été modifiée après que vous l'avez ouverte. Annulez et modifiez-la à nouveau pour charger les dernières valeurs.",
+      "deleteTitle": "Supprimer l'application {name} ?",
+      "deleteMessage": "Les ensembles d'outils qui utilisent cette application affichent « Reconnexion requise » et n'effectuent aucun appel au fournisseur tant qu'une application n'est pas à nouveau configurée et qu'ils ne se reconnectent pas.",
+      "deleted": "Application {name} supprimée",
+      "deleteFailed": "L'application n'a pas pu être supprimée. Veuillez réessayer.",
+      "settingFailed": "Le paramètre n'a pas pu être modifié. Veuillez réessayer.",
+      "loadFailed": "Les applications OAuth partagées n'ont pas pu être chargées.",
+      "use": {
+        "shared": "Utiliser l'application de cette installation",
+        "own": "Utiliser notre propre application",
+        "sharedNote": "Se connecte via l'application {vendor} de cette installation.",
+        "needsAdmin": "Un administrateur doit configurer l'application {vendor} pour cette installation.",
+        "sharedHelp": "L'application {vendor} de cette installation est déjà configurée ; choisissez Connecter et connectez-vous avec un compte dédié.",
+        "ownRefused": "Cette installation n'autorise pas sa propre application {vendor} à l'URL par défaut, l'enregistrement est donc refusé. Utilisez l'application de cette installation.",
+        "customUrl": "Une URL MCP personnalisée nécessite votre propre application {vendor}. L'application de cette installation ne sert que l'URL par défaut.",
+        "noShared": "Cette installation n'a pas encore d'application {vendor}, utilisez donc la vôtre. Un administrateur peut en configurer une seule fois pour toutes les organisations."
+      },
+      "errors": {
+        "not_set_up": "Cette installation n'a pas encore d'application pour ce fournisseur. Un administrateur doit la configurer.",
+        "override_disabled": "Cette installation n'autorise pas sa propre application ici. Utilisez l'application de cette installation."
+      }
+    },
     "oauthHint": "Renseignez l'ID client pour les utiliser à la place d'un en-tête Authorization.",
     "tokenUrl": "URL du token",
     "tokenUrlRequired": "L'URL du token est obligatoire avec un ID client",
@@ -21070,9 +21195,10 @@
     "clientSecretRequired": "Le secret client est obligatoire avec un ID client",
     "scope": "Portée",
     "authorizationWithOauth": "Supprimez l'en-tête Authorization ; les identifiants client le définissent",
-    "reenterSecretForUrl": "Saisissez-le à nouveau : une URL à laquelle il est envoyé a changé",
+    "reenterSecretForUrl": "Saisissez-le à nouveau : plusieurs champs associés ont été modifiés",
     "regionOnly": "Cette région uniquement",
     "regionOnlyHint": "Ne copiez pas cet ensemble d'outils vers d'autres régions et n'y appliquez pas leurs modifications",
+    "setupGuide": "Guide de configuration",
     "resync": "Resynchroniser les réglages IA",
     "resyncMessage": "Renvoyer les ensembles d'outils @:{'brand.autobot'} de cette organisation et les suppressions récentes vers les autres régions ? Rien n'est supprimé si une autre région le possède encore.",
     "resynced": "{count} mises à jour envoyées aux autres régions",
@@ -27863,7 +27989,8 @@
       "invalidJsonFormat": "Format JSON invalide",
       "invalidJsonFormatInTheUrl": "Format JSON invalide dans l'URL",
       "errorParsingJsonFromFile": "Erreur lors de l'analyse du JSON du fichier {fileName}",
-      "noUrlToShare": "Aucune URL à partager"
+      "noUrlToShare": "Aucune URL à partager",
+      "authzUnavailable": "Le service de permissions est temporairement indisponible. Veuillez réessayer dans quelques secondes."
     },
     "sidebar": {
       "folderAddedSuccessfully": "Dossier ajouté avec succès",
@@ -28591,6 +28718,141 @@
       "exponentName": "Exposant"
     }
   },
+  "supportSessions": {
+    "title": "Sessions d'assistance",
+    "navDesc": "Accès root à durée limitée pour le dépannage, défini par un approbateur.",
+    "subtitle": "Accès root à durée limitée pour le dépannage. Un approbateur définit la durée en heures ; tout est enregistré sous votre e-mail.",
+    "actionFailed": "La demande n'a pas pu être traitée. Réessayez.",
+    "request": {
+      "title": "Demander une session d'assistance",
+      "description": "Accès root dans toutes les organisations, pour la durée en heures définie par un approbateur (1 à 8).",
+      "org": "Organisation",
+      "orgPlaceholder": "Sélectionnez une organisation",
+      "orgHelp": "Consigné avec la demande. La session s'ouvre ici.",
+      "orgsFailed": "Impossible de charger les organisations.",
+      "orgsRetry": "Réessayer",
+      "orgRequired": "Choisissez une organisation.",
+      "reason": "Motif",
+      "reasonPlaceholder": "Ce que vous devez faire et pourquoi, par exemple un numéro de ticket et la durée nécessaire",
+      "reasonHelp": "L'approbateur lit ceci. Cela s'affiche aussi dans votre bandeau de session.",
+      "reasonShort": "Saisissez au moins 10 caractères.",
+      "reasonLong": "Utilisez 500 caractères ou moins.",
+      "footnote": "Personne n'est notifié. Après l'envoi, prévenez un approbateur.",
+      "send": "Envoyer la demande",
+      "sent": "Demande envoyée. Personne n'est notifié, alors prévenez un approbateur."
+    },
+    "open": {
+      "title": "Demandes ouvertes",
+      "descEveryone": "Demandes en attente, approuvées et en cours de tous.",
+      "descOwn": "Vos demandes en attente, approuvées et en cours.",
+      "emptyEveryone": "Rien n'est en attente ni en cours.",
+      "emptyOwn": "Aucune demande ouverte. Envoyez-en une ci-dessus."
+    },
+    "closed": {
+      "title": "Clôturées au cours des 24 dernières heures",
+      "descEveryone": "Demandes terminées et expirées, issues du journal d'audit.",
+      "descOwn": "Vos demandes terminées et expirées, issues du journal d'audit.",
+      "empty": "Rien de clôturé au cours des 24 dernières heures.",
+      "loadFailed": "Impossible de charger les demandes clôturées.",
+      "openAuditLog": "Ouvrir le journal d'audit",
+      "ended": "Terminée",
+      "expired": "Expirée",
+      "endedBy": "par {who}, {time}",
+      "endedByYou": "par vous, {time}",
+      "notApproved": "non approuvée à temps, {time}",
+      "neverStarted": "approuvée, jamais démarrée, {time}",
+      "lastActive": "dernière activité {time}",
+      "requestAgain": "Demander à nouveau"
+    },
+    "column": {
+      "requestedBy": "Demandé par",
+      "organization": "Organisation",
+      "reason": "Motif",
+      "state": "État",
+      "time": "Heure",
+      "outcome": "Résultat"
+    },
+    "you": "Vous",
+    "state": {
+      "pending": "En attente d'approbation",
+      "approved": "Approuvée · {hours} h",
+      "active": "Active"
+    },
+    "time": {
+      "pending": "Expire {time}",
+      "pendingNote": "si non approuvée",
+      "ends": "Se termine {time}",
+      "notStarted": "· non démarrée",
+      "left": "· {left} restantes"
+    },
+    "duration": {
+      "hoursMinutes": "{h} h {m} m",
+      "minutes": "{m} m",
+      "minutesSeconds": "{m}:{s}"
+    },
+    "approve": "Approuver",
+    "end": "Terminer",
+    "start": "Démarrer la session",
+    "startDialog": {
+      "title": "Démarrer une session de support",
+      "body": "Ce navigateur passe de votre propre connexion à une session root jusqu'à {time}. Vous arrivez dans {org}. Lorsque la session se termine, vous vous reconnectez.",
+      "ends": "Fin",
+      "endsValue": "{time} · dans {left}"
+    },
+    "approveDialog": {
+      "title": "Approuver la session de support",
+      "sent": "Envoyée",
+      "sentValue": "{sent} · expire {time} si non approuvée",
+      "hours": "Heures",
+      "hoursOption": "{hours} h",
+      "custom": "Personnalisé",
+      "customHours": "Heures",
+      "hoursUnit": "heures",
+      "help": "Le décompte part de l'approbation, même si la session démarre plus tard.",
+      "helpEnds": "Se termine à {time}. Le décompte part de l'approbation, même si la session démarre plus tard.",
+      "hoursInvalid": "Saisissez un nombre entier d'heures compris entre 1 et 8.",
+      "note": "La session est root dans chaque organisation. Elle ne peut être terminée de manière anticipée qu'après son démarrage.",
+      "approved": "Approuvée pour {hours} heure. Se termine à {time}. | Approuvée pour {hours} heures. Se termine à {time}."
+    },
+    "endDialog": {
+      "title": "Terminer la session de support",
+      "body": "{email} perd l'accès root à sa prochaine action. Une réponse déjà en cours de streaming se termine. Cette action est irréversible.",
+      "confirm": "Terminer la session",
+      "ended": "La session de {email} a été terminée."
+    },
+    "notice": {
+      "unavailable": "Les sessions de support ne sont pas disponibles",
+      "loadFailed": "Impossible de charger les sessions de support",
+      "loadFailedText": "Les sessions en cours ne sont pas affectées.",
+      "signOut": "Se déconnecter",
+      "endSession": "Terminer la session",
+      "retry": "Réessayer"
+    },
+    "strip": {
+      "rootAs": "Root en tant que {email}",
+      "timeLeft": "{left} restantes",
+      "underFive": "5 minutes restantes",
+      "endSession": "Terminer la session",
+      "details": "Session de support",
+      "actingAs": "Agit en tant que",
+      "actingAsValue": "root, enregistré en tant que {email}",
+      "organization": "Organisation",
+      "reason": "Motif",
+      "ends": "Fin",
+      "endsValue": "{time} · {left} restantes",
+      "note": "Root works in every organization. @:{'brand.autobot'} is not available in this session.",
+      "ended": "Session d'assistance terminée",
+      "endedShort": "Terminée",
+      "endedSub": "Connectez-vous pour continuer à travailler",
+      "endTitle": "Mettre fin à la session d'assistance",
+      "endBody": "Vous cessez d'agir en tant que root et vous êtes déconnecté. Pour revenir, connectez-vous et envoyez une nouvelle demande."
+    },
+    "ended": {
+      "title": "Session d'assistance terminée",
+      "body": "Votre session d'assistance est terminée. Connectez-vous et envoyez une nouvelle demande.",
+      "signIn": "Se connecter"
+    }
+  },
   "passwordPolicy": {
     "complexity": "Complexité",
     "complexityDesc": "Ce que chaque nouveau mot de passe doit contenir.",
@@ -28706,9 +28968,11 @@
     "reportDetail": "Rapport",
     "sharedChat": "Conversation partagée",
     "passwordPolicy": "Politique de mot de passe",
+    "supportSessions": "Sessions d'assistance",
     "dashboardTvPlaylist": "Playlist TV",
     "loginCallback": "Connexion en cours",
     "slackOAuthCallback": "Connexion à Slack",
+    "aiToolsetOAuthCallback": "Connexion de l'ensemble d'outils",
     "emptyStateDemo": "Démo d'état vide",
     "searchScheduler": "Planificateur de recherche",
     "traceDetails": "Détails de la trace",
@@ -40834,7 +41098,11 @@
         "failingSince": "En échec depuis {when}",
         "never": "Jamais utilisé",
         "ok": "OK",
-        "okIn": "OK · {ms} ms"
+        "okIn": "OK · {ms} ms",
+        "reconnectRequired": "Reconnexion requise",
+        "refreshFailed": "Échec",
+        "refreshRetrying": "Échec de l'actualisation - nouvelle tentative avec temporisation",
+        "refreshing": "Actualisation en cours"
       },
       "test": "Tester",
       "testFailed": "Échec du test pour {name} : {cause}",
@@ -40965,8 +41233,6 @@
         "replace": "Remplacer"
       },
       "starter": {
-        "otherToolToO2": "Convertir une requête d'un autre outil en SQL OpenObserve",
-        "mapStreamSchema": "Mapper le schéma de `{stream}`",
         "alerts": {
           "1": "Quelles alertes se sont déclenchées le plus au cours des dernières 24 heures ?",
           "2": "Rédigez une alerte pour les erreurs dans `{stream}`",
@@ -41143,8 +41409,7 @@
       "copyQuery": "Copier la requête",
       "seriesCount": "{count} séries",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Séries"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Envoyé · l’agent le lit à sa prochaine étape",
@@ -42239,6 +42504,8 @@
       "lastRun": "Dernière exécution terminée {time}, a duré {took}, a couvert {covered} flux sur {total}.",
       "storedNote": "Les résultats sont stockés dans les flux propres à cette organisation. L'Advisor n'envoie aucune notification et ne modifie rien de lui-même.",
       "rulesHeading": "Comment les constats sont déterminés",
+      "patternRuleLabel": "Motif de journal",
+      "patternRule": "Logs. Les 20 plus grands groupes du champ de recherche en texte intégral échantillonné contenant le plus de texte. Répertorié lorsque sa condition correspond à toutes ses propres lignes échantillonnées et que les autres lignes représentent au plus 5 % de ses correspondances",
       "rulesNote": "Ces règles sont identiques pour toutes les organisations. Si un constat ne correspond pas à votre cas, ignorez ce constat."
     },
     "rule": {
@@ -42335,6 +42602,9 @@
       "pipelineCreate": "Le Conseiller crée le pipeline temps réel {name} sur ce flux pour supprimer ces lignes. Il occupe le seul emplacement de pipeline du flux.",
       "pipelineExtend": "Le Conseiller ajoute cette règle à son pipeline {name}, qui supprime ces lignes.",
       "pipelineAutoNote": "Le Conseiller écrit lui-même cette condition : elle conserve un enregistrement lorsqu'un de ces termes est vrai. L'ingestion est toujours comptabilisée.",
+      "pipelineCreateField": "Le Conseiller enregistre la fonction {function}, qui supprime ce champ, puis crée le pipeline en temps réel {name} sur ce flux pour l'exécuter. Il occupe l'unique emplacement de pipeline du flux.",
+      "pipelineExtendField": "Le Conseiller supprime ce champ dans sa fonction {function}, exécutée par son pipeline {name}.",
+      "pipelineAutoNoteField": "Le Conseiller écrit lui-même cette fonction : elle supprime le champ de chaque enregistrement. L'ingestion reste mesurée.",
       "draftSaved": "Enregistré comme brouillon Fleet et suivi dans Appliquées. Publiez-le et déployez-le dans Fleet.",
       "pipelineSaved": "Le pipeline est enregistré et la règle est suivie dans Appliquées"
     },

@@ -66,6 +66,14 @@ describe("countNodesByHealth", () => {
     expect(counts).toEqual({ healthy: 1, degraded: 1, warning: 1, critical: 2 });
   });
 
+  it("skips an infrastructure entity, which has no calls and so no tier", () => {
+    const counts = countNodesByHealth([
+      ...graph.nodes,
+      { id: "host:db-1", label: "db-1", service_type: "host", entity: { kind: "host" } },
+    ]);
+    expect(counts).toEqual({ healthy: 1, degraded: 1, warning: 1, critical: 2 });
+  });
+
   it("skips a node with no traffic in the window, which has no tier", () => {
     const counts = countNodesByHealth([...graph.nodes, node("ledger", 0, { no_traffic: true })]);
     expect(counts.healthy).toBe(1);
@@ -83,6 +91,11 @@ describe("countNodesByKind", () => {
       { id: "a", label: "a", service_type: "agent" },
       { id: "t", label: "t", service_type: "tool" },
       { id: "m", label: "m", service_type: "model" },
+      { id: "h", label: "h", service_type: "host", entity: {} },
+      { id: "z", label: "z", service_type: "managed_db", entity: {} },
+      { id: "p", label: "p", service_type: "pod", entity: {} },
+      { id: "w", label: "w", service_type: "workload", entity: {} },
+      { id: "k", label: "k", service_type: "k8s_node", entity: {} },
       { id: "u", label: "u", service_type: "something-new" },
       { id: "g", label: "g", service_type: "external", is_group: true },
     ]);
@@ -96,8 +109,13 @@ describe("countNodesByKind", () => {
       agent: 1,
       tool: 1,
       model: 1,
+      host: 1,
+      managed_db: 1,
+      pod: 1,
+      workload: 1,
+      k8s_node: 1,
     });
-    expect(total).toBe(9);
+    expect(total).toBe(14);
     expect(total).toBe(Object.values(kinds).reduce((a, b) => a + b, 0));
   });
 });
@@ -124,6 +142,37 @@ describe("filterServiceGraph", () => {
     const out = filterServiceGraph(graph, { tiers: ["critical", "warning"] });
     expect(edgeIds(out.edges)).toEqual(["api>db", "web>api"]);
     expect(ids(out.nodes)).toEqual(["api", "db", "lonely", "web"]);
+  });
+
+  it("keeps an isolated entity whose label the search matches, and no other isolated node", () => {
+    const only = {
+      nodes: [node("db-vm-1", 0, { service_type: "host", entity: {} }), node("lonely-svc", 0)],
+      edges: [],
+    };
+
+    expect(ids(filterServiceGraph(only, { search: "db-vm" }).nodes)).toEqual(["db-vm-1"]);
+    expect(filterServiceGraph(only, { search: "lonely" }).nodes).toEqual([]);
+    expect(filterServiceGraph(only, { search: "nothing" }).nodes).toEqual([]);
+  });
+
+  it("keeps a critical service's host with it, and drops a healthy service's host", () => {
+    const withHosts = {
+      nodes: [
+        node("hot", 50),
+        node("calm", 0),
+        node("host:hot", 0, { service_type: "host", entity: {} }),
+        node("host:calm", 0, { service_type: "host", entity: {} }),
+      ],
+      edges: [
+        { from: "hot", to: "host:hot" },
+        { from: "calm", to: "host:calm" },
+      ],
+    };
+
+    const out = filterServiceGraph(withHosts, { tiers: ["critical"] });
+
+    expect(ids(out.nodes)).toEqual(["host:hot", "hot"]);
+    expect(edgeIds(out.edges)).toEqual(["hot>host:hot"]);
   });
 
   it("keeps search-only behaviour: no isolated nodes", () => {

@@ -301,7 +301,7 @@ pub async fn list_runs(
     request_body(content = StartRunBody, description = "The goal and the chosen connections", content_type = "application/json"),
     responses(
         (status = 201, description = "Started", content_type = "application/json", body = StartedRun),
-        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection (named in `connection`)", content_type = "application/json", body = Object),
+        (status = 400, description = "The body is not valid, or the connections are not: none, more than the summary's `max_connections`, an unknown one (an MCP the caller may not list is refused the same way), or one that is not an MCP connection or is turned off (named in `connection`)", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 422, description = "An empty or over-long goal, or no MCP connection", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
@@ -414,6 +414,7 @@ pub async fn get_run(
         (status = 200, description = "Event stream", content_type = "text/event-stream", body = String),
         (status = 404, description = "Run not found, or AutoResolve is not enabled", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
+        (status = 503, description = "Permission service unavailable", content_type = "application/json", body = inline(openobserve_core::authz::unavailable::AuthzUnavailableBody)),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoResolve", "operation": "get"})),
@@ -434,8 +435,21 @@ pub async fn get_run_live_stream(
         Err(e) => return failed("live stream", e),
     }
     let mut live = LiveRun::new(&org_id, &run_id, &user.user_id, now_micros());
+    let first = match live.open(now_micros()).await {
+        Ok(frames) => frames,
+        Err(outage) => {
+            return openobserve_core::authz::unavailable::unavailable_response(
+                openobserve_core::authz::unavailable::SITE_PERMISSION_CHECK,
+                outage,
+            );
+        }
+    };
     let events = async_stream::stream! {
-        let mut probe = tokio::time::interval(LIVE_PROBE_INTERVAL);
+        for frame in first {
+            yield Ok::<Bytes, std::io::Error>(Bytes::from(frame.to_sse()));
+        }
+        let start = tokio::time::Instant::now() + LIVE_PROBE_INTERVAL;
+        let mut probe = tokio::time::interval_at(start, LIVE_PROBE_INTERVAL);
         probe.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         while !live.is_done() {
             probe.tick().await;
@@ -768,7 +782,7 @@ pub async fn post_verdict(
         (status = 403, description = "The caller may not add it; `message` names what is missing and `approvers` who may", content_type = "application/json", body = Object),
         (status = 404, description = "AutoResolve is not enabled, or the saved AutoResolve is gone", content_type = "application/json", body = Object),
         (status = 409, description = "The run cannot take a connection now (`message` says when it can), or another run of its AutoResolve is in progress", content_type = "application/json", body = Object),
-        (status = 422, description = "The run already has it, has the most connections, its ended plan needs another connection, or it is not an MCP connection", content_type = "application/json", body = Object),
+        (status = 422, description = "The run already has it, has the most connections, its ended plan needs another connection, or it is not an MCP connection or is turned off", content_type = "application/json", body = Object),
         (status = 500, description = "Internal error", content_type = "application/json", body = Object),
         (status = 503, description = "The AI turn could not start", content_type = "application/json", body = Object),
     ),

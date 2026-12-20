@@ -189,6 +189,26 @@ describe("SelectFolderDropdown", () => {
     expect(wrapper.vm.selectedFolder).toBe("folder1");
   });
 
+  it("follows an activeFolderId that changes after mount", async () => {
+    const wrapper = createWrapper({ activeFolderId: "default" }, store, router);
+
+    await wrapper.setProps({ activeFolderId: "folder2" });
+
+    expect(wrapper.vm.selectedFolder).toBe("folder2");
+    expect(wrapper.emitted("folder-selected")!.at(-1)).toEqual([
+      { label: "Folder 2", value: "folder2" },
+    ]);
+  });
+
+  it("keeps a just-created folder when the parent passes it back before the list has it", async () => {
+    const wrapper = createWrapper({ activeFolderId: "default" }, store, router);
+
+    await wrapper.vm.updateFolderList({ data: { name: "New Folder", folderId: "newFolder123" } });
+    await wrapper.setProps({ activeFolderId: "newFolder123" });
+
+    expect(wrapper.vm.selectedFolder).toBe("newFolder123");
+  });
+
   it("should update folder list after adding new folder", async () => {
     const wrapper = createWrapper({}, store, router);
 
@@ -359,6 +379,23 @@ describe("SelectFolderDropdown", () => {
       expect(
         wrapper.find('[data-test="dashboard-folder-move-new-add"]').attributes("disabled"),
       ).toBeUndefined();
+    });
+
+    it("shows no folder and locks both controls while the folder list loads", async () => {
+      const wrapper = createWrapper({ activeFolderId: "folder1", loading: true }, store, router);
+      const select = wrapper.findComponent(OSelect);
+
+      expect(select.props("loading")).toBe(true);
+      expect(select.props("disabled")).toBe(true);
+      expect(select.props("modelValue")).toBeUndefined();
+      expect(
+        wrapper.find('[data-test="dashboard-folder-move-new-add"]').attributes("disabled"),
+      ).toBeDefined();
+
+      await wrapper.setProps({ loading: false });
+
+      expect(select.props("modelValue")).toBe("folder1");
+      expect(select.props("disabled")).toBe(false);
     });
   });
 

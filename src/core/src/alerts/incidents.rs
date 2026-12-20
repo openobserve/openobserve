@@ -18,7 +18,7 @@
 //! Correlates fired alerts into unified incidents to reduce alert fatigue.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     sync::LazyLock,
 };
@@ -38,6 +38,7 @@ use config::{
     utils::json::{Map, Value},
 };
 use infra::table::alert_incidents::CaseLink;
+use o2_enterprise::enterprise::alerts::incidents::{crosses_service, place_dimensions};
 
 use crate::authz::unavailable::AuthzUnavailable;
 
@@ -2392,6 +2393,7 @@ async fn correlate_rows(
         &service_name,
         eval_level,
         downtime.map(|d| d.id.as_str()),
+        &semantic_groups,
     )
     .await;
     if let Some(turn) = detection_turn {
@@ -2664,6 +2666,7 @@ pub async fn open_manual_incident(
         &service,
         None,
         None,
+        &semantic_groups,
     )
     .await?;
     let id = outcome.incident_id().to_string();
@@ -2843,6 +2846,7 @@ async fn correlate_external_event_with(
         &service_name,
         None, // external events carry no evaluated alert level
         None,
+        &semantic_groups,
     )
     .await?;
     if moved_out_since_join(org_id, &outcome, created, &subject.id).await {
@@ -5011,6 +5015,7 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
     incoming: &HashMap<String, String>,
     (alert_id, triggered_at): (&str, i64),
     candidates: Vec<infra::table::alert_incidents::CorrelationCandidate>,
+    places: &HashSet<&str>,
 ) -> Result<Option<infra::table::entity::alert_incidents::Model>, infra::errors::Error> {
     if candidates.is_empty() {
         return Ok(None);
@@ -5024,10 +5029,12 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
     let (own, others): (Vec<_>, Vec<_>) =
         candidates.into_iter().partition(|c| held.contains(&c.id));
     for candidate in own.into_iter().chain(others) {
-        if !candidate_can_join(&candidate.group_values, incoming) {
+        let member = held.contains(&candidate.id);
+        if !candidate_can_join(&candidate.group_values, incoming)
+            || (!member && crosses_service(&candidate.group_values, incoming, places))
+        {
             continue;
         }
-        let member = held.contains(&candidate.id);
         let empty = stored_dimensions_empty(&candidate.group_values);
         if !join_allowed(
             member,
@@ -5059,6 +5066,7 @@ async fn select_correlation_candidate<C: sea_orm::ConnectionTrait>(
         if incident.status != "resolved"
             && !incident.security_case
             && candidate_can_join(&incident.group_values, incoming)
+            && (member || !crosses_service(&incident.group_values, incoming, places))
             && join_allowed(member, empty, triggered_at, incident.first_alert_at, window)
         {
             return Ok(Some(incident));
@@ -5073,6 +5081,7 @@ async fn select_ops_incident<C: sea_orm::ConnectionTrait>(
     org_id: &str,
     incoming: &HashMap<String, String>,
     firing: (&str, i64),
+    semantic_groups: &[FieldAlias],
 ) -> Result<Option<infra::table::entity::alert_incidents::Model>, infra::errors::Error> {
     // Joining would re-key a case to ops dimensions, and its detection could no longer find it.
     let candidates = infra::table::alert_incidents::find_correlation_candidates_with(
@@ -5081,7 +5090,8 @@ async fn select_ops_incident<C: sea_orm::ConnectionTrait>(
         infra::table::alert_incidents::CaseFilter::NoCases,
     )
     .await?;
-    select_correlation_candidate(client, org_id, incoming, firing, candidates).await
+    let places = place_dimensions(semantic_groups);
+    select_correlation_candidate(client, org_id, incoming, firing, candidates, &places).await
 }
 
 /// What [announce_opened] says about an incident whose row was just written.
@@ -5522,6 +5532,8 @@ async fn correlate_finding(
         let known =
             infra::table::alert_incidents::incident_ids_for_alert(&f.org_id, &f.subject_id).await?;
         subject.incident_id = Some(finding_incident_id(f, &known));
+        let semantic_groups =
+            crate::db::system_settings::get_semantic_field_groups(&f.org_id).await;
         let Correlation { outcome, .. } = find_or_create_incident(
             &f.org_id,
             &f.dimensions,
@@ -5532,6 +5544,7 @@ async fn correlate_finding(
             UNKNOWN_SERVICE,
             None,
             None,
+            &semantic_groups,
         )
         .await?;
         return Ok(outcome);
@@ -5916,6 +5929,7 @@ async fn file_firing(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    semantic_groups: &[FieldAlias],
 ) -> Result<Correlation, anyhow::Error> {
     let correlation = {
         let _case_guard = match subject.siem_case_window {
@@ -5932,6 +5946,7 @@ async fn file_firing(
             service_name,
             eval_level,
             muted_by,
+            semantic_groups,
         )
         .await
     };
@@ -5962,6 +5977,7 @@ async fn file_firing(
             service_name,
             eval_level,
             muted_by,
+            semantic_groups,
         )
     })
     .await
@@ -5986,6 +6002,7 @@ async fn find_or_create_incident(
     service_name: &str,
     eval_level: Option<config::meta::alerts::level::AlertLevel>,
     muted_by: Option<&str>,
+    semantic_groups: &[FieldAlias],
 ) -> Result<Correlation, anyhow::Error> {
     use config::meta::alerts::incidents::KeyType;
     use infra::table::alert_incidents::FiringEvent;
@@ -6199,7 +6216,9 @@ async fn find_or_create_incident(
     if key_type != KeyType::AlertId && subject.siem_case_window.is_none() {
         let client = infra::db::get_orm_client_ro().await;
         let firing = (subject.id.as_str(), triggered_at);
-        if let Some(existing) = select_ops_incident(client, org_id, group_values, firing).await? {
+        if let Some(existing) =
+            select_ops_incident(client, org_id, group_values, firing, semantic_groups).await?
+        {
             return join_ops_incident(
                 org_id,
                 existing,
@@ -13163,9 +13182,16 @@ mod tests {
                 .await
                 .unwrap();
             let firing = ("a1", 1);
-            let found = select_correlation_candidate(&db, "default", &incoming, firing, candidates)
-                .await
-                .unwrap();
+            let found = select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                firing,
+                candidates,
+                &HashSet::new(),
+            )
+            .await
+            .unwrap();
             assert_eq!(
                 found.as_ref().map(|row| row.id.as_str()),
                 dimensions
@@ -13300,12 +13326,23 @@ mod tests {
                     entity_case: None,
                     detection: None,
                 };
-                find_or_create_incident(&org, dims, key_type, &subject, 2, "t", "s", None, None)
-                    .await
-                    .unwrap()
-                    .outcome
-                    .incident_id()
-                    .to_string()
+                find_or_create_incident(
+                    &org,
+                    dims,
+                    key_type,
+                    &subject,
+                    2,
+                    "t",
+                    "s",
+                    None,
+                    None,
+                    &[],
+                )
+                .await
+                .unwrap()
+                .outcome
+                .incident_id()
+                .to_string()
             } else {
                 let fired = serde_json::Map::from_iter([("_timestamp".to_string(), 2.into())]);
                 let rows = std::slice::from_ref(&fired);
@@ -13451,10 +13488,20 @@ mod tests {
                 detection: None,
             };
             let primary = KeyType::Primary;
-            let found =
-                find_or_create_incident(&org, &api, primary, &subject, at, "t", "s", None, None)
-                    .await
-                    .unwrap();
+            let found = find_or_create_incident(
+                &org,
+                &api,
+                primary,
+                &subject,
+                at,
+                "t",
+                "s",
+                None,
+                None,
+                &[],
+            )
+            .await
+            .unwrap();
             let joined = found.outcome.incident_id() == existing.id;
             assert_eq!(joined, joins, "{stored} {alert} newer: {newer}");
         }
@@ -13773,6 +13820,7 @@ mod tests {
             "api",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -13844,11 +13892,17 @@ mod tests {
                     .await
                     .unwrap();
             }
-            let found =
-                select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates)
-                    .await
-                    .unwrap()
-                    .unwrap();
+            let found = select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                candidates,
+                &HashSet::new(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(found.id, "older");
         }
     }
@@ -13872,10 +13926,17 @@ mod tests {
             ("ns".to_string(), "prod".to_string()),
             ("cluster".to_string(), "a".to_string()),
         ]);
-        let found = select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates)
-            .await
-            .unwrap()
-            .unwrap();
+        let found = select_correlation_candidate(
+            &db,
+            "default",
+            &incoming,
+            ("a1", 1),
+            candidates,
+            &HashSet::new(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(found.group_values, current);
     }
 
@@ -13889,16 +13950,31 @@ mod tests {
             first_alert_at: 1,
         }];
         assert!(matches!(
-            select_correlation_candidate(&db, "default", &incoming, ("a1", 1), candidates).await,
+            select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                candidates,
+                &HashSet::new()
+            )
+            .await,
             Err(infra::errors::Error::DbError(
                 infra::errors::DbError::SeaORMError(_)
             ))
         ));
         assert!(
-            select_correlation_candidate(&db, "default", &incoming, ("a1", 1), Vec::new())
-                .await
-                .unwrap()
-                .is_none()
+            select_correlation_candidate(
+                &db,
+                "default",
+                &incoming,
+                ("a1", 1),
+                Vec::new(),
+                &HashSet::new()
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
     }
 
@@ -13925,6 +14001,106 @@ mod tests {
                 "{row:?}"
             );
         }
+    }
+
+    fn dimensions(keys: &[&str]) -> serde_json::Value {
+        keys.iter()
+            .map(|k| (k.to_string(), serde_json::Value::from("x")))
+            .collect()
+    }
+
+    async fn select_for(
+        db: &sea_orm::DatabaseConnection,
+        incoming_keys: &[&str],
+        alert_id: &str,
+    ) -> Option<String> {
+        let incoming = serde_json::from_value(dimensions(incoming_keys)).unwrap();
+        let candidates = find_correlation_candidates_with(db, "default", CaseFilter::All)
+            .await
+            .unwrap();
+        let groups = crate::db::system_settings::get_default_semantic_field_groups();
+        let places = place_dimensions(&groups);
+        select_correlation_candidate(db, "default", &incoming, (alert_id, 1), candidates, &places)
+            .await
+            .unwrap()
+            .map(|row| row.id)
+    }
+
+    #[tokio::test]
+    async fn a_cluster_only_firing_from_a_new_alert_skips_the_service_incident() {
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
+        store_correlation_incident(&db, "service", 2, dimensions(&["service", "k8s-cluster"]))
+            .await;
+        assert_eq!(
+            select_for(&db, &["k8s-cluster"], "a1").await.as_deref(),
+            Some("cluster")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cluster_only_firing_from_a_new_alert_opens_its_own_without_a_cluster_incident() {
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "service", 1, dimensions(&["service", "k8s-cluster"]))
+            .await;
+        assert_eq!(select_for(&db, &["k8s-cluster"], "a1").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_member_alert_rejoins_its_cluster_incident_with_a_service_added() {
+        use infra::table::entity::alert_incident_alerts;
+        use sea_orm::ActiveModelTrait;
+
+        let db = correlation_db().await;
+        store_correlation_incident(&db, "cluster", 1, dimensions(&["k8s-cluster"])).await;
+        let link: alert_incident_alerts::ActiveModel = alert_incident_alerts::Model {
+            incident_id: "cluster".to_string(),
+            alert_id: "a1".to_string(),
+            alert_fired_at: 1,
+            alert_name: "a1".to_string(),
+            alert_kind: "internal".to_string(),
+            correlation_reason: None,
+            created_at: 1,
+            resolved_at: None,
+            labels: None,
+            severity: None,
+        }
+        .into();
+        link.reset_all().insert(&db).await.unwrap();
+        assert_eq!(
+            select_for(&db, &["service", "k8s-cluster"], "a1")
+                .await
+                .as_deref(),
+            Some("cluster")
+        );
+    }
+
+    #[tokio::test]
+    async fn correlation_selection_rechecks_a_service_added_after_the_candidate_list() {
+        use infra::table::entity::alert_incidents;
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let db = correlation_db().await;
+        let row =
+            store_correlation_incident(&db, "upgraded", 1, dimensions(&["k8s-cluster"])).await;
+        let candidates = find_correlation_candidates_with(&db, "default", CaseFilter::All)
+            .await
+            .unwrap();
+        let mut active: alert_incidents::ActiveModel = row.into();
+        active.group_values = Set(dimensions(&["service", "k8s-cluster"]));
+        active.update(&db).await.unwrap();
+        let incoming = serde_json::from_value(dimensions(&["k8s-cluster"])).unwrap();
+        let found = select_correlation_candidate(
+            &db,
+            "default",
+            &incoming,
+            ("a1", 1),
+            candidates,
+            &place_dimensions(&crate::db::system_settings::get_default_semantic_field_groups()),
+        )
+        .await
+        .unwrap();
+        assert!(found.is_none());
     }
 
     #[test]
@@ -15322,6 +15498,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15373,6 +15550,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15404,6 +15582,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -15472,6 +15651,7 @@ mod tests {
             "",
             None,
             None,
+            &[],
         )
         .await
         .unwrap();
@@ -16550,6 +16730,7 @@ mod tests {
                 "",
                 None,
                 None,
+                &[],
             );
             let filed = filed.await.unwrap();
             assert_eq!(filed.outcome.incident_id(), whole, "reopen {reopen}");

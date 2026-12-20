@@ -218,6 +218,8 @@ async fn process_agent_signals_stream(
     // rationale as `has_agent_id`.
     let has_agent_env = has_field("gen_ai_agent_env");
     let has_agent_version = has_field("gen_ai_agent_version");
+    // Every signal attributes to the main agent the registry lists; older streams lack the column.
+    let has_root_agent = has_field(config::meta::traces::GEN_AI_ROOT_AGENT_NAME_COLUMN);
 
     // Q0 only picks the R1/R2 form and gates R2, so a stream where neither can run skips it
     let plan = if has_failure_cols || has_tool {
@@ -244,6 +246,7 @@ async fn process_agent_signals_stream(
             has_agent_env,
             has_agent_version,
             join,
+            has_root_agent,
         );
         match run_graph_search(org_id, sql, start_time, end_time).await {
             Ok(hits) => records.extend(map_failure_hits(org_id, stream_name, ts, &hits)),
@@ -261,6 +264,7 @@ async fn process_agent_signals_stream(
             has_agent_env,
             has_agent_version,
             join,
+            has_root_agent,
         );
         match run_graph_search(org_id, sql, start_time, end_time).await {
             Ok(hits) => records.extend(map_loop_hits(org_id, stream_name, ts, &hits)),
@@ -276,6 +280,7 @@ async fn process_agent_signals_stream(
             has_agent_id,
             has_agent_env,
             has_agent_version,
+            has_root_agent,
         );
         match run_graph_search(org_id, sql, start_time, end_time).await {
             Ok(hits) => records.extend(map_cost_hits(org_id, stream_name, ts, &hits)),

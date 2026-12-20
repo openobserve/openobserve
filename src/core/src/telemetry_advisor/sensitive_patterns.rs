@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn test_sensitive_patterns_parse_with_unique_names() {
         let patterns = sensitive_patterns();
-        assert_eq!(patterns.len(), 93);
+        assert_eq!(patterns.len(), 94);
         assert!(
             patterns
                 .iter()
@@ -55,6 +55,22 @@ mod tests {
         assert_eq!(names.len(), patterns.len());
         assert!(names.contains("Email Address"));
         assert!(names.contains("Amazon Web Services Access Key"));
+    }
+
+    #[test]
+    fn test_nano_address_pattern() {
+        let p = sensitive_patterns()
+            .iter()
+            .find(|p| p.name == "Nano (XNO) Wallet Address")
+            .expect("the Nano pattern is in the list");
+        let re = regex::Regex::new(&p.regex).unwrap();
+        let addr = "nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3";
+        assert!(re.is_match(&format!("payout to {addr} sent")));
+        assert!(re.is_match(&format!("xrb_{}", &addr[5..])));
+        // one character short, a letter outside the alphabet, and a bad first character
+        assert!(!re.is_match(&addr[..addr.len() - 1]));
+        assert!(!re.is_match(&format!("{}l", &addr[..addr.len() - 1])));
+        assert!(!re.is_match(&format!("nano_2{}", &addr[6..])));
     }
 
     #[test]

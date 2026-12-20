@@ -834,11 +834,41 @@ describe("drop-off builders (G5, AC-16, AC-17, AC-59)", () => {
     expect(cohortSessionsSql(s, id, users, 0, sampled)).not.toContain("md5");
   });
 
-  it("Q19 probes one session and gates usr_email on the schema", () => {
-    expect(sessionEventsProbeSql("a'b", { usr_email: true, source: true })).toBe(
-      `SELECT MIN(date) AS start_time, MAX(date) AS end_time, MAX(usr_email) AS user_email, MIN(source) AS source FROM "_rumdata" WHERE session_id = 'a''b' LIMIT 1`,
-    );
-    expect(sessionEventsProbeSql("x", {})).toContain("CAST(NULL AS VARCHAR) AS user_email");
+  it("Q19 probes one escaped session and projects only available identity columns", () => {
+    const sql = sessionEventsProbeSql("a'b", { usr_name: true, usr_id: true, source: true });
+    expect(sql).toContain("MIN(date) AS start_time, MAX(date) AS end_time");
+    expect(sql).toContain("CAST(usr_name AS VARCHAR)");
+    expect(sql).toContain("CAST(usr_id AS VARCHAR)");
+    expect(sql).toContain("CAST(NULL AS VARCHAR) AS user_email");
+    expect(sql).not.toContain("usr_email");
+    expect(sql).toContain("MIN(NULLIF(source, '')) AS source");
+    for (const column of ["browser", "os", "ip", "city", "country"]) {
+      expect(sql).toContain(`CAST(NULL AS VARCHAR) AS ${column}`);
+    }
+    expect(sql).toContain(`FROM "_rumdata" WHERE session_id = 'a''b' LIMIT 1`);
+  });
+
+  it("Q19 keeps the email when the stream has no name or ID columns", () => {
+    const sql = sessionEventsProbeSql("x", { usr_email: true });
+    expect(sql).toContain("CAST(usr_email AS VARCHAR)");
+    expect(sql).not.toMatch(/usr_name|usr_id/);
+    expect(sql).toContain("CAST(NULL AS VARCHAR) AS source");
+    expect(sql).toContain("CAST(NULL AS VARCHAR) AS user_name, CAST(NULL AS VARCHAR) AS user_id");
+  });
+
+  it("Q19 reads the session's browser, OS, IP and location from _rumdata when it has them", () => {
+    const sql = sessionEventsProbeSql("x", {
+      user_agent_user_agent_family: true,
+      user_agent_os_family: true,
+      ip: true,
+      geo_info_city: true,
+      geo_info_country: true,
+    });
+    expect(sql).toContain("MIN(NULLIF(user_agent_user_agent_family, '')) AS browser");
+    expect(sql).toContain("MIN(NULLIF(user_agent_os_family, '')) AS os");
+    expect(sql).toContain("MIN(NULLIF(ip, '')) AS ip");
+    expect(sql).toContain("MIN(NULLIF(geo_info_city, '')) AS city");
+    expect(sql).toContain("MIN(NULLIF(geo_info_country, '')) AS country");
   });
 });
 

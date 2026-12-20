@@ -3754,11 +3754,8 @@ fn columns_present(hits: &[serde_json::Value]) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Write anomaly events to the _anomalies stream.
-///
-/// Goes through internal gRPC ingestion so this works from any node role (including
-/// scheduler nodes, which are not ingesters) and never depends on a user login: root
-/// Basic auth is refused wherever native login is disabled, as on cloud.
+/// Write anomaly events to the _anomalies stream through internal gRPC ingestion, so it works
+/// from any node role (scheduler nodes are not ingesters) without a user credential.
 #[cfg(feature = "enterprise")]
 pub async fn write_anomalies_to_stream(
     org_id: &str,

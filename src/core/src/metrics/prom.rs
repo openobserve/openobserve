@@ -230,9 +230,13 @@ pub async fn remote_write(
             json::to_string(&metadata).unwrap(),
         );
         log::info!("Metadata for stream {org_id}/metrics/{metric_name} needs to be updated");
-        if let Err(e) =
-            db::schema::update_setting(org_id, &metric_name, StreamType::Metrics, extra_metadata)
-                .await
+        if let Err(e) = ::schema::update_stream_metadata(
+            org_id,
+            &metric_name,
+            StreamType::Metrics,
+            extra_metadata,
+        )
+        .await
         {
             log::error!("Error updating metadata for stream: {org_id}/{metric_name}, err: {e}");
         }
@@ -2612,46 +2616,32 @@ mod tests {
         .await
         .unwrap();
 
-        let bounded =
-            infra::file_list::stream_key_violation(org_id, StreamType::Metrics, &long_name)
-                .is_some();
         // stale markers, float or histogram, count as written; a histogram missing buckets does not
-        let expected_written = if bounded {
-            WrittenCounts {
-                samples: 2,
-                histograms: 1,
-                exemplars: 0,
-            }
-        } else {
-            WrittenCounts {
-                samples: 3,
-                histograms: 3,
-                exemplars: 2,
-            }
+        let expected_written = WrittenCounts {
+            samples: 2,
+            histograms: 1,
+            exemplars: 0,
         };
         assert_eq!(outcome.written, expected_written);
-        match outcome.rejected {
-            Some(reason) => assert!(
-                bounded
-                    && reason.starts_with(
-                        "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
-                    ),
-                "{reason}"
+        let reason = outcome.rejected.unwrap();
+        assert!(
+            reason.starts_with(
+                "not written (samples: 1, histograms: 2, exemplars: 2): Stream name too long"
             ),
-            None => assert!(!bounded),
-        }
+            "{reason}"
+        );
         let labels = [WRITE_ENDPOINT, "400", org_id, "metrics", "", ""];
         let rejected_requests = config::metrics::HTTP_INCOMING_REQUESTS
             .with_label_values(&labels)
             .get();
-        assert_eq!(rejected_requests > 0, bounded);
+        assert!(rejected_requests > 0);
         let expected = [
             ("test_prom_key_len_ok".to_string(), true),
             (format!("{histogram_name}_sum"), true),
-            (long_name, !bounded),
-            (format!("{histogram_name}_count"), !bounded),
-            (format!("{histogram_name}_bucket"), !bounded),
-            (exemplars_stream_name(&histogram_name), !bounded),
+            (long_name, false),
+            (format!("{histogram_name}_count"), false),
+            (format!("{histogram_name}_bucket"), false),
+            (exemplars_stream_name(&histogram_name), false),
         ];
         for (name, created) in expected {
             let exists = infra::schema::exists(org_id, StreamType::Metrics, &name).await;

@@ -287,7 +287,7 @@ fn audit_raw_read(
         return;
     };
     for msg in raw_read_audits(trace_id, org_id, user_id, raw, sql) {
-        tokio::spawn(audit::audit(msg));
+        config::meta::audit::audit_ctx::spawn(audit::audit(msg));
     }
 }
 
