@@ -246,7 +246,7 @@
       "excludeFailed": "{name} Güvenlik'ten kaldırılamadı",
       "hunt": {
         "title": "Tüm güvenlik kaynaklarında aynı anda ara",
-        "hint": "Bir IP adresi, kullanıcı veya ana makine yazın. Her kaynak kendi sütunlarıyla aranır ve her satır hangi kaynaktan geldiğini gösterir.",
+        "hint": "Bir IP adresi veya ağı, bir kullanıcı ya da bir ana bilgisayar yazın. Bir IP, kaynak, hedef ve ileti veya yol metni olarak eşleştirilir. Her satır hangi kaynaktan geldiğini belirtir.",
         "noMatches": "Bu aralıkta eşleşme yok",
         "noMatchesHint": "Zaman aralığını genişletin veya tek bir tür yerine herhangi bir alanda arayın.",
         "noFields": "Alanlar kaynağa göre değişir. Alanlarına göz atmak için tek bir kaynak seçin.",
@@ -263,7 +263,7 @@
         "placeholder": {
           "any": "IP adresi, kullanıcı, ana makine veya metin",
           "user": "dave, ACME\\dave veya dave{'@'}acme.io",
-          "ip": "185.220.101.47",
+          "ip": "185.220.101.47 veya 185.220.101.0/24",
           "host": "Ana makine adı"
         },
         "column": {
@@ -271,10 +271,12 @@
           "source": "Kaynak",
           "user": "Kullanıcı",
           "ip": "Kaynak IP",
+          "dstIp": "Hedef IP",
           "host": "Ana makine",
           "action": "Eylem",
           "outcome": "Sonuç",
-          "message": "Mesaj"
+          "message": "Mesaj",
+          "url": "URL veya yol"
         }
       }
     },
@@ -747,7 +749,8 @@
         "showingAll": "Diğer varlıklarla ilgili {n} satır dahil tüm satırlar gösteriliyor | Diğer varlıklarla ilgili {n} satır dahil tüm satırlar gösteriliyor",
         "showAll": "Tüm satırları göster",
         "onlyEntity": "Yalnızca bu vakanın varlıkları",
-        "noneForEntity": "Bu tetiklemedeki hiçbir satır bu vakanın varlıklarını belirtmiyor"
+        "noneForEntity": "Bu tetiklemedeki hiçbir satır bu vakanın varlıklarını belirtmiyor",
+        "noneInCase": "Bu vakanın zaman aralığında olay yok"
       },
       "entityCount": {
         "ip": "{n} kaynak IP | {n} kaynak IP",
@@ -1773,7 +1776,9 @@
         "done": "{indicator} kaldırıldı | {indicator} içeren {n} satır kaldırıldı",
         "failed": "Gösterge kaldırılamadı",
         "tooLarge": "{table} {n} satır içeriyor; bu, bu sayfanın okuyabileceğinden daha fazla olduğundan güvenli şekilde yeniden yazılamaz. Zenginleştirme Tabloları sayfasında düzenleyin.",
+        "unverified": "{table} tamamen okunamadı, bu nedenle güvenli bir şekilde yeniden yazılamıyor. Tekrar deneyin veya Zenginleştirme Tabloları sayfasında düzenleyin.",
         "feedHint": "Bu liste bir beslemeden yenilenir; göstergeyi besleme tarafında kaldırın.",
+        "feedUnknown": "Bu listenin bir URL'den beslenip beslenmediği denetlenemedi. Göstergeleri kaldırmak için sayfayı yeniden yükleyin.",
         "notFound": "{indicator} artık {table} içinde değil; daha önce kaldırılmış olabilir."
       },
       "form": {
@@ -1812,6 +1817,7 @@
         "defaultSeverity": "Önem derecesi bulunmayan satırlar için kullanılacak önem derecesi",
         "append": "Listeyi değiştirmek yerine listeye ekle",
         "noIndicatorColumn": "Dosyada gösterge sütunu yok",
+        "notVerified": "{table} tamamen denetlenemedi, bu nedenle henüz ona hiçbir şey eklenemiyor. Sayfayı yeniden yükleyip tekrar deneyin.",
         "noValidRows": "Dosyadaki hiçbir satır tanınan bir gösterge değil",
         "feedTitle": "Bir beslemeye abone ol",
         "feedSubtitle": "Sunucu CSV'yi arka planda çeker ve listeyi onunla senkronize tutar.",
@@ -1833,6 +1839,8 @@
       },
       "importCsv": "CSV içe aktar",
       "unreadTables": "{lists} okunamadı; göstergeleri gösterilmez veya taranmaz. | {lists} okunamadı; göstergeleri gösterilmez veya taranmaz.",
+      "listsNotLoaded": "Listeler yüklenmedi, bu nedenle henüz hiçbir şey eklenemez veya içe aktarılamaz. Sayfayı yeniden yükleyip tekrar deneyin.",
+      "incompleteTables": "{lists} yalnızca kısmen okundu; göstergelerinden bazıları burada ve taramada eksik olabilir. | {lists} yalnızca kısmen okundu; göstergelerinden bazıları burada ve taramada eksik olabilir.",
       "noIndicatorColumn": "{lists} içinde gösterge sütunu yok, bu nedenle satırlarının hiçbiri kullanılmaz. | {lists} içinde gösterge sütunu yok, bu nedenle satırlarının hiçbiri kullanılmaz.",
       "skippedRows": "Gösterge olarak tanınamayan satırlar atlandı: {detail}.",
       "unreadStreams": "{streams} şeması okunamadı, bu nedenle aranmadı. | {streams} şemaları okunamadı, bu nedenle aranmadı.",
