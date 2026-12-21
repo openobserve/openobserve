@@ -3436,6 +3436,61 @@ describe("IncidentDetailDrawer.vue", () => {
       expect(wrapper.find(COMPOSER).exists()).toBe(false);
       replace.mockRestore();
     });
+
+    describe("while AI analysis is off", () => {
+      beforeEach(() => {
+        store.state.zoConfig.incidents_rca_enabled = false;
+      });
+
+      it("keeps Analysis for AutoResolve, and ?autoresolve=new opens its new-run box once", async () => {
+        const replace = vi.spyOn(router, "replace").mockResolvedValue(undefined);
+        await openIncident(true, { autoresolve: "new", page: "3" });
+
+        expect(wrapper.vm.shownTabs).toContain("incidentAnalysis");
+        expect(wrapper.vm.shownTabs).not.toContain("report");
+        expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+        expect(wrapper.find(COMPOSER).exists()).toBe(true);
+        expect(replace.mock.calls[0]).toEqual([{ query: { page: "3" } }]);
+        expect(replace.mock.calls.every(([to]) => !("autoresolve" in (to as any).query))).toBe(
+          true,
+        );
+
+        wrapper.vm.activeTab = "overview";
+        await flushPromises();
+        wrapper.vm.activeTab = "incidentAnalysis";
+        await flushPromises();
+        expect(wrapper.find(COMPOSER).exists()).toBe(false);
+        replace.mockRestore();
+      });
+
+      it("Triage opens the Analysis tab on the new-run box", async () => {
+        await openIncident();
+        wrapper.vm.activeTab = "overview";
+        await flushPromises();
+
+        await wrapper.find(BUTTON).trigger("click");
+        await flushPromises();
+        await flushPromises();
+
+        expect(wrapper.vm.activeTab).toBe("incidentAnalysis");
+        expect(wrapper.vm.shownTabs).toContain("incidentAnalysis");
+        expect(wrapper.find(COMPOSER).exists()).toBe(true);
+      });
+
+      it("hides Analysis when AutoResolve is off too", async () => {
+        await openIncident(false);
+
+        expect(wrapper.vm.shownTabs).not.toContain("incidentAnalysis");
+        expect(wrapper.vm.shownTabs).not.toContain("report");
+      });
+    });
+
+    it("keeps Analysis and Report while AI analysis is on, with AutoResolve off", async () => {
+      await openIncident(false);
+
+      expect(wrapper.vm.shownTabs).toContain("incidentAnalysis");
+      expect(wrapper.vm.shownTabs).toContain("report");
+    });
   });
 
   describe("polling keeps what the page already shows", () => {

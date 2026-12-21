@@ -1964,13 +1964,17 @@ export default defineComponent({
     const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLock("traces");
     // The Service map reads the service graph, which is licensed with Traces.
     const serviceMapShown = computed(() => mapBuilt && !tracesLocked.value);
-    // Analysis and Report have nothing to show while AI analysis is off for the deployment.
+    // Report has nothing to show while AI analysis is off; Analysis still hosts AutoResolve.
     const rcaEnabled = computed(() => store.state.zoConfig?.incidents_rca_enabled === true);
+    const autoResolveEnabled = computed(
+      () => config.isEnterprise == "true" && store.state.zoConfig?.autoresolve_enabled === true,
+    );
     const shownTabs = computed<IncidentTab[]>(() => {
       const tabs = tabOrder.value.filter(
         (tab) =>
           (serviceMapShown.value || tab !== "serviceGraph") &&
-          (rcaEnabled.value || (tab !== "incidentAnalysis" && tab !== "report")),
+          (tab !== "incidentAnalysis" || rcaEnabled.value || autoResolveEnabled.value) &&
+          (tab !== "report" || rcaEnabled.value),
       );
       return isFinding.value
         ? tabs.filter(
@@ -2132,11 +2136,7 @@ export default defineComponent({
       Object.assign(
         autoresolveIncidentQuery(incidentOrgId.value, incidentDetails.value?.id ?? ""),
         {
-          enabled:
-            config.isEnterprise == "true" &&
-            store.state.zoConfig?.autoresolve_enabled === true &&
-            !!incidentOrgId.value &&
-            !!incidentDetails.value?.id,
+          enabled: autoResolveEnabled.value && !!incidentOrgId.value && !!incidentDetails.value?.id,
         },
       ),
     );
