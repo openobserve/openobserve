@@ -12506,6 +12506,12 @@
       "deleteWarning": "此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。 | 此告警会启动 {count} 个 AutoResolve：{names}。AutoResolve 仍会保存，并保留其其他告警。此后此告警不会再启动它。",
       "cloneNote": "AutoResolve 不会被复制。克隆项初始不包含任何 AutoResolve。保存后再附加一个。",
       "saveFirst": "在目标中选择一个 AutoResolve。保存告警后，您可以在此处编辑或更换它。",
+      "triage": "使用 AutoResolve 分诊",
+      "triageGoal": "找出告警 \"{name}\" 触发的原因并修复根因。",
+      "runs": {
+        "title": "此告警的运行记录",
+        "empty": "此告警尚无运行记录。"
+      },
       "destinations": {
         "count": "{count} 个 AutoResolve | {count} 个 AutoResolve",
         "attachedAgain": "其他人再次将 {name} 关联到此告警，因此保留了它",
@@ -12514,6 +12520,7 @@
       },
       "drawer": {
         "title": "{alert} 的 AutoResolve",
+        "triageTitle": "使用 AutoResolve 分诊 {alert}",
         "subtitle": "此处的更改会立即保存",
         "forAlert": "针对 {alert}",
         "swapTitle": "替换 {name}",
@@ -38008,6 +38015,8 @@
       "deleteMessage": "其触发器将停止，且无法再运行。历史运行记录会保留。",
       "deleted": "AutoResolve 已删除",
       "deleteFailed": "未能删除该 AutoResolve。请重试。",
+      "deleteNeedsMcps": "要删除此内容，您需要具备通过 {mcps} 进行更改的权限。",
+      "deleteNeedsAlerts": "要删除此内容，您需要具备更新其来源的每个告警的权限。",
       "runFailed": "AutoResolve 无法启动。请重试。",
       "saveFailed": "未能保存该 AutoResolve。请重试。",
       "notFoundHint": "它可能已被删除。",
@@ -38192,7 +38201,11 @@
       "startsOnHidden": "从您无法查看的告警启动",
       "run": "运行",
       "runLocked": "{run} 是该事件的当前运行。结束后可开始新运行。",
-      "empty": "此事件尚未运行过 AutoResolve，其告警也没有保存任何 AutoResolve。"
+      "empty": "此事件尚未运行过 AutoResolve，其告警也没有保存任何 AutoResolve。",
+      "triage": "使用 AutoResolve 分诊",
+      "viewRun": "查看 AutoResolve 运行记录",
+      "fromAnalysis": "此运行基于该事件的分析启动。",
+      "noAnalysis": "尚无已完成的分析。此运行将自行调查。"
     },
     "response": {
       "case": {

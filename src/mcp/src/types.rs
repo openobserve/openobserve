@@ -15,6 +15,7 @@
 
 use std::{fmt, str::FromStr};
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
@@ -50,7 +51,6 @@ pub fn decode_mcp_header_value(value: &str) -> Option<String> {
     else {
         return Some(value.to_string());
     };
-    use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(inner)
         .ok()?;

@@ -293,7 +293,9 @@ const attachedLine = computed<I18nText | null>(() => {
 
 const setEnabled = useMutation(() => setAutoResolveSavedTriggerEnabledMutation(orgId.value));
 const remove = useMutation(() => removeAutoResolveSavedTriggerMutation(orgId.value));
-const runNow = useMutation(() => runAutoResolveSavedMutation(orgId.value));
+const runNow = useMutation(() =>
+  runAutoResolveSavedMutation(orgId.value, { alert_id: props.alert.id }),
+);
 const busy = computed(
   () => setEnabled.isPending.value || remove.isPending.value || runNow.isPending.value,
 );
@@ -340,7 +342,7 @@ const onRunNow = () => {
   refusal.value = null;
   runNow.mutate(props.saved.id, {
     onSuccess: ({ run_id }) => {
-      productAnalytics.track("autoresolve_run_started", { source: "alert" });
+      productAnalytics.track("autoresolve_run_started", { source: "alert_saved" });
       openRun(run_id);
     },
     onError: (err: unknown) => {

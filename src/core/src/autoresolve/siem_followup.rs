@@ -649,7 +649,7 @@ async fn start(
     let case_id = inbox.case_id.as_str();
     let taken = &pending[..pending.len().min(RUN_ENTITIES)];
     let fired_at_us = slot.fired_at_us.unwrap_or(inbox.newest_join_us);
-    let mut context = alert_context(slot.alert, fired_at_us);
+    let mut context = alert_context(slot.alert, Some(fired_at_us));
     context["incident_id"] = case_id.into();
     context["candidate_entities"] = candidates(taken).into();
     context["candidate_entities_pending"] = (pending.len() - taken.len()).into();
@@ -1462,7 +1462,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(sweep_org_with(&f, ORG, BATCH, T0 + 100).await, 0, "paused");
-        autoresolve_triggers::resume_with(&w.db, ORG, "l1", None, T0)
+        autoresolve_triggers::resume_with(&w.db, ORG, "l1", "rita@example.com", T0)
             .await
             .unwrap();
         *w.alerts.0.lock().unwrap() = true;

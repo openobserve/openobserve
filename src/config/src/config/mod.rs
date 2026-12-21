@@ -222,7 +222,8 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 206: add push_relay_registration.relay_min_protocol, set while the relay refuses our revision.
 // 207: drop the Workflows tables, alert workflows columns, folders, trigger secrets and keys.
 // 208: secret store integration: synthetics_probe_tokens.location_id and secret_ref_validations.
-pub const DB_SCHEMA_VERSION: u64 = 208;
+// 209: index autoresolve_runs by incident, for the runs an incident lists.
+pub const DB_SCHEMA_VERSION: u64 = 209;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

@@ -41,7 +41,7 @@ pub struct NewCorrection {
     pub created_by: String,
     pub created_at_us: i64,
     pub active: bool,
-    /// The alert that started the run it is made on; `None` on a run a person started.
+    /// The alert of the run it is made on; `None` on a run on no alert.
     pub alert_id: Option<String>,
 }
 
@@ -82,8 +82,8 @@ pub async fn active_for_autoresolve_with<C: ConnectionTrait>(
         .await?)
 }
 
-/// The saved AutoResolve's active corrections made on runs `alert_id` started, newest first;
-/// `None` reads the ones made on runs a person started.
+/// The saved AutoResolve's active corrections made on runs on `alert_id`, newest first;
+/// `None` reads the ones made on runs on no alert.
 pub async fn active_for_alert(
     org: &str,
     autoresolve_id: &str,

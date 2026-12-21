@@ -16,12 +16,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <ODropdownItem
-    v-if="menu"
-    class="md:hidden"
+    v-if="menu || triage"
+    :class="triage ? undefined : 'md:hidden'"
     :disabled="!!reason"
     :focusable-unavailable="!!reason"
     :description="reason"
-    :data-test="`alert-list-${name}-autoresolve-menu`"
+    :data-test="`alert-list-${name}-autoresolve-${triage ? 'triage' : 'menu'}`"
     @select="emit('open')"
   >
     <template #icon-left>
@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm"
       />
     </template>
-    {{ t("alerts.autoresolve.label") }}
+    {{ triage ? t("alerts.autoresolve.triage") : t("alerts.autoresolve.label") }}
   </ODropdownItem>
   <!-- A disabled button takes no pointer events, so the reason hangs off the wrapper. -->
   <span v-else class="inline-flex max-md:hidden">
@@ -64,12 +64,14 @@ const props = withDefaults(
     name: string;
     /** The row's item of the ⋮ menu on a narrow screen, in place of the icon button. */
     menu?: boolean;
+    /** The ⋮ menu's item that starts one run on the alert now, shown at every width. */
+    triage?: boolean;
     /** Why the row's Edit is locked; the same lock holds here. */
     lockedReason?: I18nText;
     /** A real-time, anomaly or composite row, which cannot start an AutoResolve. */
     unsupported?: boolean;
   }>(),
-  { menu: false, lockedReason: undefined, unsupported: false },
+  { menu: false, triage: false, lockedReason: undefined, unsupported: false },
 );
 
 const emit = defineEmits<{ open: [] }>();
