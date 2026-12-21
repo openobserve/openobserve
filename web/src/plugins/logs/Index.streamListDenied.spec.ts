@@ -97,6 +97,11 @@ describe("Logs Index: a role that cannot list log streams", { timeout: 30000 }, 
     expect(wrapper.find('[data-test="first-data-stub"]').exists()).toBe(false);
   });
 
+  it("names the stream list request of the open stream type in the denial", () => {
+    const [denial] = wrapper.vm.streamListDenials;
+    expect(denial.requests[0]).toMatch(/^GET \/api\/[^/]+\/streams\?type=logs$/);
+  });
+
   it("still shows the empty-org onboarding when the list is readable and empty", async () => {
     await settle(wrapper, { streams: [], denied: false });
 

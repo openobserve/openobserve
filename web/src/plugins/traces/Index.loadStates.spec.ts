@@ -317,6 +317,9 @@ describe("Traces page load states", () => {
       expect(lock().text()).toContain("missing the List permission on Streams");
       expect(wrapper.find('[data-test="first-data-panel"]').exists()).toBe(false);
       expect(mockToast).not.toHaveBeenCalled();
+      expect((wrapper.vm as any).streamListDenials[0].requests[0]).toMatch(
+        /^GET \/api\/[^/]+\/streams\?type=traces$/,
+      );
     });
 
     it("keeps the error toast for a failure that is not a refusal", async () => {

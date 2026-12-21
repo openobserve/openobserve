@@ -761,6 +761,17 @@ describe("SyntheticMonitoring", () => {
       expect(gated[0].props("forbidden")).toBe(true);
     });
 
+    it("keeps New check enabled when only one folder's checks are refused", async () => {
+      mockServiceList.mockRejectedValue({ response: { status: 403, data: {} } });
+      wrapper = mountPage(withFolderList);
+      await flushPromises();
+      const table = wrapper.findComponent('[data-test="synthetic-monitoring-monitors-table"]');
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(table.props("forbidden")).toBe(true);
+      expect(gated.length).toBe(1);
+      expect(gated[0].props("forbidden")).toBe(false);
+    });
+
     it("flags the private locations list as license-denied on a 40001 403", async () => {
       mockRoute.query.section = "private";
       mockServiceGetLocations.mockRejectedValueOnce({

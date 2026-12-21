@@ -501,13 +501,25 @@ describe("Dashboards.vue", () => {
       expect(gated()[0].props("resource")).toBe("dashboards");
     });
 
-    it("gates New dashboard and Import once the role cannot read the list", async () => {
+    it("gates New dashboard and Import once the folder list is refused", async () => {
+      vi.mocked(commons.getFoldersList).mockRejectedValueOnce(
+        Object.assign(new Error("Request failed with status code 403"), {
+          response: { status: 403 },
+        }),
+      );
+      await mountWithActions();
+
+      expect(gated()).toHaveLength(2);
+      gated().forEach((button: any) => expect(button.props("forbidden")).toBe(true));
+    });
+
+    it("keeps New dashboard and Import enabled when only one folder is refused", async () => {
       await mountWithActions();
       wrapper.vm.forbidden = true;
       await flushPromises();
 
-      expect(gated()).toHaveLength(2);
-      gated().forEach((button: any) => expect(button.props("forbidden")).toBe(true));
+      expect(gated()).toHaveLength(1);
+      expect(gated()[0].props("forbidden")).toBe(false);
     });
   });
 

@@ -777,7 +777,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OAccessLock from "@/components/access/OAccessLock.vue";
-import { viewDenial } from "@/composables/useAccessStore";
+import { streamListDenial } from "@/composables/useAccessStore";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CommonFlameGraph from "@/components/common/FlameGraphView.vue";
@@ -1009,9 +1009,7 @@ const queryCancelled = ref(false);
 const runOptionsOpen = ref(false);
 const errorMessage = ref("");
 const streamListDenied = ref(false);
-const streamListDenials = computed(() => [
-  viewDenial("streams", "list", [`GET /api/${orgIdentifier.value}/streams`]),
-]);
+const streamListDenials = computed(() => [streamListDenial(orgIdentifier.value ?? "", "profiles")]);
 // False until the stream list answers, so "no streams" does not flash while it loads.
 const streamsLoaded = ref(false);
 // True while initPage loads streams, meta and the first query, so no empty state flashes in between.

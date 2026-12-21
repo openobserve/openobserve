@@ -244,8 +244,6 @@ export default defineComponent({
     const forbidden = computed(() => {
       if (notEnabled.value) return false;
       const e: any = cipherKeysList.error.value;
-      // The server sends the switched-off 403 in the same body shape as a permission refusal; only its text differs.
-      if (/not enabled/i.test(e?.response?.data?.message ?? "")) return false;
       return forbiddenState(e) || e?.status === 403;
     });
     const viewState = useListViewState("cipher-keys", {

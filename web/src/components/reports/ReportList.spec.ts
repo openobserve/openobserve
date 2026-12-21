@@ -20,6 +20,7 @@ import * as vueRouter from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import reports from "@/services/reports";
+import { getFoldersListByType } from "@/utils/commons";
 import { queryClient } from "@/composables/query/queryClient";
 import ReportList from "./ReportList.vue";
 import { reportDraftId } from "./reportDraft";
@@ -929,13 +930,22 @@ describe("ReportList create access", () => {
     vi.clearAllMocks();
   });
 
-  it("gates the add button when the list read is refused", async () => {
-    vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status: 403 } });
+  it("gates the add button when the folder list is refused", async () => {
+    vi.mocked(getFoldersListByType).mockRejectedValueOnce({ response: { status: 403 } });
     wrapper = mountComponent().wrapper;
     await flushPromises();
     const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
     expect(gated.length).toBeGreaterThanOrEqual(1);
     gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+  });
+
+  it("leaves the add button enabled when only one folder's reports are refused", async () => {
+    vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status: 403 } });
+    wrapper = mountComponent().wrapper;
+    await flushPromises();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
   });
 
   it("leaves it enabled when the list loads", async () => {

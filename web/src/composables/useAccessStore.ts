@@ -1097,6 +1097,11 @@ export function viewDenial(
   return { resource, permission, requests };
 }
 
+/** The refused stream list of one stream type, naming the request the explorers really send. */
+export function streamListDenial(org: string, streamType: string): AccessDenial {
+  return viewDenial("streams", "list", [`GET /api/${org}/streams?type=${streamType}`]);
+}
+
 /** `METHOD path` of each failed HTTP request among `errors`, as Copy details lists them. */
 export function failedRequests(...errors: unknown[]): string[] {
   return errors.flatMap((err) => {

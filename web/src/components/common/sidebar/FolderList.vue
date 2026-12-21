@@ -218,6 +218,7 @@ import { PUBLIC_LINKS_FOLDER_ID, isPseudoFolder } from "@/utils/dashboard/pseudo
 import BetaBadge from "@/components/common/BetaBadge.vue";
 import { useFolderIcons } from "@/composables/useFolderIcons";
 import { selectSyntheticsFolder } from "@/utils/synthetics/selectFolder";
+import { forbiddenState } from "@/utils/featureGate";
 import { useReo } from "@/services/reodotdev_analytics";
 
 export default defineComponent({
@@ -265,7 +266,7 @@ export default defineComponent({
       default: false,
     },
   },
-  emits: ["update:folders", "update:activeFolderId", "folders-loaded"],
+  emits: ["update:folders", "update:activeFolderId", "folders-loaded", "folders-refused"],
   setup(props, { emit }) {
     const store = useStore();
     const { t } = useI18nTyped();
@@ -327,7 +328,7 @@ export default defineComponent({
       // A folder-list 403 must not strand the folder selection below.
       await getFoldersListByType(store, props.type)
         .then(() => emit("folders-loaded"))
-        .catch(() => null);
+        .catch((error) => emit("folders-refused", forbiddenState(error)));
       const urlFolder = router.currentRoute.value.query.folder as string | undefined;
       if (urlFolder) {
         activeFolderId.value = fallbackFolder(urlFolder);

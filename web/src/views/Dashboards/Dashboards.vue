@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         variant="primary"
         size="sm"
         resource="dashboards"
-        :forbidden="forbidden"
+        :forbidden="listForbidden"
         data-test="dashboard-new"
         @click="addDashboard"
       >
@@ -57,7 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTooltip v-if="homeDashboard" side="bottom" :content="t('dashboard.openHomeDashboard')" />
       <!-- import dashboard button with dropdown -->
       <AccessGatedButton
-        v-if="forbidden === true"
+        v-if="listForbidden === true"
         variant="outline"
         size="sm"
         resource="dashboards"
@@ -1073,8 +1073,9 @@ export default defineComponent({
       // Awaited so the landing decision settles after FolderList's async init emission.
       try {
         await getFoldersList(store);
-      } catch {
+      } catch (error) {
         // The empty rail stands in; the access boundary reports a 403.
+        listForbidden.value = forbiddenState(error);
       }
 
       // Load favorites BEFORE picking the landing view — the favorites-first
@@ -1432,8 +1433,9 @@ export default defineComponent({
       lastUpdatedAt.value = times.length ? Math.min(...times) : Date.now();
     };
     const loading = ref(true);
-    // Only the dashboards fetch is authoritative on access; the folder list is not.
+    // A refused single folder only empties that table; New and Import follow the folder list, since another folder may accept a create.
     const forbidden = ref<ForbiddenState>(false);
+    const listForbidden = ref<ForbiddenState>(false);
     // The first real load lands after mount and races TanStack's own auto-reset-on-data-change, which resolves through its own deferred microtask queue — setTimeout(0) runs strictly after that queue drains, so the restored page reliably wins.
     watch(
       loading,
@@ -2116,13 +2118,13 @@ export default defineComponent({
       {
         id: "dashboardsListAdd",
         handler: () => {
-          if (!isInputFocused() && forbidden.value !== true) addDashboard();
+          if (!isInputFocused() && listForbidden.value !== true) addDashboard();
         },
       },
       {
         id: "dashboardsListImport",
         handler: () => {
-          if (!isInputFocused() && forbidden.value !== true) importDashboard();
+          if (!isInputFocused() && listForbidden.value !== true) importDashboard();
         },
       },
       {
@@ -2158,6 +2160,7 @@ export default defineComponent({
       refreshing,
       lastUpdatedAt,
       forbidden,
+      listForbidden,
       showAddDashboardDialog,
       showAddDashboardFromGitHub,
       addDashboard,

@@ -545,6 +545,9 @@ describe("Profiles page", () => {
     expect(wrapper.text()).not.toContain("Unauthorized Access");
     expect(wrapper.find('[data-test="profiles-error"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="profiles-no-stream"]').exists()).toBe(false);
+    expect((wrapper.vm as any).streamListDenials[0].requests[0]).toMatch(
+      /^GET \/api\/[^/]+\/streams\?type=profiles$/,
+    );
   });
 
   it("links to the Data Sources profiles page when there are no profile streams", async () => {

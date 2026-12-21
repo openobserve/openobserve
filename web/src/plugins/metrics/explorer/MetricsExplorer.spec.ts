@@ -364,6 +364,9 @@ describe("MetricsExplorer wiring", () => {
       expect(wrapper.find('[data-test="metrics-explorer-load-denied"]').exists()).toBe(true);
       expect(wrapper.findComponent({ name: "FirstDataPanel" }).exists()).toBe(false);
       expect(wrapper.find('[data-test="metrics-explorer-load-error"]').exists()).toBe(false);
+      expect((wrapper.vm as any).streamListDenials[0].requests[0]).toMatch(
+        /^GET \/api\/[^/]+\/streams\?type=metrics$/,
+      );
     } finally {
       grid.loadDenied.value = false;
     }

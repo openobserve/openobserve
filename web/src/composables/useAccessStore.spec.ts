@@ -23,6 +23,7 @@ import {
   accessListParts,
   accessReason,
   groupDenials,
+  streamListDenial,
   viewDenial,
   type AccessPermission,
 } from "@/composables/useAccessStore";
@@ -214,5 +215,14 @@ describe("access denial grouping", () => {
     expect(open.map((p) => p.text).join("")).toBe(
       "Dashboards, Streams, Functions, Users, Roles, and Pipelines",
     );
+  });
+});
+
+describe("streamListDenial", () => {
+  it("names the stream list request of the given type", () => {
+    const denial = streamListDenial("acme", "traces");
+    expect(denial.resource.key).toBe("streams");
+    expect(denial.permission).toBe("list");
+    expect(denial.requests).toEqual(["GET /api/acme/streams?type=traces"]);
   });
 });

@@ -4,6 +4,7 @@ import { mount, flushPromises } from "@vue/test-utils";
 import FolderList from "./FolderList.vue";
 import { useRouter } from "vue-router";
 import { nextTick } from "vue";
+import { getFoldersListByType } from "@/utils/commons";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { PUBLIC_LINKS_FOLDER_ID as PUBLIC_ID } from "@/utils/dashboard/pseudoFolders";
@@ -203,6 +204,26 @@ describe("FolderList.vue", () => {
       const events = wrapper.emitted("update:activeFolderId") ?? [];
       expect(events.length).toBeGreaterThan(before);
       expect(events[events.length - 1]).toEqual(["default"]);
+    });
+
+    it("reports a refused folder list to its page, and a loaded one", async () => {
+      const mountList = () =>
+        mount(FolderList, {
+          global: { plugins: [i18n], provide: { store: mockStore }, mocks: { $store: mockStore } },
+          props: { type: "alerts" },
+        });
+      vi.mocked(getFoldersListByType).mockRejectedValueOnce({ response: { status: 403 } });
+      const refused = mountList();
+      await flushPromises();
+      expect(refused.emitted("folders-refused")).toEqual([[true]]);
+      expect(refused.emitted("folders-loaded")).toBeUndefined();
+      refused.unmount();
+
+      const loaded = mountList();
+      await flushPromises();
+      expect(loaded.emitted("folders-loaded")).toHaveLength(1);
+      expect(loaded.emitted("folders-refused")).toBeUndefined();
+      loaded.unmount();
     });
 
     it("marks no folder active under hide-active, and a click still picks the kept one", async () => {

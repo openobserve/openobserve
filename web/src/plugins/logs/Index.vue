@@ -988,7 +988,7 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OAccessLock from "@/components/access/OAccessLock.vue";
-import { accessDeniedMessage, viewDenial } from "@/composables/useAccessStore";
+import { accessDeniedMessage, streamListDenial } from "@/composables/useAccessStore";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import LogsNoEventsState from "@/plugins/logs/LogsNoEventsState.vue";
 import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/logs";
@@ -2514,9 +2514,10 @@ export default defineComponent({
     });
 
     const streamListDenials = computed(() => [
-      viewDenial("streams", "list", [
-        `GET /api/${store.state.selectedOrganization.identifier}/streams`,
-      ]),
+      streamListDenial(
+        store.state.selectedOrganization.identifier,
+        searchObj.data.stream.streamType || "logs",
+      ),
     ]);
 
     const retryStreamList = async () => {

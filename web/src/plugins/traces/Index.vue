@@ -593,7 +593,7 @@ import useBreakpoint from "@/composables/useBreakpoint";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OAccessLock from "@/components/access/OAccessLock.vue";
-import { viewDenial } from "@/composables/useAccessStore";
+import { streamListDenial } from "@/composables/useAccessStore";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
 import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
@@ -900,9 +900,7 @@ let pendingLanding: { run: boolean } | null = null;
 const streamListLoaded = ref(false);
 const streamListDenied = ref(false);
 const streamListDenials = computed(() => [
-  viewDenial("streams", "list", [
-    `GET /api/${store.state.selectedOrganization.identifier}/streams`,
-  ]),
+  streamListDenial(store.state.selectedOrganization.identifier, "traces"),
 ]);
 const noStreamsInOrg = computed(
   () =>

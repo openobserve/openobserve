@@ -73,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="outline"
           size="sm"
           resource="alerts"
-          :forbidden="forbidden"
+          :forbidden="foldersForbidden"
           @click="importAlert"
           data-test="alert-import"
           icon-left="file-import"
@@ -98,6 +98,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               type="alerts"
               :hide-active="!!searchAcrossFolders"
               @update:activeFolderId="updateActiveFolderId"
+              @folders-loaded="foldersForbidden = false"
+              @folders-refused="foldersForbidden = $event"
             />
           </div>
         </div>
@@ -1904,6 +1906,8 @@ export default defineComponent({
     const refreshing = ref(false);
     const lastUpdatedAt = ref<number | null>(null);
     const forbidden = ref<ForbiddenState>(false);
+    // The folder list is the page's top-level read: one refused folder must not lock New and Import for a role that can create elsewhere.
+    const foldersForbidden = ref<ForbiddenState>(false);
     // The server could not read run state, so blank live fields are unknown, not quiet.
     const statusUnavailable = ref(false);
     // The current scope's read failed: its rows and counts are unknown, so nothing may claim it is quiet.
@@ -2889,8 +2893,7 @@ export default defineComponent({
     // Template onboarding is a first run: a folder holding alerts that a tile or search emptied keeps its own state.
     const noTemplatesEmpty = computed(() => !templates.value.length && !allAlerts.value.length);
     const { locked: pageLicenseLocked } = useFeatureLock();
-    // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
-    const createDenied = computed(() => forbidden.value === true);
+    const createDenied = computed(() => foldersForbidden.value === true);
     const newAlertUnavailableReason = computed(() => {
       if (createDenied.value) {
         return t("accessBoundary.denied.create", {
@@ -2899,6 +2902,7 @@ export default defineComponent({
       }
       return newAlertNeedsTemplate.value ? t("alerts.noTemplatesMsg") : undefined;
     });
+    // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
     const newAlertNeedsTemplate = computed(
       () => !templates.value.length && !pageLicenseLocked.value && !anomalyTabLicenseLocked.value,
     );
@@ -5644,6 +5648,7 @@ export default defineComponent({
       tableKeepsRows,
       lastUpdatedAt,
       forbidden,
+      foldersForbidden,
       createDenied,
       newAlertUnavailableReason,
       isSubmitting,

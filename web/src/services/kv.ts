@@ -24,7 +24,7 @@ const kv = {
     http().get(`/api/${org}/kv`, {
       params: { prefix },
       silentForbidden: true,
-      rememberForbidden: `${org}/kv`,
+      rememberForbidden: `${org}/kv/${prefix}`,
     }),
   // A string response type stops axios parsing a stored value on the way in.
   get: (org: string, key: string) =>

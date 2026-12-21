@@ -50,7 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions>
         <AccessGatedButton
           resource="reports"
-          :forbidden="forbidden"
+          :forbidden="foldersForbidden"
           data-test="report-list-add-report-btn"
           variant="primary"
           size="sm"
@@ -518,7 +518,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { COL } from "@/lib/core/Table/OTable.types";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
-import { forbiddenState } from "@/utils/featureGate";
+import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 
 const MoveAcrossFolders = defineAsyncComponent(
   () => import("@/components/common/sidebar/MoveAcrossFolders.vue"),
@@ -576,6 +576,8 @@ const forbidden = computed(() => {
   const e: any = reportsList.error.value;
   return forbiddenState(e) || e?.status === 403;
 });
+// A refused single folder only empties that table; New follows the folder list, since another folder may accept a create.
+const foldersForbidden = ref<ForbiddenState>(false);
 
 const isLoadingReports = ref(true);
 const fetching = reportsList.isFetching;
@@ -899,7 +901,9 @@ const filterReports = () => {
 
 onBeforeMount(async () => {
   // A folder-list 403 must not abort the load below, or the skeleton never clears.
-  await getFoldersListByType(store, "reports").catch(() => null);
+  await getFoldersListByType(store, "reports").catch((error) => {
+    foldersForbidden.value = forbiddenState(error);
+  });
   await loadReports(
     activeFolderId.value,
     searchAcrossFolders.value && searchQuery.value ? searchQuery.value : undefined,
@@ -1236,7 +1240,7 @@ useShortcuts([
   {
     id: "reportsAdd",
     handler: () => {
-      if (!isInputFocused() && forbidden.value !== true) createNewReport();
+      if (!isInputFocused() && foldersForbidden.value !== true) createNewReport();
     },
   },
   {

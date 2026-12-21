@@ -590,12 +590,11 @@ describe("AlertList - create and import access", () => {
     expect(importBtn(wrapper).attributes("aria-disabled")).toBeUndefined();
   });
 
-  it("disables both, naming the reason, when the role cannot read the list", async () => {
-    (alertsSvc.listByFolderId as any).mockRejectedValue({ response: { status: 403 } });
+  it("disables both, naming the reason, when the folder list is refused", async () => {
     const wrapper = await mountAlertList();
     await waitData(wrapper);
     wrapper.vm.showAddAlertDialog = false;
-    wrapper.vm.forbidden = true;
+    wrapper.findComponent('[data-test="stub-folder-list"]').vm.$emit("folders-refused", true);
     await flushPromises();
 
     expect(add(wrapper).attributes("aria-disabled")).toBe("true");
@@ -603,16 +602,28 @@ describe("AlertList - create and import access", () => {
     expect(importBtn(wrapper).attributes("aria-disabled")).toBe("true");
   });
 
+  it("keeps New alert and Import enabled when only one folder's alerts are refused", async () => {
+    (alertsSvc.listByFolderId as any).mockRejectedValue({ response: { status: 403 } });
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    wrapper.vm.showAddAlertDialog = false;
+    wrapper.vm.forbidden = true;
+    await flushPromises();
+
+    expect(add(wrapper).attributes("aria-disabled")).toBeUndefined();
+    expect(importBtn(wrapper).attributes("aria-disabled")).toBeUndefined();
+  });
+
   it.each([
     [false, 1],
     [true, 0],
   ])(
-    "opens the starter from the new-alert shortcut (forbidden=%s): %i times",
-    async (forbidden, opened) => {
+    "opens the starter from the new-alert shortcut (folder list refused=%s): %i times",
+    async (refused, opened) => {
       const wrapper = await mountAlertList();
       await waitData(wrapper);
       wrapper.vm.showAddAlertDialog = false;
-      wrapper.vm.forbidden = forbidden;
+      wrapper.vm.foldersForbidden = refused;
       await flushPromises();
       const open = vi.spyOn(wrapper.vm.alertStarterRef, "openStarter");
 
