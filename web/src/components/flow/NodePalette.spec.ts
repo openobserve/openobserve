@@ -176,10 +176,9 @@ describe("NodePalette - node label and icon", () => {
   });
 });
 
-describe("NodePalette - drag and click callbacks", () => {
+describe("NodePalette - drag callback", () => {
   let wrapper: any = null;
   const onDragStart = vi.fn();
-  const onItemClick = vi.fn();
   const inputNode = makeNode({
     io_type: "input",
     subtype: "stream",
@@ -189,7 +188,7 @@ describe("NodePalette - drag and click callbacks", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    wrapper = await mountComp({ items: [inputNode], onDragStart, onItemClick });
+    wrapper = await mountComp({ items: [inputNode], onDragStart });
   });
   afterEach(() => wrapper?.unmount());
 
@@ -200,13 +199,6 @@ describe("NodePalette - drag and click callbacks", () => {
     const [, nodeArg] = onDragStart.mock.calls[0];
     expect(nodeArg).toMatchObject({ io_type: "input", label: "Stream" });
   });
-
-  it("onItemClick is called with the node item on click", async () => {
-    const btn = wrapper.find("[draggable='true']");
-    await btn.trigger("click");
-    expect(onItemClick).toHaveBeenCalledTimes(1);
-    expect(onItemClick.mock.calls[0][0]).toMatchObject({ subtype: "stream" });
-  });
 });
 
 // A locked item (edition doesn't unlock it, e.g. Remote Destination on
@@ -215,7 +207,6 @@ describe("NodePalette - drag and click callbacks", () => {
 describe("NodePalette - locked nodes", () => {
   let wrapper: any = null;
   const onDragStart = vi.fn();
-  const onItemClick = vi.fn();
   const lockedNode = makeNode({
     io_type: "output",
     subtype: "remote_stream",
@@ -228,7 +219,7 @@ describe("NodePalette - locked nodes", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     useEnterpriseUpgradeDialog().close();
-    wrapper = await mountComp({ items: [lockedNode], onDragStart, onItemClick });
+    wrapper = await mountComp({ items: [lockedNode], onDragStart });
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -243,10 +234,9 @@ describe("NodePalette - locked nodes", () => {
     expect(wrapper.find(".drag-dots").exists()).toBe(false);
   });
 
-  it("opens the upgrade dialog on click instead of calling onItemClick", async () => {
+  it("opens the upgrade dialog on click", async () => {
     const btn = wrapper.find('[data-test="flow-node-palette-remote_stream-output-btn"]');
     await btn.trigger("click");
-    expect(onItemClick).not.toHaveBeenCalled();
     expect(useEnterpriseUpgradeDialog().isOpen.value).toBe(true);
   });
 });

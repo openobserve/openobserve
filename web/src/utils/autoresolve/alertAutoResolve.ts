@@ -74,6 +74,10 @@ export const linkForAlert = (saved: Links, alertId: string): AutoResolveSavedTri
   return links.find((link) => link.kind === "alert") ?? links[0] ?? null;
 };
 
+/** The link that starts it each time this alert fires; null when it has none. */
+export const firingLink = (saved: Links, alertId: string): AutoResolveSavedTrigger | null =>
+  saved.triggers.find((link) => link.alert_id === alertId && link.kind === "alert") ?? null;
+
 /** The person may make changes through every MCP of it, and none of them was removed. */
 export const mayChangeThroughAll = (
   saved: Pick<AutoResolveSaved, "connections">,

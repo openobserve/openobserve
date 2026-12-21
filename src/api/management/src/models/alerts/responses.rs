@@ -34,7 +34,7 @@ pub struct GetAlertResponseBody {
     /// alert never saved since its migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
-    /// Display names of the alert's locked workflows and on-call team, by id, for the edit form.
+    /// Display name of the alert's locked on-call team, by id, for the edit form.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub locked_target_names: HashMap<String, String>,
     /// Public id of the folder that holds the alert. Set by `GetAlert` only; export omits it.

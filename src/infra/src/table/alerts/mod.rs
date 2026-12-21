@@ -168,7 +168,6 @@ impl TryFrom<alerts::Model> for MetaAlert {
             .query_multi_time_range
             .map(serde_json::from_value)
             .transpose()?;
-        let workflows: Vec<String> = serde_json::from_value(value.workflows)?;
 
         // Transform the Unix timestamp into a date time that will always use
         // the UTC timezone.
@@ -261,7 +260,6 @@ impl TryFrom<alerts::Model> for MetaAlert {
         alert.set_last_triggered_at(value.last_triggered_at);
 
         alert.creates_incident = value.creates_incident;
-        alert.workflows = workflows;
 
         // Feature 2 (PT-2 / PT-6). Both degrade to "unset" rather than failing
         // the load: one row with a junk priority id or a malformed tags blob
@@ -1251,7 +1249,6 @@ fn update_mutable_fields(
     let last_edited_by = alert.last_edited_by.filter(|s| !s.is_empty());
     let align_time = alert.trigger_condition.align_time;
     let updated_at: i64 = chrono::Utc::now().timestamp_micros();
-    let workflows = serde_json::to_value(alert.workflows)?;
     let pending_periond_sec = alert.pending_period_sec;
     let notify_on_recovery = alert.notify_on_recovery;
     let recovery_destinations = if alert.recovery_destinations.is_empty() {
@@ -1320,7 +1317,6 @@ fn update_mutable_fields(
     alert_am.updated_at = Set(Some(updated_at));
     alert_am.align_time = Set(align_time);
     alert_am.creates_incident = Set(alert.creates_incident);
-    alert_am.workflows = Set(workflows);
     alert_am.pending_period_sec = Set(pending_periond_sec);
     alert_am.notify_on_recovery = Set(Some(notify_on_recovery));
     alert_am.recovery_destinations = Set(recovery_destinations);
@@ -1403,7 +1399,6 @@ pub(super) mod tests {
             dedup_time_window_minutes: None,
             dedup_config: None,
             creates_incident: false,
-            workflows: serde_json::json!(["abc123"]),
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,

@@ -102,7 +102,6 @@ const FIELD_SECTION_PREFIXES: ReadonlyArray<[string, AlertSectionId]> = [
   ["trigger_condition", "condition"],
   ["_ui", "condition"],
   ["destinations", "notify"],
-  ["workflows", "notify"],
   ["recovery_destinations", "notify"],
   ["warning_destinations", "notify"],
   ["notify_on_recovery", "notify"],

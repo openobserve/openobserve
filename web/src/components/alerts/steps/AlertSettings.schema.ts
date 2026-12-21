@@ -165,7 +165,6 @@ export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
       ? z.unknown().optional()
       : z.object({ pendingPeriod: makePendingPeriodSchema(t) }).optional(),
     destinations: z.array(z.string()).optional(),
-    workflows: z.array(z.string()).optional(),
     creates_incident: alertSettingsCreatesIncidentSchema,
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,

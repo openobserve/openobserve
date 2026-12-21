@@ -64,17 +64,15 @@ pub struct OpenCase {
     pub group_values: serde_json::Value,
 }
 
-/// One incident [auto_resolve_stale] resolved and recorded, with the downtime that muted it until
-/// then.
+/// One incident [auto_resolve_stale] resolved and recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutoResolved {
     pub org_id: String,
     pub incident_id: String,
-    pub muted_by_downtime_id: Option<String>,
 }
 
 /// A stale sweep stopped by `error`; `resolved` holds the resolves it committed before, which
-/// still need their announcements.
+/// still need their audit rows.
 #[derive(Debug)]
 pub struct StaleSweepError {
     pub resolved: Vec<AutoResolved>,
@@ -4054,7 +4052,6 @@ async fn sweep_stale<C: ConnectionTrait + TransactionTrait>(
                 resolved.push(AutoResolved {
                     org_id: incident.org_id,
                     incident_id: incident.id,
-                    muted_by_downtime_id: incident.muted_by_downtime_id,
                 });
             }
         }
@@ -5520,7 +5517,6 @@ mod tests {
             [AutoResolved {
                 org_id: "acme".to_string(),
                 incident_id: incident.id.clone(),
-                muted_by_downtime_id: Some("dt-1".to_string()),
             }]
         );
         let row = alert_incidents::Entity::find_by_id(incident.id)
@@ -5531,7 +5527,7 @@ mod tests {
         assert_eq!(row.status, "resolved");
         assert_eq!(row.muted_by_downtime_id, None);
 
-        // A row that fails after another committed still hands that one back for its workflows.
+        // A row that fails after another committed still hands that one back.
         let pair = [
             muted_incident(&db, "dt-2").await,
             muted_incident(&db, "dt-2").await,

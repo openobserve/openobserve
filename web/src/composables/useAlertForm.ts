@@ -140,6 +140,7 @@ import { shownFieldMeta } from "@/composables/alerts/shownFieldError";
 import { isIngestArtifact } from "@/composables/alerts/useStreamDiscovery";
 import { anomalySchedule, compareRule } from "@/utils/alerts/alertIntents";
 import { makeAddAlertSchema, defaultAddAlertMeta } from "@/components/alerts/AddAlert.schema";
+import { useAlertAutoResolvePicks } from "@/components/alerts/useAlertAutoResolvePicks";
 import type { AlertSectionId } from "@/components/alerts/alertFormSections";
 import {
   anomalyBandWidthPrefill,
@@ -219,8 +220,6 @@ export const defaultAlertValue: any = () => {
     // 0 = fire immediately.
     pending_period_sec: 0,
     destinations: [],
-    // Enterprise-only: workflows linked to this alert (run when it fires).
-    workflows: [],
     template: "",
     context_attributes: [],
     enabled: true,
@@ -937,6 +936,16 @@ export function useAlertForm(
   const prefillSource = ref<string | null>(null);
   // The service and check an AutoObserve draft was built for, remembered once it is saved.
   const prefillMeta = ref<Record<string, unknown> | null>(null);
+  const autoResolvePicks = useAlertAutoResolvePicks(() => ({
+    id: beingUpdated.value ? String(formData.value?.id ?? "") : "",
+    createsIncident: formData.value?.creates_incident === true,
+    isRealTime: formData.value?.is_real_time ?? "false",
+  }));
+  /** The alert's targets plus the AutoResolves that run when it fires, which count as a target. */
+  const withAutoResolves = <T extends object>(alert: T) => ({
+    ...alert,
+    autoresolves: autoResolvePicks.reaching,
+  });
   // An AutoObserve draft must reach a person: a target of its own, or an incident that pages on-call.
   const autoObserveDraft = computed(
     () => prefillSource.value === AUTOOBSERVE_SOURCE && !beingUpdated.value,
@@ -946,14 +955,16 @@ export function useAlertForm(
     () => autoObserveDraft.value && !(formData.value?.creates_incident && reachGap.value === null),
   );
   const silentAutoObserveDraft = computed(
-    () => autoObserveDraft.value && !reachesSomeone(formData.value ?? {}, store.state.zoConfig),
+    () =>
+      autoObserveDraft.value &&
+      !reachesSomeone(withAutoResolves(formData.value ?? {}), store.state.zoConfig),
   );
   /** A draft with no target of its own that still reaches on-call through its incident. */
   const viaIncidentDraft = computed(
     () =>
       autoObserveDraft.value &&
       !silentAutoObserveDraft.value &&
-      !hasDeliveryTarget(formData.value ?? {}),
+      !hasDeliveryTarget(withAutoResolves(formData.value ?? {})),
   );
   const currentFolder = (): string =>
     String(
@@ -1636,7 +1647,6 @@ export function useAlertForm(
         incident_title_template: source.creates_incident
           ? String(source.incident_title_template ?? "").trim() || undefined
           : undefined,
-        workflows: source.workflows ?? [],
         priority: source.priority ?? null,
         tags: source.tags ?? [],
         composite_condition: source.composite_condition,
@@ -2032,10 +2042,6 @@ export function useAlertForm(
     setF("warning_destinations", destinations);
   };
 
-  const updateWorkflows = (workflows: any[]) => {
-    setF("workflows", workflows);
-  };
-
   const updateTab = (tab: string) => {
     setF("query_condition.type", tab);
   };
@@ -2160,7 +2166,9 @@ export function useAlertForm(
     })();
     const target = saveTargetNow();
     const savedDraft = autoObserveDraft.value ? prefillMeta.value : null;
-    if (parsed && blockSilentDraft(parsed)) return;
+    // A real-time alert starts no AutoResolve, so its picks are never written.
+    const realTime = parsed?.is_real_time === true || parsed?.is_real_time === "true";
+    if (parsed && blockSilentDraft(realTime ? parsed : withAutoResolves(parsed))) return;
     if (parsed && (await blockAddedDraft(parsed, target))) return;
     if (!props.isUpdated && blockMovedSave(target)) return;
     const saveContext: SaveAlertContext = {
@@ -2174,6 +2182,7 @@ export function useAlertForm(
       },
       handleAlertError,
       editVersion,
+      autoResolvePicks,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
@@ -2865,7 +2874,7 @@ export function useAlertForm(
     if ((await validateSqlBeforeSave()) === "blocked") return false;
 
     const payload = getAlertPayload();
-    const sendsNowhere = !hasDeliveryTarget(payload);
+    const sendsNowhere = !hasDeliveryTarget(withAutoResolves(payload));
 
     const dismiss = toast({
       variant: "loading",
@@ -2882,8 +2891,10 @@ export function useAlertForm(
     }
 
     if (beingUpdated.value) {
+      const saveOrg = store.state.selectedOrganization.identifier;
+      const plan = await autoResolvePicks.prepare(String(payload.id), saveOrg);
       callAlert = alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         editVersion.value,
@@ -2892,9 +2903,10 @@ export function useAlertForm(
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
+          await autoResolvePicks.apply(String(payload.id), saveOrg, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2907,6 +2919,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2929,12 +2942,14 @@ export function useAlertForm(
         return false;
       }
       payload.folder_id = target.folder;
+      const plan = await autoResolvePicks.prepare("", target.org);
       callAlert = alertsService.create_by_alert_id(target.org, payload, target.folder);
 
       // Same as the update branch: returned below so isSubmitting spans the request.
       const request = callAlert
-        .then((res: { data: any }) => {
+        .then(async (res: { data: any }) => {
           invalidateSiemDetections();
+          await autoResolvePicks.apply(String(res?.data?.id ?? ""), target.org, plan);
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
           dismiss();
@@ -2948,6 +2963,7 @@ export function useAlertForm(
           showSaveWarnings(res);
         })
         .catch((err: any) => {
+          autoResolvePicks.abort();
           dismiss();
           handleAlertError(err);
         });
@@ -2971,7 +2987,7 @@ export function useAlertForm(
   // saveAnomalyDetection). The anomaly schema branch is pass-through, so this is
   // still reached in anomaly mode and delegates correctly.
   const performSave = async () => {
-    if (blockSilentDraft(formData.value)) return;
+    if (blockSilentDraft(withAutoResolves(formData.value ?? {}))) return;
     const held = hooks.heldSaveSection?.();
     if (held) {
       hooks.showSection?.(held);
@@ -3034,13 +3050,7 @@ export function useAlertForm(
       // The composite GET names it `folderId`.
       const ownFolder = data.folder_id || data.folderId;
       if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
-      // Guard the enterprise workflows link: the edited alert is expected to
-      // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
-      // partially-populated row is ever passed, default it so an edit-save can't
-      // silently wipe existing links. Must run AFTER the swap above, which
-      // replaces every key on `data`.
-      if (!Array.isArray(data.workflows)) data.workflows = [];
-      // Same guard: the full swap above drops any key the GET omitted, and an undefined list
+      // The full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
       if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
@@ -3681,7 +3691,6 @@ export function useAlertForm(
     updateDestinations,
     updateRecoveryDestinations,
     updateWarningDestinations,
-    updateWorkflows,
     updateTab,
     handleGoToSqlEditor,
     clearMultiWindows,
@@ -3695,6 +3704,7 @@ export function useAlertForm(
     applyFieldPatch,
     handleSave,
     destinationRequired,
+    autoResolvePicks,
     silentAutoObserveDraft,
     viaIncidentDraft,
     reachGap,

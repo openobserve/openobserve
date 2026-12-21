@@ -4336,19 +4336,6 @@ fn spawn_topology_enrichment(
     });
 }
 
-/// Runs the incident-created workflows; an error must not block the incident flow.
-async fn trigger_created_workflows(org_id: &str, incident_id: &str, member: Option<&str>) {
-    let created = IncidentEvent::created();
-    let member = member.map(str::to_string);
-    if let Err(e) =
-        crate::incidents::send_member_event_trigger(org_id, incident_id, created, member).await
-    {
-        log::error!(
-            "error triggering workflow for incident created for {org_id} incident id {incident_id} : {e}"
-        );
-    }
-}
-
 /// Clears a downtime mute; `true` only for the compare-and-set winner, so "opened" goes once.
 async fn unmute_for_firing(
     org_id: &str,
@@ -4439,12 +4426,9 @@ async fn retarget_mute(org_id: &str, incident_id: &str, from: &str, to: &str) {
 
 /// An un-muted incident runs as a fresh one; its analysis starts in the correlation caller.
 async fn reopened_after_mute(
-    org_id: &str,
     incident_id: String,
     service_name: &str,
-    alert_id: &str,
 ) -> IncidentCorrelationOutcome {
-    trigger_created_workflows(org_id, &incident_id, Some(alert_id)).await;
     IncidentCorrelationOutcome::NewIncidentCreated {
         incident_id,
         service_name: service_name.to_string(),
@@ -4581,7 +4565,6 @@ async fn create_new_incident(
                     triggered_at,
                     correlation_reason,
                     service_name,
-                    muted_by,
                 )
                 .await;
             }
@@ -4599,7 +4582,6 @@ async fn create_new_incident(
         service_name,
         muted_by,
         replicate: true,
-        notify: true,
         recorded: subject.security_case,
     };
     announce_opened(org_id, subject, opened).await?;
@@ -4662,7 +4644,7 @@ async fn opening_title(
     }
 }
 
-/// Timeline, workflows, usage, replication and topology of an incident whose row was just written.
+/// Timeline, usage, replication and topology of an incident whose row was just written.
 async fn announce_opened(
     org_id: &str,
     subject: &CorrelationSubject<'_>,
@@ -4679,15 +4661,10 @@ async fn announce_opened(
         service_name,
         muted_by,
         replicate,
-        notify,
         recorded,
     } = opened;
     if let Err(e) = infra::table::incident_events::init(org_id, incident_id).await {
         log::error!("[Incidents] Failed to init events for incident {org_id}/{incident_id}: {e}");
-    }
-
-    if muted_by.is_none() && notify {
-        trigger_created_workflows(org_id, incident_id, None).await;
     }
 
     let opening = (!recorded).then_some(triggered_at);
@@ -4784,7 +4761,6 @@ async fn join_taken_incident(
     triggered_at: i64,
     correlation_reason: &str,
     service_name: &str,
-    muted_by: Option<&str>,
 ) -> Result<IncidentCorrelationOutcome, anyhow::Error> {
     let joined = |incident_id: String| IncidentCorrelationOutcome::ExistingAlertRepeated {
         incident_id,
@@ -4797,9 +4773,6 @@ async fn join_taken_incident(
     {
         return Ok(joined(holder));
     }
-    let incident = infra::table::alert_incidents::get_rw(org_id, incident_id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("incident {org_id}/{incident_id} is gone"))?;
     if let Err(e) = infra::table::incident_events::record_alert(
         org_id,
         incident_id,
@@ -4811,19 +4784,6 @@ async fn join_taken_incident(
     {
         log::error!(
             "[Incidents] Failed to record alert event for incident {org_id}/{incident_id}: {e}"
-        );
-    }
-    if muted_by.is_none()
-        && incident.status != "resolved"
-        && let Err(e) = crate::incidents::send_incident_event_trigger(
-            org_id,
-            incident_id,
-            IncidentEvent::alert(&subject.id, &subject.name, triggered_at),
-        )
-        .await
-    {
-        log::error!(
-            "error triggering workflow for alert added for {org_id} incident id {incident_id} : {e}"
         );
     }
     Ok(joined(incident_id.to_string()))
@@ -4944,7 +4904,7 @@ fn escalated_severity(
     (urgency(new_severity) > urgency(current_severity)).then_some((current_severity, new_severity))
 }
 
-/// A suppressed firing, or one that joins a still-muted incident, starts no workflow and no page.
+/// A suppressed firing, or one that joins a still-muted incident, starts no page.
 fn firing_is_muted(
     muted_by: Option<&str>,
     incident: &infra::table::entity::alert_incidents::Model,
@@ -5108,8 +5068,6 @@ struct Opened<'a> {
     muted_by: Option<&'a str>,
     /// False when the other regions open it themselves under the same id.
     replicate: bool,
-    /// False for an incident that opens resolved, which starts no workflow.
-    notify: bool,
     /// True when `triggered_at`'s Alert event committed with the incident row, as a case's does.
     recorded: bool,
 }
@@ -6129,23 +6087,6 @@ async fn find_or_create_incident(
                 }
             };
 
-            // An entity of a case firing already announced starts no second workflow.
-            if muted_by.is_none()
-                && !reopened
-                && event != FiringEvent::Counted
-                && let Err(e) = crate::incidents::send_incident_event_trigger(
-                    org_id,
-                    &incident.id,
-                    IncidentEvent::alert(&alert_id, &subject.name, triggered_at),
-                )
-                .await
-            {
-                log::error!(
-                    "error triggering workflow for alert added for {org_id} incident id {} : {e}",
-                    incident.id
-                );
-            }
-
             if !incident.security_case {
                 spawn_topology_enrichment(
                     org_id,
@@ -6163,7 +6104,7 @@ async fn find_or_create_incident(
                         org_id,
                         &incident.id,
                         escalate_severity(org_id, &incident, subject, eval_level),
-                        reopened_after_mute(org_id, incident.id.clone(), service_name, &alert_id),
+                        reopened_after_mute(incident.id.clone(), service_name),
                     )
                     .await,
                 ));
@@ -6344,24 +6285,6 @@ async fn join_ops_incident(
     };
     let after_reopen = recorded == Some(true) && reopen_can_send(&existing, muted_by);
 
-    // A firing a move out already took starts no workflow in the incident it left.
-    if recorded.is_some()
-        && !is_new_alert_type
-        && muted_by.is_none()
-        && !reopened
-        && let Err(e) = crate::incidents::send_incident_event_trigger(
-            org_id,
-            &existing.id,
-            IncidentEvent::alert(&subject.id, &subject.name, triggered_at),
-        )
-        .await
-    {
-        log::error!(
-            "error triggering workflow for incident created for {org_id} incident id {} : {e}",
-            existing.id
-        );
-    }
-
     let updated = infra::table::alert_incidents::get(org_id, &existing.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
@@ -6382,14 +6305,13 @@ async fn join_ops_incident(
         )
         .await?;
 
-        if let Err(e) = append_event_unless_muted(
+        if let Err(e) = crate::incidents::append_event(
             org_id,
             &existing.id,
             config::meta::alerts::incidents::IncidentEvent::dimensions_upgraded(
                 old_key_type_str,
                 new_key_type_str,
             ),
-            firing_is_muted(muted_by, &existing, reopened),
         )
         .await
         {
@@ -6440,7 +6362,7 @@ async fn join_ops_incident(
             org_id,
             &existing.id,
             escalate_severity(org_id, &existing, subject, eval_level),
-            reopened_after_mute(org_id, existing.id.clone(), service_name, &subject.id),
+            reopened_after_mute(existing.id.clone(), service_name),
         )
         .await;
         // After the raise, so a move out's put-back sees it; the caller starts the analysis.
@@ -6673,7 +6595,6 @@ pub async fn after_member_removed(
         service_name: &service_name,
         muted_by,
         replicate: false,
-        notify: firing_now,
         recorded: false,
     };
     if let Err(e) = announce_opened(org_id, &subject, opened).await {
@@ -6938,18 +6859,6 @@ pub async fn get_incident_with_alerts(
         );
     }
     Ok(found)
-}
-
-/// [get_incident_with_alerts] without the RCA runs and related cases, for callers that never
-/// read them.
-pub async fn get_incident_with_triggers(
-    org_id: &str,
-    incident_id: &str,
-) -> Result<Option<IncidentWithAlerts>, anyhow::Error> {
-    incident_with_alerts(org_id, incident_id, false, |_, _| {
-        std::future::ready(Ok(true))
-    })
-    .await
 }
 
 /// [get_incident_with_alerts] without the RCA runs and related cases: the same alerts the user
@@ -8339,24 +8248,9 @@ fn reads_mute_before(status: &str, downtimes_enabled: bool) -> bool {
     downtimes_enabled && status == "resolved"
 }
 
-/// A quiet change or a muted incident pages nobody and starts no workflow.
+/// A quiet change or a muted incident pages nobody.
 fn status_change_is_muted(quiet: bool, muted_by_downtime_id: Option<&str>) -> bool {
     quiet || muted_by_downtime_id.is_some()
-}
-
-/// Convert database model to domain model with pre-fetched topology
-/// A muted incident keeps its timeline but starts no workflow (D3).
-async fn append_event_unless_muted(
-    org_id: &str,
-    incident_id: &str,
-    event: IncidentEvent,
-    muted: bool,
-) -> Result<(), anyhow::Error> {
-    if muted {
-        infra::table::incident_events::append(org_id, incident_id, event).await?;
-        return Ok(());
-    }
-    crate::incidents::append_event(org_id, incident_id, event).await
 }
 
 fn model_to_incident_with_topology(
@@ -8420,10 +8314,7 @@ pub async fn record_ack_change(
             None
         }
     };
-    let muted = row
-        .as_ref()
-        .is_some_and(|m| m.muted_by_downtime_id.is_some());
-    if let Err(e) = append_event_unless_muted(org_id, incident_id, event, muted).await {
+    if let Err(e) = crate::incidents::append_event(org_id, incident_id, event).await {
         log::error!("[incidents] could not record the ack of {org_id}/{incident_id}: {e}");
     }
     publish_status(org_id, incident_id, &status.to_string()).await;
@@ -8677,11 +8568,10 @@ async fn reopen_follow_ups(
     fence: &dyn TurnFence,
 ) {
     if turn_held(fence, FenceStep::StatusEvent).await
-        && let Err(e) = append_event_unless_muted(
+        && let Err(e) = crate::incidents::append_event(
             org_id,
             incident_id,
             IncidentEvent::manually_reopened(user_id),
-            muted,
         )
         .await
     {
@@ -8794,34 +8684,6 @@ async fn publish_status(org_id: &str, incident_id: &str, status: &str) -> bool {
         return false;
     }
     true
-}
-
-/// Starts the workflows of an incident the sweep resolved and recorded; a muted one starts none.
-pub async fn announce_auto_resolved(
-    resolved: &infra::table::alert_incidents::AutoResolved,
-    security_case: bool,
-) {
-    if resolved.muted_by_downtime_id.is_some() {
-        return;
-    }
-    let event = if security_case {
-        IncidentEvent::auto_closed()
-    } else {
-        IncidentEvent::resolved(None)
-    };
-    if let Err(e) = crate::incidents::send_incident_event_trigger(
-        &resolved.org_id,
-        &resolved.incident_id,
-        event,
-    )
-    .await
-    {
-        log::warn!(
-            "[incidents] auto-resolve workflows of {}/{} did not start: {e}",
-            resolved.org_id,
-            resolved.incident_id
-        );
-    }
 }
 
 /// Sends the due entity digests of `org_id`'s open security cases, at most one per case an hour
@@ -9465,7 +9327,6 @@ async fn announce_escalation(
             service_name: UNKNOWN_SERVICE,
             muted_by: None,
             replicate: false,
-            notify: true,
             recorded: false,
         };
         let ran = announce_opened(org_id, &subject, opened).await;
@@ -9759,21 +9620,21 @@ pub async fn update_severity(
 ) -> Result<Incident, anyhow::Error> {
     let to: config::meta::alerts::incidents::IncidentSeverity =
         severity.parse().unwrap_or_default();
-    let mut recorded = None;
     // The change and its override event commit under the incident lock, so a put-back sees both.
     let plan = |inputs: infra::table::alert_incidents::SeverityPlan<'_>| {
         let from = inputs.current.parse().unwrap_or_default();
-        let event = IncidentEvent::severity_override(from, to, user_id);
-        recorded = Some(event.clone());
-        Some((to.to_string(), event))
+        Some((
+            to.to_string(),
+            IncidentEvent::severity_override(from, to, user_id),
+        ))
     };
     let changed = infra::table::alert_incidents::replan_severity(org_id, incident_id, plan).await?;
     let updated = infra::table::alert_incidents::get_rw(org_id, incident_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Incident not found"))?;
-    if let (Some(_), Some(event)) = (changed, recorded) {
+    if changed.is_some() {
         let muted = updated.muted_by_downtime_id.is_some();
-        notify_severity_change(org_id, incident_id, event, muted).await;
+        notify_severity_change(org_id, incident_id, muted).await;
     }
     Ok(written_incident(updated).await)
 }
@@ -9790,7 +9651,7 @@ pub async fn announce_severity_change(
     if from_severity == to_severity {
         return;
     }
-    if let Err(e) = append_event_unless_muted(
+    if let Err(e) = crate::incidents::append_event(
         org_id,
         incident_id,
         config::meta::alerts::incidents::IncidentEvent::severity_override(
@@ -9798,7 +9659,6 @@ pub async fn announce_severity_change(
             to_severity,
             user_id,
         ),
-        muted,
     )
     .await
     {
@@ -9809,19 +9669,10 @@ pub async fn announce_severity_change(
     }
 }
 
-/// Tells workflows and destinations of a severity change already recorded; a muted one, nobody.
-pub async fn notify_severity_change(
-    org_id: &str,
-    incident_id: &str,
-    event: IncidentEvent,
-    muted: bool,
-) {
+/// Tells destinations of a severity change already recorded; a muted one, nobody.
+pub async fn notify_severity_change(org_id: &str, incident_id: &str, muted: bool) {
     if muted {
         return;
-    }
-    if let Err(e) = crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
-    {
-        log::error!("[Incidents] Failed to send severity event: org_id: {org_id}, error: {e}");
     }
     send_incident_severity_notification(org_id, incident_id).await;
 }
@@ -12514,10 +12365,10 @@ mod tests {
                  is_real_time, destinations, row_template_type, enabled, tz_offset, query_type, \
                  trigger_threshold_operator, trigger_period_seconds, trigger_threshold_count, \
                  trigger_frequency_type, trigger_frequency_seconds, trigger_silence_seconds, \
-                 align_time, dedup_enabled, creates_incident, workflows, pending_period_sec) \
+                 align_time, dedup_enabled, creates_incident, pending_period_sec) \
                  VALUES ('{id}', '{org}', '{folder}', 'detects-{destination}', 'logs', \
                  'default', 0, '[\"{destination}\"]', 0, 1, 0, 0, '>', 900, 1, 1, 300, 3600, \
-                 0, 0, 0, '[]', 0)"
+                 0, 0, 0, 0)"
             ))
             .await
             .unwrap();
@@ -13790,26 +13641,13 @@ mod tests {
         assert_eq!(original.severity, "P3");
         let original_events = infra::table::incident_events::get(&org, &id).await.unwrap();
         assert!(original_events.is_empty(), "{original_events:?}");
-        // A page or workflow decided before the move but started after it does nothing here.
+        // A page decided before the move but started after it does nothing here.
         let joined = IncidentCorrelationOutcome::NewAlertTypeJoined {
             incident_id: id.clone(),
             service_name: "api".to_string(),
         };
         assert!(moved_out_since_join(&org, &joined, false, "unrelated").await);
         assert!(!moved_out_since_join(&org, &joined, false, "opener").await);
-        let run = |alert: &str| crate::workflows::WorkflowTrigger {
-            trace_id: String::new(),
-            source_id: id.clone(),
-            trigger_type: db::workflows::WorkflowTriggerType::IncidentEvent,
-            org_id: org.clone(),
-            workflow_id: String::new(),
-            metadata: HashMap::new(),
-            run_id: String::new(),
-            origin_cluster: config::get_cluster_name(),
-            member_alert_id: Some(alert.to_string()),
-        };
-        assert!(!crate::workflows::trigger_still_applies(&run("unrelated")).await);
-        assert!(crate::workflows::trigger_still_applies(&run("opener")).await);
         let next = find_or_create_incident(
             &org,
             &HashMap::new(),
@@ -17126,7 +16964,10 @@ mod tests {
     async fn graph_counts(org: &str, incident_id: &str, floor: u32) -> (u32, usize) {
         let mut last = None;
         for _ in 0..200 {
-            let read = get_incident_with_triggers(org, incident_id).await.unwrap();
+            let read =
+                incident_with_alerts(org, incident_id, false, |_, _| std::future::ready(Ok(true)))
+                    .await
+                    .unwrap();
             let count = (read.unwrap().incident.topology_context)
                 .map_or(0, |t| t.nodes.iter().map(|n| n.alert_count).sum());
             if count >= floor && last == Some(count) {
