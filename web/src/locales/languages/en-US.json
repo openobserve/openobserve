@@ -9344,7 +9344,7 @@
     "scatterSizeMax": "Max point size",
     "yAxisHardMin": "Y-axis hard min",
     "yAxisHardMax": "Y-axis hard max",
-    "yAxisHardRangeTooltip": "The axis stops exactly at this value; values beyond it are cut off. Overrides the soft min and max.",
+    "yAxisHardRangeTooltip": "The axis stops exactly at this value; values beyond it are cut off. Overrides the soft min and max. Series on the right y-axis keep their own range.",
     "yAxisScale": "Y-axis scale",
     "yAxisScaleLinear": "Linear",
     "yAxisScaleLog": "Log",
