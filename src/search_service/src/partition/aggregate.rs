@@ -78,10 +78,6 @@ impl StreamingAggsRun {
         }
     }
 
-    pub(crate) fn ranges(&self) -> impl Iterator<Item = [i64; 2]> + '_ {
-        self.slices.iter().map(|(range, _)| *range)
-    }
-
     /// Whether slice `idx` sends an answer; the other slices only write their own window.
     pub(crate) fn answers(&self, idx: usize) -> bool {
         self.answers[idx]
