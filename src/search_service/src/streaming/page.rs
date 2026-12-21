@@ -64,7 +64,7 @@ impl Pagination {
         }
 
         res.size = self.req_size - 1;
-        if (res.hits.len() as i64) < asked {
+        if asked <= 0 || (res.hits.len() as i64) < asked {
             return false;
         }
 
@@ -113,16 +113,25 @@ impl Pagination {
 
     /// Counts the rows of `res` toward the page and cuts the rows past the requested size; a
     /// capped page is cut to the default limit, flagged; true when that cut dropped rows.
-    pub(crate) fn take(&mut self, res: &mut Response) -> bool {
+    pub(crate) fn take(&mut self, res: &mut Response, streaming_aggs: bool) -> bool {
         let rows = res.total as i64;
-        self.curr_res_size += rows;
+        // A streaming aggs chunk holds every row so far and replaces the last, so it counts alone.
+        let before = if streaming_aggs {
+            0
+        } else {
+            self.curr_res_size
+        };
+        if !streaming_aggs {
+            self.curr_res_size += rows;
+        }
+
         // Rows a VRL adds past a capped page never met the look-ahead row's check.
         let page = self.req_size - i64::from(self.capped);
-        if self.req_size <= 0 || self.curr_res_size < page {
+        if self.req_size <= 0 || before + rows < page {
             return false;
         }
 
-        let allowed = (page - (self.curr_res_size - rows)) as usize;
+        let allowed = (page - before) as usize;
         let dropped = res.hits.len() > allowed;
         res.hits.truncate(allowed);
         res.total = res.hits.len();
@@ -130,7 +139,7 @@ impl Pagination {
             return false;
         }
 
-        self.flag(res, false);
+        self.flag(res, streaming_aggs);
         true
     }
 
@@ -190,11 +199,11 @@ mod tests {
     fn take_cuts_the_rows_past_the_requested_size() {
         let mut page = page(5, 0);
         let mut first = rows(3);
-        page.take(&mut first);
+        page.take(&mut first, false);
         assert_eq!(first.hits.len(), 3);
         assert!(!page.is_full());
         let mut second = rows(4);
-        page.take(&mut second);
+        page.take(&mut second, false);
         assert_eq!((second.hits.len(), second.total), (2, 2));
         assert!(page.is_full());
     }
@@ -220,14 +229,14 @@ mod tests {
 
         let mut first = rows(2);
         page.skip(&mut first, false);
-        page.take(&mut first);
+        page.take(&mut first, false);
         assert!(first.hits.is_empty());
         assert!(!page.is_full());
         assert_eq!(page.rows_to_fetch(false), QUERY_WITH_NO_LIMIT);
 
         let mut second = rows(4);
         page.skip(&mut second, false);
-        page.take(&mut second);
+        page.take(&mut second, false);
         assert_eq!(second.hits[0]["i"], 1);
         assert_eq!(second.hits.len(), 3);
         assert!(!page.is_full());
@@ -242,7 +251,7 @@ mod tests {
 
             let mut first = rows(5);
             page.skip(&mut first, false);
-            page.take(&mut first);
+            page.take(&mut first, false);
             assert_eq!(first.hits.len(), 2);
             assert_eq!(page.rows_to_fetch(false), size);
         }
@@ -259,14 +268,14 @@ mod tests {
         assert_eq!(page.rows_to_fetch(false), 6);
         let mut first = rows(3);
         assert!(!page.cap(&mut first, 6, false));
-        page.take(&mut first);
+        page.take(&mut first, false);
         assert_eq!(first.size, 5);
         assert!(!first.is_partial && !page.is_full());
 
         assert_eq!(page.rows_to_fetch(false), 3);
         let mut second = rows(3);
         assert!(page.cap(&mut second, 3, false));
-        page.take(&mut second);
+        page.take(&mut second, false);
         assert_eq!((second.hits.len(), second.total), (2, 2));
         assert!(second.is_partial);
         assert_eq!(second.function_error, vec![CAPPED_RESULTS_MSG]);
@@ -278,13 +287,13 @@ mod tests {
         let mut page = capped(0);
         let mut first = rows(5);
         assert!(!page.cap(&mut first, 6, false));
-        page.take(&mut first);
+        page.take(&mut first, false);
         assert!(!first.is_partial && !page.is_full());
 
         assert_eq!(page.rows_to_fetch(false), 1);
         let mut empty = rows(0);
         assert!(!page.cap(&mut empty, 1, false));
-        page.take(&mut empty);
+        page.take(&mut empty, false);
         assert!(!page.is_full());
     }
 
@@ -296,7 +305,7 @@ mod tests {
 
         // A result array VRL grew the chunk past the page.
         let mut res = rows(7);
-        assert!(page.take(&mut res));
+        assert!(page.take(&mut res, false));
         assert_eq!((res.hits.len(), res.total), (5, 5));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec![CAPPED_RESULTS_MSG]);
@@ -310,7 +319,7 @@ mod tests {
         let mut res = rows(9);
         assert!(page.cap(&mut res, 9, false));
         page.skip(&mut res, false);
-        page.take(&mut res);
+        page.take(&mut res, false);
         assert_eq!(res.hits.len(), 5);
         assert_eq!(res.hits[0]["i"], 3);
         assert!(page.is_full());
@@ -326,7 +335,7 @@ mod tests {
         let mut page = page(5, 0);
         let mut res = rows(9);
         assert!(!page.cap(&mut res, 5, false));
-        page.take(&mut res);
+        page.take(&mut res, false);
         assert_eq!((res.hits.len(), res.total), (5, 5));
     }
 
@@ -341,6 +350,22 @@ mod tests {
             assert_eq!(chunk.hits.len(), 5);
         }
         assert!(!page.is_full());
+    }
+
+    #[test]
+    fn rows_a_vrl_adds_to_a_streaming_aggs_chunk_are_cut_without_counting() {
+        for (mut page, flagged) in [(page(2, 0), false), (capped(0), true)] {
+            let page_size = page.req_size - i64::from(page.capped);
+            for _ in 0..2 {
+                // A result array VRL grew the chunk past the page.
+                let mut chunk = rows(page_size as usize + 1);
+                assert_eq!(page.take(&mut chunk, true), flagged);
+                assert_eq!(chunk.hits.len() as i64, page_size);
+                assert_eq!(chunk.is_partial, flagged);
+            }
+
+            assert!(!page.is_full());
+        }
     }
 
     #[test]

@@ -149,10 +149,12 @@ impl VisitorMut for ColumnVisitor<'_> {
         self.outer_query_visited = true;
         if is_outermost
             && let Some(LimitClause::LimitOffset {
-                limit: Some(Expr::Value(ValueWithSpan { value, .. })),
-                ..
+                limit: Some(limit), ..
             }) = query.limit_clause.as_ref()
-            && let Value::Number(n, _) = value
+            && let Expr::Value(ValueWithSpan {
+                value: Value::Number(n, _),
+                ..
+            }) = without_parens(limit)
             && let Ok(num) = n.to_string().parse::<i64>()
         {
             self.limit = Some(num);
@@ -196,6 +198,14 @@ fn select_item_at_ordinal<'a>(expr: &Expr, projection: &'a [SelectItem]) -> Opti
     };
     let ordinal = ordinal.to_string().parse::<usize>().ok()?;
     projection.get(ordinal.checked_sub(1)?)
+}
+
+/// `expr` without the parentheses around it, as in `LIMIT (5)`.
+fn without_parens(mut expr: &Expr) -> &Expr {
+    while let Expr::Nested(inner) = expr {
+        expr = inner;
+    }
+    expr
 }
 
 #[cfg(test)]
@@ -371,6 +381,25 @@ mod tests {
         let _ = statement.visit(&mut visitor);
 
         assert_eq!(visitor.limit, Some(100));
+    }
+
+    #[test]
+    fn a_parenthesized_limit_is_the_sql_limit() {
+        let schemas = make_schemas();
+        for (sql, limit) in [
+            ("SELECT * FROM users LIMIT (5)", Some(5)),
+            ("SELECT * FROM users LIMIT ((5)) OFFSET 2", Some(5)),
+            ("SELECT * FROM users LIMIT 2 + 3", None),
+        ] {
+            let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+                .unwrap()
+                .pop()
+                .unwrap();
+
+            let mut visitor = ColumnVisitor::new(&schemas);
+            let _ = statement.visit(&mut visitor);
+            assert_eq!(visitor.limit, limit, "{sql}");
+        }
     }
 
     #[test]

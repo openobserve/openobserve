@@ -227,7 +227,8 @@ pub struct Query {
     // Unix microseconds; `Default` leaves both ends at 0, so always set the range.
     pub start_time: i64,
     pub end_time: i64,
-    /// Rows to skip; ignored when the SQL has its own LIMIT, whose OFFSET pages it instead.
+    /// Rows to skip, never negative; ignored when the SQL has its own LIMIT, whose OFFSET pages
+    /// it instead.
     #[serde(default)]
     pub from: i64,
     /// Rows to return; the SQL's outermost LIMIT wins. `-999` or below: no limit; other `<= 0`:
@@ -988,7 +989,8 @@ impl ScanStats {
     }
 }
 
-/// A `from` or `size` that does not fit the 32-bit field of the cluster query.
+/// A negative `from`, or a `from` or `size` that does not fit the 32-bit field of the cluster
+/// query.
 #[derive(Debug, thiserror::Error)]
 #[error("{0} is out of range")]
 pub struct QueryOutOfRange(pub &'static str);
@@ -998,7 +1000,10 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
 
     fn try_from(query: Query) -> Result<Self, Self::Error> {
         Ok(cluster_rpc::SearchQuery {
-            from: i32::try_from(query.from).map_err(|_| QueryOutOfRange("from"))?,
+            from: i32::try_from(query.from)
+                .ok()
+                .filter(|from| *from >= 0)
+                .ok_or(QueryOutOfRange("from"))?,
             size: i32::try_from(query.size).map_err(|_| QueryOutOfRange("size"))?,
             sql: query.sql,
             quick_mode: query.quick_mode,
@@ -2584,6 +2589,20 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert_eq!(cluster_query.query_fn, "test_fn");
         assert_eq!(cluster_query.histogram_interval, 3600);
+    }
+
+    #[test]
+    fn a_negative_or_too_large_from_is_refused() {
+        let with_from = |from: i64| Query {
+            from,
+            ..Default::default()
+        };
+
+        for from in [-1, i64::from(i32::MAX) + 1] {
+            let err = cluster_rpc::SearchQuery::try_from(with_from(from)).unwrap_err();
+            assert_eq!(err.0, "from");
+        }
+        assert!(cluster_rpc::SearchQuery::try_from(with_from(0)).is_ok());
     }
 
     #[test]
