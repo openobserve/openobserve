@@ -1,0 +1,98 @@
+name: "Frontend Screenshot Check"
+
+# Fork PRs need pull_request_target to post a status; never add a checkout of the PR head here.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  merge_group:
+
+# Rapid description edits would otherwise race and post the comment twice.
+concurrency:
+  group: frontend-screenshot-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  pull-requests: read
+  issues: write
+  statuses: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            // check:start
+            const MARKER = '<!-- frontend-screenshot-check -->';
+            const isFrontendFile = (p) =>
+              p.startsWith('web/src/') && !/(\.spec|\.test)\.[jt]sx?$|\/__tests__\//.test(p);
+            const stripComments = (body) => (body || '').replace(/<!--[\s\S]*?-->/g, '');
+            const section = (body, name) => {
+              const lines = body.split(/\r?\n/);
+              const heading = new RegExp(`^#{2,6}[ \\t]*${name}[ \\t]*:?[ \\t]*$`, 'i');
+              const start = lines.findIndex((l) => heading.test(l));
+              if (start < 0) return '';
+              const rest = lines.slice(start + 1);
+              const end = rest.findIndex((l) => /^#{1,6}\s/.test(l));
+              return (end < 0 ? rest : rest.slice(0, end)).join('\n');
+            };
+            const hasMedia = (text) =>
+              /!\[[^\]]*\]\(\s*https?:\/\/[^)\s]+/i.test(text) ||
+              /<(img|video)\b[^>]*\bsrc=["']https?:\/\//i.test(text) ||
+              /https:\/\/github\.com\/user-attachments\/(assets|files)\/\S+/i.test(text) ||
+              /https?:\/\/\S+\.(png|jpe?g|gif|webp|mp4|mov|webm)(\?\S*)?(\s|$)/i.test(text);
+            const evaluate = ({ labels, files, body }) => {
+              if (!labels.includes('community')) return { state: 'success', why: 'not an external PR' };
+              if (labels.includes('no-ui-change')) return { state: 'success', why: 'maintainer marked no-ui-change' };
+              if (!files.some(isFrontendFile)) return { state: 'success', why: 'no frontend files changed' };
+              const text = stripComments(body);
+              const missing = ['Before', 'After'].filter((name) => !hasMedia(section(text, name)));
+              if (missing.length === 0) return { state: 'success', why: 'before and after proof attached' };
+              return { state: 'failure', why: `add a screenshot or video under: ${missing.join(', ')}` };
+            };
+            // check:end
+
+            if (context.eventName === 'merge_group') {
+              // A required check must also report on the merge queue commit, or the queue waits forever.
+              await github.rest.repos.createCommitStatus({
+                owner: context.repo.owner, repo: context.repo.repo, sha: context.payload.merge_group.head_sha,
+                state: 'success', context: 'Frontend Screenshot Check', description: 'checked on the PR',
+              });
+              return;
+            }
+
+            const pr = context.payload.pull_request;
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner, repo: context.repo.repo, pull_number: pr.number, per_page: 100,
+            });
+            const result = evaluate({
+              labels: pr.labels.map((l) => l.name),
+              files: files.map((f) => f.filename),
+              body: pr.body,
+            });
+
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner, repo: context.repo.repo, sha: pr.head.sha,
+              state: result.state, context: 'Frontend Screenshot Check', description: result.why,
+            });
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number, per_page: 100,
+            });
+            const old = comments.find((c) => c.user.type === 'Bot' && c.body.includes(MARKER));
+            if (result.state === 'failure' && !old) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: pr.number,
+                body: `${MARKER}\nThank you for the PR! It changes the UI, so we need to see it.\n\n` +
+                  'Please add a screenshot or short video under a `### Before` heading and another under an `### After` heading ' +
+                  'in the PR description. Drag the files into the description to upload them. ' +
+                  'A side-by-side image is fine if you add it under both headings.\n\nThis check runs again when you edit the description.',
+              });
+            } else if (result.state === 'success' && old) {
+              await github.rest.issues.deleteComment({
+                owner: context.repo.owner, repo: context.repo.repo, comment_id: old.id,
+              });
+            }
+            if (result.state === 'failure') core.setFailed(result.why);

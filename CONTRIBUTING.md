@@ -166,6 +166,33 @@ If you already have 2 open PRs, wait for one to be merged or close one before op
 1. Create a PR
 1. Make sure that the automatic CI checks pass for your PR.
 
+## Fixing a bug
+
+Thank you for helping us fix bugs. Before you open a `fix:` PR, make sure that a user can hit the bug in the running product.
+
+Tell us how in the PR:
+
+- **UI bug:** the steps to click through, and a screenshot or short video before and after the fix.
+- **Backend bug:** the API request, data or configuration that triggers it, and the output before and after the fix.
+
+You can show the bug on the latest release or on `main`. If a linked issue already has the steps, link it and skip the steps.
+
+A unit test alone is not enough, because it can call code that no user action reaches.
+
+**Found it by reading code, or not sure that it is real?** Open an issue first and tell us what you saw. We will help you find out.
+
+If the steps are missing, we add the `needs-repro` label. Add them when you can, and we will continue the review. PRs without activity close automatically. If yours closes, comment with the steps and we will reopen it.
+
+You can use AI tools, but you must understand your change and test it yourself.
+
+Documentation, typo, test and refactor PRs do not need steps. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+
+## Screenshots for UI changes
+
+If your PR changes files in `web/src/`, add a screenshot or short video under the `### Before` heading and another under the `### After` heading of the PR template. Drag the files into the PR description to upload them. A side-by-side image is fine if you add it under both headings.
+
+The `Frontend Screenshot Check` blocks the PR until both headings have an image or video, and it runs again when you edit the description. If your change has nothing visible to show, say so in the PR, and a maintainer can mark it as having no UI change.
+
 ## PR title should meet following criteria:
 
 1. build: Changes that affect the build system or external dependencies (example scopes: gulp, broccoli, npm)
