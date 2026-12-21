@@ -458,6 +458,8 @@ export class LogsPage {
         this.drillDownSelectedChip = '[data-test="logs-drilldown-selected-chip"]';
         this.drillDownBaselineChip = '[data-test="logs-drilldown-baseline-chip"]';
         this.drillDownStripClear = '[data-test="logs-drilldown-strip-clear"]';
+        this.drillDownSqlModeState = '[data-test="logs-drill-down-sql-mode-text"]';
+        this.drillDownToggle = '[data-test="logs-drilldown-toggle"]';
         this.drillDownStripCanvas = 'canvas';
         this.drillDownChipsRow = '[data-test="logs-drilldown-chips"]';
         this.drillDownRailSeparator = '[data-test="logs-drilldown"] .field-list-separator';
@@ -7968,6 +7970,20 @@ export class LogsPage {
 
     async expectDrillDownStripClearVisible() {
         await expect(this.page.locator(this.drillDownSelectedChip).locator(this.drillDownStripClear)).toBeVisible();
+    }
+
+    /** SQL mode in Drill down shows its own notice instead of an empty field column (#17737). */
+    async expectDrillDownSqlModeNotice() {
+        await expect(this.page.locator(this.drillDownSqlModeState)).toBeVisible({ timeout: 15000 });
+        await expect(this.page.locator(this.drillDownToggle).first()).toBeDisabled();
+        await expect(this.page.locator(this.drillDownDimensions)).toBeHidden();
+    }
+
+    async turnOffSqlModeFromDrillDown() {
+        await this.page.locator(this.drillDownSqlModeState).getByRole('button').click();
+        await expect(this.page.locator(this.drillDownSqlModeState)).toBeHidden({ timeout: 15000 });
+        await expect.poll(() => this.isSqlModeEnabled(), { timeout: 15000 }).toBe(false);
+        await expect(this.page.locator(this.drillDownDimensions)).toBeVisible({ timeout: 15000 });
     }
 
     /** Drags the field rail's edge right until the rail's own width limit stops it. */

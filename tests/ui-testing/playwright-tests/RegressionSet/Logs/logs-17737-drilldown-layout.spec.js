@@ -1,4 +1,4 @@
-// Drill down layout (#17737): the histogram follows its strip's width, and the Selected/Baseline chips are never cut.
+// Drill down (#17737): the histogram follows its strip's width, the chips are never cut, and SQL mode shows a notice.
 
 const {
   test,
@@ -110,6 +110,27 @@ test.describe("Drill down layout (#17737)", () => {
         })
         .toEqual([]);
       await pm.logsPage.expectDrillDownStripClearVisible();
+    },
+  );
+
+  test(
+    "SQL mode in Drill down shows a notice, and turning it off brings Drill down back",
+    {
+      tag: ["@bug-17737", "@P2", "@regression", "@logsRegression"],
+    },
+    async () => {
+      await tr.openLogs(stream);
+      await tr.runLogsSearch();
+      await tr.openDrillDown();
+      await tr.waitForDrillDownDashboard();
+
+      await pm.logsPage.clickSQLModeToggle();
+      await pm.logsPage.expectDrillDownSqlModeNotice();
+
+      await pm.logsPage.turnOffSqlModeFromDrillDown();
+      // Turning SQL off clears the query, so Drill down waits for a new run.
+      await tr.runLogsSearch();
+      await tr.waitForDrillDownDashboard();
     },
   );
 });
