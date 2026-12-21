@@ -7,6 +7,7 @@
 // `v-if`-guarded manual checks in the submit handler.
 
 import { z } from "zod";
+import { hasRef, REFUSED_FIELD_KEY } from "@/components/secrets/secretRefs";
 import {
   ATTEMPTS_MAX,
   ATTEMPTS_MIN,
@@ -55,6 +56,7 @@ export const makeRemoteTaskSchema = (
       username: z.string().optional().default(""),
       password: z.string().optional().default(""),
       authHeaderName: z.string().optional().default(""),
+      authorizationValue: z.string().optional().default(""),
       headers: z
         .array(
           z.object({
@@ -143,6 +145,20 @@ export const makeRemoteTaskSchema = (
           t("aiObservability.remoteTasks.form.validation.tokenRequired"),
         );
       }
+      // This auth is stored as task material and sent verbatim, so a ref would go out as text.
+      const refuseRef = (value: string, path: string) => {
+        if (hasRef(value)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [path],
+            message: t(REFUSED_FIELD_KEY),
+          });
+        }
+      };
+      if (values.authType === "bearer" || values.authType === "api_key_header") {
+        refuseRef(values.token, "token");
+      }
+      if (values.authType === "basic") refuseRef(values.password, "password");
 
       // A row the user started and abandoned is a validation error rather than a
       // silent drop: a header meant to be sent that never is, is the kind of bug
@@ -198,6 +214,7 @@ export const remoteTaskFormDefaults = (): RemoteTaskFormValues => ({
   username: "",
   password: "",
   authHeaderName: "",
+  authorizationValue: "",
   headers: [],
   requestTemplate: "",
   responseSchema: DEFAULT_RESPONSE_SCHEMA,
@@ -224,7 +241,10 @@ function authPayload(values: RemoteTaskFormValues): CreateRemoteTaskAuthPayload 
         secret: { type: "token", value: values.token },
       };
     default:
-      return { type: "none" };
+      // A stored `authorization` auth has no control yet; a test still sends its ref text.
+      return values.authorizationValue
+        ? { type: "authorization", value: values.authorizationValue }
+        : { type: "none" };
   }
 }
 
@@ -306,7 +326,7 @@ export function remoteTaskToFormValues(task: {
   description?: string | null;
   endpoint: string;
   httpMethod: string;
-  auth: { type: string; headerName?: string };
+  auth: { type: string; headerName?: string; value?: string };
   customHeaders: { key: string; value?: string; usesSecret?: boolean }[];
   requestTemplate?: string | null;
   responseSchema: string;
@@ -327,6 +347,7 @@ export function remoteTaskToFormValues(task: {
       : "POST",
     authType,
     authHeaderName: task.auth.headerName ?? "",
+    authorizationValue: task.auth.type === "authorization" ? (task.auth.value ?? "") : "",
     endpoint: task.endpoint,
     headers: task.customHeaders.map((header) => ({
       key: header.key,

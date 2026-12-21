@@ -287,6 +287,34 @@ describe("Schema Component Tests", () => {
       expect(doc_time_max).toMatch(plain);
     });
 
+    it("shows the stats once the stream has them", () => {
+      expect(wrapper.vm.hasStats).toBe(true);
+      expect(wrapper.find('[data-test="schema-stats-pending"]').exists()).toBe(false);
+    });
+
+    it("shows no stats yet, not the 1970 epoch, while a new stream's stats are 0", async () => {
+      wrapper.vm.indexData.name = "test-stream";
+      wrapper.vm.indexData.stats = {
+        ...wrapper.vm.indexData.stats,
+        original_doc_time_min: 0,
+        original_doc_time_max: 0,
+        doc_time_min: "1970-01-01 00:00:00",
+        doc_time_max: "1970-01-01 00:00:00",
+        doc_num: 0,
+      };
+      await wrapper.vm.$nextTick();
+      expect(wrapper.find('[data-test="schema-stats-pending"]').text()).toBe("No stats yet");
+      expect(wrapper.text()).not.toContain("1970");
+    });
+
+    it("claims no stats only after the stream has loaded", async () => {
+      wrapper.vm.indexData.name = "test-stream";
+      wrapper.vm.indexData.stats = {};
+      await wrapper.vm.$nextTick();
+      expect(wrapper.vm.statsLoaded).toBe(false);
+      expect(wrapper.find('[data-test="schema-stats-pending"]').exists()).toBe(false);
+    });
+
     it("should compute hasUserDefinedSchema correctly", () => {
       // Initially false
       expect(wrapper.vm.hasUserDefinedSchema).toBe(false);

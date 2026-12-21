@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div data-test="condition-builder" class="flex w-full flex-col gap-1">
     <FilterBuilder
       ref="builderRef"
-      :profile="profile"
+      profile="pipeline"
       :model-value="conditionGroup"
       :fields="filterFields"
       :load-values="loadValues"
@@ -34,36 +34,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       {{ t("pipeline.fillAllConditionFields") }}
     </div>
-    <div
-      v-for="w in columnWarnings"
-      :key="w.column"
-      class="text-status-warning-text text-xs"
-      data-test="condition-builder-unknown-column-warning"
-    >
-      {{ t("flow.condition.unknownColumn", { column: w.column }) }}
-      <template v-if="w.suggestion">
-        {{ t("flow.condition.unknownColumnSuggestion", { suggestion: w.suggestion }) }}
-      </template>
-    </div>
     <slot name="guidelines" />
   </div>
 </template>
 
 <script lang="ts" setup>
 import { computed, ref, shallowRef } from "vue";
-import { cloneDeep } from "lodash-es";
 import { useI18nTyped } from "@/types/i18n";
 import { getUUID } from "@/utils/zincutils";
 import { toFilterFieldType, type FilterField } from "@/utils/query/filterBar";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
 import type { FilterIssue } from "@/components/filterBar/filterProfiles";
-import { findUnresolvableColumns } from "./conditionColumnCheck";
 
 interface FieldOption {
   label?: unknown;
   value?: unknown;
   type?: string;
-  header?: boolean;
 }
 
 const props = withDefaults(
@@ -71,18 +57,12 @@ const props = withDefaults(
     fields?: FieldOption[];
     /** The saved rule, in any engine version; it is written back unchanged until edited. */
     initialConditions?: unknown;
-    profile?: "pipeline" | "workflow";
-    normalizeColumnNames?: boolean;
-    optional?: boolean;
     loadValues?: (field: string, search: string) => Promise<string[]>;
   }>(),
   {
     fields: () => [],
     initialConditions: undefined,
     loadValues: undefined,
-    profile: "pipeline",
-    normalizeColumnNames: false,
-    optional: false,
   },
 );
 
@@ -94,8 +74,7 @@ const issues = ref<FilterIssue[]>([]);
 
 const filterFields = computed<FilterField[]>(() =>
   props.fields
-    // Group headings (the HTTP request fields) are picker sections, not fields.
-    .filter((field) => !field?.header && field?.value !== undefined && field.value !== "")
+    .filter((field) => field?.value !== undefined && field.value !== "")
     .map((field) => ({
       name: String(field.value),
       label: String(field.label ?? field.value),
@@ -104,12 +83,6 @@ const filterFields = computed<FilterField[]>(() =>
 );
 
 const showIncomplete = computed(() => issues.value.some((issue) => issue.nodeId !== null));
-
-const columnWarnings = computed(() =>
-  props.normalizeColumnNames && props.fields.length
-    ? findUnresolvableColumns(conditionGroup.value, props.fields)
-    : [],
-);
 
 const onChange = (next: unknown) => {
   conditionGroup.value = next;
@@ -134,34 +107,20 @@ const passthroughGroup = () => ({
   ],
 });
 
-const normalizeColumns = (node: any): void => {
-  if (!node || typeof node !== "object") return;
-  if (typeof node.column === "string" && node.column.includes(".")) {
-    node.column = node.column.replace(/\./g, "_");
-  }
-  if (Array.isArray(node.conditions)) node.conditions.forEach(normalizeColumns);
-};
-
 const isV2Tree = (value: unknown): boolean =>
   Boolean(value) && typeof value === "object" && (value as any).filterType === "group";
 
 /** Validates and returns `{ version, conditions }`; null when a required rule is not complete. */
 const submit = async () => {
   issues.value = builderRef.value?.validate() ?? [];
-  const complete = valid.value;
-  if (!complete && !props.optional) return null;
+  if (!valid.value) return null;
   const saved = conditionGroup.value;
   // An unedited V0/V1 rule goes back as stored with no version, which the backend reads as V1.
   if (saved && !isV2Tree(saved) && !(Array.isArray(saved) && !saved.length)) {
-    return props.optional ? { conditions: saved, complete } : { conditions: saved };
+    return { conditions: saved };
   }
   const empty = !isV2Tree(saved) || (saved as any).conditions?.length === 0;
-  let conditions: any = empty ? passthroughGroup() : saved;
-  if (props.normalizeColumnNames) {
-    conditions = cloneDeep(conditions);
-    normalizeColumns(conditions);
-  }
-  return props.optional ? { version: 2, conditions, complete } : { version: 2, conditions };
+  return { version: 2, conditions: empty ? passthroughGroup() : saved };
 };
 
 defineExpose({ submit, conditionGroup });

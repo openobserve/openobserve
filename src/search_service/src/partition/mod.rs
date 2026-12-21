@@ -24,7 +24,7 @@ use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
 use self::{
-    aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
+    aggregate::{StreamingAggsRun, prepare_streaming_aggregate, run_agg_without_cache},
     by_time::{RowsPartition, time_ordered_partitions, time_step},
     cpu_cores::estimated_secs,
     sql_context::{PartitionMode, PartitionSqlContext},
@@ -32,7 +32,6 @@ use self::{
 };
 use crate::{
     cache::rows::RowsCacheKey,
-    datafusion::physical_plan::streaming_aggs_exec,
     input::{CacheMode, SearchInput},
 };
 
@@ -46,11 +45,8 @@ pub(crate) enum PartitionPlan {
         parts: Vec<RowsPartition>,
         rows_cache: Option<RowsCacheKey>,
     },
-    /// Aggregation cache slices, merged under `streaming_id`.
-    Aggregate {
-        streaming_id: String,
-        partitions: Vec<[i64; 2]>,
-    },
+    /// Aggregation cache slices of one streaming aggregation search.
+    Aggregate(StreamingAggsRun),
 }
 
 /// Cuts a search's window into partitions around the cached aggregation and row results its
@@ -73,7 +69,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
     let raw_streams = match &input.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => {
-            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await?
+            crate::raw_streams::resolve(org_id, input.stream_type, &req.query.sql, user_id).await
         }
     };
     let streams = ctx.scanned_streams();
@@ -107,7 +103,7 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         return Ok(PartitionPlan::Whole);
     }
 
-    let Some((streaming_id, strategy)) =
+    let Some(run) =
         prepare_streaming_aggregate(trace_id, input, &ctx, fields, &raw_streams).await?
     else {
         log::info!(
@@ -115,9 +111,5 @@ pub(crate) async fn plan_partitions(input: &SearchInput) -> Result<PartitionPlan
         );
         return Ok(PartitionPlan::Whole);
     };
-    streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
-    Ok(PartitionPlan::Aggregate {
-        partitions: strategy.to_time_partitions(ctx.sql_order_by),
-        streaming_id,
-    })
+    Ok(PartitionPlan::Aggregate(run))
 }

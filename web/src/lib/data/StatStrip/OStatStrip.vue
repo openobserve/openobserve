@@ -421,6 +421,7 @@ const clear = () => {
           :description="item.description"
           :hide-value="hideValues"
           :dense="dense"
+          :clearable="item.clearable"
           :tabindex="chipTabindex(item)"
           :data-test="item.dataTest"
           @click="onChipClick(item)"

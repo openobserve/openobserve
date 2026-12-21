@@ -21,17 +21,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template v-if="activeTab === 'tags'">
       <div data-test="event-metadata" class="sticky top-0 flex p-2 px-3">
         <div class="flex w-full flex-col">
-          <div class="w-full pb-2 text-xs">
-            <OIcon name="mail" size="sm" class="pe-1" />
-            {{ sessionDetails.user_email || t("common.unknownUser") }}
-          </div>
+          <OTruncatedText as="div" class="w-full pb-2 text-xs">
+            <OIcon name="person" size="sm" class="pe-1" />
+            {{ sessionDetails.user_label || t("common.unknownUser") }}
+          </OTruncatedText>
           <OTruncatedText as="div" class="mb-2 w-full pe-1 text-xs">
             <OIcon name="schedule" size="sm" class="pe-1" />
             {{ sessionDetails.date }}
           </OTruncatedText>
           <OTruncatedText as="div" class="mb-2 w-full pe-1 text-xs">
             <OIcon name="settings" size="sm" class="pe-1" />
-            {{ sessionDetails.browser }}, {{ sessionDetails.os }}
+            {{ browserOs }}
           </OTruncatedText>
           <OTruncatedText as="div" class="mb-2 w-full text-xs">
             <OIcon name="language" size="sm" class="pe-1" />
@@ -156,6 +156,7 @@ import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import PlayerTracesTab from "./PlayerTracesTab.vue";
+import { browserOsLabel } from "@/utils/rum/browserOs";
 import analytics from "@/services/product_analytics";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
@@ -200,6 +201,10 @@ const props = defineProps({
     default: false,
   },
 });
+
+const browserOs = computed(() =>
+  browserOsLabel(props.sessionDetails.browser, props.sessionDetails.os, t("common.unknown")),
+);
 
 const markedSet = computed(() => new Set(props.markedTimestamps));
 

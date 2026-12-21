@@ -432,6 +432,14 @@ describe("UserManagement", () => {
     expect(orgService.get_admin_org).toHaveBeenCalledTimes(1);
   });
 
+  it("hides the organization filter when the directory is refused", async () => {
+    orgService.get_admin_org.mockRejectedValue({ response: { status: 403, data: {} } });
+    const wrapper = await mountPage();
+
+    expect(wrapper.find('[data-test="user-management-org-select"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="user-management-search-input"]').exists()).toBe(true);
+  });
+
   describe("organization filter", () => {
     const ORG_A = "3MRK72SNBkJ7yd9Yhe5RqXTYf8V";
     const ORG_B = "3MTC6WDR3qUpIgkX8QE5UxCabcd";

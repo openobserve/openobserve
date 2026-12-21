@@ -37,19 +37,19 @@ export interface SecretItem {
   locator: string;
   version: string;
   json_key: string;
-  allowed_hosts: string[];
   created_by: string;
   updated_by: string;
   created_at: number;
   updated_at: number;
   has_value: boolean;
   used_by: SecretUsedBy;
+  /** Whether the caller may put this secret in a ref; listing it needs a different right. */
+  can_use: boolean;
 }
 
 export interface CreateSecretRequest {
   name: string;
   description: string;
-  allowed_hosts: string[];
   local?: { value: string };
   pointer?: { backend_id: string; locator: string; version: string; json_key: string };
 }
@@ -57,7 +57,6 @@ export interface CreateSecretRequest {
 /** Absent keys keep their value; name, source and backend_id are never sent. */
 export interface UpdateSecretRequest {
   description?: string;
-  allowed_hosts?: string[];
   value?: string;
   locator?: string;
   version?: string;

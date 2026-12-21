@@ -132,6 +132,19 @@ pub async fn get_with<C: ConnectionTrait>(
         .await?)
 }
 
+/// Reads the saved AutoResolve under a row lock, except on SQLite, which serializes writers.
+pub async fn locked(
+    txn: &sea_orm::DatabaseTransaction,
+    org: &str,
+    id: &str,
+) -> Result<Option<Model>, Error> {
+    let mut query = Entity::find_by_id(id.to_string()).filter(Column::Org.eq(org));
+    if txn.get_database_backend() != sea_orm::DatabaseBackend::Sqlite {
+        query = query.lock(sea_orm::sea_query::LockType::Update);
+    }
+    Ok(query.one(txn).await?)
+}
+
 pub async fn list(org: &str) -> Result<Vec<Model>, Error> {
     Ok(Entity::find()
         .filter(Column::Org.eq(org))

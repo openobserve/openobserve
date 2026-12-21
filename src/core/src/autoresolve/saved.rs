@@ -53,7 +53,9 @@ use super::{
     analysis_wait::{self, AUTORESOLVE_DELETED, LINK_PAUSED, LINK_REMOVED},
     approve::{self, ApproveError, Approver, Seams},
     live::{AutoResolveConnectionRef, connection_ref},
-    names_json, saved_connections, start_run_for, validate_connections,
+    names_json, saved_connections,
+    standing::{self, StandingGrant},
+    start_run_for, validate_connections,
 };
 
 /// The most alerts a new AutoResolve attaches to as it is created; each is one permission check.
@@ -147,6 +149,8 @@ pub struct SavedDetail {
     #[serde(flatten)]
     pub autoresolve: SavedView,
     pub approvers: Vec<Approver>,
+    /// Its active standing approvals, newest first; Stop ends them all.
+    pub standing: Vec<StandingGrant>,
 }
 
 /// `GET …/autoresolve/saved`, sorted by name.
@@ -361,9 +365,13 @@ pub async fn get(org: &str, id: &str, reader: &dyn AlertReader) -> Result<SavedD
         .map(|c| c.id.clone())
         .collect();
     let approvers = approve::approvers_for(org, &ids).await;
+    let standing = standing::list(org, id)
+        .await
+        .map_err(|e| SavedError::Db(e.into()))?;
     Ok(SavedDetail {
         autoresolve,
         approvers,
+        standing,
     })
 }
 
@@ -452,7 +460,7 @@ pub async fn run_saved(
     let row = table::get(org, id).await?.ok_or(SavedError::NotFound)?;
     let connections = saved_connections(&row).map_err(SavedError::Run)?;
     // A person runs it as themselves, so only over the MCPs they may list, as a new run checks.
-    let permitted = approve::permitted_connections(org, email, "LIST")
+    let permitted = crate::ai_chat::grants::permitted_toolsets(org, email, "LIST")
         .await
         .map_err(SavedError::Db)?;
     if let Some(c) = first_unlisted(org, &connections, permitted.as_deref()) {
@@ -495,7 +503,7 @@ fn first_unlisted<'a>(
 ) -> Option<&'a AutoResolveConnectionRef> {
     connections
         .iter()
-        .find(|c| !approve::is_permitted(org, &c.id, permitted))
+        .find(|c| !crate::ai_chat::grants::is_toolset_permitted(org, &c.id, permitted))
 }
 
 /// Whether a run a firing starts can also ask for approval in Slack on this deployment.
@@ -1233,6 +1241,7 @@ mod tests {
             Ok(Some(AutoResolveConnection {
                 id: id.to_string(),
                 name: name.to_string(),
+                key: name.to_string(),
                 url: format!("https://{name}.example"),
                 read_headers: HashMap::new(),
                 write_headers: HashMap::new(),

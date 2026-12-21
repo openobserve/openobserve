@@ -1,4 +1,4 @@
-"""Function update branches, names the UI refuses but the API accepts, and VRL #ResultArray# on /functions/test."""
+"""Function update branches, the shared UI/API name rule, and VRL #ResultArray# on /functions/test."""
 from __future__ import annotations
 
 import urllib.parse
@@ -54,26 +54,18 @@ def test_update_with_unchanged_body_returns_the_function_not_a_save(client: Open
     assert body["name"] == name and body["function"] == stored["function"], body
 
 
-@pytest.mark.parametrize("label", ["has space", "has/slash", "9leading_digit"])
-def test_names_the_ui_refuses_are_accepted_and_stay_manageable_by_url(
-    client: OpenObserveClient, made: list[str], label: str
-):
-    """The UI name rule is stricter than the server's; such a function must still be editable and deletable."""
+@pytest.mark.parametrize("label", ["has space", "has/slash", "9leading_digit", "has-dash", "has@at"])
+def test_names_the_ui_refuses_are_refused_by_the_api_too(client: OpenObserveClient, made: list[str], label: str):
     name = f"{label}_{unique_name('lpf2p')}"
     made.append(name)
-    url = f"functions/{urllib.parse.quote(name, safe='')}"
 
     created = client.post("functions", json=_body(name, ".v = 1\n."))
-    assert created.status_code == 200, f"create refused {name!r}: {created.status_code} {created.text}"
-    assert _stored(client, name) is not None
 
-    updated = client.put(url, json=_body(name, ".v = 2\n."))
-    assert updated.status_code == 200, f"update by URL failed for {name!r}: {updated.status_code} {updated.text}"
-    assert ".v = 2" in _stored(client, name)["function"], "the update did not reach the stored body"
-
-    deleted = client.delete(url)
-    assert deleted.status_code == 200, f"delete by URL failed for {name!r}: {deleted.status_code} {deleted.text}"
-    assert _stored(client, name) is None, f"{name!r} is still listed after delete"
+    assert created.status_code == 400, f"create accepted {name!r}: {created.status_code} {created.text}"
+    assert created.json()["message"] == (
+        "Function name must start with a letter or underscore and use only letters, numbers and underscores"
+    )
+    assert _stored(client, name) is None, f"a refused name {name!r} must not be stored"
 
 
 EVENTS = [{"level": "info", "m": 1}, {"level": "error", "m": 2}]

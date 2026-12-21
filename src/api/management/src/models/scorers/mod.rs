@@ -317,7 +317,8 @@ impl ScorerResponseBody {
             .any(|key| self.params.get(key).is_some_and(|v| !v.is_null()))
     }
 
-    /// The endpoint keeps its origin and the auth and header names stay; their values are blanked.
+    /// The endpoint keeps its origin and the auth and header names stay; their values are blanked
+    /// unless they hold only `{{secrets.NAME}}` refs, which name a secret but carry no value.
     pub fn redact_credentials(&mut self) {
         if let Some(endpoint) = self.params.get_mut("endpoint")
             && let Some(raw) = endpoint.as_str()
@@ -327,7 +328,7 @@ impl ScorerResponseBody {
         if let Some(auth) = self.params.get_mut("auth").and_then(Value::as_object_mut) {
             for field in ["token", "password"] {
                 if let Some(value) = auth.get_mut(field) {
-                    *value = Value::String(String::new());
+                    blank_unless_ref(value);
                 }
             }
         }
@@ -337,7 +338,7 @@ impl ScorerResponseBody {
             .and_then(Value::as_array_mut);
         for header in headers.into_iter().flatten() {
             if let Some(value) = header.get_mut("value") {
-                *value = Value::String(String::new());
+                blank_unless_ref(value);
             }
         }
     }
@@ -377,6 +378,9 @@ pub struct ScorerTestRequestBody {
     /// Values for the variables referenced by the template.
     #[serde(alias = "input_variables")]
     pub input_variables: Value,
+    /// The saved scorer under edit, so its kept refs need no new use right.
+    #[serde(default, alias = "entity_id")]
+    pub entity_id: Option<String>,
 }
 
 /// Request body for previewing the derived LLM Judge output schema.
@@ -578,6 +582,15 @@ impl From<Vec<infra::table::scorers::Scorer>> for ListScorerVersionsResponseBody
         Self {
             versions: value.into_iter().map(ScorerResponseBody::from).collect(),
         }
+    }
+}
+
+fn blank_unless_ref(value: &mut Value) {
+    let is_ref = value
+        .as_str()
+        .is_some_and(config::meta::secret_refs::holds_only_refs);
+    if !is_ref {
+        *value = Value::String(String::new());
     }
 }
 
@@ -1024,5 +1037,30 @@ mod tests {
         let mut judge = ScorerResponseBody::from(sample_scorer());
         judge.params = serde_json::json!({"prompt": "Is it faithful?"});
         assert!(!judge.has_credentials());
+    }
+
+    #[test]
+    fn redaction_keeps_ref_text_which_names_a_secret_but_holds_no_value() {
+        let mut s = sample_scorer();
+        s.params = serde_json::json!({
+            "endpoint": "https://eval.example.com/score",
+            "auth": {"type": "bearer", "token": "{{secrets.SCORER_TOKEN}}"},
+            "custom_headers": [
+                {"key": "X-Key", "value": "Key {{secrets.SCORER_KEY}}"},
+                {"key": "X-Tenant", "value": "t3n"},
+                {"key": "X-Mixed", "value": "lit-9 {{secrets.SCORER_KEY}}"},
+            ],
+        });
+        let mut body = ScorerResponseBody::from(s);
+        body.redact_credentials();
+        assert_eq!(body.params["auth"]["token"], "{{secrets.SCORER_TOKEN}}");
+        assert_eq!(
+            body.params["custom_headers"],
+            serde_json::json!([
+                {"key": "X-Key", "value": "Key {{secrets.SCORER_KEY}}"},
+                {"key": "X-Tenant", "value": ""},
+                {"key": "X-Mixed", "value": ""},
+            ])
+        );
     }
 }

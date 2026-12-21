@@ -17,13 +17,15 @@
 
 #[cfg(any(feature = "enterprise", test))]
 mod ack_page;
+pub mod devices;
+pub mod pairing;
 
 use axum::{
     extract::{Path, Query},
     response::Response,
 };
-// Used only inside #[cfg(feature = "enterprise")] handler bodies.
-#[cfg(feature = "enterprise")]
+// Used only inside enterprise handler bodies and `internal_error`, which tests reach.
+#[cfg(any(feature = "enterprise", test))]
 use axum::{http::StatusCode, response::IntoResponse};
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(feature = "enterprise")]
@@ -50,7 +52,7 @@ const CONFIG: &str = "oncall";
 
 /// Open to any member of the org: gating the verbs behind admin locks out whoever holds the pager.
 #[cfg(feature = "enterprise")]
-const RESPONSES: &str = "oncall_responses";
+pub(crate) const RESPONSES: &str = "oncall_responses";
 
 /// The org's own phone provider account is an org setting, so it takes the settings lock.
 #[cfg(feature = "enterprise")]
@@ -93,11 +95,24 @@ async fn allowed(
     resource: &str,
     permission: &str,
 ) -> Result<(), Response> {
-    let answer = try_check_permissions(
+    require_permission(
+        permitted(org_id, user_id, resource, permission).await,
+        "Forbidden",
+    )
+}
+
+/// [`allowed`]'s Check itself: `Err` is an OpenFGA outage, apart from a refusal.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn permitted(
+    org_id: &str,
+    user_id: &str,
+    resource: &str,
+    permission: &str,
+) -> Result<bool, openobserve_core::authz::unavailable::AuthzUnavailable> {
+    try_check_permissions(
         org_id, org_id, user_id, resource, permission, None, true, false, false,
     )
-    .await;
-    require_permission(answer, "Forbidden")
+    .await
 }
 
 /// Fails closed: any verb but GET on `/telephony` changes how the org is paged, so it needs PUT.
@@ -383,6 +398,9 @@ pub struct HandoffRequest {
     pub to_team_id: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The run and holder the client last showed; a page that moved since answers 409.
+    #[serde(default)]
+    pub seen: Option<config::meta::oncall::HandoffSeen>,
 }
 
 /// The cause belongs to the owner team's record, not to this one, so there is nothing else to send.
@@ -397,6 +415,9 @@ pub struct ConfirmRecoveryRequest {
 pub struct EscalateRequest {
     #[serde(default)]
     pub note: Option<String>,
+    /// The run and paged-rung count the client last showed; a page that moved since answers 409.
+    #[serde(default)]
+    pub seen: Option<config::meta::oncall::EscalateSeen>,
 }
 
 /// Priorities page differently, so the caller has to say which ladder to prove.
@@ -661,7 +682,7 @@ pub struct PutTelephonyRequest {
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
 /// The `sea-orm` text carries SQL fragments, and every endpoint here is open to the whole org.
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
     tracing::error!("[oncall] {context}: {e}");
     MetaHttpResponse::error(
@@ -669,6 +690,17 @@ fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
         "internal error".to_string(),
     )
     .into_response()
+}
+
+/// Names what the call acted on for `audit_middleware` (A5-R3). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn audit_target(mut res: Response, target: &str) -> Response {
+    res.extensions_mut()
+        .insert(o2_enterprise::enterprise::common::auditor::AuditTarget {
+            fleet_id: None,
+            target: target.to_string(),
+        });
+    res
 }
 
 /// A validation failure must not read as a server fault, or a typo looks like an outage.
@@ -695,6 +727,10 @@ fn to_response(e: anyhow::Error) -> Response {
             let body =
                 serde_json::json!({ "message": refusal.to_string(), "reason": refusal.reason });
             return (StatusCode::BAD_REQUEST, axum::Json(body)).into_response();
+        }
+        // Where the page is now, so the client refreshes instead of pressing again.
+        Some(OncallError::PageMoved(moved)) => {
+            return (StatusCode::CONFLICT, axum::Json(moved)).into_response();
         }
         None => StatusCode::INTERNAL_SERVER_ERROR,
     };
@@ -768,7 +804,7 @@ async fn page_problem(
 
 /// [`page_problem`] for an ack verb, so that a refusal names the verb refused.
 #[cfg(feature = "enterprise")]
-async fn page_problem_for(
+pub(crate) async fn page_problem_for(
     org_id: &str,
     response_id: &str,
     actor: &str,
@@ -883,7 +919,7 @@ fn responded_to(after: &config::meta::oncall::Response) {
 
 /// Acknowledges a page's problem as `actor`; a page whose alert is gone is stopped on its own.
 #[cfg(feature = "enterprise")]
-async fn acknowledge_page(
+pub(crate) async fn acknowledge_page(
     org_id: &str,
     response_id: &str,
     problem: Option<&openobserve_core::alerts::ack::Problem>,
@@ -925,6 +961,49 @@ async fn acknowledge_page(
     act(problem, actor, verb, source)
         .await
         .map_err(error_response)
+}
+
+/// Q3: the app's hand-off releases the ack as `mobile`; every other caller's as `oncall`. [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn hand_off_source(
+    app: Option<&openobserve_api_common::auth::mobile::MobileCaller>,
+) -> config::meta::alerts::ack::AckSource {
+    match app {
+        Some(_) => config::meta::alerts::ack::AckSource::Mobile,
+        None => config::meta::alerts::ack::AckSource::Oncall,
+    }
+}
+
+/// Clears the problem's ack for a hand-off; with `seen`, a page that moved answers 409 unchanged.
+#[cfg(feature = "enterprise")]
+async fn release_for(
+    problem: &openobserve_core::alerts::ack::Problem,
+    response_id: &str,
+    actor: &str,
+    app: Option<&openobserve_api_common::auth::mobile::MobileCaller>,
+    seen: Option<&config::meta::oncall::HandoffSeen>,
+) -> Result<(), Response> {
+    use openobserve_core::alerts::ack;
+
+    let source = hand_off_source(app);
+    let released = match seen {
+        None => ack::release_for_hand_off(problem, actor, source)
+            .await
+            .map(Ok),
+        Some(seen) => {
+            ack::release_for_seen_hand_off(problem, actor, source, response_id, seen).await
+        }
+    };
+    match released {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(moved)) => Err(to_response(
+            o2_enterprise::enterprise::oncall::service::OncallError::PageMoved(
+                config::meta::oncall::PageMoved::Handoff(moved),
+            )
+            .into(),
+        )),
+        Err(e) => Err(crate::request::alerts::ack::error_response(e)),
+    }
 }
 
 #[utoipa::path(
@@ -3197,7 +3276,7 @@ pub async fn resolve_response(
         );
         // Closed first, so a failed clear is retried by resolving the closed page again.
         if let Some(p) = problem.as_ref() {
-            let source = ack_source(delegated.as_deref(), &headers);
+            let source = ack_source(delegated.as_deref(), None, &headers);
             let closed_at = record
                 .closed_at
                 .unwrap_or_else(config::utils::time::now_micros);
@@ -3548,6 +3627,9 @@ pub async fn acknowledge_response(
     #[cfg(feature = "enterprise")] delegated: Option<
         axum::Extension<openobserve_api_common::auth::delegation::DelegatedCaller>,
     >,
+    #[cfg(feature = "enterprise")] app: Option<
+        axum::Extension<openobserve_api_common::auth::mobile::MobileCaller>,
+    >,
     #[cfg(feature = "enterprise")] headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -3583,7 +3665,7 @@ pub async fn acknowledge_response(
             Ok(false) => {}
             Err(e) => return crate::request::alerts::ack::error_response(e),
         }
-        let source = ack_source(delegated.as_deref(), &headers);
+        let source = ack_source(delegated.as_deref(), app.as_deref(), &headers);
         match acknowledge_page(
             &org_id,
             &response_id,
@@ -3676,7 +3758,7 @@ pub async fn unacknowledge_response(
             Ok(false) => {}
             Err(e) => return error_response(e),
         }
-        let source = ack_source(delegated.as_deref(), &headers);
+        let source = ack_source(delegated.as_deref(), None, &headers);
         // A page whose alert is gone holds no acknowledgement but its own, so there is nothing to
         // clear.
         let ack = match problem.as_ref() {
@@ -3817,7 +3899,10 @@ pub async fn unsnooze_response(
         ("response_id" = String, Path, description = "Response record ID"),
     ),
     request_body(content = HandoffRequest, content_type = "application/json"),
-    responses((status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::oncall::Response),
+        (status = 409, description = "page_moved: the page moved since `seen`; `now` is where it is", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -3826,6 +3911,9 @@ pub async fn unsnooze_response(
 pub async fn handoff_response(
     Path((org_id, response_id)): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] app: Option<
+        axum::Extension<openobserve_api_common::auth::mobile::MobileCaller>,
+    >,
     ValidatedJson(body): ValidatedJson<HandoffRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
@@ -3849,6 +3937,12 @@ pub async fn handoff_response(
         if body.to_team_id.is_none() && body.to.is_none() {
             return MetaHttpResponse::bad_request(HANDOFF_NEEDS_A_TARGET);
         }
+        // First: a stale tap is a moved page (409), whatever else it would now be refused for.
+        if let Err(e) =
+            escalation::check_handoff_seen(&org_id, &response_id, body.seen.as_ref()).await
+        {
+            return to_response(e);
+        }
         // Checked before the release, so a refused hand-off leaves the ack and the page alone.
         let checked = match (body.to_team_id.as_deref(), body.to.as_deref()) {
             (Some(team), _) => escalation::check_handoff_to_team(&org_id, &response_id, team)
@@ -3864,14 +3958,16 @@ pub async fn handoff_response(
         }
         // D27: the ack clears everywhere first; only the hand-off restarts a page.
         if let Some(problem) = problem.as_ref()
-            && let Err(e) = openobserve_core::alerts::ack::release_for_hand_off(
+            && let Err(resp) = release_for(
                 problem,
+                &response_id,
                 &user_email.user_id,
-                config::meta::alerts::ack::AckSource::Oncall,
+                app.as_deref(),
+                body.seen.as_ref(),
             )
             .await
         {
-            return crate::request::alerts::ack::error_response(e);
+            return resp;
         }
         let result = match (body.to_team_id.as_deref(), body.to.as_deref()) {
             (Some(team), _) => {
@@ -3881,6 +3977,7 @@ pub async fn handoff_response(
                     &user_email.user_id,
                     team,
                     body.note.as_deref(),
+                    body.seen.as_ref(),
                 )
                 .await
             }
@@ -3891,6 +3988,7 @@ pub async fn handoff_response(
                     &user_email.user_id,
                     person,
                     body.note.as_deref(),
+                    body.seen.as_ref(),
                 )
                 .await
             }
@@ -3994,7 +4092,10 @@ pub async fn confirm_recovery(
         ("response_id" = String, Path, description = "Response record ID"),
     ),
     request_body(content = EscalateRequest, content_type = "application/json"),
-    responses((status = 200, description = "Success", content_type = "application/json", body = Object)),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = Object),
+        (status = 409, description = "page_moved: the page moved since `seen`; `now` is where it is", content_type = "application/json", body = Object),
+    ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
         ("x-o2-mcp" = json!({"enabled": false}))
@@ -4037,6 +4138,7 @@ pub async fn escalate_response(
             &response_id,
             &user_email.user_id,
             body.note.as_deref(),
+            body.seen.as_ref(),
         )
         .await
         {
@@ -5367,6 +5469,14 @@ fn own_contact(is_member: bool, caller: &str, subject: &str) -> bool {
     is_member && caller.eq_ignore_ascii_case(subject)
 }
 
+/// Refuses a contact body carrying a push token; only the app sets one (MD-8). [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn contact_body_refusal(body: &SetContactRequest) -> Option<&'static str> {
+    body.push_token
+        .is_some()
+        .then_some("push tokens are set by the mobile app")
+}
+
 /// `unverified` is the point: somebody who saved a number must not learn otherwise at 3am.
 #[cfg(feature = "enterprise")]
 fn contact_body(
@@ -5470,7 +5580,7 @@ pub async fn get_contact(
     request_body(content = SetContactRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = Object),
-        (status = 400, description = "Not a dialable number", content_type = "application/json", body = Object),
+        (status = 400, description = "Not a dialable number, or the body carries a push token", content_type = "application/json", body = Object),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "update"})),
@@ -5493,6 +5603,9 @@ pub async fn set_contact(
         if !own_contact(is_member, caller, &subject_email) {
             return MetaHttpResponse::forbidden("Forbidden");
         }
+        if let Some(refusal) = contact_body_refusal(&body) {
+            return MetaHttpResponse::bad_request(refusal);
+        }
         // An empty string clears: a stored "" would look like a number to anything reading it.
         let phone = match body.phone {
             None => None,
@@ -5509,7 +5622,7 @@ pub async fn set_contact(
         };
         let patch = ContactPatch {
             phone,
-            push_token: blank_to_none(body.push_token),
+            push_token: None,
             quiet_hours: blank_to_none(body.quiet_hours),
         };
         match infra::table::oncall_user_contacts::upsert(
@@ -6512,7 +6625,10 @@ pub async fn put_telephony(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use o2_enterprise::enterprise::oncall::telephony_settings::{PutTelephony, put_telephony};
+        use o2_enterprise::enterprise::{
+            oncall::telephony_settings::{PutTelephony, put_telephony_as},
+            secret_store::SecretError,
+        };
 
         if let Err(res) = allowed(
             &org_id,
@@ -6530,9 +6646,15 @@ pub async fn put_telephony(
             auth_token: body.auth_token,
             from_number: body.from_number,
         };
-        match put_telephony(&org_id, req, config::utils::time::now_micros()).await {
+        let now = config::utils::time::now_micros();
+        match put_telephony_as(&org_id, &user_email.user_id, req, now).await {
             Ok(view) => MetaHttpResponse::json(view),
-            Err(e) => to_response(e),
+            Err(e) => match e.downcast_ref::<SecretError>() {
+                Some(code) => {
+                    openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string())
+                }
+                None => to_response(e),
+            },
         }
     }
     #[cfg(not(feature = "enterprise"))]
@@ -6593,6 +6715,20 @@ pub async fn delete_telephony(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A4-R13, Q3: a hand-off from the app records `mobile`; any other caller keeps `oncall`.
+    #[test]
+    fn test_a_hand_off_from_the_app_records_mobile() {
+        use config::meta::alerts::ack::AckSource;
+        use openobserve_api_common::auth::mobile::MobileCaller;
+
+        let app = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        assert_eq!(hand_off_source(Some(&app)), AckSource::Mobile);
+        assert_eq!(hand_off_source(None), AckSource::Oncall);
+    }
 
     /// A typed refusal keeps its own status even when its text says "unique".
     #[cfg(feature = "enterprise")]
@@ -7072,6 +7208,84 @@ mod tests {
         let with_note: EscalateRequest =
             serde_json::from_str(r#"{"note":"needs the db team"}"#).unwrap();
         assert_eq!(with_note.note.as_deref(), Some("needs the db team"));
+    }
+
+    /// A9-R6: the web sends no `seen`, and both bodies still read; the app's `seen` is read whole.
+    #[test]
+    fn test_seen_is_optional_on_escalate_and_hand_off() {
+        use config::meta::oncall::{EscalateSeen, HandoffSeen};
+
+        let escalate: EscalateRequest = serde_json::from_str(r#"{"note":"db"}"#).unwrap();
+        assert_eq!(escalate.seen, None);
+        let handoff: HandoffRequest = serde_json::from_str(r#"{"to":"bo@o2.ai"}"#).unwrap();
+        assert_eq!(handoff.seen, None);
+        let escalate: EscalateRequest =
+            serde_json::from_str(r#"{"seen":{"ladder_run":2,"fired":1}}"#).unwrap();
+        assert_eq!(
+            escalate.seen,
+            Some(EscalateSeen {
+                ladder_run: 2,
+                fired: 1
+            })
+        );
+        let handoff: HandoffRequest =
+            serde_json::from_str(r#"{"to":"bo@o2.ai","seen":{"ladder_run":1,"acked_by":null}}"#)
+                .unwrap();
+        assert_eq!(
+            handoff.seen,
+            Some(HandoffSeen {
+                ladder_run: 1,
+                acked_by: None
+            })
+        );
+    }
+
+    /// A9-R7: a moved page answers 409 with the same body shape on both routes.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_moved_page_answers_409_page_moved() {
+        use config::meta::oncall::{EscalateSeen, HandoffSeen, Moved, PageMoved};
+        use o2_enterprise::enterprise::oncall::service::OncallError;
+
+        let escalate = PageMoved::Escalate(Moved {
+            seen: EscalateSeen {
+                ladder_run: 1,
+                fired: 1,
+            },
+            now: EscalateSeen {
+                ladder_run: 1,
+                fired: 2,
+            },
+        });
+        let handoff = PageMoved::Handoff(Moved {
+            seen: HandoffSeen {
+                ladder_run: 1,
+                acked_by: Some("ana@o2.ai".into()),
+            },
+            now: HandoffSeen {
+                ladder_run: 2,
+                acked_by: None,
+            },
+        });
+        let cases = [
+            (
+                escalate,
+                serde_json::json!({"error": "page_moved", "seen": {"ladder_run": 1, "fired": 1}, "now": {"ladder_run": 1, "fired": 2}}),
+            ),
+            (
+                handoff,
+                serde_json::json!({"error": "page_moved", "seen": {"ladder_run": 1, "acked_by": "ana@o2.ai"}, "now": {"ladder_run": 2, "acked_by": null}}),
+            ),
+        ];
+        for (moved, want) in cases {
+            let resp = to_response(OncallError::PageMoved(moved).into());
+            assert_eq!(resp.status(), StatusCode::CONFLICT);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let got: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(got, want);
+        }
     }
 
     /// P1's ladder pages the whole schedule at once, which is a lot of phones for a test.
@@ -7898,6 +8112,25 @@ mod tests {
                 own_contact(is_member, caller, subject),
                 want,
                 "member={is_member} caller={caller} subject={subject}"
+            );
+        }
+    }
+
+    /// MD-8: any `push_token`, a clear included, is refused; a body without one is unchanged.
+    #[test]
+    fn test_a_contact_body_carrying_a_push_token_is_refused() {
+        for (body, refused) in [
+            (r#"{"push_token":"tok"}"#, true),
+            (r#"{"push_token":null}"#, true),
+            (r#"{"phone":"+15550100199","push_token":""}"#, true),
+            (r#"{"phone":"+15550100199"}"#, false),
+            (r#"{"quiet_hours":null}"#, false),
+        ] {
+            let body: SetContactRequest = serde_json::from_str(body).unwrap();
+            assert_eq!(
+                contact_body_refusal(&body),
+                refused.then_some("push tokens are set by the mobile app"),
+                "{body:?}"
             );
         }
     }

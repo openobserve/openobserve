@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          subtitle (structured ODrawer header). -->
     <template #header-right>
       <div
-        v-if="indexData.name"
+        v-if="indexData.name && statsLoaded"
         class="rounded-default bg-surface-panel border-border-default flex items-center gap-1.5 border px-2 py-1 max-md:hidden"
       >
         <img
@@ -38,15 +38,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="h-3.5 w-3.5 opacity-70"
         />
         <div class="flex items-center gap-1.5">
-          <span
-            class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+          <template v-if="hasStats">
+            <span
+              class="text-3xs rounded-default text-text-secondary bg-surface-subtle px-1.5 py-0.5 font-medium"
+            >
+              {{ displayTimezone }}
+            </span>
+            <div class="text-text-body text-xs font-semibold">
+              {{ indexData.stats.doc_time_min }}
+              <span class="text-base leading-none">→</span>
+              {{ indexData.stats.doc_time_max }}
+            </div>
+          </template>
+          <div
+            v-else
+            class="text-text-secondary text-xs font-semibold"
+            data-test="schema-stats-pending"
           >
-            {{ displayTimezone }}
-          </span>
-          <div class="text-text-body text-xs font-semibold">
-            {{ indexData.stats.doc_time_min }}
-            <span class="text-base leading-none">→</span>
-            {{ indexData.stats.doc_time_max }}
+            {{ t("logStream.noStatsYet") }}
           </div>
         </div>
       </div>
@@ -85,7 +94,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ parseInt(indexData.stats.doc_num).toLocaleString("en-US") }}
+                    {{
+                      hasStats ? parseInt(indexData.stats.doc_num).toLocaleString("en-US") : noValue
+                    }}
                   </div>
                 </div>
               </div>
@@ -107,7 +118,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.storage_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.storage_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -129,7 +140,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.compressed_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.compressed_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -151,7 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                   </div>
                   <div class="tile-value text-text-body flex items-end justify-start text-lg">
-                    {{ formatSizeFromMB(indexData.stats.index_size) }}
+                    {{ hasStats ? formatSizeFromMB(indexData.stats.index_size) : noValue }}
                   </div>
                 </div>
               </div>
@@ -1033,6 +1044,11 @@ export default defineComponent({
       () => store.state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
     );
     const indexData: any = ref(defaultValue());
+    // Stats come from a background job, so a just-created stream reports 0 for every figure.
+    // The header opens before the stream loads; until then, saying "no stats" would be wrong.
+    const statsLoaded = computed(() => indexData.value.stats?.original_doc_time_max !== undefined);
+    const hasStats = computed(() => Number(indexData.value.stats?.original_doc_time_max ?? 0) > 0);
+    const noValue = raw("—");
     const updateSettingsForm: any = ref(null);
     const isCloud = config.isCloud;
     // Empty means the stream inherits; a default must never be saved as the stream's own value.
@@ -2624,6 +2640,9 @@ export default defineComponent({
       raw,
       store,
       displayTimezone,
+      statsLoaded,
+      hasStats,
+      noValue,
       config,
       dateChangeValue,
       isCloud,

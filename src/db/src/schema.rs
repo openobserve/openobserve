@@ -83,8 +83,25 @@ pub async fn update_setting(
     stream_type: StreamType,
     metadata: impl Into<Metadata>,
 ) -> Result<(), anyhow::Error> {
+    update_setting_with_change(org_id, stream_name, stream_type, metadata).await?;
+    Ok(())
+}
+
+/// [update_setting], also saying whether it created the stream's schema row.
+pub async fn update_setting_with_change(
+    org_id: &str,
+    stream_name: &str,
+    stream_type: StreamType,
+    metadata: impl Into<Metadata>,
+) -> Result<bool, anyhow::Error> {
     let metadata: Metadata = metadata.into();
-    infra::schema::update_setting(org_id, stream_name, stream_type, metadata.clone()).await?;
+    let created = infra::schema::update_setting_with_change(
+        org_id,
+        stream_name,
+        stream_type,
+        metadata.clone(),
+    )
+    .await?;
 
     // super cluster
     #[cfg(feature = "enterprise")]
@@ -100,7 +117,7 @@ pub async fn update_setting(
         .map_err(|e| Error::Message(e.to_string()))?;
     }
 
-    Ok(())
+    Ok(created)
 }
 
 pub async fn set_stream_is_llm(

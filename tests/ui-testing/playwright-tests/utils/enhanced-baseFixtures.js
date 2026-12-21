@@ -17,6 +17,15 @@ function generateUUID() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+/** Messages the app logs when a label renders before its en-US text loaded (web/src/locales/index.ts). */
+function collectLateLabels(context) {
+  const late = [];
+  context.on('console', (msg) => {
+    if (msg.type() === 'error' && msg.text().startsWith('[i18n]')) late.push(msg.text());
+  });
+  return late;
+}
+
 /**
  * Enhanced test fixture with global session management
  * Uses saved authentication state from global setup
@@ -64,6 +73,12 @@ const test = baseTest.extend({
         } catch (_) {}
       }, cloudUserEmail);
 
+      // Save-Data turns off the app's idle warm-up, which would load late text before a test could notice it.
+      await context.addInitScript(() => {
+        if (navigator.connection) Object.defineProperty(navigator.connection, 'saveData', { get: () => true });
+      });
+      const lateLabels = collectLateLabels(context);
+
       // Add coverage collection (from original baseFixtures)
       if (coverageEnabled) {
         await context.addInitScript(() =>
@@ -100,6 +115,8 @@ const test = baseTest.extend({
           }
         }));
       }
+
+      expect(lateLabels, 'labels shown before their text loaded').toEqual([]);
 
     } finally {
       if (context) {

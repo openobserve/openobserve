@@ -81,12 +81,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </legend>
       <div v-if="authType === 'access_key'">
         <div v-if="!isUpdate || isUpdateAccessKey || accessKey == ''">
-          <OFormInput
+          <SecretValueFormInput
             data-test="add-cipher-key-akeyless-access-key-input"
             name="key.store.akeyless.auth.access_key"
             :label="t('cipherKey.accessKey')"
             required
             class="showLabelOnTop w-full"
+            :masked="false"
+            :destination-url="baseUrl"
+            :suggested-name="suggestSecretName('akeyless', 'access_key')"
           />
           <OButton
             data-test="add-cipher-key-akeyless-access-key-input-cancel"
@@ -149,14 +152,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
         </div>
         <div v-if="!isUpdate || isUpdateLDAPPass || ldapPassword == ''">
-          <OFormInput
+          <SecretValueFormInput
             data-test="add-cipher-key-akeyless-ldap-password-input"
             name="key.store.akeyless.auth.ldap.password"
             :label="t('cipherKey.ldapPassword')"
             required
             class="showLabelOnTop w-full"
-            type="password"
             autocomplete="new-password"
+            :destination-url="baseUrl"
+            :suggested-name="suggestSecretName('akeyless', 'ldap_password')"
           />
           <OButton
             data-test="add-cipher-key-akeyless-ldap-password-input-cancel"
@@ -246,10 +250,12 @@ import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
+import SecretValueFormInput from "@/components/secrets/SecretValueFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 
 export default defineComponent({
   name: "PageAddAkeylessType",
-  components: { OButton, OFormInput, OFormTextarea, OFormSelect },
+  components: { OButton, OFormInput, OFormTextarea, OFormSelect, SecretValueFormInput },
   props: {
     // Edit-vs-create flag from AddCipherKey. UI display state (drives the
     // read-only/edit branches for the secret fields) — NOT form data.
@@ -279,6 +285,7 @@ export default defineComponent({
     const ldapUsername = select((s) => s?.values?.key?.store?.akeyless?.auth?.ldap?.username, "");
     const ldapPassword = select((s) => s?.values?.key?.store?.akeyless?.auth?.ldap?.password, "");
     const secretType = select((s) => s?.values?.key?.store?.akeyless?.store?.type, "");
+    const baseUrl = select((s) => s?.values?.key?.store?.akeyless?.base_url, "");
 
     const authenticationTypeOptions = [
       { label: t("cipherKey.accessKey"), value: "access_key" },
@@ -312,6 +319,8 @@ export default defineComponent({
       ldapUsername,
       ldapPassword,
       secretType,
+      baseUrl,
+      suggestSecretName,
     };
   },
 });

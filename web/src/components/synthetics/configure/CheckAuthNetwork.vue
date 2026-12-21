@@ -17,14 +17,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
-import type { BrowserCheck } from "@/types/synthetics";
+import type { BrowserCheck, ProtocolCheck } from "@/types/synthetics";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
+import SecretValueInput from "@/components/secrets/SecretValueInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
 
-const props = defineProps<{ check: BrowserCheck; validationErrors?: Record<string, string> }>();
+const props = defineProps<{
+  check: BrowserCheck | ProtocolCheck;
+  validationErrors?: Record<string, string>;
+}>();
 const emit = defineEmits<{ "update:check": [value: BrowserCheck] }>();
 
 const { t } = useI18nTyped();
@@ -68,6 +73,14 @@ const authPassword = computed({
         : { type: "basic" as const, username: "", password: v },
     }),
 });
+
+// The server takes a ref only on an HTTP check that does not follow redirects.
+const acceptsRefs = computed(
+  () =>
+    "checkType" in props.check &&
+    props.check.checkType === "http" &&
+    props.check.http?.follow_redirects === false,
+);
 
 // ── Headers ───────────────────────────────────────────────────────────────────
 
@@ -151,12 +164,15 @@ function removeCookie(index: number) {
                 t("synthetics.authNetwork.secret")
               }}</OBadge>
             </label>
-            <OInput
+            <SecretValueInput
               v-model="authPassword"
-              type="password"
               :placeholder="t('synthetics.authNetwork.passwordPlaceholder')"
               :error="!!validationErrors?.['auth.password']"
               :error-message="raw(validationErrors?.['auth.password'])"
+              :refuses-refs="!acceptsRefs"
+              :destination-url="check.url"
+              :suggested-name="suggestSecretName(check.name || 'check', 'password')"
+              picker-data-test="synthetics-check-auth-network-password-picker"
               data-test="synthetics-check-auth-network-password-input"
             />
           </div>

@@ -118,16 +118,6 @@ pub const SKIP_ROUTES: &[SkipRoute] = &[
         THIRD_PARTY,
     ),
     SkipRoute::new(
-        &["POST"],
-        "/api/v2/{org_id}/workflows/hooks/{trigger_id}",
-        THIRD_PARTY,
-    ),
-    SkipRoute::new(
-        &["GET"],
-        "/api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id}",
-        THIRD_PARTY,
-    ),
-    SkipRoute::new(
         &["GET"],
         "/api/v2/{org_id}/alerts/charts/render",
         "signed chart image fetched by mail and chat clients",

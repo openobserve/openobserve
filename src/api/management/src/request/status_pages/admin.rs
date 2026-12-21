@@ -27,6 +27,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use common::meta::http::HttpResponse as MetaHttpResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::status_pages::DomainInstallationResponse;
 use config::meta::status_pages::{
     CreateDomainRequest, CreateNoticeRequest, CreatePageRequest, MarkFalsePositiveRequest,
     NoticeUpdateRequest, SetComponentsRequest, UpdateNoticeRequest, UpdatePageRequest,
@@ -848,7 +850,7 @@ pub async fn check_domain(Path((org_id, did)): Path<(String, String)>) -> Respon
     tag = "Status Pages",
     operation_id = "ReleaseShadowedStatusPageDomains",
     summary = "Release every custom domain claim that is not the holder of its hostname",
-    description = "Root only. Run before rolling back to a release that reads claims by hostname alone.",
+    description = "Root or an admin of the `_meta` organization only. Run before rolling back to a release that reads claims by hostname alone.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -870,8 +872,7 @@ pub async fn release_shadowed(Path(org_id): Path<String>, headers: HeaderMap) ->
     }
     #[cfg(feature = "enterprise")]
     {
-        let refusal = "only a root user may release shadowed claims";
-        let user_id = match root_caller(&headers, refusal) {
+        let user_id = match installation_admin(&headers, "release shadowed claims").await {
             Ok(user_id) => user_id,
             Err(refused) => return refused,
         };
@@ -894,13 +895,13 @@ pub async fn release_shadowed(Path(org_id): Path<String>, headers: HeaderMap) ->
     tag = "Status Pages",
     operation_id = "GetStatusPageDomainInstallation",
     summary = "Read the custom domain installation status",
-    description = "Root only. Every key is always present: with built-in TLS the status is filled, in proxy mode only `enabled` and `tls` are, and while custom domains are off only `tls` says which mode is configured.",
+    description = "Root and admins of the `_meta` organization read everything, with `can_act` true. Whoever may create status pages in the org (an org admin when OpenFGA is off) reads the same keys with `can_act` false and without listener nodes and addresses, the lease, or the CA error text. Every key is always present: with built-in TLS the status is filled, in proxy mode only `enabled` and `tls` are, and while custom domains are off only `tls` says which mode is configured.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -916,8 +917,14 @@ pub async fn installation_status(Path(org_id): Path<String>, headers: HeaderMap)
     }
     #[cfg(feature = "enterprise")]
     {
-        let call = openobserve_core::status_pages::installation_status();
-        root_installation(&org_id, &headers, ("installation_status", None), call).await
+        let can_act = match installation_reader(&org_id, &headers).await {
+            Ok(can_act) => can_act,
+            Err(refused) => return refused,
+        };
+        match openobserve_core::status_pages::installation_status().await {
+            Ok(view) => MetaHttpResponse::json(DomainInstallationResponse::new(view, can_act)),
+            Err(e) => map_err("installation_status", e),
+        }
     }
 }
 
@@ -928,13 +935,13 @@ pub async fn installation_status(Path(org_id): Path<String>, headers: HeaderMap)
     tag = "Status Pages",
     operation_id = "CheckStatusPageDomainInstallation",
     summary = "Check the custom domain installation again",
-    description = "Root only, with built-in TLS. Asks the domain manager for the installation check of the domain target now, while the target's validation attempts for the hour have room. In proxy mode and while custom domains are off it is refused.",
+    description = "Root or an admin of the `_meta` organization only, with built-in TLS. Asks the domain manager for the installation check of the domain target now, while the target's validation attempts for the hour have room. In proxy mode and while custom domains are off it is refused.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -952,7 +959,7 @@ pub async fn installation_check(Path(org_id): Path<String>, headers: HeaderMap) 
     {
         let call = openobserve_core::status_pages::installation_check();
         let ctx = ("installation_check", Some("installation_check"));
-        root_installation(&org_id, &headers, ctx, call).await
+        installation_action(&org_id, &headers, ctx, call).await
     }
 }
 
@@ -963,13 +970,13 @@ pub async fn installation_check(Path(org_id): Path<String>, headers: HeaderMap) 
     tag = "Status Pages",
     operation_id = "ResetStatusPageDomainKeyCheck",
     summary = "Reset the custom domain key check value",
-    description = "Root only, with built-in TLS. Run after the domain key was replaced: the next node with a key stores its own check value, and every certificate is then issued again. In proxy mode and while custom domains are off it is refused.",
+    description = "Root or an admin of the `_meta` organization only, with built-in TLS. Run after the domain key was replaced: the next node with a key stores its own check value, and every certificate is then issued again. In proxy mode and while custom domains are off it is refused.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -990,7 +997,7 @@ pub async fn installation_reset_key_check(
     {
         let call = openobserve_core::status_pages::installation_reset_key_check();
         let ctx = ("installation_reset_key_check", Some("reset_key_check"));
-        root_installation(&org_id, &headers, ctx, call).await
+        installation_action(&org_id, &headers, ctx, call).await
     }
 }
 
@@ -1001,13 +1008,13 @@ pub async fn installation_reset_key_check(
     tag = "Status Pages",
     operation_id = "RecheckStatusPageDomainEpoch",
     summary = "Re-check every custom domain after a restore",
-    description = "Root only, with built-in TLS. When the stored epoch differs from the configured one, asks every holder for its proof, starts the 72 hours of those whose proof is gone and lapses none, then writes the configured epoch. With equal epochs it only returns the status. In proxy mode and while custom domains are off it is refused.",
+    description = "Root or an admin of the `_meta` organization only, with built-in TLS. When the stored epoch differs from the configured one, asks every holder for its proof, starts the 72 hours of those whose proof is gone and lapses none, then writes the configured epoch. With equal epochs it only returns the status. In proxy mode and while custom domains are off it is refused.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
     ),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationView),
+        (status = 200, description = "Success", content_type = "application/json", body = config::meta::status_pages::DomainInstallationResponse),
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
@@ -1028,14 +1035,14 @@ pub async fn installation_recheck_epoch(
     {
         let call = openobserve_core::status_pages::installation_recheck_epoch();
         let ctx = ("installation_recheck_epoch", Some("recheck_epoch"));
-        root_installation(&org_id, &headers, ctx, call).await
+        installation_action(&org_id, &headers, ctx, call).await
     }
 }
 
-/// The root check is in the handler, as `release_shadowed` does it; a refused action is the
+/// The admin check is in the handler, as `release_shadowed` does it; a refused action is the
 /// error every refused write uses. An action is audited once it answered.
 #[cfg(feature = "enterprise")]
-async fn root_installation(
+async fn installation_action(
     org_id: &str,
     headers: &HeaderMap,
     (ctx, audited): (&str, Option<&str>),
@@ -1043,8 +1050,7 @@ async fn root_installation(
         Output = Result<config::meta::status_pages::DomainInstallationView, anyhow::Error>,
     >,
 ) -> Response {
-    let refusal = "only a root user may read or repair the installation";
-    let user_id = match root_caller(headers, refusal) {
+    let user_id = match installation_admin(headers, "repair the installation").await {
         Ok(user_id) => user_id,
         Err(refused) => return refused,
     };
@@ -1053,7 +1059,7 @@ async fn root_installation(
             if let Some(action) = audited {
                 audit(org_id, user_id, action, None).await;
             }
-            MetaHttpResponse::json(view)
+            MetaHttpResponse::json(DomainInstallationResponse::new(view, true))
         }
         Err(e) => map_err(ctx, e),
     }
@@ -1090,6 +1096,12 @@ async fn caller_can_read_check(
 /// effort — an audit-write failure must not fail the user's operation, but it
 /// is logged loudly.
 async fn audit(org_id: &str, actor: &str, action: &str, notice_id: Option<&str>) {
+    // A person's scope names who acts: in a root session, the engineer rather than root.
+    #[cfg(feature = "enterprise")]
+    let scope = config::meta::audit::audit_ctx::current()
+        .filter(|ctx| ctx.actor_kind == config::meta::audit::ActorKind::User);
+    #[cfg(feature = "enterprise")]
+    let actor = scope.as_ref().map_or(actor, |ctx| ctx.actor.as_str());
     if let Err(e) =
         openobserve_core::status_pages::write_audit(org_id, actor, action, notice_id).await
     {
@@ -1103,14 +1115,53 @@ fn user_id_of(headers: &HeaderMap) -> Option<&str> {
     std::str::from_utf8(headers.get("user_id")?.as_bytes()).ok()
 }
 
-/// The caller's exact identity when it is a root user. A missing or invalid identity, and any
-/// other user, is refused, so the check and the audit read the same one.
+/// The caller's exact identity when it is root or a `_meta` admin, so the check and the audit read
+/// the same one. `_meta` admins count because SSO never signs in root.
 #[cfg(feature = "enterprise")]
-fn root_caller<'a>(headers: &'a HeaderMap, refusal: &str) -> Result<&'a str, Response> {
+async fn installation_admin<'a>(headers: &'a HeaderMap, action: &str) -> Result<&'a str, Response> {
+    let meta = config::META_ORG_ID;
     match user_id_of(headers) {
-        Some(user_id) if db::user::is_root_user(user_id) => Ok(user_id),
-        _ => Err(MetaHttpResponse::forbidden(refusal)),
+        Some(user_id) if openobserve_core::users::is_org_admin(meta, user_id).await => Ok(user_id),
+        _ => Err(MetaHttpResponse::forbidden(format!(
+            "only the root user or an administrator of the {meta} organization may {action}"
+        ))),
     }
+}
+
+/// `Ok(true)` for root and `_meta` admins, `Ok(false)` for whoever may create status pages in the
+/// org: they set up custom domains and must see why one is not served.
+#[cfg(feature = "enterprise")]
+async fn installation_reader(org_id: &str, headers: &HeaderMap) -> Result<bool, Response> {
+    let refused = || {
+        MetaHttpResponse::forbidden(format!(
+            "only a user who may create status pages in {org_id} may read the installation"
+        ))
+    };
+    let Some(user_id) = user_id_of(headers) else {
+        return Err(refused());
+    };
+    if openobserve_core::users::is_org_admin(config::META_ORG_ID, user_id).await {
+        return Ok(true);
+    }
+    let writer = if o2_openfga::config::get_config().enabled {
+        try_check_permissions(
+            org_id,
+            org_id,
+            user_id,
+            "status_page",
+            "POST",
+            None,
+            // Create is an org-level route: custom-role grants sit on `status_page:_all_{org}`.
+            true,
+            false,
+            false,
+        )
+        .await
+        .map_err(openobserve_core::authz::unavailable::authz_unavailable_response)?
+    } else {
+        openobserve_core::users::is_org_admin(org_id, user_id).await
+    };
+    if writer { Ok(false) } else { Err(refused()) }
 }
 
 #[cfg(test)]
@@ -1172,7 +1223,8 @@ mod tests {
         Some(HeaderValue::from_str(user_id).unwrap())
     }
 
-    // The routes of this slice that check for root, as the production router mounts them.
+    // The routes of this slice that check for an installation admin, as the production router
+    // mounts them.
     fn app() -> Router {
         let base = "/{org_id}/status_pages/domains";
         Router::new()
@@ -1192,10 +1244,10 @@ mod tests {
             .route(&format!("{base}/release_shadowed"), post(release_shadowed))
     }
 
-    async fn send(method: Method, tail: &str, who: Option<HeaderValue>) -> Response {
+    async fn send(org_id: &str, method: Method, tail: &str, who: Option<HeaderValue>) -> Response {
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("/default/status_pages/domains/{tail}"));
+            .uri(format!("/{org_id}/status_pages/domains/{tail}"));
         if let Some(who) = who {
             request = request.header("user_id", who);
         }
@@ -1203,7 +1255,7 @@ mod tests {
         app().oneshot(request).await.unwrap()
     }
 
-    /// The four installation routes. `release_shadowed` is not among them: it mutates for root.
+    /// The four installation routes. `release_shadowed` is not among them: it mutates for an admin.
     async fn answers_for(who: Option<HeaderValue>) -> Vec<(&'static str, Response)> {
         let routes = [
             ("GET installation", Method::GET, "installation"),
@@ -1221,7 +1273,7 @@ mod tests {
         ];
         let mut answers = Vec::new();
         for (route, method, tail) in routes {
-            answers.push((route, send(method, tail, who.clone()).await));
+            answers.push((route, send("default", method, tail, who.clone()).await));
         }
         answers
     }
@@ -1236,7 +1288,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_caller_that_is_not_root_gets_403_on_all_four_installation_routes() {
+    async fn a_caller_that_is_not_an_installation_admin_gets_403_on_all_four_installation_routes() {
         for (route, response) in answers("member@example.com").await {
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{route}");
         }
@@ -1299,7 +1351,7 @@ mod tests {
     async fn an_identity_that_only_looks_like_root_is_refused_on_release_shadowed() {
         insert_root();
         for who in lookalikes() {
-            let response = send(Method::POST, "release_shadowed", who.clone()).await;
+            let response = send("default", Method::POST, "release_shadowed", who.clone()).await;
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{who:?}");
         }
     }
@@ -1308,8 +1360,135 @@ mod tests {
     #[tokio::test]
     async fn the_exact_root_identity_passes_the_root_check_on_the_installation_status() {
         insert_root();
-        let status = send(Method::GET, "installation", user("root@example.com")).await;
+        let status = send(
+            "default",
+            Method::GET,
+            "installation",
+            user("root@example.com"),
+        )
+        .await;
         assert_eq!(status.status(), StatusCode::OK);
+    }
+
+    // A watcher fills these caches on a running node; a miss here would go to the database.
+    #[cfg(feature = "enterprise")]
+    fn join(org_id: &str, email: &str, role: config::meta::user::UserRole) {
+        common::infra::config::USERS.insert(
+            email.to_string(),
+            infra::table::users::UserRecord {
+                email: email.to_string(),
+                first_name: "F".to_string(),
+                last_name: "L".to_string(),
+                password: "hash".to_string(),
+                salt: "salt".to_string(),
+                is_root: role == config::meta::user::UserRole::Root,
+                password_ext: None,
+                user_type: config::meta::user::UserType::External,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        common::infra::config::ORG_USERS.insert(
+            format!("{org_id}/{email}"),
+            infra::table::org_users::OrgUserRecord {
+                role,
+                token: String::new(),
+                rum_token: None,
+                org_id: org_id.to_string(),
+                email: email.to_string(),
+                created_at: 0,
+                allow_static_token: false,
+            },
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn only_root_or_a_meta_admin_passes_the_installation_admin_check() {
+        use config::{META_ORG_ID, meta::user::UserRole};
+
+        insert_root();
+        let meta_admin = "admin@installation-gate.test";
+        let other_admin = "other-admin@installation-gate.test";
+        join(META_ORG_ID, meta_admin, UserRole::Admin);
+        join("installation-gate-acme", other_admin, UserRole::Admin);
+        let mut refused = vec![other_admin, "missing@installation-gate.test"];
+        for (email, role) in [
+            ("editor@installation-gate.test", UserRole::Editor),
+            ("viewer@installation-gate.test", UserRole::Viewer),
+            ("user@installation-gate.test", UserRole::User),
+            ("sa@installation-gate.test", UserRole::ServiceAccount),
+        ] {
+            join(META_ORG_ID, email, role);
+            refused.push(email);
+        }
+
+        for caller in ["root@example.com", meta_admin] {
+            let parts = parts_with_user_id(caller);
+            let allowed = installation_admin(&parts.headers, "act").await;
+            assert_eq!(allowed.ok(), Some(caller));
+        }
+        for caller in refused {
+            let parts = parts_with_user_id(caller);
+            let refusal = installation_admin(&parts.headers, "act").await.unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::FORBIDDEN, "{caller}");
+        }
+        let refusal = installation_admin(&HeaderMap::new(), "act")
+            .await
+            .unwrap_err();
+        let body = json_of(refusal).await;
+        assert_eq!(
+            body["message"],
+            "only the root user or an administrator of the _meta organization may act"
+        );
+    }
+
+    // The SSO case: the caller is a `_meta` admin who can never be root.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_meta_admin_reads_the_installation_status_of_the_meta_org() {
+        use config::{META_ORG_ID, meta::user::UserRole};
+
+        let meta_admin = "sso-admin@installation-gate.test";
+        join(META_ORG_ID, meta_admin, UserRole::Admin);
+        let status = send(META_ORG_ID, Method::GET, "installation", user(meta_admin)).await;
+        assert_eq!(status.status(), StatusCode::OK);
+        assert_eq!(json_of(status).await["can_act"], true);
+    }
+
+    // OpenFGA is off in tests, so the org admin is who may create status pages: they read the
+    // installation without acting on it, and an editor of the same org reads nothing.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_org_admin_reads_the_installation_status_and_may_not_act() {
+        use config::meta::user::UserRole;
+
+        let org = "installation-reader-acme";
+        let admin = "admin@installation-reader.test";
+        let editor = "editor@installation-reader.test";
+        join(org, admin, UserRole::Admin);
+        join(org, editor, UserRole::Editor);
+
+        let status = send(org, Method::GET, "installation", user(admin)).await;
+        assert_eq!(status.status(), StatusCode::OK);
+        assert_eq!(json_of(status).await["can_act"], false);
+        for (method, tail) in [
+            (Method::POST, "installation/check"),
+            (Method::POST, "installation/reset_key_check"),
+            (Method::POST, "installation/recheck_epoch"),
+            (Method::POST, "release_shadowed"),
+        ] {
+            let refused = send(org, method, tail, user(admin)).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{tail}");
+        }
+        for (org_id, who) in [(org, editor), ("default", admin)] {
+            let refused = send(org_id, Method::GET, "installation", user(who)).await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{org_id} {who}");
+        }
     }
 
     #[cfg(feature = "enterprise")]
@@ -1327,8 +1506,12 @@ mod tests {
         assert_eq!(status.status(), StatusCode::OK);
         let body = json_of(status).await;
         assert_eq!(
-            (body["enabled"].clone(), body.as_object().unwrap().len()),
-            (false.into(), 16)
+            (
+                body["enabled"].clone(),
+                body["can_act"].clone(),
+                body.as_object().unwrap().len()
+            ),
+            (false.into(), true.into(), 17)
         );
         for (route, response) in got {
             assert_eq!(response.status(), reference.0, "{route}");

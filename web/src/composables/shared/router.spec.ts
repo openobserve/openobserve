@@ -538,6 +538,19 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
+  describe("parentRoutes — AI toolset OAuth callback", () => {
+    it("exposes the toolset callback view with localized metadata", () => {
+      const { parentRoutes } = useRoutes();
+      const callbackRoute = parentRoutes.find(
+        (route: any) => route.path === "/ai/toolsets/oauth/callback",
+      );
+
+      expect(callbackRoute.name).toBe("aiToolsetOAuthCallback");
+      expect(callbackRoute.component).toBeDefined();
+      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting toolset");
+    });
+  });
+
   describe("parentRoutes — Slack link pages", () => {
     it.each([
       ["/slack/link", "slackLink", "Link Slack account"],
@@ -2731,7 +2744,7 @@ describe("useRoutes (router.ts)", () => {
   // 23. Edge cases
   // =========================================================================
   describe("Edge Cases", () => {
-    it("should have exactly these 13 parentRoutes, the anonymous public pages included", () => {
+    it("should have exactly these 14 parentRoutes, the anonymous public pages included", () => {
       const { parentRoutes } = useRoutes();
       expect(parentRoutes.map((r: any) => r.path)).toEqual([
         "/login",
@@ -2741,6 +2754,7 @@ describe("useRoutes (router.ts)", () => {
         "/ai/public/:token",
         "/close-tab",
         "/slack/oauth/callback",
+        "/ai/toolsets/oauth/callback",
         "/slack/link",
         "/slack/link/callback",
         "/slack/connect/callback",
@@ -3542,5 +3556,35 @@ describe("useRoutes lazy loading", () => {
         if (route.children) walk(route.children);
       });
     walk([...parentRoutes, ...homeChildRoutes]);
+  });
+
+  it("loads the sign-in page only when a sign-in route opens", async () => {
+    const { parentRoutes } = useRoutes();
+    for (const path of ["/login", "/cb", "/logout"]) {
+      const component = parentRoutes.find((r: any) => r.path === path).component;
+      expect(typeof component, path).toBe("function");
+      expect((await component()).default, path).toBe(Login);
+    }
+  });
+
+  it("hands a failed sign-in page chunk to the router error handler", async () => {
+    const login = useRoutes().parentRoutes.find((r: any) => r.path === "/login");
+    vi.doMock("@/views/Login.vue", () => {
+      throw new Error("Failed to fetch dynamically imported module");
+    });
+    try {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }, login],
+      });
+      const onError = vi.fn();
+      router.onError(onError);
+      await router.push("/");
+      await router.push("/login").catch(() => {});
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(router.currentRoute.value.path).toBe("/");
+    } finally {
+      vi.doMock("@/views/Login.vue", () => ({ default: Login }));
+    }
   });
 });

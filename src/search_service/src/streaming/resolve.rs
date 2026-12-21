@@ -50,7 +50,7 @@ impl ResolvedSearch {
 
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        resolve_input(input).await?;
+        resolve_input(input).await;
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         Sql::prepare_query(&mut input.req.query)?;

@@ -578,6 +578,8 @@ export interface OTableProps<TData = any> {
   forbiddenResource?: string;
   /** Text shown when data is empty and not loading */
   emptyMessage?: I18nText;
+  /** Content-sized tables keep a 300px empty-state floor unless false; a one-line empty slot sets false. */
+  emptyFloor?: boolean;
   dense?: boolean;
   /** Short rows (`--table-row-height-compact`) with no cell padding, for small list dialogs; overrides `dense`. */
   compact?: boolean;

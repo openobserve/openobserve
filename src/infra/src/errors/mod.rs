@@ -652,16 +652,16 @@ mod tests {
 
     #[test]
     fn test_license_feature_not_entitled() {
-        let err = ErrorCodes::LicenseFeatureNotEntitled("oncall, workflows".into());
+        let err = ErrorCodes::LicenseFeatureNotEntitled("oncall, incidents".into());
         assert_eq!(err.get_code(), 40001);
         assert_eq!(err.http_status(), 403);
-        assert_eq!(err.get_error_detail(), "oncall, workflows");
+        assert_eq!(err.get_error_detail(), "oncall, incidents");
         assert_eq!(
             err.get_message(),
-            "Features not included in your license: On-Call, Workflows"
+            "Features not included in your license: On-Call, Incidents"
         );
         match ErrorCodes::from_json(&err.to_json()).unwrap() {
-            ErrorCodes::LicenseFeatureNotEntitled(keys) => assert_eq!(keys, "oncall, workflows"),
+            ErrorCodes::LicenseFeatureNotEntitled(keys) => assert_eq!(keys, "oncall, incidents"),
             other => panic!("round trip lost the variant: {other:?}"),
         }
     }
