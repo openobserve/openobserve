@@ -360,12 +360,10 @@ mod tests {
         let answering = |folded| {
             let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
             let plan = PartitionPlan::Aggregate(StreamingAggsRun::new(state(), slices, folded));
-            let partitions = plan.partitions();
-            assert_eq!(
-                partitions.iter().map(|steps| steps.len()).sum::<usize>(),
-                120
-            );
-            partitions.iter().map(|steps| steps.end).collect::<Vec<_>>()
+            (0..120)
+                .filter(|&idx| plan.sends(idx))
+                .map(|idx| idx + 1)
+                .collect::<Vec<_>>()
         };
         assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
         assert_eq!(answering(true), [120]);

@@ -20,8 +20,6 @@ pub mod sql_context;
 pub mod stream_files;
 pub mod ts_order;
 
-use std::ops::Range;
-
 use config::{get_config, meta::cluster::RoleGroup};
 use infra::errors::Error;
 
@@ -53,7 +51,7 @@ pub(crate) enum PartitionPlan {
 }
 
 impl PartitionPlan {
-    /// The range of each step, in read order; a step is one search.
+    /// The range of each partition, in read order.
     pub(crate) fn ranges(&self) -> Vec<[i64; 2]> {
         match self {
             Self::Whole(range) => vec![*range],
@@ -62,37 +60,27 @@ impl PartitionPlan {
         }
     }
 
-    /// The steps of each partition, in read order; a partition's steps are merged into the one
-    /// chunk it sends.
-    pub(crate) fn partitions(&self) -> Vec<Range<usize>> {
-        let count = self.ranges().len();
-        let ends = (0..count).filter(|&idx| match self {
+    /// Whether partition `idx` sends a chunk; only a streaming aggregation skips some.
+    pub(crate) fn sends(&self, idx: usize) -> bool {
+        match self {
             Self::Aggregate(run) => run.answers(idx),
             Self::Whole(_) | Self::ByTime { .. } => true,
-        });
-
-        let mut start = 0;
-        ends.map(|idx| {
-            let steps = start..idx + 1;
-            start = idx + 1;
-            steps
-        })
-        .collect()
+        }
     }
 
-    /// Where step `idx`'s result comes from. Call it in read order: a streaming aggs slice
+    /// Where partition `idx`'s result comes from. Call it in read order: a streaming aggs slice
     /// registers its cached windows, which it and every later slice read.
-    pub(crate) fn step_source(&self, idx: usize) -> StepSource {
+    pub(crate) fn source(&self, idx: usize) -> PartitionSource {
         match self {
-            Self::Whole(_) => StepSource::Search(None),
+            Self::Whole(_) => PartitionSource::Search(None),
             Self::ByTime { parts, rows_cache } => match (rows_cache, &parts[idx].source) {
                 (Some(key), RowsSource::Cached(cells)) => {
-                    StepSource::CachedRows(key.clone(), cells.clone())
+                    PartitionSource::CachedRows(key.clone(), cells.clone())
                 }
-                (Some(key), RowsSource::Cell) => StepSource::RowsCell(key.clone()),
-                _ => StepSource::Search(None),
+                (Some(key), RowsSource::Cell) => PartitionSource::RowsCell(key.clone()),
+                _ => PartitionSource::Search(None),
             },
-            Self::Aggregate(run) => StepSource::Search(Some(run.slice(idx))),
+            Self::Aggregate(run) => PartitionSource::Search(Some(run.slice(idx))),
         }
     }
 
@@ -105,8 +93,8 @@ impl PartitionPlan {
     }
 }
 
-/// Where a step's result comes from.
-pub(crate) enum StepSource {
+/// Where a partition's result comes from.
+pub(crate) enum PartitionSource {
     /// A search; a streaming aggs slice also carries its window state.
     Search(Option<StreamingAggsSlice>),
     /// Cells the row cache holds, oldest first; a miss searches them again as one cell.
