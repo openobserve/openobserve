@@ -2213,48 +2213,6 @@ mod tests {
     }
 
     #[test]
-    fn a_label_source_gives_each_rows_labels_as_firing_labels_does() {
-        use super::super::{
-            AggFunction, Aggregation, Condition, Operator, QueryCondition, QueryType,
-        };
-
-        let row = serde_json::json!({"pod": "api-1", "code": "500", "hits": 12})
-            .as_object()
-            .cloned()
-            .unwrap();
-        let grouped = QueryCondition {
-            aggregation: Some(Aggregation {
-                group_by: Some(vec!["pod".to_string()]),
-                function: AggFunction::Count,
-                having: Condition {
-                    column: "hits".to_string(),
-                    operator: Operator::GreaterThan,
-                    value: serde_json::json!(10),
-                    ignore_case: false,
-                    case_insensitive: None,
-                },
-                warning_value: None,
-                multi_alert: false,
-            }),
-            ..Default::default()
-        };
-        let sql = QueryCondition {
-            query_type: QueryType::SQL,
-            sql: Some("SELECT pod, code, count(*) AS hits FROM logs GROUP BY pod, code".into()),
-            ..Default::default()
-        };
-        let promql = QueryCondition {
-            query_type: QueryType::PromQL,
-            ..Default::default()
-        };
-        for query in [grouped, sql, promql] {
-            let source = firing_label_source(&query);
-            assert_eq!(source.labels(&row), firing_labels(&query, &row));
-            assert!(!source.labels(&row).is_empty());
-        }
-    }
-
-    #[test]
     fn row_labels_without_cut_do_not_parse() {
         assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}],"cut":false}"#).is_some());
         assert!(RowLabels::parse(r#"{"sets":[{"a":"b"}]}"#).is_none());

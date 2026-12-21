@@ -299,17 +299,21 @@ pub async fn reconstruct_if_empty(
         return Ok(None);
     };
 
-    let alerts = super::entity::alert_incident_alerts::Entity::find()
-        .filter(super::entity::alert_incident_alerts::Column::IncidentId.eq(incident_id))
+    use super::entity::alert_incident_alerts::{Column, Entity};
+    let alerts: Vec<(String, String, i64)> = Entity::find()
+        .select_only()
+        .column(Column::AlertId)
+        .column(Column::AlertName)
+        .column(Column::AlertFiredAt)
+        .filter(Column::IncidentId.eq(incident_id))
+        .into_tuple()
         .all(&txn)
         .await?;
 
     let events = build_reconstructed_events(
         incident.created_at,
         incident.resolved_at,
-        alerts
-            .into_iter()
-            .map(|a| (a.alert_id, a.alert_name, a.alert_fired_at)),
+        alerts.into_iter(),
     );
     let events_json = encode_events(&events)?;
     let count = events.len();
