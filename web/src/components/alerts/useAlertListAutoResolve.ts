@@ -29,11 +29,12 @@ export interface AlertListAutoResolveRow {
   folder_name?: { id?: string };
 }
 
-/** The drawer the wrench and the count chip open, as `AlertAutoResolveDrawer` takes it. */
+/** The drawer the wrench, the count chip and a triage entry open, as `AlertAutoResolveDrawer` takes it. */
 export interface AlertListAutoResolveDrawer {
   open: boolean;
   alert: { id: string; name: string; folderId?: string; unsupported: boolean };
   canAct: boolean;
+  start: "list" | "triage";
 }
 
 const NONE: readonly AutoResolveSaved[] = [];
@@ -66,7 +67,8 @@ export function useAlertListAutoResolve(
       unsupported: unsupported(row),
       lockedReason: locked(row) ? lockedReason.value : undefined,
     }),
-    open: (row: AlertListAutoResolveRow) => {
+    /** `triage` opens the drawer on the box that starts one run on the alert now. */
+    open: (row: AlertListAutoResolveRow, start: "list" | "triage" = "list") => {
       drawer.value = {
         open: true,
         alert: {
@@ -76,6 +78,7 @@ export function useAlertListAutoResolve(
           unsupported: unsupported(row),
         },
         canAct: !locked(row),
+        start,
       };
     },
     setOpen: (open: boolean) => {

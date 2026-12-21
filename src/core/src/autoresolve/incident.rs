@@ -28,7 +28,7 @@ use infra::table::{
         alert_incidents::Model as CaseRow, autoresolve_runs::Model as RunRow,
         autoresolve_steps::Model as StepRow,
     },
-    incident_events, rca_runs,
+    incident_events,
 };
 use o2_enterprise::enterprise::security::cases;
 use sea_orm::ConnectionTrait;
@@ -39,6 +39,7 @@ use utoipa::ToSchema;
 use super::{
     AutoResolveError,
     alert_reader::AlertReader,
+    analysis,
     approve::{self, CASE_CLOSED, Seams},
     autoresolve_on, json_or_text,
     live::{self, AutoResolveConnectionRef, AutoResolveTrigger},
@@ -84,6 +85,9 @@ pub struct IncidentAutoResolve {
     pub related: Vec<IncidentRelated>,
     /// The RCA's probable cause, once an RCA of the incident completed.
     pub suggested_goal: Option<String>,
+    /// An RCA of the case a run started here is filed on completed, so the run is handed its
+    /// result.
+    pub prior_analysis: bool,
     /// The case whose response this incident shows, when a case's escalation opened it.
     pub home_incident_id: Option<String>,
     /// The response's runs, newest first, at most 20.
@@ -229,11 +233,20 @@ pub async fn view(
         .filter_map(|v| related_by(v, &alert_ids))
         .collect();
     related.sort_by_key(|r| kind_rank(&r.trigger_kind));
+    // An RCA that is still running, failed or stored no verdict suggests no goal.
+    let analysis = analysis::newest_for_incident(org, incident_id).await;
+    let result = analysis.as_ref().and_then(|run| run.result.as_deref());
+    // A run started here is filed on the home case, so it is handed that case's analysis.
+    let prior_analysis = match home == incident_id {
+        true => analysis.is_some(),
+        false => analysis::newest_for_incident(org, home).await.is_some(),
+    };
     Ok(IncidentAutoResolve {
         incident_id: incident_id.to_string(),
         run,
         related,
-        suggested_goal: suggested_goal(org, incident_id).await,
+        suggested_goal: result.and_then(probable_cause),
+        prior_analysis,
         home_incident_id: response.home_incident_id,
         runs: response.runs,
         entities: response.entities,
@@ -296,7 +309,7 @@ pub(crate) async fn failed_responses_with<C: ConnectionTrait>(
 }
 
 /// The case an incident's response lives on: the case whose escalation opened it, else itself.
-pub(crate) async fn home_of(org: &str, incident_id: &str) -> Result<String, AutoResolveError> {
+pub async fn home_of(org: &str, incident_id: &str) -> Result<String, AutoResolveError> {
     let events = incident_events::get_rw(org, incident_id).await?;
     Ok(escalations(&events)
         .into_iter()
@@ -1000,19 +1013,6 @@ fn transition_events(
         }
         _ => Vec::new(),
     }
-}
-
-/// The newest completed RCA's `verdict.probable_cause`; an RCA that is still running, failed or
-/// stored no verdict suggests nothing.
-async fn suggested_goal(org: &str, incident_id: &str) -> Option<String> {
-    let run = match rca_runs::newest_completed_for_incident(org, incident_id).await {
-        Ok(run) => run?,
-        Err(e) => {
-            log::warn!("[autoresolve] {org}: RCA of incident {incident_id} not read: {e}");
-            return None;
-        }
-    };
-    probable_cause(run.result.as_deref()?)
 }
 
 #[cfg(test)]

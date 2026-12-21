@@ -12505,6 +12505,12 @@
       "deleteWarning": "{count} AutoResolve wordt gestart vanuit dit alarm: {names}. Deze blijft opgeslagen en behoudt de overige alarmen. Niets start deze opnieuw vanuit dit alarm. | {count} AutoResolves worden gestart vanuit dit alarm: {names}. Ze blijven opgeslagen en behouden hun overige alarmen. Niets start ze opnieuw vanuit dit alarm.",
       "cloneNote": "AutoResolves worden niet gekopieerd. De kloon start zonder. Koppel er een nadat deze is opgeslagen.",
       "saveFirst": "Kies een AutoResolve in Bestemmingen. Zodra het alarm is opgeslagen, kun je het hier bewerken of wisselen.",
+      "triage": "Triage met AutoResolve",
+      "triageGoal": "Zoek uit waarom alarm \"{name}\" is afgegaan en verhelp de oorzaak.",
+      "runs": {
+        "title": "Runs op dit alarm",
+        "empty": "Nog geen runs op dit alarm."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolves",
         "attachedAgain": "Iemand anders heeft {name} opnieuw aan dit alarm gekoppeld, dus het is behouden",
@@ -12513,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve voor {alert}",
+        "triageTitle": "Triage {alert} met AutoResolve",
         "subtitle": "Wijzigingen hier worden direct opgeslagen",
         "forAlert": "voor {alert}",
         "swapTitle": "Wissel {name}",
@@ -38007,6 +38014,8 @@
       "deleteMessage": "De trigger stopt en het kan niet meer worden uitgevoerd. Eerdere uitvoeringen blijven behouden.",
       "deleted": "AutoResolve verwijderd",
       "deleteFailed": "De AutoResolve is niet verwijderd. Probeer het opnieuw.",
+      "deleteNeedsMcps": "Om dit te verwijderen, heb je toestemming nodig om wijzigingen aan te brengen via {mcps}.",
+      "deleteNeedsAlerts": "Om dit te verwijderen, heb je toestemming nodig om elk alarm waarvan dit uitgaat bij te werken.",
       "runFailed": "De AutoResolve kon niet starten. Probeer het opnieuw.",
       "saveFailed": "De AutoResolve is niet opgeslagen. Probeer het opnieuw.",
       "notFoundHint": "Het is mogelijk verwijderd.",
@@ -38191,7 +38200,11 @@
       "startsOnHidden": "Start op een alarm dat je niet kunt zien",
       "run": "Run",
       "runLocked": "{run} is de live run van dit incident. Een nieuwe run kan beginnen wanneer deze eindigt.",
-      "empty": "Er is nog geen AutoResolve uitgevoerd op dit incident en er is geen opgeslagen voor de bijbehorende alarmen."
+      "empty": "Er is nog geen AutoResolve uitgevoerd op dit incident en er is geen opgeslagen voor de bijbehorende alarmen.",
+      "triage": "Triage met AutoResolve",
+      "viewRun": "AutoResolve-run bekijken",
+      "fromAnalysis": "Deze run start vanuit de analyse van het incident.",
+      "noAnalysis": "Nog geen voltooide analyse. Deze run gaat zelfstandig onderzoeken."
     },
     "response": {
       "case": {

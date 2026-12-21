@@ -21,6 +21,7 @@ import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import type { AutoResolveOutcome, AutoResolveRun } from "@/services/autoresolve";
+import type { RcaToolCall } from "@/services/incidents";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -402,6 +403,69 @@ describe("AutoResolveRunView", () => {
     const heading = investigated.find('[data-test="autoresolve-run-investigated-pass"]');
     expect(heading.text()).toMatch(/^Corrected by lead@example\.com at /);
     expect(investigated.findAll('[data-test="autoresolve-run-investigated-pass"]')).toHaveLength(1);
+  });
+
+  describe("the Investigated row's icon", () => {
+    const ICON =
+      '[data-test="autoresolve-run-investigated"] [data-test="autoresolve-run-investigated-icon"]';
+    const failed = (tool: string) =>
+      rcaToolCall({ tool, status: "error", result_summary: null, error: "no session" });
+    const investigated = (calls: RcaToolCall[], outcome: Partial<AutoResolveOutcome> = {}) =>
+      autoresolveRun({
+        state: "failed",
+        plan: null,
+        ended_at_us: RCA_T0 + sec(900),
+        outcome: {
+          verdict: null,
+          prior_verdict: null,
+          system_summary: "",
+          explanation: null,
+          error: "The run ended without a plan.",
+          ...outcome,
+        },
+        thread: rcaThread({ active: false, steps: [rcaStep({ tool_calls: calls })] }),
+      });
+    const held = rcaToolCall({ tool: "ar_k8s_restart", status: "error", held: true });
+
+    it.each([
+      ["every call failed", investigated([failed("ar_wiki_ask"), failed("ar_wiki_read")]), false],
+      ["every call but a held change failed", investigated([failed("ar_wiki_ask"), held]), false],
+      [
+        "the investigation was stopped at its time limit",
+        investigated([rcaToolCall()], { investigation_timed_out: true }),
+        false,
+      ],
+      ["one call answered", investigated([failed("ar_wiki_ask"), rcaToolCall()]), true],
+      ["only a held change", investigated([held]), true],
+    ] as const)("%s", (_case, run, ok) => {
+      const icon = mountView(run).get(ICON);
+
+      expect(icon.attributes("data-status")).toBe(ok ? "ok" : "failed");
+      expect(icon.classes()).toContain(ok ? "text-status-positive" : "text-status-negative");
+    });
+  });
+
+  it("a failed run with no verdict card names the MCP that answered no call in its notice", () => {
+    const run = autoresolveRun({
+      state: "failed",
+      plan: null,
+      ended_at_us: RCA_T0 + sec(60),
+      outcome: {
+        verdict: null,
+        prior_verdict: null,
+        system_summary: "",
+        explanation: null,
+        error: "The run ended without a plan",
+        mcp_unreachable: true,
+        mcp_unreachable_note: "Every call to the deepwiki MCP failed.",
+      },
+    });
+    const w = mountView(run);
+
+    expect(w.get('[data-test="autoresolve-run-notice-failed"]').text()).toContain(
+      "The run ended without a plan. Every call to the deepwiki MCP failed.",
+    );
+    expect(w.findAll('[data-test="autoresolve-unreachable-next"]')).toHaveLength(1);
   });
 
   describe("an investigation that could not reach its MCP", () => {

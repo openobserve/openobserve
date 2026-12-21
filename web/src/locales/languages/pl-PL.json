@@ -12505,6 +12505,12 @@
       "deleteWarning": "{count} AutoResolve uruchamia się z tego alertu: {names}. Pozostanie zapisany i zachowa swoje pozostałe alerty. Nic nie uruchomi go już ponownie z tego alertu. | {count} AutoResolve uruchamiają się z tego alertu: {names}. Pozostaną zapisane i zachowają swoje pozostałe alerty. Nic nie uruchomi ich już ponownie z tego alertu.",
       "cloneNote": "AutoResolve nie są kopiowane. Klon nie ma żadnego. Dołącz jeden po jego zapisaniu.",
       "saveFirst": "Wybierz AutoResolve w Miejscach docelowych. Po zapisaniu alertu możesz go tu edytować lub podmienić.",
+      "triage": "Triage z AutoResolve",
+      "triageGoal": "Znajdź, dlaczego alert \"{name}\" został wyzwolony, i napraw przyczynę.",
+      "runs": {
+        "title": "Uruchomienia tego alertu",
+        "empty": "Brak uruchomień tego alertu."
+      },
       "destinations": {
         "count": "{count} AutoResolve | {count} AutoResolve",
         "attachedAgain": "Ktoś inny ponownie podpiął {name} do tego alertu, więc pozostał podpięty",
@@ -12513,6 +12519,7 @@
       },
       "drawer": {
         "title": "AutoResolve dla {alert}",
+        "triageTitle": "Triage {alert} z AutoResolve",
         "subtitle": "Zmiany tutaj zapisują się od razu",
         "forAlert": "dla {alert}",
         "swapTitle": "Zamień {name}",
@@ -38007,6 +38014,8 @@
       "deleteMessage": "Jego wyzwalacz zostanie zatrzymany i nie będzie można go już uruchomić. Wcześniejsze uruchomienia pozostaną.",
       "deleted": "Usunięto AutoResolve",
       "deleteFailed": "AutoResolve nie został usunięty. Spróbuj ponownie.",
+      "deleteNeedsMcps": "Aby to usunąć, potrzebujesz uprawnienia do wprowadzania zmian przez {mcps}.",
+      "deleteNeedsAlerts": "Aby to usunąć, potrzebujesz uprawnienia do aktualizacji każdego alertu, od którego się zaczyna.",
       "runFailed": "Nie udało się uruchomić AutoResolve. Spróbuj ponownie.",
       "saveFailed": "AutoResolve nie został zapisany. Spróbuj ponownie.",
       "notFoundHint": "Być może został usunięty.",
@@ -38191,7 +38200,11 @@
       "startsOnHidden": "Rozpoczyna się od alertu, którego nie widzisz",
       "run": "Uruchomienie",
       "runLocked": "{run} to bieżące uruchomienie tego incydentu. Nowe uruchomienie może rozpocząć się po jego zakończeniu.",
-      "empty": "Żadne AutoResolve nie zostało uruchomione dla tego incydentu i żadne nie jest zapisane dla jego alertów."
+      "empty": "Żadne AutoResolve nie zostało uruchomione dla tego incydentu i żadne nie jest zapisane dla jego alertów.",
+      "triage": "Triage z AutoResolve",
+      "viewRun": "Wyświetl uruchomienie AutoResolve",
+      "fromAnalysis": "To uruchomienie rozpoczyna się od analizy incydentu.",
+      "noAnalysis": "Brak zakończonej analizy. To uruchomienie zbada sprawę samodzielnie."
     },
     "response": {
       "case": {

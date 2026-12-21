@@ -342,6 +342,7 @@ mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
 mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
 mod m20261231_000022_retire_workflows;
 mod m20261231_000022_secret_store_integration;
+mod m20261231_000023_add_autoresolve_run_incident_index;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -775,6 +776,12 @@ pub(crate) fn autoresolve_alert_links_migration_for_test()
     m20261231_000013_autoresolve_alert_links::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_incident_index_migration_for_test()
+-> m20261231_000023_add_autoresolve_run_incident_index::Migration {
+    m20261231_000023_add_autoresolve_run_incident_index::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1127,6 +1134,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
             Box::new(m20261231_000022_retire_workflows::Migration),
             Box::new(m20261231_000022_secret_store_integration::Migration),
+            Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
         ]
     }
 }
@@ -1333,6 +1341,7 @@ mod tests {
         ),
         (207, "m20261231_000022_retire_workflows"),
         (208, "m20261231_000022_secret_store_integration"),
+        (209, "m20261231_000023_add_autoresolve_run_incident_index"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1614,6 +1623,10 @@ mod tests {
             (
                 "m20261228_000001_add_autoresolve_run_incident",
                 "m20261231_000013_autoresolve_alert_links",
+            ),
+            (
+                "m20261228_000001_add_autoresolve_run_incident",
+                "m20261231_000023_add_autoresolve_run_incident_index",
             ),
             (
                 "m20261225_000013_create_paid_overage_attribution",

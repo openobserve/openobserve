@@ -279,7 +279,8 @@ describe("AlertAutoResolveRow", () => {
     await w.find(sel("run-now")).trigger("click");
     await flushPromises();
 
-    expect(service.runSaved.mock.calls).toEqual([["default", "s1", undefined]]);
+    // The run is on the row's alert, so the alert's own runs list it.
+    expect(service.runSaved.mock.calls).toEqual([["default", "s1", { alert_id: "a-5xx" }]]);
     expect(push).toHaveBeenCalledWith({
       name: "autoresolveRun",
       params: { id: "r-9" },
