@@ -17404,6 +17404,7 @@
     "preview": "預覽",
     "test": "測試",
     "saved": "目標已成功儲存",
+    "staleSave": "有人在你開啟此目標之後儲存了它，因此你的變更未被儲存。已儲存的目標現已載入；請重新進行變更。",
     "customWebhook": "自訂 (Webhook)",
     "customEmail": "自訂 (電子郵件)",
     "custom": "自訂",
@@ -17414,6 +17415,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "保留為預設以使用標準的 {type} 範本（{name}），或選擇自訂範本。",
     "loadingData": "正在載入目標資料...",
+    "loadFailed": "無法讀取已儲存的目標。",
     "noEmailTemplates": "您似乎尚未建立任何電子郵件範本。",
     "createEmailTemplate": "建立電子郵件範本",
     "headers": "標頭",
@@ -42057,13 +42059,11 @@
     "colName": "名稱",
     "colDescription": "描述",
     "colSource": "來源",
-    "colAllowedHosts": "允許的主機",
     "colUsedBy": "使用於",
     "colUpdated": "更新時間",
     "sourceLocal": "本機",
     "sourceCloud": "雲端密鑰",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time}，由 {user}",
     "saved": "密鑰 {name} 已儲存",
     "drawer": {
@@ -42104,19 +42104,13 @@
       "versionHelpAzure": "版本 ID。",
       "jsonKey": "JSON 鍵",
       "jsonKeyHelp": "若為 JSON 密鑰：一個頂層欄位。",
-      "hosts": "允許的主機",
-      "hostsHelp": "此值可傳送的目的地：host、host:port 或 *.suffix。未指定時使用連接埠 443。",
-      "hostsPlaceholder": "新增主機",
-      "pointerReadonly": "變更此密鑰的讀取來源或傳送目的地，需要外部保存庫管理權限。"
+      "pointerReadonly": "變更此密鑰的讀取來源需要外部 vault 管理權限。"
     },
     "errors": {
       "nameInvalid": "使用字母、數字與 _，且以字母或 _ 開頭。",
       "nameTaken": "已有相同名稱的密鑰。",
       "nameReferenced": "已有其他項目參照此名稱。請選擇其他名稱。",
       "valueTooShort": "至少使用 4 個字元。",
-      "valueRequired": "請再次輸入值以新增主機。",
-      "hostsRequired": "至少新增一個主機。",
-      "hostNotAllowed": "使用 host、host:port 或 *.suffix，不含配置或路徑。",
       "backendRequired": "請選擇外部保存庫。",
       "notFound": "此密鑰或外部保存庫已不存在。",
       "forbiddenLead": "您沒有變更此密鑰的權限。",
@@ -42216,6 +42210,48 @@
         "inUseLead": "仍有密鑰指向此外部保存庫。",
         "inUseDetail": "請先刪除那些密鑰。"
       }
+    },
+    "ref": {
+      "useSecret": "使用密鑰",
+      "pickerTitle": "密鑰",
+      "search": "搜尋密鑰",
+      "incomplete": "輸入目標以檢查相容性。",
+      "empty": "沒有可顯示的密鑰。請建立一個，或若管理員已提供名稱，則輸入名稱參照。",
+      "noMatch": "沒有密鑰符合你的搜尋。",
+      "loadFailed": "無法載入密鑰。",
+      "newSecret": "新增密鑰",
+      "createAndUse": "建立並使用",
+      "createPersists": "密鑰現在就會建立，即使你未儲存就離開此表單。",
+      "valueHelp": "僅限寫入。任何人都無法讀回。",
+      "uses": "使用於 {names}。",
+      "row": {
+        "noUse": "你無法使用此密鑰",
+        "insecure": "僅透過 https 傳送"
+      },
+      "block": {
+        "urlIncomplete": "請先輸入 URL，且須以 https 開頭。",
+        "slotRefused": "密鑰可放在密碼、路徑片段或查詢值中。",
+        "insecure": "密鑰僅透過 https 傳送。",
+        "skipTlsVerify": "請關閉「略過 TLS 驗證」以傳送密鑰。",
+        "hostHeader": "請移除自訂 Host 標頭以傳送密鑰。"
+      },
+      "error": {
+        "refNotAllowed": "密鑰可放在 URL 的密碼、路徑或查詢值中，不能放在主機。",
+        "secretNotFound": "參照的密鑰不存在。",
+        "useDenied": "你沒有使用參照密鑰的權限。請向管理員要求存取權。",
+        "insecureTransport": "密鑰僅透過 https 傳送。",
+        "refTypo": "請將參照寫成 {example}，不含空格。",
+        "storeDisabled": "此處無法使用密鑰。",
+        "fieldRefused": "此欄位無法存放密鑰。"
+      }
+    },
+    "platform": {
+      "title": "平台密鑰",
+      "subtitle": "_meta 組織的密鑰。將執行個體設定依名稱指向某個密鑰：{example}",
+      "navDesc": "執行個體設定依名稱讀取的密鑰",
+      "forbiddenTitle": "你無權存取平台密鑰",
+      "forbiddenDesc": "僅 _meta 管理員能管理它們。",
+      "deleteNote": "透過環境變數以名稱參照它的執行個體設定不會被追蹤。仍讀取它的節點將無法啟動或傳送。"
     }
   }
 }

@@ -6625,7 +6625,10 @@ pub async fn put_telephony(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use o2_enterprise::enterprise::oncall::telephony_settings::{PutTelephony, put_telephony};
+        use o2_enterprise::enterprise::{
+            oncall::telephony_settings::{PutTelephony, put_telephony_as},
+            secret_store::SecretError,
+        };
 
         if let Err(res) = allowed(
             &org_id,
@@ -6643,9 +6646,15 @@ pub async fn put_telephony(
             auth_token: body.auth_token,
             from_number: body.from_number,
         };
-        match put_telephony(&org_id, req, config::utils::time::now_micros()).await {
+        let now = config::utils::time::now_micros();
+        match put_telephony_as(&org_id, &user_email.user_id, req, now).await {
             Ok(view) => MetaHttpResponse::json(view),
-            Err(e) => to_response(e),
+            Err(e) => match e.downcast_ref::<SecretError>() {
+                Some(code) => {
+                    openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string())
+                }
+                None => to_response(e),
+            },
         }
     }
     #[cfg(not(feature = "enterprise"))]

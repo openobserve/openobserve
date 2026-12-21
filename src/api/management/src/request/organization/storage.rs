@@ -16,8 +16,12 @@
 use axum::{Json, extract::Path, response::Response};
 use common::meta::http::HttpResponse;
 use infra::table::org_storage_providers::{OrgStorageProvider, ProviderType};
+use o2_enterprise::enterprise::secret_store::SecretError;
+use openobserve_api_common::extractors::Headers;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::service::auth::UserEmail;
 
 #[derive(Deserialize, ToSchema)]
 pub struct SetupOrgStorageRequest {
@@ -78,6 +82,7 @@ fn enforce_checks(provider: ProviderType, data: String) -> Result<String, anyhow
 )]
 pub async fn save(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     Json(body): Json<SetupOrgStorageRequest>,
 ) -> Response {
     let req = body;
@@ -131,7 +136,7 @@ pub async fn save(
         data: validated_data,
     };
 
-    match openobserve_org_storage::set_storage(&org_id, provider).await {
+    match openobserve_org_storage::set_storage(&org_id, &user_email.user_id, provider).await {
         Ok(_) => {
             log::info!("successfully set org-level storage for org {org_id}");
             HttpResponse::created("successfully setup storage")
@@ -142,7 +147,7 @@ pub async fn save(
                 req.provider,
                 org_id
             );
-            HttpResponse::bad_request(e)
+            refused_or_bad_request(e)
         }
     }
 }
@@ -224,6 +229,7 @@ pub async fn get(Path(org_id): Path<String>) -> Response {
 )]
 pub async fn update(
     Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
     Json(req): Json<SetupOrgStorageRequest>,
 ) -> Response {
     #[cfg(feature = "cloud")]
@@ -279,7 +285,7 @@ pub async fn update(
     existing.data = validated_data;
     existing.updated_at = chrono::Utc::now().timestamp_micros();
 
-    match openobserve_org_storage::set_storage(&org_id, existing).await {
+    match openobserve_org_storage::set_storage(&org_id, &user_email.user_id, existing).await {
         Ok(_) => {
             log::info!("successfully updated org-level storage credentials for org {org_id}");
             HttpResponse::created("successfully updated storage credentials")
@@ -290,7 +296,15 @@ pub async fn update(
                 req.provider,
                 org_id
             );
-            HttpResponse::bad_request(e)
+            refused_or_bad_request(e)
         }
+    }
+}
+
+/// A refused key ref answers with its store error code, as every other ref-taking route does.
+fn refused_or_bad_request(e: anyhow::Error) -> Response {
+    match e.downcast_ref::<SecretError>() {
+        Some(code) => openobserve_core::http::secret_ref_response(code.as_str(), &code.to_string()),
+        None => HttpResponse::bad_request(e),
     }
 }

@@ -63,10 +63,12 @@ describe("nvidiaDcgmCard", () => {
       regex: "DCGM_.*",
       action: "keep",
     });
-    expect(cfg.processors.batch).toEqual({ timeout: "10s", send_batch_size: 1024 });
+    expect(cfg.exporters["otlphttp/openobserve"].sending_queue.batch).toEqual({
+      flush_timeout: "10s",
+      min_size: 1024,
+    });
     expect(cfg.service.pipelines.metrics).toEqual({
       receivers: ["prometheus"],
-      processors: ["batch"],
       exporters: ["otlphttp/openobserve"],
     });
   });

@@ -1310,8 +1310,14 @@ interface DbmConfigOptions {
   logFile?: boolean;
   /** Postgres only: `sslmode` on every datasource, and the matching `tls:` block on the events receiver. */
   sslmode?: "disable" | "require";
-  /** A metrics receiver to carry in the same file, with its own exporter and pipeline. */
-  metrics?: { receiver: string; name: string; exporter: string; exporterName: string };
+  /** A metrics receiver to carry in the same file, with its own exporter and pipeline; `processor` runs on that pipeline only, after memory_limiter. */
+  metrics?: {
+    receiver: string;
+    name: string;
+    exporter: string;
+    exporterName: string;
+    processor?: { name: string; yaml: string };
+  };
 }
 
 const dbmConfig = (engine: keyof typeof RECIPES, opts: DbmConfigOptions = {}) => {
@@ -1330,11 +1336,12 @@ const dbmConfig = (engine: keyof typeof RECIPES, opts: DbmConfigOptions = {}) =>
     ...(events ? [events.receiver] : []),
   ].map((yaml) => yaml.replaceAll("{sslmode}", sslmode).replaceAll("{pgtls}", pgtls));
   const metricsExporter = opts.metrics ? `${opts.metrics.exporter}\n` : "";
+  const metricsProcessor = opts.metrics?.processor;
   const metricsPipeline = opts.metrics
     ? `
     metrics:
       receivers: [${opts.metrics.name}]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter${metricsProcessor ? `, ${metricsProcessor.name}` : ""}]
       exporters: [${opts.metrics.exporterName}]`
     : "";
 
@@ -1367,7 +1374,7 @@ ${eventsEngineFix}`
     ? `
     logs/dbm_events:
       receivers: [${events.name}]
-      processors: [memory_limiter, ${engineFixName ? `${engineFixName}, ` : ""}batch]
+      processors: [memory_limiter${engineFixName ? `, ${engineFixName}` : ""}]
       exporters: [otlphttp/openobserve_dbm]`
     : "";
 
@@ -1408,10 +1415,7 @@ processors:
   memory_limiter:
     check_interval: 1s
     limit_mib: 768
-    spike_limit_mib: 192${engineFixProcessor}
-  batch:
-    timeout: 5s
-    send_batch_size: 512
+    spike_limit_mib: 192${engineFixProcessor}${metricsProcessor ? `\n${metricsProcessor.yaml}` : ""}
 
 exporters:
 ${metricsExporter}  otlphttp/openobserve_dbm:
@@ -1426,10 +1430,15 @@ ${metricsExporter}  otlphttp/openobserve_dbm:
     # gap in the Deadlocks timeline beats a dead collector on a database host.
     # The queue is IN MEMORY and deliberately not persistent -- persistence
     # needs a storage: extension and a writable state directory on the database
-    # host.
+    # host. queue_size counts log records, 500 times min_size; batches being
+    # sent or retried count too.
     sending_queue:
       enabled: true
-      queue_size: 500
+      sizer: items
+      queue_size: 256000
+      batch:
+        flush_timeout: 5s
+        min_size: 512
     retry_on_failure:
       enabled: true
       max_elapsed_time: 300s
@@ -1440,7 +1449,7 @@ service:
       receivers: [${names}]
       # memory_limiter FIRST — it back-pressures what is upstream of it, so
       # anything listed before it runs outside the guard.
-      processors: [memory_limiter, filter/dbm, batch]
+      processors: [memory_limiter, filter/dbm]
       exporters: [otlphttp/openobserve_dbm]${eventsPipeline}`;
 };
 
@@ -1845,7 +1854,11 @@ const MSSQL_METRICS_EXPORTER = `  otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
-      stream-name: default`;
+      stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 5s
+        min_size: 512`;
 
 export interface MssqlDbmSetupOptions {
   /** Card input that holds the endpoint; `{host}` in every recipe is renamed to it. */
@@ -2433,7 +2446,11 @@ const PG_METRICS_EXPORTER = `  otlphttp/openobserve:
     endpoint: {url}/api/{org}
     headers:
       Authorization: Basic {token}
-      stream-name: default`;
+      stream-name: default
+    sending_queue:
+      batch:
+        flush_timeout: 5s
+        min_size: 512`;
 
 export interface PgDbmSetupOptions {
   /** Card input that holds the endpoint; `{host}` in every recipe is renamed to it so each hosting tab keeps its own value. */
@@ -2625,19 +2642,20 @@ export function mariadbDbmSetupConfig(opts: MysqlDbmSetupOptions): string {
       name: "mysql, sqlquery/mysql_limits",
       exporter: PG_METRICS_EXPORTER,
       exporterName: "otlphttp/openobserve",
+      processor: {
+        name: "resource/mariadb_engine",
+        yaml: `  # mysqlreceiver cannot tell MariaDB from MySQL, so the metrics carry the engine for the Databases pages.
+  resource/mariadb_engine:
+    attributes:
+      - key: db.system.name
+        value: mariadb
+        action: upsert`,
+      },
     },
   })
     .replaceAll('/{database}"', `/${dsnTls}"`)
     .replaceAll("\n    database: {database}", "")
     .replaceAll('    endpoint: "{host}:{port}"', `    endpoint: "{host}:{port}"\n${tlsBlock}`)
-    .replace(
-      "  batch:\n",
-      "  # mysqlreceiver cannot tell MariaDB from MySQL, so the metrics carry the engine for the Databases pages.\n  resource/mariadb_engine:\n    attributes:\n      - key: db.system.name\n        value: mariadb\n        action: upsert\n  batch:\n",
-    )
-    .replace(
-      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, batch]",
-      "receivers: [mysql, sqlquery/mysql_limits]\n      processors: [memory_limiter, resource/mariadb_engine, batch]",
-    )
     .replaceAll("{host}", `{${opts.hostId}}`)
     .replaceAll("{logpath}", `{${opts.logPathId ?? "logpath"}}`);
 }

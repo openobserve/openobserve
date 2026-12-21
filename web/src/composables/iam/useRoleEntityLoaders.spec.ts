@@ -188,13 +188,11 @@ vi.mock("@/services/secrets", async (importOriginal) => {
               id: "2abcKsuid",
               name: "slack_token",
               source: "local",
-              allowed_hosts: ["hooks.slack.com"],
             },
             {
               id: "2defKsuid",
               name: "pd_key",
               source: "pointer",
-              allowed_hosts: ["*.pagerduty.com"],
             },
           ],
         },

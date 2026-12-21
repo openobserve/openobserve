@@ -49,7 +49,13 @@ vi.mock("@/services/slack", () => ({
   },
 }));
 vi.mock("@/services/alert_destination", () => ({
-  default: { list: vi.fn(), create: vi.fn(), update: vi.fn(), test: vi.fn() },
+  default: {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    test: vi.fn(),
+    getWithRevision: vi.fn(),
+  },
 }));
 vi.mock("@/services/oncall", () => ({
   default: { listTeams: vi.fn(), getTeamChannel: vi.fn() },
@@ -176,6 +182,10 @@ describe("a saved Review", () => {
         },
         attachTo: document.body,
       });
+    vi.mocked(destinationService.getWithRevision).mockResolvedValue({
+      destination: webhook("alerts-a", "C9") as unknown as Record<string, unknown>,
+      revision: '"r0"',
+    });
     review("alerts-a");
     wrapper = mountEditor();
     await settle();

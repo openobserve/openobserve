@@ -16,9 +16,9 @@
 //! The emails an SSO sign-in method change sends: the code that proves the email, and the notice
 //! that a method was added.
 
-use config::{SMTP_CLIENT, get_config, utils::time::now_micros};
+use config::{get_config, utils::time::now_micros};
 use lettre::{
-    AsyncTransport, Message,
+    Message,
     message::{Attachment, MultiPart, SinglePart, header::ContentType},
 };
 
@@ -307,10 +307,7 @@ async fn send(
     } else {
         message.singlepart(SinglePart::html(body))?
     };
-    let client = SMTP_CLIENT
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("no SMTP client"))?;
-    client.send(message).await?;
+    crate::mail::send(message).await?;
     Ok(())
 }
 
