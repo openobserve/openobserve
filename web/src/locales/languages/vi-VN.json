@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Phân tích việc gộp",
       "title": "Gộp nhãn",
-      "subTitle": "{labels} · chỉ phân tích, không có gì bị thay đổi",
+      "subTitle": "Xem trước việc gộp {count} nhãn; không có gì bị thay đổi. | Xem trước việc gộp {count} nhãn; không có gì bị thay đổi.",
       "saves": "Việc gộp tiết kiệm được gì",
       "period": "Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục. | Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục.",
       "notCounted": "Chưa được đếm.",

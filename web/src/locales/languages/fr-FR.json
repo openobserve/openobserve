@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Analyser la fusion",
       "title": "Fusionner les libellés",
-      "subTitle": "{labels} · analyse seule, rien n'est modifié",
+      "subTitle": "Aperçu de la fusion de {count} libellé ; rien n’est modifié. | Aperçu de la fusion de {count} libellés ; rien n’est modifié.",
       "saves": "Ce que la fusion économise",
       "period": "Compté sur l'heure à partir de {start} dans {files} fichier indexé. | Compté sur l'heure à partir de {start} dans {files} fichiers indexés.",
       "notCounted": "Non compté.",

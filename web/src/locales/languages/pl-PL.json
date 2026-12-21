@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Analizuj scalenie",
       "title": "Scal etykiety",
-      "subTitle": "{labels} · tylko analiza, nic nie jest zmieniane",
+      "subTitle": "Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione. | Podgląd scalenia etykiet: {count}; nic nie zostanie zmienione.",
       "saves": "Co daje scalenie",
       "period": "Policzono w ciągu godziny od {start} w {files} zindeksowanym pliku. | Policzono w ciągu godziny od {start} w {files} zindeksowanych plikach.",
       "notCounted": "Nie policzono.",

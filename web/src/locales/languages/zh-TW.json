@@ -42149,7 +42149,7 @@
     "merge": {
       "open": "分析合併",
       "title": "合併標籤",
-      "subTitle": "{labels} · 僅作分析，不會變更任何內容",
+      "subTitle": "合併 {count} 個標籤的預覽，不會做任何變更。 | 合併 {count} 個標籤的預覽，不會做任何變更。",
       "saves": "合併能節省什麼",
       "period": "統計自 {start} 起的一小時，涉及 {files} 個已建立索引的檔案。 | 統計自 {start} 起的一小時，涉及 {files} 個已建立索引的檔案。",
       "notCounted": "未統計。",

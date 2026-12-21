@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Samenvoeging analyseren",
       "title": "Labels samenvoegen",
-      "subTitle": "{labels} · alleen analyse, er wordt niets gewijzigd",
+      "subTitle": "Voorbeeld van het samenvoegen van {count} label; er wordt niets gewijzigd. | Voorbeeld van het samenvoegen van {count} labels; er wordt niets gewijzigd.",
       "saves": "Wat samenvoegen oplevert",
       "period": "Geteld over het uur vanaf {start} in {files} geïndexeerd bestand. | Geteld over het uur vanaf {start} in {files} geïndexeerde bestanden.",
       "notCounted": "Niet geteld.",

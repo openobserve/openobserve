@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Analisar a fusão",
       "title": "Fundir etiquetas",
-      "subTitle": "{labels} · apenas análise, nada é alterado",
+      "subTitle": "Pré-visualização da fusão de {count} etiqueta; nada é alterado. | Pré-visualização da fusão de {count} etiquetas; nada é alterado.",
       "saves": "O que a fusão poupa",
       "period": "Contado durante a hora a partir de {start} em {files} ficheiro indexado. | Contado durante a hora a partir de {start} em {files} ficheiros indexados.",
       "notCounted": "Não contado.",

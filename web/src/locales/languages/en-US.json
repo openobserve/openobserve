@@ -42158,7 +42158,7 @@
     "merge": {
       "open": "Analyse merge",
       "title": "Merge labels",
-      "subTitle": "{labels} · analysis only, nothing is changed",
+      "subTitle": "Preview of merging {count} label; nothing is changed. | Preview of merging {count} labels; nothing is changed.",
       "saves": "What merging saves",
       "period": "Counted over the hour from {start} in {files} indexed file. | Counted over the hour from {start} in {files} indexed files.",
       "notCounted": "Not counted.",

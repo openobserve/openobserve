@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Analizza l'unione",
       "title": "Unisci le etichette",
-      "subTitle": "{labels} · solo analisi, nulla viene modificato",
+      "subTitle": "Anteprima dell’unione di {count} etichetta; non viene modificato nulla. | Anteprima dell’unione di {count} etichette; non viene modificato nulla.",
       "saves": "Cosa fa risparmiare l'unione",
       "period": "Conteggio sull'ora a partire da {start} in {files} file indicizzato. | Conteggio sull'ora a partire da {start} in {files} file indicizzati.",
       "notCounted": "Non conteggiato.",

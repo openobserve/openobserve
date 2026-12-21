@@ -19,7 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="open"
     size="lg"
     :title="t('telemetryAdvisor.merge.title')"
-    :sub-title="t('telemetryAdvisor.merge.subTitle', { labels: raw(labels.join(', ')) })"
+    :sub-title="t('telemetryAdvisor.merge.subTitle', { count: labels.length }, labels.length)"
     :secondary-button-label="t('common.close')"
     data-test="telemetry-advisor-merge-drawer"
     @click:secondary="open = false"

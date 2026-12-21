@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "分析合并",
       "title": "合并标签",
-      "subTitle": "{labels} · 仅作分析，不会更改任何内容",
+      "subTitle": "合并 {count} 个标签的预览，不会做任何更改。 | 合并 {count} 个标签的预览，不会做任何更改。",
       "saves": "合并能节省什么",
       "period": "统计自 {start} 起的一小时，涉及 {files} 个已索引文件。 | 统计自 {start} 起的一小时，涉及 {files} 个已索引文件。",
       "notCounted": "未统计。",

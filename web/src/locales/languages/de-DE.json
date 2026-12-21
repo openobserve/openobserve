@@ -42154,7 +42154,7 @@
     "merge": {
       "open": "Zusammenführung analysieren",
       "title": "Labels zusammenführen",
-      "subTitle": "{labels} · nur Analyse, es wird nichts geändert",
+      "subTitle": "Vorschau für das Zusammenführen von {count} Label; nichts wird geändert. | Vorschau für das Zusammenführen von {count} Labels; nichts wird geändert.",
       "saves": "Was das Zusammenführen einspart",
       "period": "Gezählt über die Stunde ab {start} in {files} indizierten Datei. | Gezählt über die Stunde ab {start} in {files} indizierten Dateien.",
       "notCounted": "Nicht gezählt.",
