@@ -29,8 +29,7 @@ use crate::{
     vrl::SearchVrl,
 };
 
-/// Everything a streaming search decides before it runs, for all its partitions; the only step
-/// that validates and authorizes the request.
+/// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct ResolvedSearch {
     /// Resolved once for the whole window; a partition only rebinds its window and size.
     pub(crate) sql: Arc<Sql>,
