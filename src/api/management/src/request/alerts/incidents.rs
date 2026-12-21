@@ -1159,10 +1159,14 @@ pub async fn list_incident_rca_runs(
 pub async fn get_incident_rca_run(
     Path((org_id, incident_id, run_id)): Path<(String, String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     if let Err(resp) = security::guard_case(&org_id, &user_email.user_id, "GET", &incident_id).await
     {
         return resp;
+    }
+    if case_history_hidden(&org_id, &incident_id, &headers, &user_email.user_id).await {
+        return MetaHttpResponse::not_found("Run not found");
     }
     if config::meta::alerts::rca_runs::is_v1_run_id(&run_id) {
         return match openobserve_core::alerts::rca_runs::v1_run(&org_id, &incident_id, &run_id)
@@ -5193,6 +5197,7 @@ mod tests {
             get_incident_rca_run(
                 Path((org.clone(), sid(&org, "case"), "run".to_string())),
                 stranger(),
+                HeaderMap::new(),
             )
             .await,
         ];
@@ -5335,8 +5340,47 @@ mod tests {
             let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
             body["runs"].as_array().unwrap().len()
         };
-        assert_eq!(listed(runs(tool_call).await).await, 0);
+        assert_eq!(listed(runs(tool_call.clone()).await).await, 0);
         assert_eq!(listed(runs(HeaderMap::new()).await).await, 1);
+
+        steering_run(conn, &org, "ops_run", "ops", "completed").await;
+        let get_run = |user: &str, name: &str, run: &str, headers: HeaderMap| {
+            get_incident_rca_run(
+                Path((org.clone(), sid(&org, name), sid(&org, run))),
+                Headers(UserEmail {
+                    user_id: user.to_string(),
+                }),
+                headers,
+            )
+        };
+        assert_eq!(
+            get_run(&agent, "case", "case_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get_run(ANALYST, "case", "case_run", tool_call.clone())
+                .await
+                .status(),
+            axum::http::StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get_run(ANALYST, "case", "case_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::OK
+        );
+        assert_eq!(
+            get_run(&agent, "ops", "ops_run", HeaderMap::new())
+                .await
+                .status(),
+            axum::http::StatusCode::OK
+        );
+        assert_eq!(
+            get_run(ANALYST, "ops", "ops_run", tool_call).await.status(),
+            axum::http::StatusCode::OK
+        );
     }
     #[cfg(feature = "enterprise")]
     #[tokio::test]

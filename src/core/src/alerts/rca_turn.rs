@@ -995,10 +995,7 @@ async fn finalize(
     }
 
     // A retried callback can arrive after the claim but before the new turn exists.
-    if turns
-        .last()
-        .is_some_and(|turn| continuation_pending(turn, &run))
-    {
+    if continuation_pending(&turns, &run) {
         return false;
     }
 
@@ -2976,7 +2973,7 @@ async fn sweep_run(run: RunRow, now: i64, timeout_secs: u64) -> anyhow::Result<b
         let turns = ai_chat_turns::list_for_session(&run.org_id, &session_id).await?;
         // Allow the resumed turn its admission grace period before applying lost-turn rules.
         if let Some(turn) = turns.last()
-            && !resumed_after(turn, &run)
+            && !resumed_after(&turns, &run)
         {
             let Some(result) = lost_turn_result(turn, now, timeout_secs) else {
                 if turn.status == ai_chat_turns::TURN_RUNNING {
@@ -3228,14 +3225,29 @@ async fn free_turn_lease(org_id: &str, session_id: &str) -> Option<TurnLease> {
     }
 }
 
-fn continuation_pending(turn: &ai_chat_turns::Model, run: &RunRow) -> bool {
-    turn.status == ai_chat_turns::TURN_INTERRUPTED
-        && run.continuations > 0
-        && turn.ended_at.is_some_and(|end| run.updated_at > end)
+fn continuation_pending(turns: &[ai_chat_turns::Model], run: &RunRow) -> bool {
+    let Some(turn) = turns.last() else {
+        return false;
+    };
+    if turn.status != ai_chat_turns::TURN_INTERRUPTED
+        || run.continuations <= 0
+        || !turn.ended_at.is_some_and(|end| run.updated_at > end)
+    {
+        return false;
+    }
+    // Each claim accounts for one interrupted turn; a later interruption already spent it.
+    let interrupted = turns
+        .iter()
+        .filter(|t| t.status == ai_chat_turns::TURN_INTERRUPTED)
+        .count();
+    interrupted <= usize::try_from(run.continuations).unwrap_or(0)
 }
 
-fn resumed_after(turn: &ai_chat_turns::Model, run: &RunRow) -> bool {
-    if continuation_pending(turn, run) {
+fn resumed_after(turns: &[ai_chat_turns::Model], run: &RunRow) -> bool {
+    let Some(turn) = turns.last() else {
+        return false;
+    };
+    if continuation_pending(turns, run) {
         return true;
     }
     let grace_us = i64::try_from(STALE_GRACE_SECS)
@@ -6888,6 +6900,64 @@ mod tests {
         assert_eq!(current.updated_at, claimed.updated_at);
         assert_eq!(current.result, claimed.result);
         assert!(failures(&timeline(&org, &inc).await).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_second_interrupted_turn_is_not_wedged_by_a_later_run_update() {
+        let _db = db().await;
+        let (org, inc) = new_incident(None).await;
+        let run_id = start(&org, &inc, RunTrigger::Manual).await;
+        let now = now_micros();
+        with_session(&org, &run_id, "ses-second-int").await;
+        add_turn(
+            &org,
+            turn(
+                "ses-second-int",
+                "t1",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 120_000_000,
+                Some(now - 90_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+        add_turn(
+            &org,
+            turn(
+                "ses-second-int",
+                "t2",
+                ai_chat_turns::TURN_INTERRUPTED,
+                now - 60_000_000,
+                Some(now - 10_000_000),
+                Some(STREAM_INTERRUPTED),
+            ),
+        )
+        .await;
+        let claim = continuation_claim(0, RunUpdate::default());
+        assert!(rca_runs::update_run(&org, &run_id, claim).await.unwrap());
+        let row = runs_table::get_rw(&org, &run_id).await.unwrap().unwrap();
+        let turns = ai_chat_turns::list_for_session(&org, "ses-second-int")
+            .await
+            .unwrap();
+        assert!(row.updated_at > turns.last().unwrap().ended_at.unwrap());
+        assert!(!continuation_pending(&turns, &row));
+        assert!(!resumed_after(&turns, &row));
+
+        finalize_rca_run(
+            org.clone(),
+            run_id.clone(),
+            "t2".to_string(),
+            TurnEnd {
+                result: TurnResult::Interrupted,
+                committed_seq: ai_chat_sessions::NO_SEQ,
+                error_message: None,
+                settled: true,
+            },
+        )
+        .await;
+        let done = stored(&org, &run_id).await;
+        assert_eq!(done.state, RunState::Failed);
+        assert_eq!(done.error.unwrap().code, ERROR_INTERRUPTED);
     }
 
     /// The superseded-turn guard: a turn followed by a continuation no longer ends the run.

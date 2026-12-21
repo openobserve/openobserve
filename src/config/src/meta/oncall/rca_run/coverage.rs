@@ -19,7 +19,7 @@ use utoipa::ToSchema;
 
 use super::{
     EvidenceTarget, TimeWindow,
-    evidence::{prometheus_time_us, sql_query, sql_rows},
+    evidence::{decode_output, prometheus_time_us, sql_query, sql_rows},
 };
 use crate::meta::oncall::confidence::COMPARE_SERVICE_VERSIONS;
 
@@ -428,10 +428,9 @@ fn limit_cut(target: &EvidenceTarget, input: &Value, body: &Value) -> bool {
     let Some(sql) = target.sql.as_deref() else {
         return false;
     };
-    let size = sql_query(input)
-        .and_then(|q| q.get("size"))
-        .and_then(Value::as_i64)
-        .filter(|size| *size > 0);
+    let decoded = decode_output(body);
+    let size = positive_size(sql_query(input).and_then(|q| q.get("size")))
+        .or_else(|| positive_size(decoded.get("size")));
     let cap = match sql_limit(sql) {
         SqlLimit::Unlimited => size,
         SqlLimit::Final(n) => Some(size.map_or(n, |size| size.min(n))),
@@ -443,15 +442,23 @@ fn limit_cut(target: &EvidenceTarget, input: &Value, body: &Value) -> bool {
 
 /// The trace list stops at `size` without saying more traces exist, so a full page may be cut.
 fn trace_page_full(input: &Value, body: &Value) -> bool {
-    let Some(size) = input
-        .get("size")
-        .and_then(Value::as_i64)
-        .filter(|size| *size > 0)
-    else {
-        return false;
-    };
+    let decoded = decode_output(body);
+    let size = positive_size(decoded.get("size")).or_else(|| positive_size(input.get("size")));
     let rows = sql_rows(body).map(|rows| i64::try_from(rows.len()).unwrap_or(i64::MAX));
-    rows.is_none_or(|rows| rows >= size)
+    match size {
+        Some(cap) => rows.is_none_or(|rows| rows >= cap),
+        // Without a known page cap, any returned or unreadable rows could have been truncated.
+        None => rows.is_none_or(|rows| rows > 0),
+    }
+}
+
+fn positive_size(v: Option<&Value>) -> Option<i64> {
+    let n = match v? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }?;
+    (n > 0).then_some(n)
 }
 
 fn sql_limit(sql: &str) -> SqlLimit {
@@ -1394,5 +1401,86 @@ mod tests {
             full.rows_cut && !full.is_complete(),
             "a full page may hide traces"
         );
+    }
+
+    #[test]
+    fn trace_page_full_handles_missing_invalid_string_and_body_sizes() {
+        let base = |size: Option<Value>| {
+            let mut input =
+                json!({"stream_name": "default", "start_time": 10, "end_time": 20, "from": 0});
+            if let Some(size) = size {
+                input["size"] = size;
+            }
+            input
+        };
+        let two_hits = json!([{"trace_id": "a"}, {"trace_id": "b"}]);
+        let one_hit = json!([{"trace_id": "a"}]);
+
+        for input_size in [None, Some(json!(0)), Some(json!(-5))] {
+            let input = base(input_size);
+            let full = coverage(
+                GET_LATEST_TRACES,
+                &input,
+                json!({"hits": two_hits, "size": 2, "is_partial": false}),
+            );
+            assert!(full.rows_cut && !full.is_complete());
+            let short = coverage(
+                GET_LATEST_TRACES,
+                &input,
+                json!({"hits": one_hit, "size": 2, "is_partial": false}),
+            );
+            assert!(!short.rows_cut && short.is_complete());
+        }
+
+        let str_input = base(Some(json!("2")));
+        let full_str = coverage(
+            GET_LATEST_TRACES,
+            &str_input,
+            json!({"hits": two_hits, "is_partial": false}),
+        );
+        assert!(full_str.rows_cut && !full_str.is_complete());
+        let short_str = coverage(
+            GET_LATEST_TRACES,
+            &str_input,
+            json!({"hits": one_hit, "is_partial": false}),
+        );
+        assert!(!short_str.rows_cut && short_str.is_complete());
+
+        let no_cap_input = base(None);
+        let unknown_cap = coverage(
+            GET_LATEST_TRACES,
+            &no_cap_input,
+            json!({"hits": one_hit, "is_partial": false}),
+        );
+        assert!(unknown_cap.rows_cut && !unknown_cap.is_complete());
+
+        let empty = coverage(
+            GET_LATEST_TRACES,
+            &no_cap_input,
+            json!({"hits": [], "is_partial": false}),
+        );
+        assert!(!empty.rows_cut && empty.is_complete());
+    }
+
+    #[test]
+    fn limit_cut_uses_body_size_when_sql_has_no_limit_and_input_omits_size() {
+        let input = json!({
+            "type": "logs",
+            "request_body": {
+                "query": {"sql": "SELECT * FROM app", "start_time": 10, "end_time": 20}
+            }
+        });
+        let full = coverage(
+            SQL,
+            &input,
+            json!({"hits": [{"a": 1}, {"a": 2}], "size": 2, "is_partial": false}),
+        );
+        assert!(full.rows_cut && !full.is_complete());
+        let short = coverage(
+            SQL,
+            &input,
+            json!({"hits": [{"a": 1}], "size": 2, "is_partial": false}),
+        );
+        assert!(!short.rows_cut && short.is_complete());
     }
 }

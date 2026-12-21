@@ -438,7 +438,7 @@ fn as_i64(v: Option<&Value>) -> Option<i64> {
     }
 }
 
-fn decode_output(output: &Value) -> Cow<'_, Value> {
+pub(super) fn decode_output(output: &Value) -> Cow<'_, Value> {
     match output {
         Value::String(s) => match serde_json::from_str::<Value>(s) {
             Ok(v @ (Value::Object(_) | Value::Array(_))) => Cow::Owned(v),
