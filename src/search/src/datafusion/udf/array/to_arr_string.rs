@@ -51,7 +51,6 @@ pub static TO_ARR_STRING: Lazy<ScalarUDF> = Lazy::new(|| {
 /// stringified)
 pub fn to_arr_string_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
     let args = ColumnarValue::values_to_arrays(args)?;
-    log::debug!("Inside cast_to_arr_impl");
     if args.len() != 1 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

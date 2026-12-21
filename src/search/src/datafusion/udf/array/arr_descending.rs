@@ -48,7 +48,6 @@ pub static ARR_DESCENDING_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arr_descending function for datafusion
 pub fn arr_descending_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arr_descending");
     if args.len() != 1 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

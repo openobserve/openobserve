@@ -44,7 +44,6 @@ pub static ARR_COUNT_UDF: Lazy<ScalarUDF> = Lazy::new(|| {
 
 /// arrcount function for datafusion
 pub fn arr_count_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arrcount");
     if args.len() != 1 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(

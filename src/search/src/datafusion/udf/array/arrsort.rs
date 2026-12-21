@@ -90,7 +90,6 @@ impl PartialOrd for NumberOrderClass {
 
 /// arrsort function for datafusion
 pub fn arr_sort_impl(args: &[ColumnarValue]) -> datafusion::error::Result<ColumnarValue> {
-    log::debug!("Inside arrsort");
     if args.len() != 1 {
         return Err(DataFusionError::SQL(
             Box::new(ParserError::ParserError(
