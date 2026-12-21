@@ -27,7 +27,7 @@ use config::{
 };
 use usage_reporting::record_request_usage_stats;
 
-use crate::input::{SearchInput, Usage};
+use crate::input::SearchInput;
 
 /// The one Search usage row of a search, summed over its partitions. It is written on drop, so
 /// a search that fails or is cancelled still reports the partitions it finished.
@@ -59,10 +59,7 @@ impl SearchUsage {
                 search_type: req.search_type,
                 search_event_context: req.search_event_context.clone(),
                 trace_id: Some(input.trace_id.clone()),
-                dashboard_info: match input.usage {
-                    Usage::Always => input.dashboard_info.clone(),
-                    Usage::ByType => None,
-                },
+                dashboard_info: input.dashboard_info.clone(),
                 ..Default::default()
             });
 
@@ -324,18 +321,16 @@ mod tests {
     }
 
     #[test]
-    fn an_internal_search_reports_only_its_own_types_and_names_no_dashboard() {
+    fn an_internal_search_reports_only_its_own_types() {
         let internal_row = |search_type| {
             let req = request(search_type, None);
-            let input = SearchInput::internal("trace", "org", StreamType::Logs, req)
-                .with_dashboard_info(Some(dashboard()));
+            let input = SearchInput::internal("trace", "org", StreamType::Logs, req);
             let mut usage = SearchUsage::new(&input);
             usage.add_searched((100, 400), &partition(1, 10, 0, "short"));
             usage.take_row().map(|(stats, _)| stats)
         };
 
         assert!(internal_row(SearchEventType::UI).is_none());
-        let job = internal_row(SearchEventType::SearchJob).expect("a usage row");
-        assert_eq!(job.dashboard_info, None);
+        assert!(internal_row(SearchEventType::SearchJob).is_some());
     }
 }
