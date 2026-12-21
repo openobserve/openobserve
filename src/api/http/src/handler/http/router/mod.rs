@@ -146,6 +146,10 @@ const AUTORESOLVE_REFUSAL: &str = "AutoResolve needs the AutoResolve permission;
 const SECRETS_STREAM_SUFFIXES: [&str; 5] =
     ["_multi", "_json", "_around", "_values", "traces/values/dag"];
 const SECRETS_SEARCH_SUFFIXES: [&str; 1] = ["traces/values/details"];
+/// Must equal the path `proxy_routes` mounts, which stays a literal for the OpenAPI coverage
+/// parser.
+#[cfg(feature = "enterprise")]
+const PROXY_ROUTE: &str = "/proxy/{org_id}/{*target_url}";
 
 /// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
@@ -880,6 +884,15 @@ fn audit_org_and_next<'a>(path_columns: &[&'a str]) -> (&'a str, &'a str) {
     (org, next)
 }
 
+/// The proxy route names its org after `proxy`, a prefix `org_from_path` would take as the org.
+#[cfg(feature = "enterprise")]
+fn audited_org<'a>(path_columns: &[&'a str], route: Option<&str>) -> &'a str {
+    match path_columns {
+        ["proxy", org, ..] if route.is_some_and(|route| route.ends_with(PROXY_ROUTE)) => org,
+        _ => audit_org_and_next(path_columns).0,
+    }
+}
+
 #[cfg(any(feature = "enterprise", test))]
 fn resource_search_audit_query(uri: &Uri) -> String {
     if uri
@@ -1258,9 +1271,8 @@ async fn audit_layer(request: Request, next: Next, session_only: bool) -> Respon
     let path = audited_path(request.uri());
     let path_columns = path.split('/').collect::<Vec<&str>>();
 
-    let (audit_org, _) = audit_org_and_next(&path_columns);
-
     let route = matched_route(&request);
+    let audit_org = audited_org(&path_columns, route.as_deref());
     let ctx = request_audit_ctx(&request);
     let audit_enabled = get_o2_config().common.audit_enabled;
     let (ctx, support_reason) = if audit_enabled {
@@ -1761,7 +1773,9 @@ pub fn proxy_routes(enable_auth: bool) -> Router {
     let mut router = Router::new().route("/proxy/{org_id}/{*target_url}", get(proxy));
 
     if enable_auth {
-        router = router.layer(middleware::from_fn(proxy_auth_middleware));
+        router = router
+            .layer(middleware::from_fn(root_session_audit_middleware))
+            .layer(middleware::from_fn(proxy_auth_middleware));
     }
 
     router
@@ -5548,6 +5562,29 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let rows = drain_audit_rows().await;
         assert!(rows.is_empty(), "outside a root session: {rows:#?}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn proxy_in_a_root_session_is_audited() {
+        // SAFETY: as in `root_session_audit`, which reloads the config after this.
+        unsafe { std::env::set_var("ZO_SSRF_ALLOW_LOOPBACK", "true") };
+        let cookie = root_session_audit().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = format!("http://{}/font.woff", listener.local_addr().unwrap());
+        let asset = Router::new().fallback(|| async { "font" });
+        tokio::spawn(async move { axum::serve(listener, asset).await });
+        drain_audit_rows().await;
+        let request = Request::get(format!("/proxy/default/{target}"))
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = proxy_routes(true).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let rows = drain_audit_rows().await;
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(names_the_engineer(&rows[0]), "{rows:#?}");
+        assert_eq!(rows[0]["org_id"], "default", "{rows:#?}");
     }
 
     #[cfg(feature = "enterprise")]

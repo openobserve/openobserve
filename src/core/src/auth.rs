@@ -752,7 +752,13 @@ pub async fn extract_auth_str_from_headers(headers: &HeaderMap) -> String {
             return String::new();
         };
         if let Some(session_key) = auth_str.strip_prefix("session ") {
-            resolve_session(session_key).await
+            let resolved = resolve_session(session_key).await;
+            // The audit reads a root session only from its cookie, so no header may carry one.
+            #[cfg(feature = "enterprise")]
+            if support_session_root(&resolved).is_some() {
+                return String::new();
+            }
+            resolved
         } else if let Some(resolved) = forwarded_native_session(auth_str).await {
             resolved
         } else {
@@ -1663,6 +1669,44 @@ mod tests {
                 user,
                 "{value}"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_support_session_acts_only_from_its_cookie() {
+        // SAFETY: nextest runs each test alone in its process; config is read after this.
+        unsafe { std::env::set_var("O2_SSO_ADMIN_DOMAIN", "staff.test") };
+        o2_dex::config::refresh_config().unwrap();
+        infra_table::sessions::create_table().await.unwrap();
+        let text = format!(
+            "{SUPPORT_SESSION_PREFIX}{}",
+            serde_json::json!({"email": "e@x.io", "request_id": "r", "org": "o", "reason": "r"})
+        );
+        let now = config::utils::time::now_micros();
+        let live = now + 3_600_000_000;
+        infra_table::sessions::set_with_expiry("ss-header", &text, 0, live)
+            .await
+            .unwrap();
+        crate::db::session::cache_session("ss-header", &text, live, now);
+        let tokens = r#"{"access_token":"session ss-header","refresh_token":""}"#;
+        let cookie = format!("auth_tokens={}", config::utils::base64::encode(tokens));
+        for (name, value, extracted) in [
+            (
+                http::header::COOKIE,
+                cookie,
+                format!("{SESSION_AUTH_MARKER}ss-header::{text}"),
+            ),
+            (
+                http::header::AUTHORIZATION,
+                "session ss-header".to_string(),
+                String::new(),
+            ),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(name, value.parse().unwrap());
+            let auth = extract_auth_str_from_headers(&headers).await;
+            assert_eq!(auth, extracted, "{value}");
         }
     }
 
