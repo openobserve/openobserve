@@ -1,3 +1,18 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 import type { RouteLocationRaw } from "vue-router";
 import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { SYNTHETIC_CHECK_TYPES } from "@/types/synthetics";
@@ -33,15 +48,29 @@ export type CreationActionId =
   | "ai-toolset"
   | "eval:job"
   | "eval:scorer"
-  | "eval:score-config";
+  | "eval:score-config"
+  | "alert:composite"
+  | "stream"
+  | "user"
+  | "service-account"
+  | "group"
+  | "ingestion-token"
+  | "folder:dashboards"
+  | "folder:alerts"
+  | "folder:reports"
+  | "folder:workflows"
+  | "regex-pattern"
+  | "oncall-routing-rule"
+  | "alert-source"
+  | "organization";
 
-/** Opens an existing page's own create flow. Each one lists only while the page it opens is listed and unlocked. */
+/** Opens a page's own create flow; it lists only while that page is listed and unlocked. */
 export interface CreationAction {
   id: CreationActionId;
   label: (_t: TranslateFn) => I18nText;
   /** Id of the palette page that hosts the flow; the action lists only while it does. */
   page: string;
-  /** The route the action opens; `intent` is a fresh nonce so a repeat pick re-fires the host page's watcher. */
+  /** `intent` is a fresh nonce, so a repeat pick re-fires the host page's watcher. */
   route: (_org: string, _intent: string) => RouteLocationRaw;
   /** Listed in the browse view; every other action needs a typed query. */
   core?: boolean;
@@ -49,8 +78,8 @@ export interface CreationAction {
   needsTemplate?: boolean;
   /** The page closes its create flow after an observed 403, so the action follows it. */
   onCallWrite?: boolean;
-  /** The host page opens its dialog only when it mounts, so the row is hidden while that page is the current one. */
-  mountOnly?: boolean;
+  /** Hides the row while the server config turns the feature off, as the page's own button does. */
+  available?: (_zoConfig: Record<string, unknown>) => boolean;
 }
 
 const named = (key: I18nKey) => (t: TranslateFn) => t(key);
@@ -60,7 +89,7 @@ const hostQuery = (org: string, extra: Record<string, string> = {}) => ({
   ...extra,
 });
 
-/** A list page that opens its own add dialog for `action=add`, and re-opens it on a repeat pick through `palette_intent`. */
+/** The nonce re-opens the host's add dialog on a repeat pick of the same action. */
 const addOn =
   (name: string, extra: Record<string, string> = {}) =>
   (org: string, intent: string) =>
@@ -127,6 +156,14 @@ export const CREATION_ACTIONS: CreationAction[] = [
     needsTemplate: true,
   },
   {
+    id: "alert:composite",
+    label: named("commandPalette.newCompositeAlert"),
+    page: "alertList:",
+    route: addOn("alertList", { alert_type: "composite" }),
+    needsTemplate: true,
+    available: (zoConfig) => zoConfig.composite_alerts_available === true,
+  },
+  {
     id: "alert:import",
     label: named("alerts.importAlert"),
     page: "alertList:",
@@ -152,8 +189,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     id: "alert:template",
     label: named("commandPalette.newAlertTemplate"),
     page: "alertTemplates:",
-    route: plain("alertTemplates", { action: "add" }),
-    mountOnly: true,
+    route: addOn("alertTemplates"),
   },
   {
     id: "downtime",
@@ -203,8 +239,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     id: "enrichment",
     label: named("function.addEnrichmentTable"),
     page: "enrichmentTables:",
-    route: plain("enrichmentTables", { action: "add" }),
-    mountOnly: true,
+    route: addOn("enrichmentTables"),
   },
   {
     id: "cipher-key",
@@ -229,8 +264,7 @@ export const CREATION_ACTIONS: CreationAction[] = [
     id: "pipeline:destination",
     label: named("commandPalette.newPipelineDestination"),
     page: "pipelineDestinations:",
-    route: plain("pipelineDestinations", { action: "add" }),
-    mountOnly: true,
+    route: addOn("pipelineDestinations"),
   },
   {
     id: "role",
@@ -267,5 +301,85 @@ export const CREATION_ACTIONS: CreationAction[] = [
     label: named("onlineEvals.scoreConfig.createTitle"),
     page: "aiEvaluations:scoreConfigs",
     route: plain("aiEvaluations", { tab: "scoreConfigs", action: "add" }),
+  },
+  {
+    id: "stream",
+    label: named("logStream.add"),
+    page: "logstreams:",
+    route: addOn("logstreams"),
+    available: (zoConfig) => zoConfig.user_defined_schemas_enabled === true,
+  },
+  {
+    id: "user",
+    label: named("user.add"),
+    page: "iam:",
+    route: addOn("users"),
+  },
+  {
+    id: "service-account",
+    label: named("serviceAccounts.add"),
+    page: "serviceAccounts:",
+    route: addOn("serviceAccounts"),
+  },
+  {
+    id: "group",
+    label: named("iam.addGroup"),
+    page: "groups:",
+    route: addOn("groups"),
+  },
+  {
+    id: "ingestion-token",
+    label: named("commandPalette.newIngestionToken"),
+    page: "ingestionTokens:",
+    route: addOn("ingestionTokens"),
+  },
+  {
+    id: "folder:dashboards",
+    label: named("commandPalette.newDashboardFolder"),
+    page: "dashboards:",
+    route: addOn("dashboards", { action: "addFolder" }),
+  },
+  {
+    id: "folder:alerts",
+    label: named("commandPalette.newAlertFolder"),
+    page: "alertList:",
+    route: addOn("alertList", { action: "addFolder" }),
+  },
+  {
+    id: "folder:reports",
+    label: named("commandPalette.newReportFolder"),
+    page: "reports:",
+    route: addOn("reports", { action: "addFolder" }),
+  },
+  {
+    id: "folder:workflows",
+    label: named("commandPalette.newWorkflowFolder"),
+    page: "workflows:",
+    route: addOn("workflows", { action: "addFolder" }),
+  },
+  {
+    id: "regex-pattern",
+    label: named("commandPalette.newRegexPattern"),
+    page: "regexPatterns:",
+    route: addOn("regexPatterns"),
+  },
+  {
+    id: "oncall-routing-rule",
+    label: named("commandPalette.newOnCallRoutingRule"),
+    page: "onCallRouting:",
+    route: addOn("onCallRouting"),
+    onCallWrite: true,
+  },
+  {
+    id: "alert-source",
+    label: named("commandPalette.newExternalAlertSource"),
+    page: "alertSources:",
+    route: addOn("alertSources"),
+  },
+  {
+    id: "organization",
+    label: named("organization.add"),
+    page: "organizations:",
+    route: addOn("organizations"),
   },
 ];

@@ -90,13 +90,14 @@ interface TableDraft extends PageDraft {
 }
 
 const SEPARATOR = " › ";
+const UPGRADE_ROUTE = "enterpriseFeatures";
 const joinLabel = (parent: string, leaf: string) => `${parent}${SEPARATOR}${leaf}`;
 
 function isIcon(value: string): value is IconName {
   return value in iconRegistry;
 }
 
-/** `name:` for a plain page, `name:<tab>` for a `?tab=` view, else every selector spelled out so no two collide. */
+/** `name:` for a plain page, `name:<tab>` for a `?tab=` view, else every selector, so none collide. */
 export function pageId({ name, params = {}, query = {} }: PaletteRoute): string {
   const keys = Object.keys(query).sort();
   const parts =
@@ -171,10 +172,12 @@ export function palettePages(
     const named = isIcon(icon) ? icon : "search";
     // A row the expired trial would bounce to the plans page is shown locked, as the rail mutes it.
     const paywalled = !metaOrg && !!table?.isPaywalled?.(location);
+    // An edition lock opens the upgrade page, as the rail does, in any org: the lock is cluster-wide.
+    const upgrade = draft.locked && !paywalled && router.hasRoute(UPGRADE_ROUTE);
     pages.set(id, {
       id,
       name: label,
-      route: location,
+      route: upgrade ? locate({ name: UPGRADE_ROUTE }, org) : location,
       icon: named,
       leaf,
       sections,
@@ -188,7 +191,7 @@ export function palettePages(
             ? lockReason(t, { zoConfig: table?.env.zoConfig, featureContext, draft })
             : undefined)),
       keywords,
-      metaOrg,
+      metaOrg: upgrade ? undefined : metaOrg,
       sub,
       topics,
       needsTemplate,
@@ -308,6 +311,7 @@ function optionDrafts(
         locked: host.locked || access?.locked || undefined,
         licenseLocked: host.licenseLocked || access?.licenseLocked || undefined,
         lockedMessage: host.lockedMessage ?? access?.lockedMessage,
+        feature: access?.feature,
         keywords: option.keywords,
         metaOrg: host.metaOrg,
         sub: parent && hostLeaf !== title ? parent : undefined,
@@ -367,7 +371,7 @@ interface DraftContext {
   t: TranslateFn;
 }
 
-/** The access a row has in the selected org, or the one it has in the meta org when only that org shows it. */
+/** The row's access in the selected org, or in the meta org when only that org shows it. */
 function rowAccess(
   spec: PageSpec,
   env: PaletteEnv,

@@ -6,12 +6,29 @@ import { raw, type TranslateFn } from "@/types/i18n";
 import type { NavGateContext, NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { NAV_GROUPS } from "@/lib/core/Navbar/navGroups";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
-import { CREATION_ACTIONS } from "./creationActions";
+import { CREATION_ACTIONS, type CreationActionId } from "./creationActions";
 import { palettePages } from "./palettePages";
 import { PAGE_TABLE, createPaletteEnv } from "./pageTable";
 import { creationRoute } from "./resourceRoutes";
 
 const t = i18n.global.t as unknown as TranslateFn;
+const NONCE_CREATE_IDS = [
+  "enrichment",
+  "pipeline:destination",
+  "stream",
+  "user",
+  "service-account",
+  "group",
+  "ingestion-token",
+  "folder:dashboards",
+  "folder:alerts",
+  "folder:reports",
+  "folder:workflows",
+  "regex-pattern",
+  "oncall-routing-rule",
+  "alert-source",
+  "organization",
+];
 const action = (id: string) => CREATION_ACTIONS.find((candidate) => candidate.id === id)!;
 
 describe("creation actions", () => {
@@ -106,7 +123,10 @@ describe("creation actions", () => {
       "pipeline",
       "alert:scheduled",
       "alert:realtime",
+      "alert:composite",
       "alert:import",
+      "alert:template",
+      ...NONCE_CREATE_IDS,
     ]);
     expect(creationRoute("cipher-key", "acme")).toEqual({
       name: "cipherKeys",
@@ -118,16 +138,47 @@ describe("creation actions", () => {
     expect(action("alert:destination").needsTemplate).toBe(true);
   });
 
-  it("flags the create rows whose dialog opens only when the host page mounts", () => {
-    expect(CREATION_ACTIONS.filter((a) => a.mountOnly).map((a) => a.id)).toEqual([
-      "alert:template",
-      "enrichment",
-      "pipeline:destination",
-    ]);
+  it("opens the create dialogs through a nonce, so a pick on the page itself re-fires", () => {
+    for (const id of ["alert:template", "enrichment", "pipeline:destination"]) {
+      expect(creationRoute(id as CreationActionId, "acme"), id).toMatchObject({
+        query: { action: "add", palette_intent: expect.any(String) },
+      });
+      expect("mountOnly" in action(id), id).toBe(false);
+    }
   });
 
-  it("has no organization create action", () => {
-    expect(CREATION_ACTIONS.map((a) => a.id)).not.toContain("organization");
+  it("opens each create command on the host page that reads it", () => {
+    const expected: [CreationActionId, string, Record<string, string>, string][] = [
+      ["stream", "logstreams", { action: "add" }, "logstreams:"],
+      ["user", "users", { action: "add" }, "iam:"],
+      ["service-account", "serviceAccounts", { action: "add" }, "serviceAccounts:"],
+      ["group", "groups", { action: "add" }, "groups:"],
+      ["ingestion-token", "ingestionTokens", { action: "add" }, "ingestionTokens:"],
+      ["regex-pattern", "regexPatterns", { action: "add" }, "regexPatterns:"],
+      ["oncall-routing-rule", "onCallRouting", { action: "add" }, "onCallRouting:"],
+      ["alert-source", "alertSources", { action: "add" }, "alertSources:"],
+      ["organization", "organizations", { action: "add" }, "organizations:"],
+      ["alert:composite", "alertList", { action: "add", alert_type: "composite" }, "alertList:"],
+      ["folder:dashboards", "dashboards", { action: "addFolder" }, "dashboards:"],
+      ["folder:alerts", "alertList", { action: "addFolder" }, "alertList:"],
+      ["folder:reports", "reports", { action: "addFolder" }, "reports:"],
+      ["folder:workflows", "workflows", { action: "addFolder" }, "workflows:"],
+    ];
+    for (const [id, name, query, page] of expected) {
+      expect(creationRoute(id, "acme"), id).toMatchObject({
+        name,
+        query: { org_identifier: "acme", ...query, palette_intent: expect.any(String) },
+      });
+      expect(action(id).page, id).toBe(page);
+    }
+  });
+
+  it("gates the commands whose form the server switches on", () => {
+    expect(action("stream").available?.({ user_defined_schemas_enabled: true })).toBe(true);
+    expect(action("stream").available?.({})).toBe(false);
+    expect(action("alert:composite").available?.({ composite_alerts_available: true })).toBe(true);
+    expect(action("alert:composite").available?.({})).toBe(false);
+    expect(action("organization").available).toBeUndefined();
   });
 
   it("hosts every action on a page the palette really lists, so a renamed id or route cannot drop one silently", () => {

@@ -1,4 +1,24 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
+import { PROVIDER_TYPES } from "@/enterprise/components/onlineEvals/forms/ProviderFormPage.schema";
+import { JOB_PRESETS } from "@/components/iam/roles/jobPresets";
+import { PROVIDERS, providerProduct } from "@/views/Secrets/secretStore";
+import { awsIntegrations } from "@/utils/awsIntegrations";
+import { SLI_TYPES, type SliType } from "@/ts/interfaces/slo";
 import { featureState } from "@/utils/featureGate";
 import { readSlackOrgConfig } from "@/utils/slackSettings";
 import type { SectionAccess } from "@/utils/sectionAccess";
@@ -110,20 +130,82 @@ const DESTINATION_TYPES: [string, (_t: TranslateFn) => I18nText, string[]][] = [
   ["custom", key("alerts.customDestination"), ["webhook", "http"]],
 ];
 
-const SLI_TYPES: [string, I18nKey][] = [
-  ["count", "slos.type.count"],
-  ["time_slice", "slos.type.timeSlice"],
-  ["alert", "slos.type.alert"],
-];
+const SLI_LABELS: Record<SliType, I18nKey> = {
+  count: "slos.type.count",
+  time_slice: "slos.type.timeSlice",
+  alert: "slos.type.alert",
+};
 
 // Profiles is a toggle only while profiling is on, and it is locked as the license locks it.
 const profilesToggle = (env: PaletteEnv): SectionAccess => {
   const locked = featureState(env.zoConfig.features, "continuous_profiling") === "locked";
   return {
     visible: !!env.zoConfig.profiling_enabled,
-    ...(locked ? { locked: true, licenseLocked: true } : {}),
+    ...(locked ? { locked: true, licenseLocked: true, feature: "continuous_profiling" } : {}),
   };
 };
+
+// The fixed presets the Add role form lists before the job presets; a spec ties both to its schema.
+const ROLE_PRESETS: [string, I18nKey][] = [
+  ["readonly", "iam.editRole.presetReadonlyTitle"],
+  ["dbm", "iam.editRole.presetDbmTitle"],
+  ["k8s", "iam.editRole.presetK8sTitle"],
+  ["rum_viewer", "iam.editRole.presetRumViewerTitle"],
+  ["rum_editor", "iam.editRole.presetRumEditorTitle"],
+  ...JOB_PRESETS.map((preset): [string, I18nKey] => [preset.id, preset.titleKey]),
+];
+
+type HostingEntry = [string, (_t: TranslateFn) => I18nText, string[]];
+
+// The managed hosting tabs of each database setup card; a spec checks every id and label against the cards.
+const DB_HOSTINGS: [string, HostingEntry[]][] = [
+  [
+    "postgres",
+    [
+      ["rds", lit("Amazon RDS"), ["aws"]],
+      ["aurora", lit("Amazon Aurora"), ["aws"]],
+      ["cloud-sql", lit("Google Cloud SQL"), ["gcp", "google"]],
+      ["alloydb", lit("AlloyDB"), ["gcp", "google"]],
+      ["azure", lit("Azure Database"), ["microsoft"]],
+    ],
+  ],
+  [
+    "mysql",
+    [
+      ["rds", lit("Amazon RDS"), ["aws"]],
+      ["aurora", lit("Amazon Aurora"), ["aws"]],
+      ["cloud-sql", lit("Google Cloud SQL"), ["gcp", "google"]],
+      ["azure", lit("Azure Database"), ["microsoft"]],
+    ],
+  ],
+  ["mariadb", [["rds", lit("Amazon RDS"), ["aws"]]]],
+  [
+    "sqlserver",
+    [
+      ["rds", lit("Amazon RDS"), ["aws"]],
+      ["azure-sql-database", key("dbmSources.sqlserver.hostingAzureSqlDbLabel"), ["microsoft"]],
+      ["azure-managed-instance", key("dbmSources.sqlserver.hostingAzureMiLabel"), ["microsoft"]],
+      ["cloud-sql", lit("Google Cloud SQL"), ["gcp", "google"]],
+    ],
+  ],
+  ["mongodb", [["atlas", lit("MongoDB Atlas"), ["cloud", "managed"]]]],
+  ["clickhouse", [["cloud", lit("ClickHouse Cloud"), ["managed"]]]],
+  [
+    "oracle",
+    [
+      ["rds", lit("Amazon RDS for Oracle"), ["aws"]],
+      ["autonomous", lit("Autonomous Database"), ["cloud", "managed"]],
+    ],
+  ],
+];
+
+const PROFILE_VIEWS: [string, I18nKey][] = [
+  ["top", "profiles.viewTop"],
+  ["flame", "profiles.viewFlame"],
+  ["tree", "profiles.viewTree"],
+  ["sandwich", "profiles.viewSandwich"],
+  ["compare", "profiles.viewCompare"],
+];
 
 const STREAM_TYPES: [string, I18nKey, OptionRow["when"]][] = [
   ["logs", "logStream.labelLogs", undefined],
@@ -201,11 +283,11 @@ export const OPTION_ROWS: OptionRow[] = [
     needsTemplate: true,
     when: id === "slack_app" ? slackAppOffered : undefined,
   })),
-  ...SLI_TYPES.map(([id, label]): OptionRow => ({
+  ...SLI_TYPES.map((id): OptionRow => ({
     host: "sloList:",
     route: "addSlo",
     create: "slos.new",
-    label: key(label),
+    label: key(SLI_LABELS[id]),
     query: { sli_type: id },
     intent: true,
     keywords: ["slo", "sli", "objective"],
@@ -217,6 +299,54 @@ export const OPTION_ROWS: OptionRow[] = [
     intent: true,
     keywords: ["stream", "streams"],
     when,
+  })),
+  ...awsIntegrations
+    .filter((tile) => !tile.comingSoon)
+    .map((tile): OptionRow => ({
+      host: "AWSConfig:",
+      label: lit(tile.displayName),
+      query: { search: tile.displayName },
+      intent: true,
+      keywords: ["aws", "amazon", "cloud", tile.name],
+    })),
+  ...DB_HOSTINGS.flatMap(([db, hostings]) =>
+    hostings.map(([id, label, words]): OptionRow => ({
+      host: `${db}:`,
+      label,
+      query: { hosting: id },
+      intent: true,
+      keywords: ["hosting", "managed", "setup", ...words],
+    })),
+  ),
+  ...PROVIDERS.map((provider): OptionRow => ({
+    host: "secrets:",
+    create: "secrets.addBackend",
+    label: () => providerProduct(provider),
+    query: { tab: "backends", action: "add", provider },
+    intent: true,
+    keywords: ["vault", "secret manager", "kms", "external"],
+  })),
+  ...PROVIDER_TYPES.map((type): OptionRow => ({
+    host: "llmProviders:",
+    create: "commandPalette.newLlmProvider",
+    label: lit(String(type.label)),
+    query: { action: "add", provider_type: type.value },
+    intent: true,
+    keywords: ["llm", "model", "provider"],
+  })),
+  ...PROFILE_VIEWS.map(([id, label]): OptionRow => ({
+    host: "profiles:",
+    label: key(label),
+    query: { view: id },
+    intent: true,
+    keywords: ["profile", "profiling", "cpu"],
+  })),
+  ...ROLE_PRESETS.map(([id, label]): OptionRow => ({
+    host: "roles:",
+    create: "iam.addRole",
+    label: key(label),
+    query: { startFrom: id },
+    keywords: ["preset", "starter"],
   })),
   ...DOMAIN_TABS.map(([id, label, when]): OptionRow => ({
     host: "orgDomainMapping:",

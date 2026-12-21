@@ -1,8 +1,23 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 import { watch } from "vue";
 import type { LocationQuery, LocationQueryValue, Router } from "vue-router";
 
 let intentSerial = 0;
-/** A fresh nonce for a Command K pick, so a repeat pick of the same destination still changes the URL. */
+/** A fresh nonce per pick, so a repeat pick of the same destination still changes the URL. */
 export const newPaletteIntent = () => `${Date.now().toString(36)}-${++intentSerial}`;
 
 type Replacer = Pick<Router, "replace"> | undefined;
@@ -15,7 +30,7 @@ export function clearPaletteIntent(router: Replacer, query: () => LocationQuery)
   void router?.replace({ query: rest });
 }
 
-/** Runs `apply` when `param` changes, and again on a repeat pick that leaves the param as it was, which only changes the nonce. `routeName` pins the host's own route, so a pick that leaves the page is ignored. */
+/** Re-runs on a repeat pick that only changes the nonce; `routeName` ignores a pick that leaves. */
 export function watchPaletteOption(
   router: Replacer,
   query: () => LocationQuery,
@@ -24,13 +39,13 @@ export function watchPaletteOption(
     _value: LocationQueryValue | LocationQueryValue[] | undefined,
     _previous: LocationQueryValue | LocationQueryValue[] | undefined,
   ) => void,
-  options: { immediate?: boolean; routeName?: () => unknown } = {},
+  options: { immediate?: boolean; routeName: () => unknown },
 ) {
-  const own = options.routeName?.();
+  const own = options.routeName();
   return watch(
     () => [query()[param], query().palette_intent] as const,
     ([value, intent], old) => {
-      if (options.routeName && options.routeName() !== own) return;
+      if (options.routeName() !== own) return;
       const [previous, previousIntent] = old ?? [];
       // Dropping the nonce below is no new pick, and a navigation touching neither is none either.
       if (old && value === previous && (intent === undefined || intent === previousIntent)) return;
@@ -38,5 +53,27 @@ export function watchPaletteOption(
       clearPaletteIntent(router, query);
     },
     options,
+  );
+}
+
+/** The nonce tells a Command K `action=add` pick from the page's own Add button. */
+export function watchPaletteAdd(
+  router: Replacer,
+  query: () => LocationQuery,
+  open: () => void,
+  options: { routeName: () => unknown; action?: string },
+) {
+  const own = options.routeName();
+  const wanted = options.action ?? "add";
+  return watch(
+    () => [query().action, query().palette_intent] as const,
+    ([action, intent]) => {
+      if (action !== wanted || typeof intent !== "string") return;
+      if (options.routeName() !== own) return;
+      open();
+      const { action: _action, palette_intent: _intent, ...rest } = query();
+      void router?.replace({ query: rest });
+    },
+    { immediate: true },
   );
 }

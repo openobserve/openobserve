@@ -1547,16 +1547,19 @@ describe("AlertList - router query behaviors", () => {
       return wrapper;
     };
 
-    it.each(["realTime", "scheduled"])("opens the form for a %s alert", async (alertType) => {
-      const spy = vi.spyOn(router, "push");
-      const wrapper = await addWithType(alertType);
-      expect(wrapper.vm.showAddAlertDialog).toBe(true);
-      const adds = spy.mock.calls
-        .map(([to]: any) => to.query)
-        .filter((query: any) => query.action === "add");
-      expect(adds.length).toBeGreaterThan(1);
-      expect(adds.map((query: any) => query.alert_type)).toEqual(adds.map(() => alertType));
-    });
+    it.each(["realTime", "scheduled", "composite"])(
+      "opens the form for a %s alert",
+      async (alertType) => {
+        const spy = vi.spyOn(router, "push");
+        const wrapper = await addWithType(alertType);
+        expect(wrapper.vm.showAddAlertDialog).toBe(true);
+        const adds = spy.mock.calls
+          .map(([to]: any) => to.query)
+          .filter((query: any) => query.action === "add");
+        expect(adds.length).toBeGreaterThan(1);
+        expect(adds.map((query: any) => query.alert_type)).toEqual(adds.map(() => alertType));
+      },
+    );
 
     it("keeps the tab's own type when the page's Add button is used", async () => {
       const wrapper: any = await mountAlertList();

@@ -143,6 +143,30 @@ describe("AlertsDestinationList deep link", () => {
     expect(router.currentRoute.value.query.palette_intent).toBeUndefined();
   });
 
+  it("opens the page's own Add destination blank after a picked type was closed", async () => {
+    vi.mocked(destinationService.list).mockResolvedValue({ data: [hook] } as never);
+    const row = OPTION_ROWS.find(
+      (option) => option.host === "alertDestinations:" && option.query.type === "pagerduty",
+    )!;
+    await mountList({ ...row.query, palette_intent: "a" });
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    editor().vm.$emit("cancel:hideform");
+    await vi.waitFor(() => expect(editor().exists()).toBe(false));
+    expect(router.currentRoute.value.query.type).toBeUndefined();
+
+    byTest("alert-destination-list-add-alert-btn")!.click();
+    await vi.waitFor(() => expect(editor().exists()).toBe(true));
+    await flushPromises();
+
+    const { form } = editor().findComponent(OForm).vm as unknown as {
+      form: { state: { values: Record<string, unknown> } };
+    };
+    expect(form.state.values.destination_type).toBeFalsy();
+    expect(router.currentRoute.value.query.type).toBeUndefined();
+  });
+
   it("opens the named edit on a cold cache once the list lands, not a blank new form", async () => {
     const list = deferred<{ data: unknown[] }>();
     vi.mocked(destinationService.list).mockReturnValue(list.promise as never);

@@ -696,6 +696,7 @@ watchPaletteOption(
     if (LOCKED_TAB_NAMES.includes(next) && !insightsAccess.value.allowed) return;
     currentTab.value = next;
   },
+  { routeName: () => route.name },
 );
 
 // Lifecycle

@@ -1,3 +1,18 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 import type { I18nKey } from "@/types/i18n";
 import {
   AI_OBSERVABILITY_SECTIONS,
@@ -6,6 +21,7 @@ import {
 import type { NavGateContext } from "@/lib/core/Navbar/ONavbar.types";
 import { checkFeatureAccess, type FeatureGateContext } from "@/utils/enterpriseFeatures";
 import { featureState } from "@/utils/featureGate";
+import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
 import { PA_ROUTES } from "@/utils/rum/productAnalyticsRoutes";
 import { settingsSectionAccess, type SettingsSectionKey } from "@/utils/settingsAccess";
 import { iamSectionAccess, type IamSectionKey } from "@/utils/iamAccess";
@@ -400,6 +416,13 @@ export const PAGE_TABLE: PageSpec[] = [
   spec("onCall", "oncall.tabUnrouted", "alt-route", tab("onCallRouting", "tab", "signals"), {
     gate: "oncall",
   }),
+  spec(
+    "dashboards",
+    "dashboard.publicLinks.pageTitle",
+    "language",
+    tab("dashboards", "folder", PUBLIC_LINKS_FOLDER_ID),
+    { access: (env) => ({ visible: env.zoConfig.public_dashboards_enabled === true }) },
+  ),
   spec("pipelines", "pipeline.history", "history", "pipelineHistory", { gate: "streamPipelines" }),
   spec("pipelines", "routeTitles.pipelineBackfillJobs", "replay", "pipelineBackfill", {
     gate: "pipelineBackfill",
@@ -517,6 +540,10 @@ export const PAGE_TABLE: PageSpec[] = [
   spec("billing", "billing.billingGroup.tabLabel", "groups", "billing_group"),
   spec("settings", "settings.generalLabel", "settings", "general", { aliasOf: "settings:" }),
   ...sectionPages("settings", SETTINGS_SECTIONS, (env, key) => env.settings(key)),
+  spec("settings", "secrets.tabBackends", "lock", tab("secrets", "tab", "backends"), {
+    intent: true,
+    access: (env) => env.settings("secrets"),
+  }),
   ...CORRELATION_TABS.map(([slug, titleKey, versioned]) =>
     spec(
       "settings",

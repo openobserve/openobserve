@@ -1954,7 +1954,7 @@ function whenLoaded(): Promise<void> {
   });
 }
 
-// Command K names a type; it applies only while no type is picked or the form still equals what the last link seeded.
+// A Command K type applies only while none is picked or the form still equals the last seed.
 const LINKABLE_TYPES = new Set([...PREBUILT_DESTINATION_TYPES.map((type) => type.id), "custom"]);
 let linkSeededValues: string | null = null;
 async function applyLinkedType() {

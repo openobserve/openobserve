@@ -481,7 +481,7 @@ import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
-import { watchPaletteOption } from "@/utils/paletteIntent";
+import { watchPaletteAdd, watchPaletteOption } from "@/utils/paletteIntent";
 export default defineComponent({
   name: "PageLogStream",
   components: {
@@ -1383,6 +1383,16 @@ export default defineComponent({
         if (linked && linked !== selectedStreamType.value) filterLogStreamByTab(linked);
       },
       { immediate: true, routeName: () => router.currentRoute.value.name },
+    );
+
+    // The New stream button exists only where the org may define streams, so a pick follows it.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (isSchemaUDSEnabled.value && !addStreamDialog.value.show) addStream();
+      },
+      { routeName: () => router.currentRoute.value.name },
     );
 
     // The org config, with its license states, can land after this page mounted.

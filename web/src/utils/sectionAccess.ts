@@ -23,6 +23,8 @@ export interface SectionAccess {
   licenseLocked?: boolean;
   lockedMessage?: I18nText;
   lockedShowUpgradeCta?: boolean;
+  /** The license feature behind the lock, so a lock reason can name it. */
+  feature?: string;
 }
 
 export const OPEN_SECTION: SectionAccess = { visible: true };
