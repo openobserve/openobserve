@@ -63,12 +63,20 @@ impl StreamingAggsRun {
         self.slices.iter().map(|(range, _)| *range)
     }
 
-    /// The streaming aggregation part of slice `idx`'s request.
+    /// The streaming aggregation part of slice `idx`'s request. Call it in slice order: it
+    /// registers the slice's cached windows, which this slice and every later one read.
     pub(crate) fn slice(&self, idx: usize, slice_only: bool) -> StreamingAggsSlice {
+        let (range, source) = &self.slices[idx];
+        if let SliceSource::Cached(files) = source {
+            for file in files {
+                self.state.add_file(file, false);
+            }
+        }
+
         StreamingAggsSlice {
             state: Arc::clone(&self.state),
-            range: self.slices[idx].0,
-            source: self.slices[idx].1.clone(),
+            range: *range,
+            source: source.clone(),
             slice_only,
         }
     }
@@ -290,6 +298,7 @@ mod tests {
     use datafusion::common::TableReference;
 
     use super::*;
+    use crate::datafusion::physical_plan::streaming_aggs_exec::state::WindowFile;
 
     #[test]
     fn a_cheap_aggregation_skips_the_cache_only_within_two_days() {
@@ -300,6 +309,31 @@ mod tests {
         assert!(!run_agg_without_cache(0, two_days + 1, 1, 3));
         assert!(!run_agg_without_cache(0, 60 * 24 * hour, 1, 3));
         assert!(!run_agg_without_cache(0, hour, 4, 3));
+    }
+
+    #[test]
+    fn a_slice_registers_its_cached_windows_for_itself_and_later_slices() {
+        let run = StreamingAggsRun {
+            state: Arc::new(StreamingAggsState::new(
+                "run".into(),
+                String::new(),
+                None,
+                false,
+            )),
+            slices: vec![
+                ([0, 1], SliceSource::Run(WindowFile::QueryLocal)),
+                (
+                    [1, 2],
+                    SliceSource::Cached(vec!["a.arrow".into(), "b.arrow".into()]),
+                ),
+            ],
+        };
+
+        run.slice(0, false);
+        assert!(run.state.files().is_empty());
+        run.slice(1, false);
+        run.slice(1, false);
+        assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
     }
 
     #[test]
