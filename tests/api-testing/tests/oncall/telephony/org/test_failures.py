@@ -13,7 +13,6 @@ from ..telephony_helpers import (
     BREAKER_OPEN_SECS,
     BREAKER_RE,
     LANDING_MAIL_DOMAIN,
-    OpenBugSymptom,
     Person,
     TelephonyEnv,
     attempt_on,
@@ -221,8 +220,6 @@ def test_f06_a_test_page_classifies_each_answer(client: OpenObserveClient, env: 
     assert sms["response_status"] == rule["status"], sms
 
 
-@pytest.mark.xfail(strict=True, raises=OpenBugSymptom,
-                   reason="o2-enterprise#3410: a 3xx with a Location is followed, so its 200 counts as a send, not as unavailable")
 def test_f09_a_redirect_counts_as_unavailable(client: OpenObserveClient, env: TelephonyEnv):
     """F-09, P9, V8."""
     paged = make_person(client, env)
@@ -240,8 +237,6 @@ def test_f09_a_redirect_counts_as_unavailable(client: OpenObserveClient, env: Te
     for phone, kind, since in ((new_number.phone, "sms", new_number.seq), (paged.phone, "sms", paged.seq), (paged.phone, "call", paged.seq)):
         assert [r["response_status"] for r in env.mock.requests(to=phone, kind=kind, since_seq=since)] == [302], (phone, kind)
 
-    if sent.status_code == 204 and delivered == {"sms": True, "voice": True}:
-        raise OpenBugSymptom(f"o2-enterprise#3410: followed the redirect: verify {sent.status_code}, test page {delivered}")
     assert sent.status_code == 503, f"{sent.status_code} {sent.text}"
     body = sent.json()
     assert body["reason"] == "provider_unavailable", body

@@ -211,6 +211,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   {{ bodyError }}
                 </div>
+                <div
+                  v-else-if="bodyHasRef"
+                  data-test="add-template-body-ref-refused"
+                  class="text-status-warning-text mb-3 text-xs"
+                >
+                  {{ refusedFieldText(t) }}
+                </div>
                 <div v-else class="mb-3"></div>
               </div>
             </template>
@@ -399,6 +406,7 @@ import AppTabs from "@/components/common/AppTabs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { useReo } from "@/services/reodotdev_analytics";
 import { validateTemplateBody } from "@/utils/templates/validation";
+import { hasRef, refusedFieldText } from "@/components/secrets/secretRefs";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
@@ -490,6 +498,8 @@ const form = useOForm<AddTemplateForm>({
 // Reactive views of the two bridged values.
 const templateType = form.useStore((s: any) => s.values.type as "http" | "email");
 const body = form.useStore((s: any) => (s.values.body as string) ?? "");
+// A template renders text, so a secret ref in it would never be resolved.
+const bodyHasRef = computed(() => hasRef(body.value));
 const bodyLanguage = computed(() => (templateType.value === "email" ? "markdown" : "json"));
 
 // The body is a bare Monaco, not an OFormInput, so nothing renders its

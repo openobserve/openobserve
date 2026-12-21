@@ -23,16 +23,11 @@ import {
   backendUpdateBody,
   makeBackendSchema,
 } from "./SecretBackendDrawer.schema";
-import {
-  addedHosts,
-  makeSecretSchema,
-  secretDefaults,
-  secretUpdateBody,
-} from "./SecretDrawer.schema";
+import { makeSecretSchema, secretDefaults, secretUpdateBody } from "./SecretDrawer.schema";
 import {
   backendConfiguration,
   fetchFailureClass,
-  hostLooksValid,
+  foldSecretName,
   isForbidden,
   isStoreDisabled,
   matchesSearch,
@@ -89,21 +84,8 @@ describe("secretStore helpers", () => {
     expect(backendConfiguration(t, azure)).toContain("T1");
   });
 
-  it("accepts host patterns and saved pins, and rejects other URLs", () => {
-    expect(hostLooksValid("*.example.com")).toBe(true);
-    expect(hostLooksValid("api.example.com:8443")).toBe(true);
-    for (const saved of ["https://hooks.slack.com:443", "https://x.com:8443/", "HTTPS://x.com"])
-      expect(hostLooksValid(saved)).toBe(true);
-    for (const bad of [
-      "https://x.com:443/path",
-      "http://x.com:443",
-      "x.com/path",
-      "x.com/",
-      "a b",
-      "u@x.com",
-      "",
-    ])
-      expect(hostLooksValid(bad)).toBe(false);
+  it("folds a secret name to upper case, ASCII letters only", () => {
+    expect(foldSecretName("pd_Key_2")).toBe("PD_KEY_2");
   });
 
   it("maps fetch failure classes to copy without provider bodies", () => {
@@ -127,33 +109,10 @@ describe("secret form", () => {
   const messages = (r: ReturnType<typeof parse>) =>
     r.success ? {} : Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message]));
 
-  it("validates name, value and hosts on create", () => {
-    const r = parse({ name: "1bad", value: "abc", allowed_hosts: [] });
-    expect(Object.keys(messages(r)).sort()).toEqual(["allowed_hosts", "name", "value"]);
-    expect(
-      parse({ name: "ok_name", value: "abcd", allowed_hosts: ["x.example.com"] }).success,
-    ).toBe(true);
-  });
-
-  it("asks for the value again when a host is added to a kept local secret", () => {
-    const s = secretItem();
-    const r = parse({ allowed_hosts: [...s.allowed_hosts, "new.example.com"] }, s, "replacing");
-    expect(messages(r).value).toBe(t("secrets.errors.valueRequired"));
-    expect(addedHosts(["A.com"], ["a.com", "b.com"])).toEqual(["b.com"]);
-    expect(addedHosts(["https://a.com:443"], ["a.com", "https://A.com/", "a.com:8443"])).toEqual([
-      "a.com:8443",
-    ]);
-  });
-
-  it("treats a host the old list already covers as not added, as the server does", () => {
-    const before = ["*.example.com", "api.test.io:8443", "dot.com."];
-    expect(
-      addedHosts(before, ["x.example.com", "*.eu.example.com", "api.test.io:8443", "dot.com"]),
-    ).toEqual([]);
-    expect(
-      addedHosts(before, ["example.com", "x.example.com:8443", "api.test.io", "*.test.io"]),
-    ).toEqual(["example.com", "x.example.com:8443", "api.test.io", "*.test.io"]);
-    expect(addedHosts(["a.com"], ["*.a.com", "http://b.com"])).toEqual(["*.a.com"]);
+  it("validates name and value on create", () => {
+    const r = parse({ name: "1bad", value: "abc" });
+    expect(Object.keys(messages(r)).sort()).toEqual(["name", "value"]);
+    expect(parse({ name: "ok_name", value: "abcd" }).success).toBe(true);
   });
 
   it("refuses an empty value once Replace is chosen", () => {
@@ -163,7 +122,7 @@ describe("secret form", () => {
   });
 
   it("does not check pointer fields the caller may not change", () => {
-    const s = secretItem({ source: "pointer", backend_id: "b1", locator: "", allowed_hosts: [] });
+    const s = secretItem({ source: "pointer", backend_id: "b1", locator: "" });
     expect(parse({}, s, "unchanged", false).success).toBe(true);
     expect(parse({}, s, "unchanged", true).success).toBe(false);
   });
@@ -175,8 +134,8 @@ describe("secret form", () => {
       secretUpdateBody(s, { ...secretDefaults(s), description: "New", value: "abcd" }, true),
     ).toEqual({ description: "New", value: "abcd" });
     const p = secretItem({ source: "pointer", backend_id: "b1", locator: "arn:x" });
-    const edited = { ...secretDefaults(p), version: "v2", allowed_hosts: ["h.com"] };
-    expect(secretUpdateBody(p, edited, true)).toEqual({ version: "v2", allowed_hosts: ["h.com"] });
+    const edited = { ...secretDefaults(p), version: "v2" };
+    expect(secretUpdateBody(p, edited, true)).toEqual({ version: "v2" });
     expect(secretUpdateBody(p, edited, false)).toEqual({});
   });
 

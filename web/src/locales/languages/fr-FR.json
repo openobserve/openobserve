@@ -17409,6 +17409,7 @@
     "preview": "Aperçu",
     "test": "Tester",
     "saved": "Destination enregistrée avec succès",
+    "staleSave": "Quelqu'un a enregistré cette destination après que vous l'avez ouverte, vos modifications n'ont donc pas été enregistrées. La destination enregistrée est maintenant chargée ; refaites vos modifications.",
     "customWebhook": "Personnalisé (Webhook)",
     "customEmail": "Personnalisé (e-mail)",
     "custom": "Personnalisé",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Modèle unifié par défaut ({name})",
     "templateHelp": "Laissez la valeur par défaut pour utiliser le modèle {type} standard ({name}), ou choisissez un modèle personnalisé.",
     "loadingData": "Chargement des données de destination...",
+    "loadFailed": "Impossible de lire la destination enregistrée.",
     "noEmailTemplates": "Il semble que vous n'ayez pas encore créé de modèles d'e-mail.",
     "createEmailTemplate": "Créer un modèle d'e-mail",
     "headers": "En-têtes",
@@ -42062,13 +42064,11 @@
     "colName": "Nom",
     "colDescription": "Description",
     "colSource": "Source",
-    "colAllowedHosts": "Hôtes autorisés",
     "colUsedBy": "Utilisé par",
     "colUpdated": "Mis à jour",
     "sourceLocal": "Local",
     "sourceCloud": "Secret cloud",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} par {user}",
     "saved": "Secret {name} enregistré",
     "drawer": {
@@ -42109,19 +42109,13 @@
       "versionHelpAzure": "ID de version.",
       "jsonKey": "Clé JSON",
       "jsonKeyHelp": "Pour un secret JSON : un champ de premier niveau.",
-      "hosts": "Hôtes autorisés",
-      "hostsHelp": "Où cette valeur peut être envoyée : host, host:port ou *.suffix. Port 443 si aucun port n'est spécifié.",
-      "hostsPlaceholder": "Ajouter un hôte",
-      "pointerReadonly": "Modifier la provenance ou la destination de ce secret requiert l'autorisation de gestion des coffres-forts externes."
+      "pointerReadonly": "Modifier la source de lecture de ce secret nécessite l'autorisation de gestion du coffre externe."
     },
     "errors": {
       "nameInvalid": "Utilisez des lettres, des chiffres et _, et commencez par une lettre ou _.",
       "nameTaken": "Un secret portant ce nom existe déjà.",
       "nameReferenced": "Un élément référence déjà ce nom. Choisissez-en un autre.",
       "valueTooShort": "Utilisez au moins 4 caractères.",
-      "valueRequired": "Saisissez à nouveau la valeur pour ajouter un hôte.",
-      "hostsRequired": "Ajoutez au moins un hôte.",
-      "hostNotAllowed": "Utilisez host, host:port ou *.suffix, sans schéma ni chemin.",
       "backendRequired": "Sélectionnez un coffre-fort externe.",
       "notFound": "Ce secret ou coffre-fort externe n'existe plus.",
       "forbiddenLead": "Vous n'avez pas l'autorisation de modifier ce secret.",
@@ -42221,6 +42215,48 @@
         "inUseLead": "Des secrets pointent encore vers ce coffre externe.",
         "inUseDetail": "Supprimez d'abord ces secrets."
       }
+    },
+    "ref": {
+      "useSecret": "Utiliser un secret",
+      "pickerTitle": "Secrets",
+      "search": "Rechercher des secrets",
+      "incomplete": "Saisissez une destination pour vérifier la compatibilité.",
+      "empty": "Aucun secret à afficher. Créez-en un ou saisissez une référence par nom si un administrateur vous en a fourni une.",
+      "noMatch": "Aucun secret ne correspond à votre recherche.",
+      "loadFailed": "Impossible de charger les secrets.",
+      "newSecret": "Nouveau secret",
+      "createAndUse": "Créer et utiliser",
+      "createPersists": "Le secret est créé maintenant, même si vous quittez ce formulaire sans enregistrer.",
+      "valueHelp": "Écriture seule. Personne ne peut le relire.",
+      "uses": "Utilisé par {names}.",
+      "row": {
+        "noUse": "Vous ne pouvez pas utiliser ce secret",
+        "insecure": "Envoyé uniquement via https"
+      },
+      "block": {
+        "urlIncomplete": "Saisissez d'abord l'URL, en commençant par https.",
+        "slotRefused": "Un secret peut être placé dans le mot de passe, un segment de chemin ou une valeur de requête.",
+        "insecure": "Un secret est envoyé uniquement via https.",
+        "skipTlsVerify": "Désactivez « Ignorer la vérification TLS » pour envoyer un secret.",
+        "hostHeader": "Supprimez l'en-tête Host personnalisé pour envoyer un secret."
+      },
+      "error": {
+        "refNotAllowed": "Un secret peut être placé dans le mot de passe de l'URL, le chemin ou une valeur de requête, mais pas dans l'hôte.",
+        "secretNotFound": "Un secret référencé n'existe pas.",
+        "useDenied": "Vous n'avez pas l'autorisation d'utiliser un secret référencé. Demandez l'accès à un administrateur.",
+        "insecureTransport": "Un secret est envoyé uniquement via https.",
+        "refTypo": "Écrivez une référence sous la forme {example}, sans espaces.",
+        "storeDisabled": "Les secrets ne sont pas disponibles ici.",
+        "fieldRefused": "Ce champ ne peut pas contenir de secret."
+      }
+    },
+    "platform": {
+      "title": "Secrets de la plateforme",
+      "subtitle": "Secrets de l'organisation _meta. Faites pointer un paramètre d'instance vers l'un d'eux par son nom : {example}",
+      "navDesc": "Secrets que les paramètres d'instance lisent par nom",
+      "forbiddenTitle": "Vous n'avez pas accès aux secrets de la plateforme",
+      "forbiddenDesc": "Seuls les administrateurs de _meta peuvent les gérer.",
+      "deleteNote": "Les paramètres d'instance qui le désignent via une variable d'environnement ne sont pas suivis. Un nœud qui le lit encore échoue au démarrage ou à l'envoi."
     }
   }
 }

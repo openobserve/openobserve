@@ -25,7 +25,7 @@ test.describe('Fleet management configurations and deploy', { tag: ['@fleet', '@
     expect(await pm.fleetSeed.survivors()).toEqual([]);
   });
 
-  test('FL-CFG-03 + FL-CFG-08 · palette OTLP, Batch, OpenObserve and Memory limiter wire a pipeline with memory_limiter first and env references', {
+  test('FL-CFG-03 + FL-CFG-08 · palette OTLP, Resource detection, OpenObserve and Memory limiter wire a pipeline with memory_limiter first and env references', {
     tag: ['@fleetConfig', '@smoke', '@P0'],
   }, async () => {
     const config = await pm.fleetSeed.createConfig('palette', FLEET_YAML.seed);
@@ -33,14 +33,14 @@ test.describe('Fleet management configurations and deploy', { tag: ['@fleet', '@
     await pm.fleetConfigPage.expectVisualMode();
 
     await pm.fleetConfigPage.addFromPalette('receiver', 'otlp', 'logs|receiver:otlp');
-    await pm.fleetConfigPage.addFromPalette('processor', 'batch', 'logs|processor:batch');
+    await pm.fleetConfigPage.addFromPalette('processor', 'resourcedetection', 'logs|processor:resourcedetection');
     await pm.fleetConfigPage.addFromPalette('exporter', 'openobserve', 'logs|exporter:otlphttp/openobserve');
     await pm.fleetConfigPage.addFromPalette('processor', 'memory_limiter', 'logs|processor:memory_limiter');
 
     await pm.fleetConfigPage.switchToYaml();
     await pm.fleetConfigPage.expectYaml(FLEET_YAML.paletteResult);
     const yaml = await pm.fleetConfigPage.readYaml();
-    expect(yaml).toContain('processors: [memory_limiter, batch]');
+    expect(yaml).toContain('processors: [memory_limiter, resourcedetection]');
     expect(yaml).toContain('endpoint: "${env:O2_ENDPOINT}"');
     expect(yaml).toContain('Authorization: "${env:O2_TOKEN}"');
   });

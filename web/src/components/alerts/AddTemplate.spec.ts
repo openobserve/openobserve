@@ -1304,3 +1304,26 @@ describe("AddTemplate - forms QA (B27, B31)", () => {
     expect(w.find('[data-test="add-template-variable-rows"]').exists()).toBe(true);
   });
 });
+
+describe("AddTemplate - body refuses secret refs", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("offers no secret picker on the body", async () => {
+    const w = await mountComp();
+    await selectCustomMode(w);
+    expect(w.find('[data-test$="-picker-btn"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("says the body can't hold a secret once a ref is typed", async () => {
+    const w = await mountComp();
+    await selectCustomMode(w);
+    expect(w.find('[data-test="add-template-body-ref-refused"]').exists()).toBe(false);
+    getForm(w).setFieldValue("body", '{"text":"{{secrets.slack_token}}"}');
+    await flushPromises();
+    expect(w.find('[data-test="add-template-body-ref-refused"]').text()).toBe(
+      "This field can't hold a secret.",
+    );
+    w.unmount();
+  });
+});

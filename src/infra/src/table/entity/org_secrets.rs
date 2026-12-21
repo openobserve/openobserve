@@ -35,8 +35,6 @@ pub struct Model {
     pub locator: String,
     pub version: String,
     pub json_key: String,
-    /// JSON array of allowlist entries, parsed in Rust.
-    pub allowed_hosts: String,
     pub created_by: String,
     pub updated_by: String,
     pub created_at: i64,

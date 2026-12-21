@@ -17409,6 +17409,7 @@
     "preview": "プレビュー",
     "test": "テスト",
     "saved": "宛先が正常に保存されました",
+    "staleSave": "この宛先を開いた後に他のユーザーが保存したため、変更は保存されませんでした。保存済みの宛先を読み込みました。変更をやり直してください。",
     "customWebhook": "カスタム (ウェブフック)",
     "customEmail": "カスタム (電子メール)",
     "custom": "カスタム",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "デフォルトのままにすると標準の {type} テンプレート ({name}) が使用されます。カスタムテンプレートを選択することもできます。",
     "loadingData": "宛先データを読み込んでいます...",
+    "loadFailed": "保存済みの宛先を読み込めませんでした。",
     "noEmailTemplates": "まだメールテンプレートを作成していないようです。",
     "createEmailTemplate": "メールテンプレートを作成",
     "headers": "ヘッダー",
@@ -42062,13 +42064,11 @@
     "colName": "名前",
     "colDescription": "説明",
     "colSource": "ソース",
-    "colAllowedHosts": "許可されたホスト",
     "colUsedBy": "使用元",
     "colUpdated": "更新日時",
     "sourceLocal": "ローカル",
     "sourceCloud": "クラウドシークレット",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} に {user} が更新",
     "saved": "シークレット {name} を保存しました",
     "drawer": {
@@ -42109,19 +42109,13 @@
       "versionHelpAzure": "バージョン ID。",
       "jsonKey": "JSON キー",
       "jsonKeyHelp": "JSON シークレットの場合: トップレベルのフィールドを1つ指定します。",
-      "hosts": "許可されたホスト",
-      "hostsHelp": "この値を送信できる先: host、host:port、または *.suffix。ポートが指定されていない場合は 443。",
-      "hostsPlaceholder": "ホストを追加",
-      "pointerReadonly": "このシークレットの読み取り元または送信先を変更するには、外部 Vault の管理権限が必要です。"
+      "pointerReadonly": "このシークレットの読み取り元を変更するには、外部 Vault の管理権限が必要です。"
     },
     "errors": {
       "nameInvalid": "英字、数字、_ を使用し、先頭は英字または _ にしてください。",
       "nameTaken": "この名前のシークレットはすでに存在します。",
       "nameReferenced": "この名前はすでに別のものから参照されています。別の名前を選択してください。",
       "valueTooShort": "4文字以上で入力してください。",
-      "valueRequired": "ホストを追加するには、値を再入力してください。",
-      "hostsRequired": "ホストを1つ以上追加してください。",
-      "hostNotAllowed": "host、host:port、または *.suffix を使用し、スキームやパスは含めないでください。",
       "backendRequired": "外部 Vault を選択してください。",
       "notFound": "このシークレットまたは外部 Vault は存在しません。",
       "forbiddenLead": "このシークレットを変更する権限がありません。",
@@ -42221,6 +42215,48 @@
         "inUseLead": "この外部ボルトを参照しているシークレットがまだあります。",
         "inUseDetail": "先にそれらのシークレットを削除してください。"
       }
+    },
+    "ref": {
+      "useSecret": "シークレットを使用",
+      "pickerTitle": "シークレット",
+      "search": "シークレットを検索",
+      "incomplete": "互換性を確認するには、宛先を入力してください。",
+      "empty": "表示するシークレットがありません。作成するか、管理者から名前を指定された場合は参照を入力してください。",
+      "noMatch": "検索に一致するシークレットがありません。",
+      "loadFailed": "シークレットを読み込めませんでした。",
+      "newSecret": "新しいシークレット",
+      "createAndUse": "作成して使用",
+      "createPersists": "このフォームを保存せずに離れた場合でも、シークレットは今すぐ作成されます。",
+      "valueHelp": "書き込み専用です。後から値を読み取ることはできません。",
+      "uses": "{names} で使用中です。",
+      "row": {
+        "noUse": "このシークレットは使用できません",
+        "insecure": "https 経由でのみ送信されます"
+      },
+      "block": {
+        "urlIncomplete": "先に https で始まる URL を入力してください。",
+        "slotRefused": "シークレットはパスワード、パスセグメント、またはクエリ値に指定できます。",
+        "insecure": "シークレットは https 経由でのみ送信されます。",
+        "skipTlsVerify": "シークレットを送信するには、TLS 検証のスキップをオフにしてください。",
+        "hostHeader": "シークレットを送信するには、カスタム Host ヘッダーを削除してください。"
+      },
+      "error": {
+        "refNotAllowed": "シークレットは URL のパスワード、パス、またはクエリ値に指定できますが、ホストには指定できません。",
+        "secretNotFound": "参照されたシークレットは存在しません。",
+        "useDenied": "参照されたシークレットを使用する権限がありません。管理者にアクセスを依頼してください。",
+        "insecureTransport": "シークレットは https 経由でのみ送信されます。",
+        "refTypo": "参照は {example} のように、スペースなしで記述してください。",
+        "storeDisabled": "ここではシークレットを利用できません。",
+        "fieldRefused": "このフィールドにはシークレットを指定できません。"
+      }
+    },
+    "platform": {
+      "title": "プラットフォームシークレット",
+      "subtitle": "_meta 組織のシークレットです。インスタンス設定から名前で参照します: {example}",
+      "navDesc": "インスタンス設定が名前で読み取るシークレット",
+      "forbiddenTitle": "プラットフォームシークレットへのアクセス権がありません",
+      "forbiddenDesc": "管理できるのは _meta の管理者のみです。",
+      "deleteNote": "環境変数で名前を指定しているインスタンス設定は追跡されません。このシークレットを引き続き読み取るノードは、起動または送信に失敗します。"
     }
   }
 }

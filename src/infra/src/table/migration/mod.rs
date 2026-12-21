@@ -341,6 +341,7 @@ mod m20261231_000019_add_devices_to_oncall_response_events;
 mod m20261231_000020_add_expiry_reminded_for_to_mobile_sessions;
 mod m20261231_000021_add_relay_min_protocol_to_push_relay_registration;
 mod m20261231_000022_retire_workflows;
+mod m20261231_000022_secret_store_integration;
 mod m20261231_000023_add_autoresolve_run_incident_index;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
@@ -608,6 +609,9 @@ pub async fn create_secret_store_tables_for_test(
         .up(&manager)
         .await?;
     m20261231_000010_add_secret_backend_external_id::Migration
+        .up(&manager)
+        .await?;
+    m20261231_000022_secret_store_integration::Migration
         .up(&manager)
         .await
 }
@@ -1129,6 +1133,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000020_add_expiry_reminded_for_to_mobile_sessions::Migration),
             Box::new(m20261231_000021_add_relay_min_protocol_to_push_relay_registration::Migration),
             Box::new(m20261231_000022_retire_workflows::Migration),
+            Box::new(m20261231_000022_secret_store_integration::Migration),
             Box::new(m20261231_000023_add_autoresolve_run_incident_index::Migration),
         ]
     }
@@ -1335,7 +1340,8 @@ mod tests {
             "m20261231_000021_add_relay_min_protocol_to_push_relay_registration",
         ),
         (207, "m20261231_000022_retire_workflows"),
-        (208, "m20261231_000023_add_autoresolve_run_incident_index"),
+        (208, "m20261231_000022_secret_store_integration"),
+        (209, "m20261231_000023_add_autoresolve_run_incident_index"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

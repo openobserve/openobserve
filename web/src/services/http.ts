@@ -207,6 +207,10 @@ export const notifyAuthzUnavailable = () => {
   }).id;
 };
 
+// A secret-store refusal is about the referenced secret, not the caller's page permission.
+const isSecretRefusal = (data: any): boolean =>
+  data?.secret_error != null || data?.code === "secret_refused";
+
 const recordRefusal = (error: any) =>
   recordForbidden({
     url: error.request?.responseURL || error.config?.url || "",
@@ -336,7 +340,8 @@ const http = ({ headers } = {} as any) => {
             if (
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&
-              !error.config?.silentForbidden
+              !error.config?.silentForbidden &&
+              !isSecretRefusal(error.response?.data)
             ) {
               recordRefusal(error);
             }

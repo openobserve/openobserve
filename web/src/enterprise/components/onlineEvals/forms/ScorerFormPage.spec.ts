@@ -15,6 +15,8 @@ import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import onlineEvalsService from "@/services/online-evals.service";
 import i18n from "@/locales";
+import SecretPicker from "@/components/secrets/SecretPicker.vue";
+import SecretRefInput from "@/components/secrets/SecretRefInput.vue";
 import { CODE_SCORER_STARTERS } from "../utils/codeScorerStarters";
 
 // Monaco does not run in jsdom; a plain textarea stands in for the code editor.
@@ -480,5 +482,58 @@ describe("ScorerFormPage", () => {
         "h3",
       ]);
     });
+  });
+});
+
+describe("ScorerFormPage secret refs", () => {
+  let wrapper: any;
+  const picker = (testId: string) =>
+    wrapper.findAllComponents(SecretPicker).find((p: any) => p.props("dataTest") === testId);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    (onlineEvalsService.scorers.create as any).mockResolvedValue({});
+  });
+  afterEach(() => wrapper?.unmount());
+
+  const remote = async (authType: string) => {
+    wrapper = createWrapper({ scorerType: "remote" });
+    setField(wrapper, "name", "remote-scorer");
+    setField(wrapper, "producesScoreConfigId", "sc1");
+    setField(wrapper, "remoteEndpoint", "https://api.example.com/score");
+    setField(wrapper, "authType", authType);
+    await flushPromises();
+  };
+
+  it("saves a picked bearer token as a reference checked against the endpoint", async () => {
+    await remote("bearer");
+    const p = picker("scorer-form-remote-auth-bearer-token-picker");
+    expect(p.props("destinationUrl")).toBe("https://api.example.com/score");
+    p.vm.$emit("pick", "SCORER_TOKEN");
+    await submit(wrapper);
+    const payload = (onlineEvalsService.scorers.create as any).mock.calls[0][1];
+    expect(payload.scorer.params.auth).toEqual({
+      type: "bearer",
+      token: "{{secrets.SCORER_TOKEN}}",
+    });
+  });
+
+  it("offers the picker on the basic password and the API key token", async () => {
+    await remote("basic");
+    expect(picker("scorer-form-remote-auth-basic-password-picker")).toBeTruthy();
+    setField(wrapper, "authType", "api_key");
+    await flushPromises();
+    expect(picker("scorer-form-remote-auth-apikey-token-picker")).toBeTruthy();
+  });
+
+  it("makes custom header values reference-aware text slots", async () => {
+    await remote("bearer");
+    setField(wrapper, "customHeaders", [{ key: "X-Team", value: "" }]);
+    await flushPromises();
+    const input = wrapper.findComponent(SecretRefInput);
+    expect(input.props("kind")).toBe("text");
+    expect(input.props("destinationUrl")).toBe("https://api.example.com/score");
+    await input.vm.insertRef("TEAM_KEY");
+    expect(oform(wrapper).form.state.values.customHeaders[0].value).toBe("{{secrets.TEAM_KEY}}");
   });
 });
