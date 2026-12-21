@@ -116,7 +116,7 @@ export function useJobMatchedTargets(
     const { startUs, endUs } = buildJobMatchedTargetsTimeRange();
     isLoading.value = true;
     try {
-      const hits = await executeQuery(sql, startUs, endUs, "traces");
+      const hits = await executeQuery(sql, startUs, endUs);
       const raw = (hits as Array<{ cnt?: number | string }>)[0]?.cnt;
       const value = typeof raw === "number" ? raw : Number(raw);
       count.value = Number.isFinite(value) ? value : 0;

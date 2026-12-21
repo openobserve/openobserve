@@ -10,18 +10,14 @@
     data-test="score-config-detail"
     @update:open="handleOpenChange"
   >
-    <!-- Body: the tab bar stays pinned; only the tab content scrolls. -->
     <div class="flex h-full min-h-0 flex-col">
-      <!-- Tab strip -->
       <OTabs
         :model-value="activeTab"
         bordered
-        class="flex-shrink-0 px-5"
+        class="px-page-edge flex-shrink-0"
         data-test="score-config-detail-tabs"
         @update:model-value="activeTab = $event as TabId"
       >
-        <!-- Slot mode (no `label` prop) so each tab can carry a count badge
-             alongside its label. -->
         <OTab
           v-for="tab in tabs"
           :key="tab.id"
@@ -38,100 +34,72 @@
         </OTab>
       </OTabs>
 
-      <div class="bg-card-bg flex min-h-0 flex-1 flex-col gap-4.5 overflow-auto px-5 py-4.5">
-        <!-- ─────────── OVERVIEW TAB ─────────── -->
+      <div class="bg-card-bg px-page-edge flex min-h-0 flex-1 flex-col gap-4.5 overflow-auto py-3">
         <template v-if="activeTab === 'overview'">
-          <section v-if="row.description" class="flex flex-col gap-2">
-            <h4
-              class="scd-section__title text-compact text-text-heading border-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
-              {{ t("onlineEvals.scoreConfig.detail.descriptionSection") }}
-            </h4>
-            <p class="text-compact text-text-body m-0 leading-[1.55]">{{ row.description }}</p>
-          </section>
-
           <section class="flex flex-col gap-2">
-            <h4
-              class="scd-section__title text-compact text-text-heading border-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
+            <OText variant="card-title">
               {{ t("onlineEvals.scoreConfig.detail.configurationSection") }}
-            </h4>
-            <dl class="m-0 grid grid-cols-[7.5rem_1fr] gap-x-3.5 gap-y-1.5">
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.scoreConfig.detail.dataTypeLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0">
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.descriptionSection')">
+                <template v-if="row.description">{{ row.description }}</template>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.dataTypeLabel')">
                 <OTag type="evalDataType" :value="dataType" />
-              </dd>
-
-              <template v-if="dataType === 'numeric' && numericRange">
-                <dt class="text-text-secondary text-xs font-semibold">
-                  {{ t("onlineEvals.scoreConfig.detail.rangeLabel") }}
-                </dt>
-                <dd
-                  class="text-compact text-text-body m-0 font-mono [font-variant-numeric:tabular-nums]"
+              </ODescriptionItem>
+              <ODescriptionItem
+                v-if="dataType === 'numeric'"
+                :label="t('onlineEvals.scoreConfig.detail.rangeLabel')"
+              >
+                <span v-if="numericRange" class="font-mono tabular-nums"
+                  >{{ numericRange.min }} – {{ numericRange.max }}</span
                 >
-                  {{ numericRange.min }} – {{ numericRange.max }}
-                </dd>
-              </template>
-
-              <template v-if="dataType === 'categorical' && categories.length">
-                <dt class="text-text-secondary text-xs font-semibold">
-                  {{ t("onlineEvals.scoreConfig.detail.categoriesLabel") }}
-                </dt>
-                <dd class="text-compact text-text-body m-0">
+              </ODescriptionItem>
+              <ODescriptionItem
+                v-if="dataType === 'categorical'"
+                :label="t('onlineEvals.scoreConfig.detail.categoriesLabel')"
+              >
+                <span v-if="categories.length" class="inline-flex flex-wrap gap-1">
                   <OTag v-for="cat in categories" :key="cat" type="fieldTag" value="soft">{{
                     cat
                   }}</OTag>
-                </dd>
-              </template>
-
-              <template v-if="dataType === 'boolean'">
-                <dt class="text-text-secondary text-xs font-semibold">
-                  {{ t("onlineEvals.scoreConfig.detail.valuesLabel") }}
-                </dt>
-                <dd
-                  class="text-compact text-text-body m-0 font-mono [font-variant-numeric:tabular-nums]"
+                </span>
+              </ODescriptionItem>
+              <ODescriptionItem
+                v-if="dataType === 'boolean'"
+                :label="t('onlineEvals.scoreConfig.detail.valuesLabel')"
+              >
+                <span class="font-mono tabular-nums">{{
+                  t("onlineEvals.scoreConfig.booleanValues")
+                }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.thresholdSection')">
+                <span v-if="healthyLabel" class="font-mono font-semibold tabular-nums"
+                  >{{ thresholdSign }} {{ healthyLabel }}</span
                 >
-                  {{ t("onlineEvals.scoreConfig.booleanValues") }}
-                </dd>
-              </template>
-            </dl>
+                <span v-else class="inline-flex items-center gap-1">
+                  <OTag type="thresholdFlag" value="notdeclared" />
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary flex items-center"
+                    :aria-label="t('onlineEvals.scoreConfig.detail.noThresholdHint')"
+                    data-test="score-config-detail-threshold-info"
+                  >
+                    <OIcon name="info-outline" size="xs" />
+                    <OTooltip :content="t('onlineEvals.scoreConfig.detail.noThresholdHint')" />
+                  </span>
+                </span>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
 
           <section class="flex flex-col gap-2">
-            <h4
-              class="scd-section__title text-compact text-text-heading border-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
-              {{ t("onlineEvals.scoreConfig.detail.thresholdSection") }}
-              <OTag v-if="!healthyLabel" type="thresholdFlag" value="notdeclared" />
-            </h4>
-            <div
-              v-if="healthyLabel"
-              class="rounded-default border-status-success-text/35 bg-status-success-text/8 flex items-baseline gap-2 border p-[0.75rem_0.875rem]"
-            >
-              <span class="text-status-success-text text-lg font-bold">{{ thresholdSign }}</span>
-              <span class="text-text-body font-mono text-sm font-bold">{{ healthyLabel }}</span>
-              <span class="text-2xs text-text-secondary ms-auto">{{
-                t("onlineEvals.scoreConfig.detail.thresholdHint")
-              }}</span>
-            </div>
-            <p v-else class="text-compact text-text-secondary m-0 leading-[1.55]">
-              {{ t("onlineEvals.scoreConfig.detail.noThresholdHint") }}
-            </p>
-          </section>
-
-          <section class="flex flex-col gap-2">
-            <h4
-              class="scd-section__title text-compact text-text-heading border-text-secondary/12 m-0 inline-flex items-center gap-1.5 border-b pb-1.5 leading-normal font-semibold"
-            >
+            <OText variant="card-title">
               {{ t("onlineEvals.scoreConfig.detail.metadataSection") }}
-            </h4>
-            <dl class="m-0 grid grid-cols-[7.5rem_1fr] gap-x-3.5 gap-y-1.5">
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.scoreConfig.detail.statusLabel") }}
-              </dt>
-              <dd class="text-compact text-text-body m-0">
+            </OText>
+            <ODescriptionList dense label-width="narrow">
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.statusLabel')">
                 <OTag type="booleanState" :value="isActive ? 'enabled' : 'disabled'">
                   {{
                     isActive
@@ -139,89 +107,71 @@
                       : t("onlineEvals.scoreConfig.detail.statusInactive")
                   }}
                 </OTag>
-              </dd>
-              <dt class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.scoreConfig.detail.versionLabel") }}
-              </dt>
-              <dd
-                class="text-compact text-text-body m-0 font-mono [font-variant-numeric:tabular-nums]"
-              >
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.versionLabel')">
                 {{ t("onlineEvals.versionPrefix") }}{{ row.version }}
-              </dd>
-              <dt v-if="createdAt" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.scoreConfig.detail.createdLabel") }}
-              </dt>
-              <dd
-                v-if="createdAt"
-                class="text-compact text-text-body m-0 font-mono [font-variant-numeric:tabular-nums]"
-              >
-                {{ formatTimestamp(createdAt) }}
-              </dd>
-              <dt v-if="updatedAt" class="text-text-secondary text-xs font-semibold">
-                {{ t("onlineEvals.scoreConfig.detail.updatedLabel") }}
-              </dt>
-              <dd
-                v-if="updatedAt"
-                class="text-compact text-text-body m-0 font-mono [font-variant-numeric:tabular-nums]"
-              >
-                {{ formatTimestamp(updatedAt) }}
-              </dd>
-            </dl>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.createdLabel')">
+                <span v-if="createdAt">{{ formatTimestamp(createdAt) }}</span>
+              </ODescriptionItem>
+              <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.updatedLabel')">
+                <span v-if="updatedAt">{{ formatTimestamp(updatedAt) }}</span>
+              </ODescriptionItem>
+            </ODescriptionList>
           </section>
         </template>
 
-        <!-- ─────────── VERSIONS TAB ─────────── -->
         <template v-else-if="activeTab === 'versions'">
-          <p class="text-text-secondary m-0 text-xs leading-normal">
-            {{ t("onlineEvals.scoreConfig.detail.versionsIntro") }}
-          </p>
-          <ul class="m-0 flex list-none flex-col gap-2 p-0">
-            <li
-              class="bg-card-bg rounded-default border border-[color-mix(in_srgb,var(--color-accent,#3F7994)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-accent,#3F7994)_5%,var(--color-card-bg))]! p-[0.75rem_0.875rem]"
-            >
-              <div class="flex items-center gap-2">
-                <span
-                  class="text-compact text-text-body font-mono font-bold [font-variant-numeric:tabular-nums]"
+          <ODescriptionList dense label-width="narrow">
+            <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.versionLabel')">
+              <template #label>
+                <span class="inline-flex items-center gap-1">
+                  {{ t("onlineEvals.scoreConfig.detail.versionLabel") }}
+                  <span
+                    tabindex="0"
+                    role="img"
+                    class="text-text-secondary flex items-center"
+                    :aria-label="t('onlineEvals.scoreConfig.detail.versionsIntro')"
+                    data-test="score-config-detail-versions-info"
+                  >
+                    <OIcon name="info-outline" size="xs" />
+                    <OTooltip :content="t('onlineEvals.scoreConfig.detail.versionsIntro')" />
+                  </span>
+                </span>
+              </template>
+              <span class="inline-flex items-center gap-2">
+                <span class="font-semibold"
                   >{{ t("onlineEvals.versionPrefix") }}{{ row.version }}</span
                 >
                 <OTag type="activeVersionFlag" value="active" />
-              </div>
-              <div v-if="updatedAt" class="text-2xs text-text-secondary mt-1.5">
-                {{ t("onlineEvals.scoreConfig.detail.lastUpdated") }}
-                <span class="font-mono [font-variant-numeric:tabular-nums]">{{
-                  formatTimestamp(updatedAt)
-                }}</span>
-              </div>
-            </li>
-          </ul>
+              </span>
+            </ODescriptionItem>
+            <ODescriptionItem :label="t('onlineEvals.scoreConfig.detail.lastUpdated')">
+              <span v-if="updatedAt">{{ formatTimestamp(updatedAt) }}</span>
+            </ODescriptionItem>
+          </ODescriptionList>
         </template>
 
-        <!-- ─────────── USED BY TAB ─────────── -->
         <template v-else-if="activeTab === 'usedBy'">
-          <p class="text-text-secondary m-0 text-xs leading-normal">
-            {{ t("onlineEvals.scoreConfig.detail.usedByIntro") }}
-          </p>
-          <div
+          <OEmptyState
             v-if="usedByScorers.length === 0"
-            class="rounded-default text-text-secondary bg-text-secondary/6 inline-flex items-center gap-1.5 p-[0.5rem_0.625rem] text-xs"
-          >
-            <OIcon name="info" size="xs" />
-            <span>{{ t("onlineEvals.scoreConfig.detail.usedByEmpty") }}</span>
-          </div>
+            size="inline"
+            :title="t('onlineEvals.scoreConfig.detail.usedByEmpty')"
+            data-test="score-config-detail-used-by-empty"
+          />
           <ul v-else class="m-0 flex list-none flex-col gap-2 p-0">
             <li v-for="scorer in usedByScorers" :key="scorer.id">
               <OButton
                 variant="ghost"
-                class="scd-used-card group bg-card-bg! rounded-default! border-text-secondary/16! w-full border! transition-[border-color,background] duration-150"
+                class="group bg-card-bg! rounded-default! border-text-secondary/16! hover:border-accent/35! h-auto! w-full justify-start! gap-2! border! px-3! py-2!"
                 :data-test="`score-config-detail-used-by-item-${scorer.name}`"
                 @click="emit('view-scorer', scorer)"
               >
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-2">
-                    <span
-                      class="text-compact text-text-heading font-mono font-bold [font-variant-numeric:tabular-nums]"
-                      >{{ scorer.name }}</span
-                    >
+                    <span class="text-compact text-text-heading font-semibold">{{
+                      scorer.name
+                    }}</span>
                     <OTag type="scorerType" :value="scorerTypeOf(scorer)" />
                     <span class="text-2xs text-text-secondary [font-variant-numeric:tabular-nums]"
                       >{{ t("onlineEvals.versionPrefix") }}{{ scorer.version }}</span
@@ -244,13 +194,20 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OText from "@/lib/core/Typography/OText.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import type { ScoreConfig, Scorer } from "@/services/online-evals.service";
 import { dataTypeOf, entityId, scorerTypeOf } from "../utils/evalEntity";
 
@@ -266,6 +223,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const store = useStore();
 
 // Drawer open state — starts open (the parent mounts this only when a score
 // config row is selected). ODrawer's update:open(false) — via ×, Escape, or
@@ -372,29 +330,6 @@ const tabs = computed(() => [
 ]);
 
 function formatTimestamp(microsOrMs: number): string {
-  const ms = microsOrMs > 1e14 ? Math.round(microsOrMs / 1000) : microsOrMs;
-  try {
-    return new Date(ms).toLocaleString();
-  } catch {
-    return String(microsOrMs);
-  }
+  return timestampToTimezoneDate(microsOrMs, store.state.timezone || "UTC", "yyyy-MM-dd HH:mm:ss");
 }
 </script>
-
-<style scoped>
-/* keep(complex-state): the "used by" card hover overrides OButton's border/bg and
-   reveals its chevron; the height/padding reset targets the native <button>
-   rendered inside OButton, reachable only via :deep(). */
-.scd-used-card :deep(button) {
-  height: auto !important;
-  padding: 0.75rem 0.875rem !important;
-  gap: 0.625rem;
-  justify-content: flex-start;
-  text-align: left;
-}
-
-.scd-used-card:hover {
-  border-color: color-mix(in srgb, var(--color-accent) 35%, transparent) !important;
-  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-card-bg)) !important;
-}
-</style>

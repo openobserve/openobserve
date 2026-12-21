@@ -90,6 +90,7 @@ describe("BudgetsPage spent bar", () => {
       global: {
         stubs: {
           AiPageShell: { template: "<div><slot /></div>" },
+          AiCancelGate: { template: "<div><slot /></div>" },
           OTable: {
             props: ["data"],
             template:
@@ -100,5 +101,62 @@ describe("BudgetsPage spent bar", () => {
     });
     await flushPromises();
     expect(w.findComponent({ name: "OProgressBar" }).props("value")).toBeCloseTo(fraction, 6);
+  });
+});
+
+describe("BudgetsPage header and toolbar", () => {
+  it("keeps refresh in the header, as on the Users tab, and puts New above the table", async () => {
+    const w = shallowMount(BudgetsPage, {
+      global: {
+        stubs: {
+          AiPageShell: {
+            props: ["dateState"],
+            template:
+              '<div :data-date-state="String(!!dateState)"><header><slot name="actions" /></header><main><slot /></main></div>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+
+    expect(w.find("[data-date-state]").attributes("data-date-state")).toBe("false");
+    expect(w.find('main [data-test="ai-budgets-new"]').exists()).toBe(true);
+    const refresh = w.findComponent({ name: "AiRefreshControls" });
+    expect(refresh.exists()).toBe(true);
+    expect(refresh.props("size")).toBe("header");
+    expect(w.find("header").element.contains(refresh.element)).toBe(true);
+  });
+});
+
+describe("BudgetsPage unpriced warning", () => {
+  const shell = {
+    AiPageShell: {
+      emits: ["refresh", "cancel"],
+      template: `<div><button data-test="shell-refresh" @click="$emit('refresh')" />
+        <button data-test="shell-cancel" @click="$emit('cancel')" /><slot name="actions" /><slot /></div>`,
+    },
+  };
+
+  // Before, the reload zeroed the count first, and a cancelled read never brought it back.
+  it("keeps the warning when Cancel stops the reload's unpriced read", async () => {
+    let hang = false;
+    executeQuery.mockImplementation(async (sql: string) => {
+      if (!sql.includes("'unpriced'")) return [];
+      return hang ? new Promise<unknown[]>(() => {}) : [{ n: 3 }];
+    });
+    const w = shallowMount(BudgetsPage, { global: { stubs: shell } });
+    await flushPromises();
+    const warning = () =>
+      w
+        .findAllComponents({ name: "OBanner" })
+        .some((b) => b.props("dataTest") === "ai-budgets-unpriced");
+    expect(warning()).toBe(true);
+
+    hang = true;
+    await w.find('[data-test="shell-refresh"]').trigger("click");
+    await flushPromises();
+    await w.find('[data-test="shell-cancel"]').trigger("click");
+    await flushPromises();
+    expect(warning()).toBe(true);
   });
 });

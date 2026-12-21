@@ -29,6 +29,7 @@ import { markHeardFromPending } from "@/components/login/heardFrom";
 import {
   FIRST_EVENT_REPORTER,
   FIRST_EVENT_SUCCESS_BY_HOST,
+  FIRST_EVENT_OPENS_AI,
   type FirstEventReporter,
 } from "@/composables/firstEvent/firstEventReporter";
 import analytics from "@/services/product_analytics";
@@ -92,7 +93,15 @@ vi.mock("@/components/ai-assistant/entry/AiEntryButton.vue", async () => {
 });
 
 const NOW = Date.UTC(2026, 9, 7, 10, 0, 0);
-const routes = ["logs", "metrics", "traces", "profiles", "recommended", "curl"].map((name) => ({
+const routes = [
+  "logs",
+  "metrics",
+  "traces",
+  "profiles",
+  "recommended",
+  "curl",
+  "aiLLMInsights",
+].map((name) => ({
   path: `/${name}`,
   name,
   component: { template: "<div />" },
@@ -124,6 +133,7 @@ const mountBar = (
     zoConfig?: Record<string, unknown>;
     reporter?: FirstEventReporter;
     successByHost?: boolean;
+    opensAi?: boolean;
     org?: Record<string, unknown>;
     organizations?: unknown[];
   } = {},
@@ -136,6 +146,7 @@ const mountBar = (
       provide: {
         ...(opts.reporter ? { [FIRST_EVENT_REPORTER as symbol]: opts.reporter } : {}),
         ...(opts.successByHost ? { [FIRST_EVENT_SUCCESS_BY_HOST as symbol]: true } : {}),
+        ...(opts.opensAi ? { [FIRST_EVENT_OPENS_AI as symbol]: true } : {}),
       },
     },
   });
@@ -407,6 +418,24 @@ describe("FirstEventStatus — received", () => {
     expect(router.currentRoute.value.name).toBe("profiles");
     expect(router.currentRoute.value.query).toMatchObject({
       stream: "default",
+      from: String(result.rangeStart),
+      to: String(result.rangeEnd),
+    });
+  });
+
+  it("sends an AI integration's first traces to AI Observability on that stream and window", async () => {
+    mountBar({}, { opensAi: true });
+    fake.result.value = { ...result, streamType: "traces", streamName: "llm_traces" };
+    fake.state.value = "received";
+    await nextTick();
+    expect(q("first-event-status-open-btn").text()).toBe("Open in AI Observability");
+    await q("first-event-status-open-btn").trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.name).toBe("aiLLMInsights");
+    expect(router.currentRoute.value.query).toMatchObject({
+      org_identifier: "acme-prod",
+      type: "stream",
+      stream: "llm_traces",
       from: String(result.rangeStart),
       to: String(result.rangeEnd),
     });

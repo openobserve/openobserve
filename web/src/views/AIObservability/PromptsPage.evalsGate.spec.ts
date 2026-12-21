@@ -99,3 +99,34 @@ describe("PromptsPage Playground entry with online evaluations gate", () => {
     expect(playgroundShown()).toBe(false);
   });
 });
+
+describe("PromptsPage columns", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    vi.mocked(llmPromptsService.list).mockResolvedValue([]);
+    vi.mocked(llmPromptsService.getSettings).mockResolvedValue({
+      protectedLabels: [],
+    } as never);
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+  });
+
+  // Beside the folder list 1440px leaves 882px; the index (56) and the actions menu (84) take 140 of it.
+  it("fits every column beside the folder list at 1440px", async () => {
+    await mountPage(true);
+    const columns = wrapper!.findComponent({ name: "OTable" }).props("columns") as {
+      id: string;
+      size?: number;
+      minSize?: number;
+      isAction?: boolean;
+      meta?: { flex?: boolean };
+    }[];
+    const width = columns
+      .filter((c) => !c.isAction)
+      .reduce((sum, c) => sum + (c.meta?.flex ? (c.minSize ?? 0) : (c.size ?? 150)), 0);
+    expect(width).toBeLessThanOrEqual(882 - 140);
+  });
+});

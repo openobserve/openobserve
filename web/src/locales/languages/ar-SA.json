@@ -308,6 +308,12 @@
       "action": "موجّه جديد",
       "actionDesc": "اكتب موجّهاً نصياً أو موجّه دردشة"
     },
+    "noPromptsInFolder": {
+      "title": "لا توجد موجّهات في هذا المجلد",
+      "description": "هذا المجلد فارغ. أضف موجّهاً هنا أو انقل واحداً من مجلد آخر.",
+      "action": "موجّه جديد",
+      "actionDesc": "أنشئ موجّهاً في هذا المجلد"
+    },
     "noDatasets": {
       "title": "إنشاء أول مجموعة بيانات لك",
       "description": "تجمع مجموعات البيانات الذهبية التتبعات والمراجعات المشروحة في مجموعات تقييم مؤرخة. أنشئ واحدة للبدء في التنسيق.",
@@ -651,6 +657,11 @@
       "action": "تشغيل الاستعلام",
       "actionDesc": "شغّل الاستعلام نفسه مرة أخرى"
     },
+    "pageCancelled": {
+      "description": "Nothing was loaded. Refresh to load the page.",
+      "action": "Refresh",
+      "actionDesc": "Load the page again"
+    },
     "noOncallUnrouted": {
       "title": "لا شيء يحتاج إلى مسؤول",
       "description": "كل تنبيه أُطلق وصل إلى فريق."
@@ -888,7 +899,6 @@
     "getStartedRUM": "ابدأ مع RUM",
     "beta": "بيتا",
     "alpha": "ألفا",
-    "optional": "اختياري",
     "play": "تشغيل",
     "pause": "توقف",
     "close": "إغلاق",
@@ -950,6 +960,7 @@
     "filters": "الفلاتر",
     "more": "المزيد",
     "sidePanel": "اللوحة الجانبية",
+    "showSections": "عرض الأقسام",
     "selectFilter": "اختر الفلتر",
     "confirm": "تأكيد",
     "json": "JSON",
@@ -6918,6 +6929,7 @@
       "openInLogs": "فتح في السجلات",
       "openInMetrics": "فتح في المقاييس",
       "openInTraces": "فتح في التتبعات",
+      "openInAiObservability": "فتح في مراقبة الذكاء الاصطناعي",
       "openInProfiles": "فتح في التوصيف",
       "setupAnother": "إعداد مصدر آخر",
       "connectSource": "اربط مصدرك الفعلي",
@@ -17383,9 +17395,6 @@
     "modelPricingEditor": {
       "copySuffix": " (نسخة)"
     },
-    "modelPricingList": {
-      "subtitle": "تكوين تكلفة نموذج LLM"
-    },
     "orgStorageSettings": {
       "subtitle": "خزّن بيانات هذه المؤسسة في حاوية تملكها",
       "awsCredentials": "بيانات اعتماد AWS",
@@ -18549,7 +18558,6 @@
     "viewFilters": "عرض الفلاتر",
     "reviewAndApplyFilters": "راجع وتطبيق الفلاتر على Traces",
     "spansLabel": "الامتدادات",
-    "errorsLabel": "أخطاء",
     "errorStrip": {
       "spanLabel": "{service} · {operation}",
       "menuTitle": "امتدادات الخطأ، الأعمق أولًا"
@@ -18591,12 +18599,14 @@
       "templateBadge": "القالب"
     },
     "sessionsList": {
-      "streamLabel": "التدفق",
       "failedToLoad": "فشل تحميل الجلسات",
       "retry": "إعادة المحاولة",
       "tokenTooltip": "الإدخال: {input} · المخرج: {output} · الإجمالي: {total}",
       "durationNs": "ns",
       "unknownUser": "مستخدم غير معروف",
+      "errorCount": "{n} امتداد بخطأ | {n} امتدادات بأخطاء",
+      "copySessionId": "نسخ معرّف الجلسة",
+      "sessionIdCopied": "تم نسخ معرّف الجلسة",
       "columns": {
         "lastActivity": "النشاط الأخير",
         "sessionId": "معرف الجلسة",
@@ -18608,8 +18618,6 @@
         "cost": "التكلفة",
         "status": "الحالة"
       },
-      "stream": "التدفق",
-      "agent": "وكيل",
       "noAgentsTitle": "لا يوجد وكلاء في هذا النطاق",
       "noAgentsDescription": "لم يتم اكتشاف أي عوامل GenAI خلال الفترة الزمنية المحددة. جرب مدى أوسع أو عد إلى عرض التدفق.",
       "viewByStream": "العرض حسب التدفق",
@@ -18652,6 +18660,7 @@
         "call": "{n} يتصل | {n}",
         "usedIn": "مستخدم في",
         "noTools": "لا توجد استدعاءات أدوات في هذه الجلسة",
+        "noCost": "لا توجد تكلفة في هذه الجلسة",
         "toolsFailed": "يستبعد {n} جولة تعذّر تحميل امتداداتها | يستبعد {n} جولة تعذّر تحميل امتداداتها"
       },
       "kpi": {
@@ -18673,10 +18682,10 @@
         "resetFilters": "إعادة تعيين فلاتر",
         "errorsNone": "لا توجد أخطاء · الأدوار: {total}",
         "errorsNoneLoaded": "لا أخطاء · {total} الجولات المحمّلة",
-        "latencyLead": "متوسط الدور {avg} · الأبطأ {slowest} ·",
-        "costLead": "ذروة {peak} ·",
+        "latencyLead": "متوسط الدور {avg} · الأبطأ {slowest}",
+        "costLead": "ذروة {peak}",
         "tokens": "{ratio}٪ مخبأ",
-        "cacheImpact": "{ratio}٪ إعادة استخدام · التوكنات المقروءة: {tokens}",
+        "cacheImpact": "{impact} · التوكنات المقروءة: {tokens}",
         "cacheHits": "· {hits} من {calls} استدعاءات من الذاكرة المؤقتة",
         "cacheEstimate": "يشمل التأثير الصافي قراءات الذاكرة المؤقتة وتكاليف إنشائها.",
         "cacheImpactTooltipTitle": "تفصيل تكلفة التخزين المؤقت",
@@ -18696,6 +18705,8 @@
       "statusError": "خطأ",
       "noUserMessage": "لم يتم التقاط رسالة مستخدم في هذا الدور.",
       "spansFailed": "تعذّر تحميل امتدادات هذه الجولة.",
+      "turnLoadFailed": "تعذّر تحميل هذا الدور",
+      "noMessagesCaptured": "لم تُلتقط أي رسائل لهذا الدور",
       "noAssistantMessage": "لم يتم التقاط أي استجابة مساعدة في هذا الدور.",
       "roles": {
         "user": "المستخدم",
@@ -18854,13 +18865,9 @@
       "cost": "التكلفة"
     },
     "lLMInsightsDashboard": {
-      "stream": "التدفق",
-      "agent": "وكيل",
       "compareEntry": "قارن الإصدارات",
-      "compareEntryHint": "قارن نسختين من هذا الوكيل جنبًا إلى جنب",
       "failedToLoad": "فشل في تحميل Insights",
       "retry": "إعادة المحاولة",
-      "cancelledDescription": "لم يتم تحميل أي نتائج. حدّث الصفحة لتحميل الرؤى.",
       "noAgentsInRange": "لا يوجد وكلاء في هذا النطاق",
       "noAgentsDescription": "لم يتم اكتشاف أي وكلاء GenAI في الفترة الزمنية المحددة. جرّب نطاقًا أوسع، أو بدّل إلى علامة تبويب التدفق، أو اضبط تعيين الوكلاء.",
       "viewByStream": "العرض حسب التدفق",
@@ -18959,6 +18966,7 @@
       "showCalls": "عرض الاستدعاءات",
       "openSpanDetails": "فتح تفاصيل الامتداد",
       "arguments": "الحجج",
+      "errorType": "نوع الخطأ",
       "result": "النتيجة",
       "empty": "(فارغ)",
       "noResult": "لم تُسجَّل أي نتيجة",
@@ -18973,6 +18981,7 @@
       "cost": "التكلفة",
       "model": "النموذج",
       "errors": "الأخطاء",
+      "turnsWithoutErrorsHidden": "تم إخفاء {n} من الأدوار بدون أخطاء",
       "noSpansLoaded": "لا توجد امتدادات محمّلة لهذا التتبع.",
       "noLlmTurns": "لم يتم اكتشاف أي أدوار LLM. لا يحتوي التتبع على امتدادات تحمل",
       "system": "النظام",
@@ -18987,8 +18996,14 @@
       "cacheMiss": "إخفاق الذاكرة المؤقتة",
       "cacheMissCount": "{n} إخفاقات في الذاكرة المؤقتة",
       "cacheDetail": "قراءة {read} رمز من الذاكرة المؤقتة، كتابة {written} رمز",
+      "tokensDetail": "الإدخال {input} + الإخراج {output} رمزًا",
+      "costDetail": "التكلفة {cost}",
+      "cacheReadDetail": "{tokens} من رموز الإدخال قُرئت من ذاكرة التخزين المؤقت",
+      "cacheWriteDetail": "{tokens} من رموز الإدخال كُتبت في ذاكرة التخزين المؤقت",
       "error": "خطأ",
-      "viewSpan": "عرض الامتداد"
+      "viewSpan": "عرض الامتداد",
+      "showMore": "عرض المزيد",
+      "showLess": "عرض أقل"
     },
     "traceHeader": {
       "operationName": "اسم العملية"
@@ -19000,10 +19015,18 @@
       "invalidParameters": "معلمات غير صالحة لجلب DAG"
     },
     "traceDetailsSidebar": {
-      "ttft": "TTFT",
-      "service": "الخدمة",
-      "duration": "المدة",
-      "start": "ابدأ",
+      "ttftFact": "TTFT {value}",
+      "tokensInOut": "{input} إدخال / {output} إخراج",
+      "startOffset": "+{offset}",
+      "startOffsetBefore": "-{offset}",
+      "startOffsetTooltip": "إزاحة البداية من بداية التتبع",
+      "copySpanId": "نسخ معرّف الامتداد {id}",
+      "spanActions": "إجراءات الامتداد",
+      "annotateSpan": "إضافة تعليق توضيحي إلى الامتداد",
+      "addSpanToDataset": "إضافة الامتداد إلى مجموعة البيانات",
+      "addSpanToQueue": "إضافة الامتداد إلى الطابور",
+      "noOutputRecorded": "لم يُسجَّل أي إخراج على هذا الامتداد",
+      "noInputRecorded": "لم يُسجَّل أي إدخال على هذا الامتداد",
       "operationPercentileBand": "{band} من {operation}",
       "operationPercentilesTooltip": "p50 {p50} · p75 {p75} · p90 {p90} · p99 {p99} · العينات: {n}",
       "operationBandBelowP50": "< p50",
@@ -19012,15 +19035,8 @@
       "operationBandP90ToP99": "p90–p99",
       "operationBandAboveP99": "> p99",
       "requestResent": "أُعيد إرسال الطلب {count} مرة | أُعيد إرسال الطلب (عدد المرات: {count})",
-      "resends": "إعادة الإرسال",
       "spanIdTitle": "معرف الامتداد: {id}",
-      "inputTokens": "رموز الإدخال",
-      "in": "في",
-      "outputTokens": "رموز الإخراج",
-      "out": "اخرج",
       "totalCost": "التكلفة الإجمالية",
-      "scores": "النتائج",
-      "notScoredYet": "لم يتم التقييم بعد",
       "preview": "معاينة",
       "input": "المدخلات",
       "output": "الإنتاج",
@@ -19029,7 +19045,6 @@
       "copyInput": "نسخ المُدخل",
       "copyOutput": "نسخ المُخرج",
       "systemInstructions": "تعليمات النظام",
-      "noDataAvailable": "لا توجد بيانات متاحة",
       "modelParameters": "معايير النموذج",
       "table": "الجدول",
       "field": "الميدان",
@@ -19042,10 +19057,15 @@
       "copiedToClipboard": "{type} نسخ إلى الحافظة",
       "failedToCopyClipboard": "فشل في النسخ إلى الحافظة",
       "failedToCopyContent": "فشل في نسخ المحتوى",
-      "contentCopied": "تم نسخ المحتوى بنجاح!"
+      "contentCopied": "تم نسخ المحتوى بنجاح!",
+      "notScoredYet": "لم يتم التقييم بعد"
     },
     "traceDetails": {
       "sessionId": "معرف الجلسة",
+      "viewSession": "عرض الجلسة",
+      "evaluate": "تقييم",
+      "annotate": "إضافة تعليق توضيحي",
+      "addToDataset": "إضافة إلى مجموعة البيانات",
       "copySessionId": "نسخ معرف الجلسة",
       "filterAdded": "تمت إضافة الفلتر: {field} {operator} '{value}'",
       "timeline": "الجدول الزمني",
@@ -19819,7 +19839,6 @@
     "tokenPricesUnit": "— $ لكل مليون رمز",
     "usageKeyCol": "مفتاح الاستخدام",
     "noPricesDefined": "لم يتم تحديد الأسعار بعد",
-    "noPricesDesc": "استخدم الإعداد السريع أعلاه أو أضف سعرا أدناه",
     "usageType": "نوع الاستخدام",
     "addTier": "إضافة مستوى",
     "cancel": "إلغاء",
@@ -20029,6 +20048,7 @@
         "cost": "التكلفة / التتبع"
       },
       "insufficientLabel": "دلالي",
+      "vsValue": "مقابل {value}",
       "tooltip": {
         "ciRange": "{level}٪ CI: {lower} إلى {upper}",
         "method": "الطريقة: {method}",
@@ -20062,9 +20082,6 @@
       "fixed": "ثابت",
       "shared": "مشترك",
       "noData": "لا توجد بيانات أعطال للمقارنة في هذه النافذة.",
-      "subtitle": "كيف تغيرت كل فئة فشل من {a} إلى {b}.",
-      "introducedHint": "جديد في {b}",
-      "fixedHint": "اختفت في {b}",
       "legendA": "A",
       "legendB": "B"
     },
@@ -20095,11 +20112,9 @@
       "prompts": "المطالبات",
       "agents": "الوكلاء",
       "costUsage": "التكلفة والاستخدام",
-      "evaluations": "التقييمات",
-      "tools": "الأدوات"
+      "evaluations": "التقييمات"
     },
     "promptManagement": {
-      "subtitle": "إنشاء موجّهات قابلة لإعادة الاستخدام، وإصدار نسخها، ونشرها.",
       "promptSubtitle": "موجّه {type}",
       "prompt": "موجّه",
       "promptId": "معرّف الموجّه",
@@ -20110,6 +20125,7 @@
       "versionNumber": "v{version}",
       "deleted": "محذوف",
       "openInPlayground": "فتح في ساحة التجربة",
+      "createExperiment": "إنشاء تجربة",
       "testInPlayground": "اختبار في ساحة التجربة",
       "newVersion": "إصدار جديد",
       "createNewVersion": "إنشاء إصدار جديد",
@@ -20239,7 +20255,6 @@
       "webhookUrlInvalid": "أدخل نقطة نهاية HTTP أو HTTPS صالحة.",
       "webhookEventsRequired": "حدد حدثًا واحدًا على الأقل لهذا الويب هوك.",
       "secretSavePartial": "تم حفظ الإعدادات، ولكن تعذر تحديث سر التوقيع. أعد المحاولة لتطبيق السر.",
-      "settingsLoading": "جارٍ تحميل إعدادات الموجه…",
       "selectActivePrompt": "حدد موجهًا نشطًا بنفس نوع الموجه.",
       "noCompatiblePrompts": "لا توجد موجهات نشطة تطابق نوع الموجه هذا. أنشئ موجهًا جديدًا بدلاً من ذلك.",
       "savedPromptVersion": "تم حفظ {name} كإصدار {version}.",
@@ -20248,7 +20263,6 @@
       "protectedLabelMoveMessage": "نقل التسمية المحمية {label} إلى الإصدار {version}؟ سيتلقى المستدعون الذين يستخدمون هذه التسمية ذلك الإصدار.",
       "protectedLabelDeleteMessage": "هل تريد حذف التسمية المحمية {name} من v{version}؟ لن يعود المتصلون الذين يستخدمون هذه التسمية قادرين على الوصول إلى أي موجّه.",
       "webhook": "Webhook",
-      "enabled": "مفعّل",
       "endpoint": "نقطة النهاية",
       "subscriptions": "الاشتراكات",
       "webhookEvent": {
@@ -20317,30 +20331,8 @@
       "createDuplicate": "إنشاء الموجّه على أي حال",
       "tagsHelp": "تنظم الوسوم الموجّهات. تشير التسميات مثل production إلى إصدار محدد.",
       "settingsSaved": "تم حفظ إعدادات الموجّه.",
-      "settingsSaveError": "تعذر حفظ إعدادات الموجّه."
-    },
-    "itemSubtitle": {
-      "agents": "اطّلع على ما يستدعيه وكلاؤك، وأين يدخلون في حلقات أو يفشلون.",
-      "costUsage": "اطّلع على من يستخدم وكلاءك، وتكلفتهم، وحدّد سقف الإنفاق",
-      "evaluations": "قيّم حركة المرور المباشرة وشغّل المهام التي تقوم بالتقييم",
-      "scorers": "أدوات التقييم التي تدرّج مخرجات LLM والمعايير التي تقيّم بها",
-      "experiments": "شغّل الوكلاء على مجموعات البيانات، وخدمات HTTP التي يستدعونها"
-    },
-    "subtitle": {
-      "llmInsights": "تتبّع التأخير والأخطاء والرموز والتكلفة عبر حركة LLM لديك",
-      "sessions": "تصفح وفحص جلسات الوكلاء خطوة بخطوة",
-      "agentGraph": "اطلع على ما يتفاعل معه وكلائك — الأدوات، النماذج، الخدمات، ومخازن البيانات",
-      "agentBehavior": "الوكلاء العشوائيون عالقون في الحلقات والأخطاء التي تسببهم في فشلها",
-      "discovery": "ابحث عن تتبعات غير صحية تستحق المراجعة",
-      "queues": "قوائم مهام مراجعة ذات ولاية",
-      "datasets": "قم بتنسيق مجموعات البيانات الذهبية من التتبعات المشروحة والمراجعات",
-      "experiments": "معاينة وإنشاء عمليات تقييم غير قابلة للتغيير دون اتصال",
-      "quality": "تتبّع جودة الدرجات عبر تقييمات الامتدادات والتتبعات والجلسات",
-      "evalJobs": "شغل وراقب مهام التقييم عبر جلساتك",
-      "scorers": "أنشئ وأدر أدوات التقييم التي تقيّم مخرجات LLM",
-      "scoreConfigs": "قم بتكوين معايير التقييم التي تستخدمها تقييماتك",
-      "playground": "جرّب التوجيهات والنماذج جنباً إلى جنب قبل اعتماد تجربة",
-      "remoteTasks": "HTTP يمكن لتجارب الخدمات الاتصال بها — منشورة مرة واحدة، تم إصدارها، وإعادة استخدامها"
+      "settingsSaveError": "تعذر حفظ إعدادات الموجّه.",
+      "noTraffic": "لا توجد استدعاءات لهذا الإصدار في النافذة المحددة"
     },
     "annotate": {
       "button": "تعليق",
@@ -20379,9 +20371,7 @@
         "error": "تعذّر إضافة هذا العنصر إلى طابور التعليقات التوضيحية"
       },
       "dataset": {
-        "button": "إضافة إلى مجموعة البيانات",
         "title": "إضافة إلى مجموعة البيانات",
-        "hint": "حوّل {ref} إلى مثال مرجعي (golden). يُقرأ الإدخال من التتبع — وأنت تكتب المخرج المتوقع.",
         "errors": {
           "dataset": "اختر مجموعة بيانات",
           "expectedOutput": "اكتب الناتج المتوقع"
@@ -20390,7 +20380,6 @@
         "datasetPlaceholder": "اختر مجموعة بيانات...",
         "noDatasets": "لا توجد مجموعات بيانات حتى الآن — أنشئ واحدة من صفحة مجموعات البيانات أولا.",
         "inputLabel": "المدخلات",
-        "inputReadOnly": "اقرأ من التتبع",
         "expectedLabel": "الإنتاج المتوقع",
         "expectedPlaceholder": "اكتب الناتج الذي كان يجب أن ينتج عن هذا...",
         "confirm": "إضافة إلى مجموعة البيانات",
@@ -20442,8 +20431,9 @@
         "issue": "الذرية",
         "multiple": "متعدد",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (سليم {operator} {threshold})",
-        "namedIssue": "{name}: {value} (سليم: {rule})",
+        "failsAtLeast": "{name} {value} · فاشل، يلزم {threshold} على الأقل",
+        "failsAtMost": "{name} {value} · فاشل، يلزم {threshold} على الأكثر",
+        "namedIssue": "{name} {value} · فاشل، يلزم {rule}",
         "failingScores": "الدرجات الفاشلة",
         "failingCount": "{count} درجة فاشلة",
         "failingScoresLabel": "{count} درجة فاشلة: {names} | {count} من الدرجات الفاشلة: {names}",
@@ -20456,6 +20446,8 @@
         "multiple": "في {count} من طوابير التعليقات التوضيحية"
       },
       "addToQueue": "إضافة إلى طابور التعليقات التوضيحية",
+      "addToQueueShort": "إضافة إلى الطابور",
+      "addSelectedToQueue": "إضافة {count} إلى الطابور",
       "addToQueueMenu": {
         "loading": "جارٍ تحميل طوابير التعليقات التوضيحية...",
         "noQueues": "لا توجد طوابير تعليقات توضيحية بعد — أنشئ واحدًا من صفحة طوابير التعليقات التوضيحية أولًا.",
@@ -20471,12 +20463,19 @@
     },
     "queues": {
       "searchPlaceholder": "ابحث في طوابير التعليقات التوضيحية...",
-      "newButton": "طابور تعليقات توضيحية جديد",
+      "newButton": "طابور جديد",
       "loadError": "تعذّر تحميل طوابير التعليقات التوضيحية",
       "optionsLoadError": "فشل تحميل إعدادات النقاط",
       "review": "مراجعة",
       "cleared": "تم التنظيف",
       "reviewedCount": "مراجعة {reviewed} / {total}",
+      "editTitle": "تعديل طابور التعليقات التوضيحية",
+      "editSuccess": "تم تحديث طابور التعليقات التوضيحية",
+      "editError": "تعذّر تحديث طابور التعليقات التوضيحية",
+      "deleteTitle": "حذف طابور التعليقات التوضيحية",
+      "deleteMessage": "هل تريد حذف طابور التعليقات التوضيحية {name} وعناصره؟ يتم الاحتفاظ بدرجات المراجعة.",
+      "deleteSuccess": "تم حذف طابور التعليقات التوضيحية",
+      "deleteError": "تعذّر حذف طابور التعليقات التوضيحية",
       "columns": {
         "name": "الاسم",
         "description": "الوصف",
@@ -20498,7 +20497,6 @@
         "descriptionPlaceholder": "ما الغرض من طابور التعليقات التوضيحية هذا ومن يراجعه...",
         "scoreConfigsLabel": "إعدادات النقاط",
         "scoreConfigsHint": "يمنح طابور التعليقات التوضيحية العناصر درجات على بُعد واحد أو أكثر. كل إعداد درجات يمثل بُعدًا واحدًا — اختر الإعدادات المراد ربطها، وثبّت كلًا منها على إصدار.",
-        "scoreConfigsEmpty": "اختر إعدادات النقاط التي يجب ربطها.",
         "addScoreConfig": "إضافة إعدادات النقاط",
         "allScoreConfigsAdded": "تمت إضافة جميع إعدادات النقاط.",
         "loadingScoreConfigs": "إعدادات تحميل النقاط...",
@@ -20526,13 +20524,16 @@
         "startReviewing": "ابدأ المراجعة",
         "scoreConfigs": "إعدادات النقاط ({count})",
         "targetDataset": "مجموعة البيانات المستهدفة",
-        "noTargetDataset": "لا توجد مجموعة بيانات مستهدفة",
         "searchPlaceholder": "البحث في العناصر...",
         "allItems": "الجميع",
         "inTrace": "في تريس {traceId}",
         "reviewAgain": "مراجعة مرة أخرى",
         "emptyTitle": "لا شيء للمراجعة",
         "emptyBody": "أضف التتبعات أو الامتدادات أو الجلسات إلى طابور التعليقات التوضيحية هذا من صفحة الاكتشاف أو من عرض التتبع.",
+        "removeItemTitle": "إزالة العنصر",
+        "removeItemMessage": "هل تريد إزالة {name} من طابور التعليقات التوضيحية هذا؟ يتم الاحتفاظ بدرجات المراجعة الخاصة به.",
+        "removeItemSuccess": "تمت إزالة العنصر",
+        "removeItemError": "تعذّرت إزالة العنصر",
         "columns": {
           "refType": "المرجع",
           "refId": "المرجع",
@@ -20982,7 +20983,24 @@
         }
       },
       "selectionCount": "{count} من اثنين تم اختيارهم",
-      "clearBaseline": "مسح خط الأساس"
+      "clearBaseline": "مسح خط الأساس",
+      "statusLabel": {
+        "pending": "قيد الانتظار",
+        "queued": "في الطابور",
+        "running": "قيد التشغيل",
+        "in_progress": "قيد التقدم",
+        "scoring": "جارٍ التقييم",
+        "completed": "مكتمل",
+        "ok": "ناجح",
+        "skipped": "تم التخطي",
+        "error": "خطأ",
+        "failed": "فشل",
+        "cancelled": "أُلغي",
+        "execution_failed": "فشل التنفيذ",
+        "scoring_failed": "فشل التقييم",
+        "task_failed": "فشلت المهمة",
+        "score_failed": "فشلت الدرجة"
+      }
     },
     "datasets": {
       "searchPlaceholder": "البحث في مجموعات البيانات...",
@@ -21047,7 +21065,6 @@
         "csvImport": {
           "button": "استيراد العناصر",
           "title": "استيراد عناصر مجموعة البيانات",
-          "description": "استيراد عناصر مجموعة البيانات من ملف CSV.",
           "fileLabel": "ملف CSV",
           "placeholder": "اختر ملف CSV",
           "help": "العمود المطلوب: الإدخال. الأعمدة الاختيارية: expected_output والوسوم (مصفوفة JSON المغلقة). الحد الأقصى للحجم: 10 ميجابايت.",
@@ -21074,7 +21091,6 @@
             "item": "العنصر",
             "versions": "الإصدارات"
           },
-          "versionPill": "{count} إصدار | الإصدارات: {count}",
           "sourceSection": "المصدر",
           "sourceTrace": "التتبع",
           "sourceSpan": "الامتداد",
@@ -21088,7 +21104,6 @@
           "metadataSection": "البيانات الوصفية",
           "metadataNote": "أبعاد فلتر المجموعات الفرعية",
           "deleteButton": "حذف عنصر",
-          "versionsIntro": "كل تعديل يضيف نسخة ثابتة. أحدث تعديل هو العنصر الحي.",
           "versionCurrent": "الحالي",
           "versionMeta": "{user} · {time}",
           "versionsEmpty": "لا يوجد تاريخ نسخ",
@@ -21117,15 +21132,13 @@
       "agent": "وكيل",
       "version": "النسخة",
       "stream": "التدفق",
-      "streamHint": "يرسل إصدار الوكيل هذا التتبعات إلى {count} تدفق. يُعرض التدفق الأطول استخدامًا ما لم تختر غيره.",
-      "agentIdHint": "معرّف الوكيل: {ids}",
       "noAgentIdentity": "لم يتم العثور على هوية وكيل",
       "noAgentIdentityDescription": "لا تحمل امتدادات LLM هذه اسم وكيل، لذا تُعرض حسب التدفق. عيّن السمة التي تسمّي وكيلك لعرضها حسب الوكيل.",
-      "noAgentIdentityAction": "فتح تعيين الوكيل"
+      "noAgentIdentityAction": "فتح تعيين الوكيل",
+      "allAgents": "جميع الوكلاء",
+      "allEnvs": "جميع البيئات"
     },
     "agentGraph": {
-      "stream": "التدفق",
-      "agent": "وكيل",
       "noAgentsTitle": "لم يتم العثور على وكلاء",
       "noAgentsDescription": "لم يتم اكتشاف أي وكلاء في هذه الفترة الزمنية. حاول توسيع نطاق الزمن، أو تحقق من أن تتبعاتك تتضمن gen_ai صفات الوكيل.",
       "versionAgnosticHint": "الطوبولوجيا متشابهة بين الإصدارات — حيث يحدد الرسم البياني حسب البيئة، وليس حسب الإصدار. استخدم مقارنة الإصدارات لمقارنة الإصدارات."
@@ -21133,27 +21146,24 @@
     "panels": {
       "costTrend": {
         "title": "اتجاه التكلفة",
-        "subtitle": "الدولار الأمريكي حسب النموذج"
+        "axis": "التكلفة"
       },
       "tokenTrend": {
         "title": "اتجاه الرموز",
-        "subtitle": "رموز الإدخال والإخراج",
         "input": "الإدخال",
         "output": "الإخراج"
       },
       "latencyByModel": {
         "title": "اتجاه زمن الاستجابة",
-        "subtitle": "p95 حسب النموذج"
+        "axis": "زمن الاستجابة P95"
       },
       "tracesOverTime": {
         "title": "التتبعات عبر الزمن",
-        "subtitle": "التتبعات السليمة والتتبعات التي بها أخطاء",
         "ok": "سليم",
         "errored": "بها أخطاء"
       },
       "topErrors": {
         "title": "أهم الأخطاء",
-        "subtitle": "أعلى 10 رسائل خطأ حسب التتبعات المتأثرة",
         "empty": "لا توجد أخطاء في هذه الفترة",
         "loadFailed": "تعذّر تحميل الأخطاء",
         "noMessage": "لا توجد رسالة خطأ",
@@ -21166,7 +21176,6 @@
       },
       "failingTools": {
         "title": "الأدوات الفاشلة",
-        "subtitle": "أعلى 10 أدوات حسب الاستدعاءات الفاشلة",
         "empty": "لم يفشل أي استدعاء أداة في هذه الفترة",
         "loadFailed": "تعذّر تحميل الأدوات الفاشلة",
         "columns": {
@@ -21234,6 +21243,12 @@
       }
     },
     "versionCompare": {
+      "pageTitle": "مقارنة {a} مع {b}",
+      "charts": {
+        "errorRate": "معدل الأخطاء بمرور الوقت",
+        "p95": "زمن استجابة P95 بمرور الوقت",
+        "cost": "التكلفة بمرور الوقت"
+      },
       "datePickerDisabled": "النوافذ لكل نسخة في هذا الوضع",
       "sampledNote": "يتم حساب فترات الكمون والتكلفة من تتبعات مأخوذة عشوائيًا لا يزيد عددها على {cap} لكل نسخة.",
       "bar": {
@@ -21243,12 +21258,13 @@
         "alignSinceRollout": "نظرًا لأن كل نشر",
         "alignSameWallClock": "نفس الوقت الجدولي",
         "alignManual": "الدليل",
-        "exit": "إنهاء المقارنة",
-        "samePickHint": "اختر نسختين مختلفتين للمقارنة",
-        "autoWindow": "تلقائي: {duration}"
+        "samePickHint": "اختر نسختين مختلفتين للمقارنة"
       },
       "banner": {
         "smallSample": "بيانات قليلة جدًا للمقارنة — A لديه {nA}، B لديه {nB}. وسع النافذة أو انتظر المزيد من الحركة.",
+        "smallSampleShort": "بيانات قليلة جدًا للحكم",
+        "disjointShort": "تم التشغيل في أوقات مختلفة",
+        "partialShort": "تم التشغيل جزئيًا في الوقت نفسه",
         "disjoint": "تم تشغيل هذه النسخ في أوقات مختلفة — قد تعكس الاختلافات تغييرات في الحركة، وليس النسخة نفسها.",
         "partial": "كانت هذه النسخ متزامنة جزئيًا — قد تفسر الاختلافات جزئيًا توقيت تشغيل كل منها."
       },
@@ -21762,7 +21778,9 @@
       "noReasoning": "لم يُسجَّل أي تعليل لهذه النتيجة.",
       "scoredAt": "تم التقييم {time}",
       "moreCount": "+{count} أخرى",
-      "allScores": "جميع النتائج ({count})"
+      "allScores": "جميع النتائج ({count})",
+      "loadFailed": "تعذّر تحميل الدرجات",
+      "forThisAnswer": "درجات المُقيِّم لهذه الإجابة"
     },
     "importNameRequired": "الاسم *",
     "importNewNameRequired": "اسم جديد *",
@@ -21876,12 +21894,9 @@
         "session": "الجلسة"
       },
       "tiles": {
-        "attention": "إعدادات تحتاج إلى انتباه",
-        "ofTotal": "من {total}",
-        "attentionNote": "اعرضها",
+        "attention": "تحتاج إلى انتباه",
         "attentionTooltip": "إعدادات بها درجة غير سليمة واحدة على الأقل",
-        "withoutResult": "إعدادات بدون نتيجة",
-        "withoutResultTooltip": "الإعدادات التي لا تحتوي على درجات في هذا النطاق الزمني، أو التي لا تحتوي على عتبة صحية. انقر لعرضها.",
+        "withoutResult": "بدون نتيجة",
         "noScores": "{count} بدون درجات | {count} بدون درجات",
         "noThreshold": "{count} بدون عتبة | {count} بدون عتبة",
         "allGiveResult": "كل إعداد يعطي نتيجة"
@@ -21889,7 +21904,7 @@
       "table": {
         "searchPlaceholder": "تصفية الإعدادات…",
         "openUnhealthy": "افتح الدرجات غير السليمة",
-        "configLink": "الإعداد",
+        "configLink": "عرض إعداد التقييم",
         "averageRange": "المتوسط، {min} إلى {max}",
         "mostCommon": "الأكثر شيوعًا · {count} من {total}",
         "columns": {
@@ -21930,8 +21945,7 @@
           "count": "الدرجات"
         },
         "legendAvg": "AVG",
-        "legendThreshold": "العتبة {direction} {value}",
-        "markLineHealthy": "{direction} {value} صحي",
+        "legendThreshold": "صحي {direction} {value}",
         "filterRange": "من {from} إلى {to}",
         "filterBelow": "أقل من {to}",
         "filterAtLeast": "{from} أو أكثر",
@@ -21997,16 +22011,13 @@
       "intro": "اختر نوع أداة التقييم. كلاهما خيار أساسي — اختر ما يناسب طريقتك في إنشائها وتشغيلها.",
       "llmJudgeTitle": "حكَم LLM",
       "llmJudgeDescription": "استخدم نموذج لغوي — عبر مزود قمت بتكوينه — للتقييم الدلالي.",
-      "llmJudgeCta": "تكوين القاضي",
       "remoteTitle": "البعيد",
-      "remoteDescription": "اتصل بنقطة نهاية HTTP خاصة بك — احتفظ بمنطق التقييم داخل بيئتك.",
-      "remoteCta": "تكوين نقطة النهاية"
+      "remoteDescription": "اتصل بنقطة نهاية HTTP خاصة بك — احتفظ بمنطق التقييم داخل بيئتك."
     },
     "provider": {
       "backTo": "المزوّدون",
       "createTitle": "إنشاء مزود LLM",
       "editTitle": "تعديل مزود LLM",
-      "subtitle": "اضبط نقطة نهاية النموذج التي تستخدمها أدوات تقييم LLM judge.",
       "sectionTitle": "المزود",
       "nameLabel": "الاسم",
       "typeLabel": "نوع المزود",
@@ -22055,7 +22066,6 @@
         "thresholdHint": "يعتبر الدرجة صحية",
         "noThreshold": "لم يعلن عن ذلك",
         "noThresholdHint": "لا يوجد عتبة معلنة — الدرجات في هذا البعد لن تساهم في إشارات حالة الجودة.",
-        "usedByIntro": "أي أداة تقييم تُصدر قيمة باسم هذا البعد.",
         "usedByEmpty": "لا توجد أدوات تقييم تشير إلى هذا الإعداد بعد.",
         "versionsIntro": "كل تغيير في النطاق أو الفئات أو العتبة الصحية يخلق نسخة جديدة. تبقى الدرجات التاريخية مرتبطة بالنسخة التي أنتجتها.",
         "activeVersionChip": "نشط",
@@ -22148,7 +22158,6 @@
     "scorer": {
       "detail": {
         "eyebrow": "أداة تقييم",
-        "refresh": "تحديث",
         "scorerTypeLabel": "نوع أداة التقييم",
         "providerLabel": "المزود",
         "providerUnknown": "غير معروف",
@@ -22160,7 +22169,6 @@
         "requestTemplateSection": "قالب الطلب",
         "variablesSuffix": "متغيّر | متغيّرات",
         "outputSchemaSection": "مخطط الإخراج",
-        "usedByIntro": "المهام والتجارب التي تشير إلى أداة التقييم هذه.",
         "usedByEmpty": "لا توجد مهام أو تجارب تشير إلى أداة التقييم هذه بعد.",
         "usedByExperiment": "تجربة",
         "versions": {
@@ -22259,7 +22267,6 @@
       "providerHelp": "اختر مزود LLM الذي يستدعيه هذا الحكَم. أدر المزودين في {settingsLink}.",
       "providerHelpLink": "موفرو LLM",
       "refreshProviders": "تحديث المزوّدين",
-      "selectedPrefix": "المختارون:",
       "endpointLabel": "نقطة النهاية:",
       "defaultModelPreviewLabel": "النموذج الافتراضي:",
       "authLabel": "التصديق:",
@@ -22286,7 +22293,7 @@
       "includeReasoningLabel": "تضمين المنطق",
       "includeReasoningHint": "يشرح القاضي سبب منح تلك الدرجة، التي تحفظ مع كل نتيجة.",
       "decisionProviderNote": "تعيد نماذج القرار درجة وتفسيرًا فقط، لذا لا تتوفر حقول إضافية.",
-      "extraFieldsLabel": "حقول بيانات وصفية إضافية (اختيارية)",
+      "extraFieldsLabel": "حقول بيانات وصفية إضافية",
       "extraFieldsHint": "اطلب من الحكم أن يعيد القيم الإضافية مع كل درجة — مثل فئة أو ثقة، على سبيل المثال.",
       "extraFields": {
         "colName": "اسم الحقل",
@@ -22387,7 +22394,6 @@
         "secondsSuffix": "s",
         "versionPrefix": "v",
         "eyebrow": "مهمة التقييم",
-        "refresh": "تحديث",
         "targetSection": "هدف التقييم",
         "streamLabel": "التدفق",
         "streamTypeLabel": "نوع التدفق",
@@ -22402,7 +22408,6 @@
         "scorerTypeLlmJudge": "حكَم LLM",
         "scorerTypeRemote": "البعيد",
         "producesPrefix": "الإنتاج",
-        "viewScorerHint": "منظر",
         "samplingSection": "العينات",
         "samplingModeLabel": "الوضع",
         "samplingValueLabel": "القيمة",
@@ -22557,7 +22562,7 @@
         }
       },
       "endSignal": {
-        "title": "إشارة النهاية (اختياري)",
+        "title": "إشارة النهاية",
         "hint": {
           "trace": "حدد شرط امتداد يُغلق التتبع فورًا عندما يطابقه أي امتداد.",
           "session": "حدد شرط امتداد يغلق الجلسة فورا عندما يتطابق أي امتداد معها."
@@ -22646,26 +22651,22 @@
         "scopes": {
           "span": {
             "title": "الامتدادات المتطابقة",
-            "hint": "بمجرد اختيار تدفق وفلتر، ستعرض هذه اللوحة عدد الامتدادات التي ستطابقها مهمتك.",
             "matchedSuffix": "امتدادات مطابقة · آخر ساعة",
             "matchedLoading": "عد الامتدادات المتطابقة..."
           },
           "trace": {
             "title": "التتبعات المتطابقة",
-            "hint": "بمجرد اختيار تدفق وفلتر، ستعرض هذه اللوحة عدد التتبعات التي ستطابقها مهمتك.",
             "matchedSuffix": "تتبعات مطابقة · آخر ساعة",
             "matchedLoading": "نعد التتبعات المتطابقة..."
           },
           "session": {
             "title": "الجلسات المتطابقة",
-            "hint": "بمجرد اختيار التدفق والفلتر، ستظهر هذه اللوحة عدد الجلسات التي ستتطابق فيها مهمتك.",
             "matchedSuffix": "الجلسات المتطابقة · آخر ساعة",
             "matchedLoading": "عد الجلسات المتطابقة..."
           }
         },
         "matchedError": "لم أتمكن من تحميل عدد المباريات",
         "noSessionColumn": "لا يحتوي هذا التدفق على عمود معرّف جلسة (session_id أو gen_ai_conversation_id)، لذا لا يمكن عدّ الجلسات أو تقديرها.",
-        "matchedIncomplete": "أكمل شرط الفلتر لتحديث العدد.",
         "summaryTitle": "الملخص",
         "summaryName": "الاسم",
         "summaryType": "النوع",
@@ -22722,7 +22723,6 @@
   "llmProviders": {
     "tabLabel": "مزودو LLM",
     "title": "مزودو LLM",
-    "subtitle": "مزودو LLM للتقييمات المباشرة",
     "newButton": "مزود جديد",
     "searchPlaceholder": "البحث في المزوّدين",
     "defaultBadge": "الافتراضي",
@@ -22741,14 +22741,14 @@
   "genAiAgentMapping": {
     "tabLabel": "تعيين الوكيل",
     "title": "تعيين الوكيل",
-    "subtitle": "كيف تُقرأ هوية الوكيل وإسناد التكلفة وعناوين الجلسات من بيانات القياس عن بُعد",
     "identity": {
       "title": "حقول هوية الوكيل",
       "help": "كيف يسمّي OpenObserve كل وكيل ويقرأ بيئته وإصداره. يقرأ السمة القياسية أولاً. وعندما لا تكون موجودة في الامتداد، يُستخدم أول حقل احتياطي يحمله الامتداد.",
       "agentName": "اسم الوكيل",
       "agentId": "معرّف الوكيل",
       "env": "البيئة",
-      "version": "الإصدار"
+      "version": "الإصدار",
+      "info": "{help} {fallbacks}"
     },
     "agentNameFields": "حقول احتياطية لاسم الوكيل",
     "agentNameHelp": "سمات واردة تُستخدم كحقول احتياطية لـ gen_ai.agent.name.",
@@ -25152,7 +25152,8 @@
       "synthetics": "المراقبة الاصطناعية",
       "fleet": "الأسطول",
       "kubernetes": "Kubernetes",
-      "assistant": "@:{'brand.autobot'}"
+      "assistant": "@:{'brand.autobot'}",
+      "aiObservability": "مراقبة الذكاء الاصطناعي"
     },
     "pages": {
       "global": "عالمي",
@@ -25217,7 +25218,18 @@
       "securityRecord": "الأمن — فتح السجل",
       "assistant": "@:{'brand.autobot'}",
       "assistantComposer": "محرر رسائل {product}",
-      "queryEditor": "محرر الاستعلام"
+      "queryEditor": "محرر الاستعلام",
+      "aiPrompts": "المطالبات",
+      "aiDatasets": "مجموعات البيانات",
+      "aiDatasetItems": "عناصر مجموعة البيانات",
+      "aiQueues": "طوابير التعليقات التوضيحية",
+      "aiQueueItems": "عناصر قائمة الانتظار",
+      "aiExperiments": "التجارب",
+      "aiExperimentResults": "نتائج التجربة",
+      "aiRemoteTasks": "المهام عن بعد",
+      "aiPage": "AI Observability",
+      "aiDrawer": "لوحة التفاصيل",
+      "modelPricingGaps": "فجوات التسعير"
     },
     "actions": {
       "openCheatsheet": "فتح ورقة مرجعية لاختصارات لوحة المفاتيح",
@@ -25367,7 +25379,18 @@
       "assistantOpen": "فتح {product}",
       "editorTabFocusMode": "السماح لمفتاح Tab بمغادرة المحرر",
       "threadsBarOpen": "فتح الدردشات",
-      "homeFocusAsk": "تركيز مربع السؤال"
+      "homeFocusAsk": "تركيز مربع السؤال",
+      "aiPromptsRefresh": "تحديث القائمة",
+      "aiDatasetsRefresh": "تحديث القائمة",
+      "aiDatasetItemsRefresh": "تحديث القائمة",
+      "aiQueuesRefresh": "تحديث القائمة",
+      "aiQueueItemsRefresh": "تحديث القائمة",
+      "aiExperimentsRefresh": "تحديث القائمة",
+      "aiExperimentResultsRefresh": "تحديث القائمة",
+      "aiRemoteTasksRefresh": "تحديث القائمة",
+      "aiPageRefresh": "تحديث البيانات",
+      "aiDrawerRefresh": "تحديث البيانات",
+      "modelPricingGapsRefresh": "تحديث القائمة"
     }
   },
   "components": {
@@ -32623,7 +32646,8 @@
       "fallbacks": "الحقول الاحتياطية، مفصولة بفواصل",
       "fallbacksFor": "الحقول الاحتياطية لـ {dim}",
       "coverage": "التتبعات التي تحتوي على قيمة، خلال آخر 24 ساعة",
-      "note": "تُطبّق الحقول الاحتياطية على الامتدادات المستوعبة بعد حفظك. تحتفظ الامتدادات المخزنة مسبقًا بسماتها."
+      "note": "تُطبّق الحقول الاحتياطية على الامتدادات المستوعبة بعد حفظك. تحتفظ الامتدادات المخزنة مسبقًا بسماتها.",
+      "info": "{help} {fallbacks} {note}"
     },
     "mapAttributes": "تعيين السمات",
     "title": "التكلفة حسب",
@@ -32654,16 +32678,11 @@
     },
     "users": {
       "title": "المستخدمون",
-      "subtitle": "اطّلع على من يستخدم وكلاءك وما تبلغ تكلفتهم",
       "stream": "التدفق",
-      "agent": "الوكيل",
       "search": "ابحث حسب معرّف المستخدم",
       "empty": "لا توجد امتدادات تحتوي على user.id في هذه النافذة",
-      "sessions": "الجلسات",
       "sessionsCol": "الجلسات",
       "lastSeen": "آخر ظهور",
-      "count": "{n} مستخدم · مرتّب حسب التكلفة | {n} مستخدمين · مرتّب حسب التكلفة",
-      "capped": "أعلى {n} مستخدمين حسب التكلفة. ابحث أو استخدم الفلتر للعثور على آخرين.",
       "loadFailed": "تعذّر تحميل المستخدمين",
       "noStream": "لا توجد تتبعات LLM بعد",
       "noStreamHint": "أرسل تتبعات من تطبيق LLM إلى هذه المؤسسة لرؤية مستخدميه هنا.",
@@ -32674,7 +32693,6 @@
   },
   "aiBudgets": {
     "title": "الميزانيات",
-    "subtitle": "حدود الإنفاق لكل وكيل وميزة ومستخدم، مع إشارة يمكن لبوابتك فرضها.",
     "new": "ميزانية جديدة",
     "create": "إنشاء ميزانية",
     "edit": "تعديل الميزانية",
@@ -32694,7 +32712,6 @@
     "legacyEdit": "أُنشئت قبل ميزانيات التنبيه الواحد. احذفها وأعد إنشاءها للتحرير.",
     "empty": "لا توجد ميزانيات بعد. تُصدر الميزانية تحذيرًا عند 80% وإشارة عند 100%.",
     "noStream": "لا يوجد تدفق تتبع LLM في هذه المؤسسة بعد. تقرأ الميزانية الإنفاق من تدفق واحد: أرسل تتبعات LLM أولًا.",
-    "signalNote": "الميزانية هي تنبيه واحد: تحذير عند 80%، وحرج عند 100%. وجّهها إلى Webhook البوابة (LiteLLM، Portkey) وأوقف الاستدعاءات عند الحالة الحرجة. لا يحظر OpenObserve أي استدعاء أبدًا.",
     "unpriced": "{n} استدعاء بدون سعر هذا الشهر. لا يُحتسب في أي ميزانية. | {n} استدعاءات بدون سعر هذا الشهر. لا تُحتسب في أي ميزانية.",
     "name": "الاسم",
     "limits": "ما الذي يحدّه",
@@ -32767,6 +32784,10 @@
     "summary": "يضيف {n} تنبيه إلى المجلد {folder}. بينما تنتظر {waiting} أخرى بياناتها ولم تُثبَّت بعد. | يضيف {n} تنبيهات إلى المجلد {folder}. بينما تنتظر {waiting} أخرى بياناتها ولم تُثبَّت بعد.",
     "installed": "مثبَّت",
     "allInstalled": "الكل مثبَّت",
+    "outdated": "قديم",
+    "update": "تحديث {n} تنبيه | تحديث {n} تنبيهات",
+    "installAndUpdate": "إنشاء {n}، تحديث {m}",
+    "updatedAll": "تم تحديث {n} تنبيه | تم تحديث {n} تنبيهات",
     "skipped": "{n} مثبَّت بالفعل وتم تخطيه. | {n} مثبَّتة بالفعل وتم تخطيها.",
     "nothingToAdd": "كل تنبيه قابل للتشغيل مثبَّت بالفعل. أما {waiting} الأخرى فبانتظار بياناتها.",
     "folderDescription": "تنبيهات من حزمة ai-agents",
@@ -32779,7 +32800,8 @@
       "scores": "بانتظار الدرجات",
       "traceStream": "بانتظار تدفق تتبع",
       "evaluator": "بانتظار امتدادات المُقيِّم",
-      "perConfig": "يُضبط لكل إعداد في صفحة الجودة"
+      "perConfig": "يُضبط لكل إعداد في صفحة الجودة",
+      "scoreRules": "ينتظر إعداد درجة بقاعدة سلامة"
     },
     "rules": {
       "repeatedToolCalls": {
@@ -32820,11 +32842,11 @@
       },
       "scoreDrop": {
         "title": "انخفاض الدرجة",
-        "when": "معدل السلامة لإعداد درجة يهبط دون هدفه"
+        "when": "يفشل مُقيِّم في أكثر من 25% من تشغيلات يوم واحد (10 تشغيلات أو أكثر)"
       },
       "evaluatorLag": {
         "title": "تأخر المُقيِّم",
-        "when": "تصل الدرجات بعد أكثر من 10 دقائق من أهدافها (p95)"
+        "when": "تصل الدرجات بعد أكثر من 30 دقائق من أهدافها (p95)"
       }
     }
   },
@@ -32832,7 +32854,6 @@
     "title": "قيّم {agent}",
     "titleAll": "قيّم التتبعات",
     "noStream": "لا يوجد تدفق تتبعات LLM في هذه المؤسسة بعد. أرسل تتبعات LLM، ثم قيّمها هنا.",
-    "subtitle": "ينشئ أداة تقييم وإعداد درجات ومهمة مع أخذ عينات",
     "start": "ابدأ التقييم",
     "fullForm": "افتح نموذج المهمة الكامل",
     "what": "ما الذي يجب فحصه",
@@ -32870,9 +32891,11 @@
   "llmInsightsDrill": {
     "all": "الكل",
     "searchPlaceholder": "فلتر التتبعات حسب حقول الامتداد، مثل gen_ai_response_model = 'claude-opus-5-5' و user_id = 'u_1'، ثم اضغط Enter",
+    "searchRemoveClause": "إزالة {clause}",
     "searchApply": "طبّق",
     "searchClear": "امسح الفلتر",
     "searchFailed": "لم يتم تشغيل هذا الفلتر: {reason}",
+    "searchDottedField": "لا يوجد حقل باسم {field}. استخدم {name}.",
     "title": "{panel} · {series}",
     "window": "من {from} إلى {to}",
     "trace": "التتبع",
@@ -32880,7 +32903,7 @@
     "duration": "المدة",
     "empty": "لا توجد تتبعات تطابق هذا التحديد",
     "loadFailed": "تعذّر تحميل التتبعات المطابقة",
-    "capped": "يتم عرض أحدث {n} من التتبعات. افتح في التتبعات لعرضها جميعًا.",
+    "capped": "أحدث {n} · {window}",
     "filterToThis": "فلتر الرؤى على هذا"
   },
   "requestTimeline": {
@@ -32895,6 +32918,8 @@
     "selfModel": "كان كله استدعاء النموذج.",
     "selfWork": "كان الوقت في الخطوة نفسها، لا في امتداد فرعي.",
     "sameSteps": "{count} من الخطوات المتطابقة، كل منها: {sentence}",
+    "sameStepsRange": "استغرقت {count} من خطوات {step} من {min} إلى {max}.",
+    "sameStepsRangeOf": "استغرقت {count} من أصل {total} من خطوات {step} من {min} إلى {max}.",
     "logsAndMetrics": "السجلات والمقاييس",
     "locked": "تتطلب السجلات والمقاييس وحالة pod المترابطة ترخيصًا للمؤسسات.",
     "lanesEmpty": "لا توجد سجلات أو مقاييس مرتبطة لهذه الخدمات.",
@@ -32975,10 +33000,8 @@
     "clientScoreTooltip": "يتم الإبلاغ عنه بواسطة شفرتك (مفتاح العميل {key})، على مقياس إعداد النتيجة هذا ويُقيَّم وفق سياسة الصحة الخاصة به."
   },
   "codeScorer": {
-    "typeDialogIntro": "اختر نوع أداة التقييم. الخيارات الثلاثة كلها خيارات من الدرجة الأولى.",
     "typeTitle": "الكود",
     "typeDescription": "شغّل دالة JavaScript قصيرة داخل OpenObserve. من دون مزوّد، ومن دون تكلفة رموز.",
-    "typeCta": "كتابة الكود",
     "createTitle": "أداة تقييم كود جديدة",
     "editTitle": "تحديث أداة تقييم الكود",
     "codeSection": "الكود",
@@ -33072,7 +33095,6 @@
       }
     },
     "preview": {
-      "note": "يُحدَّث عند تغيير الفلتر أو أخذ العينات أو أدوات التقييم.",
       "estimating": "جارٍ تقدير التكلفة…",
       "cannot": "لا يمكن تقدير التكلفة",
       "perDay": "≈ {amount} يوميًا"
@@ -33150,6 +33172,7 @@
       "partial": "جزئي",
       "unknown": "التكلفة غير معروفة",
       "atLeast": "≥ {cost}",
+      "approximately": "≈ {cost}",
       "partialTooltip": "تكلفة جزئية. لا يوجد سعر لـ {models}: لا تُحتسب {tokens} من الرموز ضمن نطاق {scope} الحالي.",
       "unknownTooltip": "التكلفة غير معروفة. لا يوجد سعر لـ {models}: لا توجد تكلفة لأي من الرموز {tokens} ضمن نطاق {scope} الحالي.",
       "scopeSession": "الجلسة",
@@ -33163,7 +33186,8 @@
       "unpricedTooltip": "التكلفة حد أدنى: {tokens} رمز على {models} بلا سعر. افتح علامة التبويب غير المسعّرة في تسعير نماذج LLM.",
       "pricedSinceTooltip": "التكلفة حد أدنى: سُجّل {tokens} رمز على {models} قبل إضافة سعر ولا يحتفظ بأي تكلفة.",
       "unpricedWindow": "{tokens} رمز غير مسعّر في هذا النطاق الزمني",
-      "unpricedWindowTooltip": "{tokens} رمز على {models} ليس لها سعر في هذا النطاق الزمني. يتجاهل هذا العدد الفلاتر، لذا قد تتضمن التكلفة بعد الفلترة هذه الرموز أو لا تتضمنها. افتح تبويب غير المسعّر في تسعير نماذج LLM."
+      "unpricedWindowTooltip": "{tokens} رمز على {models} ليس لها سعر في هذا النطاق الزمني. يتجاهل هذا العدد الفلاتر، لذا قد تتضمن التكلفة بعد الفلترة هذه الرموز أو لا تتضمنها. افتح تبويب غير المسعّر في تسعير نماذج LLM.",
+      "addPricing": "إضافة التسعير"
     },
     "health": {
       "title": "صحة البيانات",

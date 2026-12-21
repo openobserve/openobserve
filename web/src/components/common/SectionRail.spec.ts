@@ -64,25 +64,25 @@ describe("SectionRail", () => {
   });
 
   it("keeps the title and every label while expanded", () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     expect(wrapper.text()).toContain("AI Observability");
     expect(wrapper.text()).toContain("Insights");
     expect(wrapper.text()).toContain("Monitor");
   });
 
   it("drops the labels and the title once collapsed", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
 
     expect(wrapper.text()).not.toContain("AI Observability");
     expect(wrapper.text()).not.toContain("Insights");
-    expect(wrapper.find('[data-icon="auto-awesome"]').exists()).toBe(true);
+    expect(wrapper.find('[data-icon="keyboard-double-arrow-right"]').exists()).toBe(true);
   });
 
   // The label has to survive somewhere, or a collapsed rail is a column of
   // unexplained glyphs.
   it("moves each label into a tooltip when collapsed", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     const tab = () => wrapper.findComponent({ name: "OTab" });
 
     expect(tab().props("tooltip")).toBeUndefined();
@@ -94,7 +94,7 @@ describe("SectionRail", () => {
   // The headings do not fit, but running four sections into one list of icons
   // loses the grouping entirely.
   it("replaces group headings with a rule when collapsed", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     expect(wrapper.find('[data-test="section-rail-group-divider"]').exists()).toBe(false);
 
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
@@ -103,20 +103,19 @@ describe("SectionRail", () => {
     expect(wrapper.findAll('[data-test="section-rail-group-divider"]')).toHaveLength(1);
   });
 
-  // The mark stands in for the title it replaced, so it has to say which module
-  // the rail belongs to — "Expand" alone leaves a collapsed rail unlabelled.
-  it("names the module on the collapsed control", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+  // The tooltip names the gesture; the aria-label keeps the module name for screen readers.
+  it("names the module and shows the expand gesture on the collapsed control", async () => {
+    const wrapper = mountRail({ collapsible: true });
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
 
     const toggle = wrapper.get('[data-test="section-rail-toggle"]');
     expect(toggle.attributes("aria-label")).toBe("AI Observability");
     expect(toggle.attributes("aria-expanded")).toBe("false");
-    expect(wrapper.findComponent({ name: "OTooltip" }).props("content")).toBe("AI Observability");
+    expect(wrapper.findComponent({ name: "OTooltip" }).props("content")).toBe("common.expand");
   });
 
   it("reopens from the collapsed control", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
     expect(wrapper.text()).toContain("AI Observability");
@@ -131,13 +130,13 @@ describe("SectionRail", () => {
 
   // The owner holds the state, because it also sizes the rail.
   it("reports the change to its owner rather than keeping it", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
     expect(wrapper.emitted("update:collapsed")?.[0]).toEqual([true]);
   });
 
   it("still navigates from a collapsed item", async () => {
-    const wrapper = mountRail({ collapsible: true, icon: "auto-awesome" });
+    const wrapper = mountRail({ collapsible: true });
     await wrapper.get('[data-test="section-rail-toggle"]').trigger("click");
     await wrapper.get('[data-name="insights"]').trigger("click");
     expect(push).toHaveBeenCalledWith({ name: "a" });

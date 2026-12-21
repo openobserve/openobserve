@@ -22,6 +22,7 @@ import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { formatDistanceToNowStrict } from "date-fns";
 import { raw, useI18nTyped } from "@/types/i18n";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -128,28 +129,29 @@ function viewTrace(traceId: string) {
       {{ t("llmDataTrust.health.title") }}
     </span>
     <!-- The icon carries the status, so it reads without the colour. -->
-    <button
+    <OBadge
       v-for="check in failing"
       :key="check.id"
-      type="button"
-      class="rounded-default border-border-default hover:bg-surface-subtle inline-flex items-center gap-1 border px-2 py-0.5"
-      :class="check.status === 'error' ? 'text-status-error-text' : 'text-status-warning-text'"
+      clickable
+      shape="rounded"
+      size="sm"
+      :variant="check.status === 'error' ? 'error-outline' : 'warning-outline'"
+      :icon="check.status === 'error' ? 'error' : 'warning-amber'"
       :data-test="`llm-data-health-chip-${check.id}`"
       @click="openDrawer(check.id)"
     >
-      <OIcon :name="check.status === 'error' ? 'error' : 'warning-amber'" size="xs" />
       {{ label(check.id) }} · {{ raw(chipCount(check)) }}
-    </button>
-    <button
+    </OBadge>
+    <OButton
       v-if="counts.passing"
-      type="button"
-      class="text-text-secondary hover:text-text-heading inline-flex items-center"
+      variant="ghost-muted"
+      size="xs"
+      icon-right="chevron-right"
       data-test="llm-data-health-passing"
       @click="openDrawer(null)"
     >
       {{ t("llmDataTrust.health.passing", { n: counts.passing }) }}
-      <OIcon name="chevron-right" size="xs" />
-    </button>
+    </OButton>
     <span v-if="checkedAgo" class="text-text-secondary ms-auto">{{
       t("llmDataTrust.health.checkedAgo", { ago: checkedAgo })
     }}</span>
@@ -167,7 +169,7 @@ function viewTrace(traceId: string) {
     @click:primary="emit('rerun')"
     @click:secondary="drawerOpen = false"
   >
-    <div class="flex flex-col gap-2.5 p-3" data-test="llm-data-health-drawer">
+    <div class="flex flex-col gap-2.5" data-test="llm-data-health-drawer">
       <LLMDataHealthCheckCard
         v-for="check in checks"
         :key="check.id"

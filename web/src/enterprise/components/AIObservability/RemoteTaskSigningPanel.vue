@@ -20,36 +20,30 @@
       </p>
     </div>
 
-    <p
+    <OEmptyState
       v-if="!enabled"
-      class="text-text-secondary border-border-default rounded-default bg-surface-base m-0 border px-3 py-2.5 text-xs"
+      size="slim"
+      hide-action
+      :title="t('aiObservability.remoteTasks.signingPanel.disabled')"
       data-test="ai-remote-task-signing-disabled"
-    >
-      {{ t("aiObservability.remoteTasks.signingPanel.disabled") }}
-    </p>
+    />
 
     <template v-else>
       <div class="flex flex-wrap items-stretch gap-3">
         <article
           v-for="key in orderedKeys"
           :key="`${key.state}-${key.createdAt}`"
-          class="card-container rounded-default border-border-default bg-surface-base flex min-w-56 flex-1 flex-col gap-2 border p-3"
+          class="rounded-default bg-surface-subtle flex min-w-56 flex-1 flex-col gap-2 p-3"
           :data-test="`ai-remote-task-signing-key-${key.state}`"
         >
           <OTag :variant="stateVariant(key.state)" dot>{{ stateLabel(key.state) }}</OTag>
-          <dl
-            class="text-text-secondary m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs"
-          >
-            <dt class="font-medium">
-              {{ t("aiObservability.remoteTasks.signingPanel.keyIdLabel") }}
-            </dt>
-            <dd class="text-text-body m-0 font-mono">
-              {{ key.keyId || t("aiObservability.remoteTasks.signingPanel.noKeyId") }}
-            </dd>
-            <dt class="font-medium">
-              {{ t("aiObservability.remoteTasks.signingPanel.lastVerifiedAt") }}
-            </dt>
-            <dd class="text-text-body m-0">
+          <ODescriptionList dense label-width="narrow">
+            <ODescriptionItem :label="t('aiObservability.remoteTasks.signingPanel.keyIdLabel')">
+              <span class="font-mono">{{
+                key.keyId || t("aiObservability.remoteTasks.signingPanel.noKeyId")
+              }}</span>
+            </ODescriptionItem>
+            <ODescriptionItem :label="t('aiObservability.remoteTasks.signingPanel.lastVerifiedAt')">
               <OTimeCell
                 v-if="key.lastVerifiedAt"
                 :value="key.lastVerifiedAt"
@@ -58,21 +52,17 @@
                 :empty-label="DASH"
               />
               <span v-else>{{ t("aiObservability.remoteTasks.signingPanel.neverVerified") }}</span>
-            </dd>
-            <template v-if="key.graceExpiresAt">
-              <dt class="font-medium">
-                {{ t("aiObservability.remoteTasks.signingPanel.graceExpiresAt") }}
-              </dt>
-              <dd class="text-text-body m-0">
-                <OTimeCell
-                  :value="key.graceExpiresAt"
-                  unit="ms"
-                  mode="relative"
-                  :empty-label="DASH"
-                />
-              </dd>
-            </template>
-          </dl>
+            </ODescriptionItem>
+            <ODescriptionItem :label="t('aiObservability.remoteTasks.signingPanel.graceExpiresAt')">
+              <OTimeCell
+                v-if="key.graceExpiresAt"
+                :value="key.graceExpiresAt"
+                unit="ms"
+                mode="relative"
+                :empty-label="DASH"
+              />
+            </ODescriptionItem>
+          </ODescriptionList>
         </article>
       </div>
 
@@ -84,14 +74,14 @@
         {{ t("aiObservability.remoteTasks.signingPanel.noCandidate") }}
       </p>
 
-      <p
+      <OBanner
         v-if="testMessage"
-        class="m-0 text-xs leading-relaxed"
-        :class="candidateVerified ? 'text-status-success-text' : 'text-status-error-text'"
+        :variant="candidateVerified ? 'success' : 'error'"
+        dense
         data-test="ai-remote-task-signing-test-message"
       >
         {{ testMessage }}
-      </p>
+      </OBanner>
 
       <div class="flex flex-wrap items-end gap-2">
         <!-- The id is asked for HERE rather than at registration: a first key
@@ -175,18 +165,14 @@
         <p class="text-text-body m-0 text-sm leading-relaxed">
           {{ t("aiObservability.remoteTasks.generatedSigning.body") }}
         </p>
-        <dl
-          class="text-text-secondary m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-2 text-xs"
-        >
-          <dt class="font-medium">
-            {{ t("aiObservability.remoteTasks.generatedSigning.keyIdLabel") }}
-          </dt>
-          <dd class="text-text-body m-0 font-mono">{{ candidateKeyId }}</dd>
-          <dt class="font-medium">
-            {{ t("aiObservability.remoteTasks.generatedSigning.keyLabel") }}
-          </dt>
-          <dd class="text-text-body m-0 font-mono break-all">{{ candidateKey }}</dd>
-        </dl>
+        <ODescriptionList>
+          <ODescriptionItem :label="t('aiObservability.remoteTasks.generatedSigning.keyIdLabel')">
+            <span class="font-mono">{{ candidateKeyId }}</span>
+          </ODescriptionItem>
+          <ODescriptionItem :label="t('aiObservability.remoteTasks.generatedSigning.keyLabel')">
+            <span class="font-mono break-all">{{ candidateKey }}</span>
+          </ODescriptionItem>
+        </ODescriptionList>
       </div>
       <template #footer>
         <div class="flex w-full items-center justify-between gap-2">
@@ -222,6 +208,10 @@ import { computed, onMounted, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
+import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";

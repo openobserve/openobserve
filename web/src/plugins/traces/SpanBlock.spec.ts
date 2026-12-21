@@ -14,11 +14,15 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mount, flushPromises } from "@vue/test-utils";
+import { mount, flushPromises, type DOMWrapper } from "@vue/test-utils";
 import SpanBlock from "@/plugins/traces/SpanBlock.vue";
 import i18n from "@/locales";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createStore } from "vuex";
+
+// The marker's label lives in its child OTooltip, not a native title.
+const tooltipOf = (el: DOMWrapper<Element>) =>
+  el.findComponent({ name: "OTooltip" }).props("content") as string;
 
 // The app router lazy-loads whole views on push, which times out under CI load.
 const router = createRouter({
@@ -885,8 +889,8 @@ describe("SpanBlock", () => {
         { name: "exception", _timestamp: eventNsAt(0.75), "exception.type": "TimeoutError" },
       ]);
 
-      expect(markers()[0].attributes("title")).toContain("cache.miss");
-      expect(markers()[1].attributes("title")).toContain("TimeoutError");
+      expect(tooltipOf(markers()[0])).toContain("cache.miss");
+      expect(tooltipOf(markers()[1])).toContain("TimeoutError");
       expect(markers()[1].attributes("aria-label")).toContain("TimeoutError");
     });
 
@@ -927,7 +931,7 @@ describe("SpanBlock", () => {
     it("truncates a long event name in both the tooltip and the accessible name", async () => {
       await setEvents([{ name: "y".repeat(400), _timestamp: eventNsAt(0.4) }]);
 
-      expect(markers()[0].attributes("title")!.length).toBeLessThan(120);
+      expect(tooltipOf(markers()[0]).length).toBeLessThan(120);
       expect(markers()[0].attributes("aria-label")!.length).toBeLessThan(120);
     });
 
@@ -1027,7 +1031,7 @@ describe("SpanBlock", () => {
         { name: "b", _timestamp: eventNsAt(0.5001) },
       ]);
 
-      expect(markers()[0].attributes("title")).toContain("2");
+      expect(tooltipOf(markers()[0])).toContain("2");
     });
 
     it("promotes a cluster containing an error to the error token", async () => {
@@ -1068,7 +1072,7 @@ describe("SpanBlock", () => {
       ]);
 
       expect(markers()).toHaveLength(1);
-      expect(markers()[0].attributes("title")).toContain("inside");
+      expect(tooltipOf(markers()[0])).toContain("inside");
     });
   });
 

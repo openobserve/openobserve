@@ -155,19 +155,23 @@ describe("URL construction", () => {
   it("jobs.list appends a status query when one is provided", async () => {
     mockGet.mockResolvedValue({ data: [] });
     await onlineEvalsService.jobs.list("acme", "active");
-    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs?status=active");
+    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs?status=active", {
+      signal: undefined,
+    });
   });
 
   it("jobs.list omits the query when no status is provided", async () => {
     mockGet.mockResolvedValue({ data: [] });
     await onlineEvalsService.jobs.list("acme");
-    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs");
+    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs", { signal: undefined });
   });
 
   it("jobs.list URL-encodes the status param", async () => {
     mockGet.mockResolvedValue({ data: [] });
     await onlineEvalsService.jobs.list("acme", "paused");
-    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs?status=paused");
+    expect(mockGet).toHaveBeenCalledWith("/api/acme/eval_jobs?status=paused", {
+      signal: undefined,
+    });
   });
 });
 

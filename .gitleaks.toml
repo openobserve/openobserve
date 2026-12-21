@@ -31,6 +31,7 @@ regexes = [
   '''"authNativeHelp":\s*"2b6987a4ce2057f5"''',
   '''"ssoNoPasswordNote":\s*"8173f0c1cb36ed4a"''',
   '''"vmwareTroubleAuthQ":\s*"47af1683393265ed"''',
+  '''"regenerateKey":\s*"28c394dea05ebc27"''',
 ]
 
 [[allowlists]]

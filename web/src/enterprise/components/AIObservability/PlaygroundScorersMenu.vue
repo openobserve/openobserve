@@ -133,10 +133,10 @@
             size="sm-action"
             :loading="scoring"
             :disabled="!selectedIds.length || !canScore"
-            :title="t('aiObservability.playground.scoreNowTooltip')"
             data-test="ai-playground-score-now"
             @click="emit('score')"
           >
+            <OTooltip :content="t('aiObservability.playground.scoreNowTooltip')" />
             {{ t("aiObservability.playground.scoreNow") }}
           </OButton>
         </div>
@@ -149,6 +149,7 @@
 import { computed, ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";

@@ -4,7 +4,6 @@
   <OPageLayout
     data-test="ai-experiments-page"
     :title="header?.title ?? t('aiObservability.nav.experiments')"
-    :subtitle="header?.subtitle ?? t('aiObservability.subtitle.experiments')"
     :icon="header?.icon ?? 'science'"
     bleed
     :tabs-below="hasTabs"
@@ -32,7 +31,7 @@
       </OButton>
     </template>
 
-    <div class="flex h-full min-h-0 flex-col p-4">
+    <div class="px-page-edge flex h-full min-h-0 flex-col py-4">
       <section class="min-h-0 min-w-0 flex-1 space-y-3 overflow-auto">
         <OEmptyState
           v-if="!loading && !experiments.length"
@@ -48,8 +47,11 @@
           :last-updated-at="lastUpdatedAt"
           :experiments="experiments"
           :datasets="datasets"
+          cancellable
+          shortcut-id="aiExperimentsRefresh"
           @new="openCreate"
           @refresh="refresh(true)"
+          @cancel="cancel"
           @select="openExperiment"
           @baseline-changed="onBaselineChanged"
           sync-url
@@ -60,6 +62,8 @@
 </template>
 
 <script setup lang="ts">
+import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { isInputFocused } from "@/utils/keyboardShortcuts";
 import AiSectionTabs from "@/enterprise/components/AIObservability/AiSectionTabs.vue";
 import { useAiSectionTabs } from "@/enterprise/components/AIObservability/aiSectionTabs";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -79,6 +83,7 @@ import { experimentsListQuery } from "@/services/llm-experiments.queries";
 import { experimentKeys } from "@/services/llm-experiments.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { aiExperimentCreateRoute, aiExperimentDetailRoute } from "./experimentRoutes";
+import { useExperimentLivePoll } from "./experimentLivePoll";
 
 defineOptions({ name: "AIExperimentsPage" });
 
@@ -102,35 +107,7 @@ function onBaselineChanged(experiment: LlmExperiment, previousBaselineId: string
   });
 }
 
-// Stalled runs back off to once a minute: a dead SDK run stays "running" until its 24 h deadline.
-const LIVE_STATUSES = new Set(["pending", "running", "scoring"]);
-const LIVE_POLL_MS = 5_000;
-const LIVE_POLL_MAX_MS = 60_000;
-let livePoll: ReturnType<typeof setTimeout> | undefined;
-let pollDelay = LIVE_POLL_MS;
-let lastProgress = "";
-
-function liveProgress(rows: LlmExperiment[]) {
-  return rows
-    .filter((row) => LIVE_STATUSES.has(row.status))
-    .map(
-      (row) =>
-        `${row.id}:${row.status}:${row.executionProgress?.completed ?? 0}:${row.scoringProgress?.completed ?? 0}`,
-    )
-    .join("|");
-}
-
-function scheduleLivePoll(rows: LlmExperiment[]) {
-  clearTimeout(livePoll);
-  const progress = liveProgress(rows);
-  pollDelay =
-    progress && progress === lastProgress
-      ? Math.min(pollDelay * 2, LIVE_POLL_MAX_MS)
-      : LIVE_POLL_MS;
-  lastProgress = progress;
-  if (!progress || document.hidden) return;
-  livePoll = setTimeout(pollLive, pollDelay);
-}
+const { schedule: scheduleLivePoll } = useExperimentLivePoll(() => experiments.value, pollLive);
 
 async function pollLive() {
   const opts = experimentsListQuery(orgId.value);
@@ -139,41 +116,53 @@ async function pollLive() {
     experiments.value = await queryClient.fetchQuery({ ...opts, staleTime: 0 });
     lastUpdatedAt.value = queryClient.getQueryState(opts.queryKey)?.dataUpdatedAt ?? Date.now();
   } catch {
-    // Refresh still reports the error; a background poll should not toast on every read.
+    // Refresh still reports the error; a failed or cancelled poll quietly waits for the next one.
+    scheduleLivePoll();
     return;
   }
   // Structural sharing returns the same array when nothing changed, which the watch never sees.
-  if (experiments.value === before) scheduleLivePoll(before);
+  if (experiments.value === before) scheduleLivePoll();
 }
 
-watch(experiments, scheduleLivePoll);
+watch(experiments, () => scheduleLivePoll());
 
-function onVisibilityChange() {
-  if (document.hidden || !liveProgress(experiments.value)) return;
-  clearTimeout(livePoll);
-  void pollLive();
-}
-onMounted(() => document.addEventListener("visibilitychange", onVisibilityChange));
-onBeforeUnmount(() => {
-  clearTimeout(livePoll);
-  document.removeEventListener("visibilitychange", onVisibilityChange);
-});
+onBeforeUnmount(cancel);
+
+// Bumped by every refresh and by Cancel, so only the latest refresh lands.
+let refreshRun = 0;
+let datasetsRead: AbortController | null = null;
+
+useShortcuts([
+  {
+    id: "aiExperimentsRefresh",
+    handler: () => {
+      if (!isInputFocused()) refresh(true);
+    },
+  },
+]);
 
 // `force` reaches the server: the mount may serve the cached list, but Refresh and post-write reloads must not.
 async function refresh(force = false) {
   if (!orgId.value) return;
+  const mine = ++refreshRun;
+  datasetsRead?.abort();
+  const controller = new AbortController();
+  datasetsRead = controller;
   loading.value = true;
   try {
     if (force) {
       await queryClient.invalidateQueries({ queryKey: experimentKeys.all(orgId.value) });
     }
     const opts = experimentsListQuery(orgId.value);
-    [experiments.value, datasets.value] = await Promise.all([
+    const [list, sets] = await Promise.all([
       queryClient.fetchQuery(opts),
-      llmDatasetsService.list(orgId.value),
+      llmDatasetsService.list(orgId.value, controller.signal),
     ]);
+    if (mine !== refreshRun) return;
+    [experiments.value, datasets.value] = [list, sets];
     lastUpdatedAt.value = queryClient.getQueryState(opts.queryKey)?.dataUpdatedAt ?? Date.now();
   } catch (error: any) {
+    if (mine !== refreshRun) return;
     // Surface the server's message; a bare catch here hid a stale ?selected=
     // 404 behind "failed to load experiments" while the list rendered fine.
     toast({
@@ -181,8 +170,17 @@ async function refresh(force = false) {
       message: raw(error?.response?.data?.message) || t("aiObservability.experiments.loadError"),
     });
   } finally {
-    loading.value = false;
+    if (mine === refreshRun) loading.value = false;
   }
+}
+
+// A cancelled list read reverts to the rows it had.
+function cancel() {
+  refreshRun++;
+  datasetsRead?.abort();
+  datasetsRead = null;
+  loading.value = false;
+  void queryClient.cancelQueries({ queryKey: experimentsListQuery(orgId.value).queryKey });
 }
 
 function openExperiment(experimentId: string) {
@@ -197,5 +195,13 @@ function openCreate(datasetId: string) {
   );
 }
 
-onMounted(refresh);
+// A run just created arrives as ?selected=; it opens in place of this list entry.
+onMounted(() => {
+  const selected = String(route.query.selected ?? "");
+  if (selected) {
+    void router.replace(aiExperimentDetailRoute(orgId.value, selected));
+    return;
+  }
+  void refresh();
+});
 </script>
