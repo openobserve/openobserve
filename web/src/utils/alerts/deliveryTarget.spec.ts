@@ -20,6 +20,7 @@ import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
 import {
   hasDeliveryTarget,
+  hasNotificationTarget,
   incidentReachGap,
   reachesSomeone,
   unreachableLine,
@@ -38,8 +39,8 @@ const build = (isEnterprise: string, isCloud: string) => {
 describe("hasDeliveryTarget", () => {
   it.each([
     ["nothing", {}],
-    ["empty lists", { destinations: [], workflows: [] }],
-    ["null lists", { destinations: null, workflows: null }],
+    ["an empty list", { destinations: [] }],
+    ["a null list", { destinations: null }],
     ["a blank on-call team", { oncall_team: "  " }],
   ])("is false for %s", (_case, alert) => {
     build("true", "false");
@@ -51,17 +52,38 @@ describe("hasDeliveryTarget", () => {
     expect(hasDeliveryTarget({ destinations: ["slack"] })).toBe(true);
   });
 
-  // Like the backend: only enterprise and cloud builds run workflows or page on-call teams.
-  it.each([
-    ["a workflow", { workflows: ["wf-1"] }],
-    ["an on-call team", { oncall_team: "sre" }],
-  ])("counts %s only in enterprise and cloud builds", (_case, alert) => {
+  // Like the backend: only enterprise and cloud builds page on-call teams.
+  it("counts an on-call team only in enterprise and cloud builds", () => {
+    const alert = { oncall_team: "sre" };
     build("false", "false");
     expect(hasDeliveryTarget(alert)).toBe(false);
     build("true", "false");
     expect(hasDeliveryTarget(alert)).toBe(true);
     build("false", "true");
     expect(hasDeliveryTarget(alert)).toBe(true);
+  });
+
+  it("counts a picked AutoResolve as somewhere a firing goes", () => {
+    build("true", "false");
+    expect(hasDeliveryTarget({ destinations: [], autoresolves: ["s1"] })).toBe(true);
+    expect(hasDeliveryTarget({ autoresolves: [] })).toBe(false);
+  });
+});
+
+describe("hasNotificationTarget", () => {
+  // An AutoResolve gets no recovery message, so it is not a notification target.
+  it("ignores AutoResolves and keeps destinations and on-call teams", () => {
+    build("true", "false");
+    expect(hasNotificationTarget({ autoresolves: ["s1"] })).toBe(false);
+    expect(hasNotificationTarget({ destinations: ["slack"], autoresolves: ["s1"] })).toBe(true);
+    expect(hasNotificationTarget({ oncall_team: "sre" })).toBe(true);
+  });
+});
+
+describe("reachesSomeone with an AutoResolve", () => {
+  it("reaches through a picked AutoResolve without a destination or incident", () => {
+    build("true", "false");
+    expect(reachesSomeone({ autoresolves: ["s1"] }, {})).toBe(true);
   });
 });
 

@@ -213,9 +213,8 @@ infra/apps/eks-o2-alpha/values.yaml        # alpha
 infra/apps/eks-eu1-o2-prod/values.yaml     # prod (also eks-ap1, aks-us2)
 ```
 
-Off in alpha *and* prod means a product decision, not an alpha gap — `Workflows`
-(`O2_WORKFLOWS_ENABLED=false` everywhere) and `Reports` (hidden via
-`O2_CUSTOM_HIDE_MENUS`) are both. Watch for commented-out entries in those files; a
+Off in alpha *and* prod means a product decision, not an alpha gap — `Reports` (hidden
+via `O2_CUSTOM_HIDE_MENUS`) is one. Watch for commented-out entries in those files; a
 careless grep reports flags that are not actually set.
 
 Other things that keep a spec off alpha:

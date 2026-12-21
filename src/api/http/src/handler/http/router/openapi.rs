@@ -125,7 +125,6 @@ impl OpenApi for ApiDoc {
         (name = "Announcements", description = "Operator-authored announcement banners shown across organizations (enterprise)"),
         (name = "Alert Calibration", description = "Per-org alert calibration settings and on-demand runs (enterprise)"),
         (name = "Anomaly Detection", description = "Anomaly detection configs, model training and detection history (enterprise)"),
-        (name = "Workflows", description = "Workflow authoring, drafts, runs and run history (enterprise)"),
         (name = "Security", description = "Security sources, OCSF packs, detections, cases and investigation (enterprise)"),
         (name = "AWS Marketplace", description = "AWS Marketplace subscription linking (cloud)"),
         (name = "AnnotationQueues", description = "Annotation queues for human review of LLM traces (enterprise)"),
@@ -1252,18 +1251,6 @@ struct EnterpriseLlmEvalPaths;
     openobserve_api_management::request::anomaly_detection::detect_anomalies,
     openobserve_api_management::request::alerts::history::get_all_anomaly_history,
     openobserve_api_management::request::alerts::history_summary::get_alert_history_summary,
-    openobserve_api_management::request::workflows::save_workflow,
-    openobserve_api_management::request::workflows::list_workflows,
-    openobserve_api_management::request::workflows::move_workflows,
-    openobserve_api_management::request::workflows::delete_workflows,
-    openobserve_api_management::request::workflows::update_workflows,
-    openobserve_api_management::request::workflows::test_workflow,
-    openobserve_api_management::request::workflows::trigger_workflow,
-    openobserve_api_management::request::workflows::get_workflow_errors,
-    openobserve_api_management::request::workflows::retry_workflow,
-    openobserve_api_management::request::workflows::enable_workflow,
-    openobserve_api_management::request::workflows::get_workflow_history,
-    openobserve_api_management::request::workflows::promote_draft,
 ))]
 struct EnterpriseOpsPaths;
 
@@ -1885,11 +1872,7 @@ mod tests {
     ];
 
     #[cfg(feature = "enterprise")]
-    const GATED_MODULE_PREFIXES: &[&str] = &[
-        "/{org_id}/anomaly_detection",
-        "/{org_id}/workflows",
-        "/v2/{org_id}/workflows",
-    ];
+    const GATED_MODULE_PREFIXES: &[&str] = &["/{org_id}/anomaly_detection"];
 
     /// Spelled as the merged spec does; the router's own placeholder names differ.
     #[cfg(feature = "enterprise")]
@@ -1906,55 +1889,6 @@ mod tests {
             "delete",
         ),
         ("/api/{org_id}/anomaly_detection/{config_id}/detect", "post"),
-        ("/api/{org_id}/workflows", "get"),
-        ("/api/{org_id}/workflows", "post"),
-        ("/api/v2/{org_id}/workflows/move", "patch"),
-        ("/api/{org_id}/workflows/test", "post"),
-        ("/api/{org_id}/workflows/{id}", "put"),
-        ("/api/{org_id}/workflows/{id}", "delete"),
-        ("/api/{org_id}/workflows/{id}/trigger", "post"),
-        ("/api/{org_id}/workflows/{id}/errors/{run_id}", "get"),
-        ("/api/{org_id}/workflows/{id}/retry", "post"),
-        ("/api/{org_id}/workflows/{id}/enable", "put"),
-        ("/api/{org_id}/workflows/{id}/history", "get"),
-        ("/api/{org_id}/workflows/promote/{id}", "post"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "get"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "put"),
-        ("/api/{org_id}/workflows/{id}/http_trigger", "delete"),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials",
-            "post",
-        ),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}",
-            "delete",
-        ),
-        (
-            "/api/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret",
-            "get",
-        ),
-        ("/api/{org_id}/workflows/{id}/http_trigger/test", "post"),
-    ];
-
-    /// Canonical `ApiGroupOperation` values; anything else is an alias or drops the route.
-    #[cfg(feature = "enterprise")]
-    const RATELIMIT_OPERATIONS: &[&str] = &["list", "get", "create", "update", "delete"];
-
-    /// Runs stay `create` so a flood of triggers cannot throttle ordinary edits in `update`.
-    #[cfg(feature = "enterprise")]
-    const WORKFLOWS_RATELIMIT: &[(&str, &str, &str)] = &[
-        ("/api/{org_id}/workflows", "post", "create"),
-        ("/api/{org_id}/workflows", "get", "list"),
-        ("/api/v2/{org_id}/workflows/move", "patch", "update"),
-        ("/api/{org_id}/workflows/{id}", "delete", "delete"),
-        ("/api/{org_id}/workflows/{id}", "put", "update"),
-        ("/api/{org_id}/workflows/test", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/trigger", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/errors/{run_id}", "get", "get"),
-        ("/api/{org_id}/workflows/{id}/retry", "post", "create"),
-        ("/api/{org_id}/workflows/{id}/enable", "put", "update"),
-        ("/api/{org_id}/workflows/{id}/history", "get", "get"),
-        ("/api/{org_id}/workflows/promote/{id}", "post", "update"),
     ];
 
     #[cfg(feature = "enterprise")]
@@ -2043,7 +1977,7 @@ mod tests {
         None
     }
 
-    /// `get(` inside a handler path such as `workflows::get_workflow_errors` is not a verb binding.
+    /// `get(` inside a handler path such as `anomaly_detection::get_config` is not a verb binding.
     #[cfg(feature = "enterprise")]
     fn binds_method(bindings: &str, method: &str) -> bool {
         let needle = format!("{method}(");
@@ -2065,12 +1999,6 @@ mod tests {
             path.strip_prefix(prefix)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
         })
-    }
-
-    /// The HTTP-trigger routes are served outside cloud but never published.
-    #[cfg(feature = "enterprise")]
-    fn published_in_this_edition(path: &str) -> bool {
-        !path.contains("/http_trigger")
     }
 
     #[cfg(feature = "enterprise")]
@@ -2124,9 +2052,6 @@ mod tests {
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let mut wrong = Vec::new();
         for (path, method, statuses) in expected {
-            if !published_in_this_edition(path) {
-                continue;
-            }
             let Some(operation) = paths.get(*path).and_then(|item| item.get(*method)) else {
                 wrong.push(format!("{method} {path}: absent from the spec"));
                 continue;
@@ -2237,15 +2162,15 @@ mod tests {
         "GetPasswordComplexity", "GetPasswordPolicy",
         "GetPlaygroundSnapshot", "GetRemoteTask", "GetRemoteTaskDraft",
         "GetRemoteTaskSigningStatus", "GetRemoteTaskStats", "GetRoleUsers", "GetScoreConfig",
-        "GetScoreConfigQualityTimeline", "GetScorer", "getWorkflowHistory", "list_prompt_activity",
+        "GetScoreConfigQualityTimeline", "GetScorer", "list_prompt_activity",
         "list_prompt_versions", "list_prompts", "list_toolsets", "ListAlertCalibrationDismissals",
         "ListAlertCalibrationRuns", "ListAlertCalibrationRunsForAlert",
         "ListAnnotationQueueItemReviews", "ListAnnotationQueueItems", "ListAnnotationQueues",
         "ListDatasetItems", "ListDatasets", "ListEvalJobs", "ListExperimentResultRows",
         "ListExperiments", "ListOcsfPacks", "ListRemoteTasks", "ListRemoteTaskVersions",
         "ListScoreConfigQuality", "ListScoreConfigQualityScores", "ListScoreConfigs",
-        "ListScoreConfigVersions", "ListScorers", "ListScorerVersions", "listWorkflowErrors",
-        "listWorkflows", "resolve_prompt", "UserGet",
+        "ListScoreConfigVersions", "ListScorers", "ListScorerVersions", "resolve_prompt",
+        "UserGet",
     ];
 
     /// Read tools the OSS spec documents whose routes only an enterprise router mounts.
@@ -3058,7 +2983,6 @@ mod tests {
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let missing: Vec<_> = GATED_MODULE_ROUTES
             .iter()
-            .filter(|(path, _)| published_in_this_edition(path))
             .filter(|(path, method)| paths.get(*path).and_then(|p| p.get(*method)).is_none())
             .collect();
         assert!(
@@ -3100,9 +3024,6 @@ mod tests {
         let paths = spec.get("paths").unwrap().as_object().unwrap();
         let mut invalid = Vec::new();
         for (path, method) in GATED_MODULE_ROUTES {
-            if !published_in_this_edition(path) {
-                continue;
-            }
             let Some(operation) = paths.get(*path).and_then(|p| p.get(*method)) else {
                 invalid.push(format!("{method} {path}: absent from the spec"));
                 continue;
@@ -3149,182 +3070,6 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn workflows_document_the_statuses_their_handlers_return() {
-        let base = "/api/{org_id}/workflows";
-        let by_id = "/api/{org_id}/workflows/{id}";
-        assert_documented_statuses(&[
-            (base, "post", &["200", "400", "403", "500"]),
-            (base, "get", &["200", "403", "404", "500"]),
-            (
-                "/api/v2/{org_id}/workflows/move",
-                "patch",
-                &["200", "400", "403", "404", "500"],
-            ),
-            (by_id, "delete", &["200", "400", "404", "500"]),
-            (by_id, "put", &["200", "400", "500"]),
-            ("/api/{org_id}/workflows/test", "post", &["200", "400"]),
-            (
-                "/api/{org_id}/workflows/{id}/trigger",
-                "post",
-                &["200", "400", "409"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/errors/{run_id}",
-                "get",
-                &["200", "400", "500"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/retry",
-                "post",
-                &["200", "400"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/enable",
-                "put",
-                &["200", "400"],
-            ),
-            (
-                "/api/{org_id}/workflows/{id}/history",
-                "get",
-                &["200", "400", "500"],
-            ),
-            (
-                "/api/{org_id}/workflows/promote/{id}",
-                "post",
-                &["201", "400", "403", "500"],
-            ),
-        ]);
-    }
-
-    /// An undeclared query param the handler branches on is unreachable from a generated client.
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflows_declare_the_query_params_their_handlers_read() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec.get("paths").unwrap().as_object().unwrap();
-        let by_id = "/api/{org_id}/workflows/{id}";
-        let expected: &[(&str, &str, &[&str])] = &[
-            ("/api/{org_id}/workflows", "post", &["folder", "draft"]),
-            (
-                "/api/{org_id}/workflows",
-                "get",
-                &["folder", "all_folders", "search_substring"],
-            ),
-            (by_id, "delete", &["draft"]),
-            (by_id, "put", &["draft"]),
-            ("/api/{org_id}/workflows/test", "post", &["draft"]),
-            ("/api/{org_id}/workflows/{id}/enable", "put", &["value"]),
-            (
-                "/api/{org_id}/workflows/{id}/history",
-                "get",
-                &["start_time", "end_time"],
-            ),
-            (
-                "/api/{org_id}/workflows/promote/{id}",
-                "post",
-                &["trigger_type", "folder"],
-            ),
-        ];
-        let mut wrong = Vec::new();
-        for (path, method, names) in expected {
-            let Some(operation) = paths.get(*path).and_then(|p| p.get(*method)) else {
-                wrong.push(format!("{method} {path}: absent from the spec"));
-                continue;
-            };
-            let declared: BTreeSet<&str> = operation
-                .get("parameters")
-                .and_then(|p| p.as_array())
-                .into_iter()
-                .flatten()
-                .filter(|p| p.get("in").and_then(|i| i.as_str()) == Some("query"))
-                .filter_map(|p| p.get("name").and_then(|n| n.as_str()))
-                .collect();
-            let read: BTreeSet<&str> = names.iter().copied().collect();
-            if declared != read {
-                wrong.push(format!(
-                    "{method} {path}: declares {declared:?}, handler reads {read:?}"
-                ));
-            }
-        }
-        let enable = &paths["/api/{org_id}/workflows/{id}/enable"]["put"];
-        if enable.get("requestBody").is_some() {
-            wrong.push("put .../enable: declares a body the handler never reads".to_string());
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    /// The handler extracts `Json<Vec<Value>>`, so an object body is rejected before it runs.
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflow_trigger_body_is_documented_as_an_array() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let body = &spec["paths"]["/api/{org_id}/workflows/{id}/trigger"]["post"]["requestBody"];
-        let schema = &body["content"]["application/json"]["schema"];
-        assert_eq!(schema["type"], "array", "{body}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflows_ratelimit_labels_name_their_own_module_and_a_canonical_operation() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        let paths = spec.get("paths").unwrap().as_object().unwrap();
-        let mut wrong = Vec::new();
-        for (path, method, operation) in WORKFLOWS_RATELIMIT {
-            if !published_in_this_edition(path) {
-                continue;
-            }
-            let Some(op) = paths.get(*path).and_then(|p| p.get(*method)) else {
-                wrong.push(format!("{method} {path}: absent from the spec"));
-                continue;
-            };
-            let label = &op["x-o2-ratelimit"];
-            if label["module"] != "Workflows" || label["operation"] != *operation {
-                wrong.push(format!(
-                    "{method} {path}: {label}, expected Workflows/{operation}"
-                ));
-            }
-        }
-        // Other modules already use labels outside the five, so only workflows paths are checked.
-        for (path, item) in paths.iter().filter(|(path, _)| path.contains("/workflows")) {
-            for (method, op) in item.as_object().unwrap() {
-                let Some(operation) = op["x-o2-ratelimit"]["operation"].as_str() else {
-                    continue;
-                };
-                if !RATELIMIT_OPERATIONS.contains(&operation) {
-                    wrong.push(format!(
-                        "{method} {path}: operation {operation:?} is not canonical"
-                    ));
-                }
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn workflow_list_and_history_document_an_array_of_objects() {
-        let spec = serde_json::to_value(ApiDoc::openapi()).unwrap();
-        for path in [
-            "/api/{org_id}/workflows",
-            "/api/{org_id}/workflows/{id}/history",
-        ] {
-            let ok = &spec["paths"][path]["get"]["responses"]["200"];
-            let schema = &ok["content"]["application/json"]["schema"];
-            assert_eq!(schema["type"], "array", "{path}: {ok}");
-            let name = schema["items"]["$ref"]
-                .as_str()
-                .and_then(|r| r.strip_prefix("#/components/schemas/"))
-                .unwrap_or_else(|| panic!("{path}: {ok}"));
-            let item = &spec["components"]["schemas"][name];
-            assert!(
-                item["type"] == "object" || item["allOf"].is_array(),
-                "{path}: {item}"
-            );
-        }
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
     fn the_scrape_stops_at_the_end_of_service_routes() {
         let body = service_routes_body();
         for item in ["\nfn ", "\npub fn ", "\npub(crate) fn ", "\nasync fn "] {
@@ -3345,7 +3090,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_chained_call_after_a_route_is_not_read_as_one_of_its_verbs() {
-        let call = normalize("\"/{org_id}/workflows\",get(h)).layer(post(x))");
+        let call = normalize("\"/{org_id}/anomaly_detection\",get(h)).layer(post(x))");
         let arguments = balanced_arguments(&call).expect("the route call must close");
         assert!(binds_method(arguments, "get"));
         assert!(!binds_method(arguments, "post"));
@@ -3357,7 +3102,7 @@ mod tests {
         assert!(binds_method("get(routes::post(state))", "get"));
         assert!(!binds_method("get(routes::post(state))", "post"));
         assert!(!binds_method(
-            "get(workflows::get_workflow_errors)",
+            "get(anomaly_detection::delete_config)",
             "delete"
         ));
     }
@@ -3365,9 +3110,11 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_sibling_module_sharing_a_name_prefix_is_not_gated() {
-        assert!(under_gated_prefix("/{org_id}/workflows"));
-        assert!(under_gated_prefix("/{org_id}/workflows/{id}"));
-        assert!(!under_gated_prefix("/{org_id}/workflows_v3"));
+        assert!(under_gated_prefix("/{org_id}/anomaly_detection"));
+        assert!(under_gated_prefix(
+            "/{org_id}/anomaly_detection/{config_id}"
+        ));
+        assert!(!under_gated_prefix("/{org_id}/anomaly_detection_v3"));
     }
 
     #[test]

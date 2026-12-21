@@ -340,9 +340,6 @@ struct ConfigResponse<'a> {
     org_storage_region: String,
     #[cfg(feature = "cloud")]
     billing_group_allowed_orgs: String,
-    #[cfg(feature = "enterprise")]
-    workflows_enabled: bool,
-    workflow_hooks_enabled: bool,
     cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
@@ -735,12 +732,6 @@ pub async fn zo_config(
     #[cfg(feature = "cloud")]
     let billing_group_allowed_orgs = o2cfg.cloud.billing_group_allowed_orgs.clone();
 
-    #[cfg(feature = "enterprise")]
-    let workflows_enabled = o2cfg.common.workflows_enabled && check_features(&[Feature::Workflows]);
-    #[cfg(feature = "enterprise")]
-    let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
-    #[cfg(not(feature = "enterprise"))]
-    let workflow_hooks_enabled = false;
     let cipher_keys_enabled = enterprise_value!(false, o2cfg.common.cipher_keys_enabled);
 
     #[cfg(feature = "enterprise")]
@@ -751,7 +742,6 @@ pub async fn zo_config(
                 Feature::AiAssistant => o2cfg.ai.enabled,
                 Feature::Incidents => o2cfg.incidents.enabled,
                 Feature::Oncall => o2cfg.oncall.enabled,
-                Feature::Workflows => o2cfg.common.workflows_enabled,
                 _ => true,
             };
             let entitled = check_features(&[variant]);
@@ -777,7 +767,6 @@ pub async fn zo_config(
         Feature::AiObservability,
         Feature::Incidents,
         Feature::Oncall,
-        Feature::Workflows,
     ]
     .into_iter()
     .map(|variant| (variant, FeatureState::Locked))
@@ -927,9 +916,6 @@ pub async fn zo_config(
         org_storage_region,
         #[cfg(feature = "cloud")]
         billing_group_allowed_orgs,
-        #[cfg(feature = "enterprise")]
-        workflows_enabled,
-        workflow_hooks_enabled,
         cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,

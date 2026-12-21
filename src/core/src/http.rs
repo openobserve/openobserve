@@ -144,8 +144,7 @@ impl From<AlertError> for Response {
             | AlertError::AlertNotFound
             | AlertError::AlertDestinationNotFound { .. }
             | AlertError::AlertTemplateNotFound { .. }
-            | AlertError::StreamNotFound { .. }
-            | AlertError::AlertWorkflowNotFound { .. } => MetaHttpResponse::not_found(value),
+            | AlertError::StreamNotFound { .. } => MetaHttpResponse::not_found(value),
             AlertError::DecodeVrl(err) => MetaHttpResponse::bad_request(err),
             AlertError::ParseCron(err) => MetaHttpResponse::bad_request(err),
             AlertError::SendNotificationError { .. } | AlertError::ResolveStreamNameError(_) => {
@@ -154,13 +153,6 @@ impl From<AlertError> for Response {
             AlertError::GetDestinationWithTemplateError(err) => {
                 MetaHttpResponse::internal_error(err)
             }
-            AlertError::FeatureNotLicensed(feature) => (
-                StatusCode::FORBIDDEN,
-                Json(MetaHttpResponse::error_code(
-                    infra::errors::ErrorCodes::LicenseFeatureNotEntitled(feature.clone()),
-                )),
-            )
-                .into_response(),
             AlertError::PermittedAlertsMissingUser => MetaHttpResponse::forbidden(""),
             AlertError::PermittedAlertsValidator(err) => MetaHttpResponse::forbidden(err),
             AlertError::NotSupportedAlertDestinationType(err) => MetaHttpResponse::forbidden(err),

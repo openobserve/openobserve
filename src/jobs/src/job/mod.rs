@@ -787,10 +787,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     status_page_mail::register();
 
-    // Routers serve the hook routes, so the hook node tasks start before the router return.
-    #[cfg(feature = "enterprise")]
-    openobserve_core::workflows::http_trigger::spawn_node_tasks();
-
     // Routers profile themselves too; without an ingester role they need ZO_SELF_PROFILES_URL.
     #[cfg(feature = "cpu-profiling")]
     tokio::task::spawn(openobserve_core::self_profiles::run());
@@ -1751,11 +1747,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(db::keys::watch::watch());
         tokio::task::spawn(org_storage::run());
         tokio::task::spawn(openobserve_org_storage::watch::watch());
-        tokio::task::spawn(openobserve_core::workflows::runtime::clean());
-        tokio::task::spawn(db::workflows::watch());
-        if LOCAL_NODE.is_scheduler() {
-            tokio::task::spawn(openobserve_core::workflows::runtime::watch_workflow_triggers());
-        }
     }
 
     #[cfg(feature = "enterprise")]

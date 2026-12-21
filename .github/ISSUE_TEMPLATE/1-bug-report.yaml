@@ -110,7 +110,7 @@ body:
         Select all that apply. What goes where:
         - **Logs, Metrics, Traces & Profiles**: Logs, Metrics/PromQL, Traces, Service Graph, Profiles
         - **Dashboards & Reports**: Dashboards, panels, Reports, public links
-        - **Alerts, Incidents & SLOs**: Alerts, Incidents, SLOs, Downtimes, Workflows, Actions, destinations
+        - **Alerts, Incidents & SLOs**: Alerts, Incidents, SLOs, Downtimes, Actions, destinations
         - **Ingestion, Streams & Pipelines**: Ingestion, Streams/schema, Pipelines, Functions, Enrichment tables
         - **RUM, Product Analytics & Synthetics**: RUM, session replay, Product Analytics, Synthetics, Status pages
         - **Infra, Database & Security Monitoring**: Kubernetes/Infra, DB Monitoring, SIEM

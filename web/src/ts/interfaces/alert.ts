@@ -416,7 +416,6 @@ export interface CompositeAlertDraft {
   context_attributes?: Record<string, string> | Array<Record<string, unknown>>;
   trigger_condition: { silence: number };
   creates_incident?: boolean;
-  workflows?: string[];
   priority?: number | null;
   tags?: string[];
   composite_condition: CompositeAlertCondition;

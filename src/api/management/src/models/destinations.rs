@@ -503,8 +503,6 @@ pub enum DestinationConsumerKind {
     OncallPolicy,
     OncallTeamChannel,
     #[cfg(feature = "enterprise")]
-    Workflow,
-    #[cfg(feature = "enterprise")]
     AnomalyDetection,
     #[cfg(feature = "enterprise")]
     IncidentIntegration,
@@ -521,8 +519,6 @@ impl From<destination_usage::DestinationConsumer> for DestinationConsumerKind {
             destination_usage::DestinationConsumer::SyntheticCheck => Self::SyntheticCheck,
             destination_usage::DestinationConsumer::OncallPolicy => Self::OncallPolicy,
             destination_usage::DestinationConsumer::OncallTeamChannel => Self::OncallTeamChannel,
-            #[cfg(feature = "enterprise")]
-            destination_usage::DestinationConsumer::Workflow => Self::Workflow,
             #[cfg(feature = "enterprise")]
             destination_usage::DestinationConsumer::AnomalyDetection => Self::AnomalyDetection,
             #[cfg(feature = "enterprise")]

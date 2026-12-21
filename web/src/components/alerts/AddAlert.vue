@@ -835,8 +835,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :warningDestinations="formData.warning_destinations"
                   :formattedDestinations="getFormattedDestinations"
                   :destinationObjects="destinations"
-                  :workflows="formData.workflows"
                   :destinationRequired="destinationRequired"
+                  :autoResolvePicks="autoResolvePicks"
                   @update:trigger="updateTriggerCondition"
                   @update:aggregation="updateAggregation"
                   @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
@@ -845,7 +845,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @update:recoveryDestinations="updateRecoveryDestinations"
                   @update:warningDestinations="updateWarningDestinations"
                   @refresh:destinations="refreshDestinations"
-                  @update:workflows="updateWorkflows"
                 />
                 <div
                   v-show="!isAnomalyMode"
@@ -1829,6 +1828,7 @@ export default defineComponent({
     // Null means no report yet, so a saved expression is not called invalid while that check runs.
     const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
+    const { autoResolvePicks } = alertForm;
     // Save was pressed while the first check still ran, so it goes on when the check ends.
     const saveAwaitsCheck = ref(false);
     const onCompositeValidation = (value: { valid: boolean }) => {
@@ -2192,6 +2192,11 @@ export default defineComponent({
       enabled: () => isEditingAlert.value,
       ready: alertForm.formReady,
     });
+    const unsavedChanges = computed(() =>
+      autoResolvePicks.change
+        ? [...unsaved.changes.value, autoResolvePicks.change]
+        : unsaved.changes.value,
+    );
     const readVersion = async () => {
       const res = await alertsService.get_by_alert_id(
         store.state.selectedOrganization.identifier,
@@ -2230,6 +2235,7 @@ export default defineComponent({
       onEnabledSaved,
     });
     const discardChanges = async () => {
+      autoResolvePicks.discard();
       const saved = unsaved.baseline.value;
       if (!saved) return;
       const { [AGGREGATION_ENABLED_FIELD]: aggregationEnabled, ...base } = saved;
@@ -2309,6 +2315,11 @@ export default defineComponent({
       formData: alertForm.formData,
       destinationObjects: computed(() => props.destinations as AlertDestinationObjects),
       anomalyConfig: alertForm.anomalyConfig,
+      autoResolves: computed(() =>
+        autoResolvePicks.selected.map(
+          (id) => autoResolvePicks.options.find((option) => option.value === id)?.label ?? raw(id),
+        ),
+      ),
       isAggregationEnabled: alertForm.isAggregationEnabled,
       queryFailed: computed(
         () => sqlCheckFailed.value || alertForm.previewAlertRef.value?.queryFailed === true,
@@ -2421,7 +2432,10 @@ export default defineComponent({
         const anomaly = alertForm.anomalyConfig.value ?? {};
         return !!anomaly.alert_enabled && !anomaly.alert_destination_ids?.length;
       }
-      return !reachesSomeone(alertForm.formData.value ?? {}, store.state.zoConfig);
+      return !reachesSomeone(
+        { ...alertForm.formData.value, autoresolves: autoResolvePicks.reaching },
+        store.state.zoConfig,
+      );
     });
 
     const tierContext = computed(() =>
@@ -2541,6 +2555,7 @@ export default defineComponent({
       thresholdGuide: shallowRef(null),
       conditionWaits,
       previewStatus: activeEvaluationStatus,
+      autoResolves: computed(() => autoResolvePicks.reaching),
     });
 
     // An enabled alert checking at least daily should have recent checks; none is then a problem.
@@ -3331,7 +3346,7 @@ export default defineComponent({
       editAlertId,
       editFolderId,
       editHeader,
-      unsavedChanges: unsaved.changes,
+      unsavedChanges,
       discardChanges,
       railVerdict,
       firesOnSave,
@@ -3360,6 +3375,7 @@ export default defineComponent({
       updateCompositeDraft,
       silentAutoObserveDraft,
       destinationRequired,
+      autoResolvePicks,
       viaIncidentDraft,
       reachGap,
       openOncallSetup,
