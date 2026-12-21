@@ -262,8 +262,8 @@ pub async fn update_synthetic(
             .unwrap_or_else(|| new_pk.clone());
         let syntype = get_ofga_type("synthetics");
         let foltype = get_ofga_type("synthetic_folder");
-        set_parent_relation(id, &syntype, &new_slug, &foltype).await;
-        remove_parent_relation(id, &syntype, &old_slug, &foltype).await;
+        set_parent_relation(org_id, id, &syntype, &new_slug, &foltype).await;
+        remove_parent_relation(org_id, id, &syntype, &old_slug, &foltype).await;
     }
 
     // Translate stored KSUID PK back to public slug for the API response.
@@ -604,8 +604,8 @@ pub async fn move_synthetics(
                     .await
                     .unwrap_or(None)
                     .unwrap_or_else(|| old_pk.clone());
-                set_parent_relation(id, &syntype, &dst_slug, &foltype).await;
-                remove_parent_relation(id, &syntype, old_slug.as_str(), &foltype).await;
+                set_parent_relation(org_id, id, &syntype, &dst_slug, &foltype).await;
+                remove_parent_relation(org_id, id, &syntype, old_slug.as_str(), &foltype).await;
             }
         }
     }
