@@ -66,6 +66,7 @@ const mountRow = async (
     saved?: AutoResolveSaved;
     alert?: AlertAutoResolveTarget;
     canAct?: boolean;
+    hideRuns?: boolean;
     summary?: Partial<AutoResolveSummary>;
     /** The rows, or what the server answers for one query. */
     runs?: AutoResolveRunRow[] | ((query: AutoResolveRunQuery) => AutoResolveRunRow[]);
@@ -82,6 +83,7 @@ const mountRow = async (
       saved: options.saved ?? SAVED,
       alert: options.alert ?? ALERT,
       canAct: options.canAct ?? true,
+      hideRuns: options.hideRuns ?? false,
     },
     global: {
       plugins: [i18n, store, router],
@@ -213,9 +215,11 @@ describe("AlertAutoResolveRow", () => {
     expect(w.find(`${sel("switch")} button`).attributes("aria-checked")).toBe("true");
   });
 
-  it("Remove asks with the shared dialog, then removes this alert's link", async () => {
-    service.removeSavedTrigger.mockResolvedValue(axiosReply(autoresolveSaved()));
+  it("Remove asks with the shared dialog, then removes this alert's link, holding the alert's other switches", async () => {
+    let removed: (view: unknown) => void = () => {};
+    service.removeSavedTrigger.mockImplementation(() => new Promise((ok) => (removed = ok)));
     const w = await mountRow({ saved: autoresolveSaved({ triggers: [HERE, ELSEWHERE] }) });
+    const other = await mountRow({ saved: autoresolveSaved({ id: "s2", triggers: [HERE] }) });
     const dialog = '[data-test="autoresolve-remove-link-dialog"]';
     expect(w.find(dialog).exists()).toBe(false);
 
@@ -229,6 +233,11 @@ describe("AlertAutoResolveRow", () => {
     await w.find(`${dialog} [data-test="overlay-primary"]`).trigger("click");
     await flushPromises();
     expect(service.removeSavedTrigger.mock.calls).toEqual([["default", "s1", "t-here"]]);
+    expect(other.find(`${sel("switch")} button`).attributes("disabled")).toBeDefined();
+    removed(axiosReply(autoresolveSaved()));
+    await flushPromises();
+    expect(other.find(`${sel("switch")} button`).attributes("disabled")).toBeUndefined();
+    w.unmount();
   });
 
   it("Edit asks the parent to open the edit mode", async () => {
@@ -368,6 +377,16 @@ describe("AlertAutoResolveRow", () => {
       params: { id: "r-7" },
       query: { org_identifier: "default" },
     });
+  });
+
+  it("with hideRuns it reads no runs and offers no Run now", async () => {
+    const w = await mountRow({ hideRuns: true, runs: [autoresolveRunRow({ id: "r-7" })] });
+
+    expect(service.listRuns).not.toHaveBeenCalled();
+    expect(w.find(sel("attached")).text()).not.toContain("Last run");
+    expect(w.find(sel("open-run")).exists()).toBe(false);
+    expect(w.find(sel("run-now")).exists()).toBe(false);
+    expect(w.find(sel("open-saved")).exists()).toBe(true);
   });
 
   it("an AutoResolve that is live for another alert shows this alert's own last run", async () => {

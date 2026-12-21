@@ -26,11 +26,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <h3 :id="headingId" class="text-text-heading m-0 text-base font-bold">
         {{ t("autoresolve.incident.title") }}
       </h3>
-      <span class="text-text-secondary text-xs" data-test="incident-autoresolve-note">{{
-        noteText
-      }}</span>
+      <span
+        :class="['text-text-secondary text-xs', record === 'case' ? 'min-w-0 flex-1' : '']"
+        data-test="incident-autoresolve-note"
+        >{{ noteText }}</span
+      >
       <OTooltip
-        v-if="incident.data.value && !composing"
+        v-if="incident.data.value && !composing && record !== 'case'"
         :content="lockedReason"
         :disabled="!live"
         side="left"
@@ -107,6 +109,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :grants="group.grants"
       />
 
+      <CaseAutoResolve
+        v-if="record === 'case'"
+        :org-id="orgId"
+        :case-id="incidentId"
+        :detections="caseDetections"
+        :runners="caseRunners"
+        :entities="entities"
+        :suggested-goal="incident.data.value?.suggested_goal ?? null"
+        :can-set-up="canSetUp"
+        :live="live"
+        :locked-reason="lockedReason"
+        :link-check="linkCheck"
+        @changed="onCaseChanged"
+        @retry-links="retryLinks"
+      />
+
       <section
         v-for="group in linkedCases"
         :key="group.incident_id"
@@ -146,11 +164,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ t("autoresolve.response.thisIncident") }}
         </h4>
+        <h4
+          v-else-if="record === 'case' && caseRunners.length"
+          class="text-text-secondary m-0 text-xs font-semibold tracking-wide uppercase"
+        >
+          {{ t("autoresolve.response.case.thisCase") }}
+        </h4>
         <AutoResolveResponseBody
           :org-id="orgId"
           :runs="runs"
           :entities="responseEntities"
           :entity-count="entityCount"
+          :wrap-header="record === 'case'"
+          :alert-names="caseDetectionNames"
         />
       </section>
 
@@ -186,7 +212,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </div>
 
-      <div v-if="related.length" class="flex flex-col gap-1.5">
+      <div v-if="shownRelated.length" class="flex flex-col gap-1.5">
         <h4 :id="relatedId" class="text-text-secondary m-0 text-xs font-semibold">
           {{ t(recordKey(record, "related")) }}
         </h4>
@@ -195,7 +221,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="rounded-default border-border-default bg-surface-base divide-border-default m-0 list-none divide-y border p-0"
         >
           <li
-            v-for="item in related"
+            v-for="item in shownRelated"
             :key="item.id"
             data-test="incident-autoresolve-related"
             class="flex items-start gap-3 px-3 py-2.5"
@@ -241,59 +267,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ol>
       </div>
 
-      <div
-        v-if="empty && record === 'case'"
-        class="rounded-surface border-border-default flex flex-col gap-3 border border-dashed p-4"
-        data-test="incident-autoresolve-empty"
-      >
-        <div class="flex items-start gap-3">
-          <OIcon name="auto-fix-high" size="md" class="text-text-secondary shrink-0" />
-          <div class="flex flex-col gap-0.5">
-            <p class="text-text-heading m-0 text-sm font-semibold">
-              {{ t("autoresolve.response.case.emptyTitle") }}
-            </p>
-            <p class="text-text-secondary m-0 text-xs">
-              {{ t("autoresolve.response.case.empty") }}
-            </p>
-          </div>
-        </div>
-        <ul
-          v-if="detections.length"
-          class="rounded-surface border-border-default divide-border-subtle m-0 flex list-none flex-col divide-y border p-0"
-        >
-          <li
-            v-for="d in shownDetections"
-            :key="d.id"
-            class="flex items-center gap-3 px-3 py-2"
-            data-test="incident-autoresolve-detection"
-          >
-            <span class="text-text-heading min-w-0 flex-1 truncate text-sm">{{ d.name }}</span>
-            <OButton
-              variant="outline"
-              size="sm"
-              icon-left="add"
-              :data-test="`incident-autoresolve-attach-${d.id}`"
-              @click="attaching = d"
-            >
-              {{ t("autoresolve.response.attach") }}
-            </OButton>
-          </li>
-          <li
-            v-if="detections.length > shownDetections.length"
-            class="text-text-secondary px-3 py-2 text-xs"
-          >
-            {{
-              t(
-                "autoresolve.response.moreDetections",
-                { n: detections.length - shownDetections.length },
-                detections.length - shownDetections.length,
-              )
-            }}
-          </li>
-        </ul>
-      </div>
       <p
-        v-else-if="empty"
+        v-if="empty && record !== 'case'"
         data-test="incident-autoresolve-empty"
         class="text-text-secondary text-compact m-0"
       >
@@ -340,18 +315,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </p>
       </div>
     </div>
-    <AlertAutoResolveDrawer
-      v-if="attaching"
-      :open="!!attaching"
-      :alert="attaching"
-      @update:open="(open) => !open && onAttached()"
-    />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useMutation, useQueries, useQuery } from "@tanstack/vue-query";
 import { RouterLink, useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -360,23 +329,24 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import AutoResolveGoalBox from "@/components/autoresolve/AutoResolveGoalBox.vue";
 import AutoResolveResponseBody from "@/components/autoresolve/AutoResolveResponseBody.vue";
 import AutoResolveStandingBanner from "@/components/autoresolve/AutoResolveStandingBanner.vue";
-import AlertAutoResolveDrawer from "@/components/alerts/AlertAutoResolveDrawer.vue";
+import CaseAutoResolve from "@/components/alerts/CaseAutoResolve.vue";
 import { useAutoResolveEnabled } from "@/composables/useAutoResolveAccess";
 import {
   autoresolveErrorMessage,
   autoresolveErrorStatus,
   DEFAULT_MAX_CONNECTIONS,
   isForbidden,
+  type AutoResolveEntityRef,
   type AutoResolveIncidentRelated,
   type AutoResolveStandingGrant,
 } from "@/services/autoresolve";
 import {
   autoresolveIncidentQuery,
+  autoresolveSavedQuery,
   autoresolveSummaryQuery,
   runAutoResolveSavedMutation,
   startAutoResolveRunMutation,
@@ -385,10 +355,12 @@ import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import productAnalytics from "@/services/product_analytics";
 import { linkedAlertState } from "@/utils/autoresolve/alertAutoResolve";
 import { connectionsSentence } from "@/utils/autoresolve/autoresolveText";
+import {
+  caseDetectionRunners,
+  detectionRefusal,
+  type CaseAutoResolveDetection,
+} from "@/utils/autoresolve/caseAutoResolve";
 import { recordKey, type ResponseRecord } from "@/utils/autoresolve/responseText";
-
-/** Detections listed in a case's empty state, each with its own Attach. */
-const SHOWN_DETECTIONS = 3;
 
 const props = withDefaults(
   defineProps<{
@@ -398,12 +370,23 @@ const props = withDefaults(
     record?: ResponseRecord;
     /** How many entities the case holds; the ones in no response are counted. */
     entityCount?: number | null;
-    /** The case's detections, offered in its empty state. */
-    detections?: readonly { id: string; name: string }[];
+    /** The case's detections, each of which may start an AutoResolve on its new cases. */
+    detections?: readonly CaseAutoResolveDetection[];
+    /** The case's own entities, which a run started here acts on. */
+    entities?: readonly AutoResolveEntityRef[];
+    /** The person may author Security content, so a detection can get an AutoResolve here. */
+    canSetUp?: boolean;
     /** The page asks to open the new-run box; it stays asked until `composed`. */
     compose?: boolean;
   }>(),
-  { record: "incident", entityCount: null, detections: () => [], compose: false },
+  {
+    record: "incident",
+    entityCount: null,
+    detections: () => [],
+    entities: () => [],
+    canSetUp: false,
+    compose: false,
+  },
 );
 const emit = defineEmits<{ composed: [] }>();
 
@@ -432,7 +415,12 @@ const home = computed(() => incident.data.value?.home_incident_id ?? null);
 const noteText = computed(() => {
   if (home.value) return t("autoresolve.response.sharedNote");
   const linked = linkedCases.value.length;
-  return linked ? t("autoresolve.response.linkedNote", linked) : t(recordKey(props.record, "note"));
+  if (linked) return t("autoresolve.response.linkedNote", linked);
+  // A case whose detection can hold an AutoResolve runs it on every case that detection opens.
+  const settable = caseDetections.value.some((d) => !detectionRefusal(d, t));
+  return props.record === "case" && settable
+    ? t("autoresolve.response.case.noteDetection")
+    : t(recordKey(props.record, "note"));
 });
 const standing = computed(() => {
   const groups = new Map<string, AutoResolveStandingGrant[]>();
@@ -457,10 +445,52 @@ const empty = computed(
     !related.value.length &&
     !composing.value,
 );
-const shownDetections = computed(() => props.detections.slice(0, SHOWN_DETECTIONS));
-const attaching = ref<{ id: string; name: string } | null>(null);
-const onAttached = () => {
-  attaching.value = null;
+// One AutoResolve may start from several of the case's detections, even when the link the case
+// names is hidden; only its view lists every link.
+const relatedViews = useQueries({
+  queries: () =>
+    (props.record === "case" ? related.value : []).map((item) => ({
+      ...autoresolveSavedQuery(props.orgId, item.id),
+      enabled: !!props.orgId,
+    })),
+});
+// Only the case's own detection comes flagged deleted; a merged case's is known so by its links.
+const caseDetections = computed(() => {
+  const links = [...related.value, ...relatedViews.value.flatMap((q) => q.data?.triggers ?? [])];
+  const deleted = new Set(
+    links.flatMap((l) => (l.alert_id && linkedAlertState(l) === "deleted" ? [l.alert_id] : [])),
+  );
+  return props.detections.map((d) =>
+    !d.gone && deleted.has(d.id) ? { ...d, gone: true, unavailable: false } : d,
+  );
+});
+// Until every view is read, a detection without a card may still have an AutoResolve.
+const linkCheck = computed<"pending" | "failed" | null>(() => {
+  const unread = relatedViews.value.filter((q) => !q.data);
+  if (unread.some((q) => q.isError)) return "failed";
+  return unread.length ? "pending" : null;
+});
+const retryLinks = () => {
+  for (const q of relatedViews.value) if (!q.data) void q.refetch();
+};
+const caseRunners = computed(() => {
+  if (props.record !== "case") return [];
+  const views = new Map(
+    relatedViews.value.flatMap((q) => (q.data ? [[q.data.id, q.data] as const] : [])),
+  );
+  return caseDetectionRunners(caseDetections.value, related.value, views);
+});
+// A detection's own AutoResolve shows as its card, so the list keeps only the others.
+const shownRelated = computed(() => {
+  const carded = new Set(caseRunners.value.map((r) => r.saved.id));
+  return related.value.filter((item) => !carded.has(item.id));
+});
+// A case names its detections by their display names, not the raw alert names.
+const caseDetectionNames = computed(() =>
+  props.record === "case" ? new Map(caseDetections.value.map((d) => [d.id, d.name])) : undefined,
+);
+const onCaseChanged = (failure: I18nText | null) => {
+  startError.value = failure;
   void incident.refetch();
 };
 const caseLink = (id: string) => ({
@@ -470,7 +500,14 @@ const caseLink = (id: string) => ({
 
 const kindLabel = (item: AutoResolveIncidentRelated): I18nText => {
   const hidden = linkedAlertState(item) === "hidden";
-  const alert = raw(item.alert_name ?? item.alert_id);
+  const shown =
+    props.record === "case"
+      ? caseDetections.value.find((d) => d.id === item.alert_id && !d.gone)?.name
+      : undefined;
+  if (props.record === "case" && !shown && linkedAlertState(item) === "deleted") {
+    return t("autoresolve.response.case.relatedDeleted");
+  }
+  const alert = raw(shown ?? item.alert_name ?? item.alert_id);
   if (item.trigger_kind === "incident") {
     return hidden
       ? t("autoresolve.incident.suggestedForHidden")
