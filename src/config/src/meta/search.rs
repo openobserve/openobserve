@@ -227,6 +227,7 @@ pub struct Query {
     // Unix microseconds; `Default` leaves both ends at 0, so always set the range.
     pub start_time: i64,
     pub end_time: i64,
+    /// Rows to skip; ignored when the SQL has its own LIMIT, whose OFFSET pages it instead.
     #[serde(default)]
     pub from: i64,
     /// Rows to return; the SQL's outermost LIMIT wins. `-999` or below: no limit; other `<= 0`:

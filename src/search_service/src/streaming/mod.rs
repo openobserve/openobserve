@@ -101,18 +101,19 @@ impl<'a> PartitionedSearch<'a> {
         }
     }
 
-    /// Searches the whole window at once and sends the result as the search shaped it.
+    /// Searches the whole window at once, as one partition that holds the whole page.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let started_at = now_micros();
-        let mut res = self.search(&input.trace_id, &input.req, None).await?;
-        self.cap(&mut res, input.req.query.size);
-        // A LIMIT or OFFSET inside the SQL keeps the plan from adding the page's limit.
-        self.pagination.take(&mut res);
+        let mut req = input.req.clone();
+        req.query.size = self.pagination.rows_to_fetch(false);
+        req.query.from = 0;
+        let mut res = self.search(&input.trace_id, &req, None).await?;
+        self.cap(&mut res, req.query.size);
         let fetched = Fetched::Searched(started_at);
-        self.report_usage(&input.trace_id, &input.req, &res, fetched)
+        self.report_usage(&input.trace_id, &req, &res, fetched)
             .await;
-        self.run_vrl(&mut res)?;
+        self.cut_to_page(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
         self.send_chunk(res, window).await;

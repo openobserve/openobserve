@@ -36,7 +36,7 @@ pub(crate) struct ResolvedSearch {
     pub(crate) sql: Arc<Sql>,
     pub(crate) chunk_finish: ChunkFinish,
     pub(crate) vrl: Option<SearchVrl>,
-    /// The request asked for no size, so it pages by the default limit and flags a full page.
+    /// The request asked for no size, so it fetches the default limit plus one look-ahead row.
     pub(crate) capped: bool,
 }
 
@@ -109,9 +109,10 @@ async fn resolve_sql(input: &mut SearchInput) -> Result<Sql, infra::errors::Erro
         req.query.histogram_interval = interval;
     }
 
-    // The SQL's own LIMIT wins; every partition's size derives from this one.
+    // The SQL's own LIMIT wins and pages by its own OFFSET; every partition derives from this.
     if let Some(limit) = sql.limit_clause {
         req.query.size = limit;
+        req.query.from = 0;
     }
     Ok(sql)
 }
@@ -132,12 +133,17 @@ fn resolve_default_page(req: &mut Request) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use arrow_schema::{DataType, Field, Schema};
     use config::{
         QUERY_WITH_NO_LIMIT, get_config,
-        meta::search::{Request, Response},
+        meta::{
+            search::{Request, Response},
+            stream::StreamType,
+        },
     };
 
-    use super::{ChunkFinish, resolve_default_page};
+    use super::{ChunkFinish, resolve_default_page, resolve_sql};
+    use crate::input::SearchInput;
 
     #[test]
     fn apply_sets_the_histogram_flag_and_the_clamp() {
@@ -170,5 +176,30 @@ mod tests {
         let unlimited = (false, QUERY_WITH_NO_LIMIT);
         assert_eq!(resolve("SELECT * FROM t", QUERY_WITH_NO_LIMIT), unlimited);
         assert_eq!(resolve("EXPLAIN SELECT * FROM t", 0), (false, 0));
+    }
+
+    #[tokio::test]
+    async fn a_sql_limit_owns_the_page_so_the_request_from_is_dropped() {
+        infra::db_init().await.unwrap();
+        let schema = Schema::new(vec![Field::new("_timestamp", DataType::Int64, false)]);
+        let at = Some(1_700_000_000_000_000);
+        infra::schema::merge("resolve_test", "default", StreamType::Logs, &schema, at)
+            .await
+            .unwrap();
+        let resolve = async |sql: &str| {
+            let mut req = Request::default();
+            req.query.sql = sql.to_string();
+            req.query.start_time = 1_700_000_000_000_000;
+            req.query.end_time = 1_700_086_400_000_000;
+            req.query.from = 50;
+            req.query.size = 10;
+            let mut input = SearchInput::new("t", "resolve_test", StreamType::Logs, req);
+            resolve_sql(&mut input).await.unwrap();
+            (input.req.query.from, input.req.query.size)
+        };
+
+        assert_eq!(resolve(r#"SELECT * FROM "default""#).await, (50, 10));
+        let limited = r#"SELECT * FROM "default" LIMIT 100 OFFSET 50"#;
+        assert_eq!(resolve(limited).await, (0, 100));
     }
 }
