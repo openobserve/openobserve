@@ -314,8 +314,6 @@ function showFailure(err: unknown) {
       return field("name", t("secrets.errors.nameTaken"));
     case "secret_name_referenced":
       return field("name", t("secrets.errors.nameReferenced"));
-    case "value_too_short":
-      return field("value", t("secrets.errors.valueTooShort"));
     case "secret_not_found":
       refusal.value = { lead: t("secrets.errors.notFound") };
       return;
