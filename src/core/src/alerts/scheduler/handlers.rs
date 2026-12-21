@@ -20,7 +20,14 @@ use config::{
     cluster::LOCAL_NODE,
     get_config, ider,
     meta::{
-        alerts::{TriggerCondition, cron_fires_between, level::DeliveryDecision, next_cron_after},
+        alerts::{
+            TriggerCondition,
+            composite::StaleChildPolicy,
+            cron_fires_between,
+            level::DeliveryDecision,
+            next_cron_after,
+            state::{ROLLUP_GROUP_KEY, apply_outcome},
+        },
         audit::ObjectType,
         dashboards::reports::{ReportFrequency, ReportFrequencyType},
         pipeline::components::{DerivedStream, NodeData, PipelineSource},
@@ -43,6 +50,9 @@ use infra::{
     scheduler::get_scheduler_max_retries,
 };
 use proto::cluster_rpc;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
+};
 use usage_reporting::publish_triggers_usage;
 
 #[cfg(feature = "cloud")]
@@ -1447,13 +1457,6 @@ async fn handle_composite_alert_trigger(
     let mut scheduled_data: config::meta::triggers::ScheduledTriggerData =
         config::utils::json::from_str(&trigger.data).unwrap_or_default();
 
-    use config::meta::{
-        alerts::{
-            composite::StaleChildPolicy,
-            state::{ROLLUP_GROUP_KEY, apply_outcome},
-        },
-        self_reporting::usage::RunOutcome,
-    };
     let now = now_micros();
     let child_ids = definition
         .children
@@ -1577,9 +1580,6 @@ async fn handle_composite_alert_trigger(
     );
     trigger.end_time = Some(now);
 
-    use sea_orm::{
-        ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QuerySelect, TransactionTrait,
-    };
     let transaction = db.begin().await?;
     let lease_deadline = now + config::get_config().limit.alert_schedule_timeout * 1_000_000;
     if !infra::scheduler::renew_claim_in_transaction(
@@ -7901,7 +7901,18 @@ mod derived_stream_run_tests;
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    #[cfg(feature = "enterprise")]
+    use config::meta::{
+        alerts::Operator,
+        slo::condition::{SloAlertKind, SloCondition},
+    };
+    use config::meta::{
+        pipeline::{
+            Pipeline,
+            components::{Node, PipelineSource},
+        },
+        stream::{RemoteStreamParams, StreamType},
+    };
 
     use super::*;
 
@@ -9606,14 +9617,6 @@ mod tests {
 
     #[test]
     fn test_get_destination_stream_remote_only_returns_empty_ok() {
-        use config::meta::{
-            pipeline::{
-                Pipeline,
-                components::{Node, PipelineSource},
-            },
-            stream::RemoteStreamParams,
-        };
-
         let source_node = Node::new(
             "source".to_string(),
             NodeData::Stream(StreamParams::new("org", "input-stream", StreamType::Logs)),
@@ -9652,14 +9655,6 @@ mod tests {
 
     #[test]
     fn test_get_destination_stream_mixed_returns_only_local() {
-        use config::meta::{
-            pipeline::{
-                Pipeline,
-                components::{Node, PipelineSource},
-            },
-            stream::RemoteStreamParams,
-        };
-
         let source_node = Node::new(
             "source".to_string(),
             NodeData::Stream(StreamParams::new("org", "input-stream", StreamType::Logs)),
@@ -10738,10 +10733,6 @@ mod tests {
     #[cfg(feature = "enterprise")]
     #[test]
     fn an_slo_alert_is_matched_on_its_slo_dimensions_not_its_rows() {
-        use config::meta::{
-            alerts::Operator,
-            slo::condition::{SloAlertKind, SloCondition},
-        };
         let mut alert = config::meta::alerts::alert::Alert::default();
         alert.org_id = "acme".to_string();
         alert.query_condition.slo_condition = Some(SloCondition {
