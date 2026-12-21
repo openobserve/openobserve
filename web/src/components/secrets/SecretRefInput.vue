@@ -96,9 +96,9 @@ const HIDE_NATIVE_TEXT = "[&_input]:text-transparent [&_input]:caret-input-text"
 const MIRROR_CLASSES = [
   "text-input-text pointer-events-none absolute overflow-hidden text-sm whitespace-pre",
   // eslint-disable-next-line local/no-hardcoded-px -- unit conversion of the input box measured in JS
-  "top-[calc(var(--mirror-y)*1px)] left-[calc(var(--mirror-x)*1px)] w-[calc(var(--mirror-w)*1px)]",
+  "top-[calc(var(--mirror-y,0)*1px)] left-[calc(var(--mirror-x,0)*1px)] w-[calc(var(--mirror-w,0)*1px)]",
   // eslint-disable-next-line local/no-hardcoded-px -- unit conversion of the input box measured in JS
-  "h-[calc(var(--mirror-h)*1px)] ps-[calc(var(--mirror-ps)*1px)] leading-[calc(var(--mirror-h)*1px)]",
+  "h-[calc(var(--mirror-h,0)*1px)] ps-[calc(var(--mirror-ps,0)*1px)] leading-[calc(var(--mirror-h,0)*1px)]",
 ];
 
 const props = withDefaults(
