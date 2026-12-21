@@ -39,30 +39,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
         <template v-if="estimate">
           <div
-            class="border-border-default rounded-surface divide-border-default flex flex-col divide-y border"
+            class="border-border-default rounded-surface flex flex-col gap-3 border p-4"
             data-test="telemetry-advisor-merge-combinations"
           >
             <div
-              v-for="card in seriesCards"
-              :key="card.key"
-              class="flex items-center gap-4 p-4 max-md:flex-col max-md:items-start max-md:gap-2"
-              :data-test="`telemetry-advisor-merge-series-${card.key}`"
+              v-for="row in seriesRows"
+              :key="row.key"
+              class="flex items-baseline gap-4 max-md:flex-wrap max-md:gap-y-1"
             >
-              <div class="flex w-40 shrink-0 flex-col gap-2 max-md:w-auto">
-                <OText variant="label" as="h4">{{ card.label }}</OText>
-                <div class="flex items-baseline gap-2">
-                  <span class="text-text-heading text-3xl leading-none font-semibold tabular-nums">
-                    {{ card.value }}
-                  </span>
-                  <OTag v-if="card.change" :variant="card.tone" size="sm">{{ card.change }}</OTag>
-                </div>
-              </div>
+              <span class="text-text-secondary w-32 shrink-0 text-sm max-md:w-auto max-md:flex-1">
+                {{ row.label }}
+              </span>
               <code
-                v-if="card.formula"
-                class="text-text-body min-w-0 flex-1 font-mono text-sm wrap-break-word"
+                class="text-text-body min-w-0 flex-1 font-mono text-sm wrap-break-word max-md:order-last max-md:basis-full"
               >
-                {{ card.formula }}
+                {{ row.formula }}
               </code>
+              <span
+                class="text-text-heading w-16 shrink-0 text-end text-xl leading-none font-semibold tabular-nums"
+                :data-test="`telemetry-advisor-merge-series-${row.key}`"
+              >
+                {{ row.value }}
+              </span>
+              <span class="w-14 shrink-0" />
+            </div>
+            <div class="border-border-default border-t" />
+            <div class="flex items-baseline gap-4">
+              <OText variant="body-strong" as="span" class="min-w-0 flex-1">{{ savedLabel }}</OText>
+              <template v-if="saved">
+                <span
+                  class="text-text-heading w-16 shrink-0 text-end text-2xl leading-none font-semibold tabular-nums"
+                  data-test="telemetry-advisor-merge-series-saved"
+                >
+                  {{ saved.value }}
+                </span>
+                <span class="w-14 shrink-0">
+                  <OTag variant="success-soft" size="sm">{{ saved.change }}</OTag>
+                </span>
+              </template>
             </div>
           </div>
           <template v-if="breakdown.length">
@@ -209,36 +223,40 @@ const breakdown = computed<BreakdownRow[]>(() => {
   );
 });
 
-const seriesCards = computed(() => {
+const seriesRows = computed(() => {
   const e = estimate.value;
   if (!e) return [];
   const rows = breakdown.value;
-  const uniq = (kept: BreakdownRow[], count: number) =>
-    rows.length
-      ? raw(`uniq(${kept.map((row) => row.label).join(", ")}) = ${formatCount(count)}`)
-      : null;
+  const uniq = (kept: BreakdownRow[]) =>
+    rows.length ? raw(`uniq(${kept.map((row) => row.label).join(", ")})`) : raw("—");
   return [
     {
       key: "now",
       label: t("telemetryAdvisor.merge.now"),
+      formula: uniq(rows),
       value: formatCount(e.before),
-      change: null,
-      tone: "success-soft" as const,
-      formula: uniq(rows, e.before),
     },
     {
       key: "after",
       label: t("telemetryAdvisor.merge.state"),
+      formula: uniq(rows.filter((row) => !row.merged)),
       value: formatCount(e.after),
-      change: e.after < e.before ? raw(mergeChange(e.before, e.after)) : null,
-      tone: "success-soft" as const,
-      formula: uniq(
-        rows.filter((row) => !row.merged),
-        e.after,
-      ),
     },
   ];
 });
+
+const saved = computed(() => {
+  const e = estimate.value;
+  if (!e || e.after >= e.before) return null;
+  return {
+    value: formatCount(e.before - e.after),
+    change: raw(mergeChange(e.before, e.after)),
+  };
+});
+
+const savedLabel = computed(() =>
+  saved.value ? t("telemetryAdvisor.merge.saved") : t("telemetryAdvisor.merge.noneSaved"),
+);
 
 const breakdownColumns = computed<OTableColumnDef<BreakdownRow>[]>(() => [
   { id: "label", header: t("telemetryAdvisor.columns.label"), accessorKey: "label", size: 200 },

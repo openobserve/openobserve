@@ -42159,6 +42159,8 @@
       "period": "Gezählt über die Stunde ab {start} in {files} indizierten Datei. | Gezählt über die Stunde ab {start} in {files} indizierten Dateien.",
       "notCounted": "Nicht gezählt.",
       "now": "Jetzt",
+      "saved": "Eingesparte Zeitreihen",
+      "noneSaved": "Keine Zeitreihen eingespart",
       "madeOf": "Jede Zeitreihe ist eine Kombination dieser Labelwerte",
       "notProduct": "Nur Kombinationen, die in den Daten vorkommen, zählen; die Zahl der Zeitreihen ist daher nicht das Produkt dieser Werte.",
       "values": "Werte",

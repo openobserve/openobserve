@@ -42159,6 +42159,8 @@
       "period": "Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục. | Đếm trong giờ bắt đầu từ {start} trên {files} tệp đã lập chỉ mục.",
       "notCounted": "Chưa được đếm.",
       "now": "Hiện tại",
+      "saved": "Số chuỗi tiết kiệm được",
+      "noneSaved": "Không tiết kiệm được chuỗi nào",
       "madeOf": "Mỗi chuỗi là một tổ hợp các giá trị nhãn này",
       "notProduct": "Chỉ những tổ hợp thực sự có trong dữ liệu mới được tính, nên số chuỗi không phải là tích của các giá trị này.",
       "values": "Số giá trị",

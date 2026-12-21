@@ -42163,6 +42163,8 @@
       "period": "Counted over the hour from {start} in {files} indexed file. | Counted over the hour from {start} in {files} indexed files.",
       "notCounted": "Not counted.",
       "now": "Now",
+      "saved": "Series saved",
+      "noneSaved": "No series saved",
       "madeOf": "Each series is one combination of these label values",
       "notProduct": "Only combinations that occur in the data count, so the series count is not the product of these values.",
       "values": "Values",

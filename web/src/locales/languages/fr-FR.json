@@ -42159,6 +42159,8 @@
       "period": "Compté sur l'heure à partir de {start} dans {files} fichier indexé. | Compté sur l'heure à partir de {start} dans {files} fichiers indexés.",
       "notCounted": "Non compté.",
       "now": "Maintenant",
+      "saved": "Séries économisées",
+      "noneSaved": "Aucune série économisée",
       "madeOf": "Chaque série est une combinaison de ces valeurs de libellés",
       "notProduct": "Seules les combinaisons présentes dans les données comptent : le nombre de séries n’est donc pas le produit de ces valeurs.",
       "values": "Valeurs",

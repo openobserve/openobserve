@@ -42159,6 +42159,8 @@
       "period": "Contado durante la hora desde {start} en {files} archivo indexado. | Contado durante la hora desde {start} en {files} archivos indexados.",
       "notCounted": "No contado.",
       "now": "Ahora",
+      "saved": "Series ahorradas",
+      "noneSaved": "No se ahorra ninguna serie",
       "madeOf": "Cada serie es una combinación de estos valores de etiqueta",
       "notProduct": "Solo cuentan las combinaciones que aparecen en los datos, así que el número de series no es el producto de estos valores.",
       "values": "Valores",
