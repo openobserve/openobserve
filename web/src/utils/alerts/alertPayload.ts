@@ -16,6 +16,10 @@ import { trimRunbookUrl } from "@/components/alerts/AddAlert.schema";
 import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
+import type {
+  AlertAutoResolvePickTarget,
+  AlertAutoResolvePlan,
+} from "@/components/alerts/useAlertAutoResolvePicks";
 
 export interface PayloadFormData {
   name: string;
@@ -105,6 +109,18 @@ export interface SaveAlertContext {
   handleAlertError: (err: any) => void;
   /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
   editVersion?: { value: string | null };
+  /** The alert's AutoResolve links: `reaching` is what runs on firing; the link plan is fixed
+   *  before the alert save and written after it. */
+  autoResolvePicks?: {
+    reaching: readonly string[];
+    prepare: (
+      alertId: string,
+      org: string,
+      saving: Pick<AlertAutoResolvePickTarget, "createsIncident" | "isRealTime">,
+    ) => Promise<AlertAutoResolvePlan>;
+    apply: (alertId: string, org: string, plan: AlertAutoResolvePlan) => Promise<void>;
+    abort: () => void;
+  };
 }
 
 /** The `error_detail` the server marks a save with when someone else saved first. */
@@ -520,6 +536,17 @@ export const prepareAndSaveAlert = async (
     payload.folder_id = activeFolderId.value;
   }
 
+  const { autoResolvePicks } = context;
+  const saveOrg = store.state.selectedOrganization.identifier;
+  const saving = {
+    createsIncident: payload.creates_incident === true,
+    isRealTime: payload.is_real_time,
+  };
+  const reachesTarget = hasDeliveryTarget({
+    ...payload,
+    autoresolves: payload.is_real_time ? [] : autoResolvePicks?.reaching,
+  });
+
   try {
     const dismiss = toast({
       variant: "loading",
@@ -528,30 +555,30 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
+      const plan = await autoResolvePicks?.prepare(String(payload.id), saveOrg, saving);
       const res = await alertsService.update_by_alert_id(
-        store.state.selectedOrganization.identifier,
+        saveOrg,
         payload,
         activeFolderId.value,
         context.editVersion?.value,
       );
       if (context.editVersion) context.editVersion.value = versionAfterSave(res);
+      if (plan) await autoResolvePicks?.apply(String(payload.id), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertUpdatedSuccessfully")
           : t("alerts.messages.alertUpdatedNoDestination"),
       });
     } else {
-      await alertsService.create_by_alert_id(
-        store.state.selectedOrganization.identifier,
-        payload,
-        activeFolderId.value,
-      );
+      const plan = await autoResolvePicks?.prepare("", saveOrg, saving);
+      const res = await alertsService.create_by_alert_id(saveOrg, payload, activeFolderId.value);
+      if (plan) await autoResolvePicks?.apply(String(res?.data?.id ?? ""), saveOrg, plan);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",
-        message: hasDeliveryTarget(payload)
+        message: reachesTarget
           ? t("toastMessages.alerts.alertSavedSuccessfully")
           : t("alerts.messages.alertSavedNoDestination"),
       });
@@ -559,6 +586,7 @@ export const prepareAndSaveAlert = async (
     dismiss();
     return true;
   } catch (err: any) {
+    autoResolvePicks?.abort();
     handleAlertError(err);
     return false;
   }

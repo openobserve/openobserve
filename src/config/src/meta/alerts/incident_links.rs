@@ -94,6 +94,10 @@ pub struct LinkPathEdge {
     pub trace_stream: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub agent_env: String,
+    /// An end at an incident came from its firing labels or addresses, so only a viewer with
+    /// incident GET sees the link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anchored: bool,
     pub evidence: Vec<LinkEvidence>,
 }
 
@@ -193,6 +197,9 @@ pub struct IncidentOverlay {
 pub enum InfraKind {
     Host,
     ManagedDb,
+    Pod,
+    Workload,
+    K8sNode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -209,6 +216,9 @@ pub enum InfraState {
 pub enum InfraEdgeKind {
     RunsOn,
     ServedBy,
+    Member,
+    /// Undirected: UDP flows have no direction.
+    Flow,
 }
 
 /// An infrastructure entity drawn beside the graph nodes.
@@ -217,6 +227,15 @@ pub struct InfraNode {
     pub id: String,
     pub kind: InfraKind,
     pub label: String,
+    /// Pods, workloads and Kubernetes nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cluster: Option<String>,
+    /// Pods and workloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    /// Workloads: `deployment`, `statefulset`, `daemonset` or `job`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controller: Option<String>,
     /// Managed databases: `aws_rds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
@@ -229,6 +248,9 @@ pub struct InfraNode {
     pub state: Option<InfraState>,
     pub suspect: bool,
     pub reasons: Vec<String>,
+    /// Workloads: unhealthy or anchored pods the cap left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -464,12 +486,16 @@ mod tests {
                     id: "aws-rds:us-east-1/orders-db".to_string(),
                     kind: InfraKind::ManagedDb,
                     label: "orders-db".to_string(),
+                    cluster: None,
+                    namespace: None,
+                    controller: None,
                     provider: Some("aws_rds".to_string()),
                     role: Some("instance".to_string()),
                     region: Some("us-east-1".to_string()),
                     state: None,
                     suspect: false,
                     reasons: vec![],
+                    more: None,
                 }],
                 edges: vec![InfraEdge {
                     from: "orders".to_string(),
@@ -518,5 +544,72 @@ mod tests {
         );
         let reason = serde_json::to_value(NotOnGraphReason::NotDrawn).unwrap();
         assert_eq!(reason, "not_drawn");
+    }
+
+    #[test]
+    fn a_stored_edge_without_anchored_reads_false_and_an_unanchored_one_stores_without_it() {
+        let view = IncidentLinkView::from_stored(("a", "b"), "a_to_b", &path(), 5).unwrap();
+        assert!(!view.path[0].anchored);
+        let json = serde_json::to_value(&view.path[0]).unwrap();
+        assert!(json.get("anchored").is_none());
+        let anchored = LinkPathEdge {
+            anchored: true,
+            ..view.path[0].clone()
+        };
+        assert_eq!(serde_json::to_value(anchored).unwrap()["anchored"], true);
+    }
+
+    #[test]
+    fn kubernetes_kinds_edges_and_fields_serialize_in_snake_case() {
+        let kinds = [
+            (InfraKind::Pod, "pod"),
+            (InfraKind::Workload, "workload"),
+            (InfraKind::K8sNode, "k8s_node"),
+        ];
+        for (kind, name) in kinds {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+        let edges = [
+            (InfraEdgeKind::Member, "member"),
+            (InfraEdgeKind::Flow, "flow"),
+        ];
+        for (kind, name) in edges {
+            assert_eq!(serde_json::to_value(kind).unwrap(), name);
+        }
+        let node = InfraNode {
+            id: "k8s:workload:c1/shop/deployment/orders".to_string(),
+            kind: InfraKind::Workload,
+            label: "orders".to_string(),
+            cluster: Some("c1".to_string()),
+            namespace: Some("shop".to_string()),
+            controller: Some("deployment".to_string()),
+            provider: None,
+            role: None,
+            region: None,
+            state: Some(InfraState::Warning),
+            suspect: false,
+            reasons: vec!["restarts:3".to_string()],
+            more: Some(4),
+        };
+        assert_eq!(
+            serde_json::to_value(&node).unwrap(),
+            serde_json::json!({
+                "id": "k8s:workload:c1/shop/deployment/orders", "kind": "workload",
+                "label": "orders", "cluster": "c1", "namespace": "shop",
+                "controller": "deployment", "state": "warning", "suspect": false,
+                "reasons": ["restarts:3"], "more": 4
+            })
+        );
+        let plain = InfraNode {
+            cluster: None,
+            namespace: None,
+            controller: None,
+            more: None,
+            ..node
+        };
+        let json = serde_json::to_value(&plain).unwrap();
+        for key in ["cluster", "namespace", "controller", "more"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
     }
 }

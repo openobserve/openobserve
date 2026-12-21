@@ -271,11 +271,11 @@ describe("useEnterpriseRoutes.ts", () => {
     });
 
     // Test 20: iam + synthetics + its 6 sub-routes (all OSS) + on-call's 7
-    // routes + incidents' 2 routes + the workflows parent — always registered
-    // now, locked in OSS rather than absent.
-    it("should have 19 routes in basic configuration", () => {
+    // routes + incidents' 2 routes — always registered now, locked in OSS
+    // rather than absent.
+    it("should have 18 routes in basic configuration", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19);
+      expect(routes.length).toBe(18);
     });
 
     // Fleet APIs 403 on OSS, so the routes must be absent, which also drops the nav entry via router.hasRoute.
@@ -411,10 +411,10 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(iamRoute.children.length).toBe(12);
     });
 
-    // Test 34: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + workflows + onboarding = 19
-    it("should have 20 routes in cloud configuration", () => {
+    // Test 34: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + onboarding = 18
+    it("should have 19 routes in cloud configuration", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(20);
+      expect(routes.length).toBe(19);
     });
   });
 
@@ -443,10 +443,10 @@ describe("useEnterpriseRoutes.ts", () => {
       expect(typeof route?.beforeEnter).toBe("function");
     });
 
-    // Test 37: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows = 22
+    // Test 37: iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet = 21
     it("should have enterprise routes structure", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(31);
+      expect(routes.length).toBe(30);
     });
 
     it("registers the AI Factory tabs under one licence-gated parent", () => {
@@ -511,10 +511,10 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = "true";
     });
 
-    // Test 38: Should add all routes when both flags are true (iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + workflows + onboarding = 23)
+    // Test 38: Should add all routes when both flags are true (iam + synthetics + 6 synthetics sub-routes + 7 oncall + 2 incidents + 2 autoobserve + 2 fleet + onboarding = 22)
     it("should add all routes when both flags are true", () => {
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(32);
+      expect(routes.length).toBe(31);
     });
 
     // Test 39: Should have all IAM children when both flags are true
@@ -722,8 +722,6 @@ describe("useEnterpriseRoutes.ts", () => {
     });
 
     it.each([
-      ["workflows", "workflows"],
-      ["workflowRuns", "workflows"],
       ["onCallTeams", "oncall"],
       ["onCallTeamDetail", "oncall"],
       ["onCallMine", "oncall"],
@@ -790,7 +788,6 @@ describe("useEnterpriseRoutes.ts", () => {
     );
 
     it.each([
-      ["workflows", { workflows_enabled: false }],
       ["onCallTeams", { oncall_enabled: false }],
       ["incidentList", {}],
       ["roles", { rbac_enabled: true }],
@@ -811,9 +808,9 @@ describe("useEnterpriseRoutes.ts", () => {
     });
 
     it("still sends a hidden feature whose legacy flag is off home", () => {
-      store.state.zoConfig = { workflows_enabled: false, features: { workflows: "hidden" } };
+      store.state.zoConfig = { oncall_enabled: false, features: { oncall: "hidden" } };
       const next = vi.fn();
-      find(useEnterpriseRoutes(), "workflows").beforeEnter({ query: {} }, {}, next);
+      find(useEnterpriseRoutes(), "onCallTeams").beforeEnter({ query: {} }, {}, next);
       expect(next).toHaveBeenCalledWith("/");
     });
 
@@ -1000,7 +997,7 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = undefined;
 
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19); // Always registered now (oncall/incidents/workflows locked, not absent, in OSS)
+      expect(routes.length).toBe(18); // Always registered now (oncall/incidents locked, not absent, in OSS)
     });
 
     // Test 63: Should handle config with null values
@@ -1010,7 +1007,7 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = null;
 
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19); // Always registered now (oncall/incidents/workflows locked, not absent, in OSS)
+      expect(routes.length).toBe(18); // Always registered now (oncall/incidents locked, not absent, in OSS)
     });
 
     // Test 64: Should handle config with non-string values
@@ -1020,7 +1017,7 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = false;
 
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19); // Always registered now (oncall/incidents/workflows locked, not absent, in OSS)
+      expect(routes.length).toBe(18); // Always registered now (oncall/incidents locked, not absent, in OSS)
     });
 
     // Test 65: Should handle config with empty string values
@@ -1030,7 +1027,7 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = "";
 
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19); // Always registered now (oncall/incidents/workflows locked, not absent, in OSS)
+      expect(routes.length).toBe(18); // Always registered now (oncall/incidents locked, not absent, in OSS)
     });
 
     // Test 66: Should handle mixed string cases
@@ -1040,7 +1037,7 @@ describe("useEnterpriseRoutes.ts", () => {
       config.default.isEnterprise = "TRUE";
 
       const routes = useEnterpriseRoutes();
-      expect(routes.length).toBe(19); // Always registered now (oncall/incidents/workflows locked, not absent, in OSS)
+      expect(routes.length).toBe(18); // Always registered now (oncall/incidents locked, not absent, in OSS)
     });
 
     // Test 67: Should maintain iam route as first element

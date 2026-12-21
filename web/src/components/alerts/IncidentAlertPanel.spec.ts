@@ -443,7 +443,6 @@ describe("IncidentAlertPanel", () => {
     [{}, "Notifies k8s-alerts"],
     [{ destinations: ["a", "b", "c"] }, "Notifies a, +2"],
     [{ destinations: [], oncall_team: "team-1" }, "Notifies an on-call team"],
-    [{ destinations: [], workflows: ["w1", "w2"] }, "Notifies 2 workflows"],
     [{ destinations: [] }, "Notifies no one"],
   ])("names the first thing it notifies and counts the rest: %o", async (over, shown) => {
     getDetail.mockResolvedValue({ data: { ...definition, ...over } });

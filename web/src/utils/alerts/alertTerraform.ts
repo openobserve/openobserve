@@ -215,7 +215,6 @@ function alertResource(
     ...attr("row_template_type", alert.row_template_type === "Json" ? quote("Json") : null),
     ...attr("tz_offset", numUnless(alert.tz_offset, 0)),
     ...attr("creates_incident", boolWhen(alert.creates_incident, true)),
-    ...attr("workflows", list(alert.workflows)),
     ...queryConditionBlock(alert.query_condition, INDENT, dropped),
     ...triggerConditionBlock(alert.trigger_condition, query),
   ];

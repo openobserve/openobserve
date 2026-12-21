@@ -48,7 +48,6 @@ export const NAV_ROUTES = {
   functionList: { tile: '/streams', group: 'data', child: 'functionList', path: '/pipeline/functions', title: 'Pipeline', indicator: 'function-list-page' },
   enrichmentTables: { tile: '/streams', group: 'data', child: 'enrichmentTables', path: '/pipeline/enrichment-tables', title: 'Pipeline', indicator: 'enrichment-tables-list-page' },
   ingestion: { tile: '/streams', group: 'data', child: 'ingestion', path: '/ingestion', title: 'Ingestion', indicator: 'ingestion-page' },
-  workflows: { tile: '/streams', group: 'data', child: 'workflows', path: '/workflows', title: 'Workflows', indicator: 'workflows-list-page', ent: true },
   fleet: { tile: '/streams', group: 'data', child: 'fleet', path: '/fleet', title: 'Fleet management', indicator: 'fleet-manager-page', ent: true },
   dashboards: { tile: '/dashboards', group: 'dashboards', child: 'dashboards', path: '/dashboards', title: 'Dashboards', indicator: 'dashboard-new' },
   reports: { tile: '/dashboards', group: 'dashboards', child: 'reports', path: '/reports', title: 'Reports', indicator: 'report-list-title' },

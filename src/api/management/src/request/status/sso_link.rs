@@ -978,7 +978,7 @@ async fn redeem_code(
             anyhow::bail!("the invite code needs its own sign-in");
         }
     }
-    redeem_claimed(request, revision, now, conf, user_agent(headers)).await
+    redeem_claimed(request, revision, now, conf, headers).await
 }
 
 /// Claims a matched code, which uses it up as an invite or a Slack connect ticket is, then applies
@@ -988,12 +988,12 @@ async fn redeem_claimed(
     revision: u64,
     now: i64,
     conf: &Config,
-    agent: &str,
+    headers: &HeaderMap,
 ) -> anyhow::Result<String> {
     if !db::sso_link::claim(request, revision, now).await? {
         anyhow::bail!("the code was redeemed concurrently");
     }
-    apply_link(request, now, conf, agent).await
+    apply_link(request, now, conf, headers).await
 }
 
 /// Applies a claimed code and answers where the browser goes next.
@@ -1001,8 +1001,9 @@ async fn apply_link(
     request: &LinkRequest,
     now: i64,
     conf: &Config,
-    agent: &str,
+    headers: &HeaderMap,
 ) -> anyhow::Result<String> {
+    let agent = user_agent(headers);
     match &request.purpose {
         LinkPurpose::Link {
             identity,
@@ -1035,7 +1036,7 @@ async fn apply_link(
             subject_kind,
         } => {
             bind_linked(request, identity, *subject_kind, now, agent).await?;
-            accept_invite(&request.email, invite_token).await?;
+            accept_invite(&request.email, invite_token, headers).await?;
             log::info!(
                 "[SSO] {} accepted the invite to {org_id} by the emailed code",
                 request.email
@@ -1239,12 +1240,22 @@ async fn ensure_sso_user(email: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(feature = "cloud")]
-async fn accept_invite(email: &str, invite_token: &str) -> anyhow::Result<()> {
-    openobserve_core::organization::accept_invitation(email, invite_token).await
+async fn accept_invite(email: &str, invite_token: &str, headers: &HeaderMap) -> anyhow::Result<()> {
+    use o2_enterprise::enterprise::support_session::{is_staff, session_facts};
+
+    // No validated caller here, so the exemption rests on this browser's own staff proof.
+    let exempt = session_facts(headers).await.is_some_and(|facts| {
+        is_staff(&facts) && facts.email.to_lowercase() == email.to_lowercase()
+    });
+    openobserve_core::organization::accept_invitation(email, invite_token, exempt).await
 }
 
 #[cfg(not(feature = "cloud"))]
-async fn accept_invite(_email: &str, _invite_token: &str) -> anyhow::Result<()> {
+async fn accept_invite(
+    _email: &str,
+    _invite_token: &str,
+    _headers: &HeaderMap,
+) -> anyhow::Result<()> {
     anyhow::bail!("invites exist only on Cloud")
 }
 
@@ -1312,7 +1323,7 @@ mod tests {
         let (verdict, matched) = check_code(&cookie, "482913", at).await?;
         assert_eq!(verdict, CodeVerdict::Matched);
         let (request, revision) = matched.unwrap();
-        redeem_claimed(&request, revision, at, &get_config(), "").await
+        redeem_claimed(&request, revision, at, &get_config(), &HeaderMap::new()).await
     }
 
     fn ask<'a>(
@@ -1802,7 +1813,7 @@ mod tests {
             let (verdict, matched) = check_code(&cookie, "482913", run).await.unwrap();
             assert_eq!(verdict, CodeVerdict::Matched, "{name}");
             let (request, revision) = matched.unwrap();
-            let redeemed = redeem_claimed(&request, revision, run, &conf, "").await;
+            let redeemed = redeem_claimed(&request, revision, run, &conf, &HeaderMap::new()).await;
             assert_eq!(redeemed.is_ok(), finished, "{name}: {redeemed:?}");
             let bound = db::sso_binding::load(&email).await.unwrap();
             let state = bound.find(&identity).map(|binding| binding.state);

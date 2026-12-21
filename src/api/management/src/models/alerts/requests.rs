@@ -883,6 +883,15 @@ mod tests {
     }
 
     #[test]
+    fn test_create_and_update_accept_a_retired_workflows_key() {
+        let body = serde_json::json!({ "name": "a", "workflows": ["x"] });
+        let create: CreateAlertRequestBody = serde_json::from_value(body.clone()).unwrap();
+        let update: UpdateAlertRequestBody = serde_json::from_value(body).unwrap();
+        assert_eq!(create.alert.name, "a");
+        assert_eq!(update.alert.name, "a");
+    }
+
+    #[test]
     fn test_update_alert_anomaly_fields_combines_when_both_set() {
         let req: UpdateAlertRequestBody = serde_json::from_value(serde_json::json!({
             "anomaly_config": {

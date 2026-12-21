@@ -67,16 +67,22 @@ export interface NotOnGraphIncident {
   reason: NotOnGraphReason;
 }
 
-export type InfraKind = "host" | "managed_db";
+export type InfraKind = "host" | "managed_db" | "pod" | "workload" | "k8s_node";
 
 export type InfraState = "failing" | "warning" | "ok" | "unknown";
 
-export type InfraEdgeKind = "runs_on" | "served_by";
+/** `flow` is undirected: UDP flows have no direction. */
+export type InfraEdgeKind = "runs_on" | "served_by" | "member" | "flow";
 
 export interface InfraNode {
   id: string;
   kind: InfraKind;
   label: string;
+  /** Pods, workloads and Kubernetes nodes carry a cluster; pods and workloads a namespace. */
+  cluster?: string;
+  namespace?: string;
+  /** Workloads: `deployment`, `statefulset`, `daemonset` or `job`. */
+  controller?: string;
   /** Managed databases: `aws_rds`, and `instance` or `cluster`. */
   provider?: string;
   role?: string;
@@ -85,6 +91,8 @@ export interface InfraNode {
   suspect: boolean;
   /** Machine strings such as `waiting:CrashLoopBackOff` or `host:inactive`. */
   reasons: string[];
+  /** Workloads: unhealthy or anchored pods the cap left out. */
+  more?: number;
 }
 
 export interface InfraEdge {

@@ -34,14 +34,14 @@ const forbidden = (data: Record<string, unknown>) => ({ response: { status: 403,
 
 describe("featureState", () => {
   it("treats a key the backend did not send as enabled", () => {
-    expect(featureState(undefined, "workflows")).toBe("enabled");
-    expect(featureState({}, "workflows")).toBe("enabled");
-    expect(featureState({ oncall: "locked" }, "workflows")).toBe("enabled");
+    expect(featureState(undefined, "synthetics")).toBe("enabled");
+    expect(featureState({}, "synthetics")).toBe("enabled");
+    expect(featureState({ oncall: "locked" }, "synthetics")).toBe("enabled");
   });
 
   it("returns each state the backend sent", () => {
-    const features = { workflows: "enabled", oncall: "locked", incidents: "hidden" } as const;
-    expect(featureState(features, "workflows")).toBe("enabled");
+    const features = { synthetics: "enabled", oncall: "locked", incidents: "hidden" } as const;
+    expect(featureState(features, "synthetics")).toBe("enabled");
     expect(featureState(features, "oncall")).toBe("locked");
     expect(featureState(features, "incidents")).toBe("hidden");
   });
@@ -104,14 +104,14 @@ describe("featureLockedPath", () => {
 
 describe("withLicenseFeature", () => {
   it("tags the route and every child, keeping the meta already there", () => {
-    const route = withLicenseFeature("workflows", {
-      path: "workflows",
-      meta: { titleKey: "menu.workflows" },
+    const route = withLicenseFeature("synthetics", {
+      path: "synthetics",
+      meta: { titleKey: "menu.synthetics" },
       children: [{ path: "add" }, { path: "runs", children: [{ path: "detail" }] }],
     });
-    expect(route.meta).toEqual({ titleKey: "menu.workflows", licenseFeature: "workflows" });
-    expect(route.children?.[0].meta).toEqual({ licenseFeature: "workflows" });
-    expect(route.children?.[1].children?.[0].meta).toEqual({ licenseFeature: "workflows" });
+    expect(route.meta).toEqual({ titleKey: "menu.synthetics", licenseFeature: "synthetics" });
+    expect(route.children?.[0].meta).toEqual({ licenseFeature: "synthetics" });
+    expect(route.children?.[1].children?.[0].meta).toEqual({ licenseFeature: "synthetics" });
   });
 
   it("adds no children to a leaf route", () => {
@@ -122,8 +122,8 @@ describe("withLicenseFeature", () => {
 describe("licenseDeniedFeatures", () => {
   it("returns the missing keys of a 403 with code 40001", () => {
     expect(
-      licenseDeniedFeatures(forbidden({ code: 40001, error_detail: "oncall, workflows" })),
-    ).toEqual(["oncall", "workflows"]);
+      licenseDeniedFeatures(forbidden({ code: 40001, error_detail: "oncall, synthetics" })),
+    ).toEqual(["oncall", "synthetics"]);
     expect(licenseDeniedFeatures(forbidden({ code: 40001, error_detail: "incidents" }))).toEqual([
       "incidents",
     ]);
@@ -269,7 +269,7 @@ describe("licenseKeyLosses", () => {
     features: {
       ai_assistant: { gate: true },
       oncall: { gate: true },
-      workflows: { gate: true },
+      synthetics: { gate: true },
       metering: { gate: true, plumbing: true },
       alerts: { gate: false },
     },
@@ -311,7 +311,7 @@ describe("licenseKeyLosses", () => {
   ])("treats %s as every gated key, plumbing excluded", (_name, features) => {
     const result = losses(key({ features }), key({ features: ["ai_assistant"] }));
 
-    expect(result?.lost).toEqual(["oncall", "workflows"]);
+    expect(result?.lost).toEqual(["oncall", "synthetics"]);
   });
 
   it("reads gates from the other key when one has no definition", () => {
@@ -319,7 +319,7 @@ describe("licenseKeyLosses", () => {
 
     expect(losses(current, key({ features: ["ai_assistant"] }))?.lost).toEqual([
       "oncall",
-      "workflows",
+      "synthetics",
     ]);
   });
 
@@ -363,13 +363,13 @@ describe("splitLicenseFeatures", () => {
   const preFlip = {
     features: {
       ai_assistant: { display_name: "AI Assistant", gate: true },
-      workflows: { display_name: "Workflows", gate: true },
+      synthetics: { display_name: "Synthetics", gate: true },
       rbac: { display_name: "Role-Based Access Control", gate: true },
       logs: { display_name: "Logs" },
       sso: { display_name: "Single Sign-On", plumbing: true },
     },
   };
-  const paidOn = { ai_assistant: "enabled", workflows: "locked", logs: "enabled" } as const;
+  const paidOn = { ai_assistant: "enabled", synthetics: "locked", logs: "enabled" } as const;
 
   it("moves an enabled, unlisted gated key out of missing and paid into its own group", () => {
     const split = splitLicenseFeatures(
@@ -379,7 +379,7 @@ describe("splitLicenseFeatures", () => {
 
     expect(split).toMatchObject({
       unlocked: ["ai_assistant"],
-      missing: ["workflows"],
+      missing: ["synthetics"],
       free: ["logs", "sso"],
       freeNotIncluded: ["rbac"],
       paid: 2,
@@ -387,10 +387,10 @@ describe("splitLicenseFeatures", () => {
   });
 
   it.each([
-    ["locked", { ...paidOn, rbac: "locked" }, ["rbac", "workflows"], ["logs", "sso"]],
-    ["hidden", { ...paidOn, rbac: "hidden" }, ["rbac", "workflows"], ["logs", "sso"]],
-    ["absent", paidOn, ["rbac", "workflows"], ["logs", "sso"]],
-    ["an empty states map", {}, ["rbac", "workflows"], ["logs", "sso"]],
+    ["locked", { ...paidOn, rbac: "locked" }, ["rbac", "synthetics"], ["logs", "sso"]],
+    ["hidden", { ...paidOn, rbac: "hidden" }, ["rbac", "synthetics"], ["logs", "sso"]],
+    ["absent", paidOn, ["rbac", "synthetics"], ["logs", "sso"]],
+    ["an empty states map", {}, ["rbac", "synthetics"], ["logs", "sso"]],
   ] as const)("keeps today's split for %s", (_name, states, missing, free) => {
     const split = splitLicenseFeatures(
       { features: ["ai_assistant"], feature_definition: preFlip },
@@ -402,12 +402,12 @@ describe("splitLicenseFeatures", () => {
 
   describe("while the license has not been evaluated", () => {
     const downgraded = { features: ["ai_assistant"], feature_definition: preFlip };
-    const oldKeyStates = { ...paidOn, workflows: "enabled", rbac: "enabled" } as const;
+    const oldKeyStates = { ...paidOn, synthetics: "enabled", rbac: "enabled" } as const;
 
     it("keeps enabled, unlisted gated keys under missing and paid at evaluated_at 0", () => {
       expect(splitLicenseFeatures(downgraded, oldKeyStates, 0)).toMatchObject({
         unlocked: ["ai_assistant"],
-        missing: ["rbac", "workflows"],
+        missing: ["rbac", "synthetics"],
         freeNotIncluded: [],
         paid: 3,
       });
@@ -419,7 +419,7 @@ describe("splitLicenseFeatures", () => {
     ])("trusts the config for %s", (_name, evaluatedAt) => {
       expect(splitLicenseFeatures(downgraded, oldKeyStates, evaluatedAt)).toMatchObject({
         missing: [],
-        freeNotIncluded: ["rbac", "workflows"],
+        freeNotIncluded: ["rbac", "synthetics"],
         paid: 1,
       });
     });
@@ -432,7 +432,7 @@ describe("splitLicenseFeatures", () => {
     );
 
     expect(split).toMatchObject({
-      unlocked: ["ai_assistant", "rbac", "workflows"],
+      unlocked: ["ai_assistant", "rbac", "synthetics"],
       missing: [],
       freeNotIncluded: [],
       paid: 3,
@@ -451,12 +451,12 @@ describe("splitLicenseFeatures", () => {
 
   it("has nothing to move without a definition", () => {
     const split = splitLicenseFeatures(
-      { features: ["workflows"] },
-      { workflows: "enabled", rbac: "locked", logs: "enabled" },
+      { features: ["synthetics"] },
+      { synthetics: "enabled", rbac: "locked", logs: "enabled" },
     );
 
     expect(split).toMatchObject({
-      unlocked: ["workflows"],
+      unlocked: ["synthetics"],
       missing: ["rbac"],
       free: ["logs"],
       freeNotIncluded: [],

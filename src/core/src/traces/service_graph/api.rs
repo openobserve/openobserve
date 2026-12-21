@@ -33,9 +33,12 @@ use infra::table::alert_incident_links;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::alerts::{
     incident_links::view::{Listed, visible},
-    incident_map::stages::{
-        Asked, Context, GraphRead, apply_past_services, build, build_live, empty_graph, finish,
-        graph_with_neighbourhood, place_on, settle_without_graph,
+    incident_map::{
+        layer::AroundFacts,
+        stages::{
+            Asked, Context, GraphRead, apply_past_services, build, build_live, empty_graph, finish,
+            graph_with_neighbourhood, place_on, settle_without_graph,
+        },
     },
 };
 use serde::Deserialize;
@@ -599,8 +602,14 @@ async fn incident_response(
     let org_id = viewer.org;
     let may_get = incident_get(org_id, viewer.user_id).await;
     let subject = query.subject.as_deref();
-    let anchored =
-        incidents::read_live(viewer, (&listed, subject, may_get), (streams, window)).await;
+    let reads = incidents::Reads::of(viewer).await;
+    let anchored = incidents::read_live(
+        viewer,
+        (&listed, subject, may_get),
+        (streams, window),
+        &reads,
+    )
+    .await;
     let asked = Asked {
         subject: query.subject.clone(),
         around: query.around_services().unwrap_or_default(),
@@ -608,8 +617,12 @@ async fn incident_response(
     };
     let mut ctx = Context::new((listed, anchored), asked, may_get);
     apply_past_services(&mut ctx, (window.1, now));
-    let (data, settled) = if ctx.nothing_to_read() {
-        (empty_graph(), settle_without_graph(&ctx))
+    let (data, settled, around) = if ctx.nothing_to_read() {
+        (
+            empty_graph(),
+            settle_without_graph(&ctx),
+            AroundFacts::default(),
+        )
     } else {
         let fetched = super::v4::read::fetch_topology(org_id, filter, window.0, window.1).await;
         let Fetched {
@@ -633,14 +646,27 @@ async fn incident_response(
             None => None,
         };
         let (graph, meta, settled) = built.into_parts();
-        (graph_with_neighbourhood(graph, meta, quiet), settled)
+        let data = graph_with_neighbourhood(graph, meta, quiet);
+        let drawn = (&ctx, &settled, &data);
+        let around = incidents::read_drawn(
+            viewer,
+            drawn,
+            (streams, window),
+            (NEIGHBOURHOOD_MAX_SERVICES, &reads),
+        )
+        .await;
+        (data, settled, around)
     };
-    let placed = place_on(&ctx, &data, settled);
+    let placed = place_on(&ctx, &data, settled, &around);
     let stored = match alert_incident_links::among(org_id, &placed.incident_ids()).await {
         Ok(stored) => stored,
         Err(e) => return read_failed(org_id, e.into()),
     };
-    MetaHttpResponse::json(finish(&ctx, data, (placed, visible(&stored, readable))))
+    MetaHttpResponse::json(finish(
+        &ctx,
+        data,
+        (placed, visible(&stored, readable, may_get)),
+    ))
 }
 
 #[cfg(feature = "enterprise")]

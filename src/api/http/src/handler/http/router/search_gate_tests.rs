@@ -238,13 +238,12 @@ const UNGATED_SIBLINGS: &[(&str, &str)] = &[
 ];
 
 /// Pages an over-limit customer needs to understand and fix their state; none may be gated.
-const OPERATIONAL_READS: [&str; 24] = [
+const OPERATIONAL_READS: [&str; 23] = [
     "/v2/{org_id}/alerts/history",
     "/v2/{org_id}/alerts/history/summary",
     "/v2/{org_id}/reports/history",
     "/{org_id}/pipelines/history",
     "/{org_id}/fleet/audit",
-    "/{org_id}/workflows/{id}/history",
     "/v2/{org_id}/alert_calibration/digests",
     "/v2/{org_id}/alert_calibration/digests/alerts",
     "/v2/{org_id}/alert_calibration/digests/records",
@@ -302,7 +301,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
-    ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
     ("api/search/src/profiles/mod.rs", "run_profiles_sql", Caller::InHandler),
     ("api/search/src/promql/mod.rs", "search", Caller::InHandler),
@@ -333,6 +331,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("core/src/alerts/auto_investigate_decisions.rs", "query", Caller::Exempt("the org's own auto-investigate decision log from the meta org; its route stays open")),
     ("core/src/alerts/dry_run.rs", "count_series", Caller::Helper("alert dry run; its evaluate route is in the gated group")),
     ("core/src/alerts/incident_links/reads.rs", "run_sql", Caller::Routed("traces::get_current_topology")),
+    ("core/src/alerts/incident_links/reads.rs", "run_sql_on_querier", Caller::Background("incident linker pass")),
     ("core/src/alerts/mod.rs", "evaluate_scheduled", Caller::Background("alert evaluation")),
     ("core/src/alerts/mod.rs", "run_alert_count_query", Caller::Background("alert evaluation")),
     ("core/src/alerts/notifications/chart/mod.rs", "fetch_anomaly_rows", Caller::Background("notification charts")),

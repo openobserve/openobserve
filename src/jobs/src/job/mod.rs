@@ -757,7 +757,7 @@ pub async fn init() -> Result<(), anyhow::Error> {
     tokio::task::spawn(db::organization::org_settings_watch());
 
     // Domain management (allow-list + blocklist) is enforced in the auth path —
-    // `validate_credentials`, `validate_credentials_ext`, `token_validator` and `process_token`
+    // `validate_credentials`, `token_validator` and `process_token`
     // — which runs on ALL node roles, including single-role routers. Initialize and watch its
     // cache BEFORE the router early-return below so a router keeps the blocklist fresh;
     // otherwise its cache would go stale and a newly-blocked user could keep
@@ -786,10 +786,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // Every node that checks a holder can start a clock, so each one can send its notice.
     #[cfg(feature = "enterprise")]
     status_page_mail::register();
-
-    // Routers serve the hook routes, so the hook node tasks start before the router return.
-    #[cfg(feature = "enterprise")]
-    openobserve_core::workflows::http_trigger::spawn_node_tasks();
 
     // Routers profile themselves too; without an ingester role they need ZO_SELF_PROFILES_URL.
     #[cfg(feature = "cpu-profiling")]
@@ -1751,11 +1747,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
         tokio::task::spawn(db::keys::watch::watch());
         tokio::task::spawn(org_storage::run());
         tokio::task::spawn(openobserve_org_storage::watch::watch());
-        tokio::task::spawn(openobserve_core::workflows::runtime::clean());
-        tokio::task::spawn(db::workflows::watch());
-        if LOCAL_NODE.is_scheduler() {
-            tokio::task::spawn(openobserve_core::workflows::runtime::watch_workflow_triggers());
-        }
     }
 
     #[cfg(feature = "enterprise")]

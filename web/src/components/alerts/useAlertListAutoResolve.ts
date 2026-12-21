@@ -13,12 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { computed, reactive, ref } from "vue";
-import { useAutoResolveAccess } from "@/composables/useAutoResolveAccess";
+import { reactive, ref } from "vue";
 import type { AutoResolveSaved } from "@/services/autoresolve";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
-import { savedByAlert } from "@/utils/autoresolve/alertAutoResolve";
 import { andList } from "@/utils/autoresolve/autoresolveText";
+import { useAutoResolveSavedList } from "@/components/alerts/useAutoResolveSavedList";
 
 /** What the alert list's AutoResolve mounts read of one of its rows. */
 export interface AlertListAutoResolveRow {
@@ -49,8 +48,7 @@ export function useAlertListAutoResolve(
   lockedReason: { readonly value: I18nText },
 ) {
   const { t } = useI18nTyped();
-  const { shown, saved: list } = useAutoResolveAccess();
-  const byAlert = computed(() => savedByAlert(shown.value ? (list.data.value ?? []) : NONE));
+  const saved = useAutoResolveSavedList();
 
   const unsupported = (row: AlertListAutoResolveRow) =>
     !!row.is_real_time || row.alert_type === "Composite";
@@ -58,12 +56,11 @@ export function useAlertListAutoResolve(
   const drawer = ref<AlertListAutoResolveDrawer | null>(null);
 
   const namesOf = (alertId: string | undefined) =>
-    (alertId ? (byAlert.value.get(alertId) ?? NONE) : NONE).map((saved) => saved.name);
+    (alertId ? saved.savedFor(alertId) : NONE).map((one) => one.name);
 
   return reactive({
-    shown,
+    ...saved,
     drawer,
-    savedFor: (alertId: string) => byAlert.value.get(alertId) ?? NONE,
     /** The props of `AlertListAutoResolveAction` for a row. */
     action: (row: AlertListAutoResolveRow) => ({
       name: row.name,

@@ -126,7 +126,7 @@ pub enum StartOutcome {
     CoolingDown,
 }
 
-/// Commit the run and Begin event atomically; dispatch workflows only after commit.
+/// Commit the run and Begin event atomically.
 pub async fn start_run(req: StartRun) -> anyhow::Result<StartOutcome> {
     start_run_after(req, None, false).await
 }
@@ -170,8 +170,7 @@ async fn start_run_after(
         } => (RunSubjectType::Alert, alert_id, incident_id),
     };
     // Only an incident subject has a timeline.
-    let notify_incident = incident_subject(&subject_type, &subject_id);
-    let begin_event = notify_incident
+    let begin_event = incident_subject(&subject_type, &subject_id)
         .as_ref()
         .map(|_| IncidentEvent::ai_analysis_begin());
 
@@ -214,7 +213,7 @@ async fn start_run_after(
         first_run,
     };
 
-    match runs_table::start_run(new, guards, begin_event.clone(), guidance_row).await? {
+    match runs_table::start_run(new, guards, begin_event, guidance_row).await? {
         StartResult::Started {
             run_id,
             replaced_stale,
@@ -233,9 +232,6 @@ async fn start_run_after(
             if let Some(stale_run_id) = replaced_run_id {
                 super::rca_steering::close_unread(&org_id, &stale_run_id, RunState::Failed).await;
             }
-            if let (Some(incident_id), Some(event)) = (notify_incident, begin_event) {
-                fire_workflows(&org_id, &incident_id, event).await;
-            }
             Ok(StartOutcome::Started { run_id })
         }
         StartResult::InFlight => Ok(StartOutcome::InFlight),
@@ -243,7 +239,7 @@ async fn start_run_after(
     }
 }
 
-/// Return false on a lost state guard; dispatch non-cancel workflows after commit.
+/// Return false on a lost state guard.
 pub async fn update_run(org_id: &str, run_id: &str, patch: RunUpdate) -> anyhow::Result<bool> {
     let ends = patch.state.is_some_and(|state| state.is_terminal());
     let incident_id = if patch.event.is_some() {
@@ -502,26 +498,11 @@ async fn write_run(
     {
         *details = redact_details(details);
     }
-    // A cancel starts no workflow.
-    let notify = patch
-        .event
-        .as_ref()
-        .filter(|event| {
-            !matches!(
-                event.event_type,
-                IncidentEventType::AIAnalysisCancelled { .. }
-            )
-        })
-        .cloned();
-
     patch.now_us = now_micros();
 
     if !runs_table::update_run(org_id, run_id, patch).await? {
         log::info!("[RCA_RUNS] run {run_id} not updated: its state no longer allows this write");
         return Ok(false);
-    }
-    if let (Some(incident_id), Some(event)) = (incident_id, notify) {
-        fire_workflows(org_id, incident_id, event).await;
     }
     Ok(true)
 }
@@ -558,14 +539,6 @@ fn incident_subject(subject_type: &RunSubjectType, subject_id: &str) -> Option<S
 /// Redact credentials and internal authorities before truncating details.
 fn redact_details(text: &str) -> String {
     redact_rca_details(text, &get_o2_config().ai.agent_url)
-}
-
-/// Fire the `IncidentEvent` workflows of an event that has committed.
-async fn fire_workflows(org_id: &str, incident_id: &str, event: IncidentEvent) {
-    if let Err(e) = crate::incidents::send_incident_event_trigger(org_id, incident_id, event).await
-    {
-        log::error!("[RCA_RUNS] could not fire workflows for {org_id}/{incident_id}: {e}");
-    }
 }
 
 fn minutes_to_us(minutes: u64) -> i64 {

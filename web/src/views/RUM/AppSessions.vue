@@ -338,8 +338,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="flex min-w-0 items-center gap-2">
                     <div class="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
                       <OUserCell
-                        :value="row.user_email || unknownUserLabel"
+                        :value="row.userLabel"
                         class="truncate font-medium"
+                        data-test="rum-app-sessions-user-label"
                       />
                       <div class="text-text-secondary flex items-center gap-1.5 text-xs">
                         <span
@@ -519,21 +520,31 @@ import useSessionHeatmap from "@/composables/rum/useSessionHeatmap";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import useRum from "@/composables/rum/useRum";
+import {
+  resolveRumSessionUserLabel,
+  rumSessionUserIdentitySelect,
+  type RumSessionUserIdentity,
+} from "@/utils/rum/sessionUserIdentity";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import analytics from "@/services/product_analytics";
 
-interface Session {
-  timestamp: string;
-  type: string;
+interface Session extends RumSessionUserIdentity {
+  session_id: string;
+  zo_sql_timestamp: number;
   time_spent: number;
-  error_count: string;
+  error_count?: number;
   frustration_count?: number;
   events?: number;
+  start_time?: number;
   end_time?: number;
-  initial_view_name: string;
-  id: string;
+  rum_start_time?: number;
+  rum_end_time?: number;
+  source?: string;
+  os?: string;
+  device_family?: string;
+  has_replay: boolean;
 }
 
 type HealthSegment = "all" | "errors" | "frustrated" | "clean";
@@ -732,6 +743,8 @@ const userDataSet = new Set([
   "source",
   "api",
   "usr_email",
+  "usr_name",
+  "usr_id",
   "session_id",
   "view_id",
   "view_url",
@@ -739,12 +752,6 @@ const userDataSet = new Set([
 ]);
 
 const { columnVisibility, setColumnVisibility } = useExternalColumnToggle("rum-sessions-list");
-
-// Resolved once, then used for BOTH the rendered cell and the `session`
-// accessorFn. The accessor value is the table's global-filter search corpus
-// (OTable has no custom globalFilterFn), so display and corpus have to stay
-// the same string or users would search for what they see and match nothing.
-const unknownUserLabel = t("rum.unknown");
 
 const tableColumns = [
   {
@@ -758,7 +765,7 @@ const tableColumns = [
   {
     id: "session",
     header: t("rum.userSession"),
-    accessorFn: (row: any) => row["user_email"] || unknownUserLabel,
+    accessorKey: "userLabel",
     sortable: true,
     hideable: true,
     meta: { align: "left", autoWidth: true },
@@ -967,6 +974,8 @@ const getStreamFields = () => {
         const priorityFields = [
           "application_id",
           "usr_email",
+          "usr_name",
+          "usr_id",
           "env",
           "view_url",
           "resource_url",
@@ -975,6 +984,7 @@ const getStreamFields = () => {
         const priorityFieldsMap = new Map(priorityFields.map((field, index) => [field, index]));
 
         streamFields.value = [];
+        schemaMapping.value = {};
         definedSchemaFields.value = stream.settings?.defined_schema_fields ?? null;
 
         stream.schema.forEach((field: any) => {
@@ -1054,6 +1064,7 @@ const getSessions = () => {
   const loadController = new AbortController();
   inFlightLoad = loadController;
   const signal = loadController.signal;
+  const org = store.state.selectedOrganization.identifier;
 
   sessionState.data.sessions = {};
   sqlErrorRanges.value = [];
@@ -1094,9 +1105,7 @@ const getSessions = () => {
   if (schemaMapping.value["geo_info_country_iso_code"]) {
     geoFields += "min(geo_info_country_iso_code) as country_iso_code,";
   }
-  if (schemaMapping.value["usr_email"]) {
-    geoFields += "max(usr_email) as user_email,";
-  }
+  const identityFields = rumSessionUserIdentitySelect(schemaMapping.value).join(", ");
 
   // Build frustration count field with null check
   let frustrationCountField = "0 AS frustration_count";
@@ -1144,6 +1153,7 @@ const getSessions = () => {
       SUM(CASE WHEN type!='null' THEN 1 ELSE 0 END) AS events,
       ${geoFields}
       ${userAgentFields}
+      ${identityFields},
       ${hasReplayField},
       session_id
     FROM "_rumdata"
@@ -1159,7 +1169,7 @@ const getSessions = () => {
   const pageQuerySettled = searchService
     .search(
       {
-        org_identifier: store.state.selectedOrganization.identifier,
+        org_identifier: org,
         query: req,
         page_type: "logs",
         signal,
@@ -1196,7 +1206,10 @@ const getSessions = () => {
           error_count: hit.error_count,
           frustration_count: hit.frustration_count || 0,
           events: hit.events || 0,
+          identity_org: org,
           user_email: hit.user_email,
+          user_name: hit.user_name,
+          user_id: hit.user_id,
           country: hit.country,
           city: hit.city,
           country_iso_code: hit.country_iso_code?.toLowerCase(),
@@ -1598,8 +1611,9 @@ const classifySource = (source?: string): string => {
 const isMobilePlatform = (source?: string): boolean => isMobileReplaySource(source);
 
 const enrichedRows = computed(() =>
-  rows.value.map((row: any) => ({
+  rows.value.map((row) => ({
     ...row,
+    userLabel: resolveRumSessionUserLabel(row) ?? t("rum.unknown"),
     is_bounce: (row.events ?? 0) <= 1 || (row.time_spent ?? 0) < BOUNCE_MAX_MS,
     is_active: isSessionLive(row.end_time ?? row.rum_end_time, Date.now()),
     device_type: classifyDevice(row.device_family, row.os),
@@ -1747,7 +1761,7 @@ const openInsightInErrorTracking = (insight: SessionInsight) => {
 };
 
 const tableRows = computed(() =>
-  enrichedRows.value.filter((row: any) => {
+  enrichedRows.value.filter((row) => {
     if (healthSegment.value === "errors" && !((row.error_count || 0) > 0)) return false;
     if (healthSegment.value === "frustrated" && !((row.frustration_count || 0) > 0)) return false;
     if (
@@ -1892,7 +1906,9 @@ const sessionEndUs = (row: any): number | undefined => {
 
 const handleCellClick = (payload: any) => {
   if (payload.columnName !== "action_play") return;
-  sessionState.data.selectedSession = sessionState.data.sessions[payload.row.session_id];
+  sessionState.data.selectedSession = {
+    ...sessionState.data.sessions[payload.row.session_id],
+  };
   const start = sessionStartUs(payload.row);
   const end = sessionEndUs(payload.row);
   router.push({

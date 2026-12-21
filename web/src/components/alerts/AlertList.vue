@@ -3394,9 +3394,6 @@ export default defineComponent({
         timeout: 0,
       });
       try {
-        // Cached for the editor-open path only. The read-modify-write in
-        // WorkflowLinkAlertsDialog deliberately still goes straight to the
-        // service — a stale alert there would overwrite someone else's edit.
         const org = store.state.selectedOrganization.identifier;
         const data = await fetchAlertRead(queryClient, org, alertDetailQuery(org, id, folderId));
         dismiss();

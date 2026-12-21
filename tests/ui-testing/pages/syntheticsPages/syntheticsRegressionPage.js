@@ -646,7 +646,7 @@ export class SyntheticsRegressionPage {
     const popover = this.page.locator(this.locators.destinationsPopover);
     await card.locator(this.locators.destinationsTrigger).click();
     await popover.waitFor({ state: 'visible', timeout: 10000 });
-    await popover.locator(`${this.locators.destinationsOption}[data-test-value="dest:${name}"]`).click();
+    await popover.locator(`${this.locators.destinationsOption}[data-test-value="${name}"]`).click();
     await this.page.keyboard.press('Escape');
     await popover.waitFor({ state: 'hidden', timeout: 10000 });
     await expect(card.locator(this.locators.destinationsTrigger)).toHaveAttribute('data-test-selected-value', '');
