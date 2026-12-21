@@ -364,8 +364,7 @@ export default class DashboardactionPage {
   async applyDashboardBtn() {
     // Enterprise swaps Apply for Cancel on the same button while a query runs, and Auto Run can start one just before the click.
     await expect(async () => {
-      await this.page.locator('[data-test="dashboard-cancel"]').waitFor({ state: "hidden", timeout: 60000 });
-      await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
+      await this.waitForApplyIdle();
       try {
         await this.applyDashboard.click({ trial: true, timeout: 5000 });
       } catch {
@@ -385,6 +384,12 @@ export default class DashboardactionPage {
       );
       expect(clicked, "Apply turned into Cancel before the click").toBe(true);
     }).toPass({ timeout: 90000, intervals: [250, 500, 1000] });
+  }
+
+  async waitForApplyIdle() {
+    await this.page.locator('[data-test="dashboard-cancel"]').waitFor({ state: "hidden", timeout: 60000 });
+    await this.applyDashboard.waitFor({ state: "visible", timeout: 15000 });
+    await expect(this.applyDashboard).toBeEnabled({ timeout: 60000 });
   }
 
   // Wait for the apply button to be visible
@@ -417,6 +422,8 @@ export default class DashboardactionPage {
 
   // The apply button stays enabled for ~100ms after the click, so waitForChartToRender alone can pass before the query starts and the table later resets to empty.
   async applyAndWaitForPromQLQuery(isTarget = () => true) {
+    // A query still running would use up the listener's time before the click.
+    await this.waitForApplyIdle();
     const promqlResponse = this.page.waitForResponse(
       (res) => res.url().includes("/prometheus/api/v1/query_range") && isTarget(new URL(res.url())),
       { timeout: 30000 }
@@ -434,6 +441,8 @@ export default class DashboardactionPage {
   // Apply, then wait for its _search_stream query: Apply stays enabled briefly after the click,
   // so waitForChartToRender alone can pass before the query even starts.
   async applyAndWaitForSqlQuery() {
+    // A query still running would use up the listener's time before the click.
+    await this.waitForApplyIdle();
     const searchRequest = this.page
       .waitForRequest((req) => new URL(req.url()).pathname.endsWith("/_search_stream"), { timeout: 5000 })
       .catch(() => null);
