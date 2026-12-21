@@ -113,14 +113,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </div>
           </template>
-          <OText
-            v-else
-            variant="meta"
-            as="p"
-            data-test="telemetry-advisor-merge-values-not-counted"
-          >
-            {{ t("telemetryAdvisor.merge.valuesNotCounted") }}
-          </OText>
           <OText variant="meta" as="p">{{ periodLine }}</OText>
         </template>
         <OText v-else variant="body" as="p">{{ t("telemetryAdvisor.merge.notCounted") }}</OText>
@@ -307,11 +299,11 @@ const periodRange = (start: number, end: number) =>
 const periodLine = computed(() => {
   const e = estimate.value;
   if (!e) return raw("");
-  const files = e.coverage.indexed_files;
+  const minutes = Math.round((e.period_end - e.period_start) / 60_000_000);
   return t(
     "telemetryAdvisor.merge.period",
-    { range: raw(periodRange(e.period_start / 1000, e.period_end / 1000)), files },
-    files,
+    { minutes, range: raw(periodRange(e.period_start / 1000, e.period_end / 1000)) },
+    minutes,
   );
 });
 
@@ -412,14 +404,8 @@ const impactLines = computed(() => {
 
 const gapText = (gap: CoverageGap): I18nText => {
   switch (gap.kind) {
-    case "no_indexed_hour":
-      return t("telemetryAdvisor.merge.gap.noIndexedHour");
-    case "files_without_index":
-      return t(
-        "telemetryAdvisor.merge.gap.filesWithoutIndex",
-        { files: gap.files, rows: raw(formatCount(gap.rows)) },
-        gap.files,
-      );
+    case "no_recent_data":
+      return t("telemetryAdvisor.merge.gap.noRecentData", { minutes: gap.minutes }, gap.minutes);
     case "estimate_stopped":
       return t("telemetryAdvisor.merge.gap.estimateStopped", { reason: raw(gap.reason) });
     case "history_days":

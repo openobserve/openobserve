@@ -21,10 +21,12 @@ use config::meta::telemetry_advisor::{LabelImpact, LabelRefs, ObjectRef, PROTECT
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{read::ReadError, series::SeriesEstimate};
+use super::read::ReadError;
 
 /// The metric type the first stage can aggregate: a cumulative counter.
 pub const AGGREGATABLE_TYPE: &str = "counter";
+/// Series are counted over this recent window, so the cost follows minutes of rows, not an hour.
+pub const ESTIMATE_MINUTES: i64 = 10;
 
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
 #[serde(default)]
@@ -41,7 +43,7 @@ pub struct LabelMergeView {
     pub window_days: i32,
     /// Days of the window whose query history was read for labels; `searches` covers only these.
     pub history_days: u32,
-    /// Absent when no file of the last 24 hours has an index.
+    /// Absent when the metric had no samples in the window or the count failed.
     pub estimate: Option<SeriesEstimate>,
     pub searches: SearchImpact,
     pub objects: Vec<AffectedObject>,
@@ -63,6 +65,23 @@ pub struct SearchImpact {
     pub keeping_all_labels: u64,
 }
 
+/// Approximate distinct series of the recent window, before and after the merge.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct SeriesEstimate {
+    pub period_start: i64,
+    pub period_end: i64,
+    pub before: u64,
+    pub after: u64,
+    /// Approximate distinct values of each identity label, in name order.
+    pub label_values: Vec<LabelValues>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LabelValues {
+    pub label: String,
+    pub values: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct AffectedObject {
     pub object_kind: String,
@@ -76,12 +95,9 @@ pub struct AffectedObject {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CoverageGap {
-    /// No file of the last 24 hours has a `.midx` sidecar, so series were not counted.
-    NoIndexedHour,
-    /// Files of the counted hour without a sidecar; their series are not counted.
-    FilesWithoutIndex {
-        files: u64,
-        rows: u64,
+    /// The metric had no samples in the recent window, so series were not counted.
+    NoRecentData {
+        minutes: i64,
     },
     EstimateStopped {
         reason: String,
@@ -204,7 +220,7 @@ pub async fn label_merge(
         .map_or(window_days, |days| {
             i32::try_from(days).unwrap_or(i32::MAX).min(window_days)
         });
-    let estimate = super::series::estimate_series(org, stream, identity, merged, now).await;
+    let estimate = estimate_series(org, stream, &identity, &merged, now).await;
     let estimate_error = estimate.as_ref().err().map(|e| e.to_string());
     view.estimate = estimate.ok().flatten();
     let facts = GapFacts {
@@ -302,16 +318,10 @@ pub fn object_impact(
 /// The gaps of one analysis; this stage always lacks the attribute mapping and label lookups.
 pub fn coverage_gaps(view: &LabelMergeView, facts: &GapFacts) -> Vec<CoverageGap> {
     let mut gaps = Vec::new();
-    match &view.estimate {
-        None if facts.estimate_error.is_none() => gaps.push(CoverageGap::NoIndexedHour),
-        None => {}
-        Some(estimate) if estimate.coverage.other_files > 0 => {
-            gaps.push(CoverageGap::FilesWithoutIndex {
-                files: estimate.coverage.other_files,
-                rows: estimate.coverage.other_rows,
-            })
-        }
-        Some(_) => {}
+    if view.estimate.is_none() && facts.estimate_error.is_none() {
+        gaps.push(CoverageGap::NoRecentData {
+            minutes: ESTIMATE_MINUTES,
+        });
     }
     if let Some(reason) = &facts.estimate_error {
         gaps.push(CoverageGap::EstimateStopped {
@@ -364,6 +374,58 @@ pub fn coverage_gaps(view: &LabelMergeView, facts: &GapFacts) -> Vec<CoverageGap
 }
 
 /// Each day's latest label rows of one metric, and how many days were read for labels.
+/// One scan: distinct series hashes, distinct tuples of the labels that stay, and each label's
+/// values.
+pub fn estimate_sql(stream: &str, labels: &[String], merged: &BTreeSet<String>) -> String {
+    // An absent label equals an empty one, as in PromQL; chr(31) cannot occur in a label value.
+    let kept: Vec<String> = labels
+        .iter()
+        .filter(|label| !merged.contains(*label))
+        .map(|label| format!("coalesce({}, '')", quoted(label)))
+        .collect();
+    let after = if kept.is_empty() {
+        "''".to_string()
+    } else {
+        format!("concat({})", kept.join(", chr(31), "))
+    };
+    let mut columns = vec![
+        format!(
+            "approx_distinct({}) AS series_before",
+            quoted(config::meta::promql::HASH_LABEL)
+        ),
+        format!("approx_distinct({after}) AS series_after"),
+    ];
+    for (at, label) in labels.iter().enumerate() {
+        columns.push(format!("approx_distinct({}) AS values_{at}", quoted(label)));
+    }
+    format!("SELECT {} FROM {}", columns.join(", "), quoted(stream))
+}
+
+/// The estimate in the row `estimate_sql` returns; absent when the window had no samples.
+pub fn read_estimate(
+    row: &Value,
+    labels: &[String],
+    period_start: i64,
+    period_end: i64,
+) -> Option<SeriesEstimate> {
+    let count = |name: &str| row.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let before = count("series_before");
+    (before > 0).then(|| SeriesEstimate {
+        period_start,
+        period_end,
+        before,
+        after: count("series_after"),
+        label_values: labels
+            .iter()
+            .enumerate()
+            .map(|(at, label)| LabelValues {
+                label: label.clone(),
+                values: count(&format!("values_{at}")),
+            })
+            .collect(),
+    })
+}
+
 #[cfg(feature = "enterprise")]
 async fn label_day_rows(
     org: &str,
@@ -450,12 +512,32 @@ async fn searches_not_read(org: &str, since: i64, now: i64) -> Result<u64, ReadE
         .unwrap_or(0))
 }
 
+/// Counts the metric's series of the last `ESTIMATE_MINUTES` with one approximate scan.
+#[cfg(feature = "enterprise")]
+async fn estimate_series(
+    org: &str,
+    stream: &str,
+    labels: &[String],
+    merged: &BTreeSet<String>,
+    now: i64,
+) -> anyhow::Result<Option<SeriesEstimate>> {
+    let start = now - ESTIMATE_MINUTES * 60_000_000;
+    let sql = estimate_sql(stream, labels, merged);
+    let rows = super::read_metric_rows(org, stream, sql, start, now).await?;
+    Ok(rows
+        .first()
+        .and_then(|row| read_estimate(row, labels, start, now)))
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::telemetry_advisor::LabelUse;
 
     use super::*;
-    use crate::telemetry_advisor::series::PeriodCoverage;
 
     fn names(list: &[&str]) -> BTreeSet<String> {
         list.iter().map(|name| name.to_string()).collect()
@@ -592,7 +674,6 @@ mod tests {
                 period_end: 1,
                 before: 4,
                 after: 2,
-                coverage: PeriodCoverage::default(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -625,7 +706,9 @@ mod tests {
         };
         let gaps = coverage_gaps(&gauge, &partial);
         for gap in [
-            CoverageGap::NoIndexedHour,
+            CoverageGap::NoRecentData {
+                minutes: ESTIMATE_MINUTES,
+            },
             CoverageGap::HistoryDays {
                 days: 3,
                 expected_days: 30,
@@ -639,5 +722,63 @@ mod tests {
         ] {
             assert!(gaps.contains(&gap), "{gap:?}");
         }
+    }
+
+    fn labels(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn the_series_before_merging_are_the_distinct_series_hashes() {
+        let sql = estimate_sql(
+            "http_requests_total",
+            &labels(&["pod", "service"]),
+            &names(&["pod"]),
+        );
+        assert!(sql.starts_with(r#"SELECT approx_distinct("__hash__") AS series_before, "#));
+        assert!(sql.ends_with(r#" FROM "http_requests_total""#));
+    }
+
+    #[test]
+    fn the_series_after_merging_join_the_labels_that_stay_with_absent_as_empty() {
+        let all = labels(&["namespace", "pod", "pod_uid", "service"]);
+        let sql = estimate_sql("m", &all, &names(&["pod", "pod_uid"]));
+        assert!(sql.contains(
+            r#"approx_distinct(concat(coalesce("namespace", ''), chr(31), coalesce("service", ''))) AS series_after"#
+        ));
+        assert!(sql.contains(r#"approx_distinct("pod_uid") AS values_2"#));
+    }
+
+    #[test]
+    fn merging_every_label_leaves_one_tuple_and_quotes_are_escaped() {
+        let sql = estimate_sql(r#"a"b"#, &labels(&[r#"x"y"#]), &names(&[r#"x"y"#]));
+        assert!(sql.contains("approx_distinct('') AS series_after"));
+        assert!(sql.contains(r#"approx_distinct("x""y") AS values_0"#));
+        assert!(sql.ends_with(r#"FROM "a""b""#));
+    }
+
+    #[test]
+    fn a_window_without_samples_has_no_estimate_and_counts_map_back_to_labels() {
+        let all = labels(&["pod", "service"]);
+        let empty = serde_json::json!({"series_before": 0, "series_after": 0});
+        assert_eq!(read_estimate(&empty, &all, 1, 2), None);
+        let row = serde_json::json!({
+            "series_before": 66, "series_after": 33, "values_0": 66, "values_1": 33
+        });
+        let estimate = read_estimate(&row, &all, 1, 2).unwrap();
+        assert_eq!((estimate.before, estimate.after), (66, 33));
+        assert_eq!(
+            estimate.label_values,
+            [
+                LabelValues {
+                    label: "pod".into(),
+                    values: 66
+                },
+                LabelValues {
+                    label: "service".into(),
+                    values: 33
+                },
+            ]
+        );
     }
 }

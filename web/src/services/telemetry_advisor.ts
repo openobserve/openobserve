@@ -258,13 +258,7 @@ export interface SeriesEstimate {
   period_end: number;
   before: number;
   after: number;
-  label_values: LabelValues[] | null;
-  coverage: {
-    indexed_files: number;
-    indexed_rows: number;
-    other_files: number;
-    other_rows: number;
-  };
+  label_values: LabelValues[];
 }
 
 export interface LabelValues {
@@ -273,8 +267,7 @@ export interface LabelValues {
 }
 
 export type CoverageGap =
-  | { kind: "no_indexed_hour" }
-  | { kind: "files_without_index"; files: number; rows: number }
+  | { kind: "no_recent_data"; minutes: number }
   | { kind: "estimate_stopped"; reason: string }
   | { kind: "history_days"; days: number; expected_days: number }
   | { kind: "unparsed_searches"; searches: number }

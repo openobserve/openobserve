@@ -316,12 +316,6 @@ impl AdvisorPort for CoreAdvisorPort {
     }
 }
 
-/// Takes sample memory without waiting, so a holder that asks for more never waits on another.
-pub(super) fn try_hold_sample(bytes: usize) -> Option<OwnedSemaphorePermit> {
-    let permits = u32::try_from(bytes.max(1)).ok()?;
-    SAMPLE_MEMORY.0.clone().try_acquire_many_owned(permits).ok()
-}
-
 /// Bytes of sampled rows this node holds now, for the memory budget's gauge.
 pub fn sample_bytes_held() -> usize {
     let (semaphore, quota) = &*SAMPLE_MEMORY;
