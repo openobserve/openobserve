@@ -254,7 +254,8 @@
       "oss-enterprise-url-hidden-16461.spec.js",
       "oss-enterprise-feature-hidden-16805.spec.js",
       "org-switcher-ent1898-long-name-keeps-id.spec.js",
-      "datetime-3782-relative-range-clamp-msg.spec.js"
+      "datetime-3782-relative-range-clamp-msg.spec.js",
+      "iam-4141-edit-role-unknown-name.spec.js"
     ],
     "disabled": []
   },

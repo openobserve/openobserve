@@ -118,7 +118,7 @@ vi.mock("@/services/iam", async (importOriginal) => {
     }),
     updateRole: vi.fn(async () => ({ data: { code: 200 } })),
     getGroups: vi.fn(async () => ({ data: [] })),
-    getRoles: vi.fn(async () => ({ data: [] })),
+    getRoles: vi.fn(async () => ({ data: ["Admin"] })),
   });
 });
 

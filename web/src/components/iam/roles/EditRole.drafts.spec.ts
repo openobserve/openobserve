@@ -54,6 +54,7 @@ vi.mock("@/services/iam", async (importOriginal) => {
         },
       ],
     })),
+    getRoles: vi.fn(async () => ({ data: ["Admin"] })),
     getAllRolePermissions: vi.fn(async () => ({ data: [] })),
     getRoleUsers: vi.fn(async () => ({ data: ["u1@x.io"] })),
     updateRole: vi.fn(async () => ({ data: { code: 200 } })),

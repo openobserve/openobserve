@@ -52,6 +52,10 @@ export class RolesPage {
         this.unsavedCount = page.locator('[data-test="edit-role-unsaved-count"]');
         this.permissionsSection = page.locator('[data-test="edit-role-permissions-section"]');
         this.usersSection = page.locator('[data-test="edit-role-users-section"]');
+        this.notFound = page.locator('[data-test="edit-role-not-found"]');
+        this.notFoundBack = page.locator(
+            '[data-test="edit-role-not-found"] [data-test="o2-empty-state-action-primary"]',
+        );
 
         // ---------- view switch ----------
         this.permissionsCount = page.locator('[data-test="edit-role-permissions-count"]');
@@ -374,6 +378,15 @@ export class RolesPage {
     }
 
     // ================= navigation =================
+
+    async gotoEditRoleUrl(name) {
+        const base = (process.env.ZO_BASE_URL || "").replace(/\/$/, "");
+        const orgId = process.env.ORGNAME || "default";
+        await this.page.goto(
+            `${base}/web/iam/roles/edit/${encodeURIComponent(name)}?org_identifier=${orgId}`,
+            { waitUntil: "domcontentloaded" },
+        );
+    }
 
     async gotoRoles() {
         // Navigate to the list URL rather than clicking IAM -> Roles.

@@ -21,8 +21,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :back="{ label: t('iam.roles'), onClick: cancelPermissionsUpdate }"
     bleed
   >
+    <OContent v-if="roleNotFound" y>
+      <OEmptyState
+        size="hero"
+        illustration="no-results"
+        :title="t('iam.editRole.notFoundTitle')"
+        :description="t('iam.editRole.notFoundDescription', { role: raw(editingRole) })"
+        :action-label="t('iam.editRole.backToRoles')"
+        data-test="edit-role-not-found"
+        @action="cancelPermissionsUpdate"
+      />
+    </OContent>
+
     <!-- TODO OK : Add button to delete role in toolbar -->
-    <div data-test="edit-role-title" class="shrink-0">
+    <div v-if="!roleNotFound" data-test="edit-role-title" class="shrink-0">
       <div class="bg-card-glass-bg flex flex-col py-2">
         <AppTabs
           data-test="edit-role-tabs"
@@ -34,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <div class="flex min-h-0 flex-1">
+    <div v-if="!roleNotFound" class="flex min-h-0 flex-1">
       <ModuleRail
         v-show="activeTab === 'permissions' && permissionsUiType === 'table'"
         v-model="activeModule"
@@ -302,7 +314,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { updateRoleMutation } from "@/services/iam.queries";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useMutation } from "@tanstack/vue-query";
-import { resourcesQuery } from "@/services/iam.queries";
+import { resourcesQuery, rolesQuery } from "@/services/iam.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import {
   computed,
@@ -318,6 +330,8 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import type { Resource, Entity, Permission } from "@/ts/interfaces";
 import { useStore } from "vuex";
@@ -432,6 +446,8 @@ const resourceMapper: Ref<{ [key: string]: Resource }> = ref({});
 const removedPermissions = grants.removed;
 
 const isFetchingInitialRoles = ref(false);
+
+const roleNotFound = ref(false);
 
 const heavyResourceEntities: Ref<{ [key: string]: Entity[] }> = ref({});
 const permissionsJsonValue = ref("");
@@ -615,12 +631,26 @@ const updateActiveTab = (tab: string) => {
   activeTab.value = tab;
 };
 
+// Only a list that omits the role proves it missing; a failed lookup answers "exists" and the PUT's 404 is the backstop.
+const roleExists = (org: string): Promise<boolean> =>
+  queryClient
+    .fetchQuery({ ...rolesQuery(org), staleTime: 0 })
+    .then((roles) => !Array.isArray(roles) || roles.includes(editingRole.value))
+    .catch(() => true);
+
 const getRoleDetails = () => {
   isFetchingInitialRoles.value = true;
+  const lookup = roleExists(store.state.selectedOrganization.identifier);
 
   queryClient
     .fetchQuery(resourcesQuery(store.state.selectedOrganization.identifier))
     .then(async (res: any) => {
+      if (!(await lookup)) {
+        roleNotFound.value = true;
+        isFetchingInitialRoles.value = false;
+        return;
+      }
+
       permissionsState.resources = res
         .sort((a: any, b: any) => a.order - b.order)
         .filter((resource: any) => resource.visible);
