@@ -37,6 +37,7 @@ use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use crate::{
     QueryTracker,
+    admission::QueryGauge,
     cluster::SearchResult,
     datafusion::{
         context::{SearchContextBuilder, register_table},
@@ -49,7 +50,6 @@ use crate::{
     searcher::abort_signal,
     sql::Sql,
     utils::ScanStatsVisitor,
-    work_group::QueryGauge,
 };
 
 #[async_recursion]
