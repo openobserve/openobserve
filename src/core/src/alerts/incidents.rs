@@ -4133,8 +4133,8 @@ fn is_worked_case(incident: &infra::table::entity::alert_incidents::Model) -> bo
             .is_some_and(|a| !a.trim().is_empty())
 }
 
-/// The anchor keys of the rows after the first, which correlation does not read; none for a
-/// security detection, whose rows already split into cases.
+/// The anchor keys of the rows beyond the first row's own device, which correlation does not
+/// read; none for a security detection.
 fn other_rows_labels(
     alert: &Alert,
     notify_rows: &[Map<String, Value>],
@@ -4149,7 +4149,6 @@ fn other_rows_labels(
     );
     let rows = notify_rows
         .iter()
-        .skip(1)
         .map(|row| config::meta::alerts::incidents::firing_labels(&alert.query_condition, row));
     o2_enterprise::enterprise::alerts::incident_map::row_labels_json(rows, &fields)
 }
@@ -17640,7 +17639,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_evaluation_records_a_ninth_device_and_fifty_one_ports_are_one_set() {
+    fn a_later_evaluation_records_a_ninth_device_and_ports_of_the_first_device_store_none() {
         let later = [device_row("c1", "eth1"), device_row("c9", "eth1")];
         let sets = stored_sets(other_rows_labels(&promql_alert(), &later, &[], false));
         assert_eq!(sets.len(), 1);
@@ -17648,8 +17647,7 @@ mod tests {
         let ports: Vec<_> = (0..52)
             .map(|n| device_row("c1", &format!("eth{n}")))
             .collect();
-        let sets = stored_sets(other_rows_labels(&promql_alert(), &ports, &[], false));
-        assert_eq!(sets.len(), 1);
+        assert_eq!(other_rows_labels(&promql_alert(), &ports, &[], false), None);
     }
 
     #[test]

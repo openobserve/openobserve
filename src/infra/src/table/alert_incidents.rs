@@ -2115,11 +2115,14 @@ pub async fn firing_labels_with<C: ConnectionTrait>(
     let mut by_latest: Vec<String> = Vec::new();
     // First one set of every incident, so none is starved, the subject's first.
     for chunk in incident_ids.chunks(FIRING_LABELS_IDS_CHUNK) {
-        let in_window = (FiringQuery::InWindow(start, end), Rank::First);
         let (kept, cut) = read_sets(
             conn,
             (chunk, subject),
-            (in_window.0, in_window.1, allowance - taken),
+            (
+                FiringQuery::InWindow(start, end),
+                Rank::First,
+                allowance - taken,
+            ),
             &mut found,
         )
         .await?;
@@ -2139,11 +2142,10 @@ pub async fn firing_labels_with<C: ConnectionTrait>(
             found.unread.extend(missing);
             continue;
         }
-        let latest = (FiringQuery::Latest(end), Rank::First);
         let (kept, cut) = read_sets(
             conn,
             (&missing, subject),
-            (latest.0, latest.1, allowance - taken),
+            (FiringQuery::Latest(end), Rank::First, allowance - taken),
             &mut found,
         )
         .await?;
