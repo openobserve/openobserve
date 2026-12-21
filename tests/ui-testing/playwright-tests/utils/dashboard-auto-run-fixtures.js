@@ -135,7 +135,8 @@ async function readHomePin() {
 async function pinAutoQuery(page, enabled, extra = {}) {
   await page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
+    // One dropped proxy socket would fail the whole test; maxRetries resends on ECONNRESET only.
+    const response = await route.fetch({ maxRetries: 3 });
     const body = await response.json().catch(() => ({}));
     await route.fulfill({ response, json: { ...body, auto_query_enabled: enabled, ...extra } });
   });

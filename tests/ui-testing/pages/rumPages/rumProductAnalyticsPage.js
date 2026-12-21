@@ -107,6 +107,7 @@ export class RumProductAnalyticsPage {
         this.eventSaveBtn = page.locator('[data-test="rum-analytics-event-editor-save-btn"]');
         this.addToDashboardDialog = page.locator('[data-test="add-to-dashboard-dialog"]');
         this.addToDashboardNotice = page.locator('[data-test="add-to-dashboard-notice"]');
+        this.addToDashboardTabTrigger = page.locator('[data-test="dashboard-dropdown-tab-selection-trigger"]');
 
         this.sessionViewerContext = page.locator('[data-test="session-viewer-analytics-context"]');
         this.sessionViewerEventsOnly = page.locator('[data-test="session-viewer-events-only"]');

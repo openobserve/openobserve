@@ -120,6 +120,8 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       await expect
         .poll(() => pm.logsPage.logsUrlTimeParams(), { timeout: 30000 })
         .toEqual({ period: null, from: String(from), to: String(to) });
+      // Rows stream in newest-first partitions; Share turns on only once the whole run is in.
+      await pm.logsPage.expectShareLinkButtonEnabled();
       expect(await pm.logsPage.getResultHitsCount()).toBe(inWindow);
 
       await page.reload();
@@ -129,6 +131,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
         from: String(from),
         to: String(to),
       });
+      await pm.logsPage.expectShareLinkButtonEnabled();
       expect(await pm.logsPage.getResultHitsCount()).toBe(inWindow);
     },
   );

@@ -936,6 +936,8 @@ test.describe('RUM Product Analytics', () => {
       await expect(pa.addToDashboardDialog).toBeVisible();
       await expect(pa.addToDashboardNotice).toBeVisible();
       await pa.pickOption('dashboard-dropdown-dashboard-selection', { label: title, search: title });
+      // Add is enabled before the dashboard's tabs load, and a click then only answers "Please select a tab".
+      await expect(pa.addToDashboardTabTrigger).toHaveAttribute('data-test-selected-value', 'default', { timeout: 30000 });
       const panelTitles = pa.addToDashboardDialog.locator('[data-test="add-to-dashboard-panel-title"]');
       await expect(panelTitles).toHaveCount(1);
       await expect(panelTitles.first()).toContainText('Funnel:');

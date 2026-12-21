@@ -15311,9 +15311,11 @@ export class LogsPage {
 
     /** Serves the streams list with these data bounds for `stream`, since stream stats lag ingest by ZO_CALCULATE_STATS_INTERVAL. */
     async routeStreamDocTimeRange(stream, docTimeMinUs, docTimeMaxUs) {
-        await this.page.route(/\/api\/[^/]+\/streams(\?|$)/, async (route) => {
+        const isLogsStreamList = (url) => /\/api\/[^/]+\/streams$/.test(url.pathname) && url.searchParams.get('type') === 'logs';
+        await this.page.route(isLogsStreamList, async (route) => {
             if (route.request().method() !== 'GET') return route.continue();
-            const response = await route.fetch();
+            // One dropped proxy socket would fail the whole test; maxRetries resends on ECONNRESET only.
+            const response = await route.fetch({ maxRetries: 3 });
             const body = await response.json().catch(() => null);
             if (!body || !Array.isArray(body.list)) return route.fulfill({ response });
             for (const entry of body.list) {
