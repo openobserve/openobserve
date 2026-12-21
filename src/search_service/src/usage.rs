@@ -40,9 +40,10 @@ pub(crate) struct SearchUsage {
     started_at: i64,
     partitions: usize,
     result_cache_ratio: usize,
-    searched: usize,
+    /// Partitions that read files, whose cached ratios the row averages.
+    read_files: usize,
     cached_ratio: usize,
-    /// Each searched partition's cached ratio times the bytes it scanned.
+    /// Each such partition's cached ratio times the bytes it scanned.
     cached_ratio_by_size: u128,
 }
 
@@ -71,22 +72,29 @@ impl SearchUsage {
             started_at: now_micros(),
             partitions: 0,
             result_cache_ratio: 0,
-            searched: 0,
+            read_files: 0,
             cached_ratio: 0,
             cached_ratio_by_size: 0,
         }
     }
 
-    /// Counts a partition over `range` that the cluster searched, as the search returned it.
-    pub(crate) fn add_searched(&mut self, range: (i64, i64), res: &Response) {
-        self.add_cached(range, res);
-        self.searched += 1;
-        self.cached_ratio += res.cached_ratio;
-        self.cached_ratio_by_size += res.cached_ratio as u128 * res.scan_size as u128;
+    /// Counts a partition over `range`; a row cache hit carries no scan cost, so it adds only
+    /// its rows.
+    pub(crate) fn add(&mut self, (start, end): (i64, i64), res: &Response) {
+        self.partitions += 1;
+        self.result_cache_ratio += res.result_cache_ratio;
+        if res.scan_files > 0 {
+            self.read_files += 1;
+            self.cached_ratio += res.cached_ratio;
+            self.cached_ratio_by_size += res.cached_ratio as u128 * res.scan_size as u128;
+        }
 
         let Some(stats) = &mut self.stats else {
             return;
         };
+        stats.records += res.hits.len() as i64;
+        stats.min_ts = Some(stats.min_ts.map_or(start, |t| t.min(start)));
+        stats.max_ts = Some(stats.max_ts.map_or(end, |t| t.max(end)));
         stats.size += res.scan_size as f64;
         stats.scan_files = Some(stats.scan_files.unwrap_or(0) + res.scan_files as i64);
         stats.took_wait_in_queue =
@@ -96,20 +104,6 @@ impl SearchUsage {
             (a, b) => a.or(b),
         };
         stats.work_group = get_work_group(vec![stats.work_group.take(), res.work_group.clone()]);
-    }
-
-    /// Counts a partition over `range` that the row cache served; a searched one adds its scan
-    /// cost on top.
-    pub(crate) fn add_cached(&mut self, (start, end): (i64, i64), res: &Response) {
-        self.partitions += 1;
-        self.result_cache_ratio += res.result_cache_ratio;
-
-        let Some(stats) = &mut self.stats else {
-            return;
-        };
-        stats.records += res.hits.len() as i64;
-        stats.min_ts = Some(stats.min_ts.map_or(start, |t| t.min(start)));
-        stats.max_ts = Some(stats.max_ts.map_or(end, |t| t.max(end)));
     }
 
     /// The row and its timestamp, or None when the input does not report or no partition finished.
@@ -122,7 +116,7 @@ impl SearchUsage {
         stats.response_time = self.start.elapsed().as_secs_f64() * 1000.0;
         stats.result_cache_ratio = Some(self.result_cache_ratio / self.partitions);
         stats.scan_files = stats.scan_files.filter(|files| *files > 0);
-        if let Some(mean) = self.cached_ratio.checked_div(self.searched) {
+        if let Some(mean) = self.cached_ratio.checked_div(self.read_files) {
             let size = stats.size as u128;
             stats.cached_ratio = Some(match size {
                 0 => mean,
@@ -215,8 +209,10 @@ mod tests {
         res
     }
 
+    /// A row cache hit as `read_cells` returns it: rows and no scan cost.
     fn cached(rows: usize) -> Response {
-        let mut res = partition(rows, 0, 0, "short");
+        let mut res = Response::new(0, 10);
+        res.hits = (0..rows).map(|i| json!({ "i": i })).collect();
         res.result_cache_ratio = 100;
         res
     }
@@ -246,8 +242,8 @@ mod tests {
     #[test]
     fn a_search_writes_one_row_summed_over_its_partitions() {
         let mut usage = usage(Some("Zm4="));
-        usage.add_searched((300, 400), &partition(2, 300, 100, "short"));
-        usage.add_searched((200, 300), &partition(3, 100, 0, "long"));
+        usage.add((300, 400), &partition(2, 300, 100, "short"));
+        usage.add((200, 300), &partition(3, 100, 0, "long"));
 
         let cost = RequestStats {
             records: 5,
@@ -268,8 +264,8 @@ mod tests {
     #[test]
     fn a_cached_partition_adds_rows_but_no_scan_cost() {
         let mut usage = usage(Some("Zm4="));
-        usage.add_cached((100, 200), &cached(4));
-        usage.add_searched((200, 300), &partition(1, 500, 20, "short"));
+        usage.add((100, 200), &cached(4));
+        usage.add((200, 300), &partition(1, 500, 20, "short"));
 
         let cost = RequestStats {
             records: 5,
@@ -290,12 +286,13 @@ mod tests {
     #[test]
     fn a_search_served_only_by_the_cache_bills_no_scan() {
         let mut usage = usage(Some("Zm4="));
-        usage.add_cached((100, 400), &cached(3));
+        usage.add((100, 400), &cached(3));
 
         let cost = RequestStats {
             records: 3,
             min_ts: Some(100),
             max_ts: Some(400),
+            took_wait_in_queue: Some(0),
             result_cache_ratio: Some(100),
             ..Default::default()
         };
@@ -307,7 +304,7 @@ mod tests {
         let mut usage = usage(None);
         assert_eq!(row(&mut usage), None);
 
-        usage.add_searched((100, 400), &partition(1, 10, 0, "short"));
+        usage.add((100, 400), &partition(1, 10, 0, "short"));
         assert!(row(&mut usage).is_some());
         assert_eq!(row(&mut usage), None);
     }
@@ -315,7 +312,7 @@ mod tests {
     #[test]
     fn an_empty_function_is_no_function() {
         let mut usage = usage(Some(""));
-        usage.add_searched((100, 400), &partition(1, 10, 0, "short"));
+        usage.add((100, 400), &partition(1, 10, 0, "short"));
 
         assert_eq!(usage.take_row().expect("a usage row").0.function, None);
     }
@@ -326,7 +323,7 @@ mod tests {
             let req = request(search_type, None);
             let input = SearchInput::internal("trace", "org", StreamType::Logs, req);
             let mut usage = SearchUsage::new(&input);
-            usage.add_searched((100, 400), &partition(1, 10, 0, "short"));
+            usage.add((100, 400), &partition(1, 10, 0, "short"));
             usage.take_row().map(|(stats, _)| stats)
         };
 

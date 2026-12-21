@@ -102,7 +102,7 @@ impl<'a> PartitionedSearch<'a> {
 
         let window = (req.query.start_time, req.query.end_time);
         let mut res = self.search(trace_id, req, None).await?;
-        self.usage.add_searched(window, &res);
+        self.usage.add(window, &res);
         self.run_vrl(&mut res)?;
 
         self.send_chunk(res, window, true).await;
@@ -142,13 +142,10 @@ impl<'a> PartitionedSearch<'a> {
             };
 
             let source = self.plan.source(idx);
-            let (res, fetched) = self
+            let res = self
                 .fetch_partition(source, &part_trace_id, &part_req)
                 .await?;
-            match fetched {
-                Fetched::Searched => self.usage.add_searched((start_time, end_time), &res),
-                Fetched::CacheHit => self.usage.add_cached((start_time, end_time), &res),
-            }
+            self.usage.add((start_time, end_time), &res);
             merge_chunk(&mut pending, res, streaming_aggs);
 
             if self.plan.sends(idx) {
@@ -193,18 +190,17 @@ impl<'a> PartitionedSearch<'a> {
         source: PartitionSource,
         trace_id: &str,
         req: &Request,
-    ) -> Result<(Response, Fetched), infra::errors::Error> {
-        let searched = Fetched::Searched;
+    ) -> Result<Response, infra::errors::Error> {
         let key = match source {
             PartitionSource::Search(slice) => {
-                return Ok((self.search(trace_id, req, slice).await?, searched));
+                return self.search(trace_id, req, slice).await;
             }
             PartitionSource::CachedRows(key, cells) => {
                 let start = Instant::now();
                 if let Some(mut res) = key.read_cells(&cells, req.query.size).await {
                     res.set_took(start.elapsed().as_millis() as usize);
                     res.set_trace_id(trace_id.to_string());
-                    return Ok((res, Fetched::CacheHit));
+                    return Ok(res);
                 }
                 key
             }
@@ -218,7 +214,7 @@ impl<'a> PartitionedSearch<'a> {
         let mut res = self.search(trace_id, &cell_req, None).await?;
         key.write([req.query.start_time, req.query.end_time], &res);
         key.fit(&mut res, need);
-        Ok((res, searched))
+        Ok(res)
     }
 
     /// Searches one window of the request: the whole one, a partition, or a cache cell.
@@ -290,13 +286,6 @@ impl<'a> PartitionedSearch<'a> {
             .chunk(res, streaming_aggs.map(|run| run.state.id.as_str()), window)
             .await
     }
-}
-
-/// Where a partition's result came from, which decides what its usage counts.
-#[derive(Clone, Copy, Debug)]
-enum Fetched {
-    Searched,
-    CacheHit,
 }
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
