@@ -301,6 +301,11 @@ async fn auth_lookup(
     )
 )]
 pub async fn badge(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> Response {
+    #[derive(serde::Deserialize)]
+    struct Cur {
+        overall: String,
+    }
+
     if read_rate_limited(ip.map(|e| e.0)) {
         return too_many();
     }
@@ -309,10 +314,6 @@ pub async fn badge(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> R
         Cached::Unavailable => return unavailable(),
         _ => return not_found(),
     };
-    #[derive(serde::Deserialize)]
-    struct Cur {
-        overall: String,
-    }
     let overall = serde_json::from_str::<Cur>(&e.current)
         .map(|c| c.overall)
         .unwrap_or_else(|_| "unknown".into());
@@ -362,14 +363,6 @@ pub async fn badge(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> R
     )
 )]
 pub async fn feed(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> Response {
-    if read_rate_limited(ip.map(|e| e.0)) {
-        return too_many();
-    }
-    let e = match resolve(&Lookup::slug(slug)).await {
-        Cached::Public(e) => e,
-        Cached::Unavailable => return unavailable(),
-        _ => return not_found(),
-    };
     #[derive(serde::Deserialize)]
     struct Notice {
         title: String,
@@ -382,6 +375,15 @@ pub async fn feed(Path(slug): Path<String>, ip: Option<Extension<RealIp>>) -> Re
         #[serde(default)]
         notices: Vec<Notice>,
     }
+
+    if read_rate_limited(ip.map(|e| e.0)) {
+        return too_many();
+    }
+    let e = match resolve(&Lookup::slug(slug)).await {
+        Cached::Public(e) => e,
+        Cached::Unavailable => return unavailable(),
+        _ => return not_found(),
+    };
     let notices = serde_json::from_str::<Cur>(&e.current)
         .map(|c| c.notices)
         .unwrap_or_default();

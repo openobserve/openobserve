@@ -121,6 +121,8 @@ pub(crate) async fn read_samples_body(
     user_id: &str,
     q: &SamplesQuery,
 ) -> Result<Value, HttpResponse> {
+    const SAMPLES_CONCURRENCY: usize = 4;
+
     // An explicit `stream` is checked HERE, before range parsing and before any
     // read runs — same placement and same reasoning as `get_dbm_query_endpoints`
     // and `get_dbm_query_history`: the caller must not be able to run raw-span
@@ -185,7 +187,6 @@ pub(crate) async fn read_samples_body(
     // CONCURRENTLY (capped — the list can be every trace stream in the org),
     // `buffered` so the stream order — and with it `streams_scanned` — stays
     // deterministic.
-    const SAMPLES_CONCURRENCY: usize = 4;
     let org = org_id;
     let probes: Vec<(String, bool)> =
         futures::stream::iter(streams.into_iter().map(|stream| async move {
