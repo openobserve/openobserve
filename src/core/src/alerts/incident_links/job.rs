@@ -421,7 +421,6 @@ where
     (unresolved, std::mem::take(&mut anchored.facts.fabric))
 }
 
-/// The labels of the rows named by `ids`.
 fn labels_of<'a>(rows: &'a [IncidentSummary], ids: &[String]) -> Vec<IncidentLabels<'a>> {
     rows.iter()
         .filter(|r| ids.contains(&r.id))

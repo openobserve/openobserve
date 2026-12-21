@@ -27,7 +27,7 @@ use o2_enterprise::enterprise::alerts::incident_map::{
         Asks, FirstPart, ROWS_MAX, Reads, Seeds, assemble, parse_identity, parse_wiring, pieces,
         q_dark, q_down, q_identity, q_wiring_around, q_wiring_naming,
     },
-    reads::{FabricLookup, ReadScope, Reader},
+    reads::{Budget, FabricLookup, ReadScope, Reader},
 };
 use promql_service::search::CallerKind;
 
@@ -130,7 +130,7 @@ fn nothing_found(seeds: &Seeds, first: FirstPart) -> FabricRead {
 
 /// One instant read of the scope's reader; a warning or a spent budget fails it.
 pub(super) async fn run_instant(
-    scope: &ReadScope<'_>,
+    (scope, budget): (&ReadScope<'_>, &Budget),
     query: String,
     at: i64,
 ) -> Result<Vec<InstantValue>, String> {
@@ -139,13 +139,13 @@ pub(super) async fn run_instant(
     let fetched = bounded(secs, read).await?;
     complete("fabric read", &fetched.warnings)?;
     let bytes = fetched.value.iter().map(|r| series_bytes(&r.labels)).sum();
-    take("fabric read", scope, bytes)?;
+    take("fabric read", budget, bytes)?;
     Ok(fetched.value)
 }
 
 /// One range read of the scope's reader.
 pub(super) async fn run_range(
-    scope: &ReadScope<'_>,
+    (scope, budget): (&ReadScope<'_>, &Budget),
     query: String,
     range: (i64, i64, i64),
 ) -> Result<Vec<RangeValue>, String> {
@@ -159,7 +159,7 @@ pub(super) async fn run_range(
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * sample)
         .sum();
-    take("fabric read", scope, bytes)?;
+    take("fabric read", budget, bytes)?;
     Ok(fetched.value)
 }
 
@@ -244,6 +244,14 @@ where
 /// A read's error, logged once with the read's name; the read is incomplete without it.
 fn dropped<T>(read: &str, result: Result<T, String>) -> Result<T, ()> {
     result.map_err(|e| log::warn!("[INCIDENT_MAP] fabric {read} read dropped: {e}"))
+}
+
+/// The linker's fabric reads have a budget of their own; a request's share the request's.
+pub(super) fn fabric_budget<'a>(scope: &ReadScope<'a>, own: &'a Budget) -> &'a Budget {
+    match scope.reader {
+        Reader::Linker => own,
+        Reader::Request => scope.budget,
+    }
 }
 
 fn caller_of(reader: Reader) -> CallerKind {
@@ -579,31 +587,44 @@ mod tests {
     #[tokio::test]
     async fn the_runner_charges_the_budget_and_fails_a_read_past_it() {
         let budget = Budget::default();
-        let streams: Vec<String> = Vec::new();
-        let scope = ReadScope {
-            org: "acme",
-            trace_streams: &streams,
-            windows: o2_enterprise::enterprise::alerts::incident_map::reads::Windows::of((0, HOUR)),
-            allowed: o2_enterprise::enterprise::alerts::incident_map::reads::Allowed {
-                traces: false,
-                host_metrics: false,
-                kubernetes: false,
-                flows: false,
-                fabric: true,
-            },
-            budget: &budget,
-            limiter: &tokio::sync::Semaphore::new(1),
-            rows: &Default::default(),
-            subject: None,
-            reader: Reader::Request,
-        };
-        assert!(take("fabric read", &scope, 1024).is_ok());
-        assert!(take("fabric read", &scope, usize::MAX).is_err());
-        assert!(scope.budget.is_spent());
+        assert!(take("fabric read", &budget, 1024).is_ok());
+        assert!(take("fabric read", &budget, usize::MAX).is_err());
+        assert!(budget.is_spent());
         assert!(complete("fabric read", &[]).is_ok());
         assert!(complete("fabric read", &["a querier did not answer".to_string()]).is_err());
         assert_eq!(caller_of(Reader::Request), CallerKind::Interactive);
         assert_eq!(caller_of(Reader::Linker), CallerKind::Background);
+    }
+
+    #[test]
+    fn the_linkers_fabric_reads_have_a_sixteen_megabyte_budget_of_their_own() {
+        const MB: usize = 1024 * 1024;
+        let streams: Vec<String> = Vec::new();
+        let (limiter, rows) = (tokio::sync::Semaphore::new(1), Default::default());
+        for (reader, together) in [(Reader::Linker, true), (Reader::Request, false)] {
+            let (shared, own) = (Budget::default(), Budget::default());
+            let scope = ReadScope {
+                org: "acme",
+                trace_streams: &streams,
+                windows: o2_enterprise::enterprise::alerts::incident_map::reads::Windows::of((
+                    0, HOUR,
+                )),
+                allowed: o2_enterprise::enterprise::alerts::incident_map::reads::Allowed {
+                    traces: false,
+                    host_metrics: false,
+                    kubernetes: false,
+                    flows: false,
+                    fabric: true,
+                },
+                budget: &shared,
+                limiter: &limiter,
+                rows: &rows,
+                subject: None,
+                reader,
+            };
+            assert!(scope.budget.take(10 * MB));
+            assert_eq!(take("fabric read", fabric_budget(&scope, &own), 10 * MB).is_ok(), together);
+        }
     }
 
     /// The two F2 expressions run against the PromQL engine over gNMI-shaped series.

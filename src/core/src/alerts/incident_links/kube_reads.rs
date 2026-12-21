@@ -350,7 +350,7 @@ async fn instant(scope: &ReadScope<'_>, query: &str) -> Result<Vec<InstantValue>
         .map_err(|e| format!("kubernetes read: {e}"))?;
     complete("kubernetes read", &fetched.warnings)?;
     let bytes = fetched.value.iter().map(|r| series_bytes(&r.labels)).sum();
-    take("kubernetes read", scope, bytes)?;
+    take("kubernetes read", scope.budget, bytes)?;
     Ok(fetched.value)
 }
 
@@ -369,7 +369,7 @@ async fn range(scope: &ReadScope<'_>, query: &str) -> Result<Vec<RangeValue>, St
         .iter()
         .map(|r| series_bytes(&r.labels) + r.samples.len() * std::mem::size_of::<i64>() * 2)
         .sum();
-    take("kubernetes read", scope, bytes)?;
+    take("kubernetes read", scope.budget, bytes)?;
     Ok(fetched.value)
 }
 
@@ -461,8 +461,8 @@ mod tests {
         assert!(complete("kubernetes read", &["node 3 failed".to_string()]).is_err());
         let (budget, limiter, rows) = (Budget::default(), Semaphore::new(1), Rows::default());
         let scope = scope_with(true, (&budget, &limiter, &rows));
-        assert!(take("kubernetes read", &scope, 1024).is_ok());
-        assert!(take("kubernetes read", &scope, usize::MAX).is_err());
+        assert!(take("kubernetes read", scope.budget, 1024).is_ok());
+        assert!(take("kubernetes read", scope.budget, usize::MAX).is_err());
         assert!(scope.budget.is_spent());
     }
 

@@ -41,10 +41,10 @@ use o2_enterprise::enterprise::alerts::{
         },
         pods::Pods,
         reads::{
-            AddressLists, Anchored, AroundReads, Columns, IncidentLabels, LIVE_SECS, Lookups,
-            Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts, around_hosts,
-            calls_of, charge, host_names_bytes, liveness_of, read_named, rows_room, run_stage,
-            settle_flows, stage_within_caps, within,
+            AddressLists, Anchored, AroundReads, Budget, Columns, IncidentLabels, LIVE_SECS,
+            Lookups, Query, READ_TIMEOUT_SECS, ReadScope, Reader, answers_of, around_facts,
+            around_hosts, calls_of, charge, host_names_bytes, liveness_of, read_named, rows_room,
+            run_stage, settle_flows, stage_within_caps, within,
         },
         stages::Drawn,
     },
@@ -54,7 +54,7 @@ use search_service::input::SearchInput;
 use serde_json::Value;
 
 use super::{
-    fabric_reads::{read_fabric_first, read_fabric_rest, run_instant, run_range},
+    fabric_reads::{fabric_budget, read_fabric_first, read_fabric_rest, run_instant, run_range},
     kube_reads::{read_flow_pairs, read_found, read_fresh, read_unhealthy},
 };
 use crate::traces::service_graph::v4::read::{M_HOST_LOAD, instant_fetched, q_host_reports};
@@ -150,8 +150,10 @@ where
     };
     let ((), unhealthy) = tokio::join!(firings, unhealthy);
     let mut lookups = Lookups::of(&found, incidents, scope);
-    let instant = |query: String, at: i64| run_instant(scope, query, at);
-    let range = |query: String, window: (i64, i64, i64)| run_range(scope, query, window);
+    let own_budget = Budget::default();
+    let budget = fabric_budget(scope, &own_budget);
+    let instant = |query: String, at: i64| run_instant((scope, budget), query, at);
+    let range = |query: String, window: (i64, i64, i64)| run_range((scope, budget), query, window);
     let fabric_first = async {
         match &lookups.fabric {
             Some(lookup) => Some(read_fabric_first(&instant, lookup).await),
@@ -426,8 +428,8 @@ pub(super) fn complete(read: &str, warnings: &[String]) -> Result<(), String> {
     }
 }
 
-pub(super) fn take(read: &str, scope: &ReadScope<'_>, bytes: usize) -> Result<(), String> {
-    match scope.budget.take(bytes) {
+pub(super) fn take(read: &str, budget: &Budget, bytes: usize) -> Result<(), String> {
+    match budget.take(bytes) {
         true => Ok(()),
         false => Err(format!("{read} past the read budget")),
     }
