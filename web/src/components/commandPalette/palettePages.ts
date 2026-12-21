@@ -239,7 +239,7 @@ export function palettePages(
     }
   }
   if (table && (flat || links.length)) {
-    if (flat) addFlatLandings(add, context, t);
+    if (flat) addFlatLandings(add, context, table.env, t);
     for (const draft of tableDrafts(table, links, flat, context, featureContext, router, org, t)) {
       const target = draft.aliasOf ? pages.get(draft.aliasOf) : undefined;
       if (target) target.keywords = [...(target.keywords ?? []), draft.leaf ?? draft.label];
@@ -263,11 +263,13 @@ const FLAT_PARENTS: Partial<Record<PageParentKey, IconName>> = {
 function addFlatLandings(
   add: (_draft: PageDraft) => void,
   context: NavGateContext,
+  env: PaletteEnv,
   t: TranslateFn,
 ) {
   for (const [key, icon] of Object.entries(FLAT_PARENTS) as [PageParentKey, IconName][]) {
     const parent: PageParent = PAGE_PARENTS[key];
     if (!parent.requires || context.hiddenMenus.has(parent.requires)) continue;
+    if (key === "iam" && !env.adminKnown) continue;
     const title = parentTitle(parent, t);
     add({ route: { name: parent.requires }, label: title, sections: [title], icon });
   }
@@ -350,6 +352,7 @@ function tableDrafts(
     if (parent.requires && context.hiddenMenus.has(parent.requires)) continue;
     if (parent.hiddenBy?.some((name) => context.hiddenMenus.has(name))) continue;
     const draft = tableDraft(spec, parent, link, {
+      flat,
       table,
       context,
       featureContext,
@@ -363,6 +366,7 @@ function tableDrafts(
 }
 
 interface DraftContext {
+  flat: boolean;
   table: PaletteTable;
   context: NavGateContext;
   featureContext: FeatureGateContext;
@@ -375,8 +379,10 @@ interface DraftContext {
 function rowAccess(
   spec: PageSpec,
   env: PaletteEnv,
+  flat: boolean,
 ): { access?: SectionAccess; metaOrg?: string } | null {
-  const visible = (target: PaletteEnv) => !(spec.parent === "iam" && !target.orgAdmin);
+  const visible = (target: PaletteEnv) =>
+    !(spec.parent === "iam" && !(flat ? target.adminKnown : target.orgAdmin));
   const own = spec.access?.(env);
   if (visible(env) && own?.visible !== false) return { access: own };
   const meta = env.meta;
@@ -404,7 +410,7 @@ function tableDraft(
   const [gated] = visibleNavChildren([probe], context, featureContext, (name) =>
     router.hasRoute(name),
   );
-  const shown = rowAccess(spec, table.env);
+  const shown = rowAccess(spec, table.env, ctx.flat);
   if (!gated || !shown) return null;
   const { access, metaOrg } = shown;
   const leaf = spec.literal ? raw(spec.literal) : t(spec.titleKey as I18nKey);

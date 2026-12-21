@@ -36,6 +36,8 @@ export interface PaletteEnv {
   homeAi: { visible: boolean; locked: boolean };
   /** False only when the selected org's role is known not to be admin. */
   orgAdmin: boolean;
+  /** True only when the role is known to be admin; the Security rail has no IAM link whose own gate would hide the rows. */
+  adminKnown: boolean;
   settings: (_key: SettingsSectionKey) => SectionAccess;
   iam: (_key: IamSectionKey) => SectionAccess;
   /** The same rules read from inside the meta org, set only for a member of it who is in another org. */
@@ -75,6 +77,7 @@ function buildEnv(
     zoConfig,
     homeAi,
     orgAdmin: admin.orgAdmin,
+    adminKnown: admin.isOrgAdmin,
     settings: (key) => settings[key],
     iam: (key) => iam[key],
   };

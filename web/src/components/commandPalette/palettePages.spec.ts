@@ -980,6 +980,7 @@ describe("Security mode", () => {
       links: security.map((name) => link(name)),
       names: [...allNames, ...security],
       zoConfig: { cipher_keys_enabled: true },
+      options: { adminKnown: true },
       ...over,
     });
 
@@ -1015,6 +1016,16 @@ describe("Security mode", () => {
     const oss = flatPages({ context: { isEnterprise: false } }).map((p) => p.id);
     expect(oss).not.toContain("roles:");
     expect(flatPages({ options: { orgAdmin: false } }).map((p) => p.id)).not.toContain("roles:");
+  });
+
+  it("lists no IAM row unless the role is known to be admin, as the rail has no link to hide it", () => {
+    for (const options of [{}, { adminKnown: false }, { orgAdmin: true, adminKnown: false }]) {
+      const ids = flatPages({ options }).map((p) => p.id);
+      expect(ids).not.toContain("iam:");
+      expect(ids).not.toContain("roles:");
+      expect(ids).not.toContain("quota:");
+    }
+    expect(flatPages().map((p) => p.id)).toContain("iam:");
   });
 
   it("names the shared pages like the observability rail does", () => {
