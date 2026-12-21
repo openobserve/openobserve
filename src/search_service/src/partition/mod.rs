@@ -84,12 +84,12 @@ impl PartitionPlan {
                 Partition {
                     range: part.range,
                     source,
-                    answers: true,
+                    sends: true,
                 }
             }
             Self::Aggregate(run) => {
                 let (range, _) = run.slices[idx];
-                Partition::searched(range, Some(run.slice(idx)), run.answers(idx))
+                Partition::searched(range, Some(run.slice(idx)), run.sends(idx))
             }
         }
     }
@@ -107,16 +107,16 @@ impl PartitionPlan {
 pub(crate) struct Partition {
     pub(crate) range: [i64; 2],
     pub(crate) source: PartitionSource,
-    /// Whether its result is sent; an unsent result's cost goes out with the next sent one.
-    pub(crate) answers: bool,
+    /// Whether its result is sent; a later answer merges an unsent slice's window instead.
+    pub(crate) sends: bool,
 }
 
 impl Partition {
-    fn searched(range: [i64; 2], slice: Option<StreamingAggsSlice>, answers: bool) -> Self {
+    fn searched(range: [i64; 2], slice: Option<StreamingAggsSlice>, sends: bool) -> Self {
         Self {
             range,
             source: PartitionSource::Search(slice),
-            answers,
+            sends,
         }
     }
 }

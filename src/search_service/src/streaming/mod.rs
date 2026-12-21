@@ -24,7 +24,7 @@ mod progress;
 mod resolve;
 pub mod sorting;
 
-use std::time::Instant;
+use std::{mem, time::Instant};
 
 use config::{
     cluster::LOCAL_NODE,
@@ -41,7 +41,7 @@ use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
-    collect::merge_chunk,
+    collect::merge_function_errors,
     emit::Emitter,
     page::Pagination,
     progress::TimeProgress,
@@ -71,6 +71,7 @@ struct PartitionedSearch<'a> {
     progress: TimeProgress,
     row_cap: Option<usize>,
     plan: PartitionPlan,
+    skipped: SkippedWarnings,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -88,6 +89,7 @@ impl<'a> PartitionedSearch<'a> {
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: resolved.row_cap,
             plan: PartitionPlan::Whole([input.req.query.start_time, input.req.query.end_time]),
+            skipped: SkippedWarnings::default(),
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -117,8 +119,6 @@ impl<'a> PartitionedSearch<'a> {
             self.plan.streaming_aggs().is_some(),
         );
 
-        // Results of partitions that sent nothing; their cost goes out with the next sent one.
-        let mut unsent: Option<Response> = None;
         for idx in 0..count {
             let part = self.plan.partition(idx);
             let (part_trace_id, part_req) = self.partition_request(idx, count, part.range);
@@ -126,14 +126,12 @@ impl<'a> PartitionedSearch<'a> {
                 .fetch_partition(part.source, &part_trace_id, &part_req)
                 .await?;
 
-            merge_chunk(&mut unsent, res, true);
-            if part.answers {
-                let res = unsent.take().unwrap_or_default();
-                let last = idx + 1 == count;
-                let req = (part_trace_id.as_str(), &part_req);
-                if !self.answer(res, req, cache_hit_at, last).await? {
-                    break;
-                }
+            let last = idx + 1 == count;
+            let req = (part_trace_id.as_str(), &part_req);
+            if !part.sends {
+                self.skip(res);
+            } else if !self.answer(res, req, cache_hit_at, last).await? {
+                break;
             }
 
             let [start_time, end_time] = part.range;
@@ -208,6 +206,7 @@ impl<'a> PartitionedSearch<'a> {
         cache_hit_at: Option<i64>,
         last: bool,
     ) -> Result<bool, infra::errors::Error> {
+        self.skipped.move_into(&mut res);
         self.cut_to_page(&mut res)?;
 
         if let Some(started_at) = cache_hit_at
@@ -219,6 +218,13 @@ impl<'a> PartitionedSearch<'a> {
 
         let window = (req.query.start_time, req.query.end_time);
         Ok(self.send_chunk(res, window, last).await)
+    }
+
+    /// Counts a partition that sends nothing for the summary log and keeps its warnings.
+    fn skip(&mut self, res: Response) {
+        self.scan_size += res.scan_size;
+        self.scan_records += res.scan_records;
+        self.skipped.keep(res);
     }
 
     fn page_is_full(&self) -> bool {
@@ -323,6 +329,27 @@ impl<'a> PartitionedSearch<'a> {
         self.emit
             .chunk(res, streaming_aggs.map(|run| run.state.id.as_str()), window)
             .await
+    }
+}
+
+/// Warnings of streaming aggs slices that sent nothing. Their windows reach the next answer, so
+/// their warnings do too; their cost stays with their own usage rows.
+#[derive(Default)]
+struct SkippedWarnings {
+    is_partial: bool,
+    function_error: Vec<String>,
+}
+
+impl SkippedWarnings {
+    fn keep(&mut self, res: Response) {
+        self.is_partial |= res.is_partial;
+        merge_function_errors(&mut self.function_error, res.function_error);
+    }
+
+    fn move_into(&mut self, res: &mut Response) {
+        let skipped = mem::take(self);
+        res.is_partial |= skipped.is_partial;
+        merge_function_errors(&mut res.function_error, skipped.function_error);
     }
 }
 

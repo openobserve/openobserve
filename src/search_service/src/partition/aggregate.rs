@@ -56,9 +56,11 @@ use crate::{
 pub(crate) struct StreamingAggsRun {
     pub(crate) state: Arc<StreamingAggsState>,
     pub(crate) slices: Vec<([i64; 2], SliceSource)>,
-    /// Per slice: it merges every earlier window and sends the answer so far. Each answer
-    /// re-reads all earlier windows, so a fold answers once and a stream at Fibonacci slices.
-    answers: Vec<bool>,
+    /// Per slice: it merges every earlier window into the answer so far. Each merge re-reads
+    /// all earlier windows, so a fold merges once and a stream at Fibonacci slices.
+    merges: Vec<bool>,
+    /// A fold keeps only the last chunk, so every slice sends its own.
+    folded: bool,
 }
 
 impl StreamingAggsRun {
@@ -68,19 +70,21 @@ impl StreamingAggsRun {
         folded: bool,
     ) -> Self {
         let count = slices.len();
-        let answers = (1..=count)
+        let merges = (1..=count)
             .map(|n| n == count || (!folded && is_fibonacci(n)))
             .collect();
         Self {
             state: Arc::new(state),
             slices,
-            answers,
+            merges,
+            folded,
         }
     }
 
-    /// Whether slice `idx` sends an answer; the other slices only write their own window.
-    pub(crate) fn answers(&self, idx: usize) -> bool {
-        self.answers[idx]
+    /// Whether slice `idx` sends its chunk; a stream sends only the merged answers, since each
+    /// chunk replaces the one before.
+    pub(crate) fn sends(&self, idx: usize) -> bool {
+        self.folded || self.merges[idx]
     }
 
     /// The streaming aggregation part of slice `idx`'s request. Call it in slice order: it
@@ -97,7 +101,7 @@ impl StreamingAggsRun {
             state: Arc::clone(&self.state),
             range: *range,
             source: source.clone(),
-            slice_only: !self.answers[idx],
+            slice_only: !self.merges[idx],
         }
     }
 }
@@ -355,17 +359,23 @@ mod tests {
         run.slice(1);
         assert_eq!(run.state.files(), ["a.arrow", "b.arrow"]);
 
-        let answering = |folded| {
+        let merging_and_sending = |folded| {
             let slices = vec![([0, 1], SliceSource::Run(WindowFile::QueryLocal)); 120];
             let run = StreamingAggsRun::new(state(), slices, folded);
-            (0..120)
-                .filter(|&idx| run.answers(idx))
-                .map(|idx| idx + 1)
-                .collect::<Vec<_>>()
+            let numbers = |keep: &dyn Fn(usize) -> bool| {
+                (0..120)
+                    .filter(|&idx| keep(idx))
+                    .map(|idx| idx + 1)
+                    .collect::<Vec<_>>()
+            };
+            (
+                numbers(&|idx| !run.slice(idx).slice_only),
+                numbers(&|idx| run.sends(idx)).len(),
+            )
         };
-        assert_eq!(answering(false), [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120]);
-        assert_eq!(answering(true), [120]);
-        assert!(!run.slice(0).slice_only);
+        let fibonacci = vec![1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 120];
+        assert_eq!(merging_and_sending(false), (fibonacci, 11));
+        assert_eq!(merging_and_sending(true), (vec![120], 120));
     }
 
     #[test]
