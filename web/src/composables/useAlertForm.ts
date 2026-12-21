@@ -2129,9 +2129,11 @@ export function useAlertForm(
       return;
     }
     if (err.response?.status !== HTTP_FORBIDDEN && !isAuthzOutageError(err)) {
+      const data = err.response?.data;
+      const serverText = data?.message || data?.error || (typeof data === "string" ? data : "");
       toast({
         variant: "error",
-        message: err.response?.data?.message || err.response?.data?.error || err.response?.data,
+        message: raw(serverText) || t("alerts.messages.saveFailedNoResponse"),
       });
     }
   };
