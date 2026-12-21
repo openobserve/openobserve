@@ -94,7 +94,7 @@ function mountComp(props: Record<string, any> = {}, timezone?: string) {
               </table>
             </div>
           `,
-          props: ["data", "columns", "rowKey", "rowClass", "pagination", "pageSize"],
+          props: ["data", "columns", "rowKey", "pagination", "pageSize"],
           emits: ["row-click", "pagination-change"],
           data: () => ({ page: 0 }),
         },
@@ -232,51 +232,22 @@ describe("IncidentAlertTriggersTable", () => {
     });
   });
 
-  describe("row identity and selection", () => {
-    it("keys rows by alert and firing, so one evaluation's firings stay distinct", () => {
-      wrapper = mountComp({
-        triggers: [makeAlert({ alert_id: "a" }), makeAlert({ alert_id: "b" })],
-      });
-      const vm = wrapper.vm as any;
-      const ids = vm.triggers.map(vm.rowId);
-      expect(new Set(ids).size).toBe(2);
-    });
-
-    it("highlights only the selected firing, not every firing of its alert", () => {
-      wrapper = mountComp({ selectedRowId: "alert-2:200" });
-      const rowClass = (wrapper.vm as any).selectedRowClass;
-      expect(rowClass(makeAlert({ alert_id: "alert-2", created_at: 200 }))).toContain(
-        "bg-table-row-selected-bg",
-      );
-      expect(rowClass(makeAlert({ alert_id: "alert-2", created_at: 100 }))).toBe("");
-      expect(rowClass(makeAlert({ alert_id: "alert-1", created_at: 200 }))).toBe("");
-    });
-  });
-
   describe("row click handling", () => {
-    it("emits row-click with the alert id and fire time on row click", async () => {
+    it("emits row-click with alert_name on row click", async () => {
       wrapper = mountComp({ triggers: makeAlerts(2) });
       const rows = wrapper.findAll("tbody tr");
       await rows[0].trigger("click");
       await flushPromises();
       expect(wrapper.emitted("row-click")).toBeTruthy();
-      expect(wrapper.emitted("row-click")?.[0]).toEqual([
-        "alert-1",
-        1700000000000000,
-        "alert-1:1700000000000000",
-      ]);
+      expect(wrapper.emitted("row-click")?.[0]).toEqual(["Alert 1"]);
     });
 
-    it("emits the alert id for the second row", async () => {
+    it("emits correct alert_name for second row", async () => {
       wrapper = mountComp({ triggers: makeAlerts(3) });
       const rows = wrapper.findAll("tbody tr");
       await rows[1].trigger("click");
       await flushPromises();
-      expect(wrapper.emitted("row-click")?.[0]).toEqual([
-        "alert-2",
-        1700000000000000,
-        "alert-2:1700000000000001",
-      ]);
+      expect(wrapper.emitted("row-click")?.[0]).toEqual(["Alert 2"]);
     });
 
     it("handles multiple row clicks and accumulates emissions", async () => {
@@ -286,8 +257,8 @@ describe("IncidentAlertTriggersTable", () => {
       await rows[2].trigger("click");
       await flushPromises();
       expect(wrapper.emitted("row-click")?.length).toBe(2);
-      expect(wrapper.emitted("row-click")?.[0]?.[0]).toBe("alert-1");
-      expect(wrapper.emitted("row-click")?.[1]?.[0]).toBe("alert-3");
+      expect(wrapper.emitted("row-click")?.[0]).toEqual(["Alert 1"]);
+      expect(wrapper.emitted("row-click")?.[1]).toEqual(["Alert 3"]);
     });
   });
 
@@ -400,16 +371,15 @@ describe("IncidentAlertTriggersTable", () => {
       expect(wrapper.findAll('[data-test="trigger-view-payload-btn"]').length).toBe(1);
     });
 
-    it("expands nested objects and arrays and keeps raw JSON behind Show raw", async () => {
-      const payload = { status: "firing", alerts: [{ labels: { service: "checkout" } }] };
-      vi.mocked(incidentsService.getExternalAlertPayload, { partial: true }).mockResolvedValue({
+    it("fetches and displays the raw payload when clicked", async () => {
+      (incidentsService.getExternalAlertPayload as any).mockResolvedValue({
         data: {
           id: "ext-1",
-          detected_source: "webhook",
-          source_url: "https://example.com/alert/1",
+          detected_source: "grafana",
+          source_url: "https://grafana.example.com/alert/1",
           first_seen_at: 1,
           last_seen_at: 2,
-          last_payload: payload,
+          last_payload: { alertname: "HighCPU", status: "firing" },
         },
       });
       wrapper = mountComp({
@@ -417,28 +387,11 @@ describe("IncidentAlertTriggersTable", () => {
       });
       await wrapper.find('[data-test="trigger-view-payload-btn"]').trigger("click");
       await flushPromises();
-      await vi.dynamicImportSettled();
-      await nextTick();
 
       expect(incidentsService.getExternalAlertPayload).toHaveBeenCalledWith("myorg", "ext-1");
-      const viewer = wrapper.get('[data-test="incident-payload-viewer"]');
-      expect(viewer.get('[data-payload-key="status"] code').text()).toBe('"firing"');
-      expect(viewer.text()).not.toContain("checkout");
-      expect(wrapper.find('[data-test="trigger-payload-json"]').exists()).toBe(false);
-
-      const alerts = viewer.get('[data-payload-key="alerts"]');
-      await alerts.get("button").trigger("click");
-      const first = alerts.get('[data-payload-key="0"]');
-      await first.get("button").trigger("click");
-      await first.get('[data-payload-key="labels"] button').trigger("click");
-      expect(first.get('[data-payload-key="service"] code').text()).toBe('"checkout"');
-
-      const showRaw = viewer.get('[data-test="incident-payload-show-raw"] button');
-      expect(showRaw.text()).toBe("Show raw JSON");
-      await showRaw.trigger("click");
-      expect(wrapper.get('[data-test="trigger-payload-json"]').text()).toBe(
-        JSON.stringify(payload, null, 2),
-      );
+      const json = wrapper.find('[data-test="trigger-payload-json"]');
+      expect(json.text()).toContain("HighCPU");
+      expect(json.text()).toContain("firing");
     });
 
     it("shows an error message when the payload fetch fails", async () => {
@@ -502,35 +455,5 @@ describe("IncidentAlertTriggersTable per-page options", () => {
       "alert_fired_at",
       "actions",
     ]);
-  });
-});
-
-describe("IncidentAlertTriggersTable with the real table", () => {
-  const mountReal = (triggers: ReturnType<typeof makeAlerts>) =>
-    mount(IncidentAlertTriggersTable, {
-      props: { triggers, isDarkMode: false, tableId: "triggers-real-spec" },
-      global: {
-        plugins: [createStore({ state: { selectedOrganization: { identifier: "myorg" } } })],
-      },
-      attachTo: document.body,
-    });
-  const shownNames = (wrapper: VueWrapper) =>
-    wrapper.findAll('[data-test="alert-name-text"]').map((cell) => cell.text());
-
-  it("keeps the page, sort and selection when a poll hands it equal new rows", async () => {
-    const wrapper = mountReal(makeAlerts(25));
-    await flushPromises();
-    await wrapper.find('[data-test="o2-table-next-page-btn"]').trigger("click");
-    await flushPromises();
-    const pageTwo = shownNames(wrapper);
-    expect(pageTwo).toHaveLength(5);
-    await wrapper.setProps({ selectedRowId: "alert-23:1700000000000022" });
-
-    await wrapper.setProps({ triggers: makeAlerts(25) });
-    await flushPromises();
-
-    expect(shownNames(wrapper)).toEqual(pageTwo);
-    expect(wrapper.find(".\\!bg-table-row-selected-bg").text()).toContain("Alert 23");
-    wrapper.unmount();
   });
 });

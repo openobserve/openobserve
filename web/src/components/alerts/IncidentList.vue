@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <OTable
         ref="qTableRef"
-        :data="sortedIncidents"
+        :data="visibleIncidents"
         :columns="columns"
         :frame="false"
         :loading="loading"
@@ -283,25 +283,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="max-md:hidden"
               @click.stop="acknowledgeIncident(row)"
               data-test="incident-ack-btn"
-              ><OIcon name="how-to-reg" size="sm" aria-hidden="true" /><OTooltip
+              ><OIcon name="check-circle" size="sm" aria-hidden="true" /><OTooltip
                 :content="t('alerts.incidents.acknowledge')"
             /></OButton>
-            <span
-              v-else
-              class="invisible inline-flex size-7 shrink-0 items-center justify-center max-md:hidden"
-              aria-hidden="true"
-              data-test="incident-ack-slot"
-              ><OIcon name="how-to-reg" size="sm"
-            /></span>
             <OButton
               v-if="row.status !== 'resolved'"
               variant="ghost-primary"
               size="icon-xs-sq"
               class="max-md:hidden"
-              :aria-label="t('alerts.incidents.resolve')"
               @click.stop="resolveIncident(row)"
               data-test="incident-resolve-btn"
-              ><OIcon name="task-alt" size="sm" aria-hidden="true" /><OTooltip
+              ><OIcon name="task-alt" size="sm" /><OTooltip
                 :content="t('alerts.incidents.resolve')"
             /></OButton>
             <OButton
@@ -309,10 +301,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="ghost-warning"
               size="icon-xs-sq"
               class="max-md:hidden"
-              :aria-label="t('alerts.incidents.reopen')"
               @click.stop="reopenIncident(row)"
               data-test="incident-reopen-btn"
-              ><OIcon name="restart-alt" size="sm" aria-hidden="true" /><OTooltip
+              ><OIcon name="restart-alt" size="sm" /><OTooltip
                 :content="t('alerts.incidents.reopen')"
             /></OButton>
             <OButton
@@ -331,7 +322,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OButton
                   icon-left="more-vert"
                   :title="t('dashboard.moreActions')"
-                  :aria-label="t('dashboard.moreActions')"
                   variant="ghost"
                   size="icon-xs-sq"
                   class="md:hidden"
@@ -341,7 +331,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
               <ODropdownItem
                 v-if="row.status === 'open'"
-                icon-left="how-to-reg"
+                icon-left="visibility"
                 class="md:hidden"
                 data-test="incident-ack-btn-menu"
                 @select="acknowledgeIncident(row)"
@@ -386,20 +376,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="hero"
               preset="no-incidents"
               :filtered="userFiltered"
+              :hide-action="!userFiltered"
               :description="noActiveText"
-              :action-label="activeOnlyEmpty ? t('alerts.incidents.viewAllIncidents') : undefined"
-              :hide-action="!userFiltered && !activeOnlyEmpty"
-              @action="onEmptyAction"
+              @action="(id) => (id === 'clear-filters' ? clearFilters() : null)"
             />
           </div>
-        </template>
-        <template v-if="truncatedTotal !== null" #footer-note>
-          <span class="text-text-secondary text-xs" data-test="incident-list-latest-shown">{{
-            t("alerts.incidents.latestShown", {
-              count: allIncidents.length.toLocaleString(),
-              total: truncatedTotal.toLocaleString(),
-            })
-          }}</span>
         </template>
       </OTable>
     </OPageLayout>
@@ -466,17 +447,7 @@ import { useConfirmDialog } from "@/composables/useConfirmDialog";
 
 /** Re-fetch period while a live RCA run is on the current page. */
 const RCA_LIVE_POLL_MS = 30_000;
-/** Background re-fetch otherwise, so a new incident appears without a click. */
-const LIST_POLL_MS = 60_000;
 const SEVERITY_KEYS = ["P1", "P2", "P3", "P4"] as const;
-const STATUS_RANK: Record<string, number> = { open: 0, acknowledged: 1, resolved: 2 };
-const STATUS_RANK_UNKNOWN = 3;
-const statusRank = (row: Incident) => STATUS_RANK[row.status] ?? STATUS_RANK_UNKNOWN;
-const SORT_KEYS: Record<string, (row: Incident) => number | string> = {
-  last_alert_at: (row) => row.last_alert_at,
-  severity: (row) => row.severity,
-  status: statusRank,
-};
 type SeverityKey = (typeof SEVERITY_KEYS)[number];
 const isSeverityKey = (key: string): key is SeverityKey =>
   (SEVERITY_KEYS as readonly string[]).includes(key);
@@ -521,7 +492,7 @@ export default defineComponent({
     const incidentsList = useQuery(() =>
       Object.assign(incidentsQuery(orgIdForList.value, undefined as unknown as string, 1000, 0), {
         enabled: !!orgIdForList.value,
-        refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : LIST_POLL_MS,
+        refetchInterval: pollLiveRows.value ? RCA_LIVE_POLL_MS : (false as const),
       }),
     );
 
@@ -638,7 +609,6 @@ export default defineComponent({
         id: "severity",
         header: t("alerts.incidents.severity"),
         accessorKey: "severity",
-        sortable: true,
         resizable: true,
         hideable: true,
         size: 100,
@@ -648,9 +618,6 @@ export default defineComponent({
         id: "status",
         header: t("alerts.incidents.status"),
         accessorKey: "status",
-        // Workflow order, not alphabetical: open, then acknowledged, then resolved.
-        accessorFn: statusRank,
-        sortable: true,
         resizable: true,
         hideable: true,
         size: 120,
@@ -728,8 +695,6 @@ export default defineComponent({
         )
           return true;
         if (incident.severity.toLowerCase().includes(searchLower)) return true;
-        if (incident.alert_groups?.some((g) => g.alert_name.toLowerCase().includes(searchLower)))
-          return true;
         if (incident.group_values) {
           const dimensionsStr = Object.entries(incident.group_values)
             .map(([k, v]) => `${k}=${v}`)
@@ -772,23 +737,16 @@ export default defineComponent({
       );
     });
 
-    // Rows arrive in OTable's own sort order, so the "#" column counts display order and the
-    // live-row check below sees the rows the current page shows.
-    const sortedIncidents = computed(() => {
-      const key = SORT_KEYS[sortBy.value];
-      if (!key) return visibleIncidents.value;
-      const dir = sortOrder.value === "desc" ? -1 : 1;
-      return [...visibleIncidents.value].sort((a, b) => {
-        const x = key(a);
-        const y = key(b);
-        return x === y ? 0 : dir * (x < y ? -1 : 1);
-      });
-    });
+    // OTable pages and sorts on the client, so mirror its only sortable
+    // column to know which rows the current page shows.
     const liveRowOnPage = computed(() => {
+      let rows = visibleIncidents.value;
+      if (sortBy.value === "last_alert_at") {
+        const dir = sortOrder.value === "desc" ? -1 : 1;
+        rows = [...rows].sort((a, b) => dir * (a.last_alert_at - b.last_alert_at));
+      }
       const start = (currentPage.value - 1) * pageSize.value;
-      return sortedIncidents.value
-        .slice(start, start + pageSize.value)
-        .some((incident) => isLiveRca(incident.rca));
+      return rows.slice(start, start + pageSize.value).some((incident) => isLiveRca(incident.rca));
     });
     watch(
       liveRowOnPage,
@@ -991,23 +949,11 @@ export default defineComponent({
         ? t("alerts.incidents.noActiveLoadedDescription", { count: formatCount(count) })
         : t("alerts.incidents.noActiveDescription");
     });
-    const activeOnlyEmpty = computed(
-      () => !userFiltered.value && statusFilter.value === "active" && allIncidents.value.length > 0,
-    );
-    // The server caps the read; past it, older incidents are missing from rows and counts.
-    const truncatedTotal = computed(() => {
-      const total = incidentsList.data.value?.total ?? 0;
-      return total > allIncidents.value.length ? total : null;
-    });
 
     const clearFilters = () => {
       searchQuery.value = "";
       severityFilters.value = [];
       filterByStatus("active");
-    };
-    const onEmptyAction = (id?: string) => {
-      if (id === "clear-filters") clearFilters();
-      else if (activeOnlyEmpty.value) filterByStatus("all");
     };
 
     // The mutation drops the alert, incident and on-call reads the one ack wrote.
@@ -1225,6 +1171,9 @@ export default defineComponent({
         if (shouldRefresh) {
           store.dispatch("incidents/setShouldRefresh", false);
         }
+      } else {
+        // Cached data means loadIncidents() never ran, so loading needs an explicit false here to fire the once-off page-restore watch.
+        loading.value = false;
       }
 
       if (!store.state.incidents.isInitialized) {
@@ -1282,7 +1231,6 @@ export default defineComponent({
       forbidden,
       allIncidents,
       visibleIncidents,
-      sortedIncidents,
       rcaEnabled,
       now,
       severityStats,
@@ -1294,9 +1242,6 @@ export default defineComponent({
       clearFilters,
       userFiltered,
       noActiveText,
-      activeOnlyEmpty,
-      truncatedTotal,
-      onEmptyAction,
       columns,
       pageSize,
       sortBy,

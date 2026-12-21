@@ -24,10 +24,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="triggers-qtable"
       :data="triggers"
       :columns="columns"
-      :row-key="rowId"
-      :row-class="selectedRowClass"
+      row-key="created_at"
       pagination="client"
-      keep-page-on-data-change
       :page-size="20"
       :page-size-options="[20, 50, 100, 250, 500]"
       sorting="client"
@@ -97,7 +95,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           <div
             data-label-fit
-            :data-row="rowId(row)"
+            :data-row="row.created_at"
             class="flex min-w-0 flex-nowrap items-center gap-1 overflow-hidden"
           >
             <OTag
@@ -107,7 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               variant="default-outline"
               class="max-w-full min-w-0"
             >
-              <OTruncatedText :tooltip="hiddenLabels[rowId(row)] ? false : undefined">
+              <OTruncatedText :tooltip="hiddenLabels[row.created_at] ? false : undefined">
                 <span class="text-text-secondary">{{
                   t("alerts.incidents.triggerLabelKey", { key: raw(pair.key) })
                 }}</span>
@@ -115,8 +113,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </OTruncatedText>
             </OTag>
           </div>
-          <span v-if="hiddenLabels[rowId(row)]" data-test="trigger-label-more" class="shrink-0">
-            <OTag variant="default-outline">{{ raw(`+${hiddenLabels[rowId(row)]}`) }}</OTag>
+          <span v-if="hiddenLabels[row.created_at]" data-test="trigger-label-more" class="shrink-0">
+            <OTag variant="default-outline">{{ raw(`+${hiddenLabels[row.created_at]}`) }}</OTag>
             <OTooltip :content="labelsText(row.labels)" side="top" />
           </span>
         </div>
@@ -151,7 +149,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="icon-sm"
           icon-left="visibility"
           :title="t('alerts.incidents.viewPayload')"
-          :aria-label="t('alerts.incidents.viewPayload')"
           @click.stop="openPayload(row)"
         />
       </template>
@@ -178,10 +175,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
           <span v-if="payloadData.source_url" class="ms-3">{{ payloadData.source_url }}</span>
         </div>
-        <IncidentPayloadViewer
-          data-test="incident-payload-viewer"
-          :value="payloadData.last_payload"
-        />
+        <pre
+          data-test="trigger-payload-json"
+          class="bg-surface-secondary rounded-surface max-h-[60vh] overflow-auto p-3 text-xs"
+          >{{ formattedPayload }}</pre>
       </template>
     </ODialog>
   </div>
@@ -189,7 +186,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import {
-  defineAsyncComponent,
   defineComponent,
   PropType,
   computed,
@@ -235,7 +231,6 @@ interface IncidentAlert {
 export default defineComponent({
   name: "IncidentAlertTriggersTable",
   components: {
-    IncidentPayloadViewer: defineAsyncComponent(() => import("./IncidentPayloadViewer.vue")),
     OTag,
     OTooltip,
     OTable,
@@ -272,11 +267,6 @@ export default defineComponent({
     },
     reasonLabel: {
       type: Function as PropType<(row: IncidentAlert) => string | null>,
-      default: null,
-    },
-    /** `rowId` of the selected firing; one alert fires many times, so the alert id alone matches them all. */
-    selectedRowId: {
-      type: String as PropType<string | null>,
       default: null,
     },
   },
@@ -384,15 +374,8 @@ export default defineComponent({
       }
     };
 
-    // One evaluation writes several firings with the same `created_at`, so the key adds the alert.
-    const rowId = (row: IncidentAlert) => `${row.alert_id}:${row.created_at}`;
-    const selectedRowClass = (row: IncidentAlert) =>
-      props.selectedRowId !== null && rowId(row) === props.selectedRowId
-        ? "!bg-table-row-selected-bg"
-        : "";
-
     const onRowClick = (row: IncidentAlert) => {
-      emit("row-click", row.alert_id, row.alert_fired_at, rowId(row));
+      emit("row-click", row.alert_name);
     };
 
     // Sorted by key: the server sends labels in no fixed order, so rows would lead with different keys.
@@ -475,6 +458,15 @@ export default defineComponent({
     const payloadError = ref("");
     const payloadData = ref<ExternalAlertPayload | null>(null);
 
+    const formattedPayload = computed(() => {
+      if (!payloadData.value) return "";
+      try {
+        return JSON.stringify(payloadData.value.last_payload, null, 2);
+      } catch {
+        return String(payloadData.value.last_payload);
+      }
+    });
+
     const openPayload = async (row: IncidentAlert) => {
       payloadDialogOpen.value = true;
       payloadLoading.value = true;
@@ -503,14 +495,13 @@ export default defineComponent({
       formatTimestamp,
       getReasonTooltip,
       onRowClick,
-      rowId,
-      selectedRowClass,
       labelPairs,
       labelsText,
       payloadDialogOpen,
       payloadLoading,
       payloadError,
       payloadData,
+      formattedPayload,
       openPayload,
     };
   },
