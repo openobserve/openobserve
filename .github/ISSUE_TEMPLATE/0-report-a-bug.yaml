@@ -1,0 +1,81 @@
+name: Report a bug (community)
+description: Found a bug, or want to fix one? Start here.
+labels: ["☢️ Bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. Clear steps help us reproduce it quickly.
+
+        **Want to fix it yourself?** Tick the box at the end. A maintainer adds the `confirmed` label after reproducing the bug, and then you can open a PR with `Fixes #<this issue>` in the description.
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does a user see this bug?
+      options:
+        - UI
+        - API
+        - Ingestion
+        - Alerts and notifications
+        - Configuration or deployment
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happens, and what did you expect?
+      placeholder: "Example: After I save a dashboard panel, the panel title goes back to the old name. I expected the new name to stay."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Dashboards and open any dashboard
+        2. Edit a panel and change its title
+        3. Click Save
+        4. The old title is shown
+    validations:
+      required: true
+
+  - type: textarea
+    id: proof
+    attributes:
+      label: Screenshots, video or output
+      description: Required for UI bugs; drag the files here. For other bugs, paste the API response, output or log lines.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Shown on the About page.
+      placeholder: "v0.x.y or a commit hash"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - OSS
+        - Enterprise
+        - Cloud
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a fix for this bug.
+          required: false
