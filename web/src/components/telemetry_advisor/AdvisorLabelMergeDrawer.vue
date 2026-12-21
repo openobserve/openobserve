@@ -50,11 +50,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <span class="text-text-secondary w-20 shrink-0 text-sm max-md:w-auto max-md:flex-1">
                 {{ row.label }}
               </span>
-              <code
-                class="text-text-body min-w-0 flex-1 font-mono text-sm wrap-break-word max-md:order-last max-md:basis-full"
+              <OTruncatedText
+                as="code"
+                class="text-text-body min-w-0 flex-1 font-mono text-xs max-md:order-last max-md:basis-full"
               >
                 {{ row.formula }}
-              </code>
+              </OTruncatedText>
               <span
                 class="text-text-heading shrink-0 text-end text-sm font-medium tabular-nums"
                 :data-test="`telemetry-advisor-merge-series-${row.key}`"
@@ -170,6 +171,7 @@ import { computed } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
@@ -266,7 +268,12 @@ const breakdownColumns = computed<OTableColumnDef<BreakdownRow>[]>(() => [
     size: 120,
     meta: { align: "right" },
   },
-  { id: "state", header: t("telemetryAdvisor.merge.state"), size: 140 },
+  {
+    id: "state",
+    header: t("telemetryAdvisor.merge.state"),
+    size: 120,
+    meta: { align: "right" },
+  },
 ]);
 
 const periodLine = computed(() => {
