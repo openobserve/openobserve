@@ -1442,6 +1442,7 @@ fn oauth_status(error: &CodeError) -> (StatusCode, &'static str) {
         CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
         CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
         CodeError::NotSetUp => (StatusCode::BAD_REQUEST, "not_set_up"),
+        CodeError::OverrideDisabled => (StatusCode::BAD_REQUEST, "override_disabled"),
         CodeError::Renewing | CodeError::BackingOff => {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
@@ -5052,6 +5053,12 @@ mod tests {
                 StatusCode::CONFLICT,
                 "connection_changed",
                 "the connection settings changed; save them and connect again",
+            ),
+            (
+                CodeError::OverrideDisabled,
+                StatusCode::BAD_REQUEST,
+                "override_disabled",
+                "this installation's operator requires the shared app for this preset",
             ),
             (
                 CodeError::Token(TokenError::TimedOut),
