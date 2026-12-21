@@ -332,6 +332,26 @@ describe("CreateProtocolCheck", () => {
       ]);
     });
 
+    it("does not send an SSH check whose password or key holds a secret ref", async () => {
+      mockToast.mockReturnValue(() => {});
+      wrapper = mountPage("ssh");
+      await flushPromises();
+      const configure = wrapper.findComponent({ name: "CheckConfigure" });
+      const check = configure.props("check");
+      await configure.vm.$emit("update:check", {
+        ...check,
+        ssh: { ...check.ssh, secret: "{{secrets.box_pw}}" },
+      });
+      await flushPromises();
+      await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(mockServiceCreate).not.toHaveBeenCalled();
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "error", message: "secrets.ref.error.fieldRefused" }),
+      );
+    });
+
     // B5: the save sent null for the hidden override, so the local name is dropped too.
     it("drops a hidden override from the form after a save with no destination", async () => {
       mockToast.mockReturnValue(() => {});

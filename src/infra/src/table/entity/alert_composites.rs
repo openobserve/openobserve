@@ -21,7 +21,6 @@ pub struct Model {
     pub enabled: bool,
     pub silence_seconds: i64,
     pub creates_incident: bool,
-    pub workflows: Json,
     pub priority: Option<i32>,
     pub tags: Option<Json>,
     pub owner: Option<String>,

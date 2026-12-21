@@ -203,6 +203,15 @@ describe("RealUserMonitoring tabs", () => {
     });
   });
 
+  it("mounts a fresh viewer when navigating directly between session links", async () => {
+    await mountAt("/rum/sessions/view/A");
+    const firstViewer = wrapper!.getComponent(Stub).vm;
+    await router.push("/rum/sessions/view/B");
+    await flushPromises();
+    expect(router.currentRoute.value.params.id).toBe("B");
+    expect(wrapper!.getComponent(Stub).vm).not.toBe(firstViewer);
+  });
+
   it("a bare Sessions link still gets the shared time range", async () => {
     await mountAt("/rum/sessions");
     expect(router.currentRoute.value.name).toBe("Sessions");

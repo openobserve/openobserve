@@ -24,9 +24,11 @@ use axum::{
 };
 use db::authz::set_ownership;
 use futures::StreamExt;
+use o2_enterprise::enterprise::secret_store::SecretError;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{
     auth::{ReadCheck, UserEmail, UserReads, is_ofga_object_visible, try_first_unreadable},
+    http::secret_ref_response,
     llm_evaluations::{
         experiments::runner::render_prompt,
         playground::{self, PlaygroundError},
@@ -298,8 +300,15 @@ async fn load_provider(org_id: &str, provider_id: &str) -> Result<PreparedProvid
         }
     };
 
-    PreparedProvider::parse(RawProviderConfig::from(&provider))
-        .map_err(|error| MetaHttpResponse::bad_request(format!("Provider is not usable: {error}")))
+    PreparedProvider::prepare(org_id, RawProviderConfig::from(&provider))
+        .await
+        .map_err(|error| {
+            let message = format!("Provider is not usable: {error}");
+            match error.downcast_ref::<SecretError>() {
+                Some(code) => secret_ref_response(code.as_str(), &message),
+                None => MetaHttpResponse::bad_request(message),
+            }
+        })
 }
 
 /// Bind the row's input into each message.

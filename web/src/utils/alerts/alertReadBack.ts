@@ -31,7 +31,6 @@ export interface ReadBackAlert {
   stream_type?: string;
   is_real_time?: string;
   destinations?: string[];
-  workflows?: string[];
   oncall_team?: string | null;
   creates_incident?: boolean;
   pending_period_sec?: number | string | null;

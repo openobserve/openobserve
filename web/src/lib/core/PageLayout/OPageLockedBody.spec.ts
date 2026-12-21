@@ -28,14 +28,14 @@ describe("OPageLockedBody", () => {
   });
 
   it("shows the license message in place of the body while the page is locked", () => {
-    const wrapper = mountBody("workflows");
+    const wrapper = mountBody("synthetics");
 
     expect(wrapper.find('[data-test="page-layout-license-locked"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="body"]').exists()).toBe(false);
   });
 
   it("passes the body through on a locked shell so its routed child shows the lock", () => {
-    const wrapper = mountBody("workflows", false);
+    const wrapper = mountBody("synthetics", false);
 
     expect(wrapper.find('[data-test="body"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="page-layout-license-locked"]').exists()).toBe(false);

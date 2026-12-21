@@ -50,6 +50,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @cancel="closeEditor"
         />
       </div>
+      <div
+        v-else-if="awaitingLoad"
+        class="p-3 text-center"
+        data-test="add-destination-saved-loading"
+      >
+        <div v-if="loadFailed" class="text-text-muted">
+          {{ t("alert_destinations.loadFailed") }}
+        </div>
+        <template v-else>
+          <OSpinner size="md" />
+          <div class="text-text-muted mt-2">{{ t("alert_destinations.loadingData") }}</div>
+        </template>
+      </div>
       <template v-else>
         <div>
           <OForm :form="form" id="add-destination-form" class="mt-2 mb-1 flex flex-col gap-2 px-3">
@@ -328,7 +341,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <div class="flex w-full gap-3">
                 <div class="w-1/2 py-1">
+                  <SecretRefFormInput
+                    v-if="isAlerts"
+                    name="url"
+                    kind="url"
+                    :label="t('alert_destinations.url')"
+                    required
+                    :skip-tls-verify="!!skipTlsVerifyVal"
+                    :header-names="headerNames"
+                    :suggested-name="suggestSecretName(destinationNameVal || 'webhook', 'url')"
+                    data-test="add-destination-url-input"
+                  />
                   <OFormInput
+                    v-else
                     data-test="add-destination-url-input"
                     name="url"
                     :label="t('alert_destinations.url')"
@@ -370,7 +395,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     />
                   </div>
                   <div class="ms-0 w-5/12">
+                    <SecretRefFormInput
+                      v-if="isAlerts"
+                      :name="`apiHeaders[${index}].value`"
+                      kind="text"
+                      :destination-url="urlVal"
+                      :skip-tls-verify="!!skipTlsVerifyVal"
+                      :header-names="headerNames"
+                      :placeholder="t('alert_destinations.api_header_value')"
+                      :aria-label="t('alert_destinations.api_header_value')"
+                      :suggested-name="
+                        suggestSecretName(destinationNameVal || 'webhook', header.key || 'header')
+                      "
+                      :data-test="`add-destination-header-${header['key']}-value-input`"
+                    />
                     <OFormInput
+                      v-else
                       :data-test="`add-destination-header-${header['key']}-value-input`"
                       :name="`apiHeaders[${index}].value`"
                       :placeholder="t('alert_destinations.api_header_value')"
@@ -518,6 +558,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               type="submit"
               form="add-destination-form"
+              :disabled="awaitingLoad"
               @click="onSaveClick"
               >{{ t("alerts.save") }}</OButton
             >
@@ -552,9 +593,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </OPageLayout>
 </template>
 <script lang="ts" setup>
-import { saveDestinationMutation } from "@/services/alert_destination.queries";
+import {
+  destinationRevisionQuery,
+  saveDestinationMutation,
+} from "@/services/alert_destination.queries";
 import { useOrgId } from "@/composables/query/useOrgId";
-import { useMutation } from "@tanstack/vue-query";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 import { ref, computed, nextTick, onBeforeMount, onActivated, onMounted, watch } from "vue";
 import type { PropType } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -610,6 +654,9 @@ import {
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
+import SecretRefFormInput from "@/components/secrets/SecretRefFormInput.vue";
+import { suggestSecretName } from "@/components/secrets/SecretQuickCreate.schema";
+import { refErrorText } from "@/components/secrets/secretRefs";
 
 const props = defineProps({
   templates: {
@@ -745,6 +792,68 @@ const templateVal = form.useStore((state: { values: AddDestinationForm }) => sta
 const skipTlsVerifyVal = form.useStore(
   (state: { values: AddDestinationForm }) => state.values.skip_tls_verify,
 );
+const destinationNameVal = form.useStore(
+  (state: { values: AddDestinationForm }) => state.values.name,
+);
+const headerNames = computed(() => apiHeaders.value.map((h) => h.key).filter(Boolean));
+
+const orgId = useOrgId();
+
+// The form and the ETag its save sends both come from this one read, never from the list copy.
+const savedRead = useQuery(() =>
+  Object.assign(destinationRevisionQuery(orgId.value, props.destination?.name ?? ""), {
+    enabled: !!props.destination?.name,
+  }),
+);
+const loaded = ref<{ name: string; revision: string; destination: DestinationPayload } | null>(
+  null,
+);
+const awaitingLoad = computed(
+  () => !!props.destination?.name && loaded.value?.name !== props.destination.name,
+);
+const loadFailed = computed(() => !!savedRead.error.value);
+
+/** The stored copy the form edits, or the prop when creating. */
+function savedCopy(): DestinationPayload | null {
+  if (!props.destination?.name) return props.destination;
+  return loaded.value?.name === props.destination.name ? loaded.value.destination : null;
+}
+
+// A refetch must not replace the copy the form shows, or a stale form would save with a fresh ETag.
+function adoptRead(read: { destination: unknown; revision: string } | undefined, force = false) {
+  const name = props.destination?.name;
+  if (!read || !name || (!force && loaded.value?.name === name)) return;
+  loaded.value = {
+    name,
+    revision: read.revision,
+    destination: read.destination as unknown as DestinationPayload,
+  };
+  setupDestinationData();
+}
+watch(
+  () => savedRead.data.value,
+  (read) => adoptRead(read),
+);
+
+/** The ETag the save sends as If-Match. */
+function revisionToSend(): string | undefined {
+  const current = loaded.value;
+  return current && current.name === props.destination?.name
+    ? current.revision || undefined
+    : undefined;
+}
+
+// A 412 save found the destination changed since the form loaded it, so the stored copy replaces the edits.
+async function onStaleSave() {
+  toast({ variant: "error", message: t("alert_destinations.staleSave") });
+  const read = await savedRead.refetch();
+  if (read.error || !read.data) {
+    toast({ variant: "error", message: t("alert_destinations.loadFailed") });
+    return;
+  }
+  adoptRead(read.data, true);
+}
+
 const slackSetupMethod = form.useStore(
   (state: { values: AddDestinationForm }) => state.values.slack_setup_method,
 );
@@ -762,7 +871,6 @@ const originalSlackWebhookUrl = ref("");
 
 const isUpdatingDestination = ref(false);
 
-const orgId = useOrgId();
 // One mutation for both branches: the caller picks create vs update, the
 // declaration owns the cache consequence.
 const saveDestinationWrite = useMutation(() =>
@@ -1033,29 +1141,18 @@ const getDestinationTypeIcon = (typeId: string) => {
 
 onActivated(() => setupDestinationData());
 onBeforeMount(async () => {
+  adoptRead(savedRead.data.value);
   setupDestinationData();
   await Promise.all([fetchOrgUsers(), fetchCreateUserRoles()]);
 });
 
-// Watch for destination prop changes (important for edit mode dialog)
-watch(
-  () => props.destination,
-  (newDest) => {
-    if (newDest && newDest.name) {
-      // Only run setup when destination has actual data (name is a good indicator)
-      setupDestinationData();
-    }
-  },
-  { deep: true },
-);
-
-const setupDestinationData = () => {
+const setupDestinationData = (dest = savedCopy()) => {
   originalSlackWebhookUrl.value = "";
-  if (props.destination && isSlackAppDestination(props.destination)) {
+  if (dest && isSlackAppDestination(dest)) {
     isUpdatingDestination.value = true;
     return;
   }
-  if (props.destination) {
+  if (dest) {
     isUpdatingDestination.value = true;
     // Resolve the destination_type discriminator FIRST; setDestType only records
     // the choice, which rides into the single form.reset(record) below.
@@ -1064,18 +1161,16 @@ const setupDestinationData = () => {
       destType = v;
     };
 
-    const destHeaders: Record<string, any> = props.destination.headers || {};
+    const destHeaders: Record<string, any> = dest.headers || {};
 
-    setDestType(detectPrebuiltType(props.destination) ?? "custom");
+    setDestType(detectPrebuiltType(dest) ?? "custom");
 
     // Parse metadata if it's a string
     let parsedMetadata: any = null;
-    if (props.destination.metadata) {
+    if (dest.metadata) {
       try {
         parsedMetadata =
-          typeof props.destination.metadata === "string"
-            ? JSON.parse(props.destination.metadata)
-            : props.destination.metadata;
+          typeof dest.metadata === "string" ? JSON.parse(dest.metadata) : dest.metadata;
       } catch (e) {
         console.error("Failed to parse destination metadata:", e);
       }
@@ -1104,14 +1199,14 @@ const setupDestinationData = () => {
     const record: AddDestinationForm = {
       ...addDestinationDefaults(),
       destination_type: destType,
-      name: props.destination.name,
-      url: props.destination.url ?? "",
-      method: props.destination.method ?? "post",
-      skip_tls_verify: props.destination.skip_tls_verify ?? false,
+      name: dest.name,
+      url: dest.url ?? "",
+      method: dest.method ?? "post",
+      skip_tls_verify: dest.skip_tls_verify ?? false,
       payload_format: storedPayloadFormat(parsedMetadata),
-      template: props.destination.template ?? "",
-      emails: props.destination?.emails ?? [],
-      type: props.destination.type || "http",
+      template: dest.template ?? "",
+      emails: dest?.emails ?? [],
+      type: dest.type || "http",
       slack_setup_method: hasSavedSlackOAuthMetadata
         ? "oauth"
         : hasSavedSlackManifestMetadata
@@ -1126,11 +1221,11 @@ const setupDestinationData = () => {
       // Prebuilt credentials, typed to the active type's fields. Custom → {}.
       credentials:
         destType && destType !== "custom"
-          ? prebuiltDestinationDefaults(destType, extractPrebuiltCredentials(destType))
+          ? prebuiltDestinationDefaults(destType, extractPrebuiltCredentials(destType, dest))
           : {},
     };
     // Names the saved destination whose token the server reuses while the token stays empty.
-    if (destType === "jira") record.credentials.savedDestination = props.destination.name;
+    if (destType === "jira") record.credentials.savedDestination = dest.name;
 
     // Only CUSTOM headers reach the UI array; system/prebuilt ones stay implicit.
     // When there are none, the default apiHeaders row is kept. Custom and
@@ -1153,12 +1248,12 @@ const setupDestinationData = () => {
     }
 
     // Only override the default when the saved destination carries one.
-    if (props.destination.output_format) {
-      record.output_format = props.destination.output_format;
+    if (dest.output_format) {
+      record.output_format = dest.output_format;
     }
 
     if (destType === "slack") {
-      originalSlackWebhookUrl.value = (props.destination.url ?? "").trim();
+      originalSlackWebhookUrl.value = (dest.url ?? "").trim();
     }
 
     // Template name is stored/displayed as-is (e.g. "prebuilt_slack") — the
@@ -1169,15 +1264,18 @@ const setupDestinationData = () => {
 
 // Rebuild the credential sub-object for an existing prebuilt destination from its
 // persisted shape (metadata `credential_*` vars, url/emails, and the auth headers
-// where sensitive values live). Pure over props.destination — used to seed the
+// where sensitive values live). Pure over the saved record — used to seed the
 // single form.reset(record) in edit mode.
-const extractPrebuiltCredentials = (typeId: string): Record<string, any> => {
+const extractPrebuiltCredentials = (
+  typeId: string,
+  dest: DestinationPayload | null | undefined,
+): Record<string, any> => {
   const credentials: Record<string, any> = {};
-  if (!props.destination) return credentials;
+  if (!dest) return credentials;
 
   // Step 1: Parse metadata and remove the credential_ prefix. `metadata` is not
   // on the DestinationPayload type but is present on saved records at runtime.
-  const rawMetadata = props.destination.metadata;
+  const rawMetadata = dest.metadata;
   if (rawMetadata) {
     try {
       const metadata = typeof rawMetadata === "string" ? JSON.parse(rawMetadata) : rawMetadata;
@@ -1200,44 +1298,40 @@ const extractPrebuiltCredentials = (typeId: string): Record<string, any> => {
 
   // Step 2: Restore sensitive fields from destination properties.
   // webhookUrl is stored in the url field for webhook-based destinations.
-  if (props.destination.url) {
-    credentials.webhookUrl = props.destination.url;
+  if (dest.url) {
+    credentials.webhookUrl = dest.url;
   }
   if (typeId === "jira") {
-    credentials.url = props.destination.url ?? "";
+    credentials.url = dest.url ?? "";
   }
   // For ServiceNow, instanceUrl is the base URL.
-  if (typeId === "servicenow" && props.destination.url) {
-    credentials.instanceUrl = props.destination.url;
+  if (typeId === "servicenow" && dest.url) {
+    credentials.instanceUrl = dest.url;
   }
   // For email destinations, recipients are in the emails field. The picker holds
   // a string[], so pass the array through untouched (a legacy string is split by
   // the credential defaults).
-  if (typeId === "email" && props.destination.emails) {
-    credentials.recipients = props.destination.emails;
+  if (typeId === "email" && dest.emails) {
+    credentials.recipients = dest.emails;
   }
   // PagerDuty: integrationKey from routing_key metadata above; fall back to the
   // X-Routing-Key header for older destinations.
-  if (
-    typeId === "pagerduty" &&
-    !credentials.integrationKey &&
-    props.destination.headers?.["X-Routing-Key"]
-  ) {
-    credentials.integrationKey = props.destination.headers["X-Routing-Key"];
+  if (typeId === "pagerduty" && !credentials.integrationKey && dest.headers?.["X-Routing-Key"]) {
+    credentials.integrationKey = dest.headers["X-Routing-Key"];
   }
   if (typeId === "pagerduty") {
-    credentials.euRegion = props.destination.url === PAGERDUTY_EU_EVENTS_URL;
+    credentials.euRegion = dest.url === PAGERDUTY_EU_EVENTS_URL;
   }
   // Opsgenie: apiKey is in the Authorization header.
-  if (typeId === "opsgenie" && props.destination.headers?.["Authorization"]) {
-    const authHeader = props.destination.headers["Authorization"];
+  if (typeId === "opsgenie" && dest.headers?.["Authorization"]) {
+    const authHeader = dest.headers["Authorization"];
     if (authHeader.startsWith("GenieKey ")) {
       credentials.apiKey = authHeader.replace("GenieKey ", "");
     }
   }
   // ServiceNow: username:password are in the Basic auth Authorization header.
-  if (typeId === "servicenow" && props.destination.headers?.["Authorization"]) {
-    const authHeader = props.destination.headers["Authorization"];
+  if (typeId === "servicenow" && dest.headers?.["Authorization"]) {
+    const authHeader = dest.headers["Authorization"];
     if (authHeader.startsWith("Basic ")) {
       try {
         const decoded = atob(authHeader.replace("Basic ", ""));
@@ -1476,6 +1570,7 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
         value.skip_tls_verify || false, // skipTlsVerify
         templateOverride,
         slackSetupMetadataFor(value),
+        revisionToSend(),
       );
     } else {
       // Create new prebuilt destination
@@ -1493,9 +1588,10 @@ async function handlePrebuiltSave(value: AddDestinationForm) {
     // `createDestination`/`updateDestination` above come from usePrebuiltDestinations,
     // which invalidates the scope itself.
     finishSave();
-  } catch {
+  } catch (err: any) {
     // The composable presents a sanitized error toast and rethrows so submission
     // state settles without exposing credential-bearing request details.
+    if (err?.response?.status === 412) onStaleSave();
   }
 }
 
@@ -1564,7 +1660,7 @@ function saveCustomDestination(value: AddDestinationForm) {
   }
 
   if (isCustomWebhook.value) {
-    payload.metadata = withPayloadFormat(props.destination?.metadata, value.payload_format);
+    payload.metadata = withPayloadFormat(savedCopy()?.metadata, value.payload_format);
   }
 
   if (isUpdatingDestination.value) {
@@ -1573,7 +1669,7 @@ function saveCustomDestination(value: AddDestinationForm) {
       page: "Add Destination",
     });
     return saveDestinationWrite
-      .mutateAsync({ destination_name: value.name, data: payload })
+      .mutateAsync({ destination_name: value.name, data: payload, revision: revisionToSend() })
       .then(() => {
         dismiss();
         finishSave();
@@ -1584,7 +1680,16 @@ function saveCustomDestination(value: AddDestinationForm) {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
+          return;
+        }
+        if (err.response?.status === 412) {
+          onStaleSave();
           return;
         }
         toast({
@@ -1609,6 +1714,11 @@ function saveCustomDestination(value: AddDestinationForm) {
       })
       .catch((err: any) => {
         dismiss();
+        const refRefusal = refErrorText(t, err.response?.data?.secret_error);
+        if (refRefusal) {
+          toast({ variant: "error", message: refRefusal });
+          return;
+        }
         if (err.response?.status == 403) {
           return;
         }
@@ -1714,7 +1824,7 @@ const blockOnPendingReentries = (): boolean => {
 };
 
 const serverDestination = () => {
-  const saved = props.destination;
+  const saved = savedCopy();
   if (!saved) return null;
   return {
     name: saved.name,
@@ -1779,8 +1889,22 @@ const destinationDraft = useEditorDraft<AddDestinationForm>({
     to.query.name !== from.query.name,
 });
 
+// A draft applied before the stored copy loads would be overwritten by it.
+function whenLoaded(): Promise<void> {
+  if (!awaitingLoad.value) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = watch(awaitingLoad, (waiting) => {
+      if (waiting) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 onMounted(async () => {
-  if (draftsActive) await destinationDraft.start();
+  if (!draftsActive) return;
+  await whenLoaded();
+  await destinationDraft.start();
 });
 
 function finishSave() {

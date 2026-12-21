@@ -387,7 +387,6 @@ const COLOR_ALLOWLIST = [
   "web/src/plugins/traces/TraceTree.vue",
   "web/src/plugins/traces/components/TraceLatencyCell.vue",
   "web/src/plugins/traces/components/TraceServiceCell.vue",
-  "web/src/plugins/workflows/WorkflowNode.vue",
   "web/src/views/UsageTab.vue",
   "web/src/views/synthetics/MonitorRuns.vue",
 ];

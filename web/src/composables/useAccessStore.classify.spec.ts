@@ -715,17 +715,6 @@ describe("access store classification", () => {
     ],
     ["POST", `/api/acme/tasks/${ID}/test_run`, "remote_tasks", "update", "Update", "Remote tasks"],
     ["POST", "/api/acme/tasks/test", "remote_tasks", "create", "Create", "Remote tasks"],
-    ["GET", "/api/acme/workflows", "workflow_folder", "list", "List", "Workflow folders"],
-    ["GET", `/api/acme/workflows/${ID}/history`, "workflows", "get", "Get", "Workflows"],
-    ["POST", `/api/acme/workflows/${ID}/trigger`, "workflows", "create", "Create", "Workflows"],
-    [
-      "GET",
-      "/api/v2/acme/folders/workflows",
-      "workflow_folder",
-      "list",
-      "List",
-      "Workflow folders",
-    ],
     ["GET", "/api/v2/acme/folders/prompts", "prompt_folders", "list", "List", "Prompt folders"],
     [
       "PUT",

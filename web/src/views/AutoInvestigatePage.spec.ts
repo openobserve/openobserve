@@ -79,9 +79,6 @@ vi.mock("@/components/ai-assistant/welcome/AssistantLauncher.vue", () => ({
       '<div data-test="launcher-stub" :data-agent="fixedAgent" :data-placeholder="askPlaceholder" />',
   },
 }));
-vi.mock("@/components/ai-assistant/welcome/PromptSuggestions.vue", () => ({
-  default: { name: "PromptSuggestions", template: '<div data-test="prompts-stub" />' },
-}));
 vi.mock("./home/AgentHomeAskNote.vue", () => ({
   default: {
     name: "AgentHomeAskNote",
@@ -161,7 +158,6 @@ describe("AutoInvestigatePage", () => {
       enUS.autoInvestigate.cards.errorSpike.title,
       enUS.autoInvestigate.cards.slowService.title,
     ]);
-    expect(wrapper.find('[data-test="prompts-stub"]').exists()).toBe(false);
     await cards[0].trigger("click");
     expect(mocks.fill).toHaveBeenCalledWith(enUS.autoInvestigate.cards.whyAlertFired.prompt);
   });

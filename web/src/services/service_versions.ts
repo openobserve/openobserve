@@ -593,11 +593,16 @@ const config = (params?: ListParams, signal?: AbortSignal) => ({
   signal,
   skipAccessToast: true,
 });
+// Only these callers render a 503 themselves (settings pages, env popover); the rest keep the global outage toast.
+const rendersOutage = (params?: ListParams | AliasListParams, signal?: AbortSignal) => ({
+  ...config(params, signal),
+  silentAuthzUnavailable: true,
+});
 export default {
   identityOverrides: (org: string, params: ListParams = {}, signal?: AbortSignal) =>
     http().get<{ overrides: IdentityOverride[]; total: number }>(
       `/api/${encodeURIComponent(org)}/service_identity/overrides`,
-      config(params, signal),
+      rendersOutage(params, signal),
     ),
   identityEnvs: (org: string, params: ListParams = {}, signal?: AbortSignal) =>
     http().get<IdentityEnvsResponse>(
@@ -613,15 +618,15 @@ export default {
     http().put<PutOverrideResponse>(
       `/api/${encodeURIComponent(org)}/service_identity/overrides`,
       body,
-      config(),
+      rendersOutage(),
     ),
   deleteIdentityOverride: (org: string, ruleKey: string) =>
     http().delete<{ removed: IdentityOverride }>(
       `/api/${encodeURIComponent(org)}/service_identity/overrides/${encodeURIComponent(ruleKey)}`,
-      config(),
+      rendersOutage(),
     ),
   aliases: (org: string, params: AliasListParams = {}, signal?: AbortSignal) =>
-    http().get<{ aliases: Alias[]; total: number }>(aliasRoot(org), config(params, signal)),
+    http().get<{ aliases: Alias[]; total: number }>(aliasRoot(org), rendersOutage(params, signal)),
   createAlias: (org: string, body: AliasCreate) =>
     http().post<Alias>(aliasRoot(org), body, config()),
   updateAlias: (org: string, aliasKey: string, body: AliasUpdate) =>

@@ -82,16 +82,12 @@ const silenceMinutes = computed({
     </div>
     <div class="flex flex-col gap-4 px-3 py-2">
       <!-- ── Destinations (optional) ────────────────────────────────────── -->
-      <!-- The shared alert-form field. Not required (a check may alert nowhere),
-           no tooltip, and no Workflows group — a synthetics check has no
-           workflow routing, so offering the group could not save. -->
+      <!-- The shared alert-form field. Not required (a check may alert nowhere), no tooltip. -->
       <AlertDestinationsField
         :destinations="localDestinations"
-        :workflows="[]"
         :destination-options="destinations"
         :label="t('synthetics.scheduleAlert.destinations')"
         tooltip=""
-        :supports-workflows="false"
         :placeholder="t('alerts.summary.noDestination')"
         data-test="synthetics-check-alerts-destinations"
         @update:destinations="localDestinations = $event"

@@ -128,11 +128,8 @@ pub static SMTP_CLIENT: Lazy<AsyncSmtpTransport<Tokio1Executor>> = Lazy::new(|| 
         transport_builder
     };
 
-    if !cfg.smtp.smtp_username.is_empty() && !cfg.smtp.smtp_password.is_empty() {
-        transport_builder = transport_builder.credentials(Credentials::new(
-            cfg.smtp.smtp_username.clone(),
-            cfg.smtp.smtp_password.clone(),
-        ));
+    if let Some(credentials) = smtp_credentials(&cfg.smtp.smtp_username, &cfg.smtp.smtp_password) {
+        transport_builder = transport_builder.credentials(credentials);
     }
     transport_builder.build()
 });
@@ -492,6 +489,19 @@ fn search_type_params(report_type: &ReportType, org_id: &str, report_name: &str)
     }
 }
 
+/// This process has no secret store, so a `{{secrets.NAME}}` password is treated as unset.
+fn smtp_credentials(username: &str, password: &str) -> Option<Credentials> {
+    if config::meta::secret_refs::has_ref_marker(password) {
+        log::error!(
+            "ZO_SMTP_PASSWORD holds a secret reference; the report server has no secret store, so it \
+             sends mail without SMTP credentials"
+        );
+        return None;
+    }
+    (!username.is_empty() && !password.is_empty())
+        .then(|| Credentials::new(username.to_string(), password.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,6 +668,17 @@ mod tests {
         assert_eq!(report.dashboards.len(), 1);
         assert_eq!(report.email_details.recipients.len(), 2);
         assert_eq!(report.email_details.title, "Weekly Report");
+    }
+
+    #[test]
+    fn a_secret_ref_password_is_never_sent_as_the_smtp_password() {
+        assert!(smtp_credentials("mailer", "{{secrets.SMTP}}").is_none());
+        assert!(smtp_credentials("mailer", "").is_none());
+        let literal = smtp_credentials("mailer", "pw-1").unwrap();
+        assert_eq!(
+            literal,
+            Credentials::new("mailer".to_string(), "pw-1".to_string())
+        );
     }
 
     #[test]
