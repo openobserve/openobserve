@@ -41,9 +41,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OText variant="body-strong" as="p" data-test="telemetry-advisor-merge-series-line">
             {{ seriesLine }}
           </OText>
-          <OText v-if="whyLine" variant="body" as="p" data-test="telemetry-advisor-merge-why">
-            {{ whyLine }}
-          </OText>
+          <dl
+            v-if="combinations"
+            class="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1"
+            data-test="telemetry-advisor-merge-combinations"
+          >
+            <template v-for="row in combinations" :key="row.key">
+              <OText variant="meta" as="dt">{{ row.label }}</OText>
+              <OText variant="mono" as="dd" class="break-all">{{ row.formula }}</OText>
+            </template>
+          </dl>
           <template v-if="breakdown.length">
             <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.madeOf") }}</OText>
             <OTable
@@ -201,21 +208,26 @@ const breakdown = computed<BreakdownRow[]>(() => {
   );
 });
 
-const whyLine = computed(() => {
+const combinations = computed(() => {
   const e = estimate.value;
-  if (!e) return null;
-  if (e.after < e.before) {
-    return t("telemetryAdvisor.merge.whyJoins", { after: raw(formatCount(e.after)) }, e.after);
-  }
-  const holder = breakdown.value.find((row) => !row.merged && row.values === e.before);
-  if (holder) {
-    return t(
-      "telemetryAdvisor.merge.whyHolder",
-      { label: raw(holder.label), values: raw(formatCount(holder.values)) },
-      holder.values,
-    );
-  }
-  return t("telemetryAdvisor.merge.whyCombinations", { after: raw(formatCount(e.after)) }, e.after);
+  if (!e || !breakdown.value.length) return null;
+  const uniq = (rows: BreakdownRow[], count: number) =>
+    raw(`uniq(${rows.map((row) => row.label).join(", ")}) = ${formatCount(count)}`);
+  return [
+    {
+      key: "now",
+      label: t("telemetryAdvisor.merge.now"),
+      formula: uniq(breakdown.value, e.before),
+    },
+    {
+      key: "after",
+      label: t("telemetryAdvisor.merge.state"),
+      formula: uniq(
+        breakdown.value.filter((row) => !row.merged),
+        e.after,
+      ),
+    },
+  ];
 });
 
 const breakdownColumns = computed<OTableColumnDef<BreakdownRow>[]>(() => [
