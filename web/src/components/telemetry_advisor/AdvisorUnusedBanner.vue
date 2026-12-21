@@ -135,7 +135,7 @@ const actions = computed<BannerAction[]>(() => {
     {
       id: "retention",
       label: t("telemetryAdvisor.actions.shortenRetention"),
-      icon: "history-toggle-off",
+      icon: "hourglass-empty",
       run: () =>
         void router.push(
           streamSettingsLocation(orgId.value, stream_type, stream_name, "configuration"),
@@ -153,7 +153,7 @@ const actions = computed<BannerAction[]>(() => {
     list.unshift({
       id: "drop",
       label: t("telemetryAdvisor.actions.drop"),
-      icon: "delete",
+      icon: "block",
       run: () => openDrop(drop, null, props.finding.evidence),
     });
   }

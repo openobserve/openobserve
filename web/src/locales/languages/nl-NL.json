@@ -41835,8 +41835,7 @@
       "viewRecords": "Overeenkomende records bekijken",
       "notProof": "Een lege lijst is geen bewijs dat er geen persoonsgegevens bestaan.",
       "method": "Gevonden door patronen te vergelijken met een sample van maximaal 28.000 rijen per stream uit de afgelopen 7 dagen. Het vindt velden die meestal gevoelige waarden bevatten, geen incidentele lekken. Geneste velden worden niet gescand en er worden geen waarden opgeslagen.",
-      "redactionSet": "Redactie ingesteld",
-      "redactionSetHelp": "Het veld verdwijnt na de volgende run uit deze lijst."
+      "redactionSet": "Redactie ingesteld"
     },
     "ignored": {
       "empty": "Er wordt niets genegeerd",

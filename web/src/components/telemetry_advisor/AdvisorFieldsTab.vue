@@ -359,7 +359,7 @@ const rowActions = computed(() => [
   {
     id: "drop",
     label: t("telemetryAdvisor.actions.dropField"),
-    icon: "delete" as const,
+    icon: "block" as const,
     inline: true,
     onSelect: (row: FieldView) =>
       openDrop({ kind: "field", stream_type: "logs", stream_name: props.stream, field: row.name }),

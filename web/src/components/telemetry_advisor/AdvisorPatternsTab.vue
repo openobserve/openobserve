@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="ghost"
               size="icon-sm"
-              icon-left="delete"
+              icon-left="block"
               tabindex="-1"
               :data-test="`telemetry-advisor-patterns-drop-${row.pattern_key}`"
               @click.stop="openDrop(row.target, row.template)"

@@ -41835,8 +41835,7 @@
       "viewRecords": "Eşleşen kayıtları görüntüle",
       "notProof": "Boş bir liste, kişisel verinin olmadığını kanıtlamaz.",
       "method": "Desenlerin, son 7 günden akış başına en fazla 28.000 satırlık bir örnekle eşleştirilmesiyle bulunur. Ara sıra sızan değerleri değil, genellikle hassas değerler tutan alanları bulur. İç içe alanlar taranmaz ve hiçbir değer saklanmaz.",
-      "redactionSet": "Gizleme ayarlandı",
-      "redactionSetHelp": "Alan, sonraki çalıştırmadan sonra bu listeden çıkar."
+      "redactionSet": "Gizleme ayarlandı"
     },
     "ignored": {
       "empty": "Yok sayılan bir şey yok",

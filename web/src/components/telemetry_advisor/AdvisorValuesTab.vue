@@ -121,7 +121,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 v-if="!row.other"
                 variant="ghost"
                 size="icon-sm"
-                icon-left="delete"
+                icon-left="block"
                 :data-test="`telemetry-advisor-values-drop-${row.key}`"
                 @click="openDrop(valueTarget(stream, selected, row.key))"
               >

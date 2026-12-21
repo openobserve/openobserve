@@ -41835,8 +41835,7 @@
       "viewRecords": "Visualizza i record corrispondenti",
       "notProof": "Un elenco vuoto non è la prova che non esistano dati personali.",
       "method": "Rilevato confrontando modelli con un campione fino a 28.000 righe per stream degli ultimi 7 giorni. Trova i campi che di solito contengono valori sensibili, non le perdite occasionali. I campi annidati non vengono analizzati e nessun valore viene salvato.",
-      "redactionSet": "Oscuramento impostato",
-      "redactionSetHelp": "Il campo esce da questo elenco dopo la prossima esecuzione."
+      "redactionSet": "Oscuramento impostato"
     },
     "ignored": {
       "empty": "Nulla è ignorato",

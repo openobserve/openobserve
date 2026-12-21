@@ -78,12 +78,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           raw(row.evidence)
         }}</span>
       </template>
-      <template #row-actions="{ row, index }">
-        <span class="inline-flex items-center gap-1">
-          <AdvisorRedactAction v-if="!isMobile" :finding="row" @redact="openRedaction(row)" />
-          <OTableRowActions :actions="rowActions" :row="row" :index="index" />
-        </span>
-      </template>
       <template #empty>
         <OEmptyState
           v-if="!findingsQuery.isPending.value"
@@ -118,12 +112,10 @@ import { useRouter } from "vue-router";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
-import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -131,7 +123,6 @@ import { serverMessage, type FindingView } from "@/services/telemetry_advisor";
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorAboutButton from "./AdvisorAboutButton.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import AdvisorRedactAction from "./AdvisorRedactAction.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
 import { logsLocation, patternWhere, streamLocation } from "./advisorRoute";
@@ -146,7 +137,6 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
-const { isMobile } = useBreakpoint();
 const page = ref(1);
 const pageSize = ref(20);
 
@@ -192,8 +182,7 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     hideable: true,
   },
   { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 360, hideable: true },
-  // The table budgets icon buttons; the Redact button and its mark need more.
-  { id: "actions", header: t("common.actions"), isAction: true, size: 200 },
+  { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
 const selected = ref<FindingView | null>(null);
@@ -208,7 +197,6 @@ const rowActions = computed(() => [
     id: "redact",
     label: t("regex_patterns.redact"),
     icon: "shield" as const,
-    visible: () => isMobile.value,
     disabled: (row: FindingView) =>
       isRedactionSet(orgId.value, row) ? t("telemetryAdvisor.sensitive.redactionSet") : false,
     onSelect: openRedaction,

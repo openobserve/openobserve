@@ -41835,8 +41835,7 @@
       "viewRecords": "Ver registos correspondentes",
       "notProof": "Uma lista vazia não prova que não existem dados pessoais.",
       "method": "Encontrado ao comparar padrões com uma amostra de até 28 000 linhas por stream dos últimos 7 dias. Deteta campos que normalmente contêm valores sensíveis, não fugas ocasionais. Os campos aninhados não são analisados e nenhum valor é guardado.",
-      "redactionSet": "Ocultação definida",
-      "redactionSetHelp": "O campo sai desta lista após a próxima execução."
+      "redactionSet": "Ocultação definida"
     },
     "ignored": {
       "empty": "Não há nada ignorado",

@@ -41835,8 +41835,7 @@
       "viewRecords": "Passende Datensätze anzeigen",
       "notProof": "Eine leere Liste ist kein Beweis dafür, dass keine personenbezogenen Daten existieren.",
       "method": "Gefunden durch den Abgleich von Mustern mit einer Stichprobe von bis zu 28.000 Zeilen pro Stream aus den letzten 7 Tagen. Es findet Felder, die meist sensible Werte enthalten, keine gelegentlichen Lecks. Verschachtelte Felder werden nicht gescannt und es werden keine Werte gespeichert.",
-      "redactionSet": "Maskierung festgelegt",
-      "redactionSetHelp": "Das Feld verlässt diese Liste nach dem nächsten Lauf."
+      "redactionSet": "Maskierung festgelegt"
     },
     "ignored": {
       "empty": "Nichts ignoriert",

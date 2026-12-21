@@ -41839,8 +41839,7 @@
       "viewRecords": "View matching records",
       "notProof": "An empty list is not proof that no personal data exists.",
       "method": "Found by matching patterns against a sample of up to 28,000 rows per stream from the last 7 days. It finds fields that usually hold sensitive values, not occasional leaks. Nested fields are not scanned and no values are stored.",
-      "redactionSet": "Redaction set",
-      "redactionSetHelp": "The field leaves this list after the next run."
+      "redactionSet": "Redaction set"
     },
     "ignored": {
       "empty": "Nothing is ignored",

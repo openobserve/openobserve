@@ -67,51 +67,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="refresh"
         />
       </template>
-      <template #row-actions="{ row, index }">
-        <OTableRowActions v-if="isMobile" :actions="rowActions" :row="row" :index="index" />
-        <span v-else class="inline-flex items-center gap-1">
-          <AdvisorRedactAction
-            v-if="mainActionOf(row).id === 'redact'"
-            :finding="row"
-            @redact="openRedaction(row)"
-          />
-          <OButton
-            v-else
-            variant="outline"
-            size="xs"
-            :data-test="`o2-table-row-action-${mainActionOf(row).id}`"
-            @click.stop="mainActionOf(row).onSelect(row)"
-          >
-            {{ mainActionOf(row).label }}
-          </OButton>
-          <ODropdown side="bottom" align="end">
-            <template #trigger>
-              <OButton
-                variant="ghost"
-                size="icon-xs-sq"
-                icon-left="more-vert"
-                :aria-label="t('common.moreActions')"
-                data-test="o2-table-row-more-actions"
-                @click.stop
-              >
-                <OTooltip :content="t('common.moreActions')" />
-              </OButton>
-            </template>
-            <ODropdownItem
-              v-for="action in menuActionsOf(row)"
-              :key="action.id"
-              :icon-left="action.icon"
-              :disabled="!!action.disabled?.(row)"
-              focusable-unavailable
-              :description="action.disabled?.(row) || undefined"
-              :data-test="`o2-table-row-action-${action.id}-menu`"
-              @select="action.onSelect(row)"
-            >
-              <span>{{ action.label }}</span>
-            </ODropdownItem>
-          </ODropdown>
-        </span>
-      </template>
       <template #cell-kind="{ row }">
         <OTag
           type="advisorFindingKind"
@@ -179,17 +134,12 @@ import { useRouter } from "vue-router";
 import { keepPreviousData, useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
-import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
-import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
-import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { useAdvisorRights } from "@/composables/telemetryAdvisor/useAdvisorRights";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -203,7 +153,6 @@ import {
 } from "@/services/telemetry_advisor";
 import { advisorFindingsQuery, advisorSummaryQuery } from "@/services/telemetry_advisor.queries";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
-import AdvisorRedactAction from "./AdvisorRedactAction.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import AdvisorTarget from "./AdvisorTarget.vue";
 import { isRedactionSet, markRedactionSet } from "./advisorRedactionMarks";
@@ -218,7 +167,6 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
-const { isMobile } = useBreakpoint();
 const kind = ref<FindingKind | "all">("all");
 const page = ref(1);
 const pageSize = ref(20);
@@ -302,8 +250,7 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
     hideable: true,
     meta: { align: "right", headerTooltip: t("telemetryAdvisor.columns.estVolumeHelp") },
   },
-  // The table budgets icon buttons; the named button needs more.
-  { id: "actions", header: t("common.actions"), isAction: true, size: 200 },
+  { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
 const selected = ref<FindingView | null>(null);
@@ -314,12 +261,11 @@ const openRedaction = (row: FindingView) => {
   redactOpen.value = true;
 };
 
-/** In order: the first one a row can use is its named button, the rest are its menu. */
 const rowActions = computed(() => [
   {
     id: "drop",
     label: t("telemetryAdvisor.actions.drop"),
-    icon: "delete" as const,
+    icon: "block" as const,
     visible: (row: FindingView) => !!dropTargetOf(row),
     onSelect: (row: FindingView) => {
       const target = dropTargetOf(row);
@@ -338,7 +284,7 @@ const rowActions = computed(() => [
   {
     id: "retention",
     label: t("telemetryAdvisor.actions.shortenRetention"),
-    icon: "history-toggle-off" as const,
+    icon: "hourglass-empty" as const,
     visible: (row: FindingView) => row.kind === "unused_stream",
     onSelect: (row: FindingView) =>
       router.push(
@@ -370,9 +316,6 @@ const rowActions = computed(() => [
     },
   },
 ]);
-const actionsOf = (row: FindingView) => rowActions.value.filter((a) => a.visible?.(row) ?? true);
-const mainActionOf = (row: FindingView) => actionsOf(row)[0];
-const menuActionsOf = (row: FindingView) => actionsOf(row).slice(1);
 
 const onKind = (value: unknown) => {
   kind.value = (value as FindingKind | "all") || "all";

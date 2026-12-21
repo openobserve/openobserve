@@ -142,18 +142,21 @@ describe("AdvisorIndexTab", () => {
         plugins: [i18n, [VueQueryPlugin, { queryClient: new QueryClient() }]],
         stubs: {
           OTable: {
-            props: ["data"],
-            template:
-              '<div><slot v-for="row in data" name="row-actions" :row="row" :index="0" /></div>',
+            props: ["data", "rowActions"],
+            template: `<div><button
+              v-for="row in data"
+              :key="row.finding_key"
+              :data-test="'o2-table-row-action-open-' + row.field"
+              @click="rowActions.find((a) => a.id === 'open').onSelect(row)"
+            >{{ rowActions.find((a) => a.id === 'open').label(row) }}</button></div>`,
           },
-          OButton: { template: "<button><slot /></button>" },
         },
       },
     });
     await flushPromises();
-    await wrapper.get('[data-test="telemetry-advisor-index-open-host"]').trigger("click");
+    await wrapper.get('[data-test="o2-table-row-action-open-host"]').trigger("click");
     expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logstreams" }));
-    await wrapper.get('[data-test="telemetry-advisor-index-open-message"]').trigger("click");
+    await wrapper.get('[data-test="o2-table-row-action-open-message"]').trigger("click");
     expect(push).toHaveBeenLastCalledWith(expect.objectContaining({ name: "logs" }));
     wrapper.unmount();
   });

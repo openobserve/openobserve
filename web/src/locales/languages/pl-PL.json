@@ -41835,8 +41835,7 @@
       "viewRecords": "Zobacz pasujące rekordy",
       "notProof": "Pusta lista nie jest dowodem, że nie istnieją dane osobowe.",
       "method": "Znalezione przez dopasowanie wzorców do próbki do 28 000 wierszy na strumień z ostatnich 7 dni. Wykrywa pola, które zwykle zawierają wrażliwe wartości, a nie sporadyczne wycieki. Pola zagnieżdżone nie są skanowane, a wartości nie są przechowywane.",
-      "redactionSet": "Redakcja ustawiona",
-      "redactionSetHelp": "Pole opuści tę listę po następnym uruchomieniu."
+      "redactionSet": "Redakcja ustawiona"
     },
     "ignored": {
       "empty": "Nic nie jest ignorowane",

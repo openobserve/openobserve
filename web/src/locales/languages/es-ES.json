@@ -41835,8 +41835,7 @@
       "viewRecords": "Ver registros coincidentes",
       "notProof": "Una lista vacía no es prueba de que no existan datos personales.",
       "method": "Se encuentra comparando patrones con una muestra de hasta 28.000 filas por stream de los últimos 7 días. Detecta campos que suelen contener valores sensibles, no fugas ocasionales. Los campos anidados no se analizan y no se guarda ningún valor.",
-      "redactionSet": "Redacción definida",
-      "redactionSetHelp": "El campo sale de esta lista tras la próxima ejecución."
+      "redactionSet": "Redacción definida"
     },
     "ignored": {
       "empty": "No hay nada ignorado",

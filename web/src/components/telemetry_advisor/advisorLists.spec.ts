@@ -16,7 +16,6 @@
 import { nextTick, ref, type Component } from "vue";
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import OButton from "@/lib/core/Button/OButton.vue";
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -29,7 +28,6 @@ import TelemetryAdvisor from "@/views/TelemetryAdvisor.vue";
 import AdvisorApplied from "./AdvisorApplied.vue";
 import AdvisorIgnoreDialog from "./AdvisorIgnoreDialog.vue";
 import AdvisorOverview from "./AdvisorOverview.vue";
-import AdvisorRedactAction from "./AdvisorRedactAction.vue";
 import AdvisorRedactionDialog from "./AdvisorRedactionDialog.vue";
 import AdvisorSensitiveTable from "./AdvisorSensitiveTable.vue";
 import AdvisorStreamDetail from "./AdvisorStreamDetail.vue";
@@ -71,11 +69,17 @@ vi.mock("@/services/telemetry_advisor", async (importOriginal) => {
 });
 
 const TABLE_WITH_ROWS = {
-  props: ["data"],
+  props: ["data", "rowActions"],
   template: `<div><div v-for="row in data" :key="row.stream_name">
     <slot name="cell-name" :row="row" />
     <slot name="cell-lastQueried" :row="row" />
-    <slot name="row-actions" :row="row" :index="0" />
+    <button
+      v-for="a in (rowActions || []).filter((x) => x.visible?.(row) ?? true)"
+      :key="a.id"
+      :data-test="'o2-table-row-action-' + a.id"
+      :disabled="!!a.disabled?.(row)"
+      @click="a.onSelect(row)"
+    >{{ typeof a.label === "function" ? a.label(row) : a.label }}</button>
   </div></div>`,
 };
 
@@ -139,7 +143,7 @@ describe("Advisor lists", () => {
     ]);
   });
 
-  it("replaces Redact with a mark once the redaction is saved, until a newer sample", async () => {
+  it("disables Redact once the redaction is saved, until a newer sample", async () => {
     const finding = {
       kind: "sensitive_field",
       finding_key: "sensitive_field/logs/app/email",
@@ -150,35 +154,26 @@ describe("Advisor lists", () => {
       measured_at: 1,
     };
     api.findings.mockResolvedValue({ data: { items: [finding], total: 1 } });
-    const { wrapper } = mountList(
-      AdvisorSensitiveTable,
-      {},
-      { OTable: TABLE_WITH_ROWS, AdvisorRedactAction: false },
-    );
+    const { wrapper } = mountList(AdvisorSensitiveTable, {}, { OTable: TABLE_WITH_ROWS });
     await flushPromises();
-    const redact = () =>
-      wrapper
-        .findAllComponents(OButton)
-        .find((button) => button.attributes("data-test") === "o2-table-row-action-redact");
-    const mark = () => wrapper.find('[data-test="telemetry-advisor-sensitive-redaction-set"]');
+    const redact = () => wrapper.find('[data-test="o2-table-row-action-redact"]');
 
-    redact()!.vm.$emit("click", new MouseEvent("click"));
-    await nextTick();
+    expect(redact().exists()).toBe(true);
+    expect(redact().attributes("disabled")).toBeUndefined();
+    await redact().trigger("click");
     wrapper.getComponent(AdvisorRedactionDialog).vm.$emit("saved", finding);
     await nextTick();
-    expect(mark().exists()).toBe(true);
-    expect(redact()).toBeUndefined();
+    expect(redact().attributes("disabled")).toBeDefined();
 
     api.findings.mockResolvedValue({
       data: { items: [{ ...finding, measured_at: 2 }], total: 1 },
     });
     await queryClient.invalidateQueries({ queryKey: telemetryAdvisorKeys.results("acme") });
     await flushPromises();
-    expect(mark().exists()).toBe(false);
-    expect(redact()).toBeDefined();
+    expect(redact().attributes("disabled")).toBeUndefined();
   });
 
-  it("names the main action of each kind and keeps the others in the menu", async () => {
+  it("offers each kind only the actions it can use, as table row actions", async () => {
     const finding = (kind: string, stream_type = "logs") => ({
       kind,
       stream_type,
@@ -200,23 +195,17 @@ describe("Advisor lists", () => {
         total: 4,
       },
     });
-    const slot = { template: '<div><slot name="trigger" /><slot /></div>' };
-    const { wrapper } = mountList(
-      AdvisorOverview,
-      {},
-      { OTable: TABLE_WITH_ROWS, ODropdown: slot },
-    );
+    const { wrapper } = mountList(AdvisorOverview, {}, { OTable: TABLE_WITH_ROWS });
     await flushPromises();
     const actions = wrapper
-      .findAll('[data-test^="o2-table-row-"]')
-      .map((el) => el.attributes("data-test")!.replace(/^o2-table-row-(action-)?/, ""));
+      .findAll('[data-test^="o2-table-row-action-"]')
+      .map((el) => el.attributes("data-test")!.replace("o2-table-row-action-", ""));
     expect(actions).toEqual([
-      ...["drop", "more-actions", "retention-menu", "open-menu", "ignore-menu"],
-      ...["retention", "more-actions", "open-menu", "ignore-menu"],
-      ...["open", "more-actions", "ignore-menu"],
-      ...["more-actions", "open-menu", "ignore-menu"],
+      ...["drop", "retention", "open", "ignore"],
+      ...["retention", "open", "ignore"],
+      ...["open", "ignore"],
+      ...["redact", "open", "ignore"],
     ]);
-    expect(wrapper.findAllComponents(AdvisorRedactAction)).toHaveLength(1);
   });
 
   it.each([

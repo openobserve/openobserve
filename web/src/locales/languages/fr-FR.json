@@ -41835,8 +41835,7 @@
       "viewRecords": "Voir les enregistrements correspondants",
       "notProof": "Une liste vide ne prouve pas qu'il n'existe aucune donnée personnelle.",
       "method": "Détecté en comparant des motifs à un échantillon pouvant atteindre 28 000 lignes par flux sur les 7 derniers jours. Cela repère les champs qui contiennent habituellement des valeurs sensibles, pas les fuites occasionnelles. Les champs imbriqués ne sont pas analysés et aucune valeur n'est stockée.",
-      "redactionSet": "Masquage défini",
-      "redactionSetHelp": "Le champ quitte cette liste après la prochaine exécution."
+      "redactionSet": "Masquage défini"
     },
     "ignored": {
       "empty": "Rien n’est ignoré",

@@ -41835,8 +41835,7 @@
       "viewRecords": "Xem các bản ghi khớp",
       "notProof": "Danh sách trống không chứng minh rằng không có dữ liệu cá nhân.",
       "method": "Được tìm thấy bằng cách đối chiếu các mẫu với một mẫu tối đa 28.000 dòng cho mỗi stream trong 7 ngày qua. Cách này tìm các trường thường chứa giá trị nhạy cảm, không tìm các rò rỉ thỉnh thoảng. Các trường lồng nhau không được quét và không có giá trị nào được lưu.",
-      "redactionSet": "Đã đặt che thông tin",
-      "redactionSetHelp": "Trường sẽ rời khỏi danh sách này sau lần chạy tiếp theo."
+      "redactionSet": "Đã đặt che thông tin"
     },
     "ignored": {
       "empty": "Không có gì bị bỏ qua",

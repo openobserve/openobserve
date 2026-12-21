@@ -72,20 +72,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ effects[row.kind] }}
         </span>
       </template>
-      <template #row-actions="{ row, index }">
-        <span class="inline-flex items-center gap-1">
-          <OButton
-            v-if="!isMobile"
-            variant="outline"
-            size="xs"
-            :data-test="`telemetry-advisor-index-open-${row.field}`"
-            @click.stop="openAdvice(row)"
-          >
-            {{ openLabel(row) }}
-          </OButton>
-          <OTableRowActions :actions="rowActions" :row="row" :index="index" />
-        </span>
-      </template>
       <template #empty>
         <OEmptyState size="inline" icon="info" :title="t('telemetryAdvisor.index.empty')" />
       </template>
@@ -109,12 +95,9 @@ import { useRouter } from "vue-router";
 import { useQuery } from "@tanstack/vue-query";
 import OTable from "@/lib/core/Table/OTable.vue";
 import type { OTableColumnDef, OTablePaginationParams } from "@/lib/core/Table/OTable.types";
-import OTableRowActions from "@/lib/core/Table/sub-components/OTableRowActions.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import useBreakpoint from "@/composables/useBreakpoint";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
@@ -141,7 +124,6 @@ const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
 const { canPost } = useAdvisorRights();
-const { isMobile } = useBreakpoint();
 const page = ref(1);
 const pageSize = ref(PAGE_SIZES[0]);
 const findingsQuery = useQuery(() =>
@@ -186,7 +168,7 @@ const columns = computed<OTableColumnDef<FindingView>[]>(() => [
   { id: "field", header: t("telemetryAdvisor.columns.field"), size: 180 },
   { id: "evidence", header: t("telemetryAdvisor.columns.evidence"), size: 380, hideable: true },
   { id: "effect", header: t("telemetryAdvisor.columns.effect"), size: 220, hideable: true },
-  { id: "actions", header: t("common.actions"), isAction: true, size: 220 },
+  { id: "actions", header: t("common.actions"), isAction: true },
 ]);
 
 const ignoring = ref<FindingView | null>(null);
@@ -205,11 +187,9 @@ const openAdvice = (row: FindingView) =>
   );
 const rowActions = computed(() => [
   {
-    // On a phone the column holds only the row menu, so the named button moves into it.
     id: "open",
     label: openLabel,
     icon: (row: FindingView) => (isQueryAdvice(row) ? ("search" as const) : ("tune" as const)),
-    visible: () => isMobile.value,
     onSelect: openAdvice,
   },
   {
