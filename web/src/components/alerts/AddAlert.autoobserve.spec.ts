@@ -34,6 +34,10 @@ import {
   serviceKeyOf,
   useRecentlyCreated,
 } from "@/components/autoobserve/insight/bulk/useRecentlyCreated";
+import autoresolveService from "@/services/autoresolve";
+import { axiosReply } from "@/test/unit/helpers/mockService";
+import { autoresolveSummary } from "@/test/unit/helpers/alertAutoResolve";
+import { autoresolveSaved } from "@/test/unit/fixtures/autoresolveSaved";
 import AddAlert from "./AddAlert.vue";
 
 vi.mock("@/aws-exports", async (importOriginal) => {
@@ -436,6 +440,54 @@ describe("AddAlert with an AutoObserve prefill", () => {
       await flushPromises();
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(blockedToast()).toBeDefined();
+    });
+
+    describe("JSON Save with an AutoResolve picked", () => {
+      const zoConfig = store.state.zoConfig;
+      beforeEach(() => {
+        store.state.zoConfig = { ...zoConfig, autoresolve_enabled: true };
+        vi.spyOn(autoresolveService, "getSummary").mockResolvedValue(
+          axiosReply(autoresolveSummary()),
+        );
+        vi.spyOn(autoresolveService, "listSaved").mockResolvedValue(
+          axiosReply({ autoresolve: [autoresolveSaved({ id: "s-scale" })] }),
+        );
+        vi.spyOn(autoresolveService, "addSavedTrigger").mockResolvedValue(
+          axiosReply(autoresolveSaved({ id: "s-scale" })),
+        );
+      });
+      afterEach(() => {
+        store.state.zoConfig = zoConfig;
+        vi.restoreAllMocks();
+      });
+      const pickScale = async () => {
+        await openNoDataPrefill("enterprise", silent);
+        await flushPromises();
+        wrapper!
+          .findComponent({ name: "AlertSettings" })
+          .props("autoResolvePicks")
+          .pick(["s-scale"]);
+        await flushPromises();
+        vi.mocked(toast).mockClear();
+        vi.mocked(alertsService.create_by_alert_id).mockClear();
+      };
+
+      it("counts the pick as a target of a scheduled alert", async () => {
+        await pickScale();
+        await vm().saveAlertJson(JSON.stringify({ ...vm().jsonEditorData, destinations: [] }));
+        await flushPromises();
+        expect(blockedToast()).toBeUndefined();
+      });
+
+      it("does not count it for an alert the JSON makes real-time", async () => {
+        await pickScale();
+        await vm().saveAlertJson(
+          JSON.stringify({ ...vm().jsonEditorData, destinations: [], is_real_time: true }),
+        );
+        await flushPromises();
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        expect(blockedToast()).toBeDefined();
+      });
     });
 
     describe("a draft the org already has is not saved twice", () => {

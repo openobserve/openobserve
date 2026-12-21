@@ -565,12 +565,6 @@ export default defineComponent({
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
     );
 
-    // `=== true`, not truthy: /config is fetched without await, so the flag is
-    // briefly undefined and the entry must stay hidden rather than flash in.
-    const isWorkflowsEnabled = computed(
-      () => isEnterpriseOrCloud && store.state.zoConfig?.workflows_enabled === true,
-    );
-
     // Monitor needs no flag or (on OSS) license; the eval sections gate on `online_evals_enabled` themselves.
     const aiObservabilityMenuState = computed<FeatureState>(() =>
       isEnterpriseOrCloud ? featureState(features.value, "ai_observability") : "enabled",
@@ -1093,7 +1087,7 @@ export default defineComponent({
     // when the edition allows it but the flag is off, or doesn't offer it (`!access.visible`).
     const syncGatedMenuEntry = (
       name: string,
-      featureKey: "incidents" | "workflows",
+      featureKey: "incidents",
       enabledByRuntimeFlag: boolean,
       anchorName: string,
       entry: Omit<NavItem, "locked" | "lockedMessage">,
@@ -1187,20 +1181,9 @@ export default defineComponent({
     };
     watch(downtimesMenuState, () => updateDowntimesMenu(), { immediate: false });
 
-    // Insert the Workflows entry after Alerts. Idempotent.
-    const updateWorkflowsMenu = () => {
-      syncGatedMenuEntry("workflows", "workflows", isWorkflowsEnabled.value, "alertList", {
-        title: t("menu.workflows"),
-        icon: "schema",
-        link: "/workflows",
-        name: "workflows",
-      });
-    };
-
     // If `/config` resolves after this component mounted (or the state flips),
     // keep the menu in sync — same contract as the other flag-driven entries.
     watch([isIncidentsEnabled, features], () => updateIncidentsMenu(), { immediate: false });
-    watch([isWorkflowsEnabled, features], () => updateWorkflowsMenu(), { immediate: false });
     const splitterModel = ref(100);
     const selectedLanguage: any = langList.find((l) => l.code == getLocale()) || langList[0];
 
@@ -1310,7 +1293,6 @@ export default defineComponent({
       updateAutoObserveMenu();
       updateIncidentsMenu();
       updateDowntimesMenu();
-      updateWorkflowsMenu();
       updateSyntheticMenu();
       updateProfilesMenu();
       updateAIObservabilityMenu();

@@ -99,7 +99,7 @@ use {
         ai, alert_calibration, annotation_queues, annotations, anomaly_detection, autoobserve,
         autoresolve, datasets, discovery, domain_management, eval_jobs, experiments, fleet, gen_ai,
         keys, license, oncall, playground, prompts, providers, quality, remote_tasks,
-        score_configs, scorers, workflows,
+        score_configs, scorers,
     },
     openobserve_api_pipelines::request::re_pattern,
     openobserve_api_search::search::patterns,
@@ -747,10 +747,6 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     }
     let segments = path.split('/').collect::<Vec<_>>();
     if method == Method::PUT && segments.ends_with(&["prompts", "settings", "secret"]) {
-        return true;
-    }
-    // Sample data for an endpoint test is often a pasted real call, credentials included.
-    if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
     // The license key is a bare `key` field, a name too common to redact on every route.
@@ -1914,14 +1910,6 @@ pub fn basic_routes() -> Router {
             alerts::external_events::MAX_BODY_BYTES,
         ));
 
-    // Merged after the route_layer above, so the incident body limit does not wrap these routes.
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().common.workflows_enabled
-        && openobserve_core::workflows::http_trigger::hooks_enabled()
-    {
-        router = router.merge(workflow_hook_routes());
-    }
-
     // Slack signs these requests; ENT verifies the signature, so they stay out of auth_middleware.
     router = router
         .route(
@@ -2021,23 +2009,6 @@ fn mobile_routes() -> Router {
         .route("/api/v1/mobile", any(not_found))
         .route("/api/v1/mobile/", any(not_found))
         .route("/api/v1/mobile/{*rest}", any(not_found))
-}
-
-/// Public workflow hooks; the handler reads the body itself, this limit is only defence in depth.
-#[cfg(feature = "enterprise")]
-fn workflow_hook_routes() -> Router {
-    Router::new()
-        .route(
-            "/api/v2/{org_id}/workflows/hooks/{trigger_id}",
-            post(workflows::hooks::invoke),
-        )
-        .route(
-            "/api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id}",
-            get(workflows::hooks::run_status),
-        )
-        .layer(DefaultBodyLimit::max(
-            openobserve_core::workflows::http_trigger::HARD_BODY_CAP,
-        ))
 }
 
 /// Create config routes. `/` is served WITHOUT auth (the login page bootstraps
@@ -3051,73 +3022,6 @@ fn service_route_table() -> Router {
         // The licence can load after the router is built, so each handler checks the full gate.
         if get_o2_config().autoresolve.enabled {
             router = autoresolve_routes(router);
-        }
-
-        if get_o2_config().common.workflows_enabled {
-            // workflows
-            router = router
-                .route(
-                    "/{org_id}/workflows",
-                    get(workflows::list_workflows).post(workflows::save_workflow),
-                )
-                .route(
-                    "/v2/{org_id}/workflows/move",
-                    patch(workflows::move_workflows),
-                )
-                .route(
-                    "/{org_id}/workflows/{id}",
-                    delete(workflows::delete_workflows).put(workflows::update_workflows),
-                )
-                .route("/{org_id}/workflows/test", post(workflows::test_workflow))
-                .route(
-                    "/{org_id}/workflows/{id}/trigger",
-                    post(workflows::trigger_workflow),
-                )
-                .route(
-                    "/{org_id}/workflows/{id}/history",
-                    get(workflows::get_workflow_history),
-                )
-                .route(
-                    "/{org_id}/workflows/{id}/errors/{run_id}",
-                    get(workflows::get_workflow_errors),
-                )
-                .route(
-                    "/{org_id}/workflows/{id}/retry",
-                    post(workflows::retry_workflow),
-                )
-                .route(
-                    "/{org_id}/workflows/{id}/enable",
-                    put(workflows::enable_workflow),
-                )
-                .route(
-                    "/{org_id}/workflows/promote/{id}",
-                    post(workflows::promote_draft),
-                );
-            if openobserve_core::workflows::http_trigger::hooks_enabled() {
-                router = router
-                    .route(
-                        "/{org_id}/workflows/{id}/http_trigger",
-                        get(workflows::http_trigger::get_http_trigger)
-                            .put(workflows::http_trigger::put_http_trigger)
-                            .delete(workflows::http_trigger::delete_http_trigger),
-                    )
-                    .route(
-                        "/{org_id}/workflows/{id}/http_trigger/credentials",
-                        post(workflows::http_trigger::rotate_http_credential),
-                    )
-                    .route(
-                        "/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}",
-                        delete(workflows::http_trigger::revoke_http_credential),
-                    )
-                    .route(
-                        "/{org_id}/workflows/{id}/http_trigger/credentials/{cred_id}/secret",
-                        get(workflows::http_trigger::reveal_http_credential_secret),
-                    )
-                    .route(
-                        "/{org_id}/workflows/{id}/http_trigger/test",
-                        post(workflows::http_trigger::test_http_trigger),
-                    );
-            }
         }
     }
 
@@ -5326,27 +5230,6 @@ mod tests {
     }
 
     #[test]
-    fn workflow_endpoint_test_bodies_are_redacted() {
-        for path in [
-            "org/workflows/wf1/http_trigger/test",
-            "api/org/workflows/wf1/http_trigger/test",
-        ] {
-            assert!(is_secret_write(&Method::POST, path), "{path}");
-            assert_eq!(
-                audited(Method::POST, path, r#"{"data":[{"password":"p"}]}"#),
-                "[REDACTED: secret write]"
-            );
-        }
-        for (method, path) in [
-            (Method::PUT, "org/workflows/wf1/http_trigger"),
-            (Method::POST, "org/workflows/wf1/http_trigger/credentials"),
-            (Method::POST, "org/workflows/test"),
-        ] {
-            assert!(!is_secret_write(&method, path), "{method} {path}");
-        }
-    }
-
-    #[test]
     fn a_stream_named_secrets_keeps_normal_audit_handling() {
         for path in [
             "org/secrets/_around",
@@ -6965,46 +6848,9 @@ mod tests {
         assert_eq!(dd_send(req).await.0, StatusCode::UNAUTHORIZED);
     }
 
-    // Refused before any lookup, so a 400 proves the hook handler owns the path without a DB.
-    #[cfg(feature = "enterprise")]
-    fn credential_in_url_probe() -> Request<Body> {
-        Request::builder()
-            .method(Method::POST)
-            .uri("/api/v2/o/workflows/hooks/x?token=a")
-            .body(Body::empty())
-            .unwrap()
-    }
-
-    // basic_routes already holds the hook routes when the process runs with hooks on.
-    #[cfg(feature = "enterprise")]
-    fn hook_routes_unless_registered() -> Router {
-        if get_o2_config().common.workflows_enabled
-            && openobserve_core::workflows::http_trigger::hooks_enabled()
-        {
-            Router::new()
-        } else {
-            workflow_hook_routes()
-        }
-    }
-
     #[cfg(feature = "enterprise")]
     #[tokio::test]
-    async fn create_app_router_builds_with_workflow_hook_routes() {
-        let app = Router::new()
-            .merge(basic_routes())
-            .merge(hook_routes_unless_registered())
-            .merge(splunk_collector_routes())
-            .nest("/config", config_routes())
-            .nest("/api", service_routes())
-            .merge(other_service_routes())
-            .merge(proxy_routes(true));
-        let status = app
-            .oneshot(credential_in_url_probe())
-            .await
-            .unwrap()
-            .status();
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-
+    async fn meta_routes_sit_beside_org_routes() {
         // The literal `_meta` routes sit beside `/{org_id}/..` without taking over org paths.
         let table = Router::new().nest("/api", service_route_table());
         let answer = async |method: Method, uri: &str| {
@@ -7025,30 +6871,6 @@ mod tests {
         assert!(support.contains("SA-06"), "{support}");
         let streams = answer(Method::GET, "/api/default/streams").await;
         assert!(!streams.contains("SA-0"), "{streams}");
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[tokio::test]
-    async fn router_node_app_builds_with_workflow_hook_routes() {
-        let router_routes = Router::new()
-            .merge(crate::router::http::create_router_routes())
-            .nest("/config", config_routes())
-            .merge(proxy_routes(true));
-        let app = Router::new()
-            .merge(basic_routes())
-            .merge(hook_routes_unless_registered())
-            .merge(crate::router::http::create_splunk_collector_proxy_routes())
-            .merge(router_routes);
-        let status = app
-            .oneshot(credential_in_url_probe())
-            .await
-            .unwrap()
-            .status();
-        assert_eq!(
-            status,
-            StatusCode::BAD_REQUEST,
-            "the hook route wins over /api/{{*path}}"
-        );
     }
 
     #[tokio::test]
@@ -8586,7 +8408,7 @@ mod tests {
     }
 
     async fn refusal_parts(error: AuthError, denied: bool) -> (StatusCode, String) {
-        refusal_parts_on(error, denied, "workflows:default").await
+        refusal_parts_on(error, denied, "incidents:default").await
     }
 
     async fn refusal_parts_on(
@@ -8595,7 +8417,7 @@ mod tests {
         o2_type: &str,
     ) -> (StatusCode, String) {
         let denial = denied.then(|| {
-            let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("workflows".into());
+            let err = infra::errors::ErrorCodes::LicenseFeatureNotEntitled("incidents".into());
             (
                 StatusCode::FORBIDDEN,
                 axum::Json(common::meta::http::HttpResponse::error_code(err)),
@@ -8620,7 +8442,7 @@ mod tests {
         let (status, body) = refusal_parts(role(), true).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(body.contains("40001"), "{body}");
-        assert!(body.contains("Workflows"), "{body}");
+        assert!(body.contains("Incidents"), "{body}");
 
         assert_eq!(
             refusal_parts(role(), false).await,
@@ -8663,7 +8485,7 @@ mod tests {
         let cases: [(&str, AuthError, &str, (StatusCode, String)); 5] = [
             ("autoresolve_org", role(), "autoresolve:myorg", refused.clone()),
             ("autoresolve_all_org", role(), "autoresolve:_all_myorg", refused),
-            ("other_resource", role(), "workflows:myorg", bare.clone()),
+            ("other_resource", role(), "incidents:myorg", bare.clone()),
             ("prefix_lookalike", role(), "autoresolve_x:myorg", bare),
             ("failed_credential", AuthError::Unauthorized("no".to_string()), "autoresolve:myorg", (StatusCode::UNAUTHORIZED, "no".to_string())),
         ];
@@ -8764,11 +8586,9 @@ mod tests {
             "/api/slack/events",
             "/api/slack/interactions",
             "/api/v2/{org_id}/alerts/charts/render",
-            // These four are refused inside their handlers, only after the credential is verified.
+            // These two are refused inside their handlers, only after the credential is verified.
             "/api/v2/{org_id}/oncall/ack",
             "/api/v2/{org_id}/oncall/ack/voice/{token}",
-            "/api/v2/{org_id}/workflows/hooks/{trigger_id}",
-            "/api/v2/{org_id}/workflows/hooks/{trigger_id}/runs/{run_id}",
             "/azure",
             "/docs",
             "/healthz",
@@ -8793,9 +8613,6 @@ mod tests {
             &production[start..start + production[start..].find("\n}\n").unwrap()]
         };
         let mut found = routes_without_a_gate(body("pub fn basic_routes() -> Router {"));
-        found.extend(routes_without_a_gate(body(
-            "fn workflow_hook_routes() -> Router {",
-        )));
         found.sort_unstable();
         assert_eq!(
             found, public_ungated,

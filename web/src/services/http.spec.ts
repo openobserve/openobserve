@@ -221,8 +221,8 @@ describe("response interceptor — license 403 handling", () => {
 
   const forbidden = (data: Record<string, unknown>) => ({
     response: { status: 403, data },
-    request: { responseURL: "http://localhost:5080/api/org/workflows" },
-    config: { url: "/api/org/workflows" },
+    request: { responseURL: "http://localhost:5080/api/org/synthetics" },
+    config: { url: "/api/org/synthetics" },
   });
 
   beforeEach(() => {
@@ -235,12 +235,12 @@ describe("response interceptor — license 403 handling", () => {
   });
 
   it("sends the missing features of a code 40001 denial to the top bar", async () => {
-    const error = forbidden({ code: 40001, error_detail: "oncall, workflows" });
+    const error = forbidden({ code: 40001, error_detail: "oncall, synthetics" });
     (error.config as Record<string, unknown>).startedAt = 42;
 
     await expect(errorHandler()(error)).rejects.toBe(error);
 
-    expect(addLicenseDeniedError).toHaveBeenCalledWith(["oncall", "workflows"], 42);
+    expect(addLicenseDeniedError).toHaveBeenCalledWith(["oncall", "synthetics"], 42);
     expect(recordForbidden).not.toHaveBeenCalled();
   });
 

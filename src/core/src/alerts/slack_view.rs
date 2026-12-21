@@ -414,7 +414,6 @@ mod tests {
             enabled,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: serde_json::json!([]),
             priority: None,
             tags: None,
             owner: None,

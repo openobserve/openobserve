@@ -544,7 +544,7 @@ struct GroupDispatchOutcome {
     errors: Vec<String>,
     /// Firing groups no send was made for; a dropped page is not a destination failing.
     undelivered: Vec<String>,
-    /// Whether any group's send dispatched a destination or workflow.
+    /// Whether any group's send dispatched a destination.
     attempted: bool,
     /// The state layer failed, so nothing was even attempted. Distinct from
     /// "delivered nothing": a zero/zero result otherwise reads as a clean run
@@ -1671,12 +1671,7 @@ async fn handle_composite_alert_trigger(
             .definition
             .destinations
             .as_array()
-            .is_none_or(Vec::is_empty)
-            || !definition
-                .definition
-                .workflows
-                .as_array()
-                .is_none_or(Vec::is_empty);
+            .is_none_or(Vec::is_empty);
         #[cfg(feature = "enterprise")]
         let opens_incident = composite_opens_incident(
             has_targets,
@@ -1728,17 +1723,10 @@ async fn handle_composite_alert_trigger(
                 composite_incident_handled = incident_handled;
             }
 
-            let delivery_result = if !should_dispatch_after_incident(
-                incident_handled,
-                !notification_alert.workflows.is_empty(),
-            ) {
+            let delivery_result = if incident_handled {
                 Ok(crate::alerts::alert::NotificationOutcome::default())
             } else {
-                let skip_destinations = if incident_handled {
-                    &notification_alert.destinations
-                } else {
-                    &scheduled_data.notified_destinations
-                };
+                let skip_destinations = &scheduled_data.notified_destinations;
                 notification_alert
                     .send_notification(
                         trace_id,
@@ -1934,13 +1922,6 @@ async fn handle_composite_alert_trigger(
     Ok(())
 }
 
-fn should_dispatch_after_incident(
-    incident_destinations_handled: bool,
-    has_workflows: bool,
-) -> bool {
-    !incident_destinations_handled || has_workflows
-}
-
 /// Whether a matched evaluation's rows go to the notification path.
 fn should_notify_rows(rows_empty: bool, multi_alert: bool) -> bool {
     // A zero-row `<`/`=` match still fires; only per-group dispatch has no group to send it to.
@@ -1988,7 +1969,7 @@ fn composite_suppressed_by<'a>(
     downtime.filter(|_| !matches!(outcome, RunOutcome::Pending))
 }
 
-/// A composite with no destinations and no workflows delivers nothing, so it opens no incident.
+/// A composite with no destinations delivers nothing, so it opens no incident.
 #[cfg(feature = "enterprise")]
 fn composite_opens_incident(has_targets: bool, creates_incident: bool) -> bool {
     has_targets && creates_incident
@@ -2023,9 +2004,9 @@ fn composite_delivery_error(
     }
 }
 
-/// Whether a failed send ends its cycle; a license denial does at once, since no retry can pass.
-fn retries_exhausted(error: &AlertError, retries: i32, max_retries: i32) -> bool {
-    retries + 1 >= max_retries || matches!(error, AlertError::FeatureNotLicensed(_))
+/// Whether a failed send ends its cycle.
+fn retries_exhausted(retries: i32, max_retries: i32) -> bool {
+    retries + 1 >= max_retries
 }
 
 /// Whether this send ends a composite's notification cycle instead of retrying what failed.
@@ -2036,7 +2017,7 @@ fn composite_cycle_ends(
 ) -> bool {
     match delivery {
         Ok(outcome) => outcome.failed.is_empty() || retries + 1 >= max_retries,
-        Err(error) => retries_exhausted(error, retries, max_retries),
+        Err(_) => retries_exhausted(retries, max_retries),
     }
 }
 
@@ -4635,10 +4616,7 @@ async fn handle_alert_triggers(
         trigger_data_stream.start_time = alert_start_time;
         trigger_data_stream.end_time = alert_end_time;
 
-        if !should_dispatch_after_incident(
-            incident_handled_notification,
-            !alert.workflows.is_empty(),
-        ) {
+        if incident_handled_notification {
             // Notification was handled (sent or suppressed) inside correlate_alert_to_incident.
             // Still advance the trigger state so the scheduler moves forward normally.
             record_delivery(&mut trigger_data);
@@ -4650,20 +4628,19 @@ async fn handle_alert_triggers(
             };
             new_trigger.data = json::to_string(&trigger_data).unwrap();
             db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
-        } else if !incident_handled_notification
-            && let Some(dispatch) = dispatch_per_group(
-                &alert,
-                &folder_id,
-                &scheduler_trace_id,
-                trigger_results.group_classification.as_ref(),
-                &data,
-                trigger_results.end_time,
-                eval_level,
-                Some(start_time),
-                triggered_at,
-                now,
-            )
-            .await
+        } else if let Some(dispatch) = dispatch_per_group(
+            &alert,
+            &folder_id,
+            &scheduler_trace_id,
+            trigger_results.group_classification.as_ref(),
+            &data,
+            trigger_results.end_time,
+            eval_level,
+            Some(start_time),
+            triggered_at,
+            now,
+        )
+        .await
         {
             // Per-group dispatch REPLACES the alert-level send (§5.5 MN-1):
             // sending both would page the worst group twice per incident.
@@ -4740,14 +4717,7 @@ async fn handle_alert_triggers(
             new_trigger.data = json::to_string(&trigger_data).unwrap();
             db::scheduler::update_trigger(new_trigger, true, &query_trace_id).await?;
         } else {
-            // Incident correlation owns destination delivery, but workflows are
-            // dispatched only here. Skip destinations already handled by the
-            // incident path so the same firing cannot page them twice.
-            let skip_destinations: &[String] = if incident_handled_notification {
-                alert.destinations_for_level(eval_level)
-            } else {
-                ledger_for_level(&alert, &trigger_data, eval_level)
-            };
+            let skip_destinations = ledger_for_level(&alert, &trigger_data, eval_level);
             let sent = alert
                 .send_notification(
                     &scheduler_trace_id,
@@ -4762,7 +4732,6 @@ async fn handle_alert_triggers(
                     episode_key.clone(),
                 )
                 .await;
-            // The incident notification stamped above counts even if only workflows ran here.
             trigger_data_stream.delivery_attempted = Some(
                 send_attempted(&sent) || trigger_data_stream.delivery_attempted.unwrap_or(false),
             );
@@ -4907,7 +4876,7 @@ async fn handle_alert_triggers(
                         new_trigger.org,
                         new_trigger.module_key
                     );
-                    if retries_exhausted(&e, trigger.retries, max_retries) {
+                    if retries_exhausted(trigger.retries, max_retries) {
                         // It has been tried the maximum time, just update the
                         // next_run_at to the next expected trigger time
                         log::debug!(
@@ -8327,13 +8296,6 @@ mod tests {
     }
 
     #[test]
-    fn incident_destination_delivery_does_not_suppress_attached_workflows() {
-        assert!(should_dispatch_after_incident(true, true));
-        assert!(!should_dispatch_after_incident(true, false));
-        assert!(should_dispatch_after_incident(false, false));
-    }
-
-    #[test]
     fn zero_row_match_notifies_unless_multi_alert() {
         assert!(should_notify_rows(true, false));
         assert!(!should_notify_rows(true, true));
@@ -9743,36 +9705,18 @@ mod tests {
     }
 
     #[test]
-    fn test_a_license_denial_ends_the_retry_cycle_at_once() {
-        let denied = crate::alerts::alert::all_workflows_failed_error(1, 1, String::new());
-        let mixed = crate::alerts::alert::all_workflows_failed_error(1, 2, "timed out".to_string());
-        let failed = AlertError::SendNotificationError {
-            error_message: "http 500".to_string(),
-        };
-        for (error, retries, max_retries, exhausted) in [
-            (&denied, 0, 3, true),
-            (&denied, 2, 3, true),
-            (&mixed, 0, 3, false),
-            (&failed, 0, 3, false),
-            (&failed, 1, 3, false),
-            (&failed, 2, 3, true),
-        ] {
+    fn test_a_failed_send_ends_the_retry_cycle_at_its_last_retry() {
+        for (retries, max_retries, exhausted) in [(0, 3, false), (1, 3, false), (2, 3, true)] {
             assert_eq!(
-                retries_exhausted(error, retries, max_retries),
+                retries_exhausted(retries, max_retries),
                 exhausted,
-                "{error} at {retries}/{max_retries}"
+                "{retries}/{max_retries}"
             );
         }
     }
 
     #[test]
-    fn test_a_license_denial_leaves_a_composite_to_its_normal_sweep() {
-        let denied = Err(crate::alerts::alert::all_workflows_failed_error(
-            1,
-            1,
-            String::new(),
-        ));
-        assert!(composite_cycle_ends(&denied, 0, 3));
+    fn test_a_failed_composite_send_ends_its_cycle_at_its_last_retry() {
         let failed = Err(AlertError::SendNotificationError {
             error_message: "http 500".to_string(),
         });
@@ -9864,19 +9808,6 @@ mod tests {
     }
 
     #[test]
-    fn test_composite_history_quotes_a_license_denial() {
-        let denied = Err(crate::alerts::alert::all_workflows_failed_error(
-            1,
-            1,
-            String::new(),
-        ));
-        assert_eq!(
-            composite_delivery_error(&denied, None).as_deref(),
-            Some(crate::alerts::alert::WORKFLOWS_UNLICENSED_REASON)
-        );
-    }
-
-    #[test]
     fn test_composite_delivery_error_for_every_send_result() {
         let delivered = Ok(NotificationOutcome {
             succeeded: vec!["slack".to_string()],
@@ -9914,14 +9845,14 @@ mod tests {
             Some("slack: http 500")
         );
 
-        let workflow_failed = Ok(NotificationOutcome {
-            failed: vec!["workflow".to_string()],
-            error_message: "workflow timed out".to_string(),
+        let destination_failed = Ok(NotificationOutcome {
+            failed: vec!["pagerduty".to_string()],
+            error_message: "pagerduty timed out".to_string(),
             ..Default::default()
         });
         assert_eq!(
-            composite_delivery_error(&workflow_failed, incident_error()).as_deref(),
-            Some("slack: http 500; workflow timed out")
+            composite_delivery_error(&destination_failed, incident_error()).as_deref(),
+            Some("slack: http 500; pagerduty timed out")
         );
     }
 
@@ -10104,7 +10035,7 @@ mod tests {
         );
         assert!(
             failed_cycle_delivered(true, &[]),
-            "the incident path delivered the page and only a workflow failed"
+            "the incident path delivered the page and only another send failed"
         );
     }
 
@@ -10544,7 +10475,6 @@ mod tests {
             enabled: true,
             silence_seconds: 0,
             creates_incident: false,
-            workflows: serde_json::json!([]),
             priority: None,
             tags: Some(serde_json::json!(["service:payments"])),
             owner: None,
@@ -10916,13 +10846,12 @@ mod tests {
         assert_eq!(fired.status, RunOutcome::NotifyFailed);
         assert_eq!(fired.error.as_deref(), Some("slack: http 500"));
 
-        let mut workflow_failed = TriggerData {
+        let mut send_failed = TriggerData {
             status: RunOutcome::NotifyFailed,
-            error: Some("workflow x failed".to_string()),
+            error: Some("pagerduty x failed".to_string()),
             ..Default::default()
         };
-        let kept =
-            record_incident_notify_failure(&mut workflow_failed, "slack: http 500".to_string());
+        let kept = record_incident_notify_failure(&mut send_failed, "slack: http 500".to_string());
         assert_eq!(kept, RunOutcome::NotifyFailed);
     }
 
@@ -11116,7 +11045,6 @@ mod tests {
             name: id.to_string(),
             expression,
             destinations: serde_json::json!([]),
-            workflows: serde_json::json!([]),
             enabled: true,
             ..Default::default()
         };

@@ -715,8 +715,7 @@ async function seedNotificationDestination(page, baseName) {
  * A scheduled alert that pages a team.
  *
  * `oncall_team` is an on-call team's **id**. It is a destination in its own
- * right (§4.1): an alert carrying it saves with `destinations: []` and
- * `workflows: []`.
+ * right (§4.1): an alert carrying it saves with `destinations: []`.
  *
  * `multiAlert` is the §5 distinction and it is NOT cosmetic. With
  * `aggregation.multi_alert: true` a result set spanning two owning teams opens

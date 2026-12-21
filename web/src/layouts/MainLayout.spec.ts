@@ -1761,7 +1761,6 @@ describe("MainLayout — rail source", () => {
         "notifications-active",
         "navigation",
         "notifications-paused",
-        "schema",
         "auto-awesome",
         "radar",
         "memory",

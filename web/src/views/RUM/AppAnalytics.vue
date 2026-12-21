@@ -24,7 +24,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     icon="insights"
     bleed
   >
-    <!-- Beta tag rides inside the title line, like Workflows (see BetaBadge.vue). -->
+    <!-- Beta tag rides inside the title line (see BetaBadge.vue). -->
     <template #title>
       <span class="inline-flex items-center gap-2">
         {{ t("rum.analytics.title") }}

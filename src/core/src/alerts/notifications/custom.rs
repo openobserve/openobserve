@@ -192,9 +192,8 @@ pub(crate) fn apply_custom_template_plain(
         )
         .replace("{recovery_reason}", &esc(&ctx.recovery_reason))
         // Feature 2 (PT-4 / PT-9). Scope is DESTINATION TEMPLATES ONLY (D25):
-        // incident notifications build custom JSON and workflows carry
-        // hard-coded metadata; neither is wired here in v1. Unset priority and
-        // empty tags render as "" rather than "P0"/"null", so a template that
+        // incident notifications build custom JSON and are not wired here in v1.
+        // Unset priority and empty tags render as "" rather than "P0"/"null", so a template that
         // interpolates them unconditionally still produces clean output.
         .replace("{alert_priority}", &esc(&ctx.alert_priority))
         .replace("{alert_tags}", &esc(&ctx.alert_tags))

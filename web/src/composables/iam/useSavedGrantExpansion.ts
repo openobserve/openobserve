@@ -143,24 +143,6 @@ export const useSavedGrantExpansion = (deps: ExpansionDeps) => {
           }
         }
 
-        if (!resourceMapper[resource] && resource === "workflows") {
-          if (!resourceMapper["workflow_folder"]) {
-            resourceMapper["workflow_folder"] = getResourceByName(
-              permissionsState.permissions,
-              "workflow_folder",
-            ) as Resource;
-          }
-
-          await getResourceEntities(resourceMapper["workflow_folder"]);
-
-          if (!resourceMapper[resource]) {
-            resourceMapper[resource] = getResourceByName(
-              permissionsState.permissions,
-              resource,
-            ) as Resource;
-          }
-        }
-
         if (!resourceMapper[resource]) continue;
 
         if (resourceMapper[resource].parent && !resourceMapper[resourceMapper[resource].parent]) {
@@ -211,11 +193,6 @@ export const useSavedGrantExpansion = (deps: ExpansionDeps) => {
         } else if (resource === "downtime") {
           // Plain downtime ids too, so the same sweep applies.
           for (const folderEntity of resourceMapper["downtime_folder"]?.entities ?? []) {
-            await getResourceEntities(folderEntity as Entity);
-          }
-        } else if (resource === "workflows") {
-          // Plain workflow ids too, so the same sweep applies.
-          for (const folderEntity of resourceMapper["workflow_folder"]?.entities ?? []) {
             await getResourceEntities(folderEntity as Entity);
           }
         } else if (resource === "prompt") {

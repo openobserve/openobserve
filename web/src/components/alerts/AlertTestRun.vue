@@ -15,13 +15,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import AlertBacktest from "@/components/alerts/AlertBacktest.vue";
 import { starterContentSpec } from "@/components/alerts/template-content/contentSpec";
+import { ALERT_FORM_CONTEXT_KEY } from "@/components/alerts/alertFormContext";
 import destinationService from "@/services/alert_destination";
 import { useAlertTestRun } from "@/composables/alerts/useAlertTestRun";
 import { useAlertStreamQuery } from "@/composables/alerts/useAlertStreamQuery";
@@ -63,6 +64,7 @@ const emit = defineEmits<{ (e: "close"): void }>();
 const { t } = useI18nTyped();
 const store = useStore();
 const testRun = useAlertTestRun();
+const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 
 const TONE_CLASS: Record<TestRunTone, string> = {
@@ -189,7 +191,12 @@ const report = computed(() => {
     previewPeak: props.previewPeak,
     unit: props.unit,
     filtered: filtered.value,
-    noDestination: !!props.body && !reachesSomeone(props.body, store.state.zoConfig),
+    noDestination:
+      !!props.body &&
+      !reachesSomeone(
+        { ...props.body, autoresolves: formContext?.autoResolves?.value },
+        store.state.zoConfig,
+      ),
   });
 });
 

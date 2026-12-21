@@ -88,7 +88,6 @@ const RESERVED_STREAM_SLOTS: &[&str] = &[
     "synthetics",
     "tasks",
     "users",
-    "workflows",
 ];
 /// Router literals that axum hands to their own routes instead of the `{alert_id}` slot.
 const ALERT_ID_LITERALS: &[&str] = &[

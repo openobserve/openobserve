@@ -51,6 +51,15 @@ const DEFAULT_FOLDER_SWEEP_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(15 * 60),
 ];
 
+/// Object types of removed features, with the model versions `[from, to)` that defined them.
+const RETIRED_TYPES: [(&str, &str, &str); 5] = [
+    ("secret_access", "0.0.71", "0.0.74"),
+    ("secret_backends", "0.0.71", "0.0.74"),
+    ("secrets", "0.0.71", "0.0.74"),
+    ("workflows", "0.0.37", "0.0.77"),
+    ("workflow_folder", "0.0.47", "0.0.77"),
+];
+
 /// Which back-fills the jump from one model version to another still owes.
 #[derive(Default)]
 struct PendingMigrations {
@@ -73,13 +82,11 @@ struct PendingMigrations {
     anomaly_detection: bool,
     online_eval: bool,
     billing_group: bool,
-    workflows: bool,
     synthetics: bool,
     stream_names: bool,
     oncall: bool,
     annotation_queues_datasets: bool,
     llm_workbench: bool,
-    workflow_folders: bool,
     synthetic_environments: bool,
     prompts: bool,
     prompt_folders: bool,
@@ -116,10 +123,8 @@ impl PendingMigrations {
             llm_workbench: true,
             billing_group: true,
             synthetics: true,
-            workflows: true,
             oncall: true,
             annotation_queues_datasets: true,
-            workflow_folders: true,
             synthetic_environments: true,
             prompts: true,
             prompt_folders: true,
@@ -262,13 +267,13 @@ pub async fn init() -> Result<(), anyhow::Error> {
         .as_ref()
         .map(|existing_meta_model| existing_meta_model.version.clone());
     // Taken before the new model replaces it: deletes validate against a model with these types.
-    let retired_store_model = existing_meta
+    let retired = existing_meta
         .as_ref()
-        .filter(|existing| holds_retired_secret_store_types(&existing.version))
-        .map(|existing| (existing.store_id.clone(), existing.model_id.clone()));
+        .map(|existing| (existing, retired_types(&existing.version)))
+        .filter(|(_, types)| !types.is_empty());
     // The version is saved only after cleanup, so a failed sweep is retried on the next start.
-    if let Some((store_id, model_id)) = &retired_store_model
-        && let Err(e) = delete_retired_secret_store_tuples(store_id, model_id).await
+    if let Some((existing, types)) = &retired
+        && let Err(e) = delete_retired_tuples(&existing.store_id, &existing.model_id, types).await
     {
         dist_lock::unlock(&locker)
             .await
@@ -496,16 +501,6 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
         }
     }
-    if pending.workflow_folders {
-        match migrations::migrate_workflow_folders().await {
-            Ok(_) => {
-                log::info!("[OFGA:Local] Workflow folders migrated to openfga");
-            }
-            Err(e) => {
-                log::error!("[OFGA:Local] Error migrating workflow folders to openfga: {e}");
-            }
-        }
-    }
     if pending.prompt_folders {
         match migrations::migrate_prompt_folders().await {
             Ok(_) => {
@@ -628,9 +623,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     if pending.synthetics {
         keys.extend(["synthetic_folder", "synthetics"]);
     }
-    if pending.workflows {
-        keys.push("workflows");
-    }
     // Without the org-ownership tuple, `viewer from owningOrg` and `allowed_user
     // from owningOrg` resolve to nothing, so every non-admin in an existing org
     // would still be denied on-call — the defect this model version fixes.
@@ -639,9 +631,6 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     }
     if pending.annotation_queues_datasets {
         keys.extend(["annotation_queues", "datasets"]);
-    }
-    if pending.workflow_folders {
-        keys.push("workflow_folder");
     }
     if pending.synthetic_environments {
         keys.push("synthetic_environment");
@@ -692,12 +681,17 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     keys
 }
 
-/// Only models 0.0.71 to 0.0.73 defined the first secret store's tuple types, so only an upgrade
-/// from them runs the sweep, once, before the new version is saved.
-fn holds_retired_secret_store_types(existing: &str) -> bool {
-    let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
-    let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
-    at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
+/// The retired types the `existing` model defines; only an upgrade from such a model sweeps them,
+/// once, before the new version is saved.
+fn retired_types(existing: &str) -> Vec<&'static str> {
+    let cmp = |v, op| version_compare::compare_to(existing, v, op).unwrap_or(false);
+    RETIRED_TYPES
+        .iter()
+        .filter(|(_, from, to)| {
+            cmp(from, version_compare::Cmp::Ge) && cmp(to, version_compare::Cmp::Lt)
+        })
+        .map(|(object_type, ..)| *object_type)
+        .collect()
 }
 
 /// From 0.0.76 environment grants sit on `synthetic_environment:<id>`. A store older than 0.0.48
@@ -852,19 +846,20 @@ async fn move_environment_grants(store_id: &str) -> Result<(), anyhow::Error> {
 }
 
 /// Runs against the existing store before the new model is written; re-runnable.
-async fn delete_retired_secret_store_tuples(
+async fn delete_retired_tuples(
     store_id: &str,
     model_id: &str,
+    types: &[&str],
 ) -> Result<(), anyhow::Error> {
     if store_id.is_empty() {
         return Ok(());
     }
     o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
     let model_id = (!model_id.is_empty()).then_some(model_id);
-    let deleted = o2_openfga::authorizer::authz::delete_retired_secret_store_tuples(model_id)
+    let deleted = o2_openfga::authorizer::authz::delete_tuples_of_types(model_id, types)
         .await
-        .map_err(|e| anyhow::anyhow!("removing retired secret store tuples failed: {e}"))?;
-    log::info!("[OFGA:Local] removed {deleted} tuples of the retired secret store types");
+        .map_err(|e| anyhow::anyhow!("removing tuples of retired types {types:?} failed: {e}"))?;
+    log::info!("[OFGA:Local] removed {deleted} tuples of the retired types {types:?}");
     Ok(())
 }
 
@@ -895,12 +890,10 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
     let v0_0_34 = version_compare::Version::from("0.0.34").unwrap();
     let v0_0_35 = version_compare::Version::from("0.0.35").unwrap();
     let v0_0_36 = version_compare::Version::from("0.0.36").unwrap();
-    let v0_0_37 = version_compare::Version::from("0.0.37").unwrap();
     let v0_0_38 = version_compare::Version::from("0.0.38").unwrap();
     let v0_0_39 = version_compare::Version::from("0.0.39").unwrap();
     let v0_0_42 = version_compare::Version::from("0.0.42").unwrap();
     let v0_0_46 = version_compare::Version::from("0.0.46").unwrap();
-    let v0_0_47 = version_compare::Version::from("0.0.47").unwrap();
     let v0_0_48 = version_compare::Version::from("0.0.48").unwrap();
     let v0_0_50 = version_compare::Version::from("0.0.50").unwrap();
     let v0_0_51 = version_compare::Version::from("0.0.51").unwrap();
@@ -981,10 +974,6 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] synthetics permissions migration needed");
         pending.synthetics = true;
     }
-    if existing_model_version < v0_0_37 {
-        log::info!("[OFGA:Local] workflows permissions migration needed");
-        pending.workflows = true;
-    }
     if existing_model_version < v0_0_38 {
         log::info!("[OFGA:Local] stream names migration needed");
         pending.stream_names = true;
@@ -1005,11 +994,7 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] on-call permissions migration needed");
         pending.oncall = true;
     }
-    if existing_model_version < v0_0_47 {
-        log::info!("[OFGA:Local] workflow folders permissions migration needed");
-        pending.workflow_folders = true;
-    }
-    // 0.0.48: 0.0.47 (workflow folders) is the last version enterprise main shipped.
+    // 0.0.48: 0.0.47 is the last version enterprise main shipped.
     if existing_model_version < v0_0_48 {
         log::info!("[OFGA:Local] synthetic environments permissions migration needed");
         pending.synthetic_environments = true;
@@ -1253,10 +1238,8 @@ mod tests {
             "billing_group",
             "synthetic_folder",
             "synthetics",
-            "workflows",
             "oncall",
             "oncall_responses",
-            "workflow_folder",
             "synthetic_environment",
             "prompts",
             "prompt_labels",
@@ -1300,7 +1283,7 @@ mod tests {
         // No DB sweep may ride along: only the ownership tuples are re-written.
         let pending = pending_migrations("0.0.63", "0.0.62");
         assert!(!pending.alert_folders && !pending.report_folders && !pending.pipeline);
-        assert!(!pending.prompt_folders && !pending.workflow_folders && !pending.stream_names);
+        assert!(!pending.prompt_folders && !pending.stream_names);
         assert!(!pending.anomaly_detection);
         assert!(pending.writes_pipeline_tuples());
         assert!(pending.writes_alert_folder_tuples() && pending.writes_report_folder_tuples());
@@ -1415,12 +1398,31 @@ mod tests {
     }
 
     #[test]
-    fn retired_secret_store_sweep_runs_only_from_models_that_defined_the_types() {
-        for version in ["0.0.71", "0.0.72", "0.0.73"] {
-            assert!(holds_retired_secret_store_types(version), "{version}");
-        }
-        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.74", "0.0.80", "garbage"] {
-            assert!(!holds_retired_secret_store_types(version), "{version}");
+    fn retired_type_sweep_runs_only_from_models_that_defined_the_types() {
+        let all = vec![
+            "secret_access",
+            "secret_backends",
+            "secrets",
+            "workflows",
+            "workflow_folder",
+        ];
+        let workflows = vec!["workflows", "workflow_folder"];
+        for (version, expected) in [
+            ("0.0.5", vec![]),
+            ("0.0.36", vec![]),
+            ("0.0.37", vec!["workflows"]),
+            ("0.0.46", vec!["workflows"]),
+            ("0.0.47", workflows.clone()),
+            ("0.0.70", workflows.clone()),
+            ("0.0.71", all.clone()),
+            ("0.0.73", all),
+            ("0.0.74", workflows.clone()),
+            ("0.0.76", workflows),
+            ("0.0.77", vec![]),
+            ("0.0.80", vec![]),
+            ("garbage", vec![]),
+        ] {
+            assert_eq!(retired_types(version), expected, "{version}");
         }
     }
 }

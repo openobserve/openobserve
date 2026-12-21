@@ -238,13 +238,12 @@ const UNGATED_SIBLINGS: &[(&str, &str)] = &[
 ];
 
 /// Pages an over-limit customer needs to understand and fix their state; none may be gated.
-const OPERATIONAL_READS: [&str; 24] = [
+const OPERATIONAL_READS: [&str; 23] = [
     "/v2/{org_id}/alerts/history",
     "/v2/{org_id}/alerts/history/summary",
     "/v2/{org_id}/reports/history",
     "/{org_id}/pipelines/history",
     "/{org_id}/fleet/audit",
-    "/{org_id}/workflows/{id}/history",
     "/v2/{org_id}/alert_calibration/digests",
     "/v2/{org_id}/alert_calibration/digests/alerts",
     "/v2/{org_id}/alert_calibration/digests/records",
@@ -284,7 +283,7 @@ const SEARCH_IMPORT: &str = r"\buse [^;]*\b(?:search|search_service|SearchServic
 
 /// Every production fn that calls a search entry point, as (file, fn), and how it is licence-gated.
 #[rustfmt::skip]
-const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
+const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/alert_calibration/digests.rs", "search_at", Caller::Operational),
     ("api/management/src/request/alerts/history.rs", "get_alert_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/alerts/history.rs", "get_all_anomaly_history", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
@@ -302,7 +301,6 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 84] = [
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
-    ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),
     ("api/search/src/profiles/mod.rs", "run_profiles_sql", Caller::InHandler),
     ("api/search/src/promql/mod.rs", "search", Caller::InHandler),
