@@ -168,6 +168,13 @@ async function getDashboardJson(dashboardId) {
   return res.json();
 }
 
+/** Ids of the default folder's dashboards whose title contains `title`, as the list endpoint returns them. */
+async function listDashboardIds(title) {
+  const res = await sessionFetch(`${BASE}/api/${ORG()}/dashboards?folder=default&title=${encodeURIComponent(title)}`, { headers: getAuthHeaders() });
+  const body = await res.json().catch(() => ({}));
+  return (body?.dashboards ?? []).map((d) => d.dashboard_id);
+}
+
 /** Deletes every metrics stream this run created, so reruns do not pile up streams. */
 async function deleteRunStreams(run) {
   const res = await sessionFetch(`${BASE}/api/${ORG()}/streams?type=metrics`, { headers: getAuthHeaders() });
@@ -208,6 +215,7 @@ module.exports = {
   panel,
   createExemplarDashboard,
   getDashboardJson,
+  listDashboardIds,
   deleteDashboard,
   deleteRunStreams,
   requestLog,

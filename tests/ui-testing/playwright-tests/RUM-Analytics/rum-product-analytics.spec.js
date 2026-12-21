@@ -302,7 +302,7 @@ test.describe('RUM Product Analytics', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
     await expect(pa.trends).toBeVisible({ timeout: 30000 });
-    await expect(pa.trendsCanvas).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await expect(pa.trendsCanvas.first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false', { timeout: PA_LOAD_TIMEOUT });
     await pa.rowAction('pages', 0, 'trend-btn');
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'true');

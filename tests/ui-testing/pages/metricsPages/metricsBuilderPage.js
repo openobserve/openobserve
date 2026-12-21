@@ -158,8 +158,12 @@ export class MetricsBuilderPage {
         // Step value `-field` variant (OInput inner native input)
         this.stepValueFieldInput = page.locator('[data-test="dashboard-promql-builder-step-value-field"]');
 
-        // Dashboard dropdown OInput inner input
-        this.dashboardDropdownFieldInput = page.locator('[data-test="dashboard-dropdown-dashboard-selection-field"]').first();
+        this.dashboardDropdownFieldInput = page.locator('[data-test="dashboard-dropdown-dashboard-selection-search"]').first();
+        this.dashboardSelectionTrigger = page.locator('[data-test="dashboard-dropdown-dashboard-selection-trigger"]');
+
+        this.addQueryTabBtn = page.locator('[data-test="dashboard-panel-query-tab-add"]');
+        this.addFormulaTabBtn = page.locator('[data-test="dashboard-panel-query-tab-add-formula"]');
+        this.queryTabs = page.locator('[role="tab"][data-test^="dashboard-panel-query-tab-"]');
 
         // New dashboard name input `-field` variant
         this.newDashboardNameFieldInput = page.locator('[data-test="add-dashboard-name-field"]').first();
@@ -298,6 +302,18 @@ export class MetricsBuilderPage {
             return true;
         }
         return false;
+    }
+
+    /** Adds a query tab, or a formula tab, and waits until it is the active tab. */
+    async addQueryTab({ formula = false } = {}) {
+        const button = formula ? this.addFormulaTabBtn : this.addQueryTabBtn;
+        const index = await this.queryTabs.count();
+        const added = this.page.locator(`[data-test="dashboard-panel-query-tab-${index}"]`);
+        await expect(async () => {
+            // A click landing while the editor's blur re-lays out the toolbar is dropped; re-click only while the tab is still missing.
+            if (await this.queryTabs.count() === index) await button.click();
+            await expect(added).toHaveAttribute('data-state', 'active', { timeout: 3000 });
+        }).toPass({ timeout: 20000 });
     }
 
     /**
@@ -1354,18 +1370,19 @@ export class MetricsBuilderPage {
 
     /**
      * Select a dashboard from the dashboard dropdown in Add to Dashboard dialog
-     * @param {string} dashboardName
+     * @param {string} dashboardName - option value, i.e. the dashboard id
+     * @param {string} [searchText] - text typed into the search box; options filter by title
      */
-    async selectDashboardInDialog(dashboardName) {
+    async selectDashboardInDialog(dashboardName, searchText = dashboardName) {
         if (await this.dashboardDropdown.isVisible({ timeout: 5000 }).catch(() => false)) {
-            await this.dashboardDropdown.click();
+            await this.dashboardSelectionTrigger.click();
             await this.dashboardDropdownPopover.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
 
             // OSelect popover search: Ctrl+A → Backspace → fill
             if (await this.dashboardDropdownFieldInput.isVisible({ timeout: 1500 }).catch(() => false)) {
                 await this.dashboardDropdownFieldInput.press('ControlOrMeta+a').catch(() => {});
                 await this.dashboardDropdownFieldInput.press('Backspace').catch(() => {});
-                await this.dashboardDropdownFieldInput.fill(dashboardName);
+                await this.dashboardDropdownFieldInput.fill(searchText);
             }
 
             const option = this.page.locator(`[data-test="dashboard-dropdown-dashboard-selection-option"][data-test-value="${dashboardName}"]`).first();
