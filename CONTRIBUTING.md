@@ -183,8 +183,6 @@ A unit test alone is not enough, because it can call code that no user action re
 
 If the steps are missing, we add the `needs-repro` label. Add them when you can, and we will continue the review. PRs without activity close automatically. If yours closes, comment with the steps and we will reopen it.
 
-You can use AI tools, but you must understand your change and test it yourself.
-
 Documentation, typo, test and refactor PRs do not need steps. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Screenshots for UI changes
