@@ -160,6 +160,7 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { destinationKeys } from "@/services/alert_destination.querykeys";
 import { queryClient } from "@/composables/query/queryClient";
 import { ref, onBeforeMount, onActivated, watch, defineComponent, onMounted, computed } from "vue";
+import { watchPaletteOption } from "@/utils/paletteIntent";
 import type { Ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { getImageURL } from "@/utils/zincutils";
@@ -365,6 +366,17 @@ export default defineComponent({
     onMounted(() => {
       updateRoute();
     });
+
+    // A pick made while this list is open; arriving with one is read on mount above.
+    watchPaletteOption(
+      router,
+      () => router.currentRoute.value.query,
+      "action",
+      (action) => {
+        if (action === "add" && !showDestinationEditor.value) editDestination(null);
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
 
     const loading = ref(false);
     // Request in flight with rows still on screen — the refresh button's

@@ -18,6 +18,18 @@
 // save time.
 
 import { z } from "zod";
+import { raw } from "@/types/i18n";
+
+/** The provider types the form offers, in the order it lists them. */
+export const PROVIDER_TYPES = [
+  { label: raw("OpenAI"), value: "openai" },
+  { label: raw("DeepSeek"), value: "deepseek" },
+  { label: raw("Anthropic"), value: "anthropic" },
+  { label: raw("Ollama"), value: "ollama" },
+  { label: raw("vLLM"), value: "vllm" },
+  { label: raw("OpenAI-compatible"), value: "openai_compatible" },
+  { label: raw("System One (TypeSafe Jev)"), value: "systemone" },
+];
 
 // Required free-text field: non-blank after trimming. Uses `.refine` rather than
 // `.trim().min(1)` so the schema never transforms the stored value (keeps typing

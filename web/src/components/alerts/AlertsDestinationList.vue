@@ -988,7 +988,14 @@ export default defineComponent({
     const toggleDestinationEditor = () => {
       showDestinationEditor.value = !showDestinationEditor.value;
       if (!showDestinationEditor.value) {
-        const { action: _action, name: _name, ...restQuery } = router.currentRoute.value.query;
+        // A type picked from Command K belongs to that open only, or the page's own Add would re-seed it.
+        const {
+          action: _action,
+          name: _name,
+          type: _type,
+          palette_intent: _intent,
+          ...restQuery
+        } = router.currentRoute.value.query;
         router.push({
           name: "alertDestinations",
           query: {

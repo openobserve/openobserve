@@ -2565,6 +2565,61 @@ describe("Profiles page", () => {
       );
     });
 
+    describe("a view picked from Command K", () => {
+      const viewState = (wrapper: ReturnType<typeof mountSeeded>, view: string) =>
+        wrapper.find(`[data-test="profiles-view-${view}"]`).attributes("data-state");
+
+      it("opens the picked view on the default stream when the page loads without a stream", async () => {
+        route.query = { view: "tree", palette_intent: "n1" };
+        const wrapper = mountSeeded();
+        await flushPromises();
+        expect(viewState(wrapper, "tree")).toBe("on");
+        expect(
+          (wrapper.find('[data-test="profiles-stream-select"] select').element as HTMLSelectElement)
+            .value,
+        ).toBe("profiles-a");
+      });
+
+      it("switches the view of the run on screen without reloading it, and again for a repeat pick", async () => {
+        const wrapper = mountSeeded();
+        await flushPromises();
+        mocks.meta.mockClear();
+        mocks.merge.mockClear();
+        for (const [view, intent] of [
+          ["sandwich", "n2"],
+          ["sandwich", "n3"],
+          ["tree", "n4"],
+        ]) {
+          route.query = { view, palette_intent: intent };
+          await flushPromises();
+          expect(viewState(wrapper, view), view).toBe("on");
+          // The real router lands the replaced URL, which the page then recognises as its own.
+          route.query = router.replace.mock.lastCall?.[0].query;
+          await flushPromises();
+        }
+        expect(mocks.merge).not.toHaveBeenCalled();
+        expect(mocks.meta).not.toHaveBeenCalled();
+        expect(
+          (wrapper.find('[data-test="profiles-stream-select"] select').element as HTMLSelectElement)
+            .value,
+        ).toBe("profiles-b");
+        const query = router.replace.mock.lastCall?.[0].query;
+        expect(query).toMatchObject({ stream: "profiles-b", view: "tree" });
+        expect(query).not.toHaveProperty("palette_intent");
+      });
+
+      it("treats a view the page does not have as a plain navigation", async () => {
+        const wrapper = mountSeeded();
+        await flushPromises();
+        route.query = { view: "bogus", palette_intent: "n5" };
+        await flushPromises();
+        expect(
+          (wrapper.find('[data-test="profiles-stream-select"] select').element as HTMLSelectElement)
+            .value,
+        ).toBe("profiles-a");
+      });
+    });
+
     it("returns to the default stream and 15-minute window when the seed is dropped", async () => {
       const wrapper = mountSeeded();
       await flushPromises();

@@ -895,19 +895,100 @@ describe("Command K pages table and create rows", () => {
     expect(createRows()).toEqual([enUS.commandPalette.newPipelineDestination]);
   });
 
-  it("hides the create rows that only open on mount while their host page is current", async () => {
+  it("keeps the dialog create rows listed on their own page, as a pick there re-opens the dialog", async () => {
     const { router } = await setupRail();
-    for (const [name, hidden] of [
+    for (const [name, shown] of [
       ["alertTemplates", enUS.commandPalette.newAlertTemplate],
       ["pipelineDestinations", enUS.commandPalette.newPipelineDestination],
     ]) {
       await router.push({ name });
-      await search(hidden);
-      expect(createRows()).not.toContain(hidden);
-      await router.push("/");
-      await search(hidden);
-      expect(createRows()).toContain(hidden);
+      await search(shown);
+      expect(createRows()).toContain(shown);
     }
+  });
+
+  it("lists a create command for each module whose host page is listed", async () => {
+    const hosts = [
+      "logstreams",
+      "users",
+      "groups",
+      "serviceAccounts",
+      "ingestionTokens",
+      "regexPatterns",
+      "organizations",
+      "alertSources",
+      "incidentList",
+      "dashboards",
+      "reports",
+      "workflows",
+    ];
+    store.state.zoConfig.user_defined_schemas_enabled = true;
+    try {
+      await setupRail(
+        [...railNames, ...hostRoutes, ...hosts],
+        [...railNames, "dashboards", "reports", "workflows", "streams", "alerts", "incidentList"],
+      );
+      const labels: Record<string, string> = {
+        newStream: enUS.logStream.add,
+        newUser: enUS.user.add,
+        newServiceAccount: enUS.serviceAccounts.add,
+        newUserGroup: enUS.iam.addGroup,
+        newIngestionToken: enUS.commandPalette.newIngestionToken,
+        newDashboardFolder: enUS.commandPalette.newDashboardFolder,
+        newAlertFolder: enUS.commandPalette.newAlertFolder,
+        newReportFolder: enUS.commandPalette.newReportFolder,
+        newWorkflowFolder: enUS.commandPalette.newWorkflowFolder,
+        newRegexPattern: enUS.commandPalette.newRegexPattern,
+        newExternalAlertSource: enUS.commandPalette.newExternalAlertSource,
+        newOrganization: enUS.organization.add,
+      };
+      for (const [key, label] of Object.entries(labels)) {
+        await search(label);
+        expect(createRows(), key).toContain(label);
+      }
+    } finally {
+      delete store.state.zoConfig.user_defined_schemas_enabled;
+    }
+  });
+
+  it("finds a create row by the noun people type for it", async () => {
+    const hosts = [
+      "regexPatterns",
+      "alertSources",
+      "incidentList",
+      "organizations",
+      "serviceAccounts",
+      "dashboards",
+    ];
+    store.state.zoConfig.composite_alerts_available = true;
+    try {
+      await setupRail(
+        [...railNames, ...hostRoutes, ...hosts],
+        [...railNames, "dashboards", "incidentList"],
+      );
+      const probes: [string, string][] = [
+        ["redact", enUS.commandPalette.newRegexPattern],
+        ["webhook", enUS.commandPalette.newExternalAlertSource],
+        ["tenant", enUS.organization.add],
+        ["bot", enUS.serviceAccounts.add],
+        ["directory", enUS.commandPalette.newDashboardFolder],
+        ["correlate", enUS.commandPalette.newCompositeAlert],
+      ];
+      for (const [word, label] of probes) {
+        await search(word);
+        expect(createRows(), word).toContain(label);
+      }
+    } finally {
+      delete store.state.zoConfig.composite_alerts_available;
+    }
+  });
+
+  it("drops New stream and New composite alert while the server has them off", async () => {
+    await setupRail([...railNames, ...hostRoutes, "logstreams"], [...railNames, "streams"]);
+    await search("new stream");
+    expect(createRows()).not.toContain(enUS.logStream.add);
+    await search("new composite");
+    expect(createRows()).not.toContain(enUS.commandPalette.newCompositeAlert);
   });
 
   it("hides New alert destination while the cached template list is empty", async () => {
@@ -938,7 +1019,7 @@ describe("Command K pages table and create rows", () => {
     await search("new role");
     expect(createRows()).toEqual([enUS.iam.addRole]);
     await search("new organization");
-    expect(createRows()).toEqual([]);
+    expect(createRows()).toEqual([enUS.organization.add]);
   });
 
   it("finds a page by the name of a choice inside it, with the host's parent as sub text", async () => {
@@ -1196,6 +1277,34 @@ describe("Command K pages table and create rows", () => {
       open.mockRestore();
     });
 
+    it("opens a Recent visit to such a page in the meta org, as its table row does", async () => {
+      store.state.organizations = [
+        { identifier: "acme", name: "acme", is_org_admin: false },
+        { identifier: "_meta", name: "_meta", is_org_admin: true },
+      ];
+      recents.items = [
+        {
+          kind: "page",
+          id: "serviceAccounts",
+          name: "Service Accounts",
+          route_ref: { page: "serviceAccounts" },
+          visited_at_us: 1,
+        },
+      ];
+      await setupRail(undefined, ["home", "iam", "settings"]);
+      const recent = document.querySelector<HTMLElement>(
+        '[data-test="command-entry-recent:page:serviceAccounts"]',
+      );
+      expect(recent?.textContent).toContain("Opens in the _meta organization");
+      expect(recent?.getAttribute("href")).toContain("org_identifier=_meta");
+      recent!.click();
+      await flushPromises();
+      expect(orgSwitch.confirmed).toHaveBeenCalledTimes(1);
+      const [, org, target] = orgSwitch.confirmed.mock.calls[0];
+      expect(org).toMatchObject({ identifier: "_meta" });
+      expect(target).toMatchObject({ name: "serviceAccounts", query: { org_identifier: "_meta" } });
+    });
+
     it("carries the hint to the create command its page hosts", async () => {
       memberOf("acme", "_meta");
       await setupRail(hostsWithBanner);
@@ -1239,6 +1348,21 @@ describe("Command K pages table and create rows", () => {
         delete store.state.zoConfig.oncall_enabled;
       }
     });
+
+    it("lists New routing rule with the on-call write permission and New composite alert when licensed", async () => {
+      store.state.zoConfig.oncall_enabled = true;
+      store.state.zoConfig.composite_alerts_available = true;
+      try {
+        await setupRail([...railNames, ...hostRoutes, "onCallRouting"], [...railNames, "onCall"]);
+        await search(enUS.commandPalette.newOnCallRoutingRule);
+        expect(createRows()).toContain(enUS.commandPalette.newOnCallRoutingRule);
+        await search(enUS.commandPalette.newCompositeAlert);
+        expect(createRows()).toEqual([enUS.commandPalette.newCompositeAlert]);
+      } finally {
+        delete store.state.zoConfig.oncall_enabled;
+        delete store.state.zoConfig.composite_alerts_available;
+      }
+    });
   });
 
   describe("trial paywall", () => {
@@ -1247,7 +1371,7 @@ describe("Command K pages table and create rows", () => {
       await setupRail();
       await search("cipher");
       const locked = document.querySelector<HTMLElement>('[data-test="command-entry-cipherKeys:"]');
-      expect(locked?.getAttribute("aria-disabled")).toBe("true");
+      expect(locked?.getAttribute("aria-disabled")).toBeNull();
       expect(locked?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toContain(
         "needs a plan",
       );
@@ -1257,6 +1381,25 @@ describe("Command K pages table and create rows", () => {
       await setupRail();
       await search("cipher");
       expect(createRows()).toContain(enUS.cipherKey.add);
+    });
+
+    it("opens a trial-paywalled row on its own page, which the route guard redirects to the plans", async () => {
+      trial.blocked.add("cipherKeys");
+      const { router } = await setupRail([...railNames, ...hostRoutes, "enterpriseFeatures"]);
+      const input = await search("cipher");
+      key(input, "Enter");
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe("cipherKeys");
+    });
+
+    it("opens a license-locked row on its own page, which shows the lock itself", async () => {
+      store.state.zoConfig.features = { rbac: "locked" };
+      const { router } = await setupRail([...railNames, ...hostRoutes, "enterpriseFeatures"]);
+      const input = await search("roles");
+      expect(document.querySelector('[data-test="command-entry-roles:"]')).not.toBeNull();
+      key(input, "Enter");
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe("roles");
     });
 
     it("drops a create row whose own destination is redirected while its host page is open", async () => {
@@ -1344,7 +1487,7 @@ describe("Command K pages table and create rows", () => {
       await setupRail(undefined, []);
       expect(
         document.querySelector('[data-test="command-palette-pages-loading"]')?.textContent,
-      ).toBe(enUS.rum.analytics.exclusions.pagesLoading);
+      ).toBe(enUS.commandPalette.pagesLoading);
       expect(document.body.textContent).not.toContain(enUS.commandPalette.emptyHelp);
     });
 
@@ -1400,6 +1543,53 @@ describe("Command K pages table and create rows", () => {
       expect(locked?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toBe(
         "Needs the enterprise edition",
       );
+    });
+
+    it("takes the keyboard and the click to the enterprise features page, and keeps the lock mark", async () => {
+      const view = defineComponent({ setup: () => () => h("div") });
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: "/functions", name: "functionList", component: view },
+          { path: "/enterprise", name: "enterpriseFeatures", component: view },
+          { path: "/", name: "home", component: view },
+        ],
+      });
+      await router.push("/");
+      await router.isReady();
+      const wrapper = mount(CommandPalette, {
+        attachTo: document.body,
+        props: {
+          open: true,
+          flat: true,
+          links: [
+            {
+              name: "functionList",
+              title: raw("Functions"),
+              icon: "code",
+              link: "/functions",
+              locked: true,
+              lockedMessage: raw("Needs the enterprise edition"),
+            },
+          ],
+        },
+        global: { plugins: [store, i18n, router] },
+      });
+      wrappers.push(wrapper);
+      await flushPromises();
+      const entry = () =>
+        document.querySelector<HTMLElement>('[data-test="command-entry-functionList:"]');
+      expect(entry()?.getAttribute("aria-disabled")).toBeNull();
+      expect(entry()?.getAttribute("href")).toContain("/enterprise");
+      expect(entry()?.querySelector('[data-test="o-listbox-option-meta"]')?.textContent).toBe(
+        "Needs the enterprise edition",
+      );
+      const input = await search("functions");
+      expect(entry()?.getAttribute("aria-selected")).toBe("true");
+      key(input, "Enter");
+      await flushPromises();
+      expect(router.currentRoute.value.name).toBe("enterpriseFeatures");
+      expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
     });
 
     it("says why a license-locked row is locked, without a message of its own", async () => {

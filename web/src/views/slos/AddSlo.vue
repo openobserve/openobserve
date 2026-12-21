@@ -625,7 +625,7 @@ import { useMutation } from "@tanstack/vue-query";
 import { formatTarget, formatWindow, sliTypeLabel } from "@/composables/useSloFormat";
 import { smallestLegalSlice } from "@/utils/slos/alertSource";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import type { SloEligibleAlert } from "@/ts/interfaces/slo";
+import { SLI_TYPES, type SloEligibleAlert } from "@/ts/interfaces/slo";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
@@ -644,11 +644,9 @@ const isEdit = computed(() => !!sloId.value);
 const isLoadingSlo = ref(isEdit.value);
 const org = computed(() => store.state.selectedOrganization?.identifier);
 
-const SLI_TYPES = ["count", "time_slice", "alert"];
+const isSliType = (type: unknown) => (SLI_TYPES as readonly unknown[]).includes(type);
 const seededType = () =>
-  !isEdit.value && SLI_TYPES.includes(String(route.query.sli_type))
-    ? String(route.query.sli_type)
-    : "count";
+  !isEdit.value && isSliType(route.query.sli_type) ? String(route.query.sli_type) : "count";
 
 const form = reactive<any>({
   name: "",
@@ -681,7 +679,7 @@ watchPaletteOption(
   () => route.query,
   "sli_type",
   (type) => {
-    if (!isEdit.value && SLI_TYPES.includes(String(type))) form.sli_type = String(type);
+    if (!isEdit.value && isSliType(type)) form.sli_type = String(type);
   },
   { immediate: true, routeName: () => route.name },
 );

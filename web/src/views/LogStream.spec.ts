@@ -854,4 +854,73 @@ describe("LogStream Component", () => {
       locked.unmount();
     });
   });
+
+  describe("New stream from Command K", () => {
+    beforeAll(async () => {
+      const layout = router.options.routes.find((r) => r.path === "/")?.component;
+      if (typeof layout === "function") await (layout as () => Promise<unknown>)();
+    }, 30000);
+
+    afterEach(async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = false;
+      await router.replace({ name: "logstreams", query: {} });
+    });
+
+    const pick = (intent: string) =>
+      router.replace({
+        name: "logstreams",
+        query: { action: "add", palette_intent: intent },
+      });
+
+    it("opens the create dialog for a pick that arrives with the page, and drops the params", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await pick("a");
+      const arrived = mountLogStream();
+      await flushPromises();
+      expect(arrived.vm.addStreamDialog.show).toBe(true);
+      expect(router.currentRoute.value.query).toEqual({});
+      arrived.unmount();
+    });
+
+    it("opens the dialog again on a repeat pick after it was closed", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: {} });
+      const open = mountLogStream();
+      await flushPromises();
+      await pick("a");
+      await flushPromises();
+      expect(open.vm.addStreamDialog.show).toBe(true);
+      open.vm.addStreamDialog.show = false;
+      await pick("b");
+      await flushPromises();
+      expect(open.vm.addStreamDialog.show).toBe(true);
+      open.unmount();
+    });
+
+    it("ignores a pick that carries the page to another one, and leaves that page's URL alone", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = true;
+      resetListViewState();
+      await router.replace({ name: "logstreams", query: {} });
+      const page = mountLogStream();
+      await flushPromises();
+      await router.replace({ name: "about", query: { action: "add", palette_intent: "a" } });
+      await flushPromises();
+      expect(page.vm.addStreamDialog.show).toBe(false);
+      expect(router.currentRoute.value.query).toEqual({ action: "add", palette_intent: "a" });
+      page.unmount();
+    });
+
+    it("opens nothing where the org has no user-defined streams", async () => {
+      store.state.zoConfig.user_defined_schemas_enabled = false;
+      resetListViewState();
+      await pick("a");
+      const denied = mountLogStream();
+      await flushPromises();
+      expect(denied.vm.addStreamDialog.show).toBe(false);
+      expect(router.currentRoute.value.query).toEqual({});
+      denied.unmount();
+    });
+  });
 });

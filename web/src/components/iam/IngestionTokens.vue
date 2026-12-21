@@ -299,6 +299,8 @@ import { ingestionTokensQuery } from "@/services/organizations.queries";
 import analytics from "@/services/product_analytics";
 import { ref, computed, defineComponent, onBeforeMount, watch } from "vue";
 import { useStore } from "vuex";
+import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -397,6 +399,13 @@ export default defineComponent({
     });
     const filterQuery = ref("");
     const showCreateForm = ref(false);
+    const router = useRouter();
+    watchPaletteAdd(
+      router,
+      () => router?.currentRoute.value.query ?? {},
+      () => (showCreateForm.value = true),
+      { routeName: () => router?.currentRoute.value.name },
+    );
     const showRevealedDialog = ref(false);
     const revealedToken = ref<{ name: string; token: string; splunk_token?: string } | null>(null);
     const { confirm } = useConfirmDialog();

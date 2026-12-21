@@ -10,6 +10,7 @@ import type { NavGateContext, NavItem } from "@/lib/core/Navbar/ONavbar.types";
 import { iconRegistry } from "@/lib/core/Icon/OIcon.icons";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import { AI_OBSERVABILITY_SECTIONS } from "@/composables/shared/useAIObservabilityRoutes";
+import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
 import { ingestionSearchIndex } from "@/utils/ingestionSearchIndex";
 import { extraIngestionPages } from "./ingestionPages";
 import { palettePages, pageId, type PalettePage } from "./palettePages";
@@ -17,6 +18,19 @@ import { MATCHED_ROW_CAP, rankMatches } from "./pageRanking";
 import { PAGE_TABLE, createPaletteEnv, type PaletteEnvOptions } from "./pageTable";
 import { OPTION_ROWS } from "./optionRows";
 import { CREATION_ACTIONS } from "./creationActions";
+import { gt } from "@/types/i18n";
+import type { RichCardContent } from "@/components/ingestion/setupCard/types";
+import postgresCard from "@/components/ingestion/setupCard/content/postgres";
+import mysqlCard from "@/components/ingestion/setupCard/content/mysql";
+import mariadbCard from "@/components/ingestion/setupCard/content/mariadb";
+import sqlServerCard from "@/components/ingestion/setupCard/content/sqlServer";
+import mongodbCard from "@/components/ingestion/setupCard/content/mongodb";
+import clickhouseCard from "@/components/ingestion/setupCard/content/clickhouse";
+import oracleCard from "@/components/ingestion/setupCard/content/oracle";
+import { awsIntegrations } from "@/utils/awsIntegrations";
+import { PROVIDER_TYPES } from "@/enterprise/components/onlineEvals/forms/ProviderFormPage.schema";
+import { JOB_PRESETS } from "@/components/iam/roles/jobPresets";
+import { isStartFrom } from "@/components/iam/roles/AddRole.schema";
 import { CREATE_INTENT, PAGE_INTENT } from "./searchIntent";
 
 const t = i18n.global.t as unknown as TranslateFn;
@@ -401,6 +415,17 @@ describe("page table gates", () => {
     ).toBe("synthetics:section=private");
   });
 
+  it("lists Public dashboards under Dashboards only while the server has public links on", () => {
+    const id = `dashboards:folder=${PUBLIC_LINKS_FOLDER_ID}`;
+    expect(byId(pagesFor(), id)).toBeUndefined();
+    const page = byId(pagesFor({ zoConfig: { public_dashboards_enabled: true } }), id);
+    expect(page?.route).toMatchObject({
+      name: "dashboards",
+      query: { folder: PUBLIC_LINKS_FOLDER_ID },
+    });
+    expect(page?.name).toContain(enUS.dashboard.publicLinks.pageTitle);
+  });
+
   it("hides the Anomaly tab on a build that has the feature off, and shows it locked", () => {
     expect(
       byId(pagesFor({ zoConfig: { build_type: "enterprise" } }), "alertList:anomalyDetection"),
@@ -620,7 +645,8 @@ describe("typed query ranking over the real page table", () => {
     ["history", ["reports:history", "searchHistory:", "alertHistory:"]],
     ["destination", ["alertDestinations:", "alertTemplates:", "pipelineDestinations:"]],
     ["cipher", ["cipherKeys:"]],
-    ["roles", ["roles:"]],
+    // The role preset rows follow, as loose matches that rank below the page itself.
+    ["roles", ["roles:", "roles:startFrom=readonly", "roles:startFrom=dbm"]],
   ])("keeps the intuitive rows first for %s", (query, first) => {
     expect(
       typed(query)
@@ -813,6 +839,71 @@ describe("page table roles", () => {
   });
 });
 
+describe("where a locked row opens", () => {
+  const dest = (page: PalettePage | undefined) => (page?.route as { name: string }).name;
+
+  it("sends an edition-locked row to the enterprise features page, as the rail does", () => {
+    const pages = pagesFor({
+      context: { isEnterprise: false, isCloud: true },
+      zoConfig: { rbac_enabled: false },
+    });
+    const roles = byId(pages, "roles:");
+    expect(roles?.locked).toBe(true);
+    expect(dest(roles)).toBe("enterpriseFeatures");
+    expect((roles?.route as { query: Record<string, string> }).query.org_identifier).toBe("acme");
+    const links = RAIL.map((name) =>
+      link(name, name === "logs" ? { locked: true, lockedMessage: raw("Needs enterprise") } : {}),
+    );
+    expect(dest(byId(pagesFor({ links }), "logs:"))).toBe("enterpriseFeatures");
+  });
+
+  it("keeps a license-locked row on its own page, which shows the lock itself", () => {
+    const pages = pagesFor({ zoConfig: { features: { rbac: "locked" } } });
+    expect(byId(pages, "roles:")?.licenseLocked).toBe(true);
+    expect(dest(byId(pages, "roles:"))).toBe("roles");
+    const links = RAIL.map((name) => link(name, name === "logs" ? { licenseLocked: true } : {}));
+    expect(dest(byId(pagesFor({ links }), "logs:"))).toBe("logs");
+  });
+
+  it("sends a row that is both edition- and license-locked to the upgrade page, as the rail does", () => {
+    const links = RAIL.map((name) =>
+      link(name, name === "logs" ? { locked: true, licenseLocked: true } : {}),
+    );
+    expect(dest(byId(pagesFor({ links }), "logs:"))).toBe("enterpriseFeatures");
+  });
+
+  it("sends an edition-locked meta-org row to the upgrade page in the selected org, with no switch", () => {
+    const links = RAIL.map((name) => link(name, name === "settings" ? { locked: true } : {}));
+    const page = byId(
+      pagesFor({ links, context: { isMeta: false }, options: { metaOrg: "_meta" } }),
+      "license:",
+    );
+    expect(page?.locked).toBe(true);
+    expect(page?.metaOrg).toBeUndefined();
+    expect(page?.route).toMatchObject({
+      name: "enterpriseFeatures",
+      query: { org_identifier: "acme" },
+    });
+  });
+
+  it("keeps a trial-paywalled row on its own page, which the route guard sends to the plans", () => {
+    const pages = pagesFor({
+      isPaywalled: (to) => (to as { name: string }).name === "reports",
+    });
+    expect(byId(pages, "reports:")?.locked).toBe(true);
+    expect(dest(byId(pages, "reports:"))).toBe("reports");
+  });
+
+  it("keeps the row's own page where the build has no enterprise features page", () => {
+    const pages = pagesFor({
+      names: [...allNames].filter((name) => name !== "enterpriseFeatures"),
+      context: { isEnterprise: false, isCloud: true },
+      zoConfig: { rbac_enabled: false },
+    });
+    expect(dest(byId(pages, "roles:"))).toBe("roles");
+  });
+});
+
 describe("trial paywall", () => {
   it("locks every row, rail or table, that the expired trial redirects", () => {
     const blocked = new Set(["reports", "cipherKeys", "alertHistory"]);
@@ -954,6 +1045,40 @@ describe("option rows", () => {
     pages.filter((page) => page.id.startsWith(host) && page.id !== host);
   const query = (page: PalettePage | undefined) =>
     (page?.route as { query: Record<string, string> }).query;
+
+  it("names, for every option row, a host page the table lists", () => {
+    const real = [
+      ...ingestionSearchIndex,
+      ...extraIngestionPages(t).filter(
+        (item) => !ingestionSearchIndex.some((known) => known.name === item.name),
+      ),
+    ];
+    const pages = optionPages({
+      integrations: real,
+      links: [...RAIL, "streams", "metrics", "profiles", "aiObservability"].map((name) =>
+        link(name),
+      ),
+      names: [
+        ...allNames,
+        ...REAL_HOSTS,
+        ...real.map((item) => item.name),
+        "profiles",
+        "aiObservability",
+      ],
+      context: { isMeta: true, isCloud: true, orgStorage: true },
+      zoConfig: {
+        profiling_enabled: true,
+        slack_enabled: true,
+        cipher_keys_enabled: true,
+        online_evals_enabled: true,
+      },
+    });
+    const listed = new Set(pages.map((page) => page.id));
+    const missing = [...new Set(OPTION_ROWS.map((option) => option.host))].filter(
+      (host) => !listed.has(host),
+    );
+    expect(missing).toEqual([]);
+  });
 
   it("lists every MCP client as 'MCP Server › Client' with the host's parent as sub text", () => {
     const pages = optionPages();
@@ -1109,6 +1234,130 @@ describe("option rows", () => {
     expect(rows(optionPages(), "addSlo:sli_type=")).toHaveLength(3);
   });
 
+  it("lists every role preset the Add role form offers under New role", () => {
+    const pages = optionPages();
+    const listed = rows(pages, "roles:startFrom=").map((page) => query(page).startFrom);
+    expect(listed).toEqual([
+      "readonly",
+      "dbm",
+      "k8s",
+      "rum_viewer",
+      "rum_editor",
+      ...JOB_PRESETS.map((preset) => preset.id),
+    ]);
+    for (const id of listed) expect(isStartFrom(id), id).toBe(true);
+    expect(byId(pages, "roles:startFrom=soc_analyst")?.name).toBe("New role › SOC Analyst");
+    expect(byId(pages, "roles:startFrom=readonly")?.sub).toBe("IAM");
+    expect(query(byId(pages, "roles:startFrom=dbm"))).toEqual({
+      org_identifier: "acme",
+      startFrom: "dbm",
+    });
+  });
+
+  it("lists each AWS service tile under AWS and filters the page to that tile alone through ?search=", () => {
+    const pages = optionPages({
+      names: [...allNames, "frontendMonitoring", "AWSConfig"],
+      integrations: [{ name: "AWSConfig", label: raw("AWS"), keywords: [] }],
+    });
+    const listed = awsIntegrations.filter((tile) => !tile.comingSoon);
+    expect(rows(pages, "AWSConfig:search=").map((page) => query(page).search)).toEqual(
+      listed.map((tile) => tile.displayName),
+    );
+    for (const page of rows(pages, "AWSConfig:search="))
+      expect(query(page).palette_intent, page.id).toEqual(expect.any(String));
+    // The same filter the AWS page applies to its tiles.
+    const shown = (term: string) =>
+      awsIntegrations.filter((tile) =>
+        [tile.displayName, t(tile.descriptionKey), tile.name].some((text) =>
+          String(text).toLowerCase().includes(term.toLowerCase()),
+        ),
+      );
+    for (const tile of listed)
+      expect(
+        shown(tile.displayName).map((x) => x.id),
+        tile.id,
+      ).toEqual([tile.id]);
+  });
+
+  it("lists each managed hosting under its database and names only tabs the setup cards really have", () => {
+    const hosts = ["postgres", "mysql", "mariadb", "sqlserver", "mongodb", "clickhouse", "oracle"];
+    const pages = optionPages({
+      names: [...allNames, "frontendMonitoring", ...hosts],
+      integrations: hosts.map((name) => ({ name, label: raw(name), keywords: [] })),
+    });
+    const subs = { url: "u", org: "o", token: "k" };
+    const cards: Record<string, RichCardContent> = {
+      postgres: postgresCard(subs, gt),
+      mysql: mysqlCard(subs, gt),
+      mariadb: mariadbCard(subs, gt),
+      sqlserver: sqlServerCard(subs, gt),
+      mongodb: mongodbCard(subs, gt),
+      clickhouse: clickhouseCard(subs, gt),
+      oracle: oracleCard(subs, gt),
+    };
+    const listed = pages.filter((page) =>
+      hosts.some((name) => page.id.startsWith(`${name}:hosting=`)),
+    );
+    expect(listed.length).toBeGreaterThanOrEqual(18);
+    for (const page of listed) {
+      const route = page.route as { name: string; query: Record<string, string> };
+      const tab = cards[route.name].hostings?.find((hosting) => hosting.id === route.query.hosting);
+      expect(tab, page.id).toBeDefined();
+      expect(String(page.leaf), page.id).toBe(String(tab!.label ?? gt(tab!.labelKey!)));
+    }
+    for (const page of listed)
+      expect(query(page).palette_intent, page.id).toEqual(expect.any(String));
+    expect(byId(pages, "postgres:hosting=rds")?.name).toContain("Amazon RDS");
+    expect(byId(pages, "postgres:hosting=self-hosted")).toBeUndefined();
+  });
+
+  it("lists the Profiles views under Profiles, each with a fresh nonce for the page to read", () => {
+    const withProfiles = {
+      links: [...RAIL.map((name) => link(name)), link("profiles")],
+      zoConfig: { profiling_enabled: true },
+    };
+    const first = optionPages(withProfiles);
+    const views = rows(first, "profiles:view=");
+    expect(views.map((page) => query(page).view)).toEqual([
+      "top",
+      "flame",
+      "tree",
+      "sandwich",
+      "compare",
+    ]);
+    const second = optionPages(withProfiles);
+    expect(query(byId(first, "profiles:view=flame")).palette_intent).toEqual(expect.any(String));
+    expect(query(byId(second, "profiles:view=flame")).palette_intent).not.toBe(
+      query(byId(first, "profiles:view=flame")).palette_intent,
+    );
+  });
+
+  it("lists each LLM provider type under New LLM provider, in the order the form offers them", () => {
+    const pages = optionPages({
+      links: [...RAIL, "aiObservability"].map((name) => link(name)),
+      zoConfig: { online_evals_enabled: true },
+    });
+    const listed = rows(pages, "llmProviders:action=add&provider_type=");
+    expect(listed.map((page) => query(page).provider_type)).toEqual(
+      PROVIDER_TYPES.map((type) => type.value),
+    );
+    const claude = byId(pages, "llmProviders:action=add&provider_type=anthropic");
+    expect(claude?.name).toBe("New LLM provider › Anthropic");
+    expect(query(claude).palette_intent).toEqual(expect.any(String));
+  });
+
+  it("lists External vaults under Secrets, and each vault provider under New external vault", () => {
+    const pages = optionPages();
+    const tab = byId(pages, "secrets:backends");
+    expect(tab?.route).toMatchObject({ name: "secrets", query: { tab: "backends" } });
+    expect(query(tab).palette_intent).toEqual(expect.any(String));
+    const listed = rows(pages, "secrets:action=add&provider=").map((page) => query(page).provider);
+    expect(listed).toEqual(["aws", "gcp", "azure"]);
+    const row = byId(pages, "secrets:action=add&provider=gcp&tab=backends");
+    expect(row?.name).toBe("New external vault › GCP Secret Manager");
+    expect(query(row)).toMatchObject({ tab: "backends", action: "add", provider: "gcp" });
+  });
+
   it("lists the stream types, with Profiles only while profiling is on, locked as its license is", () => {
     const pages = optionPages();
     expect(byId(pages, "logstreams:type=metrics")?.name).toBe("Streams › Metrics");
@@ -1122,6 +1371,16 @@ describe("option rows", () => {
     expect(byId(locked, "logstreams:type=profiles")?.licenseLocked).toBe(true);
     expect(byId(locked, "logstreams:type=profiles")?.locked).toBe(true);
     expect(String(byId(locked, "logstreams:type=profiles")?.lockedMessage)).not.toBe("");
+    const named = optionPages({
+      zoConfig: {
+        profiling_enabled: true,
+        features: { continuous_profiling: "locked" },
+        feature_names: { continuous_profiling: "Continuous profiling" },
+      },
+    });
+    expect(String(byId(named, "logstreams:type=profiles")?.lockedMessage)).toBe(
+      "Locked: needs Continuous profiling",
+    );
     expect(rows(pages, "logstreams:type=").map((p) => p.leaf)).toEqual([
       "Logs",
       "Metrics",
@@ -1228,8 +1487,9 @@ describe("intent keywords", () => {
     ["metrics", "menu.metrics"],
     ["billings", "menu.billings"],
   ];
+  // The AI cards come from content fetched at build time, so a checkout that has it lists more of them.
   const realIntegrations = [
-    ...ingestionSearchIndex,
+    ...ingestionSearchIndex.filter((item) => item.parentTab !== "ai-integrations"),
     ...extraIngestionPages(t).filter(
       (item) => !ingestionSearchIndex.some((known) => known.name === item.name),
     ),

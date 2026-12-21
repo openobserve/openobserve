@@ -189,6 +189,7 @@ import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { cloneDeep } from "lodash-es";
 import { useRoute, useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import { getGroup, updateGroup } from "@/services/iam";
 import users from "@/services/users";
@@ -391,6 +392,13 @@ const addGroup = () => {
   });
   showAddGroup.value = true;
 };
+
+watchPaletteAdd(
+  router,
+  () => router.currentRoute.value.query,
+  () => (showAddGroup.value = true),
+  { routeName: () => router.currentRoute.value.name },
+);
 
 // After a group is created, route straight into EditGroup on the Roles tab so
 // the user can start assigning roles instead of being dropped back on the list

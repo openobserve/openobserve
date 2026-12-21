@@ -442,6 +442,15 @@ export const sqlTabSeed = (builderSql: string, timestampColumn: string): string 
     .replace(/^SELECT\s+\*\s+FROM\s+("[^"]*"|\S+)\s*/i, `SELECT ${timestampColumn} FROM $1 `)
     .trim();
 
+/** The mode a new alert opens in for `?alert_type=`; composite only where the build offers it. */
+export const newAlertMode = (
+  alertType: unknown,
+  compositeAvailable: boolean,
+): boolean | "composite" => {
+  if (alertType === "composite") return compositeAvailable ? "composite" : false;
+  return alertType === "realTime";
+};
+
 /** The SQL tab takes a new seed only while it holds no query of the user's own. */
 export const canSeedSqlTab = (current: string | undefined, lastSeed: string): boolean => {
   const sql = (current ?? "").trim();
@@ -3042,7 +3051,10 @@ export function useAlertForm(
       !!route.query.prefill && !isEditHandoffPrefill(route.query.prefill, !!props.isUpdated);
 
     if (!props.isUpdated) {
-      data.is_real_time = alertType.value === "realTime" ? true : false;
+      data.is_real_time = newAlertMode(
+        alertType.value,
+        store.state?.zoConfig?.composite_alerts_available === true,
+      );
     }
     if (data.alert_type === "composite") data.is_real_time = "composite";
     data.is_real_time = data.is_real_time.toString();

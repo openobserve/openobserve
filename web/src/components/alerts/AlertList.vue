@@ -3709,7 +3709,10 @@ export default defineComponent({
           action = "Add Alert";
           const requestedType = router.currentRoute.value.query.alert_type;
           const keepRequested =
-            props.fromQuery && (requestedType === "scheduled" || requestedType === "realTime");
+            props.fromQuery &&
+            (requestedType === "scheduled" ||
+              requestedType === "realTime" ||
+              requestedType === "composite");
           await router.push({
             name: "alertList",
             query: {
@@ -5070,7 +5073,7 @@ export default defineComponent({
       selectedAlerts.value = [];
       allSelectedAlerts.value = false;
     });
-    // A tab picked from Command K while this list is open arrives as a new `?tab=`; dropping it means the default.
+    // A tab picked from Command K arrives as a new `?tab=`; dropping it means the default.
     watch(
       () => router.currentRoute.value.query.tab,
       (picked, previous) => {

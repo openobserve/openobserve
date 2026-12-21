@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetOnCallPermissions } from "@/composables/useOnCallPermissions";
 import { __resetOnCallRoutingConfig } from "@/composables/useOnCallRoutingConfig";
@@ -57,6 +57,10 @@ const routeQuery = await vi.hoisted(async () => {
   const { reactive } = await import("vue");
   return reactive({ value: {} as Record<string, string> });
 });
+const routeName = await vi.hoisted(async () => {
+  const { ref } = await import("vue");
+  return ref("onCallRouting");
+});
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 
 vi.mock("vue-router", () => ({
@@ -69,6 +73,9 @@ vi.mock("vue-router", () => ({
     resolve: () => ({ href: "" }),
   }),
   useRoute: () => ({
+    get name() {
+      return routeName.value;
+    },
     get query() {
       return routeQuery.value;
     },
@@ -283,6 +290,135 @@ describe("OnCallRouting", () => {
     correlation.getSemanticGroups.mockResolvedValue({ data: [] } as any);
     correlation.getServicesList.mockResolvedValue({ data: [] } as any);
     correlation.getDimensionAnalytics.mockResolvedValue({ data: { dimensions: [] } } as any);
+  });
+
+  // First in the file: the specs below leave their pages mounted, and a leftover page reads a pick too.
+  describe("a New rule pick from Command K", () => {
+    // A page left mounted would also read the pick and strip it before the next one does.
+    const open: Wrapper[] = [];
+    const mountPage = () => {
+      const wrapper = render();
+      open.push(wrapper);
+      return wrapper;
+    };
+    afterEach(() => open.splice(0).forEach((wrapper) => wrapper.unmount()));
+
+    const pick = (intent: string) => {
+      routeQuery.value = { ...routeQuery.value, action: "add", palette_intent: intent };
+    };
+
+    it("opens the rule form once the page has loaded, and drops the params", async () => {
+      routeQuery.value = { org_identifier: "acme", action: "add", palette_intent: "a" };
+      const wrapper = mountPage();
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(true);
+      expect(editor(wrapper).props("rule")).toBeNull();
+      expect(routeQuery.value).toEqual({ org_identifier: "acme" });
+    });
+
+    it("opens the form again on a repeat pick after it was closed", async () => {
+      const wrapper = mountPage();
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(true);
+      editor(wrapper).vm.$emit("update:open", false);
+      (wrapper.vm as any).dialogOpen = false;
+      await flushPromises();
+      pick("b");
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(true);
+    });
+
+    it("switches to the Rules tab first when the Unrouted queue is showing", async () => {
+      routeQuery.value = { tab: "signals" };
+      const wrapper = mountPage();
+      await flushPromises();
+      routeQuery.value = { action: "add", palette_intent: "a" };
+      await flushPromises();
+      expect(rulesPanel(wrapper).exists()).toBe(true);
+      expect(editor(wrapper).props("open")).toBe(true);
+    });
+
+    it("leaves a rule that is being edited as it is on a repeat pick", async () => {
+      const rule = { rule_id: "r1", team_id: "team_1", dimensions: { service: "cart" } };
+      service.ownershipStats.mockResolvedValue({ data: { rules: [rule], total: 1 } } as any);
+      const wrapper = mountPage();
+      await flushPromises();
+      rulesPanel(wrapper).vm.$emit("edit", rule);
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(true);
+      expect(editor(wrapper).props("rule")).toMatchObject({ rule_id: "r1" });
+    });
+
+    it("opens nothing for a caller whose writes the server refused", async () => {
+      service.testPage.mockRejectedValue({ response: { status: 403, data: {} } });
+      const wrapper = mountPage();
+      await flushPromises();
+      await wrapper.find('[data-test="oncall-routing-test-signal"]').trigger("click");
+      simulator(wrapper).vm.$emit("send-test", { team_id: "team_1", priority: "P1" });
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(false);
+    });
+
+    it("ignores a pick that carries the page to another one, and leaves that page's URL alone", async () => {
+      const wrapper = mountPage();
+      await flushPromises();
+      replace.mockClear();
+      routeName.value = "elsewhere";
+      pick("a");
+      await flushPromises();
+      routeName.value = "onCallRouting";
+      expect(editor(wrapper).props("open")).toBe(false);
+      expect(replace).not.toHaveBeenCalled();
+    });
+
+    it("opens the form when a pick made before the load finds the user still on the page", async () => {
+      let release = () => {};
+      service.listTeams.mockReturnValue(
+        new Promise((resolve) => {
+          release = () => resolve({ data: TEAMS } as any);
+        }) as any,
+      );
+      const wrapper = mountPage();
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      release();
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(true);
+    });
+
+    it("opens nothing when the user left the page before the load finished", async () => {
+      let release = () => {};
+      service.listTeams.mockReturnValue(
+        new Promise((resolve) => {
+          release = () => resolve({ data: TEAMS } as any);
+        }) as any,
+      );
+      const wrapper = mountPage();
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      routeName.value = "elsewhere";
+      release();
+      await flushPromises();
+      routeName.value = "onCallRouting";
+      expect(editor(wrapper).props("open")).toBe(false);
+    });
+
+    it("opens nothing while the org has no team to route to", async () => {
+      service.listTeams.mockResolvedValue({ data: [] } as any);
+      const wrapper = mountPage();
+      await flushPromises();
+      pick("a");
+      await flushPromises();
+      expect(editor(wrapper).props("open")).toBe(false);
+    });
   });
 
   /// Mounts the real page layout so the tag is proven to reach the rendered header.

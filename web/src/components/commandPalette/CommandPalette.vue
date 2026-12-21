@@ -190,7 +190,7 @@ const metaText = (entry: Entry) =>
     .join(" · ");
 // The assistant is a panel with no route, so it joins the pages as a row that opens it.
 type PageEntry = Entry | (Omit<Entry, "route"> & { route: null });
-type Row = Pick<Entry, "id" | "locked">;
+type Row = Pick<Entry, "id">;
 const ASK_ROW: Row = { id: "ask-autobot" };
 const autobotPage = computed<PageEntry[]>(() =>
   autobotAvailable.value && query.value.trim()
@@ -242,10 +242,10 @@ const actionRows = computed<Entry[]>(() => {
     if (!host || host.locked || host.licenseLocked) return [];
     if (action.needsTemplate && alertTemplatesMissing()) return [];
     if (action.onCallWrite && !canConfigureOnCall.value) return [];
+    if (action.available && !action.available(store.state.zoConfig ?? {})) return [];
     // A page only the meta org shows hosts its create flow there too.
     const where = host.metaOrg ?? org.value;
     const location = action.route(where, "") as { name: string };
-    if (action.mountOnly && router.currentRoute.value.name === location.name) return [];
     if (!router.hasRoute(location.name) || !(typed || action.core)) return [];
     const route = creationRoute(action.id, where);
     if (!host.metaOrg && isPaywalled(route)) return [];
@@ -279,12 +279,21 @@ const recentPage = (name: string) =>
 const recentEntries = computed<Entry[]>(() =>
   !query.value.trim() && !filtering.value
     ? history.items.value.flatMap((item) => {
-        const route = recentVisitRoute(item, org.value);
         const page = item.kind === "page" ? recentPage(item.id) : undefined;
         if (item.kind === "page" && (!page || page.locked)) return [];
+        // A page only the meta org shows opens there, as its table row does.
+        const route = recentVisitRoute(item, page?.metaOrg ?? org.value);
         const icon = item.kind === "page" ? (page?.icon ?? "history") : KIND_ICONS[item.kind];
         return route
-          ? [{ id: `recent:${item.kind}:${item.id}`, name: raw(item.name), route, icon }]
+          ? [
+              {
+                id: `recent:${item.kind}:${item.id}`,
+                name: raw(item.name),
+                route,
+                icon,
+                metaOrg: page?.metaOrg,
+              },
+            ]
           : [];
       })
     : [],
@@ -453,18 +462,16 @@ function activate(entry: Row | undefined) {
   document.getElementById(optionId(entry))?.scrollIntoView({ block: "nearest" });
 }
 function step(direction: 1 | -1) {
-  const selectable = entries.value.filter((entry) => !entry.locked);
-  const count = selectable.length;
+  const rows = entries.value;
+  const count = rows.length;
   if (!count) return;
-  const index = selectable.findIndex((entry) => entry.id === activeKey.value);
+  const index = rows.findIndex((entry) => entry.id === activeKey.value);
   const start = index < 0 ? (direction === 1 ? -1 : 0) : index;
-  activate(selectable[(start + direction + count) % count]);
+  activate(rows[(start + direction + count) % count]);
   chosen.value = true;
 }
 function jumpSection(direction: 1 | -1) {
-  const lists = sections.value
-    .map((list) => list.filter((entry) => !entry.locked))
-    .filter((list) => list.length);
+  const lists = sections.value.filter((list) => list.length);
   if (!lists.length) return;
   const current = lists.findIndex((list) => list.some((entry) => entry.id === activeKey.value));
   const atStart = current >= 0 && lists[current][0].id === activeKey.value;
@@ -511,11 +518,11 @@ function onKeydown(event: KeyboardEvent) {
 }
 const resultsRef = ref<HTMLElement | null>(null);
 const typesRef = ref<HTMLElement | null>(null);
-const firstSelectable = computed(() => entries.value.find((entry) => !entry.locked));
+const firstEntry = computed(() => entries.value[0]);
 function focusResults() {
-  if (!firstSelectable.value || !resultsRef.value) return inputElement()?.focus();
+  if (!firstEntry.value || !resultsRef.value) return inputElement()?.focus();
   resultsRef.value.focus({ preventScroll: true });
-  activate(entries.value.find((entry) => entry.id === activeKey.value) ?? firstSelectable.value);
+  activate(entries.value.find((entry) => entry.id === activeKey.value) ?? firstEntry.value);
 }
 // The chips sit between the search field (↑) and the results (↓); Space and Enter toggle a chip.
 function onTypesKeydown(event: KeyboardEvent) {
@@ -531,7 +538,7 @@ function onTypesKeydown(event: KeyboardEvent) {
 // From the list, ↑ on the first row climbs back to the chips and typing goes on in the search field.
 function onResultsKeydown(event: KeyboardEvent) {
   if (event.isComposing || event.target !== event.currentTarget) return;
-  if (event.key === "ArrowUp" && isPlain(event) && activeKey.value === firstSelectable.value?.id) {
+  if (event.key === "ArrowUp" && isPlain(event) && activeKey.value === firstEntry.value?.id) {
     event.preventDefault();
     typesRef.value?.querySelector<HTMLElement>('button[tabindex="0"]')?.focus();
   } else if (!onNavigationKey(event) && (isTyping(event) || event.key === "Backspace")) {
@@ -540,7 +547,6 @@ function onResultsKeydown(event: KeyboardEvent) {
 }
 // Not mouseenter: it also fires when scrolling or a resize moves rows under a still pointer.
 function hover(entry: Row) {
-  if (entry.locked) return;
   activeKey.value = entry.id;
   chosen.value = true;
 }
@@ -611,14 +617,14 @@ watch(
 // New text can leave the rows unchanged (the Ask row while a question is typed), so the entries watch may not fire.
 watch([query, () => picked.value.join(","), org, subject], () => {
   chosen.value = false;
-  activeKey.value = firstSelectable.value?.id ?? null;
+  activeKey.value = firstEntry.value?.id ?? null;
 });
 // The first row stays highlighted as results change, until the keyboard or pointer picks another.
 watch(
   entries,
   (items) => {
-    if (!chosen.value || !items.some((entry) => entry.id === activeKey.value && !entry.locked))
-      activeKey.value = items.find((entry) => !entry.locked)?.id ?? null;
+    if (!chosen.value || !items.some((entry) => entry.id === activeKey.value))
+      activeKey.value = items[0]?.id ?? null;
   },
   { immediate: true },
 );
@@ -690,7 +696,7 @@ onScopeDispose(() => {
         id="command-palette-results"
         ref="resultsRef"
         role="listbox"
-        :tabindex="firstSelectable ? 0 : -1"
+        :tabindex="firstEntry ? 0 : -1"
         :aria-label="t('commandPalette.title')"
         :aria-activedescendant="activeId"
         class="-mx-1 flex h-[min(26rem,55vh)] min-h-0 [scrollbar-gutter:stable] flex-col gap-3 overflow-y-auto px-1 outline-none"
@@ -750,7 +756,6 @@ onScopeDispose(() => {
                 :href="href"
                 :icon="entry.icon"
                 :highlighted="optionId(entry) === activeId"
-                :disabled="entry.locked"
                 :data-test="`command-entry-${entry.id}`"
                 @pointermove="hover(entry)"
                 @select="
@@ -823,7 +828,7 @@ onScopeDispose(() => {
           role="status"
           class="ps-2"
           data-test="command-palette-pages-loading"
-          >{{ t("rum.analytics.exclusions.pagesLoading") }}</OText
+          >{{ t("commandPalette.pagesLoading") }}</OText
         >
         <section
           v-if="awaitingFirst || pagesLoading"

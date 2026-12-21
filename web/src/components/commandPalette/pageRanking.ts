@@ -1,3 +1,18 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 /** Rows shown for a typed query; the empty query keeps the first few in rail order. */
 export const MATCHED_ROW_CAP = 8;
 export const BROWSE_ROW_CAP = 5;
@@ -34,7 +49,10 @@ export function matchesTopic(
   return !!folded && (item.topics ?? []).some((topic) => fold(topic) === folded);
 }
 
-/** 0 exact label, 1 section, topic or rail child name, 2 prefix or a rail child's word start, 3 word start, 4 substring of the label, 5 word starts in keywords or id; -1 for no match. */
+/**
+ * 0 exact label, 1 section, topic or rail child name, 2 prefix or a rail child's word start,
+ * 3 word start, 4 label substring, 5 keyword or id word start; -1 for no match.
+ */
 function tier(item: Rankable, query: string, fold: (_text: string) => string): number {
   const label = fold(item.name);
   const leaf = fold(item.leaf ?? item.name);

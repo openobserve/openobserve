@@ -1,3 +1,18 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 import type { IntegrationPage } from "./palettePages";
 
@@ -25,7 +40,7 @@ interface Entry {
   tabOf?: Category;
 }
 
-/** Ingestion pages the search index leaves out, each one a tab its own page lists; the route table spec keeps this list whole. */
+/** Ingestion pages the search index leaves out; the route table spec keeps this list whole. */
 const EXTRA_PAGES: Entry[] = [
   {
     name: "ingestLogs",

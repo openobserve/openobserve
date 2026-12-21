@@ -477,4 +477,14 @@ describe("AlertInsights - a tab picked while the page is open", () => {
     await flushPromises();
     expect((w.vm as any).currentTab).toBe("quality");
   });
+
+  it("leaves another page's Command K query, nonce included, untouched", async () => {
+    const w = await mountComp();
+    mockReplace.mockClear();
+    routeState.route.name = "alertList";
+    routeState.route.query = { tab: "quality", palette_intent: "a" };
+    await flushPromises();
+    expect((w.vm as any).currentTab).toBe("overview");
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
 });

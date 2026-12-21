@@ -1590,6 +1590,41 @@ describe("SetupCardRenderer — hosting tabs", () => {
     expect(stepIds()).toContain("logging");
   });
 
+  it("follows a ?hosting= pick made while the card is open, without echoing it back", async () => {
+    await router.push({ path: "/", query: {} });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("logging");
+    await router.push({ path: "/", query: { hosting: "rds" } });
+    await flushPromises();
+    expect(stepIds()).toContain("param-group");
+    expect(wrapper.emitted("hosting-change")).toBeUndefined();
+    await router.push({ path: "/", query: { hosting: "nope" } });
+    await flushPromises();
+    expect(stepIds()).toContain("param-group");
+    await router.push({ path: "/", query: { hosting: "self" } });
+    await flushPromises();
+    expect(stepIds()).toContain("logging");
+  });
+
+  it("drops palette_intent from the URL on first arrival and keeps the picked tab", async () => {
+    await router.push({ path: "/", query: { hosting: "rds", palette_intent: "a-1" } });
+    wrapper = mountCard(HOSTED);
+    await flushPromises();
+    expect(stepIds()).toContain("param-group");
+    expect(router.currentRoute.value.query).toEqual({ hosting: "rds" });
+  });
+
+  it("re-applies the same ?hosting= tab when a repeat pick follows a hand-made switch", async () => {
+    await router.push({ path: "/", query: { hosting: "rds", palette_intent: "a-1" } });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("param-group");
+    await pickHosting("self");
+    expect(stepIds()).toContain("logging");
+    await router.push({ path: "/", query: { hosting: "rds", palette_intent: "a-2" } });
+    await flushPromises();
+    expect(stepIds()).toContain("param-group");
+  });
+
   describe("machine picker", () => {
     const MACHINES: RichCardContent = {
       ...HOSTED,

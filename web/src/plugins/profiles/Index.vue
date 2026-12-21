@@ -1981,6 +1981,12 @@ const runAlongsideMeta = async (load: () => Promise<void>) => {
 const queryString = (value: LocationQuery[string]) => (typeof value === "string" ? value : "");
 const COMPARE_DISPLAYS = ["flame", "sides", "table"] as const;
 
+// Command K opens a view without a stream, so the run on screen stays and only its view changes.
+const pickedView = (query: LocationQuery) =>
+  queryString(query.stream) || !query.palette_intent
+    ? null
+    : (PROFILE_VIEWS.find((item) => item === queryString(query.view)) ?? null);
+
 const parseRouteSeed = (query: LocationQuery): RouteSeed | null => {
   const stream = queryString(query.stream);
   if (!stream) return null;
@@ -2157,6 +2163,8 @@ const initPage = async () => {
     if (seed || unseed) showDateInPicker();
     await loadStreams();
     if (run !== initRunSeq || !selectedStream.value) return;
+    const picked = pickedView(route.query);
+    if (!seed && picked) activeView.value = picked;
     if (seed) {
       appliedFilters.value = seed.filters;
       if (seed.view) activeView.value = seed.view;
@@ -2342,6 +2350,12 @@ watch(
   () => routeKey(route.query),
   async (key) => {
     if (route.name !== pageRouteName || key === syncedSeedKey || routeNamesOtherOrg()) return;
+    const picked = pickedView(route.query);
+    if (picked && lastRun.value && !initializing.value) {
+      setView(picked);
+      syncUrl();
+      return;
+    }
     await initPage();
   },
 );

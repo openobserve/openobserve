@@ -208,6 +208,7 @@ import { useI18nTyped } from "@/types/i18n";
 import { convertUnixToDateFormat } from "@/utils/zincutils";
 import ConfirmDialog from "../ConfirmDialog.vue";
 import { useRouter } from "vue-router";
+import { watchPaletteAdd } from "@/utils/paletteIntent";
 import { useStore } from "vuex";
 import regexPatternsService from "@/services/regex_pattern";
 import AddRegexPattern from "./AddRegexPattern.vue";
@@ -446,6 +447,17 @@ export default defineComponent({
       showAddRegexPatternDialog.value.isEdit = false;
       showAddRegexPatternDialog.value.data = {};
     };
+
+    // Pattern management is an enterprise page; a pick must not reset a form that is already open.
+    watchPaletteAdd(
+      router,
+      () => router.currentRoute.value.query,
+      () => {
+        if (config.isEnterprise == "true" && !showAddRegexPatternDialog.value.show)
+          createRegexPattern();
+      },
+      { routeName: () => router.currentRoute.value.name },
+    );
 
     // `force` for the refresh shortcut and post-mutation reloads — those must
     // reach the server; a plain call is a cache hit while the list is fresh.
