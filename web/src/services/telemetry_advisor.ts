@@ -258,12 +258,20 @@ export interface SeriesEstimate {
   period_end: number;
   before: number;
   after: number;
+  labels: LabelAlone[];
   coverage: {
     indexed_files: number;
     indexed_rows: number;
     other_files: number;
     other_rows: number;
   };
+}
+
+export interface LabelAlone {
+  label: string;
+  after: number;
+  one_value: boolean;
+  implied_by: string[] | null;
 }
 
 export type CoverageGap =

@@ -19,90 +19,104 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="open"
     size="lg"
     :title="t('telemetryAdvisor.merge.title')"
-    :sub-title="raw(labels.join(', '))"
+    :sub-title="t('telemetryAdvisor.merge.subTitle', { labels: raw(labels.join(', ')) })"
     :secondary-button-label="t('common.close')"
     data-test="telemetry-advisor-merge-drawer"
     @click:secondary="open = false"
   >
-    <div class="flex flex-col gap-5">
-      <OBanner variant="info" dense data-test="telemetry-advisor-merge-analysis-only">
-        {{ t("telemetryAdvisor.merge.analysisOnly") }}
-      </OBanner>
-      <div v-if="mergeQuery.isPending.value" class="flex flex-col gap-2">
-        <OSkeleton class="rounded-default h-16 w-full" />
-        <OSkeleton class="rounded-default h-32 w-full" />
-      </div>
-      <OEmptyState
-        v-else-if="mergeQuery.isError.value"
-        preset="load-error"
-        :description="raw(serverMessage(mergeQuery.error.value))"
-        @action="refresh"
-      />
-      <template v-else-if="view">
-        <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-series">
-          <OText variant="panel-title" as="h3">{{ t("telemetryAdvisor.merge.series") }}</OText>
-          <template v-if="view.estimate">
-            <OStatStrip :items="seriesTiles" :row="false" />
-            <OText variant="meta" as="p">{{ periodLine }}</OText>
-            <OBanner
-              v-if="view.estimate.before === view.estimate.after"
-              variant="warning"
-              dense
-              data-test="telemetry-advisor-merge-no-change"
+    <div v-if="mergeQuery.isPending.value" class="flex flex-col gap-3">
+      <OSkeleton class="rounded-default h-16 w-full" />
+      <OSkeleton class="rounded-default h-32 w-full" />
+    </div>
+    <OEmptyState
+      v-else-if="mergeQuery.isError.value"
+      preset="load-error"
+      :description="raw(serverMessage(mergeQuery.error.value))"
+      @action="refresh"
+    />
+    <div v-else-if="view" class="flex flex-col gap-5">
+      <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-series">
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.saves") }}</AdvisorSectionTitle>
+        <template v-if="estimate">
+          <OText variant="body" as="p" data-test="telemetry-advisor-merge-series-line">
+            {{ seriesLine }}
+          </OText>
+          <template v-if="explainEach">
+            <OText variant="label" as="h4">{{ t("telemetryAdvisor.merge.each") }}</OText>
+            <OTable
+              :data="estimate.labels"
+              :columns="aloneColumns"
+              row-key="label"
+              :fill-height="false"
+              pagination="none"
+              :show-global-filter="false"
+              data-test="telemetry-advisor-merge-alone"
             >
-              {{ t("telemetryAdvisor.merge.noChange") }}
-            </OBanner>
+              <template #cell-label="{ row }">
+                <OText variant="mono">{{ row.label }}</OText>
+              </template>
+            </OTable>
           </template>
-          <OText v-else variant="meta" as="p">{{ t("telemetryAdvisor.merge.notCounted") }}</OText>
-        </section>
+          <OText v-if="explainEach" variant="meta" as="p" data-test="telemetry-advisor-merge-rule">
+            {{ t("telemetryAdvisor.merge.rule") }}
+          </OText>
+          <OText variant="meta" as="p">{{ periodLine }}</OText>
+        </template>
+        <OText v-else variant="body" as="p">{{ t("telemetryAdvisor.merge.notCounted") }}</OText>
+      </section>
 
-        <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-searches">
-          <OText variant="panel-title" as="h3">{{ t("telemetryAdvisor.merge.queries") }}</OText>
-          <OText as="p">{{
-            t(
-              "telemetryAdvisor.merge.searchesChanged",
-              { count: changedSearches, total: view.searches.total, days: view.history_days },
-              view.history_days,
-            )
-          }}</OText>
-          <OText v-if="changedSearches" variant="meta" as="p">{{
-            t("telemetryAdvisor.merge.searchesWhy", {
-              naming: view.searches.naming,
-              keeping: view.searches.keeping_all_labels,
-            })
-          }}</OText>
-          <OTable
-            v-if="view.objects.length"
-            :data="view.objects"
-            :columns="columns"
-            :row-key="(row: AffectedObject) => `${row.object_kind}/${row.object_id}`"
-            :fill-height="false"
-            pagination="none"
-            :show-global-filter="false"
-            data-test="telemetry-advisor-merge-objects"
+      <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-searches">
+        <AdvisorSectionTitle>{{
+          t("telemetryAdvisor.merge.changes", { days: view.history_days }, view.history_days)
+        }}</AdvisorSectionTitle>
+        <OBanner
+          v-if="affected"
+          variant="warning"
+          dense
+          data-test="telemetry-advisor-merge-changes-warning"
+        >
+          {{ t("telemetryAdvisor.merge.changesWarning") }}
+        </OBanner>
+        <OText v-else variant="body" as="p" data-test="telemetry-advisor-merge-changes-none">
+          {{ t("telemetryAdvisor.merge.changesNone") }}
+        </OText>
+        <OTable
+          v-if="view.objects.length"
+          :data="view.objects"
+          :columns="columns"
+          :row-key="(row: AffectedObject) => `${row.object_kind}/${row.object_id}`"
+          :fill-height="false"
+          pagination="none"
+          :show-global-filter="false"
+          data-test="telemetry-advisor-merge-objects"
+        >
+          <template #cell-kind="{ row }">
+            <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
+          </template>
+        </OTable>
+        <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
+          <li
+            v-for="line in impactLines"
+            :key="line.key"
+            :data-test="`telemetry-advisor-merge-impact-${line.key}`"
           >
-            <template #cell-kind="{ row }">
-              <OTag variant="default-soft">{{ kindLabel(row.object_kind) }}</OTag>
-            </template>
-          </OTable>
-          <OText v-for="line in objectLines" :key="line.key" variant="meta" as="p">{{
-            line.text
-          }}</OText>
-        </section>
+            {{ line.text }}
+          </li>
+        </ul>
+      </section>
 
-        <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-gaps">
-          <OText variant="panel-title" as="h3">{{ t("telemetryAdvisor.merge.gaps") }}</OText>
-          <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
-            <li
-              v-for="(gap, i) in view.gaps"
-              :key="i"
-              :data-test="`telemetry-advisor-merge-gap-${gap.kind}`"
-            >
-              {{ gapText(gap) }}
-            </li>
-          </ul>
-        </section>
-      </template>
+      <section class="flex flex-col gap-2" data-test="telemetry-advisor-merge-gaps">
+        <AdvisorSectionTitle>{{ t("telemetryAdvisor.merge.gaps") }}</AdvisorSectionTitle>
+        <ul class="text-text-secondary flex list-disc flex-col gap-1 ps-5 text-sm">
+          <li
+            v-for="(gap, i) in view.gaps"
+            :key="i"
+            :data-test="`telemetry-advisor-merge-gap-${gap.kind}`"
+          >
+            {{ gapText(gap) }}
+          </li>
+        </ul>
+      </section>
     </div>
   </ODrawer>
 </template>
@@ -118,13 +132,17 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
-import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import { useOrgId } from "@/composables/query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatCount, formatOrgTime } from "@/utils/formatters";
-import { serverMessage, type CoverageGap, type LabelMergeView } from "@/services/telemetry_advisor";
+import {
+  serverMessage,
+  type CoverageGap,
+  type LabelAlone,
+  type LabelMergeView,
+} from "@/services/telemetry_advisor";
 import { advisorLabelMergeQuery } from "@/services/telemetry_advisor.queries";
+import AdvisorSectionTitle from "./AdvisorSectionTitle.vue";
 import { isObjectKind, mergeChange } from "./advisorFormat";
 
 type AffectedObject = LabelMergeView["objects"][number];
@@ -146,40 +164,67 @@ const refresh = () => void mergeQuery.refetch();
 const kindLabel = (kind: string) =>
   isObjectKind(kind) ? t(`telemetryAdvisor.objectKinds.${kind}`) : raw(kind);
 
-const seriesTiles = computed<StatItem[]>(() => {
-  const estimate = view.value?.estimate;
-  if (!estimate) return [];
-  return [
-    {
-      key: "before",
-      label: t("telemetryAdvisor.merge.before"),
-      value: formatCount(estimate.before),
-    },
-    {
-      key: "after",
-      label: t("telemetryAdvisor.merge.after"),
-      value: formatCount(estimate.after),
-    },
-    {
-      key: "change",
-      label: t("telemetryAdvisor.merge.change"),
-      value: mergeChange(estimate.before, estimate.after),
-      tone: estimate.after < estimate.before ? "success" : "neutral",
-    },
-  ];
+const estimate = computed(() => view.value?.estimate ?? null);
+
+const seriesLine = computed(() => {
+  const e = estimate.value;
+  if (!e) return raw("");
+  if (e.after < e.before) {
+    return t("telemetryAdvisor.merge.seriesLine", {
+      before: raw(formatCount(e.before)),
+      after: raw(formatCount(e.after)),
+      change: raw(mergeChange(e.before, e.after)),
+    });
+  }
+  return t("telemetryAdvisor.merge.seriesSame", { before: raw(formatCount(e.before)) });
 });
 
+const explainEach = computed(() => {
+  const e = estimate.value;
+  return !!e && (e.labels.length > 1 || e.after >= e.before);
+});
+
+const reasonText = (alone: LabelAlone): I18nText => {
+  if (alone.after < (estimate.value?.before ?? 0)) return t("telemetryAdvisor.merge.reason.joins");
+  if (alone.one_value) return t("telemetryAdvisor.merge.reason.oneValue");
+  if (!alone.implied_by) return t("telemetryAdvisor.merge.reason.unknown");
+  if (!alone.implied_by.length) return t("telemetryAdvisor.merge.reason.together");
+  return t(
+    "telemetryAdvisor.merge.reason.implied",
+    { labels: raw(alone.implied_by.join(", ")) },
+    alone.implied_by.length,
+  );
+};
+
+const aloneColumns = computed<OTableColumnDef<LabelAlone>[]>(() => [
+  { id: "label", header: t("telemetryAdvisor.columns.label"), accessorKey: "label", size: 160 },
+  {
+    id: "series",
+    header: t("telemetryAdvisor.merge.seriesAlone"),
+    accessorFn: (row) =>
+      raw(`${formatCount(estimate.value?.before ?? 0)} → ${formatCount(row.after)}`),
+    size: 120,
+  },
+  { id: "why", header: t("telemetryAdvisor.merge.why"), accessorFn: reasonText, size: 340 },
+]);
+
 const periodLine = computed(() => {
-  const estimate = view.value?.estimate;
-  if (!estimate) return raw("");
-  return t("telemetryAdvisor.merge.period", {
-    start: raw(formatOrgTime(estimate.period_start / 1000)),
-    files: estimate.coverage.indexed_files,
-  });
+  const e = estimate.value;
+  if (!e) return raw("");
+  const files = e.coverage.indexed_files;
+  return t(
+    "telemetryAdvisor.merge.period",
+    { start: raw(formatOrgTime(e.period_start / 1000)), files },
+    files,
+  );
 });
 
 const changedSearches = computed(
   () => (view.value?.searches.naming ?? 0) + (view.value?.searches.keeping_all_labels ?? 0),
+);
+
+const affected = computed(
+  () => changedSearches.value > 0 || !!view.value?.objects.length || !!view.value?.hidden_objects,
 );
 
 const columns = computed<OTableColumnDef<AffectedObject>[]>(() => [
@@ -201,10 +246,39 @@ const columns = computed<OTableColumnDef<AffectedObject>[]>(() => [
   },
 ]);
 
-const objectLines = computed(() => {
+const impactLines = computed(() => {
   const v = view.value;
   if (!v) return [];
   const lines: { key: string; text: I18nText }[] = [];
+  const { total, naming, keeping_all_labels: keeping } = v.searches;
+  if (!total) lines.push({ key: "none", text: t("telemetryAdvisor.merge.noSearches") });
+  if (naming) {
+    lines.push({
+      key: "naming",
+      text: t(
+        "telemetryAdvisor.merge.searchesNaming",
+        { count: naming, labels: raw(v.labels.join(", ")) },
+        naming,
+      ),
+    });
+  }
+  if (keeping) {
+    lines.push({
+      key: "all-labels",
+      text: t(
+        "telemetryAdvisor.merge.searchesAllLabels",
+        { count: keeping, functions: raw("avg, max, count, topk"), sum: raw("sum") },
+        keeping,
+      ),
+    });
+  }
+  const unchanged = total - naming - keeping;
+  if (unchanged > 0) {
+    lines.push({
+      key: "unchanged",
+      text: t("telemetryAdvisor.merge.searchesUnchanged", { count: unchanged }, unchanged),
+    });
+  }
   if (v.hidden_objects) {
     lines.push({
       key: "hidden",
@@ -231,10 +305,11 @@ const gapText = (gap: CoverageGap): I18nText => {
     case "no_indexed_hour":
       return t("telemetryAdvisor.merge.gap.noIndexedHour");
     case "files_without_index":
-      return t("telemetryAdvisor.merge.gap.filesWithoutIndex", {
-        files: gap.files,
-        rows: raw(formatCount(gap.rows)),
-      });
+      return t(
+        "telemetryAdvisor.merge.gap.filesWithoutIndex",
+        { files: gap.files, rows: raw(formatCount(gap.rows)) },
+        gap.files,
+      );
     case "estimate_stopped":
       return t("telemetryAdvisor.merge.gap.estimateStopped", { reason: raw(gap.reason) });
     case "history_days":

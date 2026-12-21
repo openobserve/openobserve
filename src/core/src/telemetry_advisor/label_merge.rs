@@ -591,6 +591,7 @@ mod tests {
                 before: 4,
                 after: 2,
                 coverage: PeriodCoverage::default(),
+                ..Default::default()
             }),
             ..Default::default()
         };
