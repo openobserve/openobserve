@@ -37740,7 +37740,6 @@
     "newDashboardFolder": "New dashboard folder",
     "newAlertFolder": "New alert folder",
     "newReportFolder": "New report folder",
-    "newWorkflowFolder": "New workflow folder",
     "newRegexPattern": "New regex pattern",
     "newOnCallRoutingRule": "New on-call routing rule",
     "newExternalAlertSource": "New external alert source",

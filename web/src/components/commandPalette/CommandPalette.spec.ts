@@ -920,13 +920,12 @@ describe("Command K pages table and create rows", () => {
       "incidentList",
       "dashboards",
       "reports",
-      "workflows",
     ];
     store.state.zoConfig.user_defined_schemas_enabled = true;
     try {
       await setupRail(
         [...railNames, ...hostRoutes, ...hosts],
-        [...railNames, "dashboards", "reports", "workflows", "streams", "alerts", "incidentList"],
+        [...railNames, "dashboards", "reports", "streams", "alerts", "incidentList"],
       );
       const labels: Record<string, string> = {
         newStream: enUS.logStream.add,
@@ -937,7 +936,6 @@ describe("Command K pages table and create rows", () => {
         newDashboardFolder: enUS.commandPalette.newDashboardFolder,
         newAlertFolder: enUS.commandPalette.newAlertFolder,
         newReportFolder: enUS.commandPalette.newReportFolder,
-        newWorkflowFolder: enUS.commandPalette.newWorkflowFolder,
         newRegexPattern: enUS.commandPalette.newRegexPattern,
         newExternalAlertSource: enUS.commandPalette.newExternalAlertSource,
         newOrganization: enUS.organization.add,
