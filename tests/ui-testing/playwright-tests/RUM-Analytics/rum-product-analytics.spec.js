@@ -302,7 +302,7 @@ test.describe('RUM Product Analytics', () => {
     const pa = new PageManager(page).rumProductAnalyticsPage;
     await pa.goto('overview', { app: facts.appId, ...FACTS_RANGE });
     await expect(pa.trends).toBeVisible({ timeout: 30000 });
-    await expect(pa.trends.locator('canvas').first()).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
+    await expect(pa.trendsCanvas).toBeVisible({ timeout: PA_LOAD_TIMEOUT });
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'false', { timeout: PA_LOAD_TIMEOUT });
     await pa.rowAction('pages', 0, 'trend-btn');
     await expect(pa.rankedRow('pages', 0, 'trend-btn')).toHaveAttribute('aria-pressed', 'true');
@@ -464,7 +464,7 @@ test.describe('RUM Product Analytics', () => {
     await pa.rowAction('pages', row, 'paths-btn');
     await expect(page).toHaveURL(/\/product-analytics\/paths/);
     await expect(pa.pathsFlow).toBeVisible({ timeout: 30000 });
-    await expect(pa.pathsFlow.locator('canvas').first()).toBeVisible({ timeout: 30000 });
+    await expect(pa.pathsFlowCanvas).toBeVisible({ timeout: 30000 });
     await expect(pa.pathsTopTable).toBeVisible({ timeout: 30000 });
     await waitForNetworkQuiet(page);
     expect(scopeLoads(), 'Open paths must not reload the scope (F18)').toEqual([]);
@@ -1004,7 +1004,7 @@ test.describe('RUM Product Analytics', () => {
       expect(await pa.contrastOf(pa.retentionCell(0, 1))).toBeGreaterThanOrEqual(4.5);
 
       await pa.goto('paths', { app: facts.appId, ...FUNNEL_RANGE, anchor: encodeDef(['p', '/web/a']) });
-      const canvas = pa.pathsFlow.locator('canvas').first();
+      const canvas = pa.pathsFlowCanvas;
       await expect(canvas).toBeVisible({ timeout: 30000 });
       const colours = () => canvas.evaluate((el) => {
         const ctx = el.getContext('2d');

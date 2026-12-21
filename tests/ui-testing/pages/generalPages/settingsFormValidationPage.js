@@ -196,6 +196,17 @@ export class SettingsFormValidationPage {
         return restore;
     }
 
+    /** Resets only empty or leftover trace/span id fields to the defaults; returns whether it wrote anything. */
+    async resetLeftoverOrgIdFields() {
+        const res = await sessionFetch(this.orgSettingsApiUrl(), { headers: getAuthHeaders() });
+        if (!res.ok) throw new Error(`Reading org settings failed: HTTP ${res.status}`);
+        const { data = {} } = await res.json();
+        const stale = Object.keys(DEFAULT_ORG_ID_FIELDS).filter((key) => !data[key] || LEFTOVER_FIELD.test(data[key]));
+        if (!stale.length) return false;
+        await this.restoreOrgIdFields(Object.fromEntries(stale.map((key) => [key, DEFAULT_ORG_ID_FIELDS[key]])));
+        return true;
+    }
+
     async restoreOrgIdFields(fields) {
         const res = await sessionFetch(this.orgSettingsApiUrl(), {
             method: 'POST',

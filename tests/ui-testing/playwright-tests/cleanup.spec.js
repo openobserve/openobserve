@@ -544,7 +544,7 @@ test.describe("Pre-Test Cleanup", () => {
 
     // A settings-form-validation run killed before its restore leaves *_fv_ trace/span id fields that break every trace-to-logs query in the org.
     try {
-      await pm.settingsFormValidation.restoreOrgIdFields(await pm.settingsFormValidation.readOrgIdFieldsToRestore());
+      if (await pm.settingsFormValidation.resetLeftoverOrgIdFields()) testLogger.info('Reset leftover org trace/span id fields');
     } catch (e) {
       testLogger.warn(`Resetting org trace/span id fields failed: ${e.message}`);
     }

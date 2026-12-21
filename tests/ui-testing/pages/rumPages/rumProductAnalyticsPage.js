@@ -76,6 +76,7 @@ export class RumProductAnalyticsPage {
         this.clicksSetupLink = page.locator('[data-test="rum-analytics-overview-clicks-setup-link"]');
         this.featuresTable = page.locator('[data-test="rum-analytics-overview-features-table"]');
         this.trends = page.locator('[data-test="rum-analytics-trends"]');
+        this.trendsCanvas = this.trends.locator('canvas').first();
         this.trendsAddDashboardBtn = page.locator('[data-test="rum-analytics-trends-add-dashboard-btn"]');
 
         this.funnels = page.locator('[data-test="rum-analytics-funnels"]');
@@ -90,6 +91,7 @@ export class RumProductAnalyticsPage {
 
         this.paths = page.locator('[data-test="rum-analytics-paths"]');
         this.pathsFlow = page.locator('[data-test="rum-analytics-paths-flow"]');
+        this.pathsFlowCanvas = this.pathsFlow.locator('canvas').first();
         this.pathsTopTable = page.locator('[data-test="rum-analytics-paths-top-table"]');
         this.pathsSessionFilter = page.locator('[data-test="rum-analytics-paths-session-filter"]');
         this.pathsCohortPopover = page.locator('[data-test="rum-analytics-paths-cohort-popover"]');

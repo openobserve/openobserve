@@ -19,7 +19,6 @@ const { deleteDashboardsTitled } = require("../utils/dashboard-seed-api.js");
 // Feature: distribution panel type (PR #15920) — a histogram of raw values with
 // bucket count, bucket size and bucket offset options.
 
-// The stream configPanelHelpers' buildPanel selects.
 const PANEL_STREAM = "e2e_automate";
 // Numeric column of the e2e_automate fixture (HTTP status codes), so the histogram has real values to bucket.
 const NUMERIC_FIELD = "code";

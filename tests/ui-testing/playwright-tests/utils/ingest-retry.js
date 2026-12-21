@@ -9,7 +9,7 @@ const INGEST_OUTAGE_BUDGET_MS = 3 * 60 * 1000;
 const RETRY_STATUSES = new Set([429, 503]);
 const NOT_SENT_ERROR = /ECONNREFUSED|EAI_AGAIN/;
 // A proxy closing an idle keep-alive socket fails the next call this way; opt-in, as a write may have landed before the drop.
-const DROPPED_ERROR = /socket hang up|ECONNRESET|ETIMEDOUT/;
+const DROPPED_ERROR = /socket hang up|ECONNRESET/;
 
 /** Re-sends an ingest request on 429/503, a refused connection or, with `resendDropped`, a dropped socket, and returns the last response unread; a finite `deadline` (epoch ms) shares one budget across calls and keeps retrying at the last backoff until it passes. */
 async function ingestWithRetry(send, { label = 'ingest', deadline = Infinity, resendDropped = false } = {}) {
