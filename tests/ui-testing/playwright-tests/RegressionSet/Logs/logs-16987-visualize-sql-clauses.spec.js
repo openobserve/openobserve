@@ -18,6 +18,8 @@ const ORG = getOrgIdentifier() || "default";
 const STREAM = `e2e_16987_viz_${Math.random().toString(36).slice(2, 8)}`;
 const COUNTS = { api: 200, web: 150, db: 130, auth: 100 };
 const MINUTE_US = 60e6;
+// Visualize charts search as "dashboards"; an auto-run logs search with the same SQL must not stand in for one.
+const isChartSearch = (r) => !r.histogram && r.searchType !== "ui";
 
 // The toolbar's "Visualize" tab is the Build page; the timechart tab behind timechart_enabled is off by default.
 test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)", () => {
@@ -58,14 +60,14 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter((r) => !r.histogram).length, {
+        .poll(() => sent.filter(isChartSearch).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter((r) => !r.histogram);
+      const charts = sent.filter(isChartSearch);
       expect(
         charts
           .map((r) => r.sql)
@@ -96,14 +98,14 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter((r) => !r.histogram).length, {
+        .poll(() => sent.filter(isChartSearch).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter((r) => !r.histogram);
+      const charts = sent.filter(isChartSearch);
       expect(
         charts.map((r) => r.sql).filter((sql) => !/\bLIMIT\s+2\b/i.test(sql)),
         "no chart query may drop the LIMIT clause",
@@ -132,14 +134,14 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter((r) => !r.histogram).length, {
+        .poll(() => sent.filter(isChartSearch).length, {
           timeout: 30000,
           message: "the Build tab must send its chart query",
         })
         .toBeGreaterThan(0);
       await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const charts = sent.filter((r) => !r.histogram);
+      const charts = sent.filter(isChartSearch);
       expect(
         charts
           .map((r) => r.sql)
@@ -169,7 +171,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
       const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await pm.logsPage.clickBuildToggle();
       await expect
-        .poll(() => sent.filter((r) => !r.histogram).length, {
+        .poll(() => sent.filter(isChartSearch).length, {
           timeout: 30000,
           message: "Visualize must chart the query",
         })
@@ -187,7 +189,7 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
 
       const beforeRun = sent.length;
       await pm.logsPage.clickVisualizeRefresh();
-      const reruns = () => sent.slice(beforeRun).filter((r) => !r.histogram);
+      const reruns = () => sent.slice(beforeRun).filter(isChartSearch);
       await expect
         .poll(() => reruns().filter((r) => r.done && !r.failed).length, {
           timeout: 30000,
