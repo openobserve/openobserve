@@ -119,6 +119,7 @@ export const queryClient = new QueryClient({
       if (!meta || meta.silentError) return;
       // 403s are surfaced by the shared http interceptor, not per call site.
       if (err?.response?.status === 403) return;
+      if (!err?.config?.silentAuthzUnavailable && isAuthzOutageError(err)) return;
       notifyMutation("error", serverMessage(err));
     },
   }),

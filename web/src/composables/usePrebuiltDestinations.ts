@@ -56,6 +56,7 @@ import type { Destination, Template } from "@/ts/interfaces/alert";
 import { useStore } from "vuex";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { refErrorText } from "@/components/secrets/secretRefs";
+import { isAuthzOutageError } from "@/utils/authzOutage";
 
 export interface SlackSetupMetadata {
   setup_method: "oauth" | "manifest" | "webhook";
@@ -642,6 +643,20 @@ export function usePrebuiltDestinations() {
     }
   }
 
+  function reportSaveError(error: any, silentStatuses: number[] = [403]) {
+    const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+    if (
+      !refRefusal &&
+      (silentStatuses.includes(error?.response?.status) || isAuthzOutageError(error))
+    )
+      return;
+    toast({
+      variant: "error",
+      message:
+        refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
+    });
+  }
+
   /**
    * Create a prebuilt destination with auto-linked template
    *
@@ -732,14 +747,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
-      if (!refRefusal && error?.response?.status == 403) throw error;
-      toast({
-        variant: "error",
-        message:
-          refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;
@@ -844,15 +853,9 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alert_destinations.saved"),
       });
-    } catch (error: any) {
-      const refRefusal = refErrorText(t, error?.response?.data?.secret_error);
+    } catch (error) {
       // A stale form is reloaded by the form itself, which says why.
-      if (!refRefusal && [403, 412].includes(error?.response?.status)) throw error;
-      toast({
-        variant: "error",
-        message:
-          refRefusal ?? requestErrorMessage(error, t("alerts.prebuilt.testFailedUnknownError")),
-      });
+      reportSaveError(error, [403, 412]);
       throw error;
     } finally {
       isLoading.value = false;
@@ -908,13 +911,8 @@ export function usePrebuiltDestinations() {
         variant: "success",
         message: t("alerts.prebuilt.conversionSuccess"),
       });
-    } catch (error: any) {
-      if (error?.response?.status == 403) throw error;
-      console.error("Failed to convert destination:", error);
-      toast({
-        variant: "error",
-        message: error.response?.data?.error || error.response?.data?.message || error.message,
-      });
+    } catch (error) {
+      reportSaveError(error);
       throw error;
     } finally {
       isLoading.value = false;

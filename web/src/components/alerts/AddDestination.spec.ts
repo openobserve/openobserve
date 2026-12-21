@@ -395,29 +395,42 @@ describe("AddDestination - custom path schema gating + payload parity", () => {
 describe("AddDestination - refused save", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it.each([
-    ["create", undefined],
-    ["update", { name: "dest1", url: "https://example.com/webhook", method: "post", type: "http" }],
-  ])("closes its loading toast when a %s is refused with a 403", async (op, destination) => {
-    const dismissLoading = vi.fn();
-    vi.mocked(toast).mockReturnValueOnce(dismissLoading);
-    const service = destinationService as unknown as Record<string, ReturnType<typeof vi.fn>>;
-    service[op].mockRejectedValueOnce({ response: { status: 403 } });
-    wrapper = mountComp({ isAlerts: true, ...(destination ? { destination } : {}) });
-    await flushPromises();
-    const form = destination ? getForm(wrapper) : await toCustomHttp(wrapper);
-    form.setFieldValue("name", "dest1");
-    form.setFieldValue("url", "https://example.com/webhook");
-    form.setFieldValue("method", "post");
-    form.setFieldValue("template", "tmpl1");
-    await nextTick();
+  describe.each([
+    ["forbidden", { status: 403 }, ["loading"]],
+    [
+      "outage",
+      { status: 503, data: { error_code: "authz_unavailable", message: "down" } },
+      ["loading"],
+    ],
+    ["ordinary failure", { status: 503, data: { message: "busy" } }, ["loading", "error"]],
+  ])("destination save %s", (_, response, variants) => {
+    it.each([
+      ["create", undefined],
+      [
+        "update",
+        { name: "dest1", url: "https://example.com/webhook", method: "post", type: "http" },
+      ],
+    ])("closes its loading toast when %s fails", async (op, destination) => {
+      const dismissLoading = Object.assign(vi.fn(), { id: "saving" });
+      vi.mocked(toast).mockReturnValueOnce(dismissLoading);
+      const service = destinationService as unknown as Record<string, ReturnType<typeof vi.fn>>;
+      service[op].mockRejectedValueOnce({ response });
+      wrapper = mountComp({ isAlerts: true, ...(destination ? { destination } : {}) });
+      await flushPromises();
+      const form = destination ? getForm(wrapper) : await toCustomHttp(wrapper);
+      form.setFieldValue("name", "dest1");
+      form.setFieldValue("url", "https://example.com/webhook");
+      form.setFieldValue("method", "post");
+      form.setFieldValue("template", "tmpl1");
+      await nextTick();
 
-    await form.handleSubmit();
-    await flushPromises();
+      await form.handleSubmit();
+      await flushPromises();
 
-    expect(service[op]).toHaveBeenCalledTimes(1);
-    expect(dismissLoading).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(toast).mock.calls.map((c) => c[0].variant)).toEqual(["loading"]);
+      expect(service[op]).toHaveBeenCalledTimes(1);
+      expect(dismissLoading).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(toast).mock.calls.map((c) => c[0].variant)).toEqual(variants);
+    });
   });
 });
 
