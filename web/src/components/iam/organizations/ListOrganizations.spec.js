@@ -990,4 +990,35 @@ describe("ListOrganizations", () => {
       expect(toast.mock.calls.at(-1)[0].action).toBeUndefined();
     });
   });
+
+  describe("create access", () => {
+    const mountPage = async () => {
+      const w = mount(ListOrganizations, {
+        global: {
+          plugins: [i18n, router],
+          provide: { store: mockStore },
+          stubs: { AddUpdateOrganization: true, NoData: true },
+        },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    it("gates the add button when the list read is refused", async () => {
+      organizationsService.list.mockRejectedValue({ response: { status: 403 } });
+      const w = await mountPage();
+      const gated = w.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBeGreaterThanOrEqual(1);
+      gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+      w.unmount();
+    });
+
+    it("leaves it enabled when the list loads", async () => {
+      const w = await mountPage();
+      const gated = w.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBeGreaterThanOrEqual(1);
+      gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+      w.unmount();
+    });
+  });
 });

@@ -101,6 +101,35 @@ describe("Alert List", async () => {
     expect(chooserIds).not.toContain("applies_to");
   });
 
+  describe("create access", () => {
+    const gated = () => wrapper.findAllComponents({ name: "AccessGatedButton" });
+
+    it("leaves the add and import buttons enabled when the list loads", () => {
+      expect(gated().length).toBeGreaterThanOrEqual(2);
+      gated().forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    });
+
+    it("gates them when the list read is refused", async () => {
+      wrapper.unmount();
+      queryClient.clear();
+      global.server.use(
+        http.get(
+          `${store.state.API_ENDPOINT}/api/${store.state.selectedOrganization.identifier}/alerts/templates`,
+          () => HttpResponse.json({ message: "forbidden" }, { status: 403 }),
+        ),
+      );
+      wrapper = mount(TemplateList, {
+        attachTo: "#app",
+        global: { provide: { store }, plugins: [i18n, router] },
+      });
+      await flushPromises();
+      vi.advanceTimersByTime(SKELETON_HOLD_MS);
+      await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(2);
+      gated().forEach((b) => expect(b.props("forbidden")).toBe(true));
+    });
+  });
+
   describe("limited chip and prebuilt badge", () => {
     const listKey = () => templateKeys.list(store.state.selectedOrganization.identifier);
     const allSix = ["alert", "incident", "anomaly", "synthetics", "downtime", "on_call"];

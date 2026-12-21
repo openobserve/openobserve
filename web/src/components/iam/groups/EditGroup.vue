@@ -21,7 +21,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :back="{ label: t('iam.groups'), onClick: cancelEditGroup }"
     bleed
   >
-    <div data-test="edit-group-section-title" class="px-page-edge flex-shrink-0 pt-2.5 pb-2.5">
+    <OContent v-if="groupNotFound" y>
+      <OEmptyState
+        size="hero"
+        illustration="no-results"
+        :title="t('iam.editGroup.notFoundTitle')"
+        :description="t('iam.editGroup.notFoundDescription', { group: raw(editingGroup) })"
+        :action-label="t('iam.editGroup.backToGroups')"
+        data-test="edit-group-not-found"
+        @action="cancelEditGroup"
+      />
+    </OContent>
+    <div
+      v-if="!groupNotFound"
+      data-test="edit-group-section-title"
+      class="px-page-edge flex-shrink-0 pt-2.5 pb-2.5"
+    >
       <div class="bg-card-glass-bg py-3">
         <AppTabs
           data-test="edit-group-tabs"
@@ -32,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </div>
     </div>
-    <div class="min-h-0 flex-1 overflow-hidden">
+    <div v-if="!groupNotFound" class="min-h-0 flex-1 overflow-hidden">
       <GroupUsers
         v-show="activeTab === 'users'"
         :groupUsers="groupDetails.users"
@@ -57,7 +72,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :removed-users="removedServiceAccounts"
       />
     </div>
-    <div data-test="edit-group-footer" class="z-2 flex w-full flex-shrink-0 justify-end">
+    <div
+      v-if="!groupNotFound"
+      data-test="edit-group-footer"
+      class="z-2 flex w-full flex-shrink-0 justify-end"
+    >
       <div
         class="bg-card-glass-bg px-page-edge border-border-default flex w-full justify-end gap-2 border-t py-2"
       >
@@ -92,9 +111,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { useMutation } from "@tanstack/vue-query";
 import { useOrgId } from "@/composables/query/useOrgId";
-import { updateGroupMutation } from "@/services/iam.queries";
+import { groupsQuery, updateGroupMutation } from "@/services/iam.queries";
+import { queryClient } from "@/composables/query/queryClient";
 import { ref, computed } from "vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OContent from "@/lib/core/Content/OContent.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import GroupRoles from "./GroupRoles.vue";
 import GroupUsers from "./GroupUsers.vue";
 import AppTabs from "@/components/common/AppTabs.vue";
@@ -129,7 +151,7 @@ const { t } = useI18nTyped();
 const { confirm } = useConfirmDialog();
 
 const groupDetails = ref({
-  group_name: "dev",
+  group_name: (router.currentRoute.value.params.group_name as string | undefined) ?? "",
   roles: [] as string[],
   users: [] as string[],
 });
@@ -210,11 +232,27 @@ const tabs = computed(() => {
   return baseTabs;
 });
 
-const getGroupDetails = () => {
-  const groupName: string = router.currentRoute.value.params.group_name as string;
+const groupNotFound = ref(false);
+const editingGroup = computed(() => router.currentRoute.value.params.group_name as string);
 
-  getGroup(groupName, store.state.selectedOrganization.identifier)
-    .then((res) => {
+// Only a list that omits the group proves it missing: the single-group read answers 200 for any name.
+const groupExists = (org: string, name: string): Promise<boolean> =>
+  queryClient
+    .fetchQuery({ ...groupsQuery(org), staleTime: 0 })
+    .then((groups) => !Array.isArray(groups) || groups.includes(name))
+    .catch(() => true);
+
+const getGroupDetails = () => {
+  const groupName: string = editingGroup.value;
+  const org = store.state.selectedOrganization.identifier;
+  const lookup = groupExists(org, groupName);
+
+  return getGroup(groupName, org)
+    .then(async (res) => {
+      if (!(await lookup)) {
+        groupNotFound.value = true;
+        return;
+      }
       groupDetails.value = {
         ...res.data,
         group_name: res.data.name,
@@ -320,10 +358,13 @@ const saveGroupChanges = () => {
       removedServiceAccounts.value = new Set([]);
     })
     .catch((err) => {
-      if (err.response.status != 403) {
+      const status = err?.response?.status;
+      if (status != 403) {
+        // 400 and 404 carry the reason (unknown role, deleted group) the generic text would hide.
+        const reason = status === 400 || status === 404 ? err.response.data?.message : "";
         toast({
           variant: "error",
-          message: t("iam.editGroup.updateError"),
+          message: reason || t("iam.editGroup.updateError"),
         });
       }
     });

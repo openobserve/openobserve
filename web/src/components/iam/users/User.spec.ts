@@ -939,6 +939,27 @@ describe("User Component", () => {
     });
   });
 
+  describe("create access", () => {
+    const gated = () => wrapper.findComponent({ name: "AccessGatedButton" });
+
+    it("passes a role refusal of the member list on to New user", async () => {
+      mockUsersService.orgUsers.mockRejectedValue({ response: { status: 403 } });
+      queryClient.clear();
+      wrapper.unmount();
+      wrapper = mountUser();
+      await flushPromises();
+
+      expect(gated().exists()).toBe(true);
+      expect(gated().attributes("data-test")).toBe("add-basic-user");
+      expect(gated().props("forbidden")).toBe(true);
+      expect(gated().props("resource")).toBe("users");
+    });
+
+    it("leaves New user ungated when the member list loads", async () => {
+      expect(gated().props("forbidden")).toBe(false);
+    });
+  });
+
   describe("Invite flow", () => {
     let config: any;
 

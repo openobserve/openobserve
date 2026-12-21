@@ -14,12 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import http from "./http";
+import { shareInFlight } from "@/utils/forbiddenReads";
 import analytics from "./product_analytics";
 import type { AnomalyExploreQuery } from "@/types/anomalyExplore";
 
 const anomaly_detection = {
   list: (org_identifier: string) => {
-    return http().get(`/api/${org_identifier}/anomaly_detection`);
+    const key = `${org_identifier}/anomaly_detection`;
+    return shareInFlight(key, () =>
+      http().get(`/api/${org_identifier}/anomaly_detection`, { rememberForbidden: key }),
+    );
   },
 
   getConfig: (org_identifier: string, anomaly_id: string) => {

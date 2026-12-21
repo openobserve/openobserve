@@ -25,14 +25,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <template #actions>
-      <OButton
+      <AccessGatedButton
         data-test="service-accounts-add-btn"
         variant="primary"
         size="sm"
+        resource="serviceAccounts"
+        :forbidden="forbidden"
         @click="addRoutePush({})"
       >
         {{ t("serviceAccounts.add") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
     <div class="min-h-0 w-full flex-1 overflow-hidden">
       <div class="bg-card-glass-bg h-full">
@@ -112,13 +114,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- UI-created accounts store `<name>.<org>@sa.internal`; show
                      the friendly name first, full identifier (the Basic-auth
                      username) beneath it. -->
-              <div :data-test="`service-accounts-email-${row.email}`" class="flex min-w-0 flex-col">
+              <div
+                :data-test="`service-accounts-email-${row.email}`"
+                class="flex min-w-0 flex-col items-start"
+              >
                 <ONameLinkCell
                   :to="() => addRoutePush(row)"
                   data-test="service-accounts-list-name-link"
                   >{{ saDisplayName(row.email) }}</ONameLinkCell
                 >
-                <span class="text-text-secondary text-xs">{{ row.email }}</span>
+                <OTruncatedText
+                  class="text-text-secondary max-w-full text-xs"
+                  data-test="service-accounts-identifier"
+                  >{{ row.email }}</OTruncatedText
+                >
               </div>
             </template>
             <template v-else>
@@ -506,6 +515,8 @@ import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.t
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
@@ -533,6 +544,8 @@ export default defineComponent({
     AddServiceAccount,
     ConfirmDialog,
     OButton,
+    AccessGatedButton,
+    OTruncatedText,
     ODialog,
     OIcon,
     OPageLayout,
@@ -1240,7 +1253,7 @@ export default defineComponent({
       {
         id: "iamServiceAccountsAdd",
         handler: () => {
-          if (!isInputFocused()) addRoutePush({});
+          if (!isInputFocused() && forbidden.value !== true) addRoutePush({});
         },
       },
       {

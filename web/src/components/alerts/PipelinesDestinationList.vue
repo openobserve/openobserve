@@ -24,12 +24,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :subtitle="t('settings.pipelineDestinationsDesc')"
     >
       <template #actions>
-        <OButton
+        <AccessGatedButton
+          resource="destinations"
+          :forbidden="forbidden"
           data-test="pipeline-destination-list-add-btn"
           variant="primary"
           size="sm"
           @click="editDestination(null)"
-          >{{ t(`alert_destinations.add`) }}</OButton
+          >{{ t(`alert_destinations.add`) }}</AccessGatedButton
         >
       </template>
       <div class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
@@ -174,6 +176,7 @@ import type { Template } from "@/ts/interfaces/index";
 
 import { useReo } from "@/services/reodotdev_analytics";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
@@ -209,6 +212,7 @@ export default defineComponent({
     OEmptyState,
     ConfirmDialog,
     OButton,
+    AccessGatedButton,
     OTag,
     OSearchInput,
     OTable,

@@ -369,6 +369,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
 
   const loading = ref(false);
   const loadError = ref("");
+  const loadDenied = ref(false);
   const streams = shallowRef<MetricStream[]>([]);
   const cards = shallowRef<MetricCard[]>([]);
 
@@ -535,6 +536,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     const requestedOrg = org.value;
     loading.value = true;
     loadError.value = "";
+    loadDenied.value = false;
     try {
       const response = (await getStreams("metrics", false, false, force)) as {
         list?: MetricStream[];
@@ -549,8 +551,10 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
       dataNames.schedule();
     } catch (error: any) {
       if (generation !== orgGeneration || requestedOrg !== org.value) return;
-      loadError.value =
-        error?.response?.data?.message ?? error?.message ?? t("metrics.failedToLoadMetrics");
+      if (error?.response?.status === 403) loadDenied.value = true;
+      else
+        loadError.value =
+          error?.response?.data?.message ?? error?.message ?? t("metrics.failedToLoadMetrics");
       streams.value = [];
       cards.value = [];
     } finally {
@@ -2982,6 +2986,7 @@ export function useMetricsExplorerGrid(t: TranslateFn) {
     // data
     loading,
     loadError,
+    loadDenied,
     cards,
     sortedCards,
     filteredCards,

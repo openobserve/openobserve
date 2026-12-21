@@ -153,6 +153,10 @@ export interface SearchAroundData {
 export interface SearchObjectData {
   // Backend stream-list response; also reset to {} at times, so kept as any.
   streamResults: any;
+  /** The role may not list the streams, so an empty list says nothing about the org. */
+  streamListDenied: boolean;
+  /** The list request failed for a reason other than a refusal, so an empty list says nothing about the org. */
+  streamListFailed: boolean;
   errorMsg: string;
   errorDetail: string;
   errorCode: number;

@@ -344,7 +344,9 @@ describe("IAM Service", () => {
       it("should get roles with correct URL", async () => {
         await getRoles("test-org");
 
-        expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/roles");
+        expect(mockHttp.get).toHaveBeenCalledWith("/api/test-org/roles", {
+          rememberForbidden: "test-org/roles",
+        });
       });
 
       it("should handle different organization identifiers", async () => {
@@ -358,13 +360,17 @@ describe("IAM Service", () => {
 
         for (const org of organizations) {
           await getRoles(org);
-          expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
+          expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`, {
+            rememberForbidden: `${org}/roles`,
+          });
         }
       });
 
       it("queries target_org on _meta for cross-organization role discovery", async () => {
         await getRoles("_meta", { targetOrg: "Org+X" });
-        expect(mockHttp.get).toHaveBeenCalledWith("/api/_meta/roles?target_org=Org%2BX");
+        expect(mockHttp.get).toHaveBeenCalledWith("/api/_meta/roles?target_org=Org%2BX", {
+          rememberForbidden: "_meta/roles?target_org=Org%2BX",
+        });
       });
     });
 
@@ -763,7 +769,9 @@ describe("IAM Service", () => {
       await deleteRole(roleId, org);
 
       expect(mockHttp.post).toHaveBeenCalledWith(`/api/${org}/roles`, { role: roleId });
-      expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
+      expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`, {
+        rememberForbidden: `${org}/roles`,
+      });
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}`);
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}/users`);
       expect(mockHttp.put).toHaveBeenCalledWith(`/api/${org}/roles/${roleId}`, {
@@ -781,7 +789,9 @@ describe("IAM Service", () => {
 
       // All should use the same base API pattern
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/groups`);
-      expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`);
+      expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/roles`, {
+        rememberForbidden: `${org}/roles`,
+      });
       expect(mockHttp.get).toHaveBeenCalledWith(`/api/${org}/resources`);
     });
   });

@@ -719,6 +719,24 @@ describe("LogStream Component", () => {
     });
   });
 
+  describe("create access", () => {
+    it("gates New stream on a refused stream list and leaves it open otherwise", async () => {
+      const testWrapper = mountLogStream();
+      await flushPromises();
+      const add = () => testWrapper.findComponent({ name: "AccessGatedButton" });
+
+      expect(add().attributes("data-test")).toBe("log-stream-add-stream-btn");
+      expect(add().props("forbidden")).toBe(false);
+
+      testWrapper.vm.forbidden = true;
+      await flushPromises();
+
+      expect(add().props("forbidden")).toBe(true);
+      expect(add().props("resource")).toBe("streams");
+      testWrapper.unmount();
+    });
+  });
+
   describe("stream_deleted analytics", () => {
     const streams = [
       { name: "s1", stream_type: "logs", _rowKey: "s1-logs" },

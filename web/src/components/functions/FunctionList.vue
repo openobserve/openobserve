@@ -30,18 +30,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <PipelineSectionTabs />
       </template>
       <template #actions>
-        <OButton
+        <AccessGatedButton
           variant="outline"
           size="sm"
           icon-left="file-import"
+          resource="functions"
+          :forbidden="forbidden"
           data-test="function-list-import-function-btn"
           @click="goToImportFunction"
         >
           {{ t("dashboard.import") }}
-        </OButton>
-        <OButton
+        </AccessGatedButton>
+        <AccessGatedButton
           variant="primary"
           size="sm"
+          resource="functions"
+          :forbidden="forbidden"
           data-test="function-list-add-function-btn"
           :aria-label="
             functionDrafts.hasNew
@@ -57,7 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             corner
             data-test="function-list-add-function-draft-dot"
           />
-        </OButton>
+        </AccessGatedButton>
       </template>
       <div class="min-h-0 w-full flex-1 overflow-hidden">
         <div class="h-full">
@@ -354,6 +358,7 @@ import { getImageURL, verifyOrganizationStatus } from "../../utils/zincutils";
 import { useReo } from "@/services/reodotdev_analytics";
 import searchState from "@/composables/useLogs/searchState";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -391,6 +396,7 @@ export default defineComponent({
     AddFunction: defineAsyncComponent(() => import("./AddFunction.vue")),
     ConfirmDialog,
     OButton,
+    AccessGatedButton,
     OBadge,
     OIcon,
     OTooltip,
@@ -1002,13 +1008,13 @@ export default defineComponent({
       {
         id: "functionsAdd",
         handler: () => {
-          if (!isInputFocused()) showAddUpdateFn({});
+          if (!isInputFocused() && forbidden.value !== true) showAddUpdateFn({});
         },
       },
       {
         id: "functionsImport",
         handler: () => {
-          if (!isInputFocused()) goToImportFunction();
+          if (!isInputFocused() && forbidden.value !== true) goToImportFunction();
         },
       },
       {

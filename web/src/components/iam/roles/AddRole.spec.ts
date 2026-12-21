@@ -385,6 +385,50 @@ describe("AddRole", () => {
       expect(wrapper.emitted("added:role")).toBeFalsy();
     });
 
+    it("falls back to its own message when a 400 carries none, and still stays on the dialog", async () => {
+      const { createRole } = await import("@/services/iam");
+      vi.mocked(createRole).mockRejectedValue({ response: { status: 400, data: {} } });
+
+      await getNameInput(wrapper).setValue("test_role");
+      await submitForm(wrapper);
+
+      expect(mockToast).toHaveBeenCalledTimes(1);
+      expect(mockToast).toHaveBeenCalledWith({
+        message: "Could not create the role.",
+        variant: "error",
+      });
+      expect(wrapper.emitted("added:role")).toBeFalsy();
+      expect(wrapper.emitted("update:open")).toBeFalsy();
+    });
+
+    it("blocks a name already in the loaded role list before calling the server", async () => {
+      const { createRole } = await import("@/services/iam");
+      wrapper.unmount();
+      wrapper = mountComp({ existingRoles: ["Admin", "Viewer"] });
+
+      await getNameInput(wrapper).setValue(" Viewer ");
+      await submitForm(wrapper);
+
+      expect(createRole).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain("A role with this name already exists.");
+      expect(wrapper.emitted("added:role")).toBeFalsy();
+    });
+
+    it("lets a name that is not in the loaded list through", async () => {
+      const { createRole } = await import("@/services/iam");
+      vi.mocked(createRole).mockResolvedValue({ data: {} });
+      wrapper.unmount();
+      wrapper = mountComp({ existingRoles: ["Admin"] });
+
+      await getNameInput(wrapper).setValue("Auditor");
+      await submitForm(wrapper);
+
+      expect(createRole).toHaveBeenCalledWith(
+        "Auditor",
+        store.state.selectedOrganization.identifier,
+      );
+    });
+
     it("does not show an error toast for a 403 failure", async () => {
       const { createRole } = await import("@/services/iam");
       vi.mocked(createRole).mockRejectedValue({ response: { status: 403 } });

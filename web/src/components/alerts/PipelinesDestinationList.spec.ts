@@ -282,6 +282,25 @@ describe("PipelinesDestinationList", () => {
     });
   });
 
+  describe("create access", () => {
+    const gated = () => wrapper!.findAllComponents({ name: "AccessGatedButton" });
+
+    it("gates the add button when the list read is refused", async () => {
+      (destinationService.list as any).mockRejectedValue({ response: { status: 403 } });
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(1);
+      gated().forEach((b) => expect(b.props("forbidden")).toBe(true));
+    });
+
+    it("leaves it enabled when the list loads", async () => {
+      wrapper = mountComponent();
+      await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(1);
+      gated().forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    });
+  });
+
   // ── visibleRows / filterQuery ──────────────────────────────────────────────
 
   describe("filterQuery and visibleRows", () => {

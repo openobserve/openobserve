@@ -49,6 +49,24 @@ describe("stream service", () => {
   });
 
   describe("nameList", () => {
+    it("flags a list read so a refusal is remembered per org and type", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: [] });
+
+      await stream.nameList("org123", "traces", false, 0, 20, "kw");
+
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(expect.any(String), {
+        rememberForbidden: "org123/streams/traces",
+      });
+    });
+
+    it("does not flag a read that names no type", async () => {
+      mockHttpInstance.get.mockResolvedValue({ data: [] });
+
+      await stream.nameList("org123", "", false);
+
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(expect.any(String));
+    });
+
     it("should make GET request with basic parameters", async () => {
       const params = {
         org_identifier: "org123",
@@ -62,6 +80,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
 
@@ -86,6 +105,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}&offset=${params.offset}&limit=${params.limit}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
 
@@ -112,6 +132,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}&keyword=${params.keyword}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
 
@@ -142,6 +163,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}&sort=${params.sort}&asc=${params.asc}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
 
@@ -158,6 +180,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}&fetchSchema=${params.schema}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
 
@@ -202,6 +225,7 @@ describe("stream service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/streams?type=${params.type}&offset=${params.offset}&limit=${params.limit}&keyword=${params.keyword}&sort=${params.sort}&asc=${params.asc}&fetchSchema=${params.schema}`,
+        { rememberForbidden: `${params.org_identifier}/streams/${params.type}` },
       );
     });
   });

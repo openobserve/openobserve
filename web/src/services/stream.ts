@@ -57,7 +57,11 @@ const stream = {
     if (schema) {
       url += url.indexOf("?") > 0 ? "&fetchSchema=" + schema : "?fetchSchema=" + schema;
     }
-    return requestConfig ? http().get(url, requestConfig) : http().get(url);
+    // A role's List grant is per type, so one refused type holds for every caller of it.
+    const config = type
+      ? { ...requestConfig, rememberForbidden: `${org_identifier}/streams/${type}` }
+      : requestConfig;
+    return config ? http().get(url, config) : http().get(url);
   },
 
   schema: (

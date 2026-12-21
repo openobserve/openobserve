@@ -171,7 +171,7 @@ function openCreateEnvironment() {
   environmentDrawer.value = { show: true, isEdit: false, data: null };
 }
 
-defineExpose({ addVariable });
+defineExpose({ addVariable, forbidden });
 
 function openEditEnvironment(environment: SyntheticsEnvironment) {
   environmentDrawer.value = { show: true, isEdit: true, data: environment };

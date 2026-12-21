@@ -22,14 +22,18 @@ const START_FROM = new Set([
 export const isStartFrom = (value: unknown): value is string =>
   typeof value === "string" && START_FROM.has(value);
 
-export const makeAddRoleSchema = (t: (_key: string, _params?: Record<string, unknown>) => string) =>
+export const makeAddRoleSchema = (
+  t: (_key: string, _params?: Record<string, unknown>) => string,
+  existingRoles: () => readonly string[] = () => [],
+) =>
   z.object({
     name: z
       .string()
       .trim()
       .min(1, t("iam.role.name.required"))
       .regex(roleNameRegex, t("iam.role.name.invalidChars"))
-      .max(100, t("common.nameMaxLength", { max: 100 })),
+      .max(100, t("common.nameMaxLength", { max: 100 }))
+      .refine((name) => !existingRoles().includes(name), t("iam.role.name.exists")),
     // Every preset other than "custom" is seeded once, as pending grants, when EditRole opens.
     startFrom: z.string().refine(isStartFrom).default("custom"),
   });

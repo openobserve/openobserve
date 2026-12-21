@@ -530,6 +530,23 @@ describe("Profiles page", () => {
     expect(wrapper.find('[data-test="profiles-error"]').exists()).toBe(false);
   });
 
+  it("shows the permission lock, not the server's text or the setup state, when the stream list is refused", async () => {
+    mocks.nameList.mockRejectedValueOnce(
+      Object.assign(new Error("Unauthorized Access"), {
+        response: { status: 403, data: { message: "Unauthorized Access" } },
+      }),
+    );
+    const wrapper = mountPage();
+    await settle();
+
+    const lock = wrapper.find('[data-test="profiles-stream-list-denied"]');
+    expect(lock.exists()).toBe(true);
+    expect(lock.text()).toContain("missing the List permission on Streams");
+    expect(wrapper.text()).not.toContain("Unauthorized Access");
+    expect(wrapper.find('[data-test="profiles-error"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="profiles-no-stream"]').exists()).toBe(false);
+  });
+
   it("links to the Data Sources profiles page when there are no profile streams", async () => {
     mocks.nameList.mockResolvedValueOnce({ data: { list: [] } });
     const wrapper = mountPage();

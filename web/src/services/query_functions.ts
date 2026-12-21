@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import http from "./http";
+import { shareInFlight } from "@/utils/forbiddenReads";
 
 /** One entry of the server's SQL function catalog. */
 export interface ServerQueryFunction {
@@ -34,7 +35,12 @@ const queryFunctions = {
    * and per-org transforms.
    */
   list: (org_identifier: string) => {
-    return http().get(`/api/${encodeURIComponent(org_identifier)}/query_functions`);
+    const key = `${org_identifier}/query_functions`;
+    return shareInFlight(key, () =>
+      http().get(`/api/${encodeURIComponent(org_identifier)}/query_functions`, {
+        rememberForbidden: key,
+      }),
+    );
   },
 };
 

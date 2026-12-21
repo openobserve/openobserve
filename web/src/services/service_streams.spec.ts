@@ -100,7 +100,7 @@ describe("service_streams service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${ORG}/alerts/deduplication/semantic-groups`,
-        undefined,
+        { rememberForbidden: `${ORG}/alerts/deduplication/semantic-groups` },
       );
     });
 
@@ -109,7 +109,10 @@ describe("service_streams service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${ORG}/alerts/deduplication/semantic-groups`,
-        { silentForbidden: true },
+        {
+          silentForbidden: true,
+          rememberForbidden: `${ORG}/alerts/deduplication/semantic-groups`,
+        },
       );
     });
 
@@ -153,7 +156,7 @@ describe("service_streams service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${ORG}/alerts/deduplication/semantic-groups`,
-        undefined,
+        { rememberForbidden: `${ORG}/alerts/deduplication/semantic-groups` },
       );
     });
   });
@@ -267,7 +270,7 @@ describe("service_streams service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/acme-corp/alerts/deduplication/semantic-groups",
-        undefined,
+        { rememberForbidden: "acme-corp/alerts/deduplication/semantic-groups" },
       );
     });
 

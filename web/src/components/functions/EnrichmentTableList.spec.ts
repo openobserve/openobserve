@@ -179,6 +179,27 @@ describe("EnrichmentTableList", () => {
     store = makeStore();
   });
 
+  describe("create access", () => {
+    const add = (wrapper: any) => wrapper.findComponent({ name: "AccessGatedButton" });
+
+    it("gates Add on a refused list, naming enrichment tables", async () => {
+      mockGetStreams.mockRejectedValue({ response: { status: 403 } });
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      expect(add(wrapper).attributes("data-test")).toBe("enrichment-tables-add-btn");
+      expect(add(wrapper).props("forbidden")).toBe(true);
+      expect(add(wrapper).props("resource")).toBe("enrichmentTables");
+    });
+
+    it("leaves Add open when the list loads", async () => {
+      const wrapper = mountComponent();
+      await flushPromises();
+
+      expect(add(wrapper).props("forbidden")).toBe(false);
+    });
+  });
+
   // ── rendering ──────────────────────────────────────────────────────────────
 
   describe("rendering", () => {

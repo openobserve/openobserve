@@ -19,6 +19,7 @@ import { ref, nextTick } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createStore } from "vuex";
 import regexPatternsService from "@/services/regex_pattern";
+import { queryClient } from "@/composables/query/queryClient";
 import { convertUnixToDateFormat } from "@/utils/zincutils";
 
 // Mock dependencies
@@ -1237,6 +1238,24 @@ describe("RegexPatternList.vue - ODrawer Migration", () => {
   afterEach(() => {
     w?.unmount();
     vi.clearAllMocks();
+  });
+
+  it("gates the add and import buttons when the list read is refused", async () => {
+    queryClient.clear();
+    (regexPatternsService.list as any).mockRejectedValue({ response: { status: 403 } });
+    const refused = (await mountComponent()).wrapper;
+    await flushPromises();
+    const gated = refused.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(2);
+    gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    refused.unmount();
+  });
+
+  it("leaves the add and import buttons enabled when the list loads", async () => {
+    await flushPromises();
+    const gated = w.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(2);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
   });
 
   it("renders exactly one AddRegexPattern instance for the dialog", () => {

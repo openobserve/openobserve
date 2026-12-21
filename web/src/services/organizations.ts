@@ -135,10 +135,14 @@ const organizations = {
       });
   },
   get_organization_summary: (orgIdentifier: string) => {
-    return http().get(`/api/${orgIdentifier}/summary`);
+    return http().get(`/api/${orgIdentifier}/summary`, {
+      rememberForbidden: `${orgIdentifier}/summary`,
+    });
   },
   get_organization_settings: (orgIdentifier: string) => {
-    return http().get(`/api/${orgIdentifier}/settings`);
+    return http().get(`/api/${orgIdentifier}/settings`, {
+      rememberForbidden: `${orgIdentifier}/settings`,
+    });
   },
   post_organization_settings: (orgIdentifier: string, data: any) => {
     return http().post(`/api/${orgIdentifier}/settings`, data);

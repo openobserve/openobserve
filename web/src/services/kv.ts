@@ -21,7 +21,11 @@ const kvPath = (org: string, key: string) => `/api/${org}/kv/${encodeURIComponen
 // is background clean-up no user pressed anything for.
 const kv = {
   list: (org: string, prefix: string) =>
-    http().get(`/api/${org}/kv`, { params: { prefix }, silentForbidden: true }),
+    http().get(`/api/${org}/kv`, {
+      params: { prefix },
+      silentForbidden: true,
+      rememberForbidden: `${org}/kv`,
+    }),
   // A string response type stops axios parsing a stored value on the way in.
   get: (org: string, key: string) =>
     http().get(kvPath(org, key), { responseType: "text", silentForbidden: true }),

@@ -93,6 +93,13 @@ describe("SyntheticsVariablesTab — landing on a new environment", () => {
     ]);
   });
 
+  it("exposes an RBAC refusal so the page can disable Add variable", async () => {
+    listEnvironments.mockRejectedValue({ response: { status: 403, data: {} } });
+    wrapper = await mountTab();
+
+    expect((wrapper.vm as any).forbidden).toBe(true);
+  });
+
   it("starts on Global", async () => {
     wrapper = await mountTab();
 

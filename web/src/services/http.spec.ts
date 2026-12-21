@@ -80,6 +80,12 @@ import http, {
   REFUSED_REFRESH_RETRY_DELAY_MS,
 } from "./http";
 import { clearSessionStorageExcept } from "@/utils/clearSessionStorage";
+import {
+  FORBIDDEN_READ_TTL_MS,
+  clearForbiddenReads,
+  isForbiddenRead,
+  rememberForbiddenRead,
+} from "@/utils/forbiddenReads";
 import { supportSessionEnded } from "@/utils/supportSession";
 
 // ---------------------------------------------------------------------------
@@ -985,5 +991,98 @@ describe("clearSessionStorageExcept", () => {
     expect(store.dispatch).toHaveBeenCalledWith("logout");
     expect(reloadMock).toHaveBeenCalled();
     expect(Object.keys(sessionStorage)).toEqual(["o2.assistant.draft:k1:s1"]);
+  });
+});
+
+describe("remembered forbidden reads", () => {
+  let onRequest: (config: any) => any;
+  let onError: (error: any) => Promise<unknown>;
+
+  const build = () => {
+    vi.mocked(axios.create).mockReturnValue({
+      interceptors: {
+        request: { use: (fn: (c: any) => any) => (onRequest = fn) },
+        response: {
+          use: (_ok: unknown, err: (e: any) => Promise<unknown>) => (onError = err),
+        },
+      },
+    } as any);
+    http();
+  };
+
+  const refused = (rememberForbidden?: string, status = 403) => ({
+    response: { status, data: {} },
+    request: { responseURL: "http://localhost:5080/api/default/summary" },
+    config: { url: "/api/default/summary", rememberForbidden },
+  });
+
+  beforeEach(() => {
+    (config as any).isEnterprise = "true";
+    (config as any).isCloud = "false";
+    clearForbiddenReads();
+    build();
+  });
+
+  afterEach(() => {
+    vi.clearAllMocks();
+    (config as any).isEnterprise = "false";
+    clearForbiddenReads();
+  });
+
+  it("sends a flagged read that has not been refused", () => {
+    const sent = onRequest({ url: "/api/default/summary", rememberForbidden: "default/summary" });
+    expect(sent.url).toBe("/api/default/summary");
+  });
+
+  it("remembers a 403 on a flagged read and still rejects with the original error", async () => {
+    const error = refused("default/summary");
+    await expect(onError(error)).rejects.toBe(error);
+    expect(isForbiddenRead("default/summary")).toBe(true);
+  });
+
+  it("answers a remembered read with a 403 without sending the request", async () => {
+    rememberForbiddenRead("default/summary");
+    const sent: any = onRequest({
+      url: "/api/default/summary",
+      rememberForbidden: "default/summary",
+    });
+    await expect(Promise.resolve(sent)).rejects.toMatchObject({ response: { status: 403 } });
+  });
+
+  it("does not remember a read that was not flagged", async () => {
+    await expect(onError(refused(undefined))).rejects.toBeDefined();
+    expect(isForbiddenRead("default/summary")).toBe(false);
+  });
+
+  it("does not remember any failure but a 403", async () => {
+    await expect(onError(refused("default/summary", 500))).rejects.toBeDefined();
+    await expect(onError(refused("default/summary", 404))).rejects.toBeDefined();
+    expect(isForbiddenRead("default/summary")).toBe(false);
+  });
+
+  it("records the page's access notice for a remembered refusal as it does for a real one", async () => {
+    rememberForbiddenRead("default/summary");
+    const sent: any = onRequest({
+      url: "/api/default/summary",
+      rememberForbidden: "default/summary",
+    });
+    const error = await Promise.resolve(sent).catch((e) => e);
+    await expect(onError(error)).rejects.toBe(error);
+    expect(recordForbidden).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not stretch the window when a remembered refusal passes through again", async () => {
+    vi.useFakeTimers();
+    rememberForbiddenRead("default/summary");
+    vi.advanceTimersByTime(FORBIDDEN_READ_TTL_MS - 10);
+    const sent: any = onRequest({
+      url: "/api/default/summary",
+      rememberForbidden: "default/summary",
+    });
+    const error = await Promise.resolve(sent).catch((e) => e);
+    await expect(onError(error)).rejects.toBe(error);
+    vi.advanceTimersByTime(20);
+    expect(isForbiddenRead("default/summary")).toBe(false);
+    vi.useRealTimers();
   });
 });

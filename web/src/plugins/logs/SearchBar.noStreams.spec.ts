@@ -79,6 +79,7 @@ describe("SearchBar — query actions before any stream exists", () => {
   const originalIsEnterprise = config.isEnterprise;
 
   afterEach(() => {
+    if (wrapper) wrapper.vm.searchObj.data.streamListDenied = false;
     wrapper?.unmount();
     wrapper = undefined;
     store.state.zoConfig.timechart_enabled = undefined;
@@ -99,6 +100,52 @@ describe("SearchBar — query actions before any stream exists", () => {
     expect(wrapper.vm.visualizeReason).toBe("Send data to create a stream first");
     expect(wrapper.findComponent({ name: "DateTime" }).props("disable")).toBe(true);
     expect(tooltips()).toContain("Send data to create a stream first");
+  });
+
+  it("names the missing permission, not a send-data hint, when the stream list is refused", async () => {
+    wrapper = mountSearchBar({ noStreamsInOrg: true });
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    wrapper.vm.searchObj.data.streamListDenied = true;
+    await nextTick();
+
+    expect(wrapper.vm.noDataReason).toBe("You can't view streams");
+    expect(tooltips()).toContain("You can't view streams");
+    expect(tooltips()).not.toContain("Send data to create a stream first");
+  });
+
+  it("does not tell a role that cannot list streams to select one", async () => {
+    wrapper = mountSearchBar({ noStreamsInOrg: true });
+    wrapper.vm.searchObj.data.stream.selectedStream = [];
+    wrapper.vm.searchObj.data.streamListDenied = true;
+    await nextTick();
+
+    expect(wrapper.vm.editorExamples).toEqual(["You can't view streams"]);
+
+    wrapper.vm.searchObj.data.streamListDenied = false;
+    await nextTick();
+    expect(wrapper.vm.editorExamples).toEqual(["Select a stream first"]);
+  });
+
+  it("adds the missing permission under the title on the disabled Run query tooltip", async () => {
+    wrapper = mountSearchBar({ noStreamsInOrg: true });
+    wrapper.vm.searchObj.data.streamListDenied = true;
+    await nextTick();
+
+    const tip = wrapper
+      .findAllComponents({ name: "OTooltip" })
+      .find((c) => c.props("content") === "You can't view streams" && c.props("side") === "bottom");
+    expect(tip).toBeDefined();
+    expect(wrapper.vm.noDataReasonDetail).toBe(
+      "Your role is missing the List permission on Streams.",
+    );
+    expect(tip!.vm.$slots.content).toBeDefined();
+  });
+
+  it("keeps the plain one-line tooltip when the org simply has no streams", async () => {
+    wrapper = mountSearchBar({ noStreamsInOrg: true });
+    await nextTick();
+
+    expect(wrapper.vm.noDataReasonDetail).toBeNull();
   });
 
   it("keeps Run query reachable by keyboard, with the reason as its description", async () => {

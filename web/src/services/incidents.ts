@@ -917,7 +917,9 @@ const incidents = {
     if (siem) {
       url += "&siem=true";
     }
-    return http().get<ListIncidentsResponse>(url);
+    return http().get<ListIncidentsResponse>(url, {
+      rememberForbidden: `${org_identifier}/alerts/incidents${siem ? "?siem=true" : ""}`,
+    });
   },
 
   /**

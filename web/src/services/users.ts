@@ -97,7 +97,9 @@ const users = {
   // Roles for every user in the org in a single request. Returns a map of
   // user email -> role list.
   getAllUserRoles: (orgId: string) => {
-    return http().get(`api/${orgId}/users/roles/all`);
+    return http().get(`api/${orgId}/users/roles/all`, {
+      rememberForbidden: `${orgId}/users/roles/all`,
+    });
   },
   invitedUsers: (org_identifier: string) => {
     return http().get(`/api/${org_identifier}/invites`);

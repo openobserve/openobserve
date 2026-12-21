@@ -22,9 +22,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </span>
     </template>
     <template #actions>
-      <OButton data-test="iam-groups-add-group-btn" variant="primary" size="sm" @click="addGroup">
+      <AccessGatedButton
+        resource="groups"
+        :forbidden="forbidden"
+        data-test="iam-groups-add-group-btn"
+        variant="primary"
+        size="sm"
+        @click="addGroup"
+      >
         {{ t("iam.addGroup") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
     <!-- ?member=<email> (from the token popup's "Add to a user group" link) drives the Assign column below. -->
     <OBanner
@@ -179,6 +186,7 @@ import { groupsQuery } from "@/services/iam.queries";
 import { ref, onBeforeMount, computed, watch } from "vue";
 import AddGroup from "./AddGroup.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
@@ -619,7 +627,7 @@ useShortcuts([
   {
     id: "iamGroupsAdd",
     handler: () => {
-      if (!isInputFocused()) addGroup();
+      if (!isInputFocused() && forbidden.value !== true) addGroup();
     },
   },
   {

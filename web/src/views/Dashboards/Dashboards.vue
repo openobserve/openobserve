@@ -28,9 +28,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <template #actions>
       <!-- new dashboard button -->
-      <OButton variant="primary" size="sm" data-test="dashboard-new" @click="addDashboard">
+      <AccessGatedButton
+        variant="primary"
+        size="sm"
+        resource="dashboards"
+        :forbidden="forbidden"
+        data-test="dashboard-new"
+        @click="addDashboard"
+      >
         {{ t(`dashboard.add`) }}
-      </OButton>
+      </AccessGatedButton>
     </template>
 
     <template #actions-overflow>
@@ -49,7 +56,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
       <OTooltip v-if="homeDashboard" side="bottom" :content="t('dashboard.openHomeDashboard')" />
       <!-- import dashboard button with dropdown -->
-      <ODropdown side="bottom" align="end">
+      <AccessGatedButton
+        v-if="forbidden === true"
+        variant="outline"
+        size="sm"
+        resource="dashboards"
+        forbidden
+        data-test="dashboard-import"
+        icon-left="file-import"
+        icon-right="expand-more"
+      >
+        {{ t(`dashboard.import`) }}
+      </AccessGatedButton>
+      <ODropdown v-else side="bottom" align="end">
         <template #trigger>
           <OButton
             variant="outline"
@@ -591,6 +610,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
@@ -726,6 +746,7 @@ export default defineComponent({
     OPageLayout,
     OEmptyState,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     OIcon,
     ODropdown,
@@ -2095,13 +2116,13 @@ export default defineComponent({
       {
         id: "dashboardsListAdd",
         handler: () => {
-          if (!isInputFocused()) addDashboard();
+          if (!isInputFocused() && forbidden.value !== true) addDashboard();
         },
       },
       {
         id: "dashboardsListImport",
         handler: () => {
-          if (!isInputFocused()) importDashboard();
+          if (!isInputFocused() && forbidden.value !== true) importDashboard();
         },
       },
       {

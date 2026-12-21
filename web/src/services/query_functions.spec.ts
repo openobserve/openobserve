@@ -35,13 +35,16 @@ describe("query_functions service", () => {
 
   it("list() calls GET /api/{org}/query_functions", () => {
     queryFunctions.list("myorg");
-    expect(mockClient.get).toHaveBeenCalledWith("/api/myorg/query_functions");
+    expect(mockClient.get).toHaveBeenCalledWith("/api/myorg/query_functions", {
+      rememberForbidden: "myorg/query_functions",
+    });
   });
 
   it("encodes an organisation identifier that needs it", () => {
     queryFunctions.list("my org/1");
     expect(mockClient.get).toHaveBeenCalledWith(
       `/api/${encodeURIComponent("my org/1")}/query_functions`,
+      { rememberForbidden: "my org/1/query_functions" },
     );
   });
 

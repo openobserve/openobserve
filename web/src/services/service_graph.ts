@@ -88,6 +88,7 @@ const serviceGraphService = {
     return http().get<TopologyResponse>(`/api/${orgId}/traces/service_graph/topology/current`, {
       params,
       signal: options?.signal,
+      rememberForbidden: `${orgId}/traces/service_graph/topology/current`,
     });
   },
 

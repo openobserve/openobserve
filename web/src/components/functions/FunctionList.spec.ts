@@ -209,6 +209,42 @@ describe("FunctionList", () => {
     });
   });
 
+  describe("create and import access", () => {
+    const mountList = async () => {
+      const wrapper = mount(FunctionList, {
+        global: { plugins: [i18n, store, router], stubs: globalStubs },
+      });
+      await flushPromises();
+      return wrapper;
+    };
+    const add = (wrapper: any) => wrapper.find('[data-test="function-list-add-function-btn"]');
+    const importBtn = (wrapper: any) =>
+      wrapper.find('[data-test="function-list-import-function-btn"]');
+
+    it("keeps New and Import enabled when the list loads", async () => {
+      const wrapper = await mountList();
+
+      expect(add(wrapper).attributes("aria-disabled")).toBeUndefined();
+      expect(importBtn(wrapper).attributes("aria-disabled")).toBeUndefined();
+    });
+
+    it("disables New and Import with the reason when the role cannot read the list", async () => {
+      mockJsTransformList.mockRejectedValue({ response: { status: 403 } });
+      const wrapper = await mountList();
+
+      expect(add(wrapper).attributes("aria-disabled")).toBe("true");
+      expect(importBtn(wrapper).attributes("aria-disabled")).toBe("true");
+      expect(add(wrapper).text()).toContain("You can't create functions");
+    });
+
+    it("keeps them enabled after a failure that is not a role refusal", async () => {
+      mockJsTransformList.mockRejectedValue({ response: { status: 500 } });
+      const wrapper = await mountList();
+
+      expect(add(wrapper).attributes("aria-disabled")).toBeUndefined();
+    });
+  });
+
   describe("Component Rendering", () => {
     it("should render the component", async () => {
       const wrapper = mount(FunctionList, {

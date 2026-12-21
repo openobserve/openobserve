@@ -155,6 +155,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           aria-hidden="true"
                         />
                       </div>
+                      <div
+                        v-else-if="searchObj.data.streamListDenied && noUserStreamsInOrg"
+                        data-test="logs-stream-list-denied-hint"
+                        class="text-field-list-empty-text flex flex-1 items-center justify-center p-4 text-center text-xs"
+                      >
+                        {{ streamListDenialTitle }}
+                      </div>
                       <LogsStreamQuickPicks v-else :source="fieldSource" />
                     </template>
                   </StreamFieldPanel>
@@ -178,8 +185,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         @show-in-context="onPermalinkShowInContext"
                         @go-to-page="onSharedPageGo"
                       />
+                      <OAccessLock
+                        v-if="searchObj.data.streamListDenied"
+                        :denials="streamListDenials"
+                        size="block"
+                        data-test="logs-stream-list-denied"
+                      />
                       <OEmptyState
-                        v-if="firstDataPanelFailed"
+                        v-else-if="searchObj.data.streamListFailed"
+                        size="block"
+                        preset="load-error"
+                        data-test="logs-stream-list-failed"
+                        @action="retryStreamList"
+                      />
+                      <OEmptyState
+                        v-else-if="firstDataPanelFailed"
                         size="block"
                         preset="load-error"
                         data-test="logs-first-data-load-error"
@@ -616,6 +636,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="logs-drill-down-sql-mode-text"
                     @action="searchBarRef?.setSqlMode?.(false)"
                   />
+                  <OAccessLock
+                    v-else-if="
+                      !streamListPending &&
+                      !searchObj.loadingStream &&
+                      noUserStreamsInOrg &&
+                      searchObj.loading === false &&
+                      searchObj.data.streamListDenied
+                    "
+                    :denials="streamListDenials"
+                    size="block"
+                    data-test="logs-drill-down-stream-list-denied"
+                  />
                   <LogsNoDataState
                     v-else-if="
                       !streamListPending &&
@@ -955,6 +987,8 @@ import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OAccessLock from "@/components/access/OAccessLock.vue";
+import { accessDeniedMessage, viewDenial } from "@/composables/useAccessStore";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import LogsNoEventsState from "@/plugins/logs/LogsNoEventsState.vue";
 import { logsReapplyRequest, requestLogsReapply } from "@/utils/queryHistory/logs";
@@ -1123,6 +1157,7 @@ export default defineComponent({
     OSplitter,
     ODrawer,
     OEmptyState,
+    OAccessLock,
     OSpinner,
     LogsNoEventsState,
     LogsNoDataState,
@@ -2477,6 +2512,21 @@ export default defineComponent({
           isUserDataStream({ name: row.value, is_internal: row.internal === true }, "logs"),
       );
     });
+
+    const streamListDenials = computed(() => [
+      viewDenial("streams", "list", [
+        `GET /api/${store.state.selectedOrganization.identifier}/streams`,
+      ]),
+    ]);
+
+    const retryStreamList = async () => {
+      searchObj.data.streamListFailed = false;
+      await getStreamList(true, { force: true });
+    };
+
+    const streamListDenialTitle = computed(
+      () => accessDeniedMessage(streamListDenials.value, t).title,
+    );
 
     const noStreamsInOrg = computed(
       () => streamListLoaded.value && !searchObj.loadingStream && noUserStreamsInOrg.value,
@@ -5323,6 +5373,9 @@ export default defineComponent({
       areStreamsPresent,
       noUserStreamsInOrg,
       noStreamsInOrg,
+      streamListDenials,
+      streamListDenialTitle,
+      retryStreamList,
       toggleExpandLog,
       expandedLogs,
       fieldValues,

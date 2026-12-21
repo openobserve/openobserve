@@ -654,4 +654,21 @@ describe("ExternalAlertSourcesList", () => {
       expect((wrapper.vm as any).editTargetIntegration).toBeUndefined();
     });
   });
+  describe("create access", () => {
+    it("gates the add button when the list read is refused", async () => {
+      (alertSources.list as any).mockRejectedValue({ response: { status: 403 } });
+      const wrapper = buildWrapper();
+      await flushPromises();
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBeGreaterThanOrEqual(1);
+      gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    });
+
+    it("leaves it enabled when the list loads", async () => {
+      const wrapper = await mountAndSettle();
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBeGreaterThanOrEqual(1);
+      gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    });
+  });
 });

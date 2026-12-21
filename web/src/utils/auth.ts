@@ -165,8 +165,10 @@ export const routeGuard = async (to: any, from: any, next: any) => {
         store.dispatch("setIsDataIngested", true);
         next();
       }
-    } catch (error) {
-      console.warn("Failed to fetch organization summary:", error);
+    } catch (error: any) {
+      // A role without the summary grant cannot tell, so it is let through without a warning.
+      if (error?.response?.status !== 403)
+        console.warn("Failed to fetch organization summary:", error);
       store.dispatch("setIsDataIngested", true);
       next();
     }

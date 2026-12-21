@@ -28,6 +28,7 @@ const jstransform = {
   ) => {
     return http().get(
       `/api/${org_identifier}/functions?page_num=${page_num}&page_size=${page_size}&sort_by=${sort_by}&desc=${desc}&name=${name}`,
+      { rememberForbidden: `${org_identifier}/functions` },
     );
   },
   create: (org_identifier: string, data: any) => {

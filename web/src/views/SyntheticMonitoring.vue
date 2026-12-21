@@ -24,7 +24,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     tabs-below
   >
     <template #actions>
-      <OButton
+      <AccessGatedButton
+        resource="syntheticChecks"
+        :forbidden="forbidden"
         v-if="activeSection === 'checks'"
         size="sm"
         variant="primary"
@@ -43,8 +45,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           corner
           data-test="synthetic-monitoring-new-check-draft-dot"
         />
-      </OButton>
-      <OButton
+      </AccessGatedButton>
+      <AccessGatedButton
+        resource="statusPages"
+        :forbidden="statusPagesForbidden"
         v-else-if="activeSection === 'status-pages'"
         size="sm"
         variant="primary"
@@ -52,8 +56,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="showCreateStatusPage = true"
       >
         {{ t("statusPages.newPage") }}
-      </OButton>
-      <OButton
+      </AccessGatedButton>
+      <AccessGatedButton
+        resource="syntheticVariables"
+        :forbidden="variablesTabRef?.forbidden"
         v-else-if="activeSection === 'variables'"
         size="sm"
         variant="primary"
@@ -61,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="variablesTabRef?.addVariable()"
       >
         {{ t("synthetics.variables.newButton") }}
-      </OButton>
+      </AccessGatedButton>
       <OButton
         v-else
         size="sm"
@@ -513,6 +519,7 @@ import config from "@/aws-exports";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";

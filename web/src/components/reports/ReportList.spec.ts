@@ -20,6 +20,7 @@ import * as vueRouter from "vue-router";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import reports from "@/services/reports";
+import { queryClient } from "@/composables/query/queryClient";
 import ReportList from "./ReportList.vue";
 import { reportDraftId } from "./reportDraft";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
@@ -910,5 +911,39 @@ describe("ReportList editor drafts", () => {
 
     expect(readEditorDraft(draftScope(REPORT_SCHEDULED.name))).toBeNull();
     expect(readEditorDraft(draftScope(REPORT_CACHED.name))).not.toBeNull();
+  });
+});
+
+describe("ReportList create access", () => {
+  let wrapper: VueWrapper;
+
+  beforeEach(() => {
+    resetListViewState();
+    queryClient.clear();
+    store.state.selectedOrganization = { identifier: "test-org", name: "Test Org" };
+    store.state.organizationData.allReportsListByFolderId = {};
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.clearAllMocks();
+  });
+
+  it("gates the add button when the list read is refused", async () => {
+    vi.mocked(reports.listByFolderId).mockRejectedValue({ response: { status: 403 } });
+    wrapper = mountComponent().wrapper;
+    await flushPromises();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+  });
+
+  it("leaves it enabled when the list loads", async () => {
+    vi.mocked(reports.listByFolderId).mockResolvedValue({ data: [REPORT_SCHEDULED] } as any);
+    wrapper = mountComponent().wrapper;
+    await flushPromises();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
   });
 });

@@ -69,6 +69,7 @@ describe("jstransform service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/${params.org_identifier}/functions?page_num=${params.page_num}&page_size=${params.page_size}&sort_by=${params.sort_by}&desc=${params.desc}&name=${params.name}`,
+        { rememberForbidden: `${params.org_identifier}/functions` },
       );
     });
 
@@ -95,6 +96,7 @@ describe("jstransform service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         `/api/production-org/functions?page_num=2&page_size=50&sort_by=created_at&desc=true&name=`,
+        { rememberForbidden: "production-org/functions" },
       );
     });
   });

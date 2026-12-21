@@ -46,7 +46,7 @@ const settings = {
     if (user_id) {
       url += `?user_id=${encodeURIComponent(user_id)}`;
     }
-    return http().get(url);
+    return http().get(url, { rememberForbidden: url.replace(/^\/api\//, "") });
   },
 
   /**
@@ -58,7 +58,7 @@ const settings = {
     if (category) params.append("category", category);
     const queryString = params.toString();
     const url = `/api/${org_identifier}/settings/v2${queryString ? "?" + queryString : ""}`;
-    return http().get(url);
+    return http().get(url, { rememberForbidden: url.replace(/^\/api\//, "") });
   },
 
   /**

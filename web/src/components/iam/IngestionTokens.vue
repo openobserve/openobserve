@@ -39,14 +39,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <span class="min-w-0 truncate leading-normal">{{ t("ingestion.orgLevelSummary") }}</span>
     </template>
     <template #actions>
-      <OButton
+      <AccessGatedButton
         variant="primary"
         size="sm-action"
+        resource="passcode"
+        :forbidden="forbidden"
         data-test="add-ingestion-token"
         @click="showCreateForm = true"
       >
         {{ t("ingestion.createTokenBtn") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
 
     <div class="min-h-0 w-full flex-1 overflow-hidden">
@@ -301,6 +303,7 @@ import { ref, computed, defineComponent, onBeforeMount, watch } from "vue";
 import { useStore } from "vuex";
 import { useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
@@ -350,6 +353,7 @@ export default defineComponent({
   components: {
     OPageLayout,
     OButton,
+    AccessGatedButton,
     OEmptyState,
     OIcon,
     OSearchInput,
@@ -664,7 +668,7 @@ export default defineComponent({
       {
         id: "ingestionTokensAdd",
         handler: () => {
-          if (!isInputFocused()) showCreateForm.value = true;
+          if (!isInputFocused() && forbidden.value !== true) showCreateForm.value = true;
         },
       },
       {

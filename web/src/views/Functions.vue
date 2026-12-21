@@ -87,7 +87,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ t("pipeline.backfill") }}
               </OButton>
-              <OButton
+              <AccessGatedButton
+                resource="pipelines"
+                :forbidden="pipelinesForbidden"
                 data-test="pipeline-list-import-pipeline-btn"
                 variant="outline"
                 size="sm"
@@ -95,9 +97,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @click="goToImportPipeline"
               >
                 {{ t("pipeline.import") }}
-              </OButton>
+              </AccessGatedButton>
             </template>
-            <OButton
+            <AccessGatedButton
+              resource="pipelines"
+              :forbidden="pipelinesForbidden"
               data-test="pipeline-list-add-pipeline-btn"
               variant="primary"
               size="sm"
@@ -115,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 corner
                 data-test="pipeline-list-add-pipeline-draft-dot"
               />
-            </OButton>
+            </AccessGatedButton>
             <ODropdown v-if="shouldCollapseActions" align="end">
               <template #trigger>
                 <OButton
@@ -139,7 +143,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               >
                 {{ t("pipeline.backfill") }}
               </ODropdownItem>
-              <ODropdownItem data-test="pipeline-list-menu-import-btn" @select="goToImportPipeline">
+              <ODropdownItem
+                data-test="pipeline-list-menu-import-btn"
+                :disabled="pipelinesForbidden === true"
+                @select="goToImportPipeline"
+              >
                 {{ t("pipeline.import") }}
               </ODropdownItem>
             </ODropdown>
@@ -172,6 +180,7 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import PipelineSectionTabs from "@/components/pipeline/PipelineSectionTabs.vue";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { defineComponent, ref, computed, onBeforeMount, onMounted, onUnmounted, watch } from "vue";
@@ -179,6 +188,10 @@ import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import config from "@/aws-exports";
+import { useQuery } from "@tanstack/vue-query";
+import { useOrgId } from "@/composables/query/useOrgId";
+import { pipelinesQuery } from "@/services/pipelines.queries";
+import { forbiddenState } from "@/utils/featureGate";
 import { useEditorDraftIds } from "@/composables/useEditorDraft";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 
@@ -190,6 +203,7 @@ export default defineComponent({
     PipelineSectionTabs,
     OAccessBoundary,
     OButton,
+    AccessGatedButton,
     ODropdown,
     ODropdownItem,
     EditorDraftDot,
@@ -255,6 +269,15 @@ export default defineComponent({
     // Header actions live on the Pipelines index page only.
     const showPipelineActions = computed(() => routeName.value === "pipelines");
 
+    // Shares the list's cached query, so a refused list gates the actions without a second request.
+    const listOrgId = useOrgId();
+    const pipelinesList = useQuery(() =>
+      Object.assign(pipelinesQuery(listOrgId.value), {
+        enabled: showPipelineActions.value && !!listOrgId.value,
+      }),
+    );
+    const pipelinesForbidden = computed(() => forbiddenState(pipelinesList.error.value));
+
     // Sections that render their OWN OPageLayout header (Functions, Enrichment
     // Tables). They're rendered directly instead of nested inside the shell's
     // OPageLayout, so their header sits flush at the top like any normal page.
@@ -317,6 +340,7 @@ export default defineComponent({
       breadcrumbLabel,
       detailBack,
       showPipelineActions,
+      pipelinesForbidden,
       sectionOwnsHeader,
       shouldCollapseActions,
       goToAddPipeline,

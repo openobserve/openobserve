@@ -739,6 +739,10 @@
       "security": "Security"
     },
     "resourcesInline": {
+      "externalAlertSources": "external alert sources",
+      "slos": "SLOs",
+      "secrets": "secrets",
+      "syntheticVariables": "synthetic variables",
       "dashboards": "dashboards",
       "alerts": "alerts",
       "streams": "streams",
@@ -4671,7 +4675,8 @@
       },
       "name": {
         "required": "Role name is required.",
-        "invalidChars": "Use letters, numbers and underscores only, without spaces."
+        "invalidChars": "Use letters, numbers and underscores only, without spaces.",
+        "exists": "A role with this name already exists."
       }
     },
     "editRole": {
@@ -4926,6 +4931,9 @@
       "users": "Users",
       "serviceAccounts": "Service Accounts",
       "groupNotFound": "Group not found or has been deleted. Redirecting to groups list.",
+      "notFoundTitle": "Group not found",
+      "notFoundDescription": "No group named {group} exists in this organization. It may have been deleted, or the link may be wrong.",
+      "backToGroups": "Back to groups",
       "noUpdates": "No updates detected.",
       "updateSuccess": "Updated group successfully!",
       "updateError": "Error while updating group!"
@@ -5141,7 +5149,8 @@
       "saveBeforeSwitchingTimeUnits": "Please save or cancel your changes before switching time units"
     },
     "addRolePage": {
-      "roleCreated": "Role \"{name}\" Created Successfully!"
+      "roleCreated": "Role \"{name}\" Created Successfully!",
+      "createFailed": "Could not create the role."
     },
     "summaryOtherRoles": "+{count} more roles",
     "indices": "Indices",

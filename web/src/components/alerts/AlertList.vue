@@ -57,8 +57,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           ref="alertStarterRef"
           :alert-type="activeTab === 'anomalyDetection' ? 'anomaly_detection' : 'scheduled'"
-          :disabled="!templates.length"
-          :unavailable-reason="newAlertNeedsTemplate ? t('alerts.noTemplatesMsg') : undefined"
+          :disabled="!templates.length || createDenied"
+          :unavailable-reason="newAlertUnavailableReason"
           :has-draft="hasNewDraft"
           :draft-saved-at="newDraftSavedAt"
           @open-form="openNewAlertForm"
@@ -68,22 +68,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <template #actions-overflow>
         <IacRegistryLinks data-test="alert-list-iac-registries" :compact="isCompactToolbar" />
         <!-- Import button -->
-        <OButton
+        <AccessGatedButton
           :class="isCompactToolbar ? 'min-w-0! px-2! py-0!' : ''"
           variant="outline"
           size="sm"
+          resource="alerts"
+          :forbidden="forbidden"
           @click="importAlert"
           data-test="alert-import"
           icon-left="file-import"
         >
           <template v-if="!isCompactToolbar">{{ t(`dashboard.import`) }}</template>
           <OTooltip
-            v-if="isCompactToolbar"
+            v-if="isCompactToolbar && !createDenied"
             :content="t('dashboard.import')"
             side="bottom"
             shortcut-id="alertsImport"
           />
-        </OButton>
+        </AccessGatedButton>
       </template>
 
       <div data-test="alert-list-splitter" class="flex min-h-0 flex-1 max-md:flex-col">
@@ -1629,6 +1631,7 @@ import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -1766,6 +1769,7 @@ export default defineComponent({
     OTooltip,
     SelectFolderDropDown,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     OIcon,
     ODialog,
@@ -2886,6 +2890,15 @@ export default defineComponent({
     const noTemplatesEmpty = computed(() => !templates.value.length && !allAlerts.value.length);
     const { locked: pageLicenseLocked } = useFeatureLock();
     // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
+    const createDenied = computed(() => forbidden.value === true);
+    const newAlertUnavailableReason = computed(() => {
+      if (createDenied.value) {
+        return t("accessBoundary.denied.create", {
+          resource: t("accessBoundary.resourcesInline.alerts"),
+        });
+      }
+      return newAlertNeedsTemplate.value ? t("alerts.noTemplatesMsg") : undefined;
+    });
     const newAlertNeedsTemplate = computed(
       () => !templates.value.length && !pageLicenseLocked.value && !anomalyTabLicenseLocked.value,
     );
@@ -5489,7 +5502,7 @@ export default defineComponent({
       {
         id: "alertsCreate",
         handler: () => {
-          if (isInputFocused() || anomalyTabLicenseLocked.value) return;
+          if (isInputFocused() || anomalyTabLicenseLocked.value || createDenied.value) return;
           if (!templates.value.length) {
             // The editor and import screens replace the list, so `n` there has no button to explain.
             const listShown = !showAddAlertDialog.value && !showImportAlertDialog.value;
@@ -5504,7 +5517,7 @@ export default defineComponent({
       {
         id: "alertsImport",
         handler: () => {
-          if (isInputFocused()) return;
+          if (isInputFocused() || createDenied.value) return;
           importAlert();
         },
       },
@@ -5631,6 +5644,8 @@ export default defineComponent({
       tableKeepsRows,
       lastUpdatedAt,
       forbidden,
+      createDenied,
+      newAlertUnavailableReason,
       isSubmitting,
       filterQuery,
       getImageURL,

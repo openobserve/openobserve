@@ -7,6 +7,8 @@ import { createI18n } from "vue-i18n";
 import { nextTick } from "vue";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import Functions from "./Functions.vue";
+import { http, HttpResponse } from "msw";
+import { queryClient } from "@/composables/query/queryClient";
 
 // Mock heavy child components that are not under test
 vi.mock("@/lib/core/PageHeader/OPageHeader.vue", () => ({
@@ -398,6 +400,32 @@ describe("Functions.vue", () => {
     it("should unmount without errors", async () => {
       wrapper = await createWrapper();
       expect(() => wrapper.unmount()).not.toThrow();
+    });
+  });
+
+  describe("pipeline create access", () => {
+    const gated = () => wrapper.findAllComponents({ name: "AccessGatedButton" });
+
+    it("gates Add and Import when the pipelines list is refused", async () => {
+      queryClient.clear();
+      (global as any).server.use(
+        http.get("*/api/:org/pipelines", () => HttpResponse.json({}, { status: 403 })),
+      );
+      wrapper = await createWrapper({}, "pipelines");
+      await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(2);
+      gated().forEach((b: any) => expect(b.props("forbidden")).toBe(true));
+    });
+
+    it("leaves them enabled when the list loads", async () => {
+      queryClient.clear();
+      (global as any).server.use(
+        http.get("*/api/:org/pipelines", () => HttpResponse.json({ list: [] })),
+      );
+      wrapper = await createWrapper({}, "pipelines");
+      await flushPromises();
+      expect(gated().length).toBeGreaterThanOrEqual(2);
+      gated().forEach((b: any) => expect(b.props("forbidden")).not.toBe(true));
     });
   });
 });

@@ -100,6 +100,8 @@ interface ListedStream {
 }
 
 interface StreamListResponse {
+  name?: string;
+  schema?: boolean;
   list?: (StreamStatsEntry & ListedStream)[];
 }
 
@@ -620,11 +622,21 @@ export const useStreamFields = () => {
       // resetStreamData();
       const streamType = searchObj.data.stream.streamType || "logs";
       const requestOrg = store.state.selectedOrganization.identifier;
-      const cached = (await getStreams(streamType, false, true, options.force === true)) as
-        StreamListResponse | undefined;
+      let cached: StreamListResponse | undefined;
+      let denied = false;
+      try {
+        cached = (await getStreams(streamType, false, true, options.force === true)) as
+          StreamListResponse | undefined;
+      } catch (e: any) {
+        if (e?.response?.status !== 403) throw e;
+        denied = true;
+        cached = listOfRequested(streamType, requestedStreams(options));
+      }
       const streamData = await withUnlistedRefetched(cached, streamType, requestOrg, options);
       if (store.state.selectedOrganization.identifier !== requestOrg) return;
       if (options.isCurrent && !options.isCurrent()) return;
+      searchObj.data.streamListDenied = denied;
+      searchObj.data.streamListFailed = false;
       searchObj.data.streamResults = {
         ...streamData,
         ...(options.keepLoadedSchemas
@@ -643,8 +655,17 @@ export const useStreamFields = () => {
     } catch (e: any) {
       if (e instanceof CancelledError) return;
       console.error("Error while getting stream list", e);
+      if (!options.background && (!options.isCurrent || options.isCurrent()))
+        searchObj.data.streamListFailed = true;
     }
   };
+
+  // A refused list still lets a stream the role may read be opened by name; the schema read decides if it really can be.
+  const listOfRequested = (streamType: string, names: string[]): StreamListResponse => ({
+    name: streamType,
+    schema: false,
+    list: names.map((name) => ({ name, stream_type: streamType })),
+  });
 
   const withLoadedSchemas = <T extends ListedStream>(fresh: T[], loaded: ListedStream[]): T[] => {
     const byName = new Map(
@@ -759,7 +780,8 @@ export const useStreamFields = () => {
       } else {
         // A list that came back empty must not leave the previous streams in the picker.
         searchObj.data.stream.streamLists = [];
-        if (!options.background) searchObj.data.errorMsg = t("search.noStreamFoundInOrganization");
+        if (!options.background && !searchObj.data.streamListDenied)
+          searchObj.data.errorMsg = t("search.noStreamFoundInOrganization");
       }
       return;
     } catch (e: any) {

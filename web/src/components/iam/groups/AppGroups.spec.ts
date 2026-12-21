@@ -742,3 +742,36 @@ describe("list view state", () => {
     });
   });
 });
+
+describe("AppGroups create access", () => {
+  const mountPage = async () => {
+    const w = mount(AppGroups, { global: { provide: { store }, plugins: [i18n, router] } });
+    await flushPromises();
+    return w;
+  };
+
+  beforeEach(() => {
+    resetListViewState();
+    queryClient.clear();
+  });
+
+  it("gates the add button when the list read is refused", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockRejectedValue({ response: { status: 403 } });
+    const w = await mountPage();
+    const gated = w.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    w.unmount();
+  });
+
+  it("leaves it enabled when the list loads", async () => {
+    const { getGroups } = await import("@/services/iam");
+    vi.mocked(getGroups).mockResolvedValue(createMockAxiosResponse(["admin"]) as any);
+    const w = await mountPage();
+    const gated = w.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    w.unmount();
+  });
+});

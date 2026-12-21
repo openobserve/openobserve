@@ -2243,6 +2243,73 @@ describe("EditRole - header row", () => {
   });
 });
 
+describe("EditRole - header count follows the open pane", () => {
+  useSavedGrantsFixture();
+
+  const SAVED = [
+    { object: "logs:app", permission: "AllowGet" },
+    { object: "logs:sys", permission: "AllowGet" },
+    { object: "metrics:cpu", permission: "AllowGet" },
+    { object: `dfolder:${ALL}`, permission: "AllowGet" },
+  ];
+
+  const headerCount = async (wrapper, moduleKey) => {
+    wrapper.vm.activeModule = moduleKey;
+    await flushPromises();
+    const counts = wrapper.findAll('[data-test="edit-role-permissions-count"]');
+    expect(counts).toHaveLength(1);
+    return counts[0].text();
+  };
+
+  it("shows each module's own grants in its pane and the whole role on the overview", async () => {
+    const wrapper = await mountWithSaved(SAVED);
+
+    expect(await headerCount(wrapper, "")).toBe("4 Permissions");
+    expect(await headerCount(wrapper, "stream")).toBe("3 Permissions");
+    expect(await headerCount(wrapper, "dfolder")).toBe("1 Permission");
+  });
+
+  it("agrees with the rail badge for the open module", async () => {
+    const wrapper = await mountWithSaved(SAVED);
+
+    for (const module of wrapper.vm.railModules.filter((candidate) => candidate.granted)) {
+      const text = await headerCount(wrapper, module.key);
+      expect(text).toBe(
+        String(
+          i18n.global.t(
+            "iam.editRole.permissionCountSingular",
+            { count: module.granted },
+            module.granted,
+          ),
+        ),
+      );
+    }
+  });
+
+  it("keeps the whole-role count on All Modules and inside a folder's drill-in", async () => {
+    const wrapper = await mountWithSaved(SAVED);
+
+    expect(await headerCount(wrapper, "__all__")).toBe("4 Permissions");
+
+    wrapper.vm.activeModule = "dfolder";
+    await flushPromises();
+    await wrapper.vm.openFolderRow(wrapper.vm.activeModuleView.entities[0]);
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="edit-role-permissions-count"]').text()).toBe("1 Permission");
+  });
+
+  it("counts a grant staged in the open module, and shows 0 for a module with none", async () => {
+    const wrapper = await mountWithSaved(SAVED);
+    wrapper.vm.updatePermissionMappings("metrics:mem:AllowGet");
+    await flushPromises();
+
+    expect(await headerCount(wrapper, "stream")).toBe("4 Permissions");
+    expect(await headerCount(wrapper, "dfolder")).toBe("1 Permission");
+    expect(await headerCount(wrapper, "afolder")).toBe("0 Permissions");
+  });
+});
+
 describe("EditRole - org module", () => {
   const withOrgResource = (vm) => {
     vm.permissionsState.resources = [

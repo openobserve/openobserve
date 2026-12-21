@@ -36,6 +36,11 @@ import { isAuthzOutageError } from "@/utils/authzOutage";
 import { toast, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
 import { endedByUnauthorized, sessionBanner } from "@/utils/supportSession";
+import {
+  isForbiddenRead,
+  rememberForbiddenRead,
+  rememberedForbiddenError,
+} from "@/utils/forbiddenReads";
 
 declare module "axios" {
   interface AxiosRequestConfig {
@@ -51,6 +56,8 @@ declare module "axios" {
     assistantRetried?: boolean;
     /** The caller renders a permission-service outage (503) itself, so no global toast is shown. */
     silentAuthzUnavailable?: boolean;
+    /** Names a read whose 403 holds for every page: later calls are answered with that 403, unsent, until it expires. */
+    rememberForbidden?: string;
     /** Route the request started on, so a late 403 is not pinned on the page the user moved to. */
     accessRouteKey?: string;
     startedAt?: number;
@@ -251,6 +258,9 @@ const http = ({ headers } = {} as any) => {
       requestConfig.url ?? "",
       requestConfig.method ?? "get",
     );
+    // Rejected here, it still reaches the response handler below, so the access notice is recorded as for a real 403.
+    if (requestConfig.rememberForbidden && isForbiddenRead(requestConfig.rememberForbidden))
+      return Promise.reject(rememberedForbiddenError(requestConfig));
     return requestConfig;
   });
 
@@ -338,6 +348,8 @@ const http = ({ headers } = {} as any) => {
             break;
           }
           case 403:
+            if (error.config?.rememberForbidden && !error.remembered)
+              rememberForbiddenRead(error.config.rememberForbidden);
             if (
               (config.isEnterprise == "true" || config.isCloud == "true") &&
               !error.config?.skipAccessToast &&

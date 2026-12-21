@@ -25,6 +25,7 @@ describe("overview service", () => {
     expect(get).toHaveBeenCalledWith("/api/acme/overview", {
       params: { top: 5, refresh: true },
       silentForbidden: true,
+      rememberForbidden: "acme/overview",
     });
   });
 
@@ -33,6 +34,7 @@ describe("overview service", () => {
     expect(get).toHaveBeenLastCalledWith("/api/acme/overview", {
       params: {},
       silentForbidden: true,
+      rememberForbidden: "acme/overview",
     });
   });
 });

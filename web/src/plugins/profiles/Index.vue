@@ -193,7 +193,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <!-- Same states as the Metrics explorer: a load error with Retry, and a no-data state that links to setup. -->
       <div
-        v-if="errorMessage && !hasProfileData"
+        v-if="streamListDenied"
+        class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
+      >
+        <OAccessLock
+          :denials="streamListDenials"
+          size="block"
+          data-test="profiles-stream-list-denied"
+        />
+      </div>
+
+      <div
+        v-else-if="errorMessage && !hasProfileData"
         class="flex min-h-0 flex-1 flex-col items-center justify-center p-3"
       >
         <OEmptyState
@@ -765,6 +776,8 @@ import ODataBarCell from "@/lib/core/Table/cells/ODataBarCell.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OAccessLock from "@/components/access/OAccessLock.vue";
+import { viewDenial } from "@/composables/useAccessStore";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CommonFlameGraph from "@/components/common/FlameGraphView.vue";
@@ -995,6 +1008,10 @@ const runPending = ref(false);
 const queryCancelled = ref(false);
 const runOptionsOpen = ref(false);
 const errorMessage = ref("");
+const streamListDenied = ref(false);
+const streamListDenials = computed(() => [
+  viewDenial("streams", "list", [`GET /api/${orgIdentifier.value}/streams`]),
+]);
 // False until the stream list answers, so "no streams" does not flash while it loads.
 const streamsLoaded = ref(false);
 // True while initPage loads streams, meta and the first query, so no empty state flashes in between.
@@ -1775,6 +1792,7 @@ const loadStreams = async () => {
   if (!org) return;
   const run = initRunSeq;
   streamsLoaded.value = false;
+  streamListDenied.value = false;
   let response;
   try {
     response = await streamService.nameList(org, "profiles", false);
@@ -1782,7 +1800,9 @@ const loadStreams = async () => {
     if (isStaleRun(run, org)) return;
     streamOptions.value = [];
     selectedStream.value = null;
-    errorMessage.value = buildErrorMessage(error);
+    if ((error as { response?: { status?: number } })?.response?.status === 403)
+      streamListDenied.value = true;
+    else errorMessage.value = buildErrorMessage(error);
     return;
   }
   if (isStaleRun(run, org)) return;

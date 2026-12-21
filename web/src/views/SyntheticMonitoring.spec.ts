@@ -742,6 +742,25 @@ describe("SyntheticMonitoring", () => {
       expect((wrapper.vm as any).statusPagesForbidden).toEqual(["synthetics"]);
     });
 
+    it("disables New status page when the list read is refused by RBAC", async () => {
+      mockStatusPagesList.mockRejectedValueOnce({ response: { status: 403, data: {} } });
+      mockRoute.query.section = "status-pages";
+      wrapper = mountPage();
+      await flushPromises();
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBe(1);
+      expect(gated[0].props("forbidden")).toBe(true);
+    });
+
+    it("disables New check when the folder list is refused", async () => {
+      vi.mocked(getFoldersListByType).mockRejectedValue({ response: { status: 403, data: {} } });
+      wrapper = mountPage(withFolderList);
+      await flushPromises();
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBe(1);
+      expect(gated[0].props("forbidden")).toBe(true);
+    });
+
     it("flags the private locations list as license-denied on a 40001 403", async () => {
       mockRoute.query.section = "private";
       mockServiceGetLocations.mockRejectedValueOnce({

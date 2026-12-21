@@ -459,6 +459,34 @@ describe("useStreams Composable", () => {
       );
     });
 
+    it("reads a stream's schema when the stream list is refused but the stream is readable", async () => {
+      vi.mocked(StreamService.nameList).mockRejectedValue({ response: { status: 403 } });
+
+      const stream = await streamsInstance.getStream("only-readable", "logs", true);
+
+      expect(StreamService.schema).toHaveBeenCalledWith("test-org", "only-readable", "logs");
+      expect(stream.schema.map((f: any) => f.name)).toEqual(["field1"]);
+    });
+
+    it("still rejects when the list is refused and the schema read is refused too", async () => {
+      vi.mocked(StreamService.nameList).mockRejectedValue({ response: { status: 403 } });
+      vi.mocked(StreamService.schema).mockRejectedValue({
+        message: "denied",
+        response: { status: 403 },
+      });
+
+      await expect(streamsInstance.getStream("hidden", "logs", true)).rejects.toMatchObject({
+        response: { status: 403 },
+      });
+    });
+
+    it("does not use the schema fallback for a list that failed for another reason", async () => {
+      vi.mocked(StreamService.nameList).mockRejectedValue({ response: { status: 500 } });
+
+      await expect(streamsInstance.getStream("flaky", "logs", true)).rejects.toBeDefined();
+      expect(StreamService.schema).not.toHaveBeenCalled();
+    });
+
     it("should handle getMultiStreams with valid streams", async () => {
       const streams = [
         { streamName: "stream1", streamType: "logs", schema: false },

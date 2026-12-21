@@ -137,6 +137,37 @@ describe("AppRoles - rendering", () => {
   });
 });
 
+describe("AppRoles - duplicate guard", () => {
+  it("hands the loaded role names to the Add role dialog", async () => {
+    const wrapper = await mountAppRoles();
+    expect(wrapper.find('[data-test="add-role-stub"]').attributes("existing-roles")).toBe(
+      "Admin,Viewer,Editor",
+    );
+  });
+});
+
+describe("AppRoles - create access", () => {
+  const gated = (wrapper: any) => wrapper.findComponent({ name: "AccessGatedButton" });
+
+  it("leaves Add role ungated when the roles load", async () => {
+    const wrapper = await mountAppRoles();
+    expect(gated(wrapper).props("forbidden")).toBe(false);
+    expect(wrapper.find('[data-test="iam-roles-add-role-btn"]').attributes("aria-disabled")).toBe(
+      undefined,
+    );
+  });
+
+  it("disables Add role, naming the reason, when the role list is refused", async () => {
+    vi.mocked(getRoles).mockRejectedValueOnce({ response: { status: 403 } });
+    queryClient.clear();
+    const wrapper = await mountAppRoles();
+
+    const add = wrapper.find('[data-test="iam-roles-add-role-btn"]');
+    expect(add.attributes("aria-disabled")).toBe("true");
+    expect(add.text()).toContain("You can't create roles");
+  });
+});
+
 // 2. setupRoles
 describe("AppRoles - setupRoles", () => {
   it("calls getRoles on mount with the org identifier", async () => {

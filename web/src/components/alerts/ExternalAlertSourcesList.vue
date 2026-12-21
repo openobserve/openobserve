@@ -23,9 +23,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <template #actions>
-      <OButton variant="primary" size="sm" data-test="alert-sources-add-btn" @click="openAddDrawer">
+      <AccessGatedButton
+        resource="externalAlertSources"
+        :forbidden="forbidden"
+        variant="primary"
+        size="sm"
+        data-test="alert-sources-add-btn"
+        @click="openAddDrawer"
+      >
         {{ t("alert_sources.add") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
 
     <AddExternalAlertSource
@@ -338,6 +345,7 @@ import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -389,6 +397,7 @@ export default defineComponent({
   components: {
     OPageLayout,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     OTag,
     OTable,
@@ -413,7 +422,7 @@ export default defineComponent({
       {
         id: "alertSourcesAdd",
         handler: () => {
-          if (!isInputFocused()) vm()?.openAddDrawer();
+          if (!isInputFocused() && vm()?.forbidden !== true) vm()?.openAddDrawer();
         },
       },
       {

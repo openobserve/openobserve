@@ -55,7 +55,9 @@ export const updateGroup = (group: {
 export const getRoles = (org_identifier: string, options?: { targetOrg?: string }) => {
   const query = options?.targetOrg ? `?target_org=${encodeURIComponent(options.targetOrg)}` : "";
   const url = `/api/${org_identifier}/roles${query}`;
-  return http().get<string[]>(url);
+  return http().get<string[]>(url, {
+    rememberForbidden: `${org_identifier}/roles${query}`,
+  });
 };
 
 export const getRole = (role_id: string, org_identifier: string) => {

@@ -472,6 +472,45 @@ describe("Dashboards.vue", () => {
     });
   });
 
+  describe("create and import access", () => {
+    const mountWithActions = async () => {
+      const config = buildGlobalConfig(store, router, i18n);
+      wrapper = shallowMount(Dashboards, {
+        attachTo: document.body,
+        global: {
+          ...config,
+          stubs: {
+            ...config.stubs,
+            OPageLayout: {
+              name: "OPageLayout",
+              template:
+                '<div><slot name="actions" /><slot name="actions-overflow" /><slot /></div>',
+            },
+          },
+        },
+      });
+      await flushPromises();
+    };
+    const gated = () => wrapper.findAllComponents({ name: "AccessGatedButton" });
+
+    it("gates only New dashboard while the list is readable", async () => {
+      await mountWithActions();
+
+      expect(gated()).toHaveLength(1);
+      expect(gated()[0].props("forbidden")).toBe(false);
+      expect(gated()[0].props("resource")).toBe("dashboards");
+    });
+
+    it("gates New dashboard and Import once the role cannot read the list", async () => {
+      await mountWithActions();
+      wrapper.vm.forbidden = true;
+      await flushPromises();
+
+      expect(gated()).toHaveLength(2);
+      gated().forEach((button: any) => expect(button.props("forbidden")).toBe(true));
+    });
+  });
+
   // T1.3 (design 4.3/§6): template cards render only on the true "new org" empty state.
   describe("Empty-state template suggestion cards", () => {
     const findCards = () => wrapper.findComponent({ name: "TemplateSuggestionCards" });

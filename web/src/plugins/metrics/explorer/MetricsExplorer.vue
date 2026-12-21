@@ -646,6 +646,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @action="grid.loadStreams(true)"
           />
 
+          <OAccessLock
+            v-else-if="grid.loadDenied.value"
+            :denials="streamListDenials"
+            size="block"
+            data-test="metrics-explorer-load-denied"
+          />
+
           <!-- Zero metrics in the org — a "set up ingestion" state, not a filter
              miss. `:actions` replaces the preset's generic "Set up ingestion"
              card with the metrics-specific one (a bare action-label would lose
@@ -929,6 +936,8 @@ import OCheckboxGroup from "@/lib/forms/Checkbox/OCheckboxGroup.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
+import OAccessLock from "@/components/access/OAccessLock.vue";
+import { viewDenial } from "@/composables/useAccessStore";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import ODataAge from "@/lib/core/RefreshButton/ODataAge.vue";
 import ORegionStatus from "@/lib/feedback/RegionStatus/ORegionStatus.vue";
@@ -1062,6 +1071,7 @@ export default defineComponent({
     OSearchInput,
     OSpinner,
     OEmptyState,
+    OAccessLock,
     OTooltip,
     OToggleGroup,
     OToggleGroupItem,
@@ -1131,6 +1141,11 @@ export default defineComponent({
     const refreshing = ref(false);
     // Swapping the grid for the spinner during a refresh's stream reload unmounts every card, emptying `onScreen` before the re-query runs.
     const showLoading = computed(() => grid.loading.value && !refreshing.value);
+    const streamListDenials = computed(() => [
+      viewDenial("streams", "list", [
+        `GET /api/${store.state.selectedOrganization.identifier}/streams`,
+      ]),
+    ]);
 
     // Whether the body is rendering the virtualized grid vs a state placeholder
     // (loading / error / empty). The grid must stay top-aligned for the
@@ -2871,6 +2886,7 @@ export default defineComponent({
       detailSchemasPending,
       onDetailOverviewStatus,
       showLoading,
+      streamListDenials,
       resultCountLabel,
       rails,
       selectRail,

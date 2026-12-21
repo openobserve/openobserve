@@ -242,6 +242,54 @@ describe("IngestionTokens — Create Token form", () => {
   });
 });
 
+describe("IngestionTokens — create access", () => {
+  let wrapper: any;
+  const mountComp = () =>
+    mount(IngestionTokens, {
+      global: {
+        plugins: [store, i18n],
+        stubs: {
+          ODialog: true,
+          OTable: true,
+          OButton: true,
+          OPageLayout: { template: '<div><slot name="actions" /><slot /></div>' },
+        },
+      },
+    });
+  const add = () => wrapper.findComponent({ name: "AccessGatedButton" });
+
+  afterEach(() => {
+    try {
+      wrapper?.unmount();
+    } catch {
+      // teleported components can throw during unmount in jsdom
+    }
+  });
+
+  it("gates Create token when the token list is refused", async () => {
+    vi.mocked(organizationsService.list_org_ingestion_tokens).mockRejectedValueOnce({
+      response: { status: 403 },
+    } as any);
+    queryClient.clear();
+    wrapper = mountComp();
+    await flushPromises();
+
+    expect(add().attributes("data-test")).toBe("add-ingestion-token");
+    expect(add().props("forbidden")).toBe(true);
+  });
+
+  it("leaves Create token open when the list loads", async () => {
+    vi.mocked(organizationsService.list_org_ingestion_tokens).mockResolvedValue({
+      data: { data: [] },
+    } as any);
+    queryClient.clear();
+    wrapper = mountComp();
+    await flushPromises();
+
+    expect(add().props("forbidden")).toBe(false);
+  });
+});
+
 describe("IngestionTokens — revoke Splunk HEC token confirm", () => {
   it("names the token in bold in the real provider with a destructive button", async () => {
     vi.mocked(organizationsService.list_org_ingestion_tokens).mockResolvedValue({

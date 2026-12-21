@@ -320,6 +320,42 @@ describe("useMetricsExplorerGrid", () => {
   const cardNamed = (grid: any, name: string) =>
     grid.cards.value.find((c: any) => c.name === name)!;
 
+  describe("a failed metric stream list", () => {
+    const failWith = (status: number, message: string) =>
+      getStreamsMock.mockRejectedValue(
+        Object.assign(new Error(message), { response: { status, data: { message } } }),
+      );
+
+    it("marks a refusal as denied and shows no server text as the load error", async () => {
+      failWith(403, "Unauthorized Access");
+      const grid = createGrid(t);
+      await grid.loadStreams();
+
+      expect(grid.loadDenied.value).toBe(true);
+      expect(grid.loadError.value).toBe("");
+      expect(grid.cards.value).toEqual([]);
+    });
+
+    it("keeps the server message as the load error for any other failure", async () => {
+      failWith(500, "disk on fire");
+      const grid = createGrid(t);
+      await grid.loadStreams();
+
+      expect(grid.loadDenied.value).toBe(false);
+      expect(grid.loadError.value).toBe("disk on fire");
+    });
+
+    it("clears the refusal once a later load succeeds", async () => {
+      failWith(403, "Unauthorized Access");
+      const grid = createGrid(t);
+      await grid.loadStreams();
+      getStreamsMock.mockResolvedValue({ list: STREAMS });
+      await grid.loadStreams(true);
+
+      expect(grid.loadDenied.value).toBe(false);
+    });
+  });
+
   describe("the Scratchpad (favorites) narrows the grid when showFavoritesOnly is on", () => {
     it("narrows sortedCards to the pinned scratchpad set (Workspace tab)", async () => {
       const grid = await setup();

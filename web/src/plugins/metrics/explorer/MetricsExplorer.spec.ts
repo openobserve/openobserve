@@ -43,6 +43,7 @@ const grid = vi.hoisted(() => {
     remainingCount: { value: 0 },
     loading: { value: false },
     loadError: { value: "" },
+    loadDenied: { value: false },
     searchTerm: { value: "" },
     selectedPrefixes: { value: new Set() },
     selectedSuffixes: { value: new Set() },
@@ -350,6 +351,22 @@ describe("MetricsExplorer wiring", () => {
     grid.pagedCards.value = [CARD];
     routerState.query = {};
     visualizePanel = null;
+  });
+
+  it("shows the permission lock, not the onboarding, when the metric streams are refused", async () => {
+    grid.pagedCards.value = [];
+    grid.cards.value = [];
+    grid.loadDenied.value = true;
+    try {
+      const wrapper = mountExplorer();
+      await nextTick();
+
+      expect(wrapper.find('[data-test="metrics-explorer-load-denied"]').exists()).toBe(true);
+      expect(wrapper.findComponent({ name: "FirstDataPanel" }).exists()).toBe(false);
+      expect(wrapper.find('[data-test="metrics-explorer-load-error"]').exists()).toBe(false);
+    } finally {
+      grid.loadDenied.value = false;
+    }
   });
 
   it("keeps the filter bar at least the shared toolbar-row height the AI side panel's header uses", () => {

@@ -334,7 +334,9 @@ describe("Users Service", () => {
 
       const result = await users.getAllUserRoles(mockOrgId);
 
-      expect(mockHttp().get).toHaveBeenCalledWith(`api/${mockOrgId}/users/roles/all`);
+      expect(mockHttp().get).toHaveBeenCalledWith(`api/${mockOrgId}/users/roles/all`, {
+        rememberForbidden: `${mockOrgId}/users/roles/all`,
+      });
       expect(result).toEqual(mockAllUserRoles);
     });
   });

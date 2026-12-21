@@ -66,7 +66,7 @@ import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
-import { computed } from "vue";
+import { computed, type PropType } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useReo } from "@/services/reodotdev_analytics";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -86,6 +86,11 @@ const props = defineProps({
   org_identifier: {
     type: String,
     default: "",
+  },
+  /** Names already in the org, so a duplicate is refused before the request. */
+  existingRoles: {
+    type: Array as PropType<string[]>,
+    default: () => [],
   },
   /** Preset chosen when the dialog opens, from a deep link. */
   startFrom: {
@@ -109,7 +114,7 @@ const startFromOptions = computed(() => [
   ...JOB_PRESETS.map((preset) => ({ label: t(preset.titleKey), value: preset.id })),
 ]);
 
-const addRoleSchema = makeAddRoleSchema(t);
+const addRoleSchema = makeAddRoleSchema(t, () => props.existingRoles);
 
 // The OForm owns `name` + `startFrom`. The ODialog unmounts its body on close +
 // remounts fresh on open, so this typed computed re-seeds `:default-values` each
@@ -143,7 +148,7 @@ const saveRole = async (value: AddRoleForm) => {
   } catch (err: any) {
     if (err.response?.status != 403) {
       toast({
-        message: err?.response?.data?.message,
+        message: err?.response?.data?.message || t("iam.addRolePage.createFailed"),
         variant: "error",
       });
     }

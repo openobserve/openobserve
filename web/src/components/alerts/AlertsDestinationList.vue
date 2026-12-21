@@ -31,7 +31,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #actions>
-        <OButton
+        <AccessGatedButton
+          resource="destinations"
+          :forbidden="forbidden"
           data-test="alert-destination-list-add-alert-btn"
           variant="primary"
           size="sm"
@@ -48,16 +50,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :saved-at="destinationDrafts.savedAt(null)"
             corner
             data-test="alert-destination-list-add-draft-dot"
-        /></OButton>
+        /></AccessGatedButton>
       </template>
       <template #actions-overflow>
-        <OButton
+        <AccessGatedButton
+          resource="destinations"
+          :forbidden="forbidden"
           variant="outline"
           size="sm"
           @click="importDestination"
           data-test="destination-import"
           icon-left="file-import"
-          >{{ t(`dashboard.import`) }}</OButton
+          >{{ t(`dashboard.import`) }}</AccessGatedButton
         >
       </template>
 
@@ -462,6 +466,7 @@ import type { DepNodeKind } from "@/composables/alerts/useDependencyGraph";
 import { useReo } from "@/services/reodotdev_analytics";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
@@ -507,6 +512,7 @@ export default defineComponent({
     ConfirmDialog,
     ImportDestination,
     OButton,
+    AccessGatedButton,
     ODropdown,
     ODropdownItem,
     OSearchInput,
@@ -1178,7 +1184,7 @@ export default defineComponent({
       {
         id: "alertDestinationsAdd",
         handler: () => {
-          if (!isInputFocused()) editDestination(null);
+          if (!isInputFocused() && forbidden.value !== true) editDestination(null);
         },
       },
       {

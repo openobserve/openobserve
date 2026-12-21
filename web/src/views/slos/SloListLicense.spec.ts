@@ -95,4 +95,20 @@ describe("SloList license gating", () => {
     expect(wrapper.find('[data-test="stub-folder-list"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="o2-table-forbidden"]').exists()).toBe(false);
   });
+
+  it("gates New and Import when the list read is refused by RBAC", async () => {
+    vi.mocked(sloService.list).mockRejectedValue({ response: { status: 403, data: {} } });
+    wrapper = await mountList();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(2);
+    gated.forEach((b: any) => expect(b.props("forbidden")).toBe(true));
+  });
+
+  it("leaves New and Import enabled when the list loads", async () => {
+    vi.mocked(sloService.list).mockResolvedValue({ data: { slos: [] } } as any);
+    wrapper = await mountList();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(2);
+    gated.forEach((b: any) => expect(b.props("forbidden")).not.toBe(true));
+  });
 });

@@ -69,14 +69,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @refresh="refreshAll"
       >
         <template #toolbar-actions>
-          <OButton
+          <AccessGatedButton
+            resource="secrets"
+            :forbidden="isForbidden(secrets.error.value)"
             variant="primary"
             size="sm"
             data-test="secrets-add-btn"
             @click="openSecret(null)"
           >
             {{ t("secrets.addSecret") }}
-          </OButton>
+          </AccessGatedButton>
         </template>
       </SecretsTable>
       <SecretBackendsTable
@@ -145,6 +147,7 @@ import { computed, onDeactivated, reactive, ref, watch } from "vue";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";

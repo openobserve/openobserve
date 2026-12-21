@@ -26,17 +26,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         bleed
       >
         <template #actions-overflow>
-          <OButton
+          <AccessGatedButton
+            resource="regexPatterns"
+            :forbidden="forbidden"
             variant="outline"
             size="sm"
             @click="importRegexPattern"
             data-test="regex-pattern-list-import"
             icon-left="file-import"
-            >{{ t("regex_patterns.import") }}</OButton
+            >{{ t("regex_patterns.import") }}</AccessGatedButton
           >
         </template>
         <template #actions>
-          <OButton
+          <AccessGatedButton
+            resource="regexPatterns"
+            :forbidden="forbidden"
             data-test="regex-pattern-list-add-pattern-btn"
             variant="primary"
             size="sm"
@@ -52,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :saved-at="regexDrafts.savedAt(null)"
               corner
               data-test="regex-pattern-list-add-draft-dot"
-          /></OButton>
+          /></AccessGatedButton>
         </template>
         <div class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
           <OTable
@@ -215,6 +219,7 @@ import ImportRegexPattern from "./ImportRegexPattern.vue";
 import config from "@/aws-exports";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -242,6 +247,7 @@ export default defineComponent({
     ImportRegexPattern,
     OEmptyState,
     OButton,
+    AccessGatedButton,
     ONameLinkCell,
     ORefreshButton,
     OSearchInput,

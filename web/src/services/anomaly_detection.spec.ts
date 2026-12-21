@@ -65,7 +65,12 @@ describe("anomaly_detection service", () => {
 
       await anomaly_detection.list(org_identifier);
 
-      expect(mockHttpInstance.get).toHaveBeenCalledWith(`/api/${org_identifier}/anomaly_detection`);
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(
+        `/api/${org_identifier}/anomaly_detection`,
+        {
+          rememberForbidden: `${org_identifier}/anomaly_detection`,
+        },
+      );
     });
 
     it("should make GET request with a different org identifier", async () => {
@@ -82,7 +87,12 @@ describe("anomaly_detection service", () => {
 
       await anomaly_detection.list(org_identifier);
 
-      expect(mockHttpInstance.get).toHaveBeenCalledWith(`/api/${org_identifier}/anomaly_detection`);
+      expect(mockHttpInstance.get).toHaveBeenCalledWith(
+        `/api/${org_identifier}/anomaly_detection`,
+        {
+          rememberForbidden: `${org_identifier}/anomaly_detection`,
+        },
+      );
     });
   });
 

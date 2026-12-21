@@ -26,15 +26,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       icon="window"
     >
       <template #actions>
-        <OButton
+        <AccessGatedButton
           v-if="isSchemaUDSEnabled"
           data-test="log-stream-add-stream-btn"
           variant="primary"
           size="sm-action"
+          resource="streams"
+          :forbidden="forbidden"
           @click="addStream"
         >
           {{ t(`logStream.add`) }}
-        </OButton>
+        </AccessGatedButton>
       </template>
 
       <!-- Outside the table: these totals cover every stream type, not the paginated rows. -->
@@ -467,6 +469,7 @@ import config from "@/aws-exports";
 import useStreams from "@/composables/useStreams";
 import AddStream from "@/components/logstream/AddStream.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -490,6 +493,7 @@ export default defineComponent({
     EmptyStateIngestionChip,
     AddStream,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     ODialog,
     ODropdown,
@@ -1393,7 +1397,7 @@ export default defineComponent({
       {
         id: "streamsAdd",
         handler: () => {
-          if (!isInputFocused()) addStream();
+          if (!isInputFocused() && forbidden.value !== true) addStream();
         },
       },
       {

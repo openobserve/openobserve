@@ -286,6 +286,9 @@ const useStreams = (t: TranslateFn) => {
         try {
           await getStreams(streamType, false);
         } catch (e: any) {
+          // A role may read one stream without being allowed to list them all.
+          if (e?.response?.status === 403)
+            return resolveWithoutList(streamName, streamType, resolve, reject);
           reject(toStreamError(e));
         }
 
@@ -354,6 +357,32 @@ const useStreams = (t: TranslateFn) => {
         }
       })();
     });
+  };
+
+  const resolveWithoutList = async (
+    streamName: string,
+    streamType: string,
+    resolve: (value: any) => void,
+    reject: (reason: Error) => void,
+  ) => {
+    try {
+      const org = store.state.selectedOrganization.identifier;
+      const request =
+        takePrefetchedSchema(org, streamType, streamName) ??
+        StreamService.schema(org, streamName, streamType);
+      resolve(removeSchemaFields((await request).data));
+    } catch (err: any) {
+      reject(
+        withResponse(
+          new Error(
+            t("logStream.errorWhileFetchingSchema", {
+              message: err?.message || t("search.unknownError"),
+            }),
+          ),
+          err,
+        ),
+      );
+    }
   };
 
   const takePrefetchedSchema = (org: string, streamType: string, streamName: string) => {

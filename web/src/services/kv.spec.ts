@@ -32,6 +32,7 @@ describe("kv", () => {
     expect(fake.get).toHaveBeenCalledWith("/api/org/kv", {
       params: { prefix: "starter_pack." },
       silentForbidden: true,
+      rememberForbidden: "org/kv",
     });
   });
 

@@ -27,9 +27,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :scroll="false"
   >
     <template #actions>
-      <OButton variant="primary" size="sm" @click="addOrganization" data-test="Add Organization">
+      <AccessGatedButton
+        resource="organizations"
+        :forbidden="forbidden"
+        variant="primary"
+        size="sm"
+        @click="addOrganization"
+        data-test="Add Organization"
+      >
         {{ t("organization.add") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
     <div class="min-h-0 w-full flex-1 overflow-hidden">
       <div class="bg-card-glass-bg h-full">
@@ -138,7 +145,7 @@ import organizationsService from "@/services/organizations";
 import { useConfirmDialog } from "@/composables/useConfirmDialog";
 import AddUpdateOrganization from "@/components/iam/organizations/AddUpdateOrganization.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OCodeCell from "@/lib/core/Table/cells/OCodeCell.vue";
@@ -167,7 +174,7 @@ export default defineComponent({
     OCodeCell,
     AddUpdateOrganization,
     OEmptyState,
-    OButton,
+    AccessGatedButton,
     OTag,
     OTruncatedText,
     OPageLayout,

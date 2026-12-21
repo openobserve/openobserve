@@ -23,6 +23,7 @@ import router from "@/test/unit/helpers/router";
 vi.mock("@/services/iam", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
+    getGroups: vi.fn(() => Promise.resolve({ data: ["test-group"] })),
     getGroup: vi.fn(() => Promise.resolve({ data: {} })),
     updateGroup: vi.fn(() => Promise.resolve({})),
   });
@@ -418,6 +419,50 @@ describe("EditGroup Component", () => {
       }
 
       // Give time for async operations
+      await flushPromises();
+
+      expect(vi.mocked(toast)).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Error while updating group!",
+      });
+    });
+
+    it.each([
+      [400, "Role not found: ghost"],
+      [404, "Group not found"],
+    ])("shows the server reason for a %i", async (status, message) => {
+      const { updateGroup } = await import("@/services/iam");
+      vi.mocked(updateGroup).mockRejectedValue({ response: { status, data: { message } } });
+
+      wrapper.vm.addedRoles.add("ghost");
+      await wrapper.vm.saveGroupChanges();
+      await flushPromises();
+
+      expect(vi.mocked(toast)).toHaveBeenCalledWith({ variant: "error", message });
+    });
+
+    it("falls back to the generic text for a 400 without a reason", async () => {
+      const { updateGroup } = await import("@/services/iam");
+      vi.mocked(updateGroup).mockRejectedValue({ response: { status: 400, data: {} } });
+
+      wrapper.vm.addedRoles.add("ghost");
+      await wrapper.vm.saveGroupChanges();
+      await flushPromises();
+
+      expect(vi.mocked(toast)).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Error while updating group!",
+      });
+    });
+
+    it("keeps the generic text for a 500 even when the body has a message", async () => {
+      const { updateGroup } = await import("@/services/iam");
+      vi.mocked(updateGroup).mockRejectedValue({
+        response: { status: 500, data: { message: "internal db detail" } },
+      });
+
+      wrapper.vm.addedRoles.add("ghost");
+      await wrapper.vm.saveGroupChanges();
       await flushPromises();
 
       expect(vi.mocked(toast)).toHaveBeenCalledWith({

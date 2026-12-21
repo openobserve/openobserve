@@ -116,6 +116,7 @@ const {
   mockRecordRecent,
   mockSyncUrlViewState,
   mockStopUrlSync,
+  mockToast,
 } = vi.hoisted(() => ({
   mockGetStreams: vi.fn(),
   mockGetStream: vi.fn(),
@@ -126,6 +127,12 @@ const {
   mockRecordRecent: vi.fn(),
   mockSyncUrlViewState: vi.fn(),
   mockStopUrlSync: vi.fn(),
+  mockToast: vi.fn(),
+}));
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...((await importOriginal()) as any),
+  toast: mockToast,
 }));
 
 vi.mock("@/aws-exports", () => ({ default: { isCloud: "false", isEnterprise: "true" } }));
@@ -290,6 +297,37 @@ describe("Traces page load states", () => {
       await waitFor(() => expect(searchObj.loadingStream).toBe(false));
 
       expect(mockGetStreams).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a refused stream list", () => {
+    const refused = () =>
+      Object.assign(new Error("Forbidden"), {
+        response: { status: 403, data: { message: "raw" } },
+      });
+    const lock = () => wrapper!.find('[data-test="traces-stream-list-denied"]');
+
+    it("shows the permission lock, not the onboarding or an error toast", async () => {
+      mockGetStreams.mockRejectedValue(refused());
+      wrapper = mount(Index, { attachTo: node, global: globalOptions });
+      await waitFor(() => expect(searchObj.loadingStream).toBe(false));
+      await nextTick();
+
+      expect(lock().exists()).toBe(true);
+      expect(lock().text()).toContain("missing the List permission on Streams");
+      expect(wrapper.find('[data-test="first-data-panel"]').exists()).toBe(false);
+      expect(mockToast).not.toHaveBeenCalled();
+    });
+
+    it("keeps the error toast for a failure that is not a refusal", async () => {
+      mockGetStreams.mockRejectedValue(
+        Object.assign(new Error("boom"), { response: { status: 500 } }),
+      );
+      wrapper = mount(Index, { attachTo: node, global: globalOptions });
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+
+      expect(mockToast.mock.calls[0][0]).toMatchObject({ variant: "error" });
+      expect(lock().exists()).toBe(false);
     });
   });
 

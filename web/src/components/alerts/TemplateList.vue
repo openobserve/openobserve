@@ -30,7 +30,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #actions>
-        <OButton
+        <AccessGatedButton
+          resource="templates"
+          :forbidden="forbidden"
           data-test="template-list-add-btn"
           variant="primary"
           size="sm"
@@ -46,16 +48,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :saved-at="templateDrafts.savedAt(null)"
             corner
             data-test="template-list-add-draft-dot"
-        /></OButton>
+        /></AccessGatedButton>
       </template>
       <template #actions-overflow>
-        <OButton
+        <AccessGatedButton
+          resource="templates"
+          :forbidden="forbidden"
           variant="outline"
           size="sm-action"
           @click="importTemplate"
           data-test="template-import"
           icon-left="file-import"
-          >{{ t(`dashboard.import`) }}</OButton
+          >{{ t(`dashboard.import`) }}</AccessGatedButton
         >
       </template>
 
@@ -427,6 +431,7 @@ import { useRouter } from "vue-router";
 import { useListViewState } from "@/composables/useListViewState";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -1017,7 +1022,7 @@ useShortcuts([
   {
     id: "alertTemplatesAdd",
     handler: () => {
-      if (!isInputFocused()) editTemplate(null);
+      if (!isInputFocused() && forbidden.value !== true) editTemplate(null);
     },
   },
   {

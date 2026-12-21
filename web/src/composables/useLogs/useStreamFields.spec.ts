@@ -98,6 +98,112 @@ describe("useStreamFields Composable", () => {
       consoleError.mockRestore();
     });
 
+    describe("a stream list the role may not read", () => {
+      const forbidden = () => Object.assign(new Error("Forbidden"), { response: { status: 403 } });
+      let consoleError: ReturnType<typeof vi.spyOn>;
+      let fetchQuery: ReturnType<typeof vi.spyOn>;
+
+      beforeEach(() => {
+        queryClient.clear();
+        consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { searchObj } = searchState();
+        searchObj.data.streamResults = { list: [] } as any;
+        searchObj.data.stream.streamLists = [];
+        searchObj.data.stream.selectedStream = [];
+        searchObj.data.stream.streamType = "logs";
+        searchObj.data.filterErrMsg = "";
+        searchObj.data.errorMsg = "";
+        (searchObj.data as any).streamListDenied = false;
+        (searchObj.data as any).streamListFailed = false;
+        fetchQuery = vi.spyOn(queryClient, "fetchQuery");
+      });
+
+      afterEach(() => {
+        fetchQuery.mockRestore();
+        consoleError.mockRestore();
+      });
+
+      it("marks the list as refused, without logging an error or calling the org empty", async () => {
+        fetchQuery.mockRejectedValue(forbidden());
+        const { searchObj } = searchState();
+
+        await wrapper.vm.getStreamList(true, { fromUrl: true });
+
+        expect((searchObj.data as any).streamListDenied).toBe(true);
+        expect(consoleError).not.toHaveBeenCalled();
+        expect(searchObj.data.errorMsg).toBe("");
+        expect(searchObj.data.stream.streamLists).toEqual([]);
+      });
+
+      it("opens the stream the URL names so a user who may read it can query it", async () => {
+        fetchQuery.mockRejectedValue(forbidden());
+        const { searchObj } = searchState();
+        searchObj.data.stream.selectedStream = ["readable"];
+
+        await wrapper.vm.getStreamList(true, { fromUrl: true });
+
+        expect(searchObj.data.streamResults.list.map((s: any) => s.name)).toEqual(["readable"]);
+        expect(searchObj.data.stream.streamLists.map((s: any) => s.value)).toEqual(["readable"]);
+        expect(searchObj.data.stream.selectedStream).toEqual(["readable"]);
+        expect(searchObj.data.filterErrMsg).toBe("");
+        expect((searchObj.data as any).streamListDenied).toBe(true);
+      });
+
+      it("clears the refusal once the list can be read", async () => {
+        const { searchObj } = searchState();
+        (searchObj.data as any).streamListDenied = true;
+        fetchQuery.mockResolvedValue([{ name: "app", stream_type: "logs" }] as any);
+
+        await wrapper.vm.getStreamList(false);
+
+        expect((searchObj.data as any).streamListDenied).toBe(false);
+      });
+
+      it("keeps a genuinely empty org empty, not refused", async () => {
+        fetchQuery.mockResolvedValue([] as any);
+        const { searchObj } = searchState();
+
+        await wrapper.vm.getStreamList(true);
+
+        expect((searchObj.data as any).streamListDenied).toBe(false);
+        expect(searchObj.data.errorMsg).not.toBe("");
+      });
+
+      it.each([500, 503, undefined])(
+        "flags a %s failure so the page can offer a retry",
+        async (status) => {
+          fetchQuery.mockRejectedValue(Object.assign(new Error("boom"), { response: { status } }));
+          const { searchObj } = searchState();
+
+          await wrapper.vm.getStreamList(true, { fromUrl: true });
+
+          expect((searchObj.data as any).streamListFailed).toBe(true);
+        },
+      );
+
+      it("does not flag a refusal as a failure, and clears the flag once a load succeeds", async () => {
+        const { searchObj } = searchState();
+        fetchQuery.mockRejectedValueOnce(forbidden());
+        await wrapper.vm.getStreamList(true, { fromUrl: true });
+        expect((searchObj.data as any).streamListFailed).toBe(false);
+
+        (searchObj.data as any).streamListFailed = true;
+        fetchQuery.mockResolvedValue([] as never);
+        await wrapper.vm.getStreamList(true, { fromUrl: true });
+        expect((searchObj.data as any).streamListFailed).toBe(false);
+      });
+
+      it.each([500, 503, undefined])("does not call a %s failure a refusal", async (status) => {
+        fetchQuery.mockRejectedValue(Object.assign(new Error("boom"), { response: { status } }));
+        const { searchObj } = searchState();
+
+        await wrapper.vm.getStreamList(true, { fromUrl: true });
+
+        expect((searchObj.data as any).streamListDenied).toBe(false);
+        expect(consoleError).toHaveBeenCalled();
+      });
+    });
+
     it("leaves the page error alone when a background refresh finds no streams", async () => {
       queryClient.clear();
       const { searchObj } = searchState();

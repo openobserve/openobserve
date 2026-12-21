@@ -770,6 +770,32 @@ describe("routeGuard", () => {
       warnSpy.mockRestore();
     });
 
+    it("lets a role without the summary grant through without a console warning", async () => {
+      (config as any).isCloud = "false";
+      vi.mocked(organizationService.get_organization_summary).mockRejectedValue({
+        response: { status: 403 },
+      });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      mockStore = buildMockStore({
+        state: {
+          organizationData: {
+            organizationSettings: { free_trial_expiry: "" },
+            isDataIngested: false,
+          },
+          selectedOrganization: { identifier: "default" },
+          zoConfig: { restricted_routes_on_empty_data: true },
+        },
+      });
+      vi.mocked(useStore).mockReturnValue(mockStore as any);
+
+      await routeGuard({ name: "logs", path: "/logs" }, {}, mockNext);
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(mockStore._mockDispatch).toHaveBeenCalledWith("setIsDataIngested", true);
+      expect(mockNext).toHaveBeenCalledTimes(1);
+      warnSpy.mockRestore();
+    });
+
     it("calls next() directly for /ingestion path", async () => {
       (config as any).isCloud = "false";
       mockStore = buildMockStore({

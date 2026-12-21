@@ -22,9 +22,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </span>
     </template>
     <template #actions>
-      <OButton data-test="iam-roles-add-role-btn" variant="primary" size="sm" @click="addRole">
+      <AccessGatedButton
+        data-test="iam-roles-add-role-btn"
+        variant="primary"
+        size="sm"
+        resource="roles"
+        :forbidden="forbidden"
+        @click="addRole"
+      >
         {{ t("iam.addRole") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
     <!-- ?member=<email> (from the token popup's "Assign a role" link) drives the Assign column below. -->
     <OBanner
@@ -91,7 +98,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
   </OPageLayout>
-  <AddRole v-model:open="showAddGroup" :start-from="deepLinkStartFrom" @added:role="onRoleAdded" />
+  <AddRole
+    v-model:open="showAddGroup"
+    :start-from="deepLinkStartFrom"
+    :existing-roles="existingRoleNames"
+    @added:role="onRoleAdded"
+  />
   <ConfirmDialog
     :title="t('iam.appRoles.deleteRole')"
     message-keypath="iam.appRoles.deleteConfirm"
@@ -125,6 +137,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { computed, onBeforeMount, ref, watch } from "vue";
 import AddRole from "./AddRole.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -331,6 +344,8 @@ const orgIdForList = useOrgId();
 const rolesList = useQuery(() =>
   Object.assign(rolesQuery(orgIdForList.value), { enabled: !!orgIdForList.value }),
 );
+
+const existingRoleNames = computed(() => (rolesList.data.value ?? []).map(String));
 
 // Bound to the query rather than hand-managed: `isPending` is the cold read,
 // `isFetching` is any request in flight.
@@ -628,7 +643,7 @@ useShortcuts([
   {
     id: "iamRolesAdd",
     handler: () => {
-      if (!isInputFocused()) addRole();
+      if (!isInputFocused() && forbidden.value !== true) addRole();
     },
   },
   {

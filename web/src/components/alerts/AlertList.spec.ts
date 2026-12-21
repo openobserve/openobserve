@@ -576,6 +576,54 @@ describe("AlertList - basic rendering", () => {
   });
 });
 
+describe("AlertList - create and import access", () => {
+  const add = (wrapper: any) => wrapper.find('[data-test="alert-list-add-alert-btn"]');
+  const importBtn = (wrapper: any) => wrapper.find('[data-test="alert-import"]');
+
+  it("keeps New alert and Import enabled when the list loads", async () => {
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    wrapper.vm.showAddAlertDialog = false;
+    await flushPromises();
+
+    expect(add(wrapper).attributes("aria-disabled")).toBeUndefined();
+    expect(importBtn(wrapper).attributes("aria-disabled")).toBeUndefined();
+  });
+
+  it("disables both, naming the reason, when the role cannot read the list", async () => {
+    (alertsSvc.listByFolderId as any).mockRejectedValue({ response: { status: 403 } });
+    const wrapper = await mountAlertList();
+    await waitData(wrapper);
+    wrapper.vm.showAddAlertDialog = false;
+    wrapper.vm.forbidden = true;
+    await flushPromises();
+
+    expect(add(wrapper).attributes("aria-disabled")).toBe("true");
+    expect(add(wrapper).text()).toContain("You can't create alerts");
+    expect(importBtn(wrapper).attributes("aria-disabled")).toBe("true");
+  });
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    "opens the starter from the new-alert shortcut (forbidden=%s): %i times",
+    async (forbidden, opened) => {
+      const wrapper = await mountAlertList();
+      await waitData(wrapper);
+      wrapper.vm.showAddAlertDialog = false;
+      wrapper.vm.forbidden = forbidden;
+      await flushPromises();
+      const open = vi.spyOn(wrapper.vm.alertStarterRef, "openStarter");
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      await flushPromises();
+
+      expect(open).toHaveBeenCalledTimes(opened);
+    },
+  );
+});
+
 // 2. Data fetching and columns behavior
 describe("AlertList - data fetching and columns", () => {
   it("fetches alerts and populates filteredResults", async () => {

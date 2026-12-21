@@ -50,6 +50,7 @@ describe("incidents service", () => {
       expect(http).toHaveBeenCalled();
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents?limit=50&offset=0",
+        { rememberForbidden: "test-org/alerts/incidents" },
       );
     });
 
@@ -60,6 +61,7 @@ describe("incidents service", () => {
 
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents?limit=50&offset=0&status=open",
+        { rememberForbidden: "test-org/alerts/incidents" },
       );
     });
 
@@ -70,6 +72,7 @@ describe("incidents service", () => {
 
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents?limit=20&offset=10",
+        { rememberForbidden: "test-org/alerts/incidents" },
       );
     });
 
@@ -80,6 +83,7 @@ describe("incidents service", () => {
 
       expect(mockHttp.get).toHaveBeenCalledWith(
         "/api/v2/test-org/alerts/incidents?limit=100&offset=50&status=resolved",
+        { rememberForbidden: "test-org/alerts/incidents" },
       );
     });
   });

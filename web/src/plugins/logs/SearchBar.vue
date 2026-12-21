@@ -1185,7 +1185,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :focusable-unavailable="noStreamsInOrg"
               >
                 <template #unavailable-reason>{{ noDataReason }}</template>
-                <OTooltip v-if="runQueryTooltip" :content="runQueryTooltip" />
+                <OTooltip
+                  v-if="runQueryTooltip"
+                  :content="runQueryTooltip"
+                  :side="noDataReasonDetail ? 'bottom' : 'top'"
+                >
+                  <template v-if="noDataReasonDetail" #content>
+                    <span class="block">{{ runQueryTooltip }}</span>
+                    <span class="block">{{ noDataReasonDetail }}</span>
+                  </template>
+                </OTooltip>
                 <OIcon
                   v-if="searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled"
                   name="autorenew"
@@ -1843,6 +1852,7 @@ import {
   computed,
 } from "vue";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
+import { accessDeniedMessage, accessReason, viewDenial } from "@/composables/useAccessStore";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
@@ -2346,7 +2356,19 @@ export default defineComponent({
     const shareReason = computed(() => persistReasonText(activeSurface.value, "share-link"));
     const scheduleJobReason = computed(() => persistReasonText("logs", "search-job"));
     const scheduleJobNote = computed(() => unrunQueryNote("logs", "search-job"));
-    const noDataReason = computed(() => (props.noStreamsInOrg ? t("search.sendDataFirst") : null));
+    const streamListDeniedMessage = computed(() =>
+      searchObj.data.streamListDenied
+        ? accessDeniedMessage([viewDenial("streams", "list")], t)
+        : null,
+    );
+    const noDataReason = computed(() => {
+      if (!props.noStreamsInOrg) return null;
+      return streamListDeniedMessage.value?.title ?? t("search.sendDataFirst");
+    });
+    const noDataReasonDetail = computed(() => {
+      const group = props.noStreamsInOrg ? streamListDeniedMessage.value?.groups[0] : undefined;
+      return group ? accessReason(group, t) : null;
+    });
     // Neither SQL mode nor a run makes Timechart work on a non-logs stream, so that reason goes first.
     const visualizeReason = computed(() => {
       if (noDataReason.value) return noDataReason.value;
@@ -5502,13 +5524,20 @@ export default defineComponent({
         !showFilterBuilder.value &&
         !recentFocusOpen.value,
     );
-    const { placeholder: editorPlaceholder } = useQueryPlaceholder(
+    const { placeholder: editorPlaceholder, examples: editorExamples } = useQueryPlaceholder(
       _streamFields,
       _fieldValues,
       _sqlMode,
       _noStream,
       t,
-      { freeText: true, enabled: showEditorPlaceholder },
+      {
+        freeText: true,
+        enabled: showEditorPlaceholder,
+        // A getter, so the text follows the refusal state instead of freezing at setup.
+        get noStreamText() {
+          return streamListDeniedMessage.value?.title;
+        },
+      },
     );
     // [END] query editor placeholder overlay
 
@@ -5789,9 +5818,11 @@ export default defineComponent({
       toggleLiveMode,
       liveModeDescription,
       noDataReason,
+      noDataReasonDetail,
       runQueryTooltip,
       aiQueryPlaceholder,
       editorPlaceholder,
+      editorExamples,
       showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,

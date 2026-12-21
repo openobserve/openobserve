@@ -36,7 +36,9 @@
       <!-- The provider behind the Terraform export, which is otherwise only
            discoverable once the export dialog is already open. -->
       <IacRegistryLinks data-test="slos-slolist-iac-registries" :compact="isMobile" />
-      <OButton
+      <AccessGatedButton
+        resource="slos"
+        :forbidden="forbidden"
         variant="outline"
         size="sm-action"
         icon-left="file-import"
@@ -44,8 +46,10 @@
         @click="goToImport"
       >
         {{ t("dashboard.import") }}
-      </OButton>
-      <OButton
+      </AccessGatedButton>
+      <AccessGatedButton
+        resource="slos"
+        :forbidden="forbidden"
         variant="primary"
         size="sm-action"
         data-test="slos-slolist-new"
@@ -61,7 +65,7 @@
           corner
           data-test="slos-slolist-new-draft-dot"
         />
-      </OButton>
+      </AccessGatedButton>
     </template>
 
     <!-- SLOs share the ALERT folder namespace (there is no FolderType::Slos),
@@ -562,6 +566,7 @@ import IacRegistryLinks from "@/components/common/IacRegistryLinks.vue";
 import SelectFolderDropDown from "@/components/common/sidebar/SelectFolderDropDown.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";

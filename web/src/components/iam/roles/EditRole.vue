@@ -119,7 +119,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 >
                   <template #actions>
                     <PermissionsViewSwitch
-                      :count="selectedPermissionsHash.size"
+                      :count="modulePaneCount"
                       :loading="isFetchingInitialRoles"
                       :model-value="permissionsUiType"
                       :disabled="stagingBusy"
@@ -900,6 +900,11 @@ const {
 });
 
 const isAllModules = computed(() => activeModule.value === ALL_MODULES_KEY);
+
+// All Modules spans every module, so it keeps the whole-role total; any other pane counts its own module.
+const modulePaneCount = computed(() =>
+  isAllModules.value ? selectedPermissionsHash.value.size : (activeRailModule.value?.granted ?? 0),
+);
 
 // Each module's own top-level row is its module-wide grant, so one column tick here grants that action everywhere.
 const paneView = computed(() =>

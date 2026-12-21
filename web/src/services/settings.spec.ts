@@ -392,3 +392,23 @@ describe("settings product analytics", () => {
     expect(analytics.track).not.toHaveBeenCalled();
   });
 });
+
+describe("settings reads", () => {
+  it("flags a setting read so a refusal is remembered per org and key", async () => {
+    const get = vi.fn().mockResolvedValue({ data: {} });
+    (http as any).mockImplementation(() => ({ get }));
+    await settings.getSetting("org1", "home_dashboard");
+    expect(get).toHaveBeenCalledWith("/api/org1/settings/v2/home_dashboard", {
+      rememberForbidden: "org1/settings/v2/home_dashboard",
+    });
+  });
+
+  it("keeps a user's setting apart from the org's", async () => {
+    const get = vi.fn().mockResolvedValue({ data: {} });
+    (http as any).mockImplementation(() => ({ get }));
+    await settings.getSetting("org1", "favorites", "a@b.c");
+    expect(get).toHaveBeenCalledWith("/api/org1/settings/v2/favorites?user_id=a%40b.c", {
+      rememberForbidden: "org1/settings/v2/favorites?user_id=a%40b.c",
+    });
+  });
+});

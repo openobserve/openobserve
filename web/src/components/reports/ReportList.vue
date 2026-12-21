@@ -48,7 +48,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
 
       <template #actions>
-        <OButton
+        <AccessGatedButton
+          resource="reports"
+          :forbidden="forbidden"
           data-test="report-list-add-report-btn"
           variant="primary"
           size="sm"
@@ -66,7 +68,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             corner
             data-test="report-list-add-report-draft-dot"
           />
-        </OButton>
+        </AccessGatedButton>
       </template>
 
       <ReportHistory v-if="activeTab === 'history'" />
@@ -501,6 +503,7 @@ import { isCachedReport, lastRunChip } from "@/utils/reports/reportRun";
 import { useReo } from "@/services/reodotdev_analytics";
 import { getFoldersListByType } from "@/utils/commons";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -1233,7 +1236,7 @@ useShortcuts([
   {
     id: "reportsAdd",
     handler: () => {
-      if (!isInputFocused()) createNewReport();
+      if (!isInputFocused() && forbidden.value !== true) createNewReport();
     },
   },
   {

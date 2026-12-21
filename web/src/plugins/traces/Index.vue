@@ -223,9 +223,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
                 <template #after>
                   <div class="h-full pb-2.5">
+                    <OAccessLock
+                      v-if="streamListDenied && !searchObj.loadingStream"
+                      :denials="streamListDenials"
+                      size="hero"
+                      data-test="traces-stream-list-denied"
+                    />
                     <!-- No trace streams in org yet -->
                     <TracesFirstDataPanel
-                      v-if="
+                      v-else-if="
                         !searchObj.loadingStream &&
                         searchObj.data.stream.streamLists.length === 0 &&
                         !searchObj.loading
@@ -586,6 +592,8 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OAccessLock from "@/components/access/OAccessLock.vue";
+import { viewDenial } from "@/composables/useAccessStore";
 import LogsDrillDownStreamSelect from "@/plugins/logs/LogsDrillDownStreamSelect.vue";
 import DrilldownStreamRow from "@/plugins/logs/drilldown/DrilldownStreamRow.vue";
 import type { PickerStream } from "@/composables/useStreamPickerOptions";
@@ -890,6 +898,12 @@ let pageLoaded = false;
 let pendingLanding: { run: boolean } | null = null;
 // Only a list this page loaded can prove the org empty; a pending or failed fetch keeps Run.
 const streamListLoaded = ref(false);
+const streamListDenied = ref(false);
+const streamListDenials = computed(() => [
+  viewDenial("streams", "list", [
+    `GET /api/${store.state.selectedOrganization.identifier}/streams`,
+  ]),
+]);
 const noStreamsInOrg = computed(
   () =>
     streamListLoaded.value &&
@@ -964,6 +978,7 @@ function getQueryTransform() {
 /** Loads the stream list and picks the stream; hands back the field load, which the search need not wait for. */
 async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
   const generation = pageGeneration;
+  streamListDenied.value = false;
   try {
     const res = await getStreams("traces", false);
     if (generation !== pageGeneration) return null;
@@ -1006,6 +1021,11 @@ async function getStreamList(): Promise<{ fieldsReady: Promise<void> } | null> {
   } catch (e: any) {
     if (generation !== pageGeneration) return null;
     searchObj.loadingStream = false;
+    if (e?.response?.status === 403) {
+      streamListDenied.value = true;
+      searchObj.loading = false;
+      return null;
+    }
     toast({
       variant: "error",
       message: t("traces.index.errorPullingIndex", { message: e?.message }),

@@ -123,6 +123,19 @@ describe("SecretsPage", () => {
       expect(q("secrets-add-btn")).toBeNull();
     });
 
+    it("disables Add secret with a reason when the secrets list is refused", async () => {
+      const wrapper = await render(failure(403, ""));
+      const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+      expect(gated.length).toBeGreaterThanOrEqual(1);
+      gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+      expect(q("secrets-add-btn")?.getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("keeps Add secret enabled when the list loads", async () => {
+      await render();
+      expect(q("secrets-add-btn")?.getAttribute("aria-disabled")).not.toBe("true");
+    });
+
     it("shows the empty state with no secrets", async () => {
       await render(ok({ secrets: [] }));
       expect(q("secrets-empty-state")).not.toBeNull();

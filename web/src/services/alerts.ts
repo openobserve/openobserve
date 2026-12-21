@@ -15,6 +15,7 @@
 
 import type { AxiosRequestConfig } from "axios";
 import http from "./http";
+import { shareInFlight } from "@/utils/forbiddenReads";
 import { refreshOrgSummarySoon } from "./orgSummaryRefresh";
 import analytics from "./product_analytics";
 import type {
@@ -363,7 +364,12 @@ const alerts = {
   },
   // Semantic field groups management
   getSemanticGroups: (org_identifier: string) => {
-    return http().get(`/api/${org_identifier}/alerts/deduplication/semantic-groups`);
+    const key = `${org_identifier}/alerts/deduplication/semantic-groups`;
+    return shareInFlight(key, () =>
+      http().get(`/api/${org_identifier}/alerts/deduplication/semantic-groups`, {
+        rememberForbidden: key,
+      }),
+    );
   },
   previewSemanticGroupsDiff: (org_identifier: string, groups: any[]) => {
     return http().post(

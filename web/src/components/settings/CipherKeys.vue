@@ -25,7 +25,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       bleed
     >
       <template #actions>
-        <OButton
+        <AccessGatedButton
+          resource="cipherKeys"
+          :forbidden="forbidden"
           variant="primary"
           size="sm"
           :disabled="notEnabled"
@@ -44,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             corner
             data-test="cipher-keys-add-draft-dot"
           />
-        </OButton>
+        </AccessGatedButton>
       </template>
       <div class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
         <OTable
@@ -183,6 +185,7 @@ import AddCipherKey from "@/components/cipherkeys/AddCipherKey.vue";
 import CipherKeysService from "@/services/cipher_keys";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
@@ -207,6 +210,7 @@ export default defineComponent({
     AddCipherKey,
     ConfirmDialog,
     OButton,
+    AccessGatedButton,
     ONameLinkCell,
     ORefreshButton,
     OSearchInput,
@@ -240,6 +244,8 @@ export default defineComponent({
     const forbidden = computed(() => {
       if (notEnabled.value) return false;
       const e: any = cipherKeysList.error.value;
+      // The server sends the switched-off 403 in the same body shape as a permission refusal; only its text differs.
+      if (/not enabled/i.test(e?.response?.data?.message ?? "")) return false;
       return forbiddenState(e) || e?.status === 403;
     });
     const viewState = useListViewState("cipher-keys", {

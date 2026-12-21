@@ -80,6 +80,7 @@ vi.mock("@/components/shared/grid/NoData.vue", () => ({
 
 // Import mocked service
 import CipherKeysService from "@/services/cipher_keys";
+import { queryClient } from "@/composables/query/queryClient";
 const mockCipherKeysService = CipherKeysService as any;
 
 // Mock Vuex store
@@ -812,5 +813,53 @@ describe("list view state", () => {
       sortBy: "name",
       sortOrder: "desc",
     });
+  });
+});
+
+describe("CipherKeys create access", () => {
+  beforeEach(() => {
+    queryClient.clear();
+    router.currentRoute.value.params = { orgId: "test-org" };
+  });
+
+  it("gates the add button when the list read is refused", async () => {
+    mockCipherKeysService.list.mockRejectedValue({ status: 403, response: { status: 403 } });
+    const wrapper = await createWrapperAndWait();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    wrapper.unmount();
+  });
+
+  it("does not gate the add button when the feature is switched off", async () => {
+    mockCipherKeysService.list.mockRejectedValue({
+      status: 403,
+      response: { status: 403, data: { code: 403, message: "Cipher keys are not enabled" } },
+    });
+    const wrapper = await createWrapperAndWait();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    wrapper.unmount();
+  });
+
+  it("still gates a permission refusal that carries a message", async () => {
+    mockCipherKeysService.list.mockRejectedValue({
+      status: 403,
+      response: { status: 403, data: { code: 403, message: "Unauthorized Access" } },
+    });
+    const wrapper = await createWrapperAndWait();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    gated.forEach((b) => expect(b.props("forbidden")).toBe(true));
+    wrapper.unmount();
+  });
+
+  it("leaves it enabled when the list loads", async () => {
+    mockCipherKeysService.list.mockResolvedValue({ data: { keys: [] } });
+    const wrapper = await createWrapperAndWait();
+    const gated = wrapper.findAllComponents({ name: "AccessGatedButton" });
+    expect(gated.length).toBeGreaterThanOrEqual(1);
+    gated.forEach((b) => expect(b.props("forbidden")).not.toBe(true));
+    wrapper.unmount();
   });
 });

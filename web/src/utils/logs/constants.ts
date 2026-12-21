@@ -250,6 +250,8 @@ export const DEFAULT_LOGS_CONFIG = {
     queryResults: [] as any[],
     sortedQueryResults: [] as any[],
     streamResults: [] as any[],
+    streamListDenied: false,
+    streamListFailed: false,
     histogram: {
       xData: [],
       yData: [],

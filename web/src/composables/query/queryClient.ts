@@ -17,6 +17,7 @@ import { MutationCache, QueryClient } from "@tanstack/vue-query";
 import { purgeAllPersisted, purgePersistedExceptOrg, purgePersistedOrg } from "./persisters";
 import { GC_TIME, LIVE_STALE_TIME } from "./cachePolicy";
 import { isAuthzOutageError } from "@/utils/authzOutage";
+import { clearForbiddenReads } from "@/utils/forbiddenReads";
 // Static on purpose: the bump must be synchronous, and the module imports only vue, so the eager test load stays harmless.
 import { clearHeldTokenSecrets } from "@/components/fleet/fleetTokenSecrets";
 // Type-only: erased at build time. This module must not pull UI or i18n into its
@@ -169,6 +170,7 @@ export const purgeOrgQueries = (org: string, nextOrg?: string): void => {
   if (!org) return;
   // Synchronous, so no cache that writes the query store later can put the left org back.
   for (const listener of purgeListeners) listener();
+  clearForbiddenReads(org);
   void purgePersistedOrg(org);
   // Sweep orgs left behind by OLDER sessions too — without this they sit on
   // disk until the 24 h max age.
@@ -181,6 +183,7 @@ export const purgeOrgQueries = (org: string, nextOrg?: string): void => {
 export const purgeAllQueries = (): void => {
   for (const listener of purgeListeners) listener();
   queryClient.clear();
+  clearForbiddenReads();
   void purgeAllPersisted();
   clearFieldValueReadCache();
   clearHeldTokenSecrets();

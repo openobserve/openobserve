@@ -29,14 +29,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <PipelineSectionTabs />
       </template>
       <template #actions>
-        <OButton
+        <AccessGatedButton
           data-test="enrichment-tables-add-btn"
           variant="primary"
           size="sm"
+          resource="enrichmentTables"
+          :forbidden="forbidden"
           @click="showAddUpdateFn(null)"
         >
           {{ t("emptyState.noEnrichmentTables.action") }}
-        </OButton>
+        </AccessGatedButton>
       </template>
       <div class="min-h-0 w-full flex-1 overflow-hidden">
         <div class="bg-card-glass-bg h-full">
@@ -504,6 +506,7 @@ import EnrichmentSchema from "./EnrichmentSchema.vue";
 import { useReo } from "@/services/reodotdev_analytics";
 import { useToast } from "@/lib/feedback/Toast/useToast";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -533,6 +536,7 @@ export default defineComponent({
     OToggleGroup,
     OToggleGroupItem,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     ODrawer,
     ODropdown,

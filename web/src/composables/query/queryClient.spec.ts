@@ -38,6 +38,28 @@ describe("purgeOrgQueries on a stale deploy", () => {
   });
 });
 
+describe("forgetting refused reads", () => {
+  it("drops every remembered refusal on sign-out", async () => {
+    const { purgeAllQueries } = await import("./queryClient");
+    const { isForbiddenRead, rememberForbiddenRead } = await import("@/utils/forbiddenReads");
+    rememberForbiddenRead("org-a/overview");
+    rememberForbiddenRead("org-b/roles");
+    purgeAllQueries();
+    expect(isForbiddenRead("org-a/overview")).toBe(false);
+    expect(isForbiddenRead("org-b/roles")).toBe(false);
+  });
+
+  it("drops the refusals of the org the user leaves, so coming back asks again", async () => {
+    const { purgeOrgQueries } = await import("./queryClient");
+    const { isForbiddenRead, rememberForbiddenRead } = await import("@/utils/forbiddenReads");
+    rememberForbiddenRead("org-a/overview");
+    rememberForbiddenRead("org-b/overview");
+    purgeOrgQueries("org-a", "org-b");
+    expect(isForbiddenRead("org-a/overview")).toBe(false);
+    expect(isForbiddenRead("org-b/overview")).toBe(true);
+  });
+});
+
 describe("a mutation's stales meta", () => {
   it("marks the scope stale without refetching a query that is in use", async () => {
     const { queryClient } = await import("./queryClient");

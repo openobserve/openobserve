@@ -24,25 +24,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     bleed
   >
     <template #actions>
-      <OButton
+      <AccessGatedButton
         v-if="config.isCloud === 'true' && canInvite"
         variant="primary"
         size="sm"
         icon-left="person-add"
+        resource="users"
+        :forbidden="forbidden"
         data-test="invite-members-btn"
         @click="openInviteDialog()"
       >
         {{ t("user.inviteMembers") }}
-      </OButton>
-      <OButton
+      </AccessGatedButton>
+      <AccessGatedButton
         v-else-if="config.isCloud !== 'true'"
         variant="primary"
         size="sm"
+        resource="users"
+        :forbidden="forbidden"
         @click="addRoutePush({})"
         data-test="add-basic-user"
       >
         {{ t("user.add") }}
-      </OButton>
+      </AccessGatedButton>
     </template>
     <div class="min-h-0 w-full flex-1 overflow-hidden">
       <div class="bg-card-glass-bg h-full">
@@ -309,6 +313,7 @@ import { useMutation } from "@tanstack/vue-query";
 import { defineComponent, ref, toRef, onActivated, onBeforeMount, watch, computed } from "vue";
 import { useListViewState } from "@/composables/useListViewState";
 import OButton from "@/lib/core/Button/OButton.vue";
+import AccessGatedButton from "@/components/access/AccessGatedButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
@@ -356,6 +361,7 @@ export default defineComponent({
     AddUser,
     InviteMembersDialog,
     OButton,
+    AccessGatedButton,
     ORefreshButton,
     OTag,
     OStatStrip,
@@ -1762,7 +1768,7 @@ export default defineComponent({
       {
         id: "iamUsersAdd",
         handler: () => {
-          if (!isInputFocused()) openAddFlow();
+          if (!isInputFocused() && forbidden.value !== true) openAddFlow();
         },
       },
       {

@@ -50,7 +50,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: {} },
+        expect.objectContaining({ params: {} }),
       );
     });
 
@@ -86,7 +86,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { stream_name: "my-stream" } },
+        expect.objectContaining({ params: { stream_name: "my-stream" } }),
       );
     });
 
@@ -99,7 +99,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: {} },
+        expect.objectContaining({ params: {} }),
       );
     });
 
@@ -112,7 +112,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { start_time: 1700000000 } },
+        expect.objectContaining({ params: { start_time: 1700000000 } }),
       );
     });
 
@@ -125,7 +125,7 @@ describe("service_graph service", () => {
       });
       expect(mockHttpInstance.get).toHaveBeenLastCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { incidents: "true", subject: "inc-1" } },
+        expect.objectContaining({ params: { incidents: "true", subject: "inc-1" } }),
       );
 
       await serviceGraphService.getCurrentTopology("test-org", { incidents: true });
@@ -141,7 +141,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { end_time: 1700003600 } },
+        expect.objectContaining({ params: { end_time: 1700003600 } }),
       );
     });
 
@@ -156,13 +156,13 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        {
+        expect.objectContaining({
           params: {
             stream_name: "traces-default",
             start_time: 1700000000,
             end_time: 1700003600,
           },
-        },
+        }),
       );
     });
 
@@ -175,7 +175,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { agent_id: "agent-123" } },
+        expect.objectContaining({ params: { agent_id: "agent-123" } }),
       );
     });
 
@@ -188,7 +188,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { agent_name: "my-agent" } },
+        expect.objectContaining({ params: { agent_name: "my-agent" } }),
       );
     });
 
@@ -201,7 +201,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: { agent_env: "production" } },
+        expect.objectContaining({ params: { agent_env: "production" } }),
       );
     });
 
@@ -216,13 +216,13 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        {
+        expect.objectContaining({
           params: {
             agent_id: "agent-123",
             agent_name: "my-agent",
             agent_env: "production",
           },
-        },
+        }),
       );
     });
 
@@ -237,7 +237,7 @@ describe("service_graph service", () => {
 
       expect(mockHttpInstance.get).toHaveBeenCalledWith(
         "/api/test-org/traces/service_graph/topology/current",
-        { params: {} },
+        expect.objectContaining({ params: {} }),
       );
     });
 
@@ -265,7 +265,7 @@ describe("service_graph service", () => {
         await serviceGraphService.getCurrentTopology(org);
         expect(mockHttpInstance.get).toHaveBeenCalledWith(
           `/api/${org}/traces/service_graph/topology/current`,
-          { params: {} },
+          expect.objectContaining({ params: {} }),
         );
       }
     });

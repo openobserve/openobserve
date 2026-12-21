@@ -312,7 +312,9 @@ describe("Organizations Service", () => {
 
       const result = await organizations.get_organization_summary(mockOrgId);
 
-      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/summary`);
+      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/summary`, {
+        rememberForbidden: `${mockOrgId}/summary`,
+      });
       expect(result).toEqual(mockSummary);
     });
   });
@@ -333,7 +335,9 @@ describe("Organizations Service", () => {
 
       const result = await organizations.get_organization_settings(mockOrgId);
 
-      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/settings`);
+      expect(mockHttp().get).toHaveBeenCalledWith(`/api/${mockOrgId}/settings`, {
+        rememberForbidden: `${mockOrgId}/settings`,
+      });
       expect(result).toEqual(mockSettings);
     });
   });
