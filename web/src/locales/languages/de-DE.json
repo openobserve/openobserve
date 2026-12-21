@@ -17409,6 +17409,7 @@
     "preview": "Vorschau",
     "test": "Testen",
     "saved": "Ziel erfolgreich gespeichert",
+    "staleSave": "Jemand hat dieses Ziel gespeichert, nachdem Sie es geöffnet haben, daher wurden Ihre Änderungen nicht gespeichert. Das gespeicherte Ziel ist jetzt geladen; nehmen Sie Ihre Änderungen erneut vor.",
     "customWebhook": "Benutzerdefiniert (Webhook)",
     "customEmail": "Benutzerdefiniert (E-Mail)",
     "custom": "Benutzerdefiniert",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Belassen Sie den Standard, um die Standardvorlage für {type} ({name}) zu verwenden, oder wählen Sie eine eigene.",
     "loadingData": "Zieldaten werden geladen...",
+    "loadFailed": "Das gespeicherte Ziel konnte nicht gelesen werden.",
     "noEmailTemplates": "Es scheint, dass Sie noch keine E-Mail-Vorlagen erstellt haben.",
     "createEmailTemplate": "E-Mail-Vorlage erstellen",
     "headers": "Kopfzeilen",
@@ -42062,13 +42064,11 @@
     "colName": "Name",
     "colDescription": "Beschreibung",
     "colSource": "Quelle",
-    "colAllowedHosts": "Zulässige Hosts",
     "colUsedBy": "Verwendet von",
     "colUpdated": "Aktualisiert",
     "sourceLocal": "Lokal",
     "sourceCloud": "Cloud-Secret",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} von {user}",
     "saved": "Secret {name} gespeichert",
     "drawer": {
@@ -42109,19 +42109,13 @@
       "versionHelpAzure": "Versions-ID.",
       "jsonKey": "JSON-Schlüssel",
       "jsonKeyHelp": "Für ein JSON-Secret: ein Feld auf oberster Ebene.",
-      "hosts": "Zulässige Hosts",
-      "hostsHelp": "Wohin dieser Wert gesendet werden darf: Host, Host:Port oder *.suffix. Port 443, wenn keiner angegeben ist.",
-      "hostsPlaceholder": "Host hinzufügen",
-      "pointerReadonly": "Das Ändern der Quelle oder des Ziels dieses Secrets erfordert die Berechtigung zur Verwaltung externer Vaults."
+      "pointerReadonly": "Um zu ändern, woher dieses Secret gelesen wird, ist die Berechtigung zur Verwaltung externer Vaults erforderlich."
     },
     "errors": {
       "nameInvalid": "Buchstaben, Ziffern und _ verwenden, beginnend mit einem Buchstaben oder _.",
       "nameTaken": "Ein Secret mit diesem Namen existiert bereits.",
       "nameReferenced": "Etwas verweist bereits auf diesen Namen. Anderen Namen wählen.",
       "valueTooShort": "Mindestens 4 Zeichen verwenden.",
-      "valueRequired": "Wert erneut eingeben, um einen Host hinzuzufügen.",
-      "hostsRequired": "Mindestens einen Host hinzufügen.",
-      "hostNotAllowed": "Host, Host:Port oder *.suffix verwenden, ohne Schema oder Pfad.",
       "backendRequired": "Externen Vault auswählen.",
       "notFound": "Dieses Secret oder dieser externe Vault existiert nicht mehr.",
       "forbiddenLead": "Sie haben keine Berechtigung, dieses Secret zu ändern.",
@@ -42221,6 +42215,48 @@
         "inUseLead": "Secrets verweisen noch auf diesen externen Vault.",
         "inUseDetail": "Löschen Sie zuerst diese Secrets."
       }
+    },
+    "ref": {
+      "useSecret": "Ein Secret verwenden",
+      "pickerTitle": "Secrets",
+      "search": "Secrets durchsuchen",
+      "incomplete": "Geben Sie ein Ziel ein, um die Kompatibilität zu prüfen.",
+      "empty": "Keine Secrets vorhanden. Erstellen Sie eines oder geben Sie eine Referenz per Namen ein, falls ein Administrator Ihnen eine gegeben hat.",
+      "noMatch": "Keine Secrets entsprechen Ihrer Suche.",
+      "loadFailed": "Secrets konnten nicht geladen werden.",
+      "newSecret": "Neues Secret",
+      "createAndUse": "Erstellen und verwenden",
+      "createPersists": "Das Secret wird jetzt erstellt, auch wenn Sie dieses Formular ohne Speichern verlassen.",
+      "valueHelp": "Nur schreibbar. Niemand kann es zurücklesen.",
+      "uses": "Wird von {names} verwendet.",
+      "row": {
+        "noUse": "Sie können dieses Secret nicht verwenden",
+        "insecure": "Wird nur über https gesendet"
+      },
+      "block": {
+        "urlIncomplete": "Geben Sie zuerst die URL ein, beginnend mit https.",
+        "slotRefused": "Ein Secret kann im Passwort, in einem Pfadsegment oder in einem Query-Wert stehen.",
+        "insecure": "Ein Secret wird nur über https gesendet.",
+        "skipTlsVerify": "Deaktivieren Sie „Skip TLS verify“, um ein Secret zu senden.",
+        "hostHeader": "Entfernen Sie den benutzerdefinierten Host-Header, um ein Secret zu senden."
+      },
+      "error": {
+        "refNotAllowed": "Ein Secret kann im URL-Passwort, -Pfad oder Query-Wert stehen, nicht im Host.",
+        "secretNotFound": "Ein referenziertes Secret existiert nicht.",
+        "useDenied": "Sie haben keine Berechtigung, ein referenziertes Secret zu verwenden. Bitten Sie einen Administrator um Zugriff.",
+        "insecureTransport": "Ein Secret wird nur über https gesendet.",
+        "refTypo": "Schreiben Sie eine Referenz als {example}, ohne Leerzeichen.",
+        "storeDisabled": "Secrets sind hier nicht verfügbar.",
+        "fieldRefused": "Dieses Feld kann kein Secret enthalten."
+      }
+    },
+    "platform": {
+      "title": "Plattform-Secrets",
+      "subtitle": "Secrets der _meta-Organisation. Verweisen Sie eine Instanzeinstellung per Name auf eines: {example}",
+      "navDesc": "Von Instanzeinstellungen per Name gelesene Secrets",
+      "forbiddenTitle": "Sie haben keinen Zugriff auf Plattform-Secrets",
+      "forbiddenDesc": "Nur _meta-Administratoren verwalten sie.",
+      "deleteNote": "Instanzeinstellungen, die es über eine Umgebungsvariable referenzieren, werden nicht erfasst. Ein Knoten, der es noch liest, kann nicht starten oder senden."
     }
   }
 }

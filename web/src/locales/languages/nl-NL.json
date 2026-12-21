@@ -17409,6 +17409,7 @@
     "preview": "voorsmaak",
     "test": "Test",
     "saved": "Bestemming succesvol opgeslagen",
+    "staleSave": "Iemand heeft deze bestemming opgeslagen nadat je die hebt geopend, dus je wijzigingen zijn niet opgeslagen. De opgeslagen bestemming is nu geladen; maak je wijzigingen opnieuw.",
     "customWebhook": "Op maat (Webhook)",
     "customEmail": "Aangepast (e-mail)",
     "custom": "Op maat",
@@ -17419,6 +17420,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Laat op standaard staan om het standaard {type}-sjabloon ({name}) te gebruiken, of kies een aangepast sjabloon.",
     "loadingData": "Bestemmingsgegevens laden...",
+    "loadFailed": "Kon de opgeslagen bestemming niet lezen.",
     "noEmailTemplates": "Het lijkt erop dat u nog geen e-mailsjablonen heeft aangemaakt.",
     "createEmailTemplate": "E-mailsjabloon aanmaken",
     "headers": "Kopteksten",
@@ -42062,13 +42064,11 @@
     "colName": "Naam",
     "colDescription": "Beschrijving",
     "colSource": "Bron",
-    "colAllowedHosts": "Toegestane hosts",
     "colUsedBy": "Gebruikt door",
     "colUpdated": "Bijgewerkt",
     "sourceLocal": "Lokaal",
     "sourceCloud": "Cloud-secret",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} door {user}",
     "saved": "Secret {name} opgeslagen",
     "drawer": {
@@ -42109,19 +42109,13 @@
       "versionHelpAzure": "Versie-ID.",
       "jsonKey": "JSON-sleutel",
       "jsonKeyHelp": "Voor een JSON-geheim: één veld op het hoogste niveau.",
-      "hosts": "Toegestane hosts",
-      "hostsHelp": "Waar deze waarde naartoe mag worden verzonden: host, host:port of *.suffix. Poort 443 als er geen poort is opgegeven.",
-      "hostsPlaceholder": "Host toevoegen",
-      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen of naartoe wordt verzonden, is de bevoegdheid voor extern vaultbeheer nodig."
+      "pointerReadonly": "Om te wijzigen waar dit geheim wordt gelezen, is de beheermachtiging voor de externe vault nodig."
     },
     "errors": {
       "nameInvalid": "Gebruik letters, cijfers en _, beginnend met een letter of _.",
       "nameTaken": "Er bestaat al een geheim met deze naam.",
       "nameReferenced": "Iets verwijst al naar deze naam. Kies een andere naam.",
       "valueTooShort": "Gebruik minimaal 4 tekens.",
-      "valueRequired": "Voer de waarde opnieuw in om een host toe te voegen.",
-      "hostsRequired": "Voeg minimaal één host toe.",
-      "hostNotAllowed": "Gebruik host, host:port of *.suffix, zonder schema of pad.",
       "backendRequired": "Kies een externe vault.",
       "notFound": "Dit geheim of deze externe vault bestaat niet meer.",
       "forbiddenLead": "Je hebt geen toestemming om dit geheim te wijzigen.",
@@ -42221,6 +42215,48 @@
         "inUseLead": "Secrets wijzen nog steeds naar deze externe vault.",
         "inUseDetail": "Verwijder eerst die secrets."
       }
+    },
+    "ref": {
+      "useSecret": "Gebruik een geheim",
+      "pickerTitle": "Geheimen",
+      "search": "Geheimen zoeken",
+      "incomplete": "Voer een bestemming in om de compatibiliteit te controleren.",
+      "empty": "Geen geheimen om te tonen. Maak er een aan, of typ een verwijzing op naam als een beheerder je er een heeft gegeven.",
+      "noMatch": "Geen geheimen gevonden voor je zoekopdracht.",
+      "loadFailed": "Kon geheimen niet laden.",
+      "newSecret": "Nieuw geheim",
+      "createAndUse": "Aanmaken en gebruiken",
+      "createPersists": "Het geheim wordt nu aangemaakt, zelfs als je dit formulier verlaat zonder op te slaan.",
+      "valueHelp": "Alleen schrijven. Niemand kan het teruglezen.",
+      "uses": "Wordt gebruikt door {names}.",
+      "row": {
+        "noUse": "Je kunt dit geheim niet gebruiken",
+        "insecure": "Wordt alleen via https verzonden"
+      },
+      "block": {
+        "urlIncomplete": "Voer eerst de URL in, beginnend met https.",
+        "slotRefused": "Een geheim kan in het wachtwoord, een padsegment of een querywaarde worden geplaatst.",
+        "insecure": "Een geheim wordt alleen via https verzonden.",
+        "skipTlsVerify": "Schakel de optie TLS-verificatie overslaan uit om een geheim te verzenden.",
+        "hostHeader": "Verwijder de aangepaste Host-header om een geheim te verzenden."
+      },
+      "error": {
+        "refNotAllowed": "Een geheim kan in het URL-wachtwoord, het pad of een querywaarde worden geplaatst, niet in de host.",
+        "secretNotFound": "Een geheim waarnaar wordt verwezen, bestaat niet.",
+        "useDenied": "Je hebt geen toestemming om een geheim waarnaar wordt verwezen te gebruiken. Vraag een beheerder om toegang.",
+        "insecureTransport": "Een geheim wordt alleen via https verzonden.",
+        "refTypo": "Schrijf een verwijzing als {example}, zonder spaties.",
+        "storeDisabled": "Geheimen zijn hier niet beschikbaar.",
+        "fieldRefused": "Dit veld kan geen geheim bevatten."
+      }
+    },
+    "platform": {
+      "title": "Platformgeheimen",
+      "subtitle": "Geheimen van de _meta-organisatie. Laat een instantie-instelling op naam naar een geheim verwijzen: {example}",
+      "navDesc": "Geheimen die instantie-instellingen op naam uitlezen",
+      "forbiddenTitle": "Je hebt geen toegang tot platformgeheimen",
+      "forbiddenDesc": "Alleen _meta-beheerders beheren ze.",
+      "deleteNote": "Instantie-instellingen die ernaar verwijzen via een omgevingsvariabele, worden niet gevolgd. Een node die het nog steeds leest, kan niet starten of verzenden."
     }
   }
 }

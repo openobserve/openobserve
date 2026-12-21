@@ -15,7 +15,7 @@
 
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, EntityTrait, Order, PaginatorTrait, QueryFilter,
-    QueryOrder, Schema, Set,
+    QueryOrder, QuerySelect, Schema, Set,
 };
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,10 @@ pub async fn create_table() -> Result<(), errors::Error> {
 }
 
 pub async fn add(scorer: &Scorer) -> Result<(), errors::Error> {
+    add_on(get_orm_client_rw().await, scorer).await
+}
+
+pub async fn add_on<C: ConnectionTrait>(conn: &C, scorer: &Scorer) -> Result<(), errors::Error> {
     let record = ActiveModel {
         id: Set(scorer.id.clone()),
         org_id: Set(scorer.org_id.clone()),
@@ -123,10 +127,7 @@ pub async fn add(scorer: &Scorer) -> Result<(), errors::Error> {
         created_at: Set(scorer.created_at),
         updated_at: Set(scorer.updated_at),
     };
-
-    let client = get_orm_client_rw().await;
-    Entity::insert(record).exec(client).await?;
-
+    Entity::insert(record).exec(conn).await?;
     Ok(())
 }
 
@@ -316,12 +317,19 @@ pub async fn has_active_by_score_config_id(
 }
 
 pub async fn delete(entity_id: &str, org_id: &str) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
-    // Deactivate all versions
+    delete_on(get_orm_client_rw().await, entity_id, org_id).await
+}
+
+/// Deactivates every version of the scorer on the caller's connection.
+pub async fn delete_on<C: ConnectionTrait>(
+    conn: &C,
+    entity_id: &str,
+    org_id: &str,
+) -> Result<(), errors::Error> {
     let records = Entity::find()
         .filter(Column::OrgId.eq(org_id))
         .filter(Column::EntityId.eq(entity_id))
-        .all(client)
+        .all(conn)
         .await?;
 
     for model in records {
@@ -330,10 +338,55 @@ pub async fn delete(entity_id: &str, org_id: &str) -> Result<(), errors::Error> 
             is_active: Set(false),
             ..model.into()
         };
-        Entity::update(update).exec(client).await?;
+        Entity::update(update).exec(conn).await?;
     }
 
     Ok(())
+}
+
+/// The scorer's active rows, locked until the caller's transaction ends, so a check its write
+/// depends on cannot read rows another save is about to replace.
+pub async fn get_active_for_update_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    entity_id: &str,
+) -> Result<Vec<Scorer>, errors::Error> {
+    let records = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EntityId.eq(entity_id))
+        .filter(Column::IsActive.eq(true))
+        .order_by(Column::Version, Order::Desc)
+        .lock_exclusive()
+        .all(conn)
+        .await?;
+    Ok(known_rows(records).collect())
+}
+
+/// Every version of each scorer that still has an active one, read on the caller's connection;
+/// eval jobs can pin an older version, so its credentials stay in use.
+pub async fn list_versions_of_active_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Vec<Scorer>, errors::Error> {
+    let active: Vec<String> = Entity::find()
+        .select_only()
+        .column(Column::EntityId)
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::IsActive.eq(true))
+        .into_tuple()
+        .all(conn)
+        .await?;
+    if active.is_empty() {
+        return Ok(Vec::new());
+    }
+    let records = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::EntityId.is_in(active))
+        .order_by(Column::EntityId, Order::Asc)
+        .order_by(Column::Version, Order::Desc)
+        .all(conn)
+        .await?;
+    Ok(known_rows(records).collect())
 }
 
 pub async fn delete_all_by_org(org_id: &str) -> Result<(), errors::Error> {

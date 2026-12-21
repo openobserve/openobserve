@@ -17407,6 +17407,7 @@
     "preview": "Preview",
     "test": "Test",
     "saved": "Destination saved successfully",
+    "staleSave": "มีผู้บันทึกปลายทางนี้หลังจากคุณเปิดแล้ว การเปลี่ยนแปลงของคุณจึงไม่ถูกบันทึก ปลายทางที่บันทึกไว้โหลดแล้ว โปรดทำการเปลี่ยนแปลงอีกครั้ง",
     "customWebhook": "Custom (Webhook)",
     "customEmail": "Custom (Email)",
     "custom": "Custom",
@@ -17417,6 +17418,7 @@
     "templateUnifiedDefaultOption": "Unified default ({name})",
     "templateHelp": "Leave as default to use the standard {type} template ({name}), or pick a custom one.",
     "loadingData": "Loading destination data...",
+    "loadFailed": "ไม่สามารถอ่านปลายทางที่บันทึกไว้ได้",
     "noEmailTemplates": "It looks like you haven't created any Email Templates yet.",
     "createEmailTemplate": "Create Email Template",
     "headers": "Headers",
@@ -42060,13 +42062,11 @@
     "colName": "ชื่อ",
     "colDescription": "คำอธิบาย",
     "colSource": "แหล่งที่มา",
-    "colAllowedHosts": "โฮสต์ที่อนุญาต",
     "colUsedBy": "ใช้งานโดย",
     "colUpdated": "อัปเดต",
     "sourceLocal": "ภายในเครื่อง",
     "sourceCloud": "ข้อมูลลับบนคลาวด์",
     "sourceCell": "{provider} · {backend}",
-    "moreHosts": "+{count}",
     "updatedBy": "{time} โดย {user}",
     "saved": "บันทึกข้อมูลลับ {name} แล้ว",
     "drawer": {
@@ -42107,19 +42107,13 @@
       "versionHelpAzure": "ID เวอร์ชัน.",
       "jsonKey": "คีย์ JSON",
       "jsonKeyHelp": "สำหรับซีเคร็ต JSON: หนึ่งฟิลด์ระดับบนสุด.",
-      "hosts": "โฮสต์ที่อนุญาต",
-      "hostsHelp": "ตำแหน่งที่ค่านี้อาจถูกส่งไป: host, host:port หรือ *.suffix หากไม่ได้ระบุพอร์ตให้ใช้พอร์ต 443.",
-      "hostsPlaceholder": "เพิ่มโฮสต์",
-      "pointerReadonly": "การเปลี่ยนแหล่งที่อ่านซีเคร็ตนี้หรือปลายทางที่ส่งซีเคร็ตนี้ไป ต้องใช้สิทธิ์จัดการ vault ภายนอก."
+      "pointerReadonly": "การเปลี่ยนแหล่งที่อ่านซีเคร็ตนี้ต้องมีสิทธิ์การจัดการ vault ภายนอก"
     },
     "errors": {
       "nameInvalid": "ใช้ตัวอักษร ตัวเลข และ _ โดยเริ่มต้นด้วยตัวอักษรหรือ _.",
       "nameTaken": "มีซีเคร็ตชื่อนี้อยู่แล้ว.",
       "nameReferenced": "มีบางอย่างอ้างอิงชื่อนี้อยู่แล้ว โปรดเลือกชื่ออื่น.",
       "valueTooShort": "ใช้อย่างน้อย 4 ตัวอักษร.",
-      "valueRequired": "กรอกค่าอีกครั้งเพื่อเพิ่มโฮสต์.",
-      "hostsRequired": "เพิ่มโฮสต์อย่างน้อยหนึ่งรายการ.",
-      "hostNotAllowed": "ใช้ host, host:port หรือ *.suffix โดยไม่มี scheme หรือ path.",
       "backendRequired": "เลือก vault ภายนอก.",
       "notFound": "ไม่มีซีเคร็ตหรือ vault ภายนอกนี้อยู่แล้ว.",
       "forbiddenLead": "คุณไม่มีสิทธิ์แก้ไขซีเคร็ตนี้.",
@@ -42219,6 +42213,48 @@
         "inUseLead": "ยังมีข้อมูลลับที่ชี้ไปยัง vault ภายนอกนี้อยู่",
         "inUseDetail": "โปรดลบข้อมูลลับเหล่านั้นก่อน"
       }
+    },
+    "ref": {
+      "useSecret": "ใช้ซีเคร็ต",
+      "pickerTitle": "ซีเคร็ต",
+      "search": "ค้นหาซีเคร็ต",
+      "incomplete": "ป้อนปลายทางเพื่อตรวจสอบความเข้ากันได้",
+      "empty": "ไม่มีซีเคร็ตให้แสดง สร้างหนึ่งรายการ หรือพิมพ์การอ้างอิงตามชื่อหากผู้ดูแลระบบให้ไว้",
+      "noMatch": "ไม่มีซีเคร็ตที่ตรงกับการค้นหาของคุณ",
+      "loadFailed": "ไม่สามารถโหลดซีเคร็ตได้",
+      "newSecret": "ซีเคร็ตใหม่",
+      "createAndUse": "สร้างและใช้",
+      "createPersists": "ซีเคร็ตจะถูกสร้างขึ้นทันที แม้คุณออกจากแบบฟอร์มนี้โดยไม่บันทึก",
+      "valueHelp": "เขียนได้อย่างเดียว ไม่มีใครอ่านกลับได้",
+      "uses": "ใช้งานใน {names}",
+      "row": {
+        "noUse": "คุณใช้ซีเคร็ตนี้ไม่ได้",
+        "insecure": "ส่งผ่าน https เท่านั้น"
+      },
+      "block": {
+        "urlIncomplete": "ป้อน URL ก่อน โดยเริ่มต้นด้วย https",
+        "slotRefused": "ซีเคร็ตสามารถใส่ในรหัสผ่าน ส่วนของพาธ หรือค่าคิวรีได้",
+        "insecure": "ซีเคร็ตจะถูกส่งผ่าน https เท่านั้น",
+        "skipTlsVerify": "ปิดตัวเลือกข้ามการตรวจสอบ TLS เพื่อส่งซีเคร็ต",
+        "hostHeader": "นำส่วนหัว Host ที่กำหนดเองออกเพื่อส่งซีเคร็ต"
+      },
+      "error": {
+        "refNotAllowed": "ซีเคร็ตสามารถใส่ในรหัสผ่านของ URL พาธ หรือค่าคิวรี แต่ไม่ใช่โฮสต์",
+        "secretNotFound": "ไม่มีซีเคร็ตที่อ้างอิงอยู่",
+        "useDenied": "คุณไม่มีสิทธิ์ใช้ซีเคร็ตที่อ้างอิง โปรดขอสิทธิ์เข้าถึงจากผู้ดูแลระบบ",
+        "insecureTransport": "ซีเคร็ตจะถูกส่งผ่าน https เท่านั้น",
+        "refTypo": "เขียนการอ้างอิงในรูปแบบ {example} โดยไม่มีช่องว่าง",
+        "storeDisabled": "ซีเคร็ตไม่พร้อมใช้งานที่นี่",
+        "fieldRefused": "ช่องนี้ไม่สามารถเก็บซีเคร็ตได้"
+      }
+    },
+    "platform": {
+      "title": "ซีเคร็ตแพลตฟอร์ม",
+      "subtitle": "ซีเคร็ตขององค์กร _meta ชี้การตั้งค่าอินสแตนซ์ไปยังซีเคร็ตตามชื่อ: {example}",
+      "navDesc": "การตั้งค่าอินสแตนซ์ของซีเคร็ตที่อ่านตามชื่อ",
+      "forbiddenTitle": "คุณไม่มีสิทธิ์เข้าถึงซีเคร็ตแพลตฟอร์ม",
+      "forbiddenDesc": "เฉพาะผู้ดูแลระบบ _meta เท่านั้นที่จัดการได้",
+      "deleteNote": "การตั้งค่าอินสแตนซ์ที่ระบุชื่อผ่านตัวแปรสภาพแวดล้อมจะไม่ถูกติดตาม โหนดที่ยังคงอ่านค่านี้จะไม่สามารถเริ่มทำงานหรือส่งข้อมูลได้"
     }
   }
 }

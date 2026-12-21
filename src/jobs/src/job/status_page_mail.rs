@@ -18,7 +18,7 @@
 //! record's type; a node without SMTP sends nothing and fails nothing.
 
 use config::{
-    SMTP_CLIENT, get_config,
+    get_config,
     meta::{destinations::Email, user::UserRole},
 };
 use futures::future::BoxFuture;
@@ -50,7 +50,7 @@ struct LiveMail;
 #[async_trait::async_trait]
 impl Mail for LiveMail {
     fn smtp_enabled(&self) -> bool {
-        get_config().smtp.smtp_enabled && SMTP_CLIENT.is_some()
+        openobserve_core::mail::configured()
     }
 
     async fn admins(&self, org_id: &str) -> anyhow::Result<Vec<String>> {
