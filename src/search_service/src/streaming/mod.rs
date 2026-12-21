@@ -39,6 +39,7 @@ use usage_reporting::report_request_usage_stats;
 
 pub use self::multi::{QueryError, stream_multi_search};
 use self::{
+    collect::merge_chunk,
     emit::Emitter,
     page::Pagination,
     progress::TimeProgress,
@@ -77,6 +78,8 @@ struct PartitionedSearch<'a> {
     streaming: Option<StreamingAggsRun>,
     /// Set when the row cache cut the partitions.
     rows_cache: Option<RowsCacheKey>,
+    /// The page a `#ResultArray#` VRL waits for, held until every partition has run.
+    held: Option<Response>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -95,6 +98,7 @@ impl<'a> PartitionedSearch<'a> {
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             streaming: None,
             rows_cache: None,
+            held: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -120,8 +124,8 @@ impl<'a> PartitionedSearch<'a> {
         self.cut_to_page(&mut res)?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
-        self.send_chunk(res, window).await;
-        Ok(())
+        self.send_page(res, window).await;
+        self.send_held().await
     }
 
     /// Splits the window into partitions and searches them in order until the page is full.
@@ -186,7 +190,7 @@ impl<'a> PartitionedSearch<'a> {
             self.report_usage(&part_trace_id, &part_req, &res, fetched)
                 .await;
             self.cut_to_page(&mut res)?;
-            if !self.send_chunk(res, (start_time, end_time)).await {
+            if !self.send_page(res, (start_time, end_time)).await {
                 break;
             }
 
@@ -215,7 +219,7 @@ impl<'a> PartitionedSearch<'a> {
             }
         }
 
-        Ok(())
+        self.send_held().await
     }
 
     /// Reads a cached cell, else searches the partition and caches it when it is whole cells.
@@ -310,16 +314,45 @@ impl<'a> PartitionedSearch<'a> {
         .await;
     }
 
-    /// Cuts a partition result down to its share of the requested page. The VRL sees only the
-    /// rows this partition fetched, so the rows it drops are refilled by later partitions alone.
+    /// Cuts a partition result down to its share of the requested page, then runs a row VRL on
+    /// it; `from` and `size` count rows before the VRL, and the rows it drops are never refilled.
     fn cut_to_page(&mut self, res: &mut Response) -> Result<(), infra::errors::Error> {
         let streaming_aggs = self.streaming.is_some();
-        self.run_vrl(res)?;
         self.pagination.skip(res, streaming_aggs);
-        let was_partial = res.is_partial;
-        if self.pagination.take(res, streaming_aggs) && !was_partial {
-            add_partial_error_message(res);
+        self.pagination.take(res, streaming_aggs);
+
+        // An array VRL runs once, on the page `send_held` gathers from every partition.
+        if self.holds_page() {
+            return Ok(());
         }
+        self.run_vrl(res)
+    }
+
+    fn holds_page(&self) -> bool {
+        self.vrl.as_ref().is_some_and(SearchVrl::is_result_array)
+    }
+
+    /// Sends a partition's cut page, or holds it for an array VRL; false once the client has left.
+    async fn send_page(&mut self, res: Response, window: (i64, i64)) -> bool {
+        if !self.holds_page() {
+            return self.send_chunk(res, window).await;
+        }
+
+        merge_chunk(&mut self.held, res, self.streaming.is_some());
+        true
+    }
+
+    /// Runs an array VRL once on the page held from every partition and sends it.
+    async fn send_held(&mut self) -> Result<(), infra::errors::Error> {
+        let Some(mut res) = self.held.take() else {
+            return Ok(());
+        };
+
+        self.run_vrl(&mut res)?;
+
+        let query = &self.input.req.query;
+        let window = (query.start_time, query.end_time);
+        self.send_chunk(res, window).await;
         Ok(())
     }
 
@@ -551,43 +584,54 @@ mod tests {
         assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
     }
 
-    #[test]
-    fn the_vrl_runs_on_the_fetched_rows_before_the_page_cut() {
+    #[tokio::test]
+    async fn the_vrl_runs_on_the_page_cut() {
         let mut req = Request::default();
         req.query.size = 2;
         let input = SearchInput::new("t", "org", StreamType::Logs, req);
-        let (tx, _rx) = mpsc::channel(1);
-        let page = |vrl: &str, hits: &[i64]| {
-            let resolved = resolved(
-                SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]),
-                false,
-            );
+        let (tx, mut rx) = mpsc::channel(4);
+        let run = |vrl: &str| {
+            let vrl = SearchVrl::new(Some(vrl), "default", vec!["logs".to_string()]);
             let emit = Emitter::new("t".to_string(), tx.clone());
-            let mut run = PartitionedSearch::new(&input, emit, resolved);
-            let fetched = hits
-                .iter()
-                .take(run.pagination.rows_to_fetch(false) as usize);
-            let mut res = Response {
-                hits: fetched.map(|a| serde_json::json!({ "a": a })).collect(),
-                ..Default::default()
-            };
-            run.cut_to_page(&mut res).unwrap();
-            let rows = res
-                .hits
-                .iter()
-                .map(|h| h["a"].as_i64().unwrap())
-                .collect::<Vec<_>>();
-            (rows, res.total)
+            PartitionedSearch::new(&input, emit, resolved(vrl, false))
+        };
+        let rows = |hits: &[i64]| Response {
+            hits: hits.iter().map(|a| serde_json::json!({ "a": a })).collect(),
+            total: hits.len(),
+            ..Default::default()
         };
 
-        assert_eq!(page("if .a == 4 { abort }", &[4, 3, 2, 1]), (vec![3], 1));
-        let array = "#ResultArray#\n. = append(array!(.), [{\"a\": 9}])";
-        assert_eq!(page(array, &[1]), (vec![1, 9], 2));
-        assert_eq!(page(array, &[2, 1]), (vec![2, 1], 2));
+        let mut by_row = run("if .a == 4 { abort }");
+        let mut res = rows(&[4, 3, 2]);
+        by_row.cut_to_page(&mut res).unwrap();
+        assert_eq!(
+            (res.hits, res.total),
+            (vec![serde_json::json!({ "a": 3 })], 1)
+        );
+
+        // An array VRL waits for both partitions, then sees their page once.
+        let mut by_array = run("#ResultArray#\n. = append(array!(.), [{\"a\": 9}])");
+        for part in [[2], [1]] {
+            let mut res = rows(&part);
+            by_array.cut_to_page(&mut res).unwrap();
+            assert!(by_array.send_page(res, (0, 0)).await);
+        }
+        assert!(rx.try_recv().is_err());
+
+        by_array.send_held().await.unwrap();
+        let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
+            panic!("the held page was not sent");
+        };
+        let sent: Vec<i64> = results
+            .hits
+            .iter()
+            .map(|h| h["a"].as_i64().unwrap())
+            .collect();
+        assert_eq!(sent, vec![2, 1, 9]);
     }
 
     #[test]
-    fn a_full_fetch_stays_flagged_when_the_vrl_drops_rows() {
+    fn a_full_page_stays_flagged_and_full_when_the_vrl_drops_rows() {
         let limit = config::get_config().limit.query_default_limit;
         let mut req = Request::default();
         req.query.size = limit + 1;

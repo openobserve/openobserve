@@ -19,7 +19,7 @@ use config::{
     utils::sql::is_explain_query,
 };
 
-/// The `from`/`size` page a request asks for, counted across partitions.
+/// The `from`/`size` page a request asks for, counted across partitions in rows before the VRL.
 pub(crate) struct Pagination {
     /// Rows the page asks for; only positive sizes cap the page.
     pub(crate) req_size: i64,
@@ -33,7 +33,7 @@ pub(crate) struct Pagination {
     /// The request asked for no size: the page is the default limit plus one row, which is
     /// dropped and the page flagged capped once a fetch brings it.
     capped: bool,
-    /// Set once that row came, so a page short of rows the VRL dropped still stops.
+    /// Set once that row came, so the page stops one row short of `req_size`.
     cut: bool,
 }
 
@@ -57,7 +57,7 @@ impl Pagination {
     }
 
     /// Drops the row past a capped page when a fetch of `asked` rows brought it, and flags the
-    /// cut; true when it cut. Runs before the VRL, which may drop rows.
+    /// cut; true when it cut.
     pub(crate) fn cap(&mut self, res: &mut Response, asked: i64, streaming_aggs: bool) -> bool {
         if !self.capped {
             return false;
@@ -111,10 +111,9 @@ impl Pagination {
         }
     }
 
-    /// Counts the rows of `res` toward the page and cuts the rows past the requested size; a
-    /// capped page is cut to the default limit, flagged; true when that cut dropped rows.
-    pub(crate) fn take(&mut self, res: &mut Response, streaming_aggs: bool) -> bool {
-        let rows = res.total as i64;
+    /// Counts the rows of `res` toward the page and cuts the rows past the requested size.
+    pub(crate) fn take(&mut self, res: &mut Response, streaming_aggs: bool) {
+        let rows = res.hits.len() as i64;
         // A streaming aggs chunk holds every row so far and replaces the last, so it counts alone.
         let before = if streaming_aggs {
             0
@@ -125,22 +124,14 @@ impl Pagination {
             self.curr_res_size += rows;
         }
 
-        // Rows a VRL adds past a capped page never met the look-ahead row's check.
+        // `cap` already dropped a capped page's look-ahead row, so the page is one row short.
         let page = self.req_size - i64::from(self.capped);
-        if self.req_size <= 0 || before + rows < page {
-            return false;
+        if self.req_size <= 0 || before + rows <= page {
+            return;
         }
 
-        let allowed = (page - before) as usize;
-        let dropped = res.hits.len() > allowed;
-        res.hits.truncate(allowed);
+        res.hits.truncate((page - before) as usize);
         res.total = res.hits.len();
-        if !(self.capped && dropped) {
-            return false;
-        }
-
-        self.flag(res, streaming_aggs);
-        true
     }
 
     /// Never true under streaming aggs, whose rows only count once the last partition merges.
@@ -282,21 +273,6 @@ mod tests {
     }
 
     #[test]
-    fn rows_a_vrl_adds_past_a_capped_page_are_cut_and_flagged() {
-        let mut page = capped(0);
-        let mut res = rows(3);
-        assert!(!page.cap(&mut res, 6, false));
-
-        // A result array VRL grew the chunk past the page.
-        let mut res = rows(7);
-        assert!(page.take(&mut res, false));
-        assert_eq!((res.hits.len(), res.total), (5, 5));
-        assert!(res.is_partial);
-        assert_eq!(res.function_error, vec![CAPPED_RESULTS_MSG]);
-        assert!(page.is_full());
-    }
-
-    #[test]
     fn the_rows_a_capped_page_skips_do_not_count_toward_it() {
         let mut page = capped(3);
         assert_eq!(page.rows_to_fetch(false), 9);
@@ -332,12 +308,8 @@ mod tests {
             let mut chunk = rows(8);
             assert!(page.cap(&mut chunk, 8, true));
             page.skip(&mut chunk, true);
+            page.take(&mut chunk, true);
             assert_eq!(chunk.hits.len(), 5);
-
-            // A result array VRL grew the chunk; it is cut alone, never counting toward the page.
-            let mut grown = rows(6);
-            assert!(page.take(&mut grown, true));
-            assert_eq!(grown.hits.len(), 5);
         }
         assert!(!page.is_full());
     }
