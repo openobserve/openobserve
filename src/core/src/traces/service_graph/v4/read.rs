@@ -26,6 +26,7 @@ use config::meta::{
     promql::value::{InstantValue, Labels, LabelsExt, RangeValue, Sample, Value},
     service_graph::{
         EdgeIdentity, MetricEdge, MetricNode, TopologyInput, TopologyMeta, UnresolvedCounts,
+        slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     },
 };
 use promql_parser::util::display_duration;
@@ -37,7 +38,6 @@ use super::{
         CLIENT_TYPE_USER, CLIENT_USER, REASON_AMBIGUOUS, REASON_CARDINALITY, REASON_IP_ONLY,
         REASON_NO_PEER,
     },
-    slices::{EdgeKey, EdgeSeries, EdgeSlices, Grid, SLICE_MICROS},
     writer::{
         LABEL_TRACE_STREAM, M_AGENT_INSTANCES, M_CLIENT_SECONDS, M_REQUEST_FAILED_TOTAL,
         M_REQUEST_TOTAL, M_SERVER_FAILED_TOTAL, M_SERVER_SECONDS, M_UNRESOLVED_TOTAL,
@@ -49,6 +49,10 @@ const SLICE_RANGE: &str = "300001ms";
 const SLICE_EDGE_BY: &str = "trace_stream, agent_env, client, server, client_type";
 /// The day before a narrowed view's end, plus the millisecond the live read adds.
 const NEIGHBOURHOOD_RANGE_MS: i64 = 86_400_001;
+/// The Hosts page's liveness series, and its guard against language SDKs' own `system.*` metrics.
+pub(crate) const M_HOST_LOAD: &str = "system_cpu_load_average_15m";
+const HOST_PRODUCER_GUARD: &str =
+    "instrumentation_library_name!~\".*instrumentation.system_metrics.*\"";
 const EDGE_BY: &str = "client, client_type, server, connection_type";
 const EDGE_BY_ENV: &str = "client, client_type, server, connection_type, agent_env";
 const LABEL_AGENT_ENV: &str = "agent_env";
@@ -205,6 +209,15 @@ pub fn q_edge_pairs(range_secs: i64, v4_only: bool) -> String {
     )
 }
 
+/// [q_edge_pairs] with the client and connection types that tell dependencies from services.
+pub fn q_edge_kinds(range_secs: i64) -> String {
+    let series = selector(M_REQUEST_TOTAL, V4_ONLY);
+    format!(
+        "sum by ({LABEL_AGENT_ENV}, {LABEL_TRACE_STREAM}, {EDGE_BY}) \
+         (increase({series}[{range_secs}s])) > 0"
+    )
+}
+
 /// Failed requests on one `[env, stream, client, server]` edge; an empty value matches a
 /// series without the label.
 pub fn q_edge_failures(edge: [&str; 4], range_secs: i64) -> Result<String, String> {
@@ -233,11 +246,38 @@ pub fn edge_pairs_from(rows: &[InstantValue]) -> Vec<[String; 4]> {
         .collect()
 }
 
+/// The `[env, stream, client, client_type, server, connection_type]` edges of a [q_edge_kinds]
+/// result that carried traffic.
+pub fn edge_kinds_from(rows: &[InstantValue]) -> Vec<[String; 6]> {
+    let labels = [
+        LABEL_AGENT_ENV,
+        LABEL_TRACE_STREAM,
+        "client",
+        "client_type",
+        "server",
+        "connection_type",
+    ];
+    rows.iter()
+        .filter(|r| count(r.sample.value) > 0.0)
+        .map(|r| labels.map(|l| r.labels.get_value(l)))
+        .filter(|[_, _, client, _, server, _]| !client.is_empty() && !server.is_empty())
+        .collect()
+}
+
 /// On-call blast radius: every client that called `server` within the range.
 pub fn q_callers(server: &str, range_secs: i64) -> Result<String, String> {
     Ok(format!(
         "sum by (client, client_type, connection_type) (increase({}[{range_secs}s]))",
         selector(M_REQUEST_TOTAL, &label_eq("server", server)?)
+    ))
+}
+
+/// Reports of the host load gauge per host in the last `range_secs`, for the named hosts.
+pub fn q_host_reports(hosts: &[String], range_secs: i64) -> Result<String, String> {
+    let matcher = format!("{},{HOST_PRODUCER_GUARD}", label_in("host_name", hosts)?);
+    Ok(format!(
+        "sum by (host_name) (count_over_time({}[{range_secs}s]))",
+        selector(M_HOST_LOAD, &matcher)
     ))
 }
 
@@ -315,6 +355,19 @@ pub async fn range(
     Ok(matrix_of(response, query)?.value)
 }
 
+/// [range] with the engine's warnings, for a reader that must not act on a partial result, and
+/// the read timeout. A `timeout_secs` of 0 is the engine's default.
+pub async fn range_fetched(
+    org: &str,
+    query: &str,
+    (start, end, step): (i64, i64, i64),
+    timeout_secs: i64,
+) -> Result<Fetched<Vec<RangeValue>>, anyhow::Error> {
+    let range = (start, end, step);
+    let response = run_query(org, query, range, CallerKind::Interactive, timeout_secs).await?;
+    matrix_of(response, query)
+}
+
 /// Sum of a scalar-shaped result (`sum(...)`); no rows or NaN read as zero.
 pub fn scalar_sum(rows: &[InstantValue]) -> f64 {
     rows.iter().map(|r| count(r.sample.value)).sum()
@@ -343,6 +396,18 @@ pub async fn fetch_topology(
         .into_inner()
         .unwrap_or_else(PoisonError::into_inner);
     Ok(Fetched { value, warnings })
+}
+
+#[cfg(any(feature = "enterprise", test))]
+pub(in crate::traces::service_graph) fn service_identity_complete(
+    meta: &TopologyMeta,
+    warnings: &[String],
+) -> bool {
+    warnings.is_empty()
+        && !meta
+            .degraded
+            .iter()
+            .any(|name| name == PLAN_NAMES[IDX_SERVER_COUNT])
 }
 
 /// The edges touching `services` that carried calls in the day before `at`, from `source`'s
@@ -1917,6 +1982,15 @@ mod tests {
     }
 
     #[test]
+    fn test_host_reports_query_names_hosts_and_the_producer_guard() {
+        assert_eq!(
+            q_host_reports(&["db-vm-1".to_string(), "a.b".to_string()], 600).unwrap(),
+            "sum by (host_name) (count_over_time(system_cpu_load_average_15m{host_name=~\"db\\\\-vm\\\\-1|a\\\\.b\",instrumentation_library_name!~\".*instrumentation.system_metrics.*\"}[600s]))"
+        );
+        assert!(q_host_reports(&[], 600).is_err());
+    }
+
+    #[test]
     fn test_blast_radius_queries() {
         assert_eq!(
             q_callers("checkout", 3600).unwrap(),
@@ -2625,6 +2699,32 @@ mod tests {
         assert_eq!(input.nodes[0].errors_server, Some(0.0));
     }
 
+    #[tokio::test]
+    async fn test_service_identity_requires_server_counts_and_no_warnings() {
+        for (failed, key, complete) in [
+            (q_server_quantiles(V4_ONLY, 60_001), "server_p95", true),
+            (q_server_count(V4_ONLY, 60_001), "server_count", false),
+        ] {
+            let failed = &failed;
+            let (input, meta, _) =
+                fetch_topology_with(&ReadFilter::default(), 0, 60_000_000, |q, _| async move {
+                    if &q == failed {
+                        anyhow::bail!("query failed");
+                    }
+                    if q == q_requests(V4_ONLY, false, 60_001) {
+                        return Ok(vec![edge("api", "orders", "database", 1.0)]);
+                    }
+                    Ok(vec![])
+                })
+                .await
+                .unwrap();
+            assert_eq!(input.edges.len(), 1);
+            assert!(meta.degraded.iter().any(|name| name == key));
+            assert_eq!(service_identity_complete(&meta, &[]), complete, "{key}");
+            assert!(!service_identity_complete(&meta, &["truncated".into()]));
+        }
+    }
+
     #[test]
     fn test_settle_plan_degrades_optional_queries_only() {
         let mut results: Vec<Result<Vec<InstantValue>, anyhow::Error>> =
@@ -2936,6 +3036,28 @@ mod tests {
         assert_eq!(q_edge_pairs(86_400, true), v4);
     }
 
+    #[test]
+    fn test_edge_kinds_read_the_v4_series_with_their_types_and_map_labels_to_fields() {
+        assert_eq!(
+            q_edge_kinds(86_400),
+            "sum by (agent_env, trace_stream, client, client_type, server, connection_type) \
+             (increase(traces_service_graph_request_total{trace_stream!=\"\"}[86400s])) > 0"
+        );
+        let labels = [
+            ("agent_env", "prod"),
+            ("trace_stream", "traces"),
+            ("client", "checkout"),
+            ("client_type", "queue"),
+            ("server", "orders"),
+            ("connection_type", "database"),
+        ];
+        let rows = [row(&labels, 3.0), row(&labels, 0.0)];
+        let want = ["prod", "traces", "checkout", "queue", "orders", "database"];
+        assert_eq!(edge_kinds_from(&rows), [want.map(str::to_string)]);
+        let four = ["prod", "traces", "checkout", "orders"];
+        assert_eq!(edge_pairs_from(&rows), [four.map(str::to_string)]);
+    }
+
     #[tokio::test]
     async fn test_edge_slices_convert_rows_and_drop_what_is_not_drawn() {
         let grid = day_grid();
@@ -3182,5 +3304,33 @@ mod tests {
             [["b"], ["a"]],
             "the v4 series is not the collector view's"
         );
+    }
+
+    #[test]
+    fn test_a_range_read_keeps_the_engines_warnings_and_its_series() {
+        use promql_service::search::SearchResponse;
+        let series = RangeValue::default();
+        let partial = SearchResponse {
+            value: Value::Matrix(vec![series.clone()]),
+            warnings: vec!["node 2 failed".to_string()],
+        };
+        let kept = matrix_of(partial, "q").unwrap();
+        assert_eq!(kept.value.len(), 1);
+        assert_eq!(kept.warnings, ["node 2 failed"]);
+        let single = SearchResponse {
+            value: Value::Range(series),
+            warnings: vec![],
+        };
+        assert_eq!(matrix_of(single, "q").unwrap().value.len(), 1);
+        let none = SearchResponse {
+            value: Value::None,
+            warnings: vec![],
+        };
+        assert!(matrix_of(none, "q").unwrap().value.is_empty());
+        let scalar = SearchResponse {
+            value: Value::Float(1.0),
+            warnings: vec![],
+        };
+        assert!(matrix_of(scalar, "q").is_err());
     }
 }

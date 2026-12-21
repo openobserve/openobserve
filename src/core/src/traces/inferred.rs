@@ -31,16 +31,12 @@
 
 use std::net::IpAddr;
 
+use config::meta::peer_address::{HostKey, normalize_host, parse_port, strip_port};
 pub use config::meta::traces::{
     ALL_INFER_FIELDS, INFER_PEER_IP, INFER_PEER_KEY, INFER_PEER_PORT, INFER_SELF_IP,
     INFER_SELF_KEY, INFER_SELF_PORT, INFER_SERVICE_NAME, INFER_SERVICE_SYSTEM, INFER_SERVICE_TYPE,
+    INFER_TYPE_DATABASE, INFER_TYPE_EXTERNAL, INFER_TYPE_QUEUE, INFER_TYPE_RPC,
 };
-
-/// `infer_service_type` values.
-pub const INFER_TYPE_DATABASE: &str = "database";
-pub const INFER_TYPE_QUEUE: &str = "queue";
-pub const INFER_TYPE_RPC: &str = "rpc";
-pub const INFER_TYPE_EXTERNAL: &str = "external";
 
 // OTLP proto span kind values as stored in the `span_kind` field.
 const SPAN_KIND_SERVER: i32 = 2;
@@ -145,11 +141,6 @@ pub struct SelfKeys {
     pub key: Option<String>,
     pub port: Option<i64>,
     pub ip: Option<String>,
-}
-
-struct HostKey {
-    key: String,
-    port: Option<i64>,
 }
 
 /// Parse a stored `span_kind` value ("3" or "SPAN_KIND_CLIENT") to the OTLP
@@ -397,44 +388,6 @@ where
         Some(explicit) => parse_port(&explicit),
         None => host.and_then(|host| host.port),
     }
-}
-
-fn normalize_host(value: &str) -> Option<HostKey> {
-    let lowered = value.trim().to_ascii_lowercase();
-    let host = strip_port(&lowered);
-    let port = (host.len() < lowered.len())
-        .then(|| lowered.rsplit(':').next().and_then(parse_port))
-        .flatten();
-    // the FQDN root dot goes after the port, so `host.:8080` and `host` end up on the same key
-    let key = host.trim_end_matches('.').to_string();
-    (!key.is_empty()).then_some(HostKey { key, port })
-}
-
-fn parse_port(value: &str) -> Option<i64> {
-    value
-        .trim()
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port > 0)
-        .map(i64::from)
-}
-
-/// Strip a trailing `:port` from a host value. Handles bracketed IPv6
-/// (`[::1]:6379` → `::1`) and leaves bare IPv6 addresses untouched.
-fn strip_port(host: &str) -> &str {
-    if let Some(rest) = host.strip_prefix('[')
-        && let Some(end) = rest.find(']')
-    {
-        return &rest[..end];
-    }
-    if let Some(idx) = host.rfind(':')
-        && !host[..idx].contains(':')
-        && !host[idx + 1..].is_empty()
-        && host[idx + 1..].bytes().all(|b| b.is_ascii_digit())
-    {
-        return &host[..idx];
-    }
-    host
 }
 
 fn is_ip_address(host: &str) -> bool {

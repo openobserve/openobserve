@@ -1751,18 +1751,18 @@ describe("ONavGroup", () => {
       buildConfig.isEnterprise = "false";
     });
 
-    const workflowsChild: SubnavChild = {
-      titleKey: "menu.workflows",
+    const syntheticsChild: SubnavChild = {
+      titleKey: "menu.synthetic",
       icon: "schema",
-      name: "workflows",
-      feature: "workflows",
+      name: "synthetics",
+      feature: "synthetics",
     };
 
     async function mountWithFeature(state?: "enabled" | "locked" | "hidden") {
       const featureStore = createStore({
         state: () => ({
           theme: "light",
-          zoConfig: { features: state ? { workflows: state } : {} },
+          zoConfig: { features: state ? { synthetics: state } : {} },
           organizationData: {},
           selectedOrganization: { identifier: "default" },
         }),
@@ -1773,7 +1773,7 @@ describe("ONavGroup", () => {
           { path: "/", name: "home", component: { template: "<div />" } },
           { path: "/streams", name: "logstreams", component: { template: "<div />" } },
           { path: "/pipelines", name: "pipelines", component: { template: "<div />" } },
-          { path: "/workflows", name: "workflows", component: { template: "<div />" } },
+          { path: "/synthetics", name: "synthetics", component: { template: "<div />" } },
           {
             path: "/feature-locked/:feature",
             name: "featureLocked",
@@ -1788,7 +1788,7 @@ describe("ONavGroup", () => {
           groupKey: "data",
           title: "Data",
           icon: "database",
-          children: [...children, workflowsChild],
+          children: [...children, syntheticsChild],
           parentItem: { link: "/streams", title: "Data", icon: "database", name: "logstreams" },
         },
         global: {
@@ -1803,38 +1803,40 @@ describe("ONavGroup", () => {
     it("on an OSS build names the missing edition, not a licence, in the tooltip and screen-reader text", async () => {
       buildConfig.isEnterprise = "false";
       await mountWithFeature("locked");
-      const item = flyout().get('[data-test="nav-group-item-workflows-license-lock"]');
-      expect(item.find(".sr-only").text()).toBe("workflows is available in OpenObserve Enterprise");
+      const item = flyout().get('[data-test="nav-group-item-synthetics-license-lock"]');
+      expect(item.find(".sr-only").text()).toBe(
+        "synthetics is available in OpenObserve Enterprise",
+      );
       expect(String(item.findComponent({ name: "OTooltip" }).props("content"))).toBe(
-        "workflows is available in OpenObserve Enterprise",
+        "synthetics is available in OpenObserve Enterprise",
       );
     });
 
     it("shows a locked child as a real link with a gold lock and screen-reader text", async () => {
       const router = await mountWithFeature("locked");
-      const item = flyout().get('[data-test="nav-group-item-workflows-license-lock"]');
+      const item = flyout().get('[data-test="nav-group-item-synthetics-license-lock"]');
       expect(item.element.tagName).toBe("A");
-      expect(item.attributes("href")).toContain("/workflows");
-      const lock = flyout().get('[data-test="nav-group-item-workflows-lock"]');
+      expect(item.attributes("href")).toContain("/synthetics");
+      const lock = flyout().get('[data-test="nav-group-item-synthetics-lock"]');
       expect(lock.classes()).toContain("lock-chip");
       expect(item.find(".sr-only").text()).toContain("Locked");
       await item.trigger("click");
       await flushPromises();
-      expect(router.currentRoute.value.fullPath).toBe("/workflows?org_identifier=default");
+      expect(router.currentRoute.value.fullPath).toBe("/synthetics?org_identifier=default");
     });
 
     it("drops a hidden child", async () => {
       await mountWithFeature("hidden");
-      expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(false);
-      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+      expect(flyout().find('[data-test="nav-group-item-synthetics"]').exists()).toBe(false);
+      expect(flyout().find('[data-test="nav-group-item-synthetics-license-lock"]').exists()).toBe(
         false,
       );
     });
 
     it("renders an enabled or unsent feature as a normal link", async () => {
       await mountWithFeature();
-      expect(flyout().find('[data-test="nav-group-item-workflows"]').exists()).toBe(true);
-      expect(flyout().find('[data-test="nav-group-item-workflows-license-lock"]').exists()).toBe(
+      expect(flyout().find('[data-test="nav-group-item-synthetics"]').exists()).toBe(true);
+      expect(flyout().find('[data-test="nav-group-item-synthetics-license-lock"]').exists()).toBe(
         false,
       );
     });

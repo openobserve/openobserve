@@ -30,7 +30,6 @@ const burnRate = (over: Record<string, unknown> = {}) => ({
   frequencyMinutes: 5,
   silenceMinutes: 10,
   destinations: ["email"],
-  workflows: [],
   condition: {
     kind: "burn_rate",
     operator: ">",
@@ -55,8 +54,8 @@ describe("SloAlertForm.schema — identity and delivery", () => {
     expect(paths(burnRate({ name: "bad/name" }))).toContain("name");
   });
 
-  it("accepts an alert with no destination and no workflow", () => {
-    expect(paths(burnRate({ destinations: [], workflows: [] }))).toEqual([]);
+  it("accepts an alert with no destination", () => {
+    expect(paths(burnRate({ destinations: [] }))).toEqual([]);
   });
 });
 

@@ -386,14 +386,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     aria-hidden="true"
                   />
                   {{ groupLabel(item.id) }}
-                  <OBadge
+                  <OTag
                     v-if="COUNTED_GROUPS.has(item.id)"
+                    variant="default"
                     size="sm"
-                    class="ms-auto"
                     shape="rounded"
+                    :label="raw(String(groupCount(item.id)))"
+                    class="ms-auto"
                     :data-test="`assistant-history-${item.id}-count`"
-                    >{{ groupCount(item.id) }}</OBadge
-                  >
+                  />
                 </h3>
               </div>
               <AssistantHistoryRow
@@ -437,14 +438,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   aria-hidden="true"
                 />
                 {{ groupLabel(group.id) }}
-                <OBadge
+                <OTag
                   v-if="COUNTED_GROUPS.has(group.id)"
+                  variant="default"
                   size="sm"
-                  class="ms-auto"
                   shape="rounded"
+                  :label="raw(String(group.rows.length))"
+                  class="ms-auto"
                   :data-test="`assistant-history-${group.id}-count`"
-                  >{{ group.rows.length }}</OBadge
-                >
+                />
               </h3>
               <ul class="flex flex-col gap-px">
                 <AssistantHistoryRow
@@ -627,7 +629,7 @@ import {
   type RunRow,
 } from "@/composables/assistant";
 import { rosterOffersChoice } from "@/composables/assistant/pure";
-import OBadge from "@/lib/core/Badge/OBadge.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";

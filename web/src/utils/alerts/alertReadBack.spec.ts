@@ -17,7 +17,6 @@ const alert = (over: Partial<ReadBackAlert> = {}): ReadBackAlert => ({
   stream_name: "checkout_logs",
   is_real_time: "false",
   destinations: [],
-  workflows: [],
   pending_period_sec: 0,
   query_condition: { type: "custom", aggregation: null },
   trigger_condition: {

@@ -134,7 +134,6 @@ function compositeAlert(name, childIds, overrides = {}) {
     context_attributes: {},
     trigger_condition: { silence: 10 },
     creates_incident: false,
-    workflows: [],
     tags: [],
     composite_condition: {
       expression: childIds.map((id) => `{${id}}`).join(' && '),

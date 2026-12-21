@@ -16,10 +16,8 @@
 // AssociateFunction.vue is CHROME ONLY: the drawer + Save/Cancel/Delete +
 // addNode. The body (function list, select, after-flatten, the inline
 // AddFunction editor, and the zod schema for required / already-associated) is
-// the SHARED FunctionPicker — covered in
-// components/flow/forms/FunctionPicker.spec.ts, which the workflow Function node
-// exercises through the very same component. Here we drive the picker via a stub
-// and assert only this drawer's own responsibilities.
+// FunctionPicker — covered in components/flow/forms/FunctionPicker.spec.ts. Here
+// we drive the picker via a stub and assert only this drawer's own responsibilities.
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";

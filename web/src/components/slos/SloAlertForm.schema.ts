@@ -29,7 +29,6 @@ export const makeSloAlertSchema = (t: Translator) =>
       frequencyMinutes: z.unknown().optional(),
       silenceMinutes: z.unknown().optional(),
       destinations: z.array(z.string()).optional(),
-      workflows: z.array(z.string()).optional(),
       condition: z.looseObject({}).optional(),
     })
     .superRefine((val: any, ctx) => {

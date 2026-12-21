@@ -74,7 +74,7 @@ const edit = (tree: FilterGroup, index: number, patch: Partial<FilterCondition>)
   return replaceNode(tree, target.id, { ...target, ...patch });
 };
 
-describe("engine codec (alerts, pipelines, workflows, evals, annotations)", () => {
+describe("engine codec (alerts, pipelines, evals, annotations)", () => {
   const codec = engineCodec();
 
   const v2 = {
@@ -1224,7 +1224,7 @@ describe("engine profiles' operators by column type", () => {
   const OLD = ["eq", "neq", "gt", "gte", "lt", "lte", "contains", "not_contains"];
   const UNARY = ["is_null", "is_not_null", "is_empty", "is_not_empty"];
 
-  it.each(["alert", "pipeline", "workflow", "eval", "annotation"] as const)(
+  it.each(["alert", "pipeline", "eval", "annotation"] as const)(
     "%s offers the text operators on text columns only",
     (name) => {
       const { operators } = FILTER_PROFILES[name];

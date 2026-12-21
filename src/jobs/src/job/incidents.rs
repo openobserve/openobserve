@@ -94,7 +94,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
 #[cfg(feature = "enterprise")]
 async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     use infra::table::alert_incidents::{StaleScope, auto_resolve_stale};
-    use openobserve_core::alerts::incidents::{announce_auto_resolved, flush_entity_digests};
+    use openobserve_core::alerts::incidents::flush_entity_digests;
 
     let config = get_o2_config();
     let threshold_minutes = config.incidents.auto_resolve_after_minutes;
@@ -112,9 +112,6 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             &format!("no new alert for {threshold_minutes} minutes"),
         );
         resolved_count += ops.len();
-        for resolved in &ops {
-            announce_auto_resolved(resolved, false).await;
-        }
     }
 
     // Security cases never close on the global threshold, only on their org's own setting.
@@ -146,9 +143,6 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             &format!("security case auto-closed after {days} days"),
         );
         resolved_count += cases.len();
-        for resolved in &cases {
-            announce_auto_resolved(resolved, true).await;
-        }
     }
 
     if resolved_count > 0 {
@@ -260,7 +254,6 @@ mod tests {
         let resolved = |id: &str| AutoResolved {
             org_id: "acme".to_string(),
             incident_id: id.to_string(),
-            muted_by_downtime_id: None,
         };
         let failed = StaleSweepError {
             resolved: vec![resolved("i2")],
