@@ -119,15 +119,7 @@ pub async fn send_to_destination(
         return jira::send(endpoint, ctx).await;
     }
     let is_email = matches!(dest_type, DestinationType::Email(_));
-    let empty_meta = hashbrown::HashMap::new();
-    let metadata: &hashbrown::HashMap<String, String> = match dest_type {
-        DestinationType::Http(endpoint) => &endpoint.metadata,
-        _ => &empty_meta,
-    };
-    ctx.metadata = metadata
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    ctx.metadata = notification_metadata(dest_type, &template.name);
 
     match template.kind {
         TemplateKind::Custom => {
@@ -154,6 +146,35 @@ pub async fn send_to_destination(
         }
         TemplateKind::Content => send_content(org_id, subject, dest_type, template, ctx).await,
     }
+}
+
+fn notification_metadata(
+    dest_type: &DestinationType,
+    template_name: &str,
+) -> Vec<(String, String)> {
+    let DestinationType::Http(endpoint) = dest_type else {
+        return Vec::new();
+    };
+    let mut metadata: Vec<(String, String)> = endpoint
+        .metadata
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let prebuilt_type = endpoint
+        .destination_type
+        .as_deref()
+        .or_else(|| endpoint.metadata.get("prebuilt_type").map(String::as_str))
+        .or_else(|| template_name.strip_prefix(config::prebuilt_loader::PREBUILT_TEMPLATE_PREFIX));
+    if let Some(prebuilt_type) = prebuilt_type {
+        for (key, value) in config::prebuilt_loader::credential_metadata_defaults(prebuilt_type) {
+            match metadata.iter_mut().find(|(existing, _)| existing == key) {
+                Some((_, existing)) if existing.trim().is_empty() => *existing = value.clone(),
+                Some(_) => {}
+                None => metadata.push((key.clone(), value.clone())),
+            }
+        }
+    }
+    metadata
 }
 
 async fn send_content(
@@ -379,5 +400,68 @@ mod tests {
                 .map_err(|e| e.to_string());
             assert_eq!(got, expected, "skipped {skipped:?}");
         }
+    }
+
+    fn opsgenie_metadata(priority: Option<&str>) -> Vec<(String, String)> {
+        let mut endpoint = config::meta::destinations::Endpoint {
+            destination_type: Some("opsgenie".into()),
+            ..Default::default()
+        };
+        if let Some(value) = priority {
+            endpoint
+                .metadata
+                .insert("credential_priority".into(), value.into());
+        }
+        notification_metadata(&DestinationType::Http(endpoint), "prebuilt_opsgenie")
+    }
+
+    #[test]
+    fn prebuilt_credential_defaults_fill_only_missing_metadata() {
+        let priority_value = |metadata: &[(String, String)]| {
+            metadata
+                .iter()
+                .find(|(key, _)| key == "credential_priority")
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            priority_value(&opsgenie_metadata(None)),
+            Some("P3".to_string())
+        );
+        assert_eq!(
+            priority_value(&opsgenie_metadata(Some(""))),
+            Some("P3".to_string())
+        );
+        assert_eq!(
+            priority_value(&opsgenie_metadata(Some("P1"))),
+            Some("P1".to_string())
+        );
+    }
+
+    #[test]
+    fn the_prebuilt_template_name_supplies_the_default_when_the_type_is_absent() {
+        let endpoint = config::meta::destinations::Endpoint::default();
+        let metadata = notification_metadata(&DestinationType::Http(endpoint), "prebuilt_opsgenie");
+        assert!(
+            metadata
+                .iter()
+                .any(|(key, value)| key == "credential_priority" && value == "P3")
+        );
+    }
+
+    #[test]
+    fn the_prebuilt_opsgenie_body_renders_the_default_priority() {
+        let template = config::prebuilt_loader::get_prebuilt_template("opsgenie").unwrap();
+        let mut ctx = NotificationContext {
+            metadata: opsgenie_metadata(None),
+            ..Default::default()
+        };
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_template_body(&template, &ctx, false)).unwrap();
+        assert_eq!(body["priority"], "P3");
+
+        ctx.metadata = opsgenie_metadata(Some("P1"));
+        let body: serde_json::Value =
+            serde_json::from_str(&apply_template_body(&template, &ctx, false)).unwrap();
+        assert_eq!(body["priority"], "P1");
     }
 }
