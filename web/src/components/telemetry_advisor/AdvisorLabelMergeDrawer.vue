@@ -85,11 +85,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           t("telemetryAdvisor.merge.changes", { days: view.history_days }, view.history_days)
         }}</AdvisorSectionTitle>
         <OText variant="body" as="p" data-test="telemetry-advisor-merge-changes">
-          {{
-            affected
-              ? t("telemetryAdvisor.merge.changesWarning")
-              : t("telemetryAdvisor.merge.changesNone")
-          }}
+          {{ changesLine }}
         </OText>
         <OTable
           v-if="view.objects.length"
@@ -246,9 +242,23 @@ const changedSearches = computed(
   () => (view.value?.searches.naming ?? 0) + (view.value?.searches.keeping_all_labels ?? 0),
 );
 
-const affected = computed(
-  () => changedSearches.value > 0 || !!view.value?.objects.length || !!view.value?.hidden_objects,
-);
+const changesLine = computed(() => {
+  const v = view.value;
+  if (!v) return raw("");
+  const objectCount = v.objects.length + v.hidden_objects;
+  const objects = t("telemetryAdvisor.merge.savedObjects", { count: objectCount }, objectCount);
+  const searches = t(
+    "telemetryAdvisor.rule.searches",
+    { count: changedSearches.value },
+    changedSearches.value,
+  );
+  if (objectCount && changedSearches.value) {
+    return t("telemetryAdvisor.merge.changesBoth", { objects, searches });
+  }
+  if (objectCount) return t("telemetryAdvisor.merge.changesOne", { what: objects });
+  if (changedSearches.value) return t("telemetryAdvisor.merge.changesOne", { what: searches });
+  return t("telemetryAdvisor.merge.changesNone");
+});
 
 const columns = computed<OTableColumnDef<AffectedObject>[]>(() => [
   { id: "kind", header: t("telemetryAdvisor.columns.kind"), size: 120 },
